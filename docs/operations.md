@@ -13,7 +13,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | Fact | Value |
 | --- | --- |
 | Release | `8.0.0`, tag `v8.0.0`, source `cf712c1efc9a7986f3db509046702267ff7924c4`, which `main` holds |
-| Migration head | `20261203200000_LiveGarageAuditsMoveToTheInitialReportFlow` |
+| Migration head | `20261204040000_HistoryCheckPreviousTotalLoss` |
 | Estate | Live Cases, not a disposable estate: a wipe or a destructive migration destroys real work |
 | Azure target | Listed in the [release skill](../.agents/skills/pegasus-release/SKILL.md). The Web runs on one Linux B2 instance with Always On and the `/health/warm` start-up ping: the operator's chosen warm settings, not a minimum |
 | Secrets | The Web and the Worker resolve them server-side through app-setting Key Vault references, each with its own managed identity |
