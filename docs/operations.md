@@ -158,8 +158,9 @@ Release 8.0.0 deployed `dev` at the merge of #2412. The range is 14 pull request
 | Migration | head `20261203200000_LiveGarageAuditsMoveToTheInitialReportFlow` to `20261204040000_HistoryCheckPreviousTotalLoss`, six migrations; non-additive: `MailboxReceivingAndSending` drops `ApprovedMailboxes.State`. Read before: four mailboxes, all Approved, none Disabled, so no row was rewritten. Read back: the column is gone and the four keep their ticks |
 | Deployment | Web OneDeploy `5549f839-db1d-44f9-8424-43f0cb9f6824`; Worker `a926320c-fbd4-47f9-9fc9-15d137500e4f`; classifier `9220c94c-d1b5-4871-a044-aa0e30c7869f`, `Running`; `azd provision --no-state` 94 s: the two `Glass__AutomationAccount__*` settings left the Web. A claude.ai connector grant given before this release is refused until its member of staff reconnects it |
 | Smoke | passed at 09:31:41Z; `/diagnostics/version` reads `8.0.0` at the SHA. The test instance served the candidate. Live checks to 09:33Z: every Key Vault reference on the three apps `Resolved`; the Inbox polled at 09:30:05Z; the only error lines were the designed warm-up answers from 09:28:40Z to 09:28:56Z. No changed journey was walked on production |
-| Evidence | `artifacts/releases/release-8.0.0-cf712c1e` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-8.0.0-before-20261204T0920Z.tsv` (Release 7.0.0's 21 hours) |
-| Owed | the Query Store after window (#2417); the two Glass's Automation secrets deleted (#2384); Release 7.0.0's Query Store comparison (#2383) |
+| Evidence | `artifacts/releases/release-8.0.0-cf712c1e` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-8.0.0-before-20261204T0920Z.tsv` (Release 7.0.0's 21 hours) and after window `artifacts/performance/query-store-8.0.0-after-20261205T1000Z.tsv` (4 December 10:00Z to 5 December 10:00Z), with the hour-by-hour read `artifacts/performance/query-store-hourly-20261203T1200Z-20261205T2200Z.tsv` |
+| After window | read on 5 December 2026: 1,218 s of statement time in the day against 169 s in Release 7.0.0's 21 hours. With nobody signed in the hourly figure rose from about 9 s to about 28 s (the Worker's once-a-minute sweeps); Friday's working hours ran 75 to 168 s an hour; the Case workflow lock read rose from 1.7 ms to 23.6 ms a run. The cause is not established (#2417, #2435) |
+| Follow-ups done on 5 December 2026 | the two Glass's Automation secrets were deleted from the vault, recoverable until 5 March 2027 (#2384); Release 7.0.0's Query Store comparison found nothing that needs a change (#2383) |
 
 ## Retained evidence and recovery basis
 
@@ -180,9 +181,7 @@ checks actually performed.
 
 | Issue | What is owed |
 | --- | --- |
-| [#2417](https://github.com/collisionengineers/pegasus/issues/2417) | Release 8.0.0's Query Store after window |
-| [#2384](https://github.com/collisionengineers/pegasus/issues/2384) | Release 8.0.0 took the two `Glass__AutomationAccount__*` settings off the Web App and carries the Key Vault reference gate; once it is verified and no rollback to 7.0.0 is wanted, the operator deletes `glass-automation-username` and `glass-automation-password` from the vault |
-| [#2383](https://github.com/collisionengineers/pegasus/issues/2383) | Release 7.0.0's Query Store comparison: its 21 hours of service are in Release 8.0.0's before window |
+| [#2417](https://github.com/collisionengineers/pegasus/issues/2417) | The cause of the rise in statement time that Release 8.0.0's Query Store after window shows |
 | [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | WhatsApp switched over to production, when the operator says |
 | [#1846](https://github.com/collisionengineers/pegasus/issues/1846) | A second alert recipient outside Exchange: `PEGASUS_ALERT_EMAIL_SECOND` is unset |
 | [#1732](https://github.com/collisionengineers/pegasus/issues/1732) | The production recovery drill, run once |
