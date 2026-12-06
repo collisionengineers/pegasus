@@ -8,6 +8,15 @@ public sealed class WorkMileagePolicyTests
     private static readonly DateTimeOffset First = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
 
     [Theory]
+    [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.Document)]
+    [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.Dashboard)]
+    [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.ExactMot)]
+    [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.PhotoLink)]
+    [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.MotEstimate)]
+    [InlineData(MileageCandidateSource.Document, MileageCandidateSource.ExactMot)]
+    [InlineData(MileageCandidateSource.Dashboard, MileageCandidateSource.ExactMot)]
+    [InlineData(MileageCandidateSource.ExactMot, MileageCandidateSource.PhotoLink)]
+    [InlineData(MileageCandidateSource.ExactMot, MileageCandidateSource.MotEstimate)]
     [InlineData(MileageCandidateSource.Document, MileageCandidateSource.MotEstimate)]
     [InlineData(MileageCandidateSource.Dashboard, MileageCandidateSource.MotEstimate)]
     [InlineData(MileageCandidateSource.PhotoLink, MileageCandidateSource.MotEstimate)]

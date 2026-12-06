@@ -21,7 +21,10 @@ internal sealed record WorkMileageOffer(
     string? OriginalUnitText = null,
     DateTimeOffset? RecordedAtUtc = null,
     MileageCandidateQualifier Qualifier = MileageCandidateQualifier.Reading,
-    string? RawText = null);
+    string? RawText = null,
+    MileageCheckOutcome Check = MileageCheckOutcome.NotCheckedYet,
+    string? CheckReason = null,
+    Guid? ObservationId = null);
 
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
@@ -107,9 +110,12 @@ internal static class WorkMileageWriter
         WorkMileageOffer offer,
         CancellationToken cancellationToken)
     {
+        var occurrence = offer.Source == MileageCandidateSource.PhotoLink
+            ? string.Create(CultureInfo.InvariantCulture, $"{offer.PolicyKey}:{offer.Value}:{offer.Unit}")
+            : offer.PolicyKey;
         var existing = await context.WorkMileageCandidates.AnyAsync(
             item => item.WorkId == workId && item.SourceKind == offer.Source.ToString()
-                && item.SourceIdentity == offer.SourceIdentity && item.Occurrence == offer.PolicyKey,
+                && item.SourceIdentity == offer.SourceIdentity && item.Occurrence == occurrence,
             cancellationToken);
         if (existing)
         {
@@ -123,7 +129,7 @@ internal static class WorkMileageWriter
             Guid.NewGuid(), offer.Source, offer.Value, offer.Unit, offer.ObservedAtUtc,
             offer.Registration, offer.Value == 0 && offer.Source == MileageCandidateSource.Document
                 ? MileageCandidateQualifier.Zero : offer.Qualifier,
-            MileageCheckOutcome.NotCheckedYet, offer.ArrivedWithInstruction);
+            offer.Check, offer.ArrivedWithInstruction);
         var field = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
         var unit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
         var standing = field is not null
@@ -133,8 +139,6 @@ internal static class WorkMileageWriter
                     offer.ObservedAtUtc, registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet)
                 : null;
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
-        var state = new WorkMileageState(standing,
-            CaseDataFieldValues.IsClearedField(fields, CaseDataFieldNames.VehicleMileage), sent, registration);
         var savedCandidates = await context.WorkMileageCandidates.AsNoTracking()
             .Where(item => item.WorkId == workId)
             .OrderBy(item => item.ObservedAtUtc).ThenBy(item => item.Id)
@@ -160,7 +164,18 @@ internal static class WorkMileageWriter
             all.Add(new(saved.Id, source, saved.Value, savedUnit, saved.ObservedAtUtc,
                 saved.Registration, qualifier, check, saved.ArrivedWithInstruction));
         }
+        if (field is not null && standing is not null)
+        {
+            var retained = savedCandidates.FindLast(item => item.SourceIdentity == field.SourceIdentity
+                && item.Value == standing.Value && item.SourceKind == standing.Source.ToString());
+            if (retained is not null)
+            {
+                standing = all.Find(item => item.Id == retained.Id) ?? standing;
+            }
+        }
         all.Add(candidate);
+        var state = new WorkMileageState(standing,
+            CaseDataFieldValues.IsClearedField(fields, CaseDataFieldNames.VehicleMileage), sent, registration);
         var decision = WorkMileagePolicy.Decide(state, all, static (left, right) =>
             left.Value == right.Value && left.Unit == right.Unit);
         var selected = decision.Standing?.Id == candidate.Id;
@@ -171,7 +186,7 @@ internal static class WorkMileageWriter
             SourceKind = candidate.Source.ToString(),
             Rank = (int)candidate.Source + 1,
             SourceIdentity = offer.SourceIdentity,
-            Occurrence = offer.PolicyKey,
+            Occurrence = occurrence,
             Value = candidate.Value,
             Unit = candidate.Unit.ToString(),
             RawText = offer.RawText,
@@ -186,6 +201,8 @@ internal static class WorkMileageWriter
         {
             Id = Guid.NewGuid(), CandidateId = candidate.Id,
             CheckOutcome = candidate.Check.ToString(),
+            CheckReason = offer.CheckReason,
+            ObservationId = offer.ObservationId,
             Decision = sent ? "RecordedAfterReportSent" : selected ? "Standing" : "Held",
             DecisionReason = decision.Reason.ToString(),
             DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc

@@ -3,13 +3,11 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
-using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// Fills an Audit's Original report cells, its empty mileage and its
-/// Inspection date, inside the caller's transaction — the Case's acceptance or the Mark as
+/// Fills an Audit's Original report cells and its Inspection date, inside the caller's transaction — the Case's acceptance or the Mark as
 /// original report — as <see cref="OriginalReportPrefillPolicy"/> decides. A
 /// cell staff recorded is never touched and no cell is cleared; each value lands as
 /// <see cref="OriginalReportPrefillPolicy.RecorderId"/>, so the section tags it
@@ -125,79 +123,4 @@ internal static class OriginalReportPrefillWriter
         return (before, value);
     }
 
-    /// <summary>
-    /// Fills the work's empty mileage, with its unit, from the mileage the
-    /// report states, on the snapshot's own field list: the caller's
-    /// acceptance snapshot before its gate is evaluated, or a tracked one. It
-    /// fills where the work holds neither an extracted fact nor a confirmed
-    /// value (<see cref="VehicleLookupFillPolicy.Fills"/>), so a mileage from
-    /// the instruction, a lookup or staff is never replaced. It lands as
-    /// intake evidence, the provenance an engineer report has, so the
-    /// report prints the principal mileage sentence. Returns the fields it
-    /// filled, by name, with their values: none, or the mileage and, where
-    /// the work holds no unit of its own, its unit.
-    /// </summary>
-    public static Dictionary<string, string> FillMileage(
-        CaseDataSnapshotEntity snapshot,
-        OriginalReportReading? reading,
-        string sourceIdentity,
-        string sourceLabel) =>
-        FillMileage(
-            snapshot, reading?.Mileage, reading?.MileageUnit, sourceIdentity, sourceLabel,
-            OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion);
-
-    /// <summary>
-    /// The same fill from any document that states a reading: a filed
-    /// estimate's records its own <paramref name="policyKey"/>.
-    /// </summary>
-    public static Dictionary<string, string> FillMileage(
-        CaseDataSnapshotEntity snapshot,
-        long? reading,
-        string? readingUnit,
-        string sourceIdentity,
-        string sourceLabel,
-        string policyKey,
-        int policyVersion)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        var filled = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (reading is not { } mileage
-            || readingUnit is not { } unit
-            || !Fills(snapshot, CaseDataFieldNames.VehicleMileage))
-        {
-            return filled;
-        }
-
-        Add(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, mileage.ToString(CultureInfo.InvariantCulture));
-        if (Fills(snapshot, CaseDataFieldNames.VehicleMileageUnit))
-        {
-            Add(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, unit);
-        }
-
-        return filled;
-
-        void Add(string fieldName, string valueType, string value)
-        {
-            snapshot.Fields.Add(new()
-            {
-                WorkId = snapshot.WorkId,
-                Snapshot = snapshot,
-                FieldName = fieldName,
-                ValueKind = CaseDataCodes.Fact,
-                ValueType = valueType,
-                Value = value,
-                SourceKind = CaseDataCodes.IntakeEvidence,
-                SourceIdentity = sourceIdentity,
-                SourceLabel = sourceLabel,
-                PolicyKey = policyKey,
-                PolicyVersion = policyVersion
-            });
-            filled[fieldName] = value;
-        }
-    }
-
-    private static bool Fills(CaseDataSnapshotEntity snapshot, string fieldName) =>
-        VehicleLookupFillPolicy.Fills(
-            snapshot.Fields.Any(item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Fact),
-            snapshot.Fields.Any(item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Confirmed));
 }
