@@ -203,6 +203,30 @@ public sealed class VehicleLookupGapFillTests
         Assert.Equal(testedOn.AddDays(-1_000), estimate.Evidence.Lifetime?.StartedOn);
     }
 
+    [Theory]
+    [InlineData("dvla_unavailable", "NoMotHistory")]
+    [InlineData("dvsa_unavailable", "LookupUnavailable")]
+    public async Task EmptyPartialAnswersKeepWhichProviderFailed(string failureCode, string expectedReason)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await RecordLookupAsync(database, caseId, outcome: VehicleLookupOutcome.Partial,
+            failure: new VehicleLookupFailure(failureCode, Retryable: true), motHistory: []);
+        Assert.Equal(expectedReason, await database.ScalarAsync<string>(
+            $"SELECT TOP (1) Reason FROM WorkMileageEmptyStates WHERE WorkId = '{caseId:D}' ORDER BY RecordedAtUtc DESC"));
+        await using var context = await database.CreateContextAsync();
+        var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 50000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "report", "report", "reader", 1, FixedUtcNow, FixtureRegistration), default);
+        await context.SaveChangesAsync();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceIdentity == "report");
+        var check = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("CannotCheck", check.CheckOutcome);
+        Assert.Equal(expectedReason, check.CheckReason);
+    }
+
     [Fact]
     public async Task StaffMileageIsCheckedAtSaveAndRecheckedWithoutBeingOverwritten()
     {
