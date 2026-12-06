@@ -196,6 +196,10 @@ public static class DependencyInjection
         services.AddScoped<IVrmSuggestionStore, EfImageVrmSuggestionStore>();
         services.AddScoped<IDashboardMileageReadingStore, EfDashboardMileageReadingStore>();
         services.AddScoped<GetDashboardMileageReading>();
+        services.TryAddSingleton(new DashboardReaderGate());
+        services.TryAddSingleton<IDashboardOcrEngine, OnnxDashboardOcrEngine>();
+        services.AddScoped<IDashboardPhotoLabelLookup, EfDashboardPhotoLabelLookup>();
+        services.AddScoped<DashboardPhotoReader>();
         services.TryAddSingleton<IVrmRecognitionEngine, OnnxVrmRecognitionEngine>();
         services.AddScoped<IImageIntakeAutomation, ImageIntakeAutomation>();
         services.AddScoped<IImageIntakeCasePairing, ImageIntakeCasePairing>();

@@ -125,6 +125,7 @@ public static class WorkerDependencyInjection
         // (Features:PhotoCapture); the gate is read here once, so the
         // timer never reads configuration.
         services.AddSingleton(new PhotoCaptureWorkerGate(configuration.GetValue<bool>("Features:PhotoCapture")));
+        services.AddSingleton(new Pegasus.Core.ImageIntake.DashboardReaderGate(configuration.GetValue<bool>("Features:DashboardReader")));
         // Cases written before their Principal had matching rules get their
         // index rows.
         services.AddCaseMatchIndexBackfill();

@@ -1,0 +1,53 @@
+using System.Security.Cryptography;
+using Pegasus.Core.Intake;
+
+namespace Pegasus.Core.ImageIntake;
+
+/// <summary>Uses the existing feature-gate convention; the reader is off by default.</summary>
+public sealed record DashboardReaderGate(bool Enabled = false);
+
+public interface IDashboardOcrEngine
+{
+    IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes);
+}
+
+public interface IDashboardPhotoLabelLookup
+{
+    Task<bool> IsDashboardCaptureAsync(Guid assetId, CancellationToken cancellationToken);
+}
+
+/// <summary>Read and retain an asset-scoped result; the ladder decides whether it can fill.</summary>
+public sealed class DashboardPhotoReader(
+    DashboardReaderGate gate,
+    IDashboardOcrEngine engine,
+    IDashboardMileageReadingStore store,
+    IDashboardPhotoLabelLookup labels,
+    IIntakeArtifactStore artifacts)
+{
+    public async Task ReadAsync(IntakeReceipt receipt, IntakeAssetRecord asset, CancellationToken cancellationToken)
+    {
+        if (!gate.Enabled) return;
+        var prior = await store.FindByAssetAsync(asset.Id, cancellationToken);
+        if (prior is not null && string.Equals(prior.ContentHash, asset.ContentHash, StringComparison.OrdinalIgnoreCase)) return;
+        var labelled = await labels.IsDashboardCaptureAsync(asset.Id, cancellationToken)
+            || DashboardPhotoLabels.IsDashboard(null, receipt.InstructionDraft?.SuggestedPrincipalCode, asset.FileName);
+        DashboardMileageParseResult result;
+        try
+        {
+            var bytes = await artifacts.ReadAsync(asset.StorageKey, cancellationToken);
+            if (bytes is null) result = new(null, DashboardDeclineReason.ArtifactMissing);
+            else if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes.Value.Span)), asset.ContentHash, StringComparison.OrdinalIgnoreCase))
+                result = new(null, DashboardDeclineReason.ArtifactIntegrityFailure);
+            else result = DashboardMileageParser.Parse(engine.Recognize(bytes.Value));
+        }
+        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+        {
+            result = new(null, DashboardDeclineReason.RecognitionFailure);
+        }
+
+        var reading = new DashboardMileageReading(receipt.Id, asset.Id, asset.ContentHash, labelled,
+            result.Read?.Figure, result.Read?.Unit ?? DashboardMileageUnit.Unknown, result.Read?.Line.Confidence,
+            result.DeclineReason, "1", $"dashboard:{receipt.Id:N}:{asset.Id:N}");
+        await store.RecordAsync(reading, cancellationToken);
+    }
+}

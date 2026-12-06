@@ -103,7 +103,8 @@ public sealed class ImageIntakeAutomation(
     IIntakeSubmissionGroupStore? groupStore = null,
     ICaseStaffNotifier? caseNotifier = null,
     RecordedVehicleCaptureReading? captureReadings = null,
-    Pegasus.Core.Triage.ITriageQueries? triageQueries = null) : IImageIntakeAutomation
+    Pegasus.Core.Triage.ITriageQueries? triageQueries = null,
+    DashboardPhotoReader? dashboardReader = null) : IImageIntakeAutomation
 {
     public const string ActorId = "image-intake-automation";
     public const string MatchPolicyKey = "image_registration_match";
@@ -710,6 +711,7 @@ public sealed class ImageIntakeAutomation(
         foreach (var asset in selectedAssets)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (dashboardReader is not null) await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
             if (recordedByAsset.TryGetValue(asset.Id, out var recorded)
                 && string.Equals(recorded.StorageKey, asset.StorageKey, StringComparison.Ordinal)
                 && string.Equals(recorded.ContentHash, asset.ContentHash, StringComparison.OrdinalIgnoreCase))
