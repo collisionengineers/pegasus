@@ -39,6 +39,12 @@
                       LogicalName="Pegasus.Infrastructure.Vision.Models.cct_s_v2_global.onnx" />
     <EmbeddedResource Include="Vision\Models\cct_s_v2_global_plate_config.yaml"
                       LogicalName="Pegasus.Infrastructure.Vision.Models.cct_s_v2_global_plate_config.yaml" />
+    <EmbeddedResource Include="Vision\Models\PP-OCRv6_det_small.onnx"
+                      LogicalName="Pegasus.Infrastructure.Vision.Models.PP-OCRv6_det_small.onnx" />
+    <EmbeddedResource Include="Vision\Models\PP-OCRv6_rec_small.onnx"
+                      LogicalName="Pegasus.Infrastructure.Vision.Models.PP-OCRv6_rec_small.onnx" />
+    <EmbeddedResource Include="Vision\Models\dashboard-models-manifest.json"
+                      LogicalName="Pegasus.Infrastructure.Vision.Models.dashboard-models-manifest.json" />
     <EmbeddedResource Include="Vision\Models\vision-models-manifest.json"
                       LogicalName="Pegasus.Infrastructure.Vision.Models.vision-models-manifest.json" />
     <EmbeddedResource Include="Reports\Fonts\LiberationSans-Regular.ttf"

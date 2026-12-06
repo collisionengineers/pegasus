@@ -1,0 +1,10 @@
+[
+  {"key":"label","lines":[{"text":"Total 02082mi","confidence":0.995,"box":{"left":463,"top":433,"right":556,"bottom":459}}],"figure":2082,"unit":"Miles"},
+  {"key":"adjacent-trip","lines":[{"text":"35790 ml 6930.9","confidence":0.973,"box":{"left":516,"top":460,"right":652,"bottom":504}}],"figure":35790,"unit":"Unknown"},
+  {"key":"decimal","lines":[{"text":"126312.0mls","confidence":0.999,"box":{"left":758,"top":427,"right":842,"bottom":457}}],"figure":126312,"unit":"Miles"},
+  {"key":"unit-typo","lines":[{"text":"002078mles","confidence":0.915,"box":{"left":335,"top":503,"right":453,"bottom":560}}],"figure":2078,"unit":"Miles"},
+  {"key":"colon","lines":[{"text":": 35511 mi","confidence":0.821,"box":{"left":346,"top":339,"right":533,"bottom":404}},{"text":"5012.1 mi","confidence":0.98,"box":{"left":0,"top":395,"right":152,"bottom":457}}],"figure":35511,"unit":"Miles"},
+  {"key":"year","lines":[{"text":"2021","confidence":0.999,"box":{"left":244,"top":166,"right":284,"bottom":183}}],"figure":null,"unit":null},
+  {"key":"plate-number","lines":[{"text":"1155","confidence":0.999,"box":{"left":432,"top":393,"right":515,"bottom":439}}],"figure":null,"unit":null},
+  {"key":"separate-trip","lines":[{"text":"11397.2ml","confidence":0.999,"box":{"left":548,"top":563,"right":693,"bottom":611}},{"text":"32019ml","confidence":0.999,"box":{"left":385,"top":565,"right":502,"bottom":609}}],"figure":32019,"unit":"Unknown"}
+]
