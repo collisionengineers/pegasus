@@ -3436,7 +3436,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             context.WorkMileageDecisions.Add(new()
             {
                 Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1,
-                CheckOutcome = oldCheck, CheckReason = "old-plate-check", ObservationId = Guid.NewGuid(),
+                CheckOutcome = oldCheck, CheckVerdict = oldCheck == "Passed" ? "Passed" : "FailedLow",
+                CheckReason = "old-plate-check", ObservationId = Guid.NewGuid(), FloorMiles = 60000, CeilingMiles = 90000,
                 Decision = "Standing", DecidedAtUtc = now
             });
             await context.SaveChangesAsync();
@@ -3456,6 +3457,37 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             Assert.Equal("CannotCheck", latest.CheckOutcome);
             Assert.Equal("LookupUnavailable", latest.CheckReason);
             Assert.Null(latest.ObservationId);
+            Assert.Equal("CannotCheck", latest.CheckVerdict);
+            Assert.Null(latest.FloorMiles);
+            Assert.Null(latest.CeilingMiles);
+
+            var failedLookup = new VehicleLookupResult("BB22BBB", VehicleLookupOutcome.Unavailable, "fixture", "1", "failed",
+                now, null, null, null, [], new VehicleLookupFailure("dvsa_unavailable", true));
+            await WorkMileageRejudge.ApplyAsync(context, harness.CaseId, harness.CaseId, snapshot.Fields,
+                failedLookup, Guid.NewGuid(), now, default);
+            await context.SaveChangesAsync();
+            latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidateId)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("CannotCheck", latest.CheckVerdict);
+            Assert.Equal("LookupUnavailable", latest.CheckReason);
+            Assert.Null(latest.ObservationId);
+            Assert.Null(latest.FloorMiles);
+            Assert.Null(latest.CeilingMiles);
+
+            var newObservation = Guid.NewGuid();
+            var successfulLookup = new VehicleLookupResult("BB22BBB", VehicleLookupOutcome.Current, "fixture", "1", "success",
+                now, now, now, null,
+                [new MotTestObservation(DateOnly.FromDateTime(now.UtcDateTime), "PASSED", null, 42000, VehicleMileageUnit.Miles)], null);
+            await WorkMileageRejudge.ApplyAsync(context, harness.CaseId, harness.CaseId, snapshot.Fields,
+                successfulLookup, newObservation, now, default);
+            await context.SaveChangesAsync();
+            latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidateId)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Passed", latest.CheckVerdict);
+            Assert.Equal(newObservation, latest.ObservationId);
+            Assert.NotNull(latest.FloorMiles);
+            Assert.NotNull(latest.CeilingMiles);
+            Assert.Equal("42000", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
         }
     }
 
