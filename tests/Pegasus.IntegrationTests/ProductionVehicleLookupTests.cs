@@ -743,9 +743,34 @@ public sealed class ProductionVehicleLookupTests
         Assert.Equal("PASSED", unread.TestStatus);
         Assert.Null(unread.Mileage);
         Assert.Null(unread.MileageUnit);
-        var estimate = MotMileageEstimationPolicy.Estimate(
+        var estimate = MotMileagePackage.Estimate(
             result.MotTests, new DateOnly(2019, 8, 16), result.FirstRegisteredOn);
         Assert.Equal(77_049L, estimate?.Miles);
+    }
+
+    [Fact]
+    public async Task SameDayMotInstantsAndOdometerResultsReachTheSharedEstimator()
+    {
+        using var adapter = CreateWithTests(
+            """{"completedDate":"2026-01-02T09:00:00Z","testResult":"FAILED","odometerValue":"12000","odometerUnit":"MI","odometerResultType":"READ"},{"completedDate":"2026-01-02T15:00:00Z","testResult":"PASSED","odometerValue":"12001","odometerUnit":"MI","odometerResultType":"OK"}""");
+        var result = await adapter.LookupAsync(new VehicleLookupRequest("AB12CDE"), CancellationToken.None);
+        Assert.All(result.MotTests, test => Assert.NotNull(test.CompletedAtUtc));
+        Assert.All(result.MotTests, test => Assert.Equal(
+            CollisionEngineers.VehicleLookup.MotOdometerResultType.Read, test.OdometerResultType));
+        Assert.Equal(12_001L, MotMileagePackage.Estimate(result.MotTests, new DateOnly(2026, 1, 2)).Miles);
+    }
+
+    [Fact]
+    public async Task ASpaceSeparatedMotTimeIsAnInstantAndAPlainDateIsNot()
+    {
+        using var adapter = CreateWithTests(
+            """{"completedDate":"2026-01-02 09:00:00","testResult":"FAILED","odometerValue":"12000","odometerUnit":"MI","odometerResultType":"READ"},{"completedDate":"2026-01-02 15:00:00","testResult":"PASSED","odometerValue":"12001","odometerUnit":"MI","odometerResultType":"READ"},{"completedDate":"2025-01-02","testResult":"PASSED","odometerValue":"2000","odometerUnit":"MI","odometerResultType":"READ"}""");
+        var result = await adapter.LookupAsync(new VehicleLookupRequest("AB12CDE"), CancellationToken.None);
+        var sameDay = result.MotTests.Where(test => test.TestDate == new DateOnly(2026, 1, 2)).ToArray();
+        Assert.Equal(2, sameDay.Length);
+        Assert.Contains(sameDay, test => test.CompletedAtUtc == new DateTimeOffset(2026, 1, 2, 15, 0, 0, TimeSpan.Zero));
+        Assert.Null(Assert.Single(result.MotTests, test => test.TestDate == new DateOnly(2025, 1, 2)).CompletedAtUtc);
+        Assert.Equal(12_001L, MotMileagePackage.Estimate(result.MotTests, new DateOnly(2026, 1, 2)).Miles);
     }
 
     [Theory]

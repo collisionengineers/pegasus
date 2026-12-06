@@ -300,6 +300,26 @@ public sealed class CaseViewsWebTests
         Assert.Equal(CaseWorkSelector.Primary, Assert.Single(store.Saves).Work);
     }
 
+    [Theory]
+    [InlineData("113000")]
+    [InlineData("")]
+    public async Task ARefreshedOpenedPairDoesNotTurnAnUntouchedVehicleBoxIntoStaffMileage(string opened)
+    {
+        var store = new RecordingCaseDetailsStore { AcceptWorkspaceSaves = true };
+        using var workspace = await EnterEditModeAsync(store, services => Substitute<ISaveCaseWorkspace>(services, store));
+        using var saved = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=Save",
+            workspace.MutationForm(Guid.NewGuid().ToString("N"), "Vehicle model corrected",
+                ("section", "vehicle"), ("vehicleModel", "Updated model"),
+                ("vehicleMileage", "68000"), ("vehicleMileageUnit", "miles"),
+                ("mileageOpenedPresent", "true"), ("mileageOpened", opened),
+                ("mileageUnitOpened", "miles"), ("mileageTyped", "false"), ("mileageScriptRan", "true")));
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        var request = Assert.Single(store.Saves);
+        Assert.False(request.MileageTyped);
+        Assert.True(request.MileageUnchangedSinceOpen);
+    }
+
     /// <summary>
     /// One report per work (v29 P4): the Audit view's card carries a.{Case/PO}
     /// and shows the Audit report alone (operator, 2 October 2026); the

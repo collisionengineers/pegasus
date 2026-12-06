@@ -560,6 +560,7 @@
 
     // ---- the edit session: save as you go, heartbeat, catching up ---------
     function caseForm() { return document.getElementById('case-edit-form'); }
+    var mileageRevision = 0;
     function editorFor(control) {
         var form = control.form || (control.closest ? control.closest('form') : null);
         return form && editorLabels[form.getAttribute('id')] ? form : null;
@@ -664,6 +665,11 @@
     document.addEventListener('input', function (event) {
         var control = event.target;
         if (!editorFor(control)) { return; }
+        if (event.isTrusted && control.name === 'vehicleMileage') {
+            mileageRevision += 1;
+            var mileageFlag = caseForm().elements.namedItem('mileageTyped');
+            if (mileageFlag) { mileageFlag.value = 'true'; }
+        }
         // A press on a radio is an input too, and a composite's would wait
         // out the idle and then save.
         if (typedChoice(control)) { return; }
@@ -1648,6 +1654,19 @@
             });
             carryForward(parsed, command);
             markSent(command.sent);
+            if (command.mileageRevision === mileageRevision) {
+                var mileageForm = caseForm();
+                var savedMileageFlag = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
+                if (savedMileageFlag) { savedMileageFlag.value = 'false'; }
+                if (mileageForm) {
+                    var mileageBox = mileageForm.elements.namedItem('vehicleMileage');
+                    var mileageUnit = mileageForm.elements.namedItem('vehicleMileageUnit');
+                    var openedMileage = mileageForm.elements.namedItem('mileageOpened');
+                    var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
+                    if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
+                    if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
+                }
+            }
             if (command.wording && command.wording.panel.isConnected) {
                 command.wording.panel.pegasusWording.landed(command.wording.state);
             }
@@ -1932,7 +1951,9 @@
         var isCommit = !!command && command.editor === 'case-edit-form'
             && record.getAttribute('data-case-editing') === 'true';
         if (isCommit) {
+            body.set('mileageScriptRan', 'true');
             commitInFlight = true;
+            command.mileageRevision = mileageRevision;
             setCommitStatus('saving');
             // Wording left out of the commit was not sent, so a landed commit
             // does not mark it sent: its section still holds it, and no catch

@@ -108,6 +108,27 @@
           "System.IdentityModel.Tokens.Jwt": "6.35.0"
         }
       },
+      "CollisionEngineers.MotMileage": {
+        "type": "Transitive",
+        "resolved": "0.1.0",
+        "contentHash": "fYHJoWjnrP4JrXFZtHSSSfpyOedpcfChAzSt+CFjNsiGNdUKGvXn2cMdCr3uX0nK9lb25e7OU1pwdPNz6TAu0A==",
+        "dependencies": {
+          "CollisionEngineers.VehicleLookup": "0.1.0"
+        }
+      },
+      "CollisionEngineers.Registration": {
+        "type": "Transitive",
+        "resolved": "0.1.0",
+        "contentHash": "9CJsFaebMH32QZ5StGbsaZADnaRFJUu0WdV8KSlkwQCnWmiJSq/ziytzU5Kqus1IHnN6u3OzyVdfj6k1OuOstg=="
+      },
+      "CollisionEngineers.VehicleLookup": {
+        "type": "Transitive",
+        "resolved": "0.1.0",
+        "contentHash": "fBnlHWzcflM2lVKYJJ6CraKBj3KOEp1cn/1Zg/TNwghm9Cb7JZuvudV4fjGfN3Ruz5mUYfd6OZQDiWsPELUKRQ==",
+        "dependencies": {
+          "CollisionEngineers.Registration": "0.1.0"
+        }
+      },
       "DocumentFormat.OpenXml": {
         "type": "Transitive",
         "resolved": "3.5.1",
@@ -701,7 +722,10 @@
         }
       },
       "pegasus.core": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "CollisionEngineers.MotMileage": "[0.1.0, )"
+        }
       },
       "pegasus.infrastructure": {
         "type": "Project",

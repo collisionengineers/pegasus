@@ -1219,6 +1219,23 @@ public sealed partial class EfCaseWorkflowStore(
             }
             workflow.ReportSentEvidenceId = null;
             workflow.ReportSentEvidence = null;
+            var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+            if (snapshot is not null)
+            {
+                var candidateIds = await context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId)
+                    .Select(item => item.Id).ToArrayAsync(cancellationToken);
+                var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
+                    .ToListAsync(cancellationToken);
+                var reconsider = candidateIds.Where(id => history.Where(item => item.CandidateId == id)
+                    .OrderByDescending(item => item.Sequence).FirstOrDefault()?.Decision == "RecordedAfterReportSent").ToArray();
+                if (await WorkMileageWriter.ReconsiderAsync(context, workflow.CaseId, workId, snapshot.Fields, reconsider, now, cancellationToken))
+                {
+                    await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, workflow.CaseId, workId,
+                        CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+                }
+            }
         },
         cancellationToken,
         refuse: workflow =>

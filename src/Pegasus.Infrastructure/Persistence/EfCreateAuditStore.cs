@@ -170,6 +170,10 @@ public sealed class EfCreateAuditStore(
         var opened = AuditPolicy.OpenedFieldPaths(resets);
 
         await CopyDataAsync(context, primary.Id, auditWork.Id, cancellationToken);
+        var reconsiderMileage = await WorkMileageCandidateCopier.CopyAsync(context, primary.Id, auditWork.Id, cancellationToken);
+        var auditData = context.CaseDataSnapshots.Local.Single(item => item.WorkId == auditWork.Id);
+        await WorkMileageWriter.ReconsiderAsync(context, caseEntity.Id, auditWork.Id, auditData.Fields,
+            reconsiderMileage, now, cancellationToken);
         await CopyAssessmentFieldsAsync(
             context, primary.Id, auditWork.Id, opened, resets.OpenValuation, cancellationToken);
         await CopySpecificationsAsync(context, primary.Id, auditWork.Id, resets.OpenRepairSpec, cancellationToken);

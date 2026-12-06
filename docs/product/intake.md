@@ -627,14 +627,10 @@ disagree on a field.
 
 ### Mileage evidence
 
-Vehicle lookup and valuation are not gates. Mileage evidence ranks: a
-staff-entered value; the instruction's text, including a third-party report
-sent with it; OCR of a scanned instruction; a photo link's typed mileage; the
-DVSA-derived estimate. The estimate fills only when nothing higher exists;
-a photo link mileage replaces the estimate and nothing else; an original
-report or filed Audatex estimate fills only an empty mileage
-([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md),
-[photo-capture](photo-capture.md), [estimates](estimates.md)).
+Mileage is a gate into Review; waiting for the vehicle lookup or a
+valuation is not. The work's accepted mileage and the source ladder are
+owned by [vehicle checks and valuations](vehicle-checks-and-valuations.md).
+The customer photo-link route is in [photo capture](photo-capture.md).
 
 ## Intake log and technical actions
 

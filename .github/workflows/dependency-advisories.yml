@@ -10,12 +10,16 @@ on:
   workflow_dispatch:
 
 permissions:
+  packages: read
   contents: read
   issues: write
 
 concurrency:
   group: dependency-advisories
   cancel-in-progress: false
+
+env:
+  NuGetPackageSourceCredentials_collisionengineers: Username=x-access-token;Password=${{ github.token }}
 
 jobs:
   restore:

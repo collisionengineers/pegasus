@@ -1,3 +1,5 @@
+using MotMileageEstimate = CollisionEngineers.MotMileage.MotMileageEstimate;
+using MotMileageEstimateKind = CollisionEngineers.MotMileage.MotMileageEstimateKind;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 

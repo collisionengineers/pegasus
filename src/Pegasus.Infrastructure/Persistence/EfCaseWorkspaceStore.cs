@@ -155,7 +155,13 @@ public sealed class EfCaseWorkspaceStore(
             // page showed empty before the fill is not one staff emptied.
             var (filledNames, replacedInspectionDate) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(
                 context, request.CaseId, request.ExpectedVersion, snapshot.Fields, cancellationToken);
+            var submittedMileage = data.VehicleMileage;
+            var submittedUnit = data.VehicleMileageUnit;
             data = CaseWorkspacePolicy.KeepSystemCaseDataFills(data, beforeData, filledNames);
+            if (request.MileageTyped)
+            {
+                data = data with { VehicleMileage = submittedMileage, VehicleMileageUnit = submittedUnit };
+            }
             if (filledNames.Contains(CaseDataFieldNames.InspectionDate))
             {
                 data = data with
@@ -169,6 +175,10 @@ public sealed class EfCaseWorkspaceStore(
                         replacedInspectionDate)
                 };
             }
+        }
+        if (!request.MileageTyped && request.MileageUnchangedSinceOpen)
+        {
+            data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };
         }
         // The Received date is the Case's, not a work's: either work's own save
         // sets it, except the Inspection's once the Audit exists, whose view
@@ -186,9 +196,15 @@ public sealed class EfCaseWorkspaceStore(
         {
             await ClaimSourceChoice.RequireActiveAsync(context, data.ClaimSourceId, cancellationToken);
         }
-        if (data != beforeData)
+        var staffMileageEdited = request.MileageTyped || data.VehicleMileage != beforeData.VehicleMileage
+            || (data.VehicleMileage is not null && data.VehicleMileageUnit != beforeData.VehicleMileageUnit);
+        if (data != beforeData || staffMileageEdited)
         {
-            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now);
+            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now, staffMileageEdited);
+            if (staffMileageEdited)
+            {
+                await WorkMileageWriter.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now, cancellationToken);
+            }
             if (movesCase)
             {
                 CaseMatchIndexProjector.Apply(
@@ -220,6 +236,8 @@ public sealed class EfCaseWorkspaceStore(
             .ToListAsync(cancellationToken);
         var beforeAssessment = assessmentFields.ToDictionary(
             item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal);
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, registrationBefore, now, cancellationToken);
+        await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, registrationBefore, now, cancellationToken);
         var removedLookupFacts = await CaseDataFieldWriter.RemoveLookupFactsOnRegistrationChangeAsync(
             context, snapshot, registrationBefore, cancellationToken);
         assessmentFields.RemoveAll(item => removedLookupFacts.Contains(item));

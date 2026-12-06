@@ -101,6 +101,96 @@ public sealed class CreateAuditPersistenceTests
         await AssertTheAuditIsAFullCopyAsync(context, harness, audit.Id);
     }
 
+    [Fact]
+    public async Task TheSentBoundaryBelongsToEachWork()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("mileage-sent-boundary"), default);
+        await using var context = await harness.ContextAsync();
+        Assert.True(await WorkMileageSentBoundary.HasSentReportAsync(context, harness.CaseId, harness.CaseId, default));
+        Assert.False(await WorkMileageSentBoundary.HasSentReportAsync(context, harness.CaseId, result.AuditWorkId, default));
+    }
+
+    [Fact]
+    public async Task CreateAuditCopiesMileageCandidatesAndTheirDecisionsToItsOwnWork()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var candidateId = Guid.NewGuid();
+        var now = DateTimeOffset.Parse("2026-11-01T10:00:00+00:00", System.Globalization.CultureInfo.InvariantCulture);
+        await using (var context = await harness.ContextAsync())
+        {
+            context.WorkMileageCandidates.Add(new()
+            {
+                Id = candidateId,
+                WorkId = harness.CaseId,
+                SourceKind = "Document",
+                Rank = 2,
+                SourceIdentity = "report-1",
+                Occurrence = "page-1",
+                Value = 42_000,
+                Unit = "Miles",
+                ObservedAtUtc = now,
+                Qualifier = "Reading",
+                Registration = "AA11AAA",
+                PolicyKey = "test-report",
+                PolicyVersion = 1
+            });
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = candidateId, Sequence = 1,
+                CheckOutcome = "NotCheckedYet", Decision = "Standing", DecidedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("copy-mileage"), default);
+
+        await using var after = await harness.ContextAsync();
+        var copied = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == result.AuditWorkId);
+        Assert.NotEqual(candidateId, copied.Id);
+        Assert.Equal(42_000, copied.Value);
+        Assert.Equal("Miles", copied.Unit);
+        var decision = await after.WorkMileageDecisions.SingleAsync(item => item.CandidateId == copied.Id);
+        Assert.Equal("NotCheckedYet", decision.CheckOutcome);
+        Assert.Equal("Standing", decision.Decision);
+        Assert.True(await after.WorkMileageCandidates.AnyAsync(item => item.Id == candidateId));
+    }
+
+    [Fact]
+    public async Task AuditReconsidersAReadingReceivedAfterTheInspectionWasSent()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.Parse("2026-11-01T10:00:00+00:00", System.Globalization.CultureInfo.InvariantCulture);
+        await using (var context = await harness.ContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(fields);
+            var candidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = "Document", Rank = 2,
+                SourceIdentity = "late-report", DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "report",
+                Occurrence = "reader", Value = 42000, Unit = "Miles", ObservedAtUtc = now, Qualifier = "Reading",
+                PolicyKey = "reader", PolicyVersion = 1
+            };
+            context.WorkMileageCandidates.Add(candidate);
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1, CheckOutcome = "NotCheckedYet",
+                Decision = "RecordedAfterReportSent", DecidedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("reconsider-after-sent"), default);
+        await using var after = await harness.ContextAsync();
+        var fieldsAfter = await after.CaseDataFields.Where(item => item.WorkId == result.AuditWorkId).ToListAsync();
+        Assert.Equal("42000", CaseDataFieldValues.Accepted(fieldsAfter, CaseDataFieldNames.VehicleMileage));
+        var copied = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == result.AuditWorkId && item.SourceIdentity == "late-report");
+        var history = await after.WorkMileageDecisions.Where(item => item.CandidateId == copied.Id).ToListAsync();
+        Assert.DoesNotContain(history, item => item.Decision == "RecordedAfterReportSent");
+        Assert.Equal("Standing", history.OrderByDescending(item => item.Sequence).First().Decision);
+    }
+
     /// <summary>
     /// A Total loss Inspection: the Audit
     /// keeps every guide card with its values but has no valuation Selected,
@@ -735,6 +825,24 @@ public sealed class CreateAuditPersistenceTests
             Assert.Equal(evidence.EvidenceId, primary.ReportSentEvidenceId);
         }
 
+        await using (var context = await harness.ContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == auditWorkId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(fields);
+            var candidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = auditWorkId, SourceKind = "Document", Rank = 2,
+                SourceIdentity = "after-sent", DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "report",
+                Occurrence = "reader", Value = 42000, Unit = "Miles", ObservedAtUtc = now,
+                Qualifier = "Reading", PolicyKey = "reader", PolicyVersion = 1
+            };
+            context.WorkMileageCandidates.Add(candidate);
+            context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1,
+                CheckOutcome = "NotCheckedYet", Decision = "RecordedAfterReportSent", DecidedAtUtc = now });
+            await context.SaveChangesAsync();
+        }
+
         // Unlink asks its state rule (only while Report preparation is active) of the
         // workflow it reads under its lock, so the Case is put back to With Engineer first.
         await harness.ExecuteSqlAsync(
@@ -751,6 +859,12 @@ public sealed class CreateAuditPersistenceTests
             var retained = await context.CaseReportSentEvidence.AsNoTracking().SingleAsync(item => item.Id == evidence.EvidenceId);
             Assert.Equal(evidence.EvidenceId, primary.ReportSentEvidenceId);
             Assert.Equal(harness.CaseId, retained.CaseId);
+            var auditFields = await context.CaseDataFields.Where(item => item.WorkId == auditWorkId).ToListAsync();
+            Assert.Equal("42000", CaseDataFieldValues.Accepted(auditFields, CaseDataFieldNames.VehicleMileage));
+            var reconsidered = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == auditWorkId && item.SourceIdentity == "after-sent");
+            var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == reconsidered.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Standing", latest.Decision);
         }
     }
 
@@ -766,6 +880,20 @@ public sealed class CreateAuditPersistenceTests
         var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-audit-replace"), default);
         await harness.ExecuteSqlAsync(
             $"UPDATE CaseDataFields SET Value = 'Audit Claimant' WHERE WorkId = '{result.AuditWorkId:D}' AND FieldName = '{CaseDataFieldNames.ClaimantName}'");
+        await using (var source = await harness.ContextAsync())
+        {
+            var candidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = "Document", Rank = 2,
+                SourceIdentity = "inspection-late-report", DataSourceKind = CaseDataCodes.IntakeEvidence,
+                DataSourceLabel = "report", Occurrence = "reader", Value = 42000, Unit = "Miles",
+                ObservedAtUtc = DateTimeOffset.UtcNow, Qualifier = "Reading", PolicyKey = "reader", PolicyVersion = 1
+            };
+            source.WorkMileageCandidates.Add(candidate);
+            source.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = candidate.Id,
+                Sequence = 1, CheckOutcome = "NotCheckedYet", Decision = "RecordedAfterReportSent", DecidedAtUtc = DateTimeOffset.UtcNow });
+            await source.SaveChangesAsync();
+        }
         await harness.SeedPrincipalAsync("AUDR");
         var (version, token) = await harness.ClaimAsync("replace-after-audit");
         var replace = new CreateLinkedReplacement(
@@ -795,6 +923,10 @@ public sealed class CreateAuditPersistenceTests
             .Select(item => item.Value)
             .SingleAsync();
         Assert.Equal("Jane Inspection", claimant);
+        var copiedCandidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == replacementCase.Id
+            && item.SourceIdentity == "inspection-late-report");
+        var decisions = await context.WorkMileageDecisions.Where(item => item.CandidateId == copiedCandidate.Id).ToListAsync();
+        Assert.DoesNotContain(decisions, item => item.Decision == "RecordedAfterReportSent");
     }
 
     /// <summary>

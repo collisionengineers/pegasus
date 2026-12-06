@@ -23,6 +23,9 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseIntakeLinkEntity> CaseIntakeLinks => Set<CaseIntakeLinkEntity>();
     internal DbSet<CaseDataSnapshotEntity> CaseDataSnapshots => Set<CaseDataSnapshotEntity>();
     internal DbSet<CaseDataFieldEntity> CaseDataFields => Set<CaseDataFieldEntity>();
+    internal DbSet<WorkMileageCandidateEntity> WorkMileageCandidates => Set<WorkMileageCandidateEntity>();
+    internal DbSet<WorkMileageDecisionEntity> WorkMileageDecisions => Set<WorkMileageDecisionEntity>();
+    internal DbSet<WorkMileageEmptyStateEntity> WorkMileageEmptyStates => Set<WorkMileageEmptyStateEntity>();
     internal DbSet<IntakeManualAssociationEntity> IntakeManualAssociations =>
         Set<IntakeManualAssociationEntity>();
     internal DbSet<IntakeMutationHistoryEntity> IntakeMutationHistory =>
@@ -239,6 +242,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         ContactDirectoryModelConfiguration.Configure(builder);
         InspectionLocationModelConfiguration.Configure(builder);
         CaseDataModelConfiguration.Configure(builder);
+        WorkMileageModelConfiguration.Configure(builder);
         CaseMatchModelConfiguration.Configure(builder);
         VehicleModelConfiguration.Configure(builder);
         CaseWorkModelConfiguration.Configure(builder);
