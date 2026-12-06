@@ -1655,7 +1655,8 @@
             carryForward(parsed, command);
             markSent(command.sent);
             if (command.mileageRevision === mileageRevision) {
-                var savedMileageFlag = caseForm().elements.namedItem('mileageTyped');
+                var mileageForm = caseForm();
+                var savedMileageFlag = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
                 if (savedMileageFlag) { savedMileageFlag.value = 'false'; }
             }
             if (command.wording && command.wording.panel.isConnected) {

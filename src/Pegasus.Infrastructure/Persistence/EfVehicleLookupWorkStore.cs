@@ -257,7 +257,7 @@ internal sealed class EfVehicleLookupWorkStore(
                     estimate.MethodKey == VehicleMileagePolicy.MethodKey ? MileageCandidateSource.ExactMot : MileageCandidateSource.MotEstimate,
                     mileage, VehicleMileageUnit.Miles, CaseDataCodes.VehicleLookup, observationId.ToString("D"),
                     $"{result.Provider}/{result.ProviderVersion}", estimate.MethodKey, estimate.MethodVersion,
-                    recordedAtUtc, result.Registration), cancellationToken);
+                    result.RetrievedAtUtc, result.Registration, RecordedAtUtc: recordedAtUtc), cancellationToken);
         }
         else
         {

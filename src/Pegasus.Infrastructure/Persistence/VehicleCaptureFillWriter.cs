@@ -60,11 +60,14 @@ internal sealed partial class EfVehicleCaptureFill(
                 caseDataFields
                     .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
                     .Select(item => (item.ValueKind, item.Value)));
+            var sourceReceivedAt = await context.IntakeReceipts.Where(item => item.Id == reading.ReceiptId)
+                .Select(item => (DateTimeOffset?)item.ReceivedAtUtc).SingleOrDefaultAsync(cancellationToken) ?? now;
             var mileageApplied = reading.Mileage is { } mileage
                 && await WorkMileageWriter.OfferAsync(context, caseId, workId, caseDataFields,
                     new WorkMileageOffer(MileageCandidateSource.Document, mileage, VehicleMileageUnit.Miles,
                         CaseDataCodes.IntakeEvidence, reading.IntakeAssetId.ToString("D"), reading.SourceLabel,
-                        VehicleCaptureFill.PolicyKey, VehicleCaptureFill.PolicyVersion, now, reading.Registration),
+                        VehicleCaptureFill.PolicyKey, VehicleCaptureFill.PolicyVersion, sourceReceivedAt, reading.Registration,
+                        RecordedAtUtc: now),
                     cancellationToken);
             if (!string.Equals(registration, reading.Registration, StringComparison.Ordinal))
             {

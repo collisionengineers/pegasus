@@ -136,9 +136,10 @@ retained without changing its mileage. An initial report does not close
 that boundary. Inspection and Audit each have their own ladder and evidence.
 
 An explicit staff clear stays empty. A registration correction withdraws
-system figures for the old vehicle. A document carrying a different
-registration is retained and does not fill. A document without a printed
+system figures for the old vehicle. Where an existing document reader supplies a different registration, the
+candidate is retained and does not fill. A document without a printed
 registration can fill: the operator chose “Yes, unless it names another car”.
+The filed-estimate reader does not supply its printed registration.
 A candidate identified as estimated, extrapolated, researched, zero or
 blank is not a document reading. While the lookup has not answered, a document can fill unchecked,
 a dashboard reading waits, and a photo-link entry fills an empty box or
