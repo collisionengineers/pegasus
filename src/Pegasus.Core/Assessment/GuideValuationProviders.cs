@@ -261,17 +261,27 @@ public static class GuideValuationFetchPolicy
         CaseWorkSelector work = CaseWorkSelector.Current)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(registration);
-        var month = new DateOnly(guideMonth.Year, guideMonth.Month, 1);
-        var current = new DateOnly(today.Year, today.Month, 1);
         return Canonical(new(
             caseId,
             source,
-            month > current || ValuationSources.IsValuedTodayOnly(source) ? current : month,
+            LedgerMonth(source, guideMonth, today),
             string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
                 .ToUpperInvariant(),
             mileage,
             mileageUnit?.Trim() ?? string.Empty,
             work));
+    }
+
+    /// <summary>
+    /// The month an ask is kept under: a later month is valued today and filled
+    /// as the current month, and a source valued only as it stands today is
+    /// always the current month's. A card of that month is tied to this ask.
+    /// </summary>
+    public static DateOnly LedgerMonth(ValuationSource source, DateOnly guideMonth, DateOnly today)
+    {
+        var month = new DateOnly(guideMonth.Year, guideMonth.Month, 1);
+        var current = new DateOnly(today.Year, today.Month, 1);
+        return month > current || ValuationSources.IsValuedTodayOnly(source) ? current : month;
     }
 
     /// <summary>

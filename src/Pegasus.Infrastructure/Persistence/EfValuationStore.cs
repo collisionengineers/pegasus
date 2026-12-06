@@ -842,7 +842,7 @@ public sealed class EfValuationStore(
         {
             var replaced = await FindReplacedAsync(context, workId, details, cancellationToken);
             var before = replaced is null ? null : Map(replaced);
-            var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, cancellationToken);
+            var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, Pegasus.Core.LondonCalendar.DateAt(now), cancellationToken);
             if (before is not null && ValuationPolicy.IsUnchanged(details, before.Details))
             {
                 // Nothing new is recorded, but the card's own figures were
@@ -910,6 +910,7 @@ public sealed class EfValuationStore(
         PegasusDbContext context,
         Guid caseId,
         ValuationDetails details,
+        DateOnly today,
         CancellationToken cancellationToken)
     {
         if (details.PricedAtFetchId is not { } answerId
@@ -921,7 +922,9 @@ public sealed class EfValuationStore(
         }
 
         var source = details.Source.ToString();
-        var guideMonth = new DateOnly(month.Year, month.Month, 1);
+        // The ask is kept under its ledger month: a later month's card is the
+        // current month's ask.
+        var guideMonth = GuideValuationFetchPolicy.LedgerMonth(details.Source, month, today);
         return await context.Set<GuideValuationFetchEntity>().AsNoTracking()
             .Where(row => row.Id == answerId
                 && row.CaseId == caseId
