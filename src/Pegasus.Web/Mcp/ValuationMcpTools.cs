@@ -266,7 +266,10 @@ internal sealed class ValuationMcpTools(
                             null,
                             quote.RetailValue,
                             quote.TradeValue,
-                            quote.GuideMonth);
+                            quote.GuideMonth,
+                            // Which ask gave these figures, as the Case page's own
+                            // Get valuation carries it: the card is tied to it.
+                            quote.AnswerId);
                         var saved = await saveCaseWorkspace.ExecuteAsync(
                             new(caseId, expectedVersion, context.Actor, key, reason, token)
                             {

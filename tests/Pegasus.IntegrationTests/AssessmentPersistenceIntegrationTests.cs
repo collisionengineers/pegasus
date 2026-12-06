@@ -2140,7 +2140,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         await ledger.ReleaseAsync(key, claim!, CancellationToken.None);
         var second = await ledger.TryClaimAsync(key, actor, now, expires, CancellationToken.None);
         Assert.NotNull(second);
-        await ledger.MarkAnsweredAsync(key, second, now, CancellationToken.None);
+        await ledger.MarkAnsweredAsync(key, second, 17717m, 15600m, key.GuideMonth, now, CancellationToken.None);
         await ledger.ReleaseAsync(key, second, CancellationToken.None);
         Assert.Null(await ledger.TryClaimAsync(key, actor, now.AddHours(1), now.AddHours(2), CancellationToken.None));
 
@@ -2153,6 +2153,652 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             $"SELECT COUNT(*) FROM GuideValuationFetches WHERE CaseId = '{caseId:D}' AND Mileage = 42000 AND State = N'Answered' AND AnsweredAtUtc IS NOT NULL"));
         Assert.Equal(1, await harness.Database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM GuideValuationFetches WHERE CaseId = '{caseId:D}' AND Mileage = 43000 AND State = N'Asking'"));
+    }
+
+    /// <summary>
+    /// A mileage that goes from A to B and back to A is asked again at A once
+    /// the Case's card holds B's answer, and every answer stays with the mileage
+    /// and unit it was asked at and the figures it gave. A card is tied to the
+    /// answer it is recorded with; the answer the card holds, and an answer
+    /// asked after the card, are not asked again.
+    /// </summary>
+    [Fact]
+    public async Task AGuideValuationAskAtAnEarlierMileageIsAskedAgainOnceTheCardMovedOn()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-reask-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var actor = harness.EngineerActor;
+        var month = new DateOnly(2031, 5, 1);
+        var a = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
+        var b = a with { Mileage = 43_000 };
+        var c = a with { Mileage = 44_000 };
+
+        async Task<string?> AnswerAsync(GuideValuationFetchKey key, decimal retail, int minute)
+        {
+            var at = now.AddMinutes(minute);
+            var claim = await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
+            if (claim is not null)
+            {
+                Assert.NotNull(
+                    await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None));
+            }
+
+            return claim;
+        }
+
+        async Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync() =>
+            await ledger.AnswersAsync(caseId, CancellationToken.None);
+
+        // Nobody has saved A: asking it again is refused, as it always was.
+        Assert.NotNull(await AnswerAsync(a, 17_000m, 0));
+        Assert.Null(await AnswerAsync(a, 17_000m, 1));
+
+        // The Case save records A's figures as the card, with the ask that gave
+        // them: the card is A's answer.
+        var card = new ValuationDetails(
+            ValuationSource.Glasses,
+            new DateOnly(2031, 5, 6),
+            new TimeOnly(11, 30),
+            null,
+            17_000m,
+            16_000m,
+            month,
+            Assert.Single(await AnswersAsync()).Id);
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            caseId,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "guide-valuation-reask-card",
+            card,
+            now,
+            CancellationToken.None));
+        var first = Assert.Single(await AnswersAsync());
+        var cardId = Assert.Single(first.CardIds);
+        Assert.Null(await AnswerAsync(a, 17_000m, 2));
+
+        // B is asked at another mileage, and not asked again while nobody saves it,
+        // nor is A asked for while the card still holds A.
+        Assert.NotNull(await AnswerAsync(b, 16_500m, 3));
+        Assert.Null(await AnswerAsync(b, 16_500m, 4));
+        Assert.Null(await AnswerAsync(a, 17_000m, 5));
+
+        // The card is saved with B's figures, so it is B's answer and has moved on from A.
+        var second = (await AnswersAsync()).Single(answer => answer.Mileage == 43_000);
+        await harness.Database.ExecuteAsync(
+            $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{second.Id:D}' WHERE Id = '{cardId:D}'");
+        // A live claim holds back an ask of the same key, and an ask that
+        // answered no figures leaves the answer it was taken over from.
+        var reasked = await ledger.TryClaimAsync(a, actor, now.AddMinutes(6), now.AddMinutes(16), CancellationToken.None);
+        Assert.NotNull(reasked);
+        Assert.Null(await ledger.TryClaimAsync(a, actor, now.AddMinutes(7), now.AddMinutes(17), CancellationToken.None));
+        await ledger.ReleaseAsync(a, reasked, CancellationToken.None);
+        Assert.Contains(await AnswersAsync(), answer => answer.Mileage == 42_000 && answer.RetailValue == 17_000m);
+        Assert.NotNull(await AnswerAsync(a, 17_100m, 8));
+        Assert.Null(await AnswerAsync(a, 17_100m, 9));
+
+        // Another ask giving the card's own figures does not tie the card: only a save does.
+        Assert.NotNull(await AnswerAsync(c, 16_500m, 10));
+        var answers = await AnswersAsync();
+        long[] mileages = [43_000, 42_000, 44_000];
+        Assert.Equal(mileages, answers.Select(answer => answer.Mileage));
+        decimal[] retails = [16_500m, 17_100m, 16_500m];
+        Assert.Equal(retails, answers.Select(answer => answer.RetailValue!.Value));
+        Assert.All(answers, answer => Assert.Equal("miles", answer.MileageUnit));
+        Assert.Equal([cardId], answers.Single(answer => answer.Mileage == 43_000).CardIds);
+        Assert.Empty(answers.Single(answer => answer.Mileage == 44_000).CardIds);
+    }
+
+    /// <summary>
+    /// The same whole miles is one paid ask however its unit was written: one
+    /// answer, stored before keys were in miles with an empty unit, is not paid
+    /// for again at "Miles", "miles " or its kilometres, and a new answer is
+    /// stored in miles so the other spellings find it.
+    /// </summary>
+    [Fact]
+    public async Task TheSameWholeMilesIsAskedOnceWhateverItsUnitText()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-unit-text-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var actor = harness.EngineerActor;
+        var month = new DateOnly(2031, 5, 1);
+        GuideValuationFetchKey KeyOf(long mileage, string unit) =>
+            new(caseId, ValuationSource.Glasses, month, "AB12CDE", mileage, unit);
+
+        async Task<string?> ClaimAsync(GuideValuationFetchKey key, int minute)
+        {
+            var at = now.AddMinutes(minute);
+            return await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
+        }
+
+        // One answer written before keys were in miles: an empty unit.
+        await harness.Database.ExecuteAsync(
+            $"INSERT INTO GuideValuationFetches (Id, CaseId, Source, GuideMonth, Registration, Mileage, MileageUnit, State, ClaimToken, ClaimExpiresAtUtc, ActorSubjectId, AnsweredAtUtc, RetailValue, TradeValue) VALUES (NEWID(), '{caseId:D}', N'Glasses', '2031-05-01', N'AB12CDE', 50000, N'', N'Answered', REPLICATE('a', 32), '{now:O}', N'test', '{now:O}', 17000, 16000)");
+
+        Assert.Null(await ClaimAsync(KeyOf(50_000, string.Empty), 20));
+        Assert.Null(await ClaimAsync(KeyOf(50_000, "Miles"), 21));
+        Assert.Null(await ClaimAsync(KeyOf(50_000, "miles "), 22));
+        Assert.Null(await ClaimAsync(KeyOf(80_467, "km"), 23));
+        Assert.Equal(1, await harness.Database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM GuideValuationFetches WHERE CaseId = '{caseId:D}'"));
+
+        // Another mileage is another ask, stored in whole miles; the other
+        // spellings of it then find that row.
+        var other = await ClaimAsync(KeyOf(80_467, "km"), 24);
+        Assert.Null(other);
+        var claimed = await ClaimAsync(KeyOf(51_000, "Miles"), 25);
+        Assert.NotNull(claimed);
+        Assert.Null(await ClaimAsync(KeyOf(51_000, string.Empty), 26));
+        Assert.Equal(1, await harness.Database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM GuideValuationFetches WHERE CaseId = '{caseId:D}' AND Mileage = 51000 AND MileageUnit = N'miles'"));
+    }
+
+    /// <summary>
+    /// An answer fetched on the last day of a London month and saved on the first
+    /// of the next keeps its card's link: the save compares nothing that drifts
+    /// with the clock (the ask's month is as it was keyed at the fetch), so the
+    /// card is tied to its own answer for Glass's, whose later month is the
+    /// current month's ask, and for CAP, which is always the current month's.
+    /// </summary>
+    [Theory]
+    [InlineData(AutomaticRequestKind.GlassesValuation, "2031-04-01")]
+    [InlineData(AutomaticRequestKind.CapValuation, "2031-01-01")]
+    public async Task ACardFetchedAtTheEndOfAMonthAndSavedInTheNextKeepsItsLink(
+        AutomaticRequestKind kind, string cardMonth)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync($"guide-valuation-month-end-accept-{kind}");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var source = AutomaticRequestPolicy.Source(kind)!.Value;
+        var fetchedAt = new DateTimeOffset(2031, 1, 31, 23, 30, 0, TimeSpan.Zero);
+        var savedAt = fetchedAt.AddHours(1);
+        // The ask is keyed in January, as it was made.
+        var key = new GuideValuationFetchKey(caseId, source, new DateOnly(2031, 1, 1), "AB12CDE", 42_000, "miles");
+        var claim = await ledger.TryClaimAsync(
+            key, harness.EngineerActor, fetchedAt, fetchedAt.AddMinutes(10), CancellationToken.None);
+        // The guide quoted a later month for Glass's; CAP quotes the month it was asked in.
+        var quotedMonth = DateOnly.Parse(cardMonth, System.Globalization.CultureInfo.InvariantCulture);
+        var answer = await ledger.MarkAnsweredAsync(
+            key, claim!, 17_000m, 16_000m, quotedMonth, fetchedAt, CancellationToken.None);
+        Assert.NotNull(answer);
+
+        // The card the save writes names the answer it was priced from, in the
+        // month the guide answered (a later month for Glass's; CAP's is today's).
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            caseId,
+            AutomaticRequestPolicy.Actor(kind),
+            $"guide-valuation-month-end-card-{kind}",
+            new ValuationDetails(
+                source,
+                new DateOnly(2031, 2, 1),
+                new TimeOnly(0, 30),
+                null,
+                17_000m,
+                16_000m,
+                DateOnly.Parse(cardMonth, System.Globalization.CultureInfo.InvariantCulture),
+                answer),
+            savedAt,
+            CancellationToken.None));
+
+        Assert.Equal(1, await harness.Database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseValuations WHERE PricedAtFetchId = '{answer:D}'"));
+    }
+
+    /// <summary>
+    /// An answer fetched for one month is never tied to another month's card,
+    /// whatever its figures: a save that posts the answer id of April's ask with
+    /// May's card of the same figures leaves May's card unlinked.
+    /// </summary>
+    [Fact]
+    public async Task AnAnswerForOneMonthIsNotTiedToAnotherMonthsCard()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-other-month-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var key = new GuideValuationFetchKey(
+            caseId, ValuationSource.Glasses, new DateOnly(2031, 1, 1), "AB12CDE", 42_000, "miles");
+        var claim = await ledger.TryClaimAsync(
+            key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
+        var april = await ledger.MarkAnsweredAsync(
+            key, claim!, 17_000m, 16_000m, new DateOnly(2031, 4, 1), now, CancellationToken.None);
+
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            caseId,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "guide-valuation-other-month-card",
+            new ValuationDetails(
+                ValuationSource.Glasses,
+                new DateOnly(2031, 5, 6),
+                new TimeOnly(11, 30),
+                null,
+                17_000m,
+                16_000m,
+                new DateOnly(2031, 5, 1),
+                april),
+            now,
+            CancellationToken.None));
+
+        Assert.Equal(0, await harness.Database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseValuations WHERE PricedAtFetchId = '{april:D}'"));
+    }
+
+    /// <summary>
+    /// An answer a card of either work still holds is never asked again: an
+    /// Inspection's card at A stays when its copy on the Audit moves on to B, so
+    /// pressing A does not pay for A again until no card holds it.
+    /// </summary>
+    [Fact]
+    public async Task AnAnswerAnyWorksCardStillHoldsIsNotAskedAgain()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-two-works-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var actor = harness.EngineerActor;
+        var month = new DateOnly(2031, 5, 1);
+        var a = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
+        var b = a with { Mileage = 43_000 };
+
+        async Task<Guid?> AskAsync(GuideValuationFetchKey key, decimal retail, int minute)
+        {
+            var at = now.AddMinutes(minute);
+            var claim = await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
+            return claim is null
+                ? null
+                : await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None);
+        }
+
+        var answerA = await AskAsync(a, 17_000m, 0);
+        Assert.NotNull(answerA);
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            caseId,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "guide-valuation-two-works-card",
+            new ValuationDetails(
+                ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, month, answerA),
+            now,
+            CancellationToken.None));
+
+        // Create audit copies the card with its reference.
+        var auditId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = auditId,
+                CaseId = caseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = now
+            });
+            context.CaseValuations.Add(new CaseValuationEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = auditId,
+                Source = nameof(ValuationSource.Glasses),
+                Date = new DateOnly(2031, 5, 6),
+                Time = new TimeOnly(11, 30),
+                GuideMonth = month,
+                RetailValue = 17_000m,
+                TradeValue = 16_000m,
+                PricedAtFetchId = answerA,
+                RecordedBy = "test",
+                RecordedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // The Audit is valued at B and saved; the Inspection's card still holds A.
+        var answerB = await AskAsync(b, 16_500m, 1);
+        Assert.NotNull(answerB);
+        await harness.Database.ExecuteAsync(
+            $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{answerB:D}' WHERE WorkId = '{auditId:D}'");
+        Assert.Null(await AskAsync(a, 17_000m, 2));
+
+        // Once the Inspection's card has moved on too, A is asked again.
+        await harness.Database.ExecuteAsync(
+            $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{answerB:D}' WHERE WorkId = '{caseId:D}'");
+        Assert.NotNull(await AskAsync(a, 17_100m, 3));
+    }
+
+    /// <summary>
+    /// An automatic request keeps the work it began on: the Audit becoming
+    /// current after it began changes neither the work its card is recorded on
+    /// nor the work its outcome is stored with.
+    /// </summary>
+    [Fact]
+    public async Task AnAutomaticRequestKeepsTheWorkItBeganOnWhenAnAuditBecomesCurrent()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-work-pin-accept-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+
+        var begunOn = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
+        Assert.Equal(caseId, begunOn);
+
+        var auditId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = auditId,
+                CaseId = caseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            begunOn!.Value,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "automatic-valuation-work-pin-card",
+            new ValuationDetails(
+                ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, new DateOnly(2031, 5, 1)),
+            now,
+            CancellationToken.None));
+        await store.CompleteAutomaticAsync(
+            request.WorkItemId, AutomaticRequestOutcome.Recorded, null, now, CancellationToken.None);
+
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(caseId, Assert.Single(read.CaseValuations.AsNoTracking()).WorkId);
+        Assert.Equal(
+            caseId,
+            (await read.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId)).WorkId);
+    }
+
+    /// <summary>
+    /// A card is stored with the ask it carries only while its figures are the
+    /// figures that ask gave: a card edited after its fetch, or posted with an
+    /// ask that gave other figures, is stored untied and so unknown.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACardIsTiedToTheAskItCarriesOnlyWhileItsFiguresAreThatAsks(bool figuresAgree)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-tie-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var month = new DateOnly(2031, 5, 1);
+        var key = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
+        var claim = await ledger.TryClaimAsync(key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
+        var answerId = await ledger.MarkAnsweredAsync(key, claim!, 17_000m, 16_000m, key.GuideMonth, now, CancellationToken.None);
+
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            caseId,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "guide-valuation-tie-card",
+            new ValuationDetails(
+                ValuationSource.Glasses,
+                new DateOnly(2031, 5, 6),
+                new TimeOnly(11, 30),
+                null,
+                figuresAgree ? 17_000m : 17_717m,
+                16_000m,
+                month,
+                answerId),
+            now,
+            CancellationToken.None));
+
+        var answer = Assert.Single(await ledger.AnswersAsync(caseId, CancellationToken.None));
+        Assert.Equal(figuresAgree ? 1 : 0, answer.CardIds.Count);
+    }
+
+    /// <summary>
+    /// A valuation request is held, a counted minute at a time, while a current
+    /// version of a file of the receipt that created the Case, still filing or
+    /// filed, has no reading outcome (D13); a picture, a file that failed to file,
+    /// a file of another receipt, or one already read, does not hold it, and a
+    /// wait for another reason is not counted.
+    /// </summary>
+    [Fact]
+    public async Task AValuationRequestWaitsForTheFilesOfTheReceiptThatCreatedTheCase()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-reading-accept-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+
+        async Task<AutomaticRequestTarget> TargetAsync() =>
+            (await store.ReadAutomaticTargetAsync(caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!;
+
+        // The receipt's files are filed when its custody work completes, so until
+        // that work has finished the files that arrived with the Case are unread.
+        Assert.True((await TargetAsync()).DocumentsUnread);
+        await harness.Database.ExecuteAsync(
+            $"UPDATE ExternalWorkItems SET State = 'processing' WHERE Id = (SELECT CustodyWorkId FROM CaseIntakeLinks WHERE CaseId = '{caseId:D}')");
+        Assert.True((await TargetAsync()).DocumentsUnread);
+        await harness.Database.ExecuteAsync(
+            $"UPDATE ExternalWorkItems SET State = 'completed' WHERE Id = (SELECT CustodyWorkId FROM CaseIntakeLinks WHERE CaseId = '{caseId:D}')");
+        Assert.False((await TargetAsync()).DocumentsUnread);
+
+        var hash = new string('a', 64);
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.Add(new IntakeAssetEntity
+            {
+                Id = Guid.NewGuid(),
+                IntakeReceiptId = harness.ReceiptId,
+                SourceLabel = "estimate.pdf",
+                FileName = "estimate.pdf",
+                MediaType = "application/pdf",
+                Kind = "attachment",
+                Disposition = "attached",
+                ContentLength = 10,
+                // Mail intake records a hash in capitals; custody in lower case.
+                ContentHash = hash.ToUpperInvariant(),
+                StorageKey = "test/estimate"
+            });
+            context.Add(new CaseDocumentEntity { Id = documentId, CaseId = caseId, Ordinal = 1, SourceOccurrenceIdentity = "test-estimate-document" });
+            context.Add(new DocumentVersionEntity
+            {
+                Id = versionId,
+                DocumentId = documentId,
+                Version = 1,
+                FileName = "estimate.pdf",
+                MediaType = "application/pdf",
+                ContentLength = 10,
+                Sha256 = hash,
+                BoxFileId = "box-file-1",
+                BoxVersionId = "box-version-1",
+                CustodyStatus = DocumentCustodyStatus.Confirmed,
+                CreatedAtUtc = now,
+                CreatedBy = "test",
+                IsCurrent = true
+            });
+            context.Add(new DocumentOccurrenceEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = caseId,
+                DocumentId = documentId,
+                VersionId = versionId,
+                Ordinal = 1,
+                SourceOccurrenceIdentity = "test-estimate",
+                RecordedAtUtc = now,
+                OperationKey = "test-estimate-occurrence"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // A picture counts as read while the dashboard reader is off.
+        var pictureId = Guid.NewGuid();
+        var pictureVersionId = Guid.NewGuid();
+        var pictureHash = new string('b', 64);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.Add(new IntakeAssetEntity
+            {
+                Id = Guid.NewGuid(),
+                IntakeReceiptId = harness.ReceiptId,
+                SourceLabel = "photo.jpg",
+                FileName = "photo.jpg",
+                MediaType = "image/jpeg",
+                Kind = "attachment",
+                Disposition = "attached",
+                ContentLength = 10,
+                ContentHash = pictureHash,
+                StorageKey = "test/photo"
+            });
+            context.Add(new CaseDocumentEntity { Id = pictureId, CaseId = caseId, Ordinal = 2, SourceOccurrenceIdentity = "test-photo-document" });
+            context.Add(new DocumentVersionEntity
+            {
+                Id = pictureVersionId,
+                DocumentId = pictureId,
+                Version = 1,
+                FileName = "photo.jpg",
+                MediaType = "image/jpeg",
+                ContentLength = 10,
+                Sha256 = pictureHash,
+                BoxFileId = "box-file-2",
+                BoxVersionId = "box-version-2",
+                CustodyStatus = DocumentCustodyStatus.Pending,
+                CreatedAtUtc = now,
+                CreatedBy = "test",
+                IsCurrent = true
+            });
+            context.Add(new DocumentOccurrenceEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = caseId,
+                DocumentId = pictureId,
+                VersionId = pictureVersionId,
+                Ordinal = 2,
+                SemanticRole = DocumentSemanticRole.Image,
+                SourceOccurrenceIdentity = "test-photo",
+                RecordedAtUtc = now,
+                OperationKey = "test-photo-occurrence"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // The estimate holds the request while it is unread; the picture, with
+        // no outcome of its own, does not hold it once the estimate is read.
+        Assert.True((await TargetAsync()).DocumentsUnread);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.IsRecognisedEstimate, true), CancellationToken.None);
+        }
+
+        Assert.False((await TargetAsync()).DocumentsUnread);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.IsRecognisedEstimate, (bool?)null), CancellationToken.None);
+        }
+
+        // A file still being filed is not yet read; one that failed to file never will be.
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.CustodyStatus, DocumentCustodyStatus.Failed),
+                    CancellationToken.None);
+        }
+
+        Assert.False((await TargetAsync()).DocumentsUnread);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.CustodyStatus, DocumentCustodyStatus.Pending),
+                    CancellationToken.None);
+        }
+
+        var unread = await TargetAsync();
+        Assert.True(unread.DocumentsUnread);
+        Assert.Equal(0, unread.ReadingWaits);
+        Assert.True(AutomaticRequestPolicy.WaitsForReading(AutomaticRequestKind.GlassesValuation, unread));
+
+        // Only a wait for the files is counted.
+        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(1), true, CancellationToken.None);
+        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(2), true, CancellationToken.None);
+        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(3), false, CancellationToken.None);
+        Assert.Equal(2, (await TargetAsync()).ReadingWaits);
+
+        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(4), true, CancellationToken.None);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.ExternalWorkItems
+                .Where(item => item.Id == request.WorkItemId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.AttemptCount, AutomaticRequestPolicy.ReadingWaitLimit),
+                    CancellationToken.None);
+        }
+
+        Assert.False(AutomaticRequestPolicy.WaitsForReading(AutomaticRequestKind.GlassesValuation, await TargetAsync()));
+
+        // A read file, whatever the answer, no longer holds the request.
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.IsRecognisedEstimate, false), CancellationToken.None);
+        }
+
+        Assert.False((await TargetAsync()).DocumentsUnread);
+    }
+
+    /// <summary>
+    /// A request settled as not valued keeps the provider's typed reason and the
+    /// work it was made for, on its own row; any other outcome keeps none.
+    /// </summary>
+    [Theory]
+    [InlineData(AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.NoVehicleData, "NoVehicleData")]
+    [InlineData(AutomaticRequestOutcome.Unavailable, null, null)]
+    [InlineData(AutomaticRequestOutcome.NotValued, null, null)]
+    public async Task ASettledAutomaticRequestKeepsTheTypedReasonAndTheWork(
+        AutomaticRequestOutcome outcome, GuideValuationNotValuedReason? reason, string? stored)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-reason-accept-case");
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        Assert.NotNull(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+
+        await store.CompleteAutomaticAsync(request.WorkItemId, outcome, reason, now, CancellationToken.None);
+
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var work = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+        Assert.Equal(outcome.ToString(), work.FailureCode);
+        Assert.Equal(stored, work.FailureReason);
+        Assert.Equal(accepted.Identity.CaseId, work.WorkId);
     }
 
     /// <summary>
@@ -2206,14 +2852,14 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             15600m,
             new DateOnly(2031, 5, 1));
         var actor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
-        Assert.True(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
-        Assert.False(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+        Assert.NotNull(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+        Assert.Null(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
         Assert.True(await store.RecordAutomaticAsync(
-            caseId, actor, "automatic-valuation:first", card, now, CancellationToken.None));
+            caseId, caseId, actor, "automatic-valuation:first", card, now, CancellationToken.None));
         Assert.False(await store.RecordAutomaticAsync(
-            caseId, actor, "automatic-valuation:again", card, now, CancellationToken.None));
+            caseId, caseId, actor, "automatic-valuation:again", card, now, CancellationToken.None));
         await store.CompleteAutomaticAsync(
-            request.WorkItemId, AutomaticRequestOutcome.Recorded, now, CancellationToken.None);
+            request.WorkItemId, AutomaticRequestOutcome.Recorded, null, now, CancellationToken.None);
         Assert.Empty(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
 
         await using (var context = await harness.Factory.CreateDbContextAsync())

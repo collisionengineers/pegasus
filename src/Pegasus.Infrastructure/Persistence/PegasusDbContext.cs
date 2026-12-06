@@ -1485,6 +1485,14 @@ internal sealed class ExternalWorkItemEntity
     public string? ExternalReceipt { get; set; }
     public string? FailureCode { get; set; }
     public string? FailureReason { get; set; }
+
+    /// <summary>
+    /// The work an automatic request was made for, set when the request
+    /// settles; null for any other kind of work and for a request settled
+    /// before it was kept. With <see cref="FailureReason"/> it holds a guide's
+    /// typed not-valued reason.
+    /// </summary>
+    public Guid? WorkId { get; set; }
     public string? CaseRootCreationToken { get; set; }
     public string? AuditFolderCreationToken { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }

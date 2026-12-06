@@ -678,6 +678,22 @@
         // commit after the idle.
         if (!event.isTrusted || control.type === 'hidden' || compositeOf(control)) { scheduleCommit(); }
     });
+    // A guide card's figures stand as the ask that gave them only while they
+    // are those figures: a person's own edit of the retail, the trade or the
+    // month leaves the card tied to no ask. The fill from Get valuation is a
+    // script's event, never trusted, so it keeps the link it has just set.
+    function forgetPricedAtOnEdit(event) {
+        var control = event.target;
+        if (!event.isTrusted || !control || !control.matches
+            || !control.matches('[data-valuation-retail], [data-valuation-trade], [data-valuation-entry-month]')) {
+            return;
+        }
+        var card = control.closest('[data-valuation-entry]');
+        var pricedAt = card ? card.querySelector('[data-valuation-priced-at]') : null;
+        if (pricedAt) { pricedAt.value = ''; }
+    }
+    document.addEventListener('input', forgetPricedAtOnEdit);
+    document.addEventListener('change', forgetPricedAtOnEdit);
     document.addEventListener('focusout', function (event) {
         if (commitTimer === null) { return; }
         var host = compositeOf(event.target);
@@ -1814,6 +1830,15 @@
         // The whole record drawn afresh leaves no section to follow a save.
         if (!keepSections) { redrawWanted = false; }
         if (commitLanded) {
+            // The commit has carried what it carried: a card of a section that
+            // was not drawn afresh no longer holds the ask it sent. A box a
+            // fill set after the commit was sent still holds its own ask.
+            (command.sent || []).forEach(function (state) {
+                var box = state.control;
+                if (box.matches && box.matches('[data-valuation-priced-at]') && box.value === state.value) {
+                    box.value = '';
+                }
+            });
             setCommitStatus('saved', clockNow());
             // The sections showing what the save changed follow it.
             redrawWanted = true;
@@ -4208,6 +4233,10 @@
                         fill(card, '[data-valuation-retail]', answer.retail);
                         fill(card, '[data-valuation-trade]', answer.trade);
                         fill(card, '[data-valuation-entry-month]', answer.guideMonth);
+                        // Which ask gave these figures, so the save can say what
+                        // the card was priced by; the box carries no words.
+                        var pricedAt = card.querySelector('[data-valuation-priced-at]');
+                        if (pricedAt) { pricedAt.value = answer.answerId || ''; }
                         // The section chooses the card while it is the last
                         // decision, and the calculation follows the new
                         // figures. The Engineer's Value box is left as it

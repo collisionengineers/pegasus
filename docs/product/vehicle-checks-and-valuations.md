@@ -23,8 +23,9 @@ The dashboard reader is switched off. The operator chose “Every photo on a Cas
   range or an abstention does not fill a mileage.
 - Run Experian check writes approved wording into the Vehicle history text,
   which the report prints verbatim.
-- Get valuation asks a paid guide source once per Case, guide month,
-  registration and mileage; Glass's, Brego and Cazana also file their own
+- Get valuation asks a paid guide source once for each registration and
+  mileage, and again at an earlier mileage once the card has moved on to a
+  later answer; Glass's, Brego and Cazana also file their own
   PDF report and fill an empty VIN, CAP files neither.
 - A plate read from a photograph is a suggestion until a person confirms
   it, except a confident unambiguous read at the 0.80 bar.
@@ -403,22 +404,64 @@ directly.
 - Glass's valuation and Glass's repair estimating are separate systems; the
   valuation source and the estimate import source are never merged.
 
-### Asking once
+### Asking once, and asking again
 
-Each connected source is asked once per Case, guide month, accepted
-registration and accepted mileage, whoever presses, so a repeated press
-costs nothing.
+A source is not asked again for a registration and mileage it has answered,
+whoever presses, so a repeated press costs nothing. The mileage may change in
+any order: asking again at the new mileage is allowed, and so is asking at an
+earlier mileage again once the Case's card has moved on to a later answer (A,
+then B, then A). "We need to make sure this is allowed on valuations as well
+when the mileage changes" (operator, 6 December 2026). An answer nobody saved,
+the answer the card holds, and an ask at a mileage that has not changed (on
+either work) are not asked again, as before.
 
+- The ledger keeps one row for each Case, source, guide month, registration and
+  mileage (as it always has), with its unit and the retail and trade figures
+  that came back. The same mileage is one definition for the ask and for a
+  card's pricing: whole miles, an empty unit being miles, so 50,000 miles with
+  no unit, "Miles" and its 80,467 kilometres are one ask. New rows are kept in
+  whole miles; a row written before keeps its own unit and is still found by
+  its whole miles. Asking a key again takes its row over and replaces its
+  figures; the row is never removed, and a failed ask leaves the old answer.
+- A card is tied to the answer its figures were fetched by: Get valuation
+  returns the ask's id with the figures, the card carries it into the Case
+  save, and the save stores it on the card while the card still holds exactly
+  that ask's figures. Nothing is matched by figures. A key is asked again only
+  once a card of the Case, for the source and month, is tied to a later answer
+  than its own and no card of either work still holds it (an Inspection's card
+  at A stays when its copy on the Audit moves on to B). Every route that
+  records a fetched figure carries the ask: the Case page, the automatic
+  request and the connector's Get valuation. An answer from before the ledger kept the figures is never
+  asked again.
 - A month after the current one counts as the current month's ask, and every
-  CAP ask is the current month's.
+  CAP ask is the current month's; a card of such a month is tied to that ask.
+  The month the provider is asked for is as it always was.
 - Only an answer with figures uses the ask. A source that cannot answer, or
   cannot value the vehicle, may be asked again.
-- A corrected accepted registration or mileage allows each source and month
-  one more ask.
-- Two presses at once ask once: the ask is claimed before the provider is
-  called.
+- Two presses at once ask once: a work's source and month holds one claim at a
+  time, taken before the provider is called and lapsing after ten minutes if
+  its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
   nothing and the card says "{Source} has already been asked for this Case."
+
+### What a card was priced at
+
+A card is tied to the ask that priced it by a link stored on the card when a
+fetched valuation is saved (or recorded by the automatic request): the ask
+Get valuation returned with the figures now on the card. Its mileage and unit are what the card was
+priced at. A card nothing ties is unknown, never assumed current or out of
+date: a card typed by hand or changed after its fetch (changing the figures
+unties it), and a card from before the ledger kept the figures. A work that
+copies its cards (an Audit) copies the link.
+
+A latest card of a source is priced at another mileage when its priced mileage
+and the work's accepted mileage, both in whole miles, differ. This is carried
+on the Case's Next action as the sources to ask again
+(`CaseNextActionStep.ValuationsToAskAgain`); the step offers nothing and says
+nothing yet. "If the mileage changes the next action on the case should be
+advising it and offering a re-lookup" (operator, 6 December 2026): the words,
+and where the entry stands among the other steps, are the operator's to give.
+No second paid ask is ever made automatically.
 
 ### Notices on the card
 
@@ -527,6 +570,28 @@ beside the automatic lookup: one per source per Case, ever.
 - It waits until the Case's registration and mileage are both accepted, so a
   mileage the lookup fills is the one valued, and while anyone holds the
   Case's edit lease. Waiting requests are read again each minute.
+- It also waits for the files that arrived with the Case to be read. While the
+  custody work of the receipt that created the Case has not finished (completed
+  or failed) the request holds, because that work is what files the receipt's
+  attachments as case documents. Once it has, a current version, still filing
+  or filed, of a file of that receipt (found by the hash of its bytes) whose
+  reading outcome is still empty holds it. While the dashboard reader is off, a
+  picture counts as read: nothing waits on it, and the reader's outcomes join
+  this wait when that reader is switched on. The outcome is the Worker's estimate recognition
+  (`IsRecognisedEstimate`, recorded for every such version whatever the
+  file), and a version is recognised only after what its estimate states (the
+  mileage among it) has been recorded on the Case, so the wait never opens
+  before the mileage is there. "Wait until the documents and pictures that arrived with the Case
+  have been read (minutes, not days), then ask on whatever figure stands"
+  (operator, 6 December 2026). The wait is bounded: "10 minutes": ten one-minute
+  checks, counted in the request's attempt count, then the valuation is asked
+  (operator, 6 December 2026). If a document read later changes the mileage,
+  the valuation is marked as priced at a different mileage (D20). A file that cannot be read never
+  gets an outcome, and a file filed later, such as a late photo link or
+  report, never holds the request.
+- Beginning the request fixes the work it is for. If that work holds no
+  accepted registration and mileage, the request ends as waiting and is not
+  asked.
 - Its card is recorded as system work: the Case version advances and the
   edit lease is left standing. The report and an empty VIN follow as they do
   for staff.
@@ -534,8 +599,11 @@ beside the automatic lookup: one per source per Case, ever.
   of that source, a source that has already answered that month's ask, or a
   source not connected on the host.
 - The provider is asked once; whatever it answers settles the request. A
-  vehicle it cannot value, or a provider that cannot answer, records nothing
-  and shows no notice.
+  vehicle it cannot value, or a provider that cannot answer, records no card
+  and shows no notice. The provider's typed reason for not valuing (no data
+  for the registration, a vehicle too old, a mileage too high or too low, or
+  declined) is stored on the settled request with the work it was made for;
+  any other outcome stores none.
 - It never chooses its card as the basis. Any later valuation is Get
   valuation.
 - A Case created while a switch is off never gets that source's request, and
