@@ -325,6 +325,19 @@ public sealed class WorkMileagePolicyTests
         Assert.Equal(first.Id, decision.Standing?.Id);
     }
 
+    [Fact]
+    public void AProtectedLegacyFigureSurvivesAFailedCheckButNotAHigherRankedArrival()
+    {
+        var old = Candidate(MileageCandidateSource.PhotoLink, 5_000) with { Check = MileageCheckOutcome.Failed };
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 100_000);
+        var state = new WorkMileageState(old, false, false, "AA11AAA", ProtectStandingFromCheck: true);
+        var afterCheck = WorkMileagePolicy.Decide(state, [old, estimate], PackageAgreement);
+        Assert.Equal(old.Id, afterCheck.Standing?.Id);
+        var document = Candidate(MileageCandidateSource.Document, 100_000) with { Check = MileageCheckOutcome.Passed };
+        var afterDocument = WorkMileagePolicy.Decide(state, [old, document], PackageAgreement);
+        Assert.Equal(document.Id, afterDocument.Standing?.Id);
+    }
+
     private static bool PackageAgreement(WorkMileageCandidate first, WorkMileageCandidate second) =>
         MotMileagePackage.Agrees(first, second, null);
 

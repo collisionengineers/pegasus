@@ -14,12 +14,13 @@ internal static class WorkMileageRejudge
         DateTimeOffset now, CancellationToken cancellationToken)
     {
         var registration = CaseDataFieldWriter.Registration(snapshot);
-        if (registration is null || string.Equals(before, registration, StringComparison.OrdinalIgnoreCase)) return;
-        var (observation, any) = await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
+        if (string.Equals(before, registration, StringComparison.OrdinalIgnoreCase)) return;
+        (VehicleLookupObservationEntity? observation, bool any) = registration is null ? (null, false)
+            : await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
         // A plate with no successful answer has no usable history yet. Rejudge
         // against that absence instead of carrying a verdict from the old car.
         var lookup = observation is null
-            ? new VehicleLookupResult(registration, VehicleLookupOutcome.Unavailable, "mileage-check", "1",
+            ? new VehicleLookupResult(registration ?? string.Empty, VehicleLookupOutcome.Unavailable, "mileage-check", "1",
                 "lookup-unavailable", now, null, null, null, [], new VehicleLookupFailure("lookup_unavailable", true))
             : WorkMileageHistory.Read(observation);
         await ApplyAsync(context, snapshot.Work.CaseId, snapshot.WorkId, snapshot.Fields,
@@ -33,9 +34,10 @@ internal static class WorkMileageRejudge
         var registration = EfVehicleWorkflowStore.CurrentRegistration(fields
             .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
             .Select(item => (item.ValueKind, item.Value)));
-        if (!string.Equals(registration, lookup.Registration, StringComparison.Ordinal)) return;
+        if (!(notCheckedYet && registration is null)
+            && !string.Equals(registration, lookup.Registration, StringComparison.Ordinal)) return;
         var unavailable = !WorkMileageHistory.Available(lookup);
-        if (unavailable)
+        if (unavailable && !notCheckedYet)
         {
             var (previous, _) = await WorkMileageHistory.FindAsync(context, caseId, registration!, cancellationToken);
             if (previous is not null)
@@ -73,7 +75,7 @@ internal static class WorkMileageRejudge
                 item.ObservedAtUtc, item.Registration, qualifier, outcome, item.ArrivedWithInstruction);
             if (source is (MileageCandidateSource.Staff or MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
                 && candidate.Value is >= 0 && candidate.Unit is not null && qualifier == MileageCandidateQualifier.Reading
-                && (source == MileageCandidateSource.Staff || string.IsNullOrWhiteSpace(item.Registration)
+                && (registration is null || source == MileageCandidateSource.Staff || string.IsNullOrWhiteSpace(item.Registration)
                     || string.Equals(string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
                         registration, StringComparison.Ordinal)))
             {
@@ -129,7 +131,10 @@ internal static class WorkMileageRejudge
             && WorkMileageWriter.IsStaffConfirmed(item));
         var estimate = MotMileagePackage.Estimate(lookup.MotTests, DateOnly.FromDateTime(lookup.RetrievedAtUtc.UtcDateTime), lookup.FirstRegisteredOn);
         var rate = MotMileagePlausibilityPolicy.OwnMilesPerDay(estimate);
-        var decision = WorkMileagePolicy.Decide(new(standing, cleared, sent, registration, StaffUnit: WorkMileageWriter.ParseUnit(staffUnit?.Value)),
+        var protectedStanding = retained is not null && retained.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
+            && standing?.Id == retained.Id;
+        var decision = WorkMileagePolicy.Decide(new(standing, cleared, sent, registration,
+            StaffUnit: WorkMileageWriter.ParseUnit(staffUnit?.Value), ProtectStandingFromCheck: protectedStanding),
             candidates, (left, right) => MotMileagePackage.Agrees(left, right, rate));
 
         foreach (var candidate in candidates.Concat(recordedAfterSent))

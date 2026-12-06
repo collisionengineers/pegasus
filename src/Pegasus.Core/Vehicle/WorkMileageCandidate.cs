@@ -76,7 +76,8 @@ public sealed record WorkMileageState(
     bool ReportSent,
     string? Registration,
     bool StaffAction = false,
-    VehicleMileageUnit? StaffUnit = null);
+    VehicleMileageUnit? StaffUnit = null,
+    bool ProtectStandingFromCheck = false);
 
 public sealed record WorkMileageDecision(
     WorkMileageCandidate? Standing,

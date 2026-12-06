@@ -268,7 +268,7 @@ internal static class WorkMileageWriter
                     Id = Guid.NewGuid(), WorkId = workId, SourceKind = standing.Source.ToString(),
                     Rank = WorkMileagePolicy.GetRank(standing.Source), SourceIdentity = field.SourceIdentity,
                     DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
-                    Occurrence = string.Create(CultureInfo.InvariantCulture, $"legacy:{standing.Value}:{standing.Unit}"),
+                    Occurrence = string.Create(CultureInfo.InvariantCulture, $"{(savedCandidates.Count == 0 ? "legacy-protected" : "legacy")}:{standing.Value}:{standing.Unit}"),
                     Value = standing.Value, Unit = standing.Unit?.ToString(),
                     ObservedAtUtc = sourceTime, Qualifier = MileageCandidateQualifier.Reading.ToString(),
                     Registration = standing.Source == MileageCandidateSource.Document ? null : registration,
@@ -297,7 +297,7 @@ internal static class WorkMileageWriter
         {
             var latest = outcomes.Find(item => item.CandidateId == saved.Id);
             if (latest?.Decision is "Withdrawn" or "RecordedAfterReportSent"
-                || (latest?.Decision == "Replaced" && latest.DecisionReason == "ReaderVersionChanged")
+                || (latest?.Decision == "Replaced" && latest.DecisionReason is "ReaderVersionChanged" or "StaffCleared")
                 || !Enum.TryParse<MileageCandidateSource>(saved.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(saved.Qualifier, out var qualifier)
                 || !Enum.TryParse<MileageCheckOutcome>(latest?.CheckOutcome, out var check))
@@ -353,7 +353,10 @@ internal static class WorkMileageWriter
         all.Add(candidate);
         var staffCleared = fields.Any(item => item.FieldName == CaseDataFieldNames.VehicleMileage
             && IsStaffConfirmed(item) && CaseDataFieldValues.IsCleared(item));
-        var state = new WorkMileageState(standing, staffCleared, sent, registration, StaffUnit: staffUnit);
+        var protectedStanding = standing is not null && savedCandidates.Exists(item => item.Id == standing!.Id
+            && item.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal));
+        var state = new WorkMileageState(standing, staffCleared, sent, registration,
+            StaffUnit: staffUnit, ProtectStandingFromCheck: protectedStanding);
         var decision = WorkMileagePolicy.Decide(state, all, (left, right) =>
             MotMileagePackage.Agrees(left, right, ownMilesPerDay));
         var selected = decision.Standing?.Id == candidate.Id;
@@ -620,10 +623,26 @@ internal static class WorkMileageWriter
             && IsStaffConfirmed(item));
         var staffUnit = snapshot.Fields.FirstOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && IsStaffConfirmed(item));
-        if (staffMileage is not null && CaseDataFieldValues.IsCleared(staffMileage))
+        var wasStaffCleared = staffMileage is not null && CaseDataFieldValues.IsCleared(staffMileage);
+        if (wasStaffCleared)
         {
-            context.CaseDataFields.Remove(staffMileage);
-            snapshot.Fields.Remove(staffMileage);
+            foreach (var candidate in candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
+                || !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)))
+            {
+                var last = await context.WorkMileageDecisions.AsNoTracking().Where(item => item.CandidateId == candidate.Id)
+                    .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
+                if (last is null || last.Decision == "Withdrawn"
+                    || (last.Decision == "Replaced" && last.DecisionReason is "StaffCleared" or "ReaderVersionChanged")) continue;
+                context.WorkMileageDecisions.Add(new()
+                {
+                    Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = last.Sequence + 1,
+                    CheckOutcome = last.CheckOutcome, CheckReason = last.CheckReason, CheckVerdict = last.CheckVerdict,
+                    FloorMiles = last.FloorMiles, CeilingMiles = last.CeilingMiles, ObservationId = last.ObservationId,
+                    Decision = "Replaced", DecisionReason = "StaffCleared", DecidedAtUtc = now
+                });
+            }
+            context.CaseDataFields.Remove(staffMileage!);
+            snapshot.Fields.Remove(staffMileage!);
             staffMileage = null;
             if (staffUnit is not null && CaseDataFieldValues.IsCleared(staffUnit))
             {
@@ -634,7 +653,7 @@ internal static class WorkMileageWriter
         }
         WorkMileageCandidateEntity? selected = null;
         WorkMileageDecisionEntity? selectedLast = null;
-        if (staffMileage is null && !await WorkMileageSentBoundary.HasSentReportAsync(
+        if (!wasStaffCleared && staffMileage is null && !await WorkMileageSentBoundary.HasSentReportAsync(
             context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken))
         {
             // D18: a document naming no registration remains eligible.

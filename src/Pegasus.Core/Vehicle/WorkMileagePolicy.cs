@@ -30,15 +30,18 @@ public static class WorkMileagePolicy
             return new(state.Standing, MileageDecisionReason.StaffValue);
         }
 
-        var standing = state.Standing;
+        var standing = state.ProtectStandingFromCheck && state.Standing is not null
+            ? state.Standing with { Check = MileageCheckOutcome.NotCheckedYet } : state.Standing;
         var reason = MileageDecisionReason.NoCandidate;
         if (standing is not null && standing.Source != MileageCandidateSource.Staff
             && !IsForWork(standing, state.Registration))
         {
             standing = null;
         }
-        foreach (var candidate in candidates.OrderBy(item => GetRank(item.Source)))
+        foreach (var original in candidates.OrderBy(item => GetRank(item.Source)))
         {
+            var candidate = state.ProtectStandingFromCheck && original.Id == state.Standing?.Id
+                ? original with { Check = MileageCheckOutcome.NotCheckedYet } : original;
             // D15: "every system figure read for the old registration is withdrawn".
             if (candidate.Source != MileageCandidateSource.Staff
                 && !IsForWork(candidate, state.Registration))
@@ -94,7 +97,7 @@ public static class WorkMileagePolicy
                     // D1: the corroborating dashboard is above the MOT estimate.
                     return new(matchingEstimate, MileageDecisionReason.Selected);
                 }
-                return new(null, MileageDecisionReason.ConflictingReadings);
+                return new(state.ProtectStandingFromCheck ? state.Standing : null, MileageDecisionReason.ConflictingReadings);
             }
 
             // D10: "A machine-read dashboard figure does not fill on its own when nothing can check it".
@@ -118,7 +121,7 @@ public static class WorkMileagePolicy
             }
 
             // The newest re-lookup estimate supersedes an older estimate.
-            if (candidate.Source == MileageCandidateSource.MotEstimate
+            if (!state.ProtectStandingFromCheck && candidate.Source == MileageCandidateSource.MotEstimate
                 && standing.Source == MileageCandidateSource.MotEstimate
                 && candidate.ObservedAt > standing.ObservedAt)
             {
@@ -137,13 +140,13 @@ public static class WorkMileagePolicy
                 if (!agrees(candidate, standing))
                 {
                     // D15: "if they cannot both be right, nothing fills and both are shown".
-                    return new(null, MileageDecisionReason.ConflictingReadings);
+                    return new(state.ProtectStandingFromCheck ? state.Standing : null, MileageDecisionReason.ConflictingReadings);
                 }
                 if (sameDate)
                 {
                     continue;
                 }
-                if (candidate.ObservedAt > standing.ObservedAt)
+                if (!state.ProtectStandingFromCheck && candidate.ObservedAt > standing.ObservedAt)
                 {
                     standing = candidate;
                     reason = MileageDecisionReason.Selected;

@@ -135,8 +135,9 @@ one. Once the work has report-sent evidence, later system candidates are
 retained without changing its mileage. An initial report does not close
 that boundary. Inspection and Audit each have their own ladder and evidence.
 
-An explicit staff clear stays empty. A registration correction withdraws
-system figures for the old vehicle. Where an existing document reader supplies a different registration, the
+An explicit staff clear stays empty until the registration is corrected. A
+correction leaves all candidates present at that clear set aside; figures that
+arrive afterwards can fill. It withdraws system figures for the old vehicle. Where an existing document reader supplies a different registration, the
 candidate is retained and does not fill. A document without a printed
 registration can fill: the operator chose “Yes, unless it names another car”.
 The filed-estimate reader does not supply its printed registration.
@@ -157,8 +158,10 @@ leaves the box empty unless a dashboard reading settles the conflict. If the
 check cannot answer, the operator chose “Documents yes, dashboard no”: a
 document can fill unchecked, while a dashboard reading needs an agreeing
 document. The work is checked again when an MOT answer arrives and when the
-registration changes; a staff value or clear and the report-sent boundary
-remain protected.
+registration changes or is cleared; a staff value, an active staff clear and
+the report-sent boundary remain protected. A mileage already standing before
+the work had candidate records keeps its place when a check fails; a later
+higher-ranked arrival or staff action can replace it.
 
 An MOT answer for the lookup's day is an exact reading where that day has a
 usable reading, else the estimate below. A qualified range or abstention
