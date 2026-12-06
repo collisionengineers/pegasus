@@ -3153,6 +3153,24 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task RegistrationCorrectionKeepsTheStaffClearReason()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        snapshot.Fields.Add(new CaseDataFieldEntity
+        {
+            WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VehicleMileage, ValueKind = CaseDataCodes.Confirmed,
+            ValueType = CaseDataCodes.Integer, Value = string.Empty, SourceKind = CaseDataCodes.StaffCorrection,
+            SourceIdentity = harness.StaffActor.SubjectId, SourceLabel = "staff", PolicyKey = CaseDataPolicy.EditPolicyKey,
+            PolicyVersion = CaseDataPolicy.EditPolicyVersion
+        });
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "OLD123", DateTimeOffset.UtcNow, default);
+        Assert.True(CaseDataFieldValues.IsClearedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+        Assert.False(context.WorkMileageEmptyStates.Local.Any(item => item.Reason == "DifferentRegistration"));
+    }
+
+    [Fact]
     public async Task APreviouslyWithdrawnCandidateIsNotWithdrawnAgain()
     {
         await using var harness = await Harness.CreateAsync(database);
