@@ -793,15 +793,10 @@ public sealed class CreateAuditPersistenceTests
         var auditGeneration = Guid.NewGuid();
         foreach (var (generationId, workId) in new[] { (inspectionGeneration, harness.CaseId), (auditGeneration, auditWorkId) })
         {
-            await harness.ExecuteSqlAsync(
-                $$"""
-                INSERT INTO CaseReportGenerations
-                    (Id, CaseId, CaseVersion, SnapshotHash, SnapshotJson, TemplateVersion, RendererVersion,
-                     State, GeneratedAtUtc, Version, WorkId)
-                VALUES
-                    ('{{generationId:D}}', '{{harness.CaseId:D}}', 0, REPLICATE(N'f', 64), N'{}', N'1', N'1',
-                     N'Confirmed', SYSDATETIMEOFFSET(), 1, '{{workId:D}}')
-                """);
+            var snapshot = ReportGenerationSnapshotFixture.Json(harness.CaseId, $"generation-{generationId:N}");
+            await using var context = await harness.ContextAsync();
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseReportGenerations (Id, CaseId, CaseVersion, SnapshotHash, SnapshotJson, TemplateVersion, RendererVersion, State, GeneratedAtUtc, Version, WorkId) VALUES ({generationId}, {harness.CaseId}, {0L}, {new string('f', 64)}, {snapshot}, {"1"}, {"1"}, {"Confirmed"}, {DateTimeOffset.UtcNow}, {1L}, {workId})");
         }
         var now = DateTimeOffset.UtcNow;
         var evidence = await harness.Services.GetRequiredService<IRetainApprovedMailboxReportSentEvidence>()
