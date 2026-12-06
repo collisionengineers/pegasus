@@ -34,6 +34,7 @@ internal static class WorkMileageWriter
         var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         if (field is null || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
         {
+            RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.NoCandidate, now);
             return;
         }
         var registration = CaseDataFieldWriter.Registration(snapshot);
@@ -61,6 +62,7 @@ internal static class WorkMileageWriter
         });
         if (!selected)
         {
+            RecordEmpty(context, snapshot.WorkId, decision.Reason, now);
             var rows = snapshot.Fields.Where(item => item.FieldName is
                 (CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit)).ToArray();
             foreach (var row in rows)
@@ -86,6 +88,10 @@ internal static class WorkMileageWriter
             MileageCheckOutcome.NotCheckedYet);
         var result = WorkMileagePolicy.Decide(new(null, false, false, registration, StaffAction: true),
             [candidate], static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
+        if (value is null)
+        {
+            RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.StaffCleared, now);
+        }
         context.WorkMileageCandidates.Add(new()
         {
             Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = candidate.Source.ToString(), Rank = 1,
@@ -209,6 +215,10 @@ internal static class WorkMileageWriter
         });
         if (!selected)
         {
+            if (decision.Standing is null)
+            {
+                RecordEmpty(context, workId, decision.Reason, offer.RecordedAtUtc ?? offer.ObservedAtUtc);
+            }
             return false;
         }
 
@@ -288,7 +298,14 @@ internal static class WorkMileageWriter
             context.CaseDataFields.Remove(field);
             snapshot.Fields.Remove(field);
         }
+        if (CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null)
+        {
+            RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.DifferentRegistration, now);
+        }
     }
+
+    private static void RecordEmpty(PegasusDbContext context, Guid workId, MileageDecisionReason reason, DateTimeOffset now) =>
+        context.WorkMileageEmptyStates.Add(new() { Id = Guid.NewGuid(), WorkId = workId, Reason = reason.ToString(), RecordedAtUtc = now });
 
     private static MileageCandidateSource SourceOf(CaseDataFieldEntity field) => field.SourceKind switch
     {

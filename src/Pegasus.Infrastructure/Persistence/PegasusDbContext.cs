@@ -25,6 +25,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseDataFieldEntity> CaseDataFields => Set<CaseDataFieldEntity>();
     internal DbSet<WorkMileageCandidateEntity> WorkMileageCandidates => Set<WorkMileageCandidateEntity>();
     internal DbSet<WorkMileageDecisionEntity> WorkMileageDecisions => Set<WorkMileageDecisionEntity>();
+    internal DbSet<WorkMileageEmptyStateEntity> WorkMileageEmptyStates => Set<WorkMileageEmptyStateEntity>();
     internal DbSet<IntakeManualAssociationEntity> IntakeManualAssociations =>
         Set<IntakeManualAssociationEntity>();
     internal DbSet<IntakeMutationHistoryEntity> IntakeMutationHistory =>

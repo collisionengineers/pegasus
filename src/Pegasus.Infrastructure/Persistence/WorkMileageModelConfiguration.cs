@@ -32,5 +32,13 @@ internal static class WorkMileageModelConfiguration
             entity.HasIndex(item => item.CandidateId);
             entity.HasOne<WorkMileageCandidateEntity>().WithMany().HasForeignKey(item => item.CandidateId).OnDelete(DeleteBehavior.Restrict);
         });
+        builder.Entity<WorkMileageEmptyStateEntity>(entity =>
+        {
+            entity.ToTable("WorkMileageEmptyStates");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Reason).HasMaxLength(100).IsRequired();
+            entity.HasIndex(item => item.WorkId);
+            entity.HasOne<CaseWorkEntity>().WithMany().HasForeignKey(item => item.WorkId).OnDelete(DeleteBehavior.Restrict);
+        });
     }
 }

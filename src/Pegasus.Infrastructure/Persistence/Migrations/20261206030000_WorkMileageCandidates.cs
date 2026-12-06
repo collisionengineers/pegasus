@@ -44,6 +44,21 @@ public partial class WorkMileageCandidates : Migration
             columns: CandidateIdentityColumns,
             unique: true);
         migrationBuilder.CreateTable(
+            name: "WorkMileageEmptyStates",
+            columns: table => new
+            {
+                Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                WorkId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                Reason = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
+                RecordedAtUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("PK_WorkMileageEmptyStates", item => item.Id);
+                table.ForeignKey("FK_WorkMileageEmptyStates_CaseWorks_WorkId", item => item.WorkId, "CaseWorks", "Id", onDelete: ReferentialAction.Restrict);
+            });
+        migrationBuilder.CreateIndex(name: "IX_WorkMileageEmptyStates_WorkId", table: "WorkMileageEmptyStates", column: "WorkId");
+        migrationBuilder.CreateTable(
             name: "WorkMileageDecisions",
             columns: table => new
             {
@@ -67,6 +82,10 @@ public partial class WorkMileageCandidates : Migration
             GRANT SELECT, INSERT ON OBJECT::[dbo].[WorkMileageCandidates] TO [pegasus_worker_runtime_role];
             DENY UPDATE, DELETE ON OBJECT::[dbo].[WorkMileageCandidates] TO [pegasus_web_runtime_role];
             DENY UPDATE, DELETE ON OBJECT::[dbo].[WorkMileageCandidates] TO [pegasus_worker_runtime_role];
+            GRANT SELECT, INSERT ON OBJECT::[dbo].[WorkMileageEmptyStates] TO [pegasus_web_runtime_role];
+            GRANT SELECT, INSERT ON OBJECT::[dbo].[WorkMileageEmptyStates] TO [pegasus_worker_runtime_role];
+            DENY UPDATE, DELETE ON OBJECT::[dbo].[WorkMileageEmptyStates] TO [pegasus_web_runtime_role];
+            DENY UPDATE, DELETE ON OBJECT::[dbo].[WorkMileageEmptyStates] TO [pegasus_worker_runtime_role];
             GRANT SELECT, INSERT ON OBJECT::[dbo].[WorkMileageDecisions] TO [pegasus_web_runtime_role];
             GRANT SELECT, INSERT ON OBJECT::[dbo].[WorkMileageDecisions] TO [pegasus_worker_runtime_role];
             DENY UPDATE, DELETE ON OBJECT::[dbo].[WorkMileageDecisions] TO [pegasus_web_runtime_role];
@@ -77,6 +96,7 @@ public partial class WorkMileageCandidates : Migration
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.DropTable(name: "WorkMileageDecisions");
+        migrationBuilder.DropTable(name: "WorkMileageEmptyStates");
         migrationBuilder.DropTable(name: "WorkMileageCandidates");
     }
 }

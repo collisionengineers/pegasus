@@ -11,6 +11,16 @@ internal static class WorkMileageCandidateCopier
         Guid destinationWorkId,
         CancellationToken cancellationToken)
     {
+        var emptyStates = await context.WorkMileageEmptyStates.AsNoTracking()
+            .Where(item => item.WorkId == sourceWorkId).ToListAsync(cancellationToken);
+        foreach (var source in emptyStates)
+        {
+            context.WorkMileageEmptyStates.Add(new()
+            {
+                Id = Guid.NewGuid(), WorkId = destinationWorkId,
+                Reason = source.Reason, RecordedAtUtc = source.RecordedAtUtc
+            });
+        }
         var candidates = await context.WorkMileageCandidates.AsNoTracking()
             .Where(item => item.WorkId == sourceWorkId)
             .ToListAsync(cancellationToken);

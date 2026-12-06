@@ -11282,6 +11282,17 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
             entity.HasOne<WorkMileageCandidateEntity>().WithMany().HasForeignKey(item => item.CandidateId).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<WorkMileageEmptyStateEntity>(entity =>
+        {
+            entity.ToTable("WorkMileageEmptyStates");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).ValueGeneratedOnAdd().HasColumnType("uniqueidentifier");
+            entity.Property(item => item.WorkId).HasColumnType("uniqueidentifier");
+            entity.Property(item => item.Reason).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.RecordedAtUtc).HasColumnType("datetimeoffset");
+            entity.HasIndex(item => item.WorkId);
+            entity.HasOne<CaseWorkEntity>().WithMany().HasForeignKey(item => item.WorkId).OnDelete(DeleteBehavior.Restrict);
+        });
 #pragma warning restore 612, 618
         }
     }

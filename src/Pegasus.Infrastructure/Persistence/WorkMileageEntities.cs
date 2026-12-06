@@ -32,3 +32,12 @@ internal sealed class WorkMileageDecisionEntity
     public string? DecisionReason { get; set; }
     public DateTimeOffset DecidedAtUtc { get; set; }
 }
+
+/// <summary>A reason the work's mileage box has no accepted figure.</summary>
+internal sealed class WorkMileageEmptyStateEntity
+{
+    public Guid Id { get; set; }
+    public Guid WorkId { get; set; }
+    public required string Reason { get; set; }
+    public DateTimeOffset RecordedAtUtc { get; set; }
+}

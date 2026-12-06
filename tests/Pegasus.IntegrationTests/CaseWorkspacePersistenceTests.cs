@@ -3114,6 +3114,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                         || item.FieldName == CaseDataFieldNames.VehicleMileageUnit))
                 .ToDictionaryAsync(item => item.FieldName, StringComparer.Ordinal);
             Assert.Equal(string.Empty, staff[CaseDataFieldNames.VehicleMileage].Value);
+            Assert.True(await context.WorkMileageEmptyStates.AnyAsync(item => item.WorkId == harness.CaseId
+                && item.Reason == "StaffCleared"));
             Assert.Equal(CaseDataCodes.Integer, staff[CaseDataFieldNames.VehicleMileage].ValueType);
             Assert.Equal(string.Empty, staff[CaseDataFieldNames.VehicleMileageUnit].Value);
             Assert.Equal(2, await context.CaseDataFields.AsNoTracking().CountAsync(item =>

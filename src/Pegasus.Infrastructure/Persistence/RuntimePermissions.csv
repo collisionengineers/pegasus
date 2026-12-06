@@ -111,6 +111,7 @@ pegasus_web_runtime_role,D,DELETE,WhatsAppMessageReceipts
 pegasus_web_runtime_role,D,DELETE,WorkCentreDismissals
 pegasus_web_runtime_role,D,DELETE,WorkMileageCandidates
 pegasus_web_runtime_role,D,DELETE,WorkMileageDecisions
+pegasus_web_runtime_role,D,DELETE,WorkMileageEmptyStates
 pegasus_web_runtime_role,D,DELETE,WorkflowConfigurations
 pegasus_web_runtime_role,D,INSERT,ApprovedMailboxSubscriptions
 pegasus_web_runtime_role,D,UPDATE,ApprovedMailboxSubscriptions
@@ -128,6 +129,7 @@ pegasus_web_runtime_role,D,UPDATE,MarketResearchSubmissions
 pegasus_web_runtime_role,D,UPDATE,UnidentifiedHistory
 pegasus_web_runtime_role,D,UPDATE,WorkMileageCandidates
 pegasus_web_runtime_role,D,UPDATE,WorkMileageDecisions
+pegasus_web_runtime_role,D,UPDATE,WorkMileageEmptyStates
 pegasus_web_runtime_role,G,DELETE,AspNetUserRoles
 pegasus_web_runtime_role,G,DELETE,AspNetUsers
 pegasus_web_runtime_role,G,DELETE,CaseAssessmentFields
@@ -267,6 +269,7 @@ pegasus_web_runtime_role,G,INSERT,WhatsAppMessageReceipts
 pegasus_web_runtime_role,G,INSERT,WorkCentreDismissals
 pegasus_web_runtime_role,G,INSERT,WorkMileageCandidates
 pegasus_web_runtime_role,G,INSERT,WorkMileageDecisions
+pegasus_web_runtime_role,G,INSERT,WorkMileageEmptyStates
 pegasus_web_runtime_role,G,SELECT,ActionHistory
 pegasus_web_runtime_role,G,SELECT,AiJobs
 pegasus_web_runtime_role,G,SELECT,AppliedValuationAdditions
@@ -407,6 +410,7 @@ pegasus_web_runtime_role,G,SELECT,WhatsAppMessageReceipts
 pegasus_web_runtime_role,G,SELECT,WorkCentreDismissals
 pegasus_web_runtime_role,G,SELECT,WorkMileageCandidates
 pegasus_web_runtime_role,G,SELECT,WorkMileageDecisions
+pegasus_web_runtime_role,G,SELECT,WorkMileageEmptyStates
 pegasus_web_runtime_role,G,SELECT,WorkflowConfigurations
 pegasus_web_runtime_role,G,SELECT,__EFMigrationsHistory
 pegasus_web_runtime_role,G,UPDATE,AiJobs
@@ -611,6 +615,7 @@ pegasus_worker_runtime_role,D,DELETE,WhatsAppMessageCaseLinks
 pegasus_worker_runtime_role,D,DELETE,WorkCentreDismissals
 pegasus_worker_runtime_role,D,DELETE,WorkMileageCandidates
 pegasus_worker_runtime_role,D,DELETE,WorkMileageDecisions
+pegasus_worker_runtime_role,D,DELETE,WorkMileageEmptyStates
 pegasus_worker_runtime_role,D,DELETE,WorkflowConfigurations
 pegasus_worker_runtime_role,D,UPDATE,DocumentOccurrenceTags
 pegasus_worker_runtime_role,D,UPDATE,ImageIntakeLifecycleEvents
@@ -620,6 +625,7 @@ pegasus_worker_runtime_role,D,UPDATE,IntakeAssetTags
 pegasus_worker_runtime_role,D,UPDATE,UnidentifiedHistory
 pegasus_worker_runtime_role,D,UPDATE,WorkMileageCandidates
 pegasus_worker_runtime_role,D,UPDATE,WorkMileageDecisions
+pegasus_worker_runtime_role,D,UPDATE,WorkMileageEmptyStates
 pegasus_worker_runtime_role,G,DELETE,CaseAssessmentFields
 pegasus_worker_runtime_role,G,DELETE,DocumentContentCacheEntries
 pegasus_worker_runtime_role,G,DELETE,IntakeAllocationAttempts
@@ -704,6 +710,7 @@ pegasus_worker_runtime_role,G,INSERT,WhatsAppChatContactLinks
 pegasus_worker_runtime_role,G,INSERT,WhatsAppMessageCaseLinks
 pegasus_worker_runtime_role,G,INSERT,WorkMileageCandidates
 pegasus_worker_runtime_role,G,INSERT,WorkMileageDecisions
+pegasus_worker_runtime_role,G,INSERT,WorkMileageEmptyStates
 pegasus_worker_runtime_role,G,SELECT,ActionHistory
 pegasus_worker_runtime_role,G,SELECT,ApprovedInboxPoisonMessages
 pegasus_worker_runtime_role,G,SELECT,ApprovedInboxPollStates
@@ -801,6 +808,7 @@ pegasus_worker_runtime_role,G,SELECT,WhatsAppMessageCaseLinks
 pegasus_worker_runtime_role,G,SELECT,WhatsAppMessageReceipts
 pegasus_worker_runtime_role,G,SELECT,WorkMileageCandidates
 pegasus_worker_runtime_role,G,SELECT,WorkMileageDecisions
+pegasus_worker_runtime_role,G,SELECT,WorkMileageEmptyStates
 pegasus_worker_runtime_role,G,SELECT,WorkflowConfigurations
 pegasus_worker_runtime_role,G,SELECT,__EFMigrationsHistory
 pegasus_worker_runtime_role,G,UPDATE,ApprovedInboxPollStates
