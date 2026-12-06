@@ -60,6 +60,11 @@ public static class WorkMileagePolicy
                 reason = MileageDecisionReason.NotAReading;
                 continue;
             }
+            if (!state.StaffAction && state.StaffUnit is { } staffUnit && candidate.Unit != staffUnit)
+            {
+                reason = MileageDecisionReason.StaffUnit;
+                continue;
+            }
 
             // D2: "Leave empty, show both. Nothing fills."
             if (candidate.Check == MileageCheckOutcome.Failed

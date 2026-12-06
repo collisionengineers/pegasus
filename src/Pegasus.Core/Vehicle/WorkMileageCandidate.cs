@@ -46,6 +46,7 @@ public enum MileageDecisionReason
     None,
     StaffCleared,
     StaffValue,
+    StaffUnit,
     ReportSent,
     NoCandidate,
     NotAReading,
@@ -65,7 +66,8 @@ public sealed record WorkMileageState(
     bool StaffCleared,
     bool ReportSent,
     string? Registration,
-    bool StaffAction = false);
+    bool StaffAction = false,
+    VehicleMileageUnit? StaffUnit = null);
 
 public sealed record WorkMileageDecision(
     WorkMileageCandidate? Standing,

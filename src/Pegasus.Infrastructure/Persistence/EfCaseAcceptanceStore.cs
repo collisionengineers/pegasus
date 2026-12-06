@@ -306,8 +306,7 @@ public sealed class EfCaseAcceptanceStore(
                 standaloneAuditEvidence.OriginalReportAsset.FileName);
             if (reportReading is not null && (reportReading.Mileage is not null || reportReading.CandidateMileage is not null || reportReading.MileageRawText is not null))
             {
-                var reportUnit = Enum.TryParse<VehicleMileageUnit>(reportReading.CandidateMileageUnit ?? reportReading.MileageUnit, true, out var parsedUnit)
-                    ? parsedUnit : (VehicleMileageUnit?)null;
+                var reportUnit = WorkMileageWriter.ParseUnit(reportReading.CandidateMileageUnit ?? reportReading.MileageUnit);
                 var reportMileage = reportReading.CandidateMileage ?? reportReading.Mileage;
                 await WorkMileageWriter.OfferAsync(context, caseId, caseId, dataSnapshot.Fields,
                     new WorkMileageOffer(MileageCandidateSource.Document, reportMileage, reportUnit,

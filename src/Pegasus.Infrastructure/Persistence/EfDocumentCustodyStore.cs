@@ -1432,8 +1432,7 @@ internal sealed class EfDocumentCustodyStore(
         {
             return new Dictionary<string, string>();
         }
-        var unit = Enum.TryParse<VehicleMileageUnit>(readingUnit, true, out var parsedUnit)
-            ? parsedUnit : (VehicleMileageUnit?)null;
+        var unit = WorkMileageWriter.ParseUnit(readingUnit);
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
         if (snapshot is null)

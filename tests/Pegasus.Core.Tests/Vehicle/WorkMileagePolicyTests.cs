@@ -135,6 +135,16 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void AStaffUnitIsNotOverwrittenWithAnIncompatibleSystemPair()
+    {
+        var candidate = Candidate(MileageCandidateSource.Document, 50_000);
+        var decision = WorkMileagePolicy.Decide(
+            new(null, false, false, "AA11AAA", StaffUnit: VehicleMileageUnit.Kilometres), [candidate], Agree);
+        Assert.Null(decision.Standing);
+        Assert.Equal(MileageDecisionReason.StaffUnit, decision.Reason);
+    }
+
+    [Fact]
     public void FigureAndUnitRemainTheSelectedCandidatesPair()
     {
         var candidate = Candidate(MileageCandidateSource.Document, 50_000) with { Unit = VehicleMileageUnit.Kilometres };
