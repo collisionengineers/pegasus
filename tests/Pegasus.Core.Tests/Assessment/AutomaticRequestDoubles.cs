@@ -63,9 +63,10 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         return Task.FromResult<AutomaticRequestTarget?>(target);
     }
 
-    public Task DeferAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken)
+    public Task DeferAutomaticAsync(
+        Guid workItemId, DateTimeOffset dueAtUtc, bool isReadingWait, CancellationToken cancellationToken)
     {
-        Steps.Add($"defer:{dueAtUtc:O}");
+        Steps.Add(isReadingWait ? $"defer-reading:{dueAtUtc:O}" : $"defer:{dueAtUtc:O}");
         return Task.CompletedTask;
     }
 

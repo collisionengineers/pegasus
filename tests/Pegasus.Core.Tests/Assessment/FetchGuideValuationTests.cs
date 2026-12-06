@@ -412,6 +412,78 @@ public sealed class FetchGuideValuationTests
         Assert.Equal([$"defer:{Now + AutomaticRequestPolicy.Wait:O}"], store.Steps);
     }
 
+    /// <summary>
+    /// A valuation waits, a minute at a time and counted, while a file that
+    /// arrived with the Case has no reading outcome (D13: "Wait until the
+    /// documents and pictures that arrived with the Case have been read ...
+    /// then ask on whatever figure stands"), and asks once the files are read.
+    /// </summary>
+    [Fact]
+    public async Task AValuationWaitsForTheFilesThatArrivedWithTheCaseToBeRead()
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new CountingProvider();
+        var unread = new RecordingAutomaticStore(Open() with { DocumentsUnread = true });
+
+        var waiting = await Automatic(provider, new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)), unread)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Waiting, waiting);
+        Assert.Equal(0, provider.Calls);
+        Assert.Equal([$"defer-reading:{Now + AutomaticRequestPolicy.Wait:O}"], unread.Steps);
+
+        var read = new RecordingAutomaticStore(Open());
+        var asked = await Automatic(provider, new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)), read)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Recorded, asked);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    /// <summary>
+    /// A file that never gets an outcome cannot hold a valuation for ever: after
+    /// <see cref="AutomaticRequestPolicy.ReadingWaitLimit"/> waits it asks on
+    /// whatever figure stands. The history check never waits for files.
+    /// </summary>
+    [Fact]
+    public async Task TheWaitForTheFilesIsBounded()
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new CountingProvider();
+        var spent = Open() with
+        {
+            DocumentsUnread = true,
+            ReadingWaits = AutomaticRequestPolicy.ReadingWaitLimit,
+        };
+
+        Assert.Equal(10, AutomaticRequestPolicy.ReadingWaitLimit);
+        Assert.True(AutomaticRequestPolicy.WaitsForReading(
+            AutomaticRequestKind.GlassesValuation, spent with { ReadingWaits = 9 }));
+        Assert.False(AutomaticRequestPolicy.WaitsForReading(AutomaticRequestKind.GlassesValuation, spent));
+        Assert.False(AutomaticRequestPolicy.WaitsForReading(
+            AutomaticRequestKind.VehicleHistoryCheck, spent with { ReadingWaits = 0 }));
+
+        var outcome = await Automatic(
+                provider, new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)), new RecordingAutomaticStore(spent))
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Recorded, outcome);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    /// <summary>A wait for another reason (the facts, the lease) is not a wait for the files and is not counted.</summary>
+    [Fact]
+    public async Task AWaitForTheLeaseIsNotCountedAsAWaitForTheFiles()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new RecordingAutomaticStore(Open() with { EditLeaseExpiresAtUtc = Now.AddMinutes(5) });
+
+        await Automatic(new CountingProvider(), new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)), store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal([$"defer:{Now + AutomaticRequestPolicy.Wait:O}"], store.Steps);
+    }
+
     /// <summary>A lapsed lease is nobody's, so it does not hold the request.</summary>
     [Fact]
     public void ALapsedLeaseDoesNotHoldTheAutomaticRequest() =>

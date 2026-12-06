@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Custody;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
@@ -127,20 +128,34 @@ internal sealed class EfAutomaticRequestStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var workflow = await context.CaseWorkflows.AsNoTracking()
+            .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         return workflow is null
             ? null
             : await TargetAsync(context, workflow, kind, cancellationToken);
     }
 
-    public async Task DeferAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken)
+    public async Task DeferAutomaticAsync(
+        Guid workItemId,
+        DateTimeOffset dueAtUtc,
+        bool isReadingWait,
+        CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await context.ExternalWorkItems
+        var waiting = context.ExternalWorkItems
             .Where(item => item.Id == workItemId
                 && WorkKinds.Contains(item.Kind)
-                && item.State == ExternalWorkStatePersistence.Pending)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.DueAtUtc, dueAtUtc), cancellationToken);
+                && item.State == ExternalWorkStatePersistence.Pending);
+        // A wait for the Case's files to be read is counted in AttemptCount,
+        // which nothing else raises before the request starts.
+        await (isReadingWait
+            ? waiting.ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.DueAtUtc, dueAtUtc)
+                    .SetProperty(item => item.AttemptCount, item => item.AttemptCount + 1),
+                cancellationToken)
+            : waiting.ExecuteUpdateAsync(
+                setters => setters.SetProperty(item => item.DueAtUtc, dueAtUtc), cancellationToken));
     }
 
     public async Task<bool> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
@@ -252,14 +267,83 @@ internal sealed class EfAutomaticRequestStore(
         return true;
     }
 
-    private static Task<AutomaticRequestTarget> TargetAsync(
+    private static async Task<AutomaticRequestTarget> TargetAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         AutomaticRequestKind kind,
-        CancellationToken cancellationToken) =>
-        AutomaticRequestPolicy.Source(kind) is { } source
-            ? SourceTargetAsync(context, workflow, source, cancellationToken)
-            : HistoryCheckTargetAsync(context, workflow, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        if (AutomaticRequestPolicy.Source(kind) is not { } source)
+        {
+            return await HistoryCheckTargetAsync(context, workflow, cancellationToken);
+        }
+
+        var target = await SourceTargetAsync(context, workflow, source, cancellationToken);
+        // Only a valuation that still asks is held for the Case's files.
+        if (!AutomaticRequestPolicy.IsNeeded(target))
+        {
+            return target;
+        }
+
+        var operationKey = OperationKey(kind, workflow.CaseId);
+        var attempts = await context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.OperationKey == operationKey)
+            .Select(item => item.AttemptCount)
+            .SingleOrDefaultAsync(cancellationToken);
+        return target with
+        {
+            DocumentsUnread = await HasUnreadDocumentsAsync(context, workflow, cancellationToken),
+            ReadingWaits = attempts,
+        };
+    }
+
+    /// <summary>
+    /// Whether a file that arrived with the Case has no reading outcome yet:
+    /// a current, confirmed version of the Case's own documents, found by the
+    /// hash of its bytes among the files of the receipt that created the Case
+    /// (as the original report is found), whose
+    /// <see cref="DocumentVersionEntity.IsRecognisedEstimate"/> is still null.
+    /// That is the one durable per-file reading outcome there is; the Worker's
+    /// estimate recognition records it for every such version, whatever the
+    /// file. Mail intake records a hash in capitals and custody in lower case.
+    /// </summary>
+    private static async Task<bool> HasUnreadDocumentsAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        CancellationToken cancellationToken)
+    {
+        if (workflow.Case.OriginIntakeReceiptId is not { } receiptId)
+        {
+            return false;
+        }
+
+        var hashes = (await context.Set<IntakeAssetEntity>().AsNoTracking()
+                .Where(asset => asset.IntakeReceiptId == receiptId)
+                .Select(asset => asset.ContentHash)
+                .ToListAsync(cancellationToken))
+            .Select(hash => hash.Trim().ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (hashes.Count == 0)
+        {
+            return false;
+        }
+
+        return await (
+            from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                on occurrence.VersionId equals version.Id
+            join document in context.Set<CaseDocumentEntity>().AsNoTracking()
+                on version.DocumentId equals document.Id
+            where occurrence.CaseId == workflow.CaseId
+                && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                && version.IsCurrent
+                && !version.IsLogicallyRemoved
+                && version.IsRecognisedEstimate == null
+                && document.CustodySubfolder == null
+                && hashes.Contains(version.Sha256.ToLower())
+            select version.Id).AnyAsync(cancellationToken);
+    }
 
     /// <summary>A valuation's answer is a card of its source on the current work.</summary>
     private static async Task<AutomaticRequestTarget> SourceTargetAsync(

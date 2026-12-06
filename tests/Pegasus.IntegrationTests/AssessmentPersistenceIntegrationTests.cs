@@ -2212,6 +2212,112 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
+    /// A valuation request is held, a counted minute at a time, while a current
+    /// confirmed version of a file of the receipt that created the Case has no
+    /// reading outcome (D13); a file of another receipt, or one already read,
+    /// does not hold it, and a wait for another reason is not counted.
+    /// </summary>
+    [Fact]
+    public async Task AValuationRequestWaitsForTheFilesOfTheReceiptThatCreatedTheCase()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-reading-accept-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+
+        async Task<AutomaticRequestTarget> TargetAsync() =>
+            (await store.ReadAutomaticTargetAsync(caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!;
+
+        Assert.False((await TargetAsync()).DocumentsUnread);
+
+        var hash = new string('a', 64);
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.Add(new IntakeAssetEntity
+            {
+                Id = Guid.NewGuid(),
+                IntakeReceiptId = harness.ReceiptId,
+                SourceLabel = "estimate.pdf",
+                FileName = "estimate.pdf",
+                MediaType = "application/pdf",
+                Kind = "attachment",
+                Disposition = "attached",
+                ContentLength = 10,
+                // Mail intake records a hash in capitals; custody in lower case.
+                ContentHash = hash.ToUpperInvariant(),
+                StorageKey = "test/estimate"
+            });
+            context.Add(new CaseDocumentEntity { Id = documentId, CaseId = caseId, Ordinal = 1 });
+            context.Add(new DocumentVersionEntity
+            {
+                Id = versionId,
+                DocumentId = documentId,
+                Version = 1,
+                FileName = "estimate.pdf",
+                MediaType = "application/pdf",
+                ContentLength = 10,
+                Sha256 = hash,
+                BoxFileId = "box-file-1",
+                BoxVersionId = "box-version-1",
+                CustodyStatus = DocumentCustodyStatus.Confirmed,
+                CreatedAtUtc = now,
+                CreatedBy = "test",
+                IsCurrent = true
+            });
+            context.Add(new DocumentOccurrenceEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = caseId,
+                DocumentId = documentId,
+                VersionId = versionId,
+                Ordinal = 1,
+                SourceOccurrenceIdentity = "test-estimate",
+                RecordedAtUtc = now,
+                OperationKey = "test-estimate-occurrence"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var unread = await TargetAsync();
+        Assert.True(unread.DocumentsUnread);
+        Assert.Equal(0, unread.ReadingWaits);
+        Assert.True(AutomaticRequestPolicy.WaitsForReading(AutomaticRequestKind.GlassesValuation, unread));
+
+        // Only a wait for the files is counted.
+        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(1), true, CancellationToken.None);
+        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(2), true, CancellationToken.None);
+        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(3), false, CancellationToken.None);
+        Assert.Equal(2, (await TargetAsync()).ReadingWaits);
+
+        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(4), true, CancellationToken.None);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.ExternalWorkItems
+                .Where(item => item.Id == request.WorkItemId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.AttemptCount, AutomaticRequestPolicy.ReadingWaitLimit),
+                    CancellationToken.None);
+        }
+
+        Assert.False(AutomaticRequestPolicy.WaitsForReading(AutomaticRequestKind.GlassesValuation, await TargetAsync()));
+
+        // A read file, whatever the answer, no longer holds the request.
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.IsRecognisedEstimate, false), CancellationToken.None);
+        }
+
+        Assert.False((await TargetAsync()).DocumentsUnread);
+    }
+
+    /// <summary>
     /// A request settled as not valued keeps the provider's typed reason and the
     /// work it was made for, on its own row; any other outcome keeps none.
     /// </summary>
