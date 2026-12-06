@@ -164,8 +164,8 @@ public sealed class WorkMileagePolicyTests
         var earlier = Candidate(MileageCandidateSource.Document, 50000) with { Check = check };
         var later = Candidate(MileageCandidateSource.Document, 50050) with { Check = check, ObservedAt = First.AddDays(1) };
         Assert.Equal(later.Id, WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [later], PackageAgreement).Standing?.Id);
-        var conflict = later with { ObservedAt = First };
-        Assert.Null(WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [conflict], Agree).Standing);
+        var conflict = later with { Value = 55000, ObservedAt = First };
+        Assert.Null(WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [conflict], PackageAgreement).Standing);
     }
 
     [Fact]
