@@ -80,6 +80,11 @@ public sealed class VehicleLookupGapFillTests
         Assert.Null(completed.LeaseToken);
         var reading = await verify.DashboardMileageReadings.SingleAsync(item => item.IntakeAssetId == assetId);
         Assert.Equal(nameof(DashboardDeclineReason.RecognitionFailure), reading.DeclineReason);
+        Assert.False(reading.LabelledDashboard);
+        var receipt = Assert.IsType<IntakeReceipt>(await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(claim.ReceiptId, default));
+        Assert.False(await scope.ServiceProvider.GetRequiredService<IDashboardPhotoLabelLookup>()
+            .IsDashboardCaptureAsync(receipt, assetId, default));
         var operations = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
             .GetAsync(100, FixedUtcNow, default);
         Assert.DoesNotContain(operations.Items, item => item.Id == workId);
@@ -95,22 +100,46 @@ public sealed class VehicleLookupGapFillTests
         public override DateTimeOffset GetUtcNow() => FixedUtcNow;
     }
 
-    [Fact]
-    public async Task PoisonedDashboardWorkRecordsADeclineAndDoesNotAppearInOperations()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PoisonedDashboardWorkRecordsADeclineAndDoesNotAppearInOperations(bool useMemberToken)
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
         var assetId = Guid.NewGuid();
         var workId = Guid.NewGuid();
+        var captureId = Guid.NewGuid();
+        Guid receiptId;
         await using (var setup = await database.CreateContextAsync())
         {
-            var receiptId = await setup.CaseDataSnapshots.Where(item => item.WorkId == caseId)
+            receiptId = await setup.CaseDataSnapshots.Where(item => item.WorkId == caseId)
                 .Select(item => item.OriginIntakeReceiptId!.Value).SingleAsync();
+            if (useMemberToken)
+            {
+                var source = await setup.IntakeReceipts.SingleAsync(item => item.Id == receiptId);
+                source.SourceChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.PhotoCapture);
+                source.ExternalReceiptToken = PhotoCaptureIntakeRules.MemberToken(captureId, 1, 1);
+            }
             setup.IntakeAssets.Add(new IntakeAssetEntity
             {
                 Id = assetId, IntakeReceiptId = receiptId, SourceLabel = "photo.jpg", FileName = "photo.jpg",
                 MediaType = "image/jpeg", Kind = "attachment", Disposition = "attachment", ContentLength = 1,
                 ContentHash = new string('A', 64), StorageKey = assetId.ToString("N")
+            });
+            setup.PhotoCaptures.Add(new PhotoCaptureEntity
+            {
+                Id = captureId, Origin = PhotoCaptureCodes.ToCode(PhotoCaptureOrigin.CaseLink),
+                Destination = PhotoCaptureCodes.ToCode(PhotoCaptureDestination.Case), CaseId = caseId,
+                DetailsJson = "{}", Mode = PhotoCaptureCodes.ToCode(PhotoCaptureMode.Guided),
+                CreatedAtUtc = FixedUtcNow.AddDays(-1), ExpiresAtUtc = FixedUtcNow.AddDays(1)
+            });
+            setup.PhotoCaptureItems.Add(new PhotoCaptureItemEntity
+            {
+                Id = Guid.NewGuid(), CaptureId = captureId, ClientItemId = Guid.NewGuid(), Kind = "dashboard",
+                Batch = 1, Ordinal = 1,
+                FileName = "photo.jpg", MediaType = "image/jpeg", ContentHash = new string('A', 64), ContentLength = 1,
+                IntakeReceiptId = receiptId, IntakeAssetId = useMemberToken ? null : assetId, ReceivedAtUtc = FixedUtcNow
             });
             setup.ExternalWorkItems.Add(new ExternalWorkItemEntity
             {
@@ -130,6 +159,11 @@ public sealed class VehicleLookupGapFillTests
         Assert.Equal("queue_poisoned", work.ExternalReceipt);
         var reading = await verify.DashboardMileageReadings.SingleAsync(item => item.IntakeAssetId == assetId);
         Assert.Equal(nameof(DashboardDeclineReason.RecognitionFailure), reading.DeclineReason);
+        Assert.True(reading.LabelledDashboard);
+        var receipt = Assert.IsType<IntakeReceipt>(await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, default));
+        Assert.True(await scope.ServiceProvider.GetRequiredService<IDashboardPhotoLabelLookup>()
+            .IsDashboardCaptureAsync(receipt, assetId, default));
         var operations = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
             .GetAsync(100, FixedUtcNow, default);
         Assert.DoesNotContain(operations.Items, item => item.Id == workId);

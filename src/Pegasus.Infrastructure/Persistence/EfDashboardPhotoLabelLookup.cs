@@ -20,10 +20,18 @@ public sealed class EfDashboardPhotoLabelLookup(IDbContextFactory<PegasusDbConte
     public async Task<bool> IsDashboardCaptureAsync(IntakeReceipt receipt, Guid assetId, CancellationToken cancellationToken)
     {
         await using var context = await factory.CreateDbContextAsync(cancellationToken);
+        return await IsDashboardCaptureAsync(context, assetId,
+            receipt.SourceIdentity.Channel == IntakeSourceChannel.PhotoCapture,
+            receipt.SourceIdentity.ExternalReceiptToken, cancellationToken);
+    }
+
+    internal static async Task<bool> IsDashboardCaptureAsync(PegasusDbContext context, Guid assetId,
+        bool isPhotoCapture, string receiptToken, CancellationToken cancellationToken)
+    {
         if (await context.PhotoCaptureItems.AsNoTracking().AnyAsync(
             item => item.IntakeAssetId == assetId && item.Kind == "dashboard", cancellationToken)) return true;
-        if (receipt.SourceIdentity.Channel != IntakeSourceChannel.PhotoCapture
-            || !PhotoCaptureIntakeRules.TryReadMemberToken(receipt.SourceIdentity.ExternalReceiptToken, out var captureId, out var batch, out var ordinal)) return false;
+        if (!isPhotoCapture
+            || !PhotoCaptureIntakeRules.TryReadMemberToken(receiptToken, out var captureId, out var batch, out var ordinal)) return false;
         return await context.PhotoCaptureItems.AsNoTracking().AnyAsync(
             item => item.CaptureId == captureId && item.Batch == batch && item.Ordinal == ordinal && item.Kind == "dashboard", cancellationToken);
     }

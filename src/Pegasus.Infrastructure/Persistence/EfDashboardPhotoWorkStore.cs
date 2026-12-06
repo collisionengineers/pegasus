@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Custody;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
-using Pegasus.Core.PhotoCapture;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -93,12 +92,9 @@ internal sealed class EfDashboardPhotoWorkStore(IDbContextFactory<PegasusDbConte
         await db.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [DashboardMileageReadings] WITH (UPDLOCK, HOLDLOCK) WHERE [OperationKey] = {key}", cancellationToken);
         if (await db.DashboardMileageReadings.AnyAsync(item => item.OperationKey == key, cancellationToken)) return;
-        var labelled = await db.PhotoCaptureItems.AsNoTracking().AnyAsync(
-            item => item.IntakeAssetId == assetId && item.Kind == "dashboard", cancellationToken);
-        if (!labelled && receipt.SourceChannel == EfIntakeReceiptStore.ToCode(IntakeSourceChannel.PhotoCapture)
-            && PhotoCaptureIntakeRules.TryReadMemberToken(receipt.ExternalReceiptToken, out var captureId, out var batch, out var ordinal))
-            labelled = await db.PhotoCaptureItems.AsNoTracking().AnyAsync(item => item.CaptureId == captureId
-                && item.Batch == batch && item.Ordinal == ordinal && item.Kind == "dashboard", cancellationToken);
+        var labelled = await EfDashboardPhotoLabelLookup.IsDashboardCaptureAsync(db, assetId,
+            receipt.SourceChannel == EfIntakeReceiptStore.ToCode(IntakeSourceChannel.PhotoCapture),
+            receipt.ExternalReceiptToken, cancellationToken);
         var principal = await db.Cases.AsNoTracking().Where(item => item.Id == caseId)
             .Select(item => item.Principal.Code).SingleOrDefaultAsync(cancellationToken);
         labelled |= DashboardPhotoLabels.IsDashboard(null, principal, asset.FileName);
