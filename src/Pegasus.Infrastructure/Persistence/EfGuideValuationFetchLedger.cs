@@ -231,7 +231,8 @@ internal sealed class EfGuideValuationFetchLedger(
                 && item.GuideMonth == key.GuideMonth
                 && item.State == GuideValuationFetchModelConfiguration.Answered)
             .ToListAsync(cancellationToken);
-        return GuideValuationFetchPolicy.Repeats(key, workId, [.. rows.Select(Answer)]);
+        return GuideValuationFetchPolicy.Repeats(
+            key, workId, [.. rows.Select(Answer).OrderBy(answer => answer.AnsweredAtUtc)]);
     }
 
     private static GuideValuationAnswer Answer(GuideValuationFetchEntity row) => new(

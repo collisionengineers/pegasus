@@ -43,7 +43,7 @@ public sealed record GuideCardPricing(
 public static class GuideValuationPricingPolicy
 {
     /// <param name="card">A guide card of the work.</param>
-    /// <param name="answers">The work's answered asks (<see cref="IGuideValuationFetchLedger.AnswersAsync"/>).</param>
+    /// <param name="answers">The work's answered asks, oldest first (<see cref="IGuideValuationFetchLedger.AnswersAsync"/>).</param>
     /// <param name="workMileage">The work's accepted mileage; null when it holds none.</param>
     /// <param name="workUnit">The unit of <paramref name="workMileage"/>; null reads as miles.</param>
     public static GuideCardPricing Of(
@@ -63,13 +63,11 @@ public static class GuideValuationPricingPolicy
             return new(details.Source, GuideCardPricedAt.Unknown);
         }
 
-        var answer = answers
+        var answer = GuideValuationFetchPolicy.LatestOf(answers
             .Where(item => item.Source == details.Source
                 && item.GuideMonth == new DateOnly(month.Year, month.Month, 1)
                 && item.RetailValue == retail
-                && item.TradeValue == trade)
-            .OrderByDescending(item => item.AnsweredAtUtc)
-            .FirstOrDefault();
+                && item.TradeValue == trade));
         if (answer is null)
         {
             return new(details.Source, GuideCardPricedAt.Unknown);

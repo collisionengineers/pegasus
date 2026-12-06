@@ -265,7 +265,7 @@ public static class GuideValuationFetchPolicy
     /// make sure this is allowed on valuations as well when the mileage
     /// changes"). The registration and unit are compared without case.
     /// </summary>
-    /// <param name="answers">The Case's answered asks, of any work.</param>
+    /// <param name="answers">The Case's answered asks, of any work, oldest first.</param>
     /// <param name="workId">The work the key asks for.</param>
     public static bool Repeats(
         GuideValuationFetchKey key,
@@ -280,12 +280,24 @@ public static class GuideValuationFetchPolicy
         var basis = ofSourceAndMonth.Exists(answer => answer.WorkId == workId)
             ? ofSourceAndMonth.Where(answer => answer.WorkId == workId)
             : ofSourceAndMonth;
-        var latest = basis.OrderByDescending(answer => answer.AnsweredAtUtc).FirstOrDefault();
+        var latest = LatestOf(basis);
         return latest is not null
             && latest.Mileage == key.Mileage
             && string.Equals(latest.Registration, key.Registration, StringComparison.OrdinalIgnoreCase)
             && string.Equals(latest.MileageUnit, key.MileageUnit, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The latest of answers listed oldest first: the latest answering time,
+    /// and of answers at the same moment the one listed last.
+    /// </summary>
+    internal static GuideValuationAnswer? LatestOf(IEnumerable<GuideValuationAnswer> answers) =>
+        answers
+            .Select((answer, index) => (Answer: answer, Index: index))
+            .OrderByDescending(item => item.Answer.AnsweredAtUtc)
+            .ThenByDescending(item => item.Index)
+            .Select(item => item.Answer)
+            .FirstOrDefault();
 }
 
 public sealed record FetchGuideValuationRequest(
