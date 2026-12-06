@@ -107,10 +107,12 @@ public sealed class DashboardOcrEngine : IDisposable
 
     private static SKBitmap CropResize(SKBitmap source, int left, int top, int right, int bottom, int width, int height)
     {
-        var result = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
-        using var canvas = new SKCanvas(result);
-        canvas.DrawBitmap(source, new SKRect(left, top, right, bottom), new SKRect(0, 0, width, height));
-        return result;
+        using var subset = new SKBitmap();
+        if (!source.ExtractSubset(subset, new SKRectI(left, top, right, bottom)))
+            throw new InvalidOperationException("The detector view could not be extracted.");
+        return subset.Resize(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque),
+            new SKSamplingOptions(SKFilterMode.Linear))
+            ?? throw new InvalidOperationException("The detector view could not be resized.");
     }
 
     private static SKBitmap? PrepareCrop(SKBitmap image, Detected detection)
