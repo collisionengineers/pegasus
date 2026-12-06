@@ -3068,6 +3068,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
                 && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
             context.CaseDataFields.RemoveRange(rows);
+            var existingCandidates = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var existingIds = existingCandidates.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => existingIds.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(existingCandidates);
             await context.SaveChangesAsync();
         }
         async Task<bool> OfferAsync(string readerVersion, long mileage)
@@ -3126,6 +3130,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
                 && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
             context.CaseDataFields.RemoveRange(rows);
+            var existingCandidates = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var existingIds = existingCandidates.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => existingIds.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(existingCandidates);
             await context.SaveChangesAsync();
         }
         async Task<bool> OfferAsync(string version, MileageCandidateQualifier qualifier)
@@ -3158,6 +3166,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
                 && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
             context.CaseDataFields.RemoveRange(rows);
+            var existingCandidates = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var existingIds = existingCandidates.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => existingIds.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(existingCandidates);
             await context.SaveChangesAsync();
         }
         async Task<bool> OfferAsync(MileageCandidateSource source, long value, string identity, string label, MileageCheckOutcome check)

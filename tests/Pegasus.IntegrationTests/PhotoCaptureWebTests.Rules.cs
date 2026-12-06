@@ -32,7 +32,7 @@ public sealed partial class PhotoCaptureWebTests
     /// <summary>
     /// A mileage typed on a photo link replaces the DVSA estimate in its own
     /// row, and the estimate's unit with it, so the Case holds one mileage
-    /// fact; a later lookup, which fills only a field with no fact, leaves it.
+    /// fact; a later exact same-day MOT reading has document rank and replaces it.
     /// The fill's history keeps the
     /// estimate it replaced.
     /// </summary>
@@ -67,7 +67,11 @@ public sealed partial class PhotoCaptureWebTests
 
         await RecordDvsaLookupAsync(factory, caseId, "RY65OFG", miles: 52_000);
 
-        await AssertTypedMileageAsync(factory, caseId);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var mileage = await db.CaseDataFields.SingleAsync(value => value.WorkId == caseId
+            && value.ValueKind == CaseDataCodes.Fact && value.FieldName == CaseDataFieldNames.VehicleMileage);
+        Assert.Equal("52000", mileage.Value);
+        Assert.Equal(CaseDataCodes.VehicleLookup, mileage.SourceKind);
     }
 
     [Theory]

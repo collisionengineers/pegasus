@@ -363,7 +363,7 @@ internal static class WorkMileageWriter
                     ConfirmedByActor = "system:mileage-ladder", ConfirmedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
                 };
                 context.CaseDataFields.Add(confirmed);
-                fields.Add(confirmed);
+                if (!fields.Contains(confirmed)) fields.Add(confirmed);
                 return;
             }
             confirmed.Value = string.Empty;
@@ -409,7 +409,7 @@ internal static class WorkMileageWriter
                     PolicyKey = offer.PolicyKey, PolicyVersion = offer.PolicyVersion
                 };
                 context.CaseDataFields.Add(fact);
-                fields.Add(fact);
+                if (!fields.Contains(fact)) fields.Add(fact);
                 return;
             }
             fact.Value = newValue;
