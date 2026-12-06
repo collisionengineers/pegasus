@@ -1056,6 +1056,7 @@ public sealed class QdosInstructionExtractionPolicyTests
     [InlineData("colon", "Odometer: 123912 miles", 123912L)]
     [InlineData("mileage", "Mileage : 129389 Miles\nAverage  Mileage  Of : 130000", 129389L)]
     [InlineData("current", "No Current Mileage  72,583", 72583L)]
+    [InlineData("actual", "Actual Mileage: 3870", 3870L)]
     [InlineData("extrapolated", "Odometer 58855 Miles Extrapolated\nfrom recent MOT ", null)]
     [InlineData("estimated", "Odometer 145,000  ESTIMATED Tax Expiry N/A", null)]
     [InlineData("based-on", "Odometer: 131,957 miles Based On MOT Condition: Fair", null)]
@@ -1072,6 +1073,20 @@ public sealed class QdosInstructionExtractionPolicyTests
         var result = ExtractWithReport(printed);
 
         Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    [Fact]
+    public void TwoFormColumnsOnOneLineWithNoCurrentMileageReadsAsCurrentMileage()
+    {
+        // Flattened two-column form: "Sustained Personal Injury: No" on the
+        // left and "Current Mileage: 72,583" on the right.
+        var result = ExtractWithReport(
+            "VAT Registered  No First Registered Keeper Yes No\n"
+            + "Sustained Personal\n"
+            + "Injury \n"
+            + "No Current Mileage  72,583");
+
+        Assert.Equal(72_583L, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
     }
 
     [Fact]

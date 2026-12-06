@@ -14,6 +14,8 @@ public sealed partial class ThirdPartyReportExtractionTests
     [InlineData("unqualified", "Odometer 2016 Miles \nUnroadworthy Comments", 2016L, "miles")]
     [InlineData("kilometres", "Odometer 51 200 kms Viewed", 51200L, "kilometres")]
     [InlineData("value-above", "22404 Miles Viewed\nOdometer", 22404L, "miles")]
+    [InlineData("second-hand-wrapped", "Odometer 215608 Miles Provided by\nthe repairing garage ", 215608L, "miles")]
+    [InlineData("second-hand", "Odometer 215608 Miles Provided by the repairing garage", 215608L, "miles")]
     public void LairdsOdometerReadingFillsTheMileage(string name, string printed, long mileage, string unit)
     {
         Assert.NotEmpty(name);
@@ -25,8 +27,27 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Theory]
+    [InlineData("wrapped", "Odometer 215608 Miles Provided by\nthe repairing garage ", "Odometer 215608 Miles Provided by")]
+    [InlineData("single-line", "Odometer 215608 Miles Provided by the repairing garage", "Odometer 215608 Miles Provided by the repairing garage")]
+    public void LairdsSecondHandQualifierKeepsPrintedWordsAndCountsAsReading(
+        string name,
+        string printed,
+        string expectedRaw)
+    {
+        Assert.NotEmpty(name);
+        var text = LairdAssessment + "\n" + printed;
+
+        var row = Row(Read(text), ThirdPartyReportFields.Mileage, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal(expectedRaw, row.RawValue);
+        Assert.Equal("215608", row.NormalizedValue);
+        Assert.Equal(215608L, Cells(text).Mileage);
+    }
+
+    [Theory]
     [InlineData("extrapolated", "Odometer 58855 Miles Extrapolated\nfrom recent MOT ")]
-    [InlineData("second-hand", "Odometer 215608 Miles Provided by\nthe repairing garage ")]
+    [InlineData("based-on-mot", "Odometer: 131,957 miles Based On MOT")]
     [InlineData("zero", "Odometer 0 Miles Viewed")]
     [InlineData(
         "inaccessible",

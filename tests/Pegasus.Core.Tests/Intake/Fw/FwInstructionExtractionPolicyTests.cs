@@ -143,6 +143,25 @@ public sealed class FwInstructionExtractionPolicyTests
             draft.InspectionAddress);
     }
 
+    [Theory]
+    [InlineData("km", "Mileage: 45,000 km", "45,000 km", 45000L)]
+    [InlineData("kms", "Milage - 45 000 kms", "45 000 kms", 45000L)]
+    [InlineData("bare", "Mileage: 45000", "45000", 45000L)]
+    public void TheMileageKeepsItsPrintedUnit(string name, string line, string printed, long mileage)
+    {
+        Assert.NotEmpty(name);
+        var text = Instruction(
+                "29679-01", "Mr Dan-gabriel Ilie", "BA69UMG", "Toyota PRIUS",
+                "05 May 2026", "06 May 2026", "Somstar Recovery & Storage, Birmingham B5 6JX",
+                "Our Client Was Travelling Along The Main Road.", "MrMartin", "FG19VFL Ford TRANSIT CONNECT")
+            .Replace("Damage:", $"Damage:\n{line}", StringComparison.Ordinal);
+
+        var result = Extract(text);
+
+        Assert.Equal(printed, Field(result, "Vehicle mileage").SuggestedValue);
+        Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
     [Fact]
     public void TheFirmsNameWithoutTheInstructionHeadingSelectsNothing()
     {

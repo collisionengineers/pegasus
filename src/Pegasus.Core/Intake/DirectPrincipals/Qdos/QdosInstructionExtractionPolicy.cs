@@ -40,9 +40,9 @@ public sealed partial class QdosInstructionExtractionPolicy
     // v14 also reads the third party's insurer from the instruction letter:
     // its "TP Representative Name:" row where that is a recognised insurer,
     // and its Hastings Insurance note (operator, 4 December 2026).
-    // v15 also reads an attached report's "Odometer", "Mileage :" and
-    // "Current Mileage" rows, and takes no mileage a report says was not read
-    // from the vehicle.
+    // v15 also reads an attached report's "Odometer", "Mileage :",
+    // "Current Mileage" and "Actual Mileage:" rows, and takes no mileage a
+    // report says was not read from the vehicle.
     public const int Version = 15;
     public const string SupportedPrincipalCode = "QDOS";
 
@@ -548,9 +548,10 @@ public sealed partial class QdosInstructionExtractionPolicy
 
     /// <summary>
     /// The reading one report line prints: the "Speedo:" column of the
-    /// bodyshop layout, or the line's own "Odometer", "Mileage :" or
-    /// "Current Mileage" figure. The latter is a reading only where nothing,
-    /// "Viewed" or the next "Tax Expiry" column follows the unit.
+    /// bodyshop layout, or the line's own "Odometer", "Mileage :",
+    /// "Current Mileage" or "Actual Mileage:" figure. The latter is a reading
+    /// only where nothing, "Viewed" or the next "Tax Expiry" column follows the
+    /// unit.
     /// </summary>
     private static string? ReportMileage(string line)
     {
@@ -881,7 +882,7 @@ public sealed partial class QdosInstructionExtractionPolicy
     private static partial Regex SpeedoColumnRegex();
 
     [GeneratedRegex(
-        @"(?i)^\s*(?:Odometer\b\s*:?|Mileage\s*:|(?:No\s+)?Current\s+Mileage\b\s*:?)\s*"
+        @"(?i)^\s*(?:Odometer\b\s*:?|Mileage\s*:|(?:No\s+)?Current\s+Mileage\b\s*:?|Actual\s+Mileage\s*:)\s*"
             + @"(?<number>" + DocumentMileage.NumberPattern + @")(?!\s?k\b)"
             + @"(?:\s*(?<unit>" + DocumentMileage.UnitPattern + @"))?"
             + @"(?:\s*$|\s+(?:Viewed|Tax\s+Expiry)\b)",

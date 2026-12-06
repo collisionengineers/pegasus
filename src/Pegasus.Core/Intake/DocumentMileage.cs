@@ -50,12 +50,13 @@ public static partial class DocumentMileage
 
     /// <summary>
     /// Whether the words printed on the figure's own line say it is not a
-    /// reading. A figure printed alone, or "Viewed", is the reading; any other
-    /// word the reader takes with it is not.
+    /// reading: an estimated, extrapolated or researched figure, one based on
+    /// MOT data, or an inaccessible odometer. A figure printed alone, "Viewed",
+    /// or "Provided by" (such as from the repairing garage) counts as a reading.
     /// </summary>
     internal static bool QualifierSaysNotAReading(string? qualifier) =>
         !string.IsNullOrWhiteSpace(qualifier)
-        && !qualifier.Trim().Equals("Viewed", StringComparison.OrdinalIgnoreCase);
+        && NotAReadingQualifierRegex().IsMatch(qualifier);
 
     /// <summary>
     /// Whether the document says in a sentence that its mileage was not read
@@ -69,6 +70,12 @@ public static partial class DocumentMileage
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         100)]
     private static partial Regex TrailingUnitRegex();
+
+    [GeneratedRegex(
+        @"\b(?:estimated?|extrapolated|researched|based\s+on\s+MOT|calculated\s+from\s+(?:online\s+)?MOT|inaccessible)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        100)]
+    private static partial Regex NotAReadingQualifierRegex();
 
     [GeneratedRegex(
         @"estimated\s+mileage\s+from\s+the\s+vehicle'?s'?\s+MOT"
