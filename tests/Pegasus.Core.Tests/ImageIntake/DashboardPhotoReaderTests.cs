@@ -1,0 +1,83 @@
+using System.Security.Cryptography;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+
+namespace Pegasus.Core.Tests.ImageIntake;
+
+public sealed class DashboardPhotoReaderTests
+{
+    private static readonly byte[] Image = [1, 2, 3];
+
+    [Fact]
+    public async Task OffDoesNotReadOrRecordTheImage()
+    {
+        var store = new FakeReadings();
+        var engine = new FakeEngine();
+        var reader = new DashboardPhotoReader(new(false), engine, store, new FakeLabels(), new FakeArtifacts());
+        await reader.ReadAsync(Receipt(), Asset(), CancellationToken.None);
+        Assert.Null(store.Reading);
+        Assert.Equal(0, engine.Calls);
+    }
+
+    [Fact]
+    public async Task EnabledStoresTheLineAndReusesAnExistingAssetResult()
+    {
+        var store = new FakeReadings();
+        var engine = new FakeEngine();
+        var reader = new DashboardPhotoReader(new(true), engine, store, new FakeLabels(), new FakeArtifacts());
+        var receipt = Receipt();
+        var asset = Asset();
+        await reader.ReadAsync(receipt, asset, CancellationToken.None);
+        await reader.ReadAsync(receipt, asset, CancellationToken.None);
+        Assert.Equal(1, engine.Calls);
+        Assert.NotNull(store.Reading);
+        Assert.Equal(35511, store.Reading.Figure);
+        Assert.True(store.Reading.LabelledDashboard);
+        Assert.Equal(DashboardMileageUnit.Miles, store.Reading.Unit);
+    }
+
+    private static IntakeAssetRecord Asset() => new(
+        Guid.NewGuid(), "attachment", "dashboard.jpg", "image/jpeg", IntakeAssetKind.Attachment,
+        IntakeAssetDisposition.Attachment, Image.Length, Convert.ToHexString(SHA256.HashData(Image)),
+        "key", null, null, 300, 300);
+
+    private static IntakeReceipt Receipt() => new(
+        Guid.NewGuid(), "image.jpg", "image/jpeg", Image.Length, Convert.ToHexString(SHA256.HashData(Image)),
+        new(IntakeSourceChannel.ManualUpload, "test"), DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch,
+        IntakeDecision.NeedsSorting, "test", [], [], null, [], null, null, false, "test", "1", null, null);
+
+    private sealed class FakeEngine : IDashboardOcrEngine
+    {
+        public int Calls { get; private set; }
+        public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes)
+        {
+            Calls++;
+            return [new(": 35511 mi", 0.821, new(0, 0, 100, 20))];
+        }
+    }
+
+    private sealed class FakeLabels : IDashboardPhotoLabelLookup
+    {
+        public Task<bool> IsDashboardCaptureAsync(Guid assetId, CancellationToken cancellationToken) => Task.FromResult(true);
+    }
+
+    private sealed class FakeReadings : IDashboardMileageReadingStore
+    {
+        public DashboardMileageReading? Reading { get; private set; }
+        public Task<DashboardMileageReading> RecordAsync(DashboardMileageReading reading, CancellationToken cancellationToken)
+        {
+            Reading = reading;
+            return Task.FromResult(reading);
+        }
+        public Task<DashboardMileageReading?> FindByAssetAsync(Guid intakeAssetId, CancellationToken cancellationToken) => Task.FromResult(Reading);
+    }
+
+    private sealed class FakeArtifacts : IIntakeArtifactStore
+    {
+        public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
+            Task.FromResult<ReadOnlyMemory<byte>?>(Image);
+        public Task<string> StoreAsync(string contentHash, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StagedArtifactInventoryItem> StageAsync(Guid stagedReceiptId, string contentHash, Stream content,
+            long contentLength, DateTimeOffset firstSeenAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+}
