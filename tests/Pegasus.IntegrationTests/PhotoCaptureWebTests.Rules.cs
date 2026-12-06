@@ -75,11 +75,10 @@ public sealed partial class PhotoCaptureWebTests
     }
 
     [Theory]
-    [InlineData("unchanged", 145137L, true)]
-    [InlineData("changed", 150000L, false)]
-    public async Task AStalePostKeepsTheFillUnlessThePersonChangedTheMileage(string name, long posted, bool unchanged)
+    [InlineData(145137L, true)]
+    [InlineData(150000L, false)]
+    public async Task AStalePostKeepsTheFillUnlessThePersonChangedTheMileage(long posted, bool unchanged)
     {
-        Assert.NotEmpty(name);
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);

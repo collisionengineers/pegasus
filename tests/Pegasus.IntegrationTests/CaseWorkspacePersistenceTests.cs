@@ -3056,11 +3056,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Theory]
-    [InlineData("open", false)]
-    [InlineData("staff-cleared", true)]
-    public async Task ANewReaderVersionSupersedesItsEarlierDocumentCandidate(string name, bool staffCleared)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANewReaderVersionSupersedesItsEarlierDocumentCandidate(bool staffCleared)
     {
-        Assert.NotEmpty(name);
         await using var harness = await Harness.CreateAsync(database);
         var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
         await using (var context = await harness.Factory.CreateDbContextAsync())
