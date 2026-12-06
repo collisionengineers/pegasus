@@ -45,7 +45,7 @@ public sealed class VehicleLookupGapFillTests
             await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
                 new WorkMileageOffer(MileageCandidateSource.UnlabelledPhoto, figure, VehicleMileageUnit.Miles,
                     CaseDataCodes.IntakeEvidence, assetId.ToString("D"), "photo.jpg", "dashboard-mileage", 1,
-                    FixedUtcNow, FixtureRegistration, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1",
+                    FixedUtcNow, null, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1",
                     ReadingDateSource: "ReceiptReceived"), CancellationToken.None);
             await context.SaveChangesAsync();
         }
@@ -81,7 +81,7 @@ public sealed class VehicleLookupGapFillTests
             await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
                 new WorkMileageOffer(MileageCandidateSource.UnlabelledPhoto, 125_000, null,
                     CaseDataCodes.IntakeEvidence, assetId.ToString("D"), "photo.jpg", "dashboard-mileage", 1,
-                    FixedUtcNow, FixtureRegistration, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1",
+                    FixedUtcNow, null, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1",
                     ReadingDateSource: "ReceiptReceived"), CancellationToken.None);
             await context.SaveChangesAsync();
         }
@@ -93,6 +93,55 @@ public sealed class VehicleLookupGapFillTests
         Assert.Equal("Miles", candidate.Unit);
         Assert.Equal(MileageCheckOutcome.Passed.ToString(), decision.CheckOutcome);
         Assert.Equal("125000", CaseDataFieldValues.Accepted(
+            await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Fact]
+    public async Task PhotoWithoutRegistrationIsRecheckedForTheFirstPlateAndThenTheCorrectedPlate()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var assetId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == caseId);
+            var registration = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration);
+            registration.Value = string.Empty;
+            await WorkMileageWriter.OfferAsync(context, caseId, caseId, snapshot.Fields,
+                new WorkMileageOffer(MileageCandidateSource.UnlabelledPhoto, 125_000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, assetId.ToString("D"), "photo.jpg", "dashboard-mileage", 1,
+                    FixedUtcNow, null, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1", ReadingDateSource: "ReceiptReceived"),
+                CancellationToken.None);
+            Assert.Null(CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+            registration.Value = FixtureRegistration;
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, null, FixedUtcNow, CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        await RecordLookupAsync(database, caseId);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == caseId);
+            Assert.Equal("125000", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+            snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration).Value = CorrectedRegistration;
+            await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, FixtureRegistration, FixedUtcNow, CancellationToken.None);
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, FixtureRegistration, FixedUtcNow, CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        MotTestObservation[] history =
+        [
+            new(new(2022, 9, 25), "PASSED", null, 150_000, VehicleMileageUnit.Miles),
+            new(new(2023, 9, 25), "PASSED", null, 165_000, VehicleMileageUnit.Miles),
+            new(new(2024, 9, 25), "PASSED", null, 180_000, VehicleMileageUnit.Miles),
+            new(new(2025, 9, 25), "PASSED", null, 195_000, VehicleMileageUnit.Miles)
+        ];
+        await RecordLookupAsync(database, caseId, registration: CorrectedRegistration, motHistory: history);
+        await using var verify = await database.CreateContextAsync();
+        var candidate = await verify.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetId.ToString("D"));
+        var decision = await verify.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Null(candidate.Registration);
+        Assert.Equal(MileageCheckOutcome.Failed.ToString(), decision.CheckOutcome);
+        Assert.Null(CaseDataFieldValues.Accepted(
             await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage));
     }
 

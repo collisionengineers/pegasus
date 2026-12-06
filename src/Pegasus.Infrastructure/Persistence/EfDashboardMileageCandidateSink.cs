@@ -46,10 +46,10 @@ public sealed class EfDashboardMileageCandidateSink(
         };
         var source = reading.LabelledDashboard ? MileageCandidateSource.Dashboard : MileageCandidateSource.UnlabelledPhoto;
         var offer = new WorkMileageOffer(source, reading.Figure, unit, CaseDataCodes.IntakeEvidence,
-            reading.IntakeAssetId.ToString("D"), asset.FileName, "dashboard-mileage", 1, observedAt, registration,
+            reading.IntakeAssetId.ToString("D"), asset.FileName, "dashboard-mileage", 1, observedAt, null,
             RecordedAtUtc: now, ReaderVersion: reading.EngineVersion, ReadingDateSource: dateSource);
         if (unit is null && registration is not null)
-            offer = await InferUnitAsync(context, caseId.Value, offer, cancellationToken);
+            offer = await InferUnitAsync(context, caseId.Value, registration, offer, cancellationToken);
         var changed = await WorkMileageWriter.OfferAsync(context, caseId.Value, workId, snapshot.Fields, offer, cancellationToken);
         if (changed)
         {
@@ -80,9 +80,9 @@ public sealed class EfDashboardMileageCandidateSink(
     }
 
     private static async Task<WorkMileageOffer> InferUnitAsync(PegasusDbContext context, Guid caseId,
-        WorkMileageOffer offer, CancellationToken cancellationToken)
+        string registration, WorkMileageOffer offer, CancellationToken cancellationToken)
     {
-        var (lookup, _) = await WorkMileageHistory.FindAsync(context, caseId, offer.Registration!, cancellationToken);
+        var (lookup, _) = await WorkMileageHistory.FindAsync(context, caseId, registration, cancellationToken);
         if (lookup is null) return offer with { Check = MileageCheckOutcome.CannotCheck,
             CheckReason = MileageDecisionReason.LookupUnavailable.ToString(), CheckVerdict = MotMileageRangeOutcome.CannotCheck.ToString() };
         var history = EfVehicleLookupWorkStore.DeserializeMotTests(lookup.MotTestsJson);

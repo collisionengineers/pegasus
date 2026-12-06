@@ -48,7 +48,8 @@ public static class WorkMileagePolicy
         var standing = state.ProtectStandingFromCheck && state.Standing is not null
             ? state.Standing with { Check = MileageCheckOutcome.NotCheckedYet } : state.Standing;
         if (standing is not null && IsPhoto(standing.Source) && !eligiblePhotos.Contains(standing.Id)) standing = null;
-        if (standing is not null && IsPhoto(standing.Source) && standing.Check != MileageCheckOutcome.Passed) standing = null;
+        if (standing is not null && IsPhoto(standing.Source)
+            && (standing.Check != MileageCheckOutcome.Passed || string.IsNullOrWhiteSpace(state.Registration))) standing = null;
         var reason = photoConflict ? MileageDecisionReason.ConflictingReadings : MileageDecisionReason.NoCandidate;
         if (standing is not null && standing.Source != MileageCandidateSource.Staff
             && !IsForWork(standing, state.Registration))
@@ -64,6 +65,12 @@ public static class WorkMileagePolicy
                 && !IsForWork(candidate, state.Registration))
             {
                 if (standing is null) reason = MileageDecisionReason.DifferentRegistration;
+                continue;
+            }
+
+            if (IsPhoto(candidate.Source) && string.IsNullOrWhiteSpace(state.Registration))
+            {
+                if (standing is null) reason = MileageDecisionReason.UncheckedDashboard;
                 continue;
             }
 
@@ -208,7 +215,8 @@ public static class WorkMileagePolicy
         : string.Concat(value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
     private static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
-        (candidate.Source == MileageCandidateSource.Document && string.IsNullOrWhiteSpace(candidate.Registration))
+        ((candidate.Source == MileageCandidateSource.Document || IsPhoto(candidate.Source))
+            && string.IsNullOrWhiteSpace(candidate.Registration))
         || string.Equals(NormalizeRegistration(candidate.Registration), NormalizeRegistration(registration), StringComparison.Ordinal);
 
 }

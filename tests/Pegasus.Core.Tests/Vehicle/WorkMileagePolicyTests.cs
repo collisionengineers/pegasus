@@ -378,6 +378,17 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void ARegistrationFreePhotoCannotFillWithoutACaseRegistration()
+    {
+        var photo = Candidate(MileageCandidateSource.UnlabelledPhoto, 10_000) with
+        {
+            Registration = null, Check = MileageCheckOutcome.Passed
+        };
+        Assert.Null(WorkMileagePolicy.Decide(new(null, false, false, null), [photo], Agree).Standing);
+        Assert.Equal(photo.Id, WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [photo], Agree).Standing?.Id);
+    }
+
+    [Fact]
     public void AFailedPhotoCannotFillEvenWhenAnotherPhotoAgrees()
     {
         var failed = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Failed };
