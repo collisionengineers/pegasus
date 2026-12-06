@@ -9,6 +9,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
@@ -3117,6 +3118,31 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Confirmed)
                 .Select(item => item.Value).SingleAsync());
         }
+    }
+
+    [Theory]
+    [InlineData("BB22BBB", false)]
+    [InlineData(null, true)]
+    public async Task CompanionMileageUsesItsOwnPrintedRegistration(string? reportRegistration, bool fills)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        mileage.SourceKind = CaseDataCodes.IntakeEvidence;
+        mileage.SourceLabel = "PdfContent:companion";
+        var registrations = new List<InstructionFieldCandidate>
+        {
+            new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction")
+        };
+        if (reportRegistration is not null)
+            registrations.Add(new(reportRegistration, IntakeEvidenceSource.PdfContent, "companion"));
+        InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE", registrations, false, false)];
+        var printed = CaseDataSnapshotFactory.PrintedRegistrationForMileage(fields, mileage.SourceLabel);
+        WorkMileageWriter.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, printed);
+        Assert.Equal(fills, CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is not null);
+        var candidate = context.WorkMileageCandidates.Local.Last(item => item.WorkId == harness.CaseId);
+        Assert.Equal(reportRegistration, candidate.Registration);
     }
 
     [Fact]

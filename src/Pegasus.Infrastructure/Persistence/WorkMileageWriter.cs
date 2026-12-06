@@ -31,7 +31,8 @@ internal sealed record WorkMileageOffer(
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
 {
-    public static void RecordAtCreation(PegasusDbContext context, CaseDataSnapshotEntity snapshot, DateTimeOffset now)
+    public static void RecordAtCreation(PegasusDbContext context, CaseDataSnapshotEntity snapshot, DateTimeOffset now,
+        string? printedRegistration = null)
     {
         var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         if (field is null || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
@@ -45,7 +46,7 @@ internal static class WorkMileageWriter
         var source = SourceOf(field);
         var observedAt = source == MileageCandidateSource.Document ? snapshot.OriginReceivedAtUtc ?? now : now;
         var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, observedAt,
-            source == MileageCandidateSource.Document ? null : registration,
+            source == MileageCandidateSource.Document ? printedRegistration : registration,
             source == MileageCandidateSource.Document && value == 0 ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
             MileageCheckOutcome.NotCheckedYet, ArrivedWithInstruction: true);
         var decision = WorkMileagePolicy.Decide(new(null, false, false, registration), [candidate],
