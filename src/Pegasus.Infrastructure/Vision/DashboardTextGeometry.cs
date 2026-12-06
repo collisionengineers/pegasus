@@ -19,12 +19,25 @@ internal static class DashboardTextGeometry
     public static IReadOnlyList<Box> Find(float[] map, int width, int height, double threshold = 0.3,
         double boxThreshold = 0.5, double unclipRatio = 1.6)
     {
+        // RapidOCR dilates the >0.3 mask with a 2x2 kernel anchored at (1,1).
+        var mask = new bool[width * height];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var foreground = false;
+            for (var dy = -1; dy <= 0; dy++)
+            for (var dx = -1; dx <= 0; dx++)
+                if (x + dx >= 0 && y + dy >= 0 && map[(y + dy) * width + x + dx] > threshold)
+                    foreground = true;
+            mask[y * width + x] = foreground;
+        }
+
         var visited = new bool[width * height];
         var queue = new Queue<int>();
         var boxes = new List<Box>();
         for (var start = 0; start < map.Length && boxes.Count < 1000; start++)
         {
-            if (visited[start] || map[start] <= threshold) continue;
+            if (visited[start] || !mask[start]) continue;
             visited[start] = true;
             queue.Enqueue(start);
             var boundary = new List<Point>();
@@ -46,7 +59,7 @@ internal static class DashboardTextGeometry
                     }
 
                     var next = ny * width + nx;
-                    if (map[next] <= threshold) { edge = true; continue; }
+                    if (!mask[next]) { edge = true; continue; }
                     if (!visited[next]) { visited[next] = true; queue.Enqueue(next); }
                 }
 
