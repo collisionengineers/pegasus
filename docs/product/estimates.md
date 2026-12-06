@@ -332,8 +332,8 @@ file is newly recognised as an Audatex estimate, the Worker records what it
 states on its Case, on a Case of any type:
 
 - the document type its header gives ([documents](documents.md));
-- its odometer reading in the Case's empty mileage, with its unit (miles when
-  none is printed);
+- its odometer reading as a document mileage, with its unit (miles when none
+  is printed), which the [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage) places;
 - its VIN in the Case's empty VIN.
 
 Rules:
@@ -343,7 +343,7 @@ Rules:
   unit, or `Not Known`; zero is no reading). A value is read only from the details' own column,
   never from the Model Specs beside it, and a value printed twice differently
   is not read.
-- Neither value replaces one the Case holds, a lookup's included. A filled
+- The VIN never replaces one the Case holds, a lookup's included. A filled
   mileage moves a Not ready Case waiting only for mileage on to Review, as an
   original report's does ([cases](cases.md)).
 - The type and mileage are one history line, "Estimate read: <file>", with

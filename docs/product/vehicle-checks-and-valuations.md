@@ -11,14 +11,22 @@ outcome, the settlement) is in
 
 ## Dashboard reading
 
-The dashboard reader is switched off. The operator chose “Every photo on a Case (Recommended)” and “Auto-fill when it passes checks (Recommended)”. When enabled it reads retained Case photographs in process and records the result; an explicit dashboard label is kept with it. A machine-read figure is not itself a Case mileage: the mileage ladder and its MOT check must consume it before any automatic fill. For a figure that cannot be checked, the operator chose “Documents yes, dashboard no (Recommended)”; the photo reading stays alongside the box.
+The dashboard reader is switched off unless the operator switches it on
+(`Features:DashboardReader`, [configuration](../engineering/configuration.md)).
+When it is on, it reads the photographs that arrive on a Case or are linked to
+it ([documents](documents.md)), every photo on the Case and not only those
+labelled as the dashboard, and records each reading; an explicit dashboard
+label is kept with it. A machine-read figure is not itself a Case mileage: it
+fills only through the [mileage ladder](#what-fills-the-case-mileage), and only
+when it passes the MOT check.
 
 ## In short
 
 - Every Case carries vehicle identity and specification; where the
   instruction omits them, the DVLA/DVSA lookup supplies them. A lookup fills
   only empty fields and never overwrites what the instruction or a person
-  recorded.
+  recorded; its mileage follows the
+  [mileage ladder](#what-fills-the-case-mileage).
 - The MOT answer can provide an exact or estimated mileage. A qualified
   range or an abstention does not fill a mileage.
 - Run Experian check writes approved wording into the Vehicle history text,
@@ -129,45 +137,89 @@ type the lookup itself recorded; a type anyone else recorded stays.
 
 ### What fills the Case mileage
 
-The operator chose: “Full ladder, higher replaces”. Each work keeps its
-mileage candidates, their source and date, unit and outcome. Staff-entered
-mileage is first; instruction, Principal API and document figures follow;
-a dashboard reading is next, then the customer's photo-link entry, then
-an MOT estimate. An exact same-day MOT reading shares the document rung: the operator
-chose “With documents”. Before the
-work's report is sent, a higher-ranked eligible candidate replaces a lower
-one. Once the work has report-sent evidence, later system candidates are
-retained without changing its mileage. An initial report does not close
-that boundary. Inspection and Audit each have their own ladder and evidence.
+Each work keeps its mileage candidates, with their source, date, unit and
+check outcome, and fills its mileage from one ladder, “Full ladder, higher
+replaces”:
 
-An explicit staff clear stays empty until the registration is corrected. A
-correction leaves all candidates present at the correction set aside; figures
-that arrive afterwards can fill, starting with the new registration’s lookup. It withdraws system figures for the old vehicle;
-a work with no candidate records keeps its existing mileage and unit. Where an existing document reader supplies a different registration, the
-candidate is retained and does not fill. A document without a printed
-registration can fill: the operator chose “Yes, unless it names another car”.
-The filed-estimate reader does not supply its printed registration.
-A candidate identified as estimated, extrapolated, researched, zero or
-blank is not a document reading. While the lookup has not answered, a document can fill unchecked,
-a dashboard reading waits, and a photo-link entry fills an empty box or
-replaces an estimate. The dashboard reader remains switched off.
+1. A figure staff typed. The system never replaces it.
+2. Documents: the instruction, the Principal API, the original engineer's
+   report, a filed estimate and a capture PDF. An exact MOT reading for the
+   lookup's own day shares this rung (“With documents”).
+3. A dashboard photo reading, when the dashboard reader is on. It is off
+   unless the operator switches it on.
+4. The customer's typed figure on a photo link.
+5. The MOT estimate.
 
-The shared MOT package checks each document, dashboard and photo-link figure
-against the history for its registration at the figure's own date, in its own
-unit. The operator approved: “Floor: last trusted MOT reading less 60 days of
-the car's own driving (minimum 1,000 miles). Ceiling: reading + 1,000 + days x
-the larger of 3 x its usual daily mileage or 60. Cap 300 a day.” When the
-figure is between two MOT readings, the operator chose “Estimate plus the usual
-allowance”: the interpolated estimate plus that allowance, capped at the later
-reading. The package keeps the verdict, reason and bounds. A failed figure
-leaves the box empty unless a dashboard reading settles the conflict. If the
-check cannot answer, the operator chose “Documents yes, dashboard no”: a
-document can fill unchecked, while a machine-read photo stays alongside the
-box until its check passes. The work is checked again when an MOT answer arrives and when the
-registration changes or is cleared; a staff value, an active staff clear and
-the report-sent boundary remain protected. A mileage already standing before
-the work had candidate records keeps its place when a check fails; a later
-higher-ranked arrival or staff action can replace it.
+Before the work's report is sent, a higher-ranked eligible candidate replaces
+a lower one whenever it arrives. Once the work has report-sent evidence, later
+system candidates are kept without changing its mileage. An initial report
+does not close that boundary. Inspection and Audit each have their own ladder
+and evidence.
+
+**Staff.** A figure staff type is always saved. It is checked like any other,
+and a figure below the last MOT reading or outside the range keeps its check
+result and is never refused; Pegasus shows no wording for that result yet.
+Changing only the unit while a mileage is present makes that figure, in the
+chosen unit, the staff figure. An explicit staff clear stays empty: the system
+does not refill it, and the candidates stay recorded.
+
+**A corrected registration.**
+
+- After a staff clear, every candidate already on the work stays set aside;
+  only figures that arrive afterwards can fill, the new registration's lookup
+  first.
+- Otherwise every system figure recorded for the old registration is
+  withdrawn: its MOT figures and any document that prints it. A document that
+  prints the new registration or none stays, and is checked again against the
+  new registration's history.
+- A staff-typed figure stays, and a work with no candidate records keeps its
+  existing mileage and unit.
+
+**A document's registration.** A document that prints a different
+registration from the Case's is kept as evidence and never fills; one without
+a printed registration can fill (“Yes, unless it names another car”). The
+filed-estimate reader does not supply its printed registration. A candidate
+identified as estimated, extrapolated, researched, zero or blank is not a
+document reading.
+
+**The MOT check.** The shared MOT package checks each document and photo-link
+figure, and each dashboard reading when the reader is on, against the history
+for its registration at the figure's own date, in its own unit:
+
+- Floor: “last trusted MOT reading less 60 days of the car's own driving
+  (minimum 1,000 miles)”.
+- Ceiling: “reading + 1,000 + days x the larger of 3 x its usual daily mileage
+  or 60. Cap 300 a day.”
+- Between two MOT readings (“Estimate plus the usual allowance”): the
+  interpolated estimate plus the floor's allowance, never above the later
+  reading.
+
+The work keeps the verdict, reason and bounds. When the latest lookup failed or
+was throttled, the figure is checked against the last successful MOT history
+for its registration. With none, the check records “lookup unavailable”, never
+“no MOT history”, and the figure is one the check cannot answer.
+
+**When a check fails or cannot answer.**
+
+- A figure that fails leaves the box empty, and every figure and where it came
+  from is kept (“Leave empty, show both”).
+- With the dashboard reader on, a dashboard reading that passes the check and
+  agrees with one of the figures settles it, and that one fills. A reading
+  that fails settles nothing: when a document and a dashboard reading agree
+  with each other but both fail, “nothing fills, all kept”.
+- When two documents (an exact same-day MOT reading counting as one) give
+  different figures and both pass, the later-dated one fills; if they cannot
+  both be right, nothing fills and both are kept.
+- When the check cannot answer (“Documents yes, dashboard no”), or before the
+  lookup has answered, a document or photo-link figure can fill unchecked by
+  its rung; a dashboard reading stays alongside the box until its check
+  passes.
+
+The work is checked again when an MOT answer arrives and when the registration
+changes or is cleared; a staff value, an active staff clear and the
+report-sent boundary stay protected. A mileage already in the box before the
+work kept candidate records stays even when it fails the check: “the result is
+recorded, and only staff or a later higher-ranked source replaces it.”
 
 An MOT answer for the lookup's day is an exact reading where that day has a
 usable reading, else the estimate below. A qualified range or abstention
@@ -589,7 +641,7 @@ beside the automatic lookup: one per source per Case, ever.
   (operator, 6 December 2026). The wait is bounded: "10 minutes": ten one-minute
   checks, counted in the request's attempt count, then the valuation is asked
   (operator, 6 December 2026). If a document read later changes the mileage,
-  the valuation is marked as priced at a different mileage (D20). A file that cannot be read never
+  the valuation is marked as priced at a different mileage. A file that cannot be read never
   gets an outcome, and a file filed later, such as a late photo link or
   report, never holds the request.
 - Beginning the request fixes the work it is for. If that work holds no

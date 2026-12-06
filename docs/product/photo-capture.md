@@ -454,11 +454,9 @@ When a capture settles on a Case, the claimant name, contact number,
 accident date and mileage the sender typed fill the Case's empty fields as
 Facts with source **Photo link** ([intake](intake.md) owns provenance).
 
-- A value already on the Case is never overwritten, except that a typed
-  mileage replaces a DVSA estimate. A typed mileage ranks below anything
-  from the instruction and above the estimate; a mileage from the
-  instruction, one staff entered and an exact MOT reading are never
-  replaced. The report still says the mileage was "advised by our
+- A value already on the Case is never overwritten, except the mileage: the
+  typed mileage is the photo-link rung of the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage). The report still says the mileage was "advised by our
   instructing principal".
 - The registration is never written: it routed the capture.
 - The typed inspection location is not written; it stays on the capture

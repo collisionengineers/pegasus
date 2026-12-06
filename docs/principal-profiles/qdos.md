@@ -193,13 +193,18 @@ QDOS grammar (policy):
 - **Third-party guard**: `GuardedPrefixes = ["TP"]` on every field — the
   letters' `TP Vehicle:` / `TP Registration:` / `TP Representative Name:` rows
   never feed the claimant's fields.
-- **Report-sourced facts**: a document that names itself a report in its
-  retained file name (`Bodyshopreport…`, `EngineersReport…`) contributes its
-  own grammar, rewritten as labelled lines: the report's `Vehicle:` line (cut
-  at neighbouring `Colour:`/`Speedo:`/`Reg No:`/`Reg:` columns) becomes
-  `Our Client's Vehicle: …`; a `Speedo:` line contributes mileage **only when
-  it carries digits**. Appended after all content, so **the instruction letter
-  always outranks the report**.
+- **Report-sourced facts**: every document sent with the instruction,
+  whatever its file name, contributes its own grammar, rewritten as labelled
+  lines: a `Vehicle:` line (cut at neighbouring `Colour:`/`Speedo:`/`Reg No:`/
+  `Reg:` columns) becomes `Our Client's Vehicle: …`, and a mileage comes from
+  a `Speedo:` column or an `Odometer`, `Mileage:`, `Current Mileage` (the
+  claimant form's own figure, after its other column's `Yes` or `No`) or
+  `Actual Mileage:` line where it is a reading. Our own report contributes no
+  mileage. The rules are owned by
+  [principals](../product/principals.md#mileage-where-it-is-and-how-it-is-identified)
+  and [vehicle checks](../product/vehicle-checks-and-valuations.md#what-fills-the-case-mileage).
+  Appended after all content, so **the instruction letter always outranks the
+  report**.
 - **Accident circumstances**: the paragraph after the letter's prompt line
   ("…check the damage for consistency with the following accident
   circumstances?"), terminated at the next block (`Damage Area`,

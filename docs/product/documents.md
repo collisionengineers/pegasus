@@ -144,6 +144,10 @@ for it, never from its file name:
 - A document a report signature claims stays Instruction, and an Audatex
   report that prints its assessment number stays Instruction for the Worker
   to type by its header.
+- Recognising an Audaglass report changes no filed type: its signature takes
+  no part in filing, so an Audaglass report that lists its photographs by
+  file name is Other by the photo sheet rule, and any other stays
+  Instruction.
 
 A file imported from where it already sits in Case Files keeps its type.
 
@@ -166,7 +170,8 @@ External estimate, and a header that cannot be read leaves the type as filed.
   "Estimate read: <file>" with the types set in its before and after. It
   waits while a member of staff is editing the Case, and records nothing on a
   closed or archived Case.
-- The same reading fills an empty mileage and VIN; see
+- The same reading fills an empty VIN and offers its mileage to the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); see
   [estimates](estimates.md).
 
 ### Changing a type
@@ -215,10 +220,10 @@ Case's Audit report document.
 - A standalone Audit's original report identified at intake is filed as the
   Audit report when the Case is created.
 - The reading fills the Original report cells
-  ([case-workspace](case-workspace.md)). When the report states a mileage and
-  the Case has none, it is stored as the Case mileage sourced to the report
-  and moves the Case on as a lookup would. A mileage the Case holds is never
-  replaced.
+  ([case-workspace](case-workspace.md)). A mileage the report states is a
+  document figure sourced to the report, placed by the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); one it fills moves the Case on as a lookup
+  would.
 - A Garage authorisation and invoice Audit has no original report.
 
 ## Custody in Box

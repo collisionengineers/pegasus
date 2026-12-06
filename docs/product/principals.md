@@ -507,8 +507,10 @@ the same Case.
   [reading](vehicle-checks-and-valuations.md), a mileage from a "Speedo:"
   column or an "Odometer", "Mileage:", "Current Mileage" or "Actual Mileage:"
   line; the instruction letter always outranks them. Our own report among
-  them contributes no mileage. A document's mileage is not checked against
-  the registration that document prints.
+  them contributes no mileage. Where the mileage comes from a document other
+  than the one that gave the Case its registration, and that document prints
+  one registration, the mileage carries that registration; a mileage carrying
+  another registration than the Case's never fills ([mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)).
 - Accident circumstances are the paragraph after the letter's consistency
   prompt, up to the next block; Audit letters carry none.
 - Subject facts rank below every document: "Our Ref", "RTA on DD_MM_YYYY" or

@@ -378,7 +378,9 @@ else uses it: no report prints it and no workflow depends on it.
 ### Vehicle, Damage, Valuation and Decisions
 
 - A mileage with no stated unit is in miles, shown as Miles and recorded as
-  the default; only a change to Kilometres is staff's. A unit chosen with no
+  the default. Changing only the unit while a mileage is present makes that
+  figure, in the chosen unit, the staff figure
+  ([mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)). A unit chosen with no
   mileage saves nothing but stays chosen; a typed mileage saves both, and a
   reload before then returns to Miles.
 - Lookup-only facts are read-only, and a save changing the registration
