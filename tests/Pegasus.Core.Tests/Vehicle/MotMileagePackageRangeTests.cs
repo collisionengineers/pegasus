@@ -18,6 +18,31 @@ public sealed class MotMileagePackageRangeTests
     }
 
     [Fact]
+    public void AReadingNineMilesBelowARecentMotPasses()
+    {
+        var history = new[] { new MotTestObservation(new DateOnly(2026, 11, 23), "PASSED", null, 51626, VehicleMileageUnit.Miles) };
+        var result = MotMileagePackage.Check(history, Figure(51617, VehicleMileageUnit.Miles));
+        Assert.Equal(MotMileageRangeOutcome.Passed, result.Outcome);
+    }
+
+    [Fact]
+    public void AReadingBetweenTwoMotsUsesTheApprovedBetweenReadingAllowance()
+    {
+        var history = new[]
+        {
+            new MotTestObservation(new DateOnly(2024, 1, 1), "PASSED", null, 46500, VehicleMileageUnit.Miles),
+            new MotTestObservation(new DateOnly(2025, 1, 1), "PASSED", null, 83100, VehicleMileageUnit.Miles)
+        };
+        var candidate = Figure(83095, VehicleMileageUnit.Miles) with
+        {
+            ObservedAt = new DateTimeOffset(2024, 12, 31, 0, 0, 0, TimeSpan.Zero)
+        };
+        var result = MotMileagePackage.Check(history, candidate);
+        Assert.Equal(MotMileageRangeOutcome.Passed, result.Outcome);
+        Assert.Equal(MotMileageRangeCheckReason.BetweenReadings, result.Reason);
+    }
+
+    [Fact]
     public void FigureAgreementConvertsTheUnitsBeforeChecking()
     {
         var reference = Figure(10000, VehicleMileageUnit.Miles);
