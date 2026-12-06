@@ -11,7 +11,8 @@ public interface IDashboardPhotoWorkStore
         CancellationToken cancellationToken);
     Task CompleteAsync(DashboardPhotoClaim claim, string outcome, DateTimeOffset now, CancellationToken cancellationToken);
     Task RetryAsync(DashboardPhotoClaim claim, DateTimeOffset dueAt, bool returnAttempt, CancellationToken cancellationToken);
-    Task FailAsync(DashboardPhotoClaim claim, string reason, DateTimeOffset now, CancellationToken cancellationToken);
+    Task CompleteFailureAsync(DashboardPhotoClaim claim, DashboardDeclineReason reason, string detail,
+        DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 public interface IProcessDashboardPhoto
@@ -55,7 +56,8 @@ public sealed class ProcessDashboardPhoto(
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception) && !cancellationToken.IsCancellationRequested)
         {
             if (claim.AttemptCount >= IntakeOcrPolicy.MaximumAttempts)
-                await store.FailAsync(claim, exception.GetType().Name, clock.GetUtcNow(), cancellationToken);
+                await store.CompleteFailureAsync(claim, DashboardDeclineReason.RecognitionFailure,
+                    exception.GetType().Name, clock.GetUtcNow(), cancellationToken);
             else
                 await store.RetryAsync(claim, clock.GetUtcNow() + RetryDelay, false, cancellationToken);
         }

@@ -11,6 +11,7 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Operations;
 using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
@@ -36,14 +37,22 @@ public sealed class VehicleLookupGapFillTests
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
-        var (_, reading) = await SeedDashboardReadingAsync(database, caseId, 125_000, false);
+        var assetId = Guid.NewGuid();
         var workId = Guid.NewGuid();
         await using (var setup = await database.CreateContextAsync())
         {
+            var receiptId = await setup.CaseDataSnapshots.Where(item => item.WorkId == caseId)
+                .Select(item => item.OriginIntakeReceiptId!.Value).SingleAsync();
+            setup.IntakeAssets.Add(new IntakeAssetEntity
+            {
+                Id = assetId, IntakeReceiptId = receiptId, SourceLabel = "photo.jpg", FileName = "photo.jpg",
+                MediaType = "image/jpeg", Kind = "attachment", Disposition = "attachment", ContentLength = 1,
+                ContentHash = new string('A', 64), StorageKey = assetId.ToString("N")
+            });
             setup.ExternalWorkItems.Add(new ExternalWorkItemEntity
             {
                 Id = workId, CaseId = caseId, Kind = ExternalWorkKinds.DashboardPhoto,
-                OperationKey = $"dashboard:{caseId:N}:{reading.IntakeAssetId:N}:0123456789abcdef",
+                OperationKey = $"dashboard:{caseId:N}:{assetId:N}:0123456789abcdef",
                 State = "pending", DueAtUtc = FixedUtcNow
             });
             await setup.SaveChangesAsync();
@@ -55,19 +64,75 @@ public sealed class VehicleLookupGapFillTests
         await store.RetryAsync(claim, FixedUtcNow, true, default);
         await using (var deferred = await database.CreateContextAsync())
             Assert.Equal(0, (await deferred.ExternalWorkItems.SingleAsync(item => item.Id == workId)).AttemptCount);
-        for (var attempt = 1; attempt <= IntakeOcrPolicy.MaximumAttempts; attempt++)
+        for (var attempt = 1; attempt < IntakeOcrPolicy.MaximumAttempts; attempt++)
         {
             claim = Assert.IsType<DashboardPhotoClaim>(await store.ClaimAsync(workId, FixedUtcNow, TimeSpan.FromMinutes(2), default));
             Assert.Equal(attempt, claim.AttemptCount);
-            if (attempt < IntakeOcrPolicy.MaximumAttempts) await store.RetryAsync(claim, FixedUtcNow, false, default);
-            else await store.FailAsync(claim, nameof(IOException), FixedUtcNow, default);
+            await store.RetryAsync(claim, FixedUtcNow, false, default);
         }
+        var processor = new ProcessDashboardPhoto(new DashboardReaderGate(true), store, new UnavailablePhotoReceipt(), null!, new PhotoTestClock());
+        await processor.ExecuteAsync(workId, default);
         await using var verify = await database.CreateContextAsync();
-        var failed = await verify.ExternalWorkItems.SingleAsync(item => item.Id == workId);
-        Assert.Equal("failed", failed.State);
-        Assert.Equal(IntakeOcrPolicy.MaximumAttempts, failed.AttemptCount);
-        Assert.Equal(nameof(IOException), failed.FailureReason);
-        Assert.Null(failed.LeaseToken);
+        var completed = await verify.ExternalWorkItems.SingleAsync(item => item.Id == workId);
+        Assert.Equal("completed", completed.State);
+        Assert.Equal(IntakeOcrPolicy.MaximumAttempts, completed.AttemptCount);
+        Assert.Equal(nameof(IOException), completed.ExternalReceipt);
+        Assert.Null(completed.LeaseToken);
+        var reading = await verify.DashboardMileageReadings.SingleAsync(item => item.IntakeAssetId == assetId);
+        Assert.Equal(nameof(DashboardDeclineReason.RecognitionFailure), reading.DeclineReason);
+        var operations = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
+            .GetAsync(100, FixedUtcNow, default);
+        Assert.DoesNotContain(operations.Items, item => item.Id == workId);
+    }
+
+    private sealed class UnavailablePhotoReceipt : IIntakeReceiptQueries
+    {
+        public Task<IntakeReceipt?> GetAsync(Guid id, CancellationToken cancellationToken) => throw new IOException();
+    }
+
+    private sealed class PhotoTestClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => FixedUtcNow;
+    }
+
+    [Fact]
+    public async Task PoisonedDashboardWorkRecordsADeclineAndDoesNotAppearInOperations()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var assetId = Guid.NewGuid();
+        var workId = Guid.NewGuid();
+        await using (var setup = await database.CreateContextAsync())
+        {
+            var receiptId = await setup.CaseDataSnapshots.Where(item => item.WorkId == caseId)
+                .Select(item => item.OriginIntakeReceiptId!.Value).SingleAsync();
+            setup.IntakeAssets.Add(new IntakeAssetEntity
+            {
+                Id = assetId, IntakeReceiptId = receiptId, SourceLabel = "photo.jpg", FileName = "photo.jpg",
+                MediaType = "image/jpeg", Kind = "attachment", Disposition = "attachment", ContentLength = 1,
+                ContentHash = new string('A', 64), StorageKey = assetId.ToString("N")
+            });
+            setup.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = workId, CaseId = caseId, Kind = ExternalWorkKinds.DashboardPhoto,
+                OperationKey = $"dashboard:{caseId:N}:{assetId:N}:0123456789abcdef",
+                State = "pending", DueAtUtc = FixedUtcNow
+            });
+            await setup.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IExternalWorkStore>();
+        await store.MarkPoisonedAsync(workId, FixedUtcNow, default);
+        await store.MarkPoisonedAsync(workId, FixedUtcNow, default);
+        await using var verify = await database.CreateContextAsync();
+        var work = await verify.ExternalWorkItems.SingleAsync(item => item.Id == workId);
+        Assert.Equal("completed", work.State);
+        Assert.Equal("queue_poisoned", work.ExternalReceipt);
+        var reading = await verify.DashboardMileageReadings.SingleAsync(item => item.IntakeAssetId == assetId);
+        Assert.Equal(nameof(DashboardDeclineReason.RecognitionFailure), reading.DeclineReason);
+        var operations = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
+            .GetAsync(100, FixedUtcNow, default);
+        Assert.DoesNotContain(operations.Items, item => item.Id == workId);
     }
 
     [Fact]

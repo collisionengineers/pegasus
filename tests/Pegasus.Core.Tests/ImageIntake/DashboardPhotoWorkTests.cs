@@ -68,10 +68,12 @@ public sealed class DashboardPhotoWorkTests
             ReturnedAttempt = returnAttempt;
             return Task.CompletedTask;
         }
-        public Task FailAsync(DashboardPhotoClaim claim, string reason, DateTimeOffset now, CancellationToken cancellationToken)
+        public Task CompleteFailureAsync(DashboardPhotoClaim claim, DashboardDeclineReason reason, string detail,
+            DateTimeOffset now, CancellationToken cancellationToken)
         {
             Retried = false;
-            Failure = reason;
+            Assert.Equal(DashboardDeclineReason.RecognitionFailure, reason);
+            Failure = detail;
             return Task.CompletedTask;
         }
     }

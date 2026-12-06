@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Custody;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.PhotoCapture;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -58,16 +59,60 @@ internal sealed class EfDashboardPhotoWorkStore(IDbContextFactory<PegasusDbConte
     }
 
     public Task CompleteAsync(DashboardPhotoClaim claim, string outcome, DateTimeOffset now, CancellationToken cancellationToken) =>
-        UpdateAsync(claim, ExternalWorkStatePersistence.Completed, now, outcome, false, null, cancellationToken);
+        UpdateAsync(claim, ExternalWorkStatePersistence.Completed, now, outcome, false, cancellationToken);
 
     public Task RetryAsync(DashboardPhotoClaim claim, DateTimeOffset dueAt, bool returnAttempt, CancellationToken cancellationToken) =>
-        UpdateAsync(claim, ExternalWorkStatePersistence.Pending, dueAt, null, returnAttempt, null, cancellationToken);
+        UpdateAsync(claim, ExternalWorkStatePersistence.Pending, dueAt, null, returnAttempt, cancellationToken);
 
-    public Task FailAsync(DashboardPhotoClaim claim, string reason, DateTimeOffset now, CancellationToken cancellationToken) =>
-        UpdateAsync(claim, ExternalWorkStatePersistence.Failed, now, null, false, reason, cancellationToken);
+    public async Task CompleteFailureAsync(DashboardPhotoClaim claim, DashboardDeclineReason reason, string detail,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await db.Database.BeginReadCommittedAsync(cancellationToken);
+        var updated = await db.ExternalWorkItems.Where(item => item.Id == claim.WorkItemId
+                && item.State == ExternalWorkStatePersistence.Processing && item.LeaseToken == claim.LeaseToken)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, ExternalWorkStatePersistence.Completed)
+                .SetProperty(item => item.DueAtUtc, now).SetProperty(item => item.CompletedAtUtc, now)
+                .SetProperty(item => item.LeaseToken, (string?)null).SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null)
+                .SetProperty(item => item.ExternalReceipt, detail).SetProperty(item => item.FailureCode, (string?)null)
+                .SetProperty(item => item.FailureReason, (string?)null), cancellationToken);
+        if (updated != 1) throw new IntakeDependencyUnavailableException("The photo work lease was lost.");
+        await RecordFailureAsync(db, claim.CaseId, claim.AssetId, reason, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    internal static async Task RecordFailureAsync(PegasusDbContext db, Guid caseId, Guid assetId,
+        DashboardDeclineReason reason, CancellationToken cancellationToken)
+    {
+        var asset = await db.IntakeAssets.AsNoTracking().Include(item => item.IntakeReceipt)
+            .SingleOrDefaultAsync(item => item.Id == assetId, cancellationToken);
+        if (asset is null) return;
+        var receipt = asset.IntakeReceipt;
+        var key = $"dashboard:{asset.IntakeReceiptId:N}:{asset.Id:N}";
+        await db.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [DashboardMileageReadings] WITH (UPDLOCK, HOLDLOCK) WHERE [OperationKey] = {key}", cancellationToken);
+        if (await db.DashboardMileageReadings.AnyAsync(item => item.OperationKey == key, cancellationToken)) return;
+        var labelled = await db.PhotoCaptureItems.AsNoTracking().AnyAsync(
+            item => item.IntakeAssetId == assetId && item.Kind == "dashboard", cancellationToken);
+        if (!labelled && receipt.SourceChannel == EfIntakeReceiptStore.ToCode(IntakeSourceChannel.PhotoCapture)
+            && PhotoCaptureIntakeRules.TryReadMemberToken(receipt.ExternalReceiptToken, out var captureId, out var batch, out var ordinal))
+            labelled = await db.PhotoCaptureItems.AsNoTracking().AnyAsync(item => item.CaptureId == captureId
+                && item.Batch == batch && item.Ordinal == ordinal && item.Kind == "dashboard", cancellationToken);
+        var principal = await db.Cases.AsNoTracking().Where(item => item.Id == caseId)
+            .Select(item => item.Principal.Code).SingleOrDefaultAsync(cancellationToken);
+        labelled |= DashboardPhotoLabels.IsDashboard(null, principal, asset.FileName);
+        db.DashboardMileageReadings.Add(new DashboardMileageReadingEntity
+        {
+            Id = Guid.NewGuid(), IntakeReceiptId = asset.IntakeReceiptId, IntakeAssetId = asset.Id,
+            ContentHash = asset.ContentHash.ToLowerInvariant(), LabelledDashboard = labelled,
+            Unit = DashboardMileageUnit.Unknown.ToString(), DeclineReason = reason.ToString(),
+            EngineVersion = "1", OperationKey = key
+        });
+    }
 
     private async Task UpdateAsync(DashboardPhotoClaim claim, string state, DateTimeOffset when, string? outcome,
-        bool returnAttempt, string? reason, CancellationToken cancellationToken)
+        bool returnAttempt, CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var updated = await db.ExternalWorkItems.Where(item => item.Id == claim.WorkItemId
@@ -77,8 +122,8 @@ internal sealed class EfDashboardPhotoWorkStore(IDbContextFactory<PegasusDbConte
                 .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null)
                 .SetProperty(item => item.AttemptCount, item => item.AttemptCount - (returnAttempt ? 1 : 0))
                 .SetProperty(item => item.ExternalReceipt, outcome)
-                .SetProperty(item => item.FailureCode, reason == null ? null : "dashboard_read_failed")
-                .SetProperty(item => item.FailureReason, reason)
+                .SetProperty(item => item.FailureCode, (string?)null)
+                .SetProperty(item => item.FailureReason, (string?)null)
                 .SetProperty(item => item.CompletedAtUtc, state == ExternalWorkStatePersistence.Completed ? when : (DateTimeOffset?)null), cancellationToken);
         if (updated != 1) throw new IntakeDependencyUnavailableException("The photo work lease was lost.");
     }
@@ -86,7 +131,7 @@ internal sealed class EfDashboardPhotoWorkStore(IDbContextFactory<PegasusDbConte
     private static string Key(Guid caseId, Guid assetId, string eventKey) =>
         $"dashboard:{caseId:N}:{assetId:N}:{CaseOperationReplay.Hash(eventKey)[..16]}";
 
-    private static bool TryParseKey(string key, out Guid caseId, out Guid assetId)
+    internal static bool TryParseKey(string key, out Guid caseId, out Guid assetId)
     {
         caseId = default; assetId = default;
         var parts = key.Split(':');

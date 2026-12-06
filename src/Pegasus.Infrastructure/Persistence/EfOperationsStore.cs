@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -28,6 +29,7 @@ internal sealed class EfOperationsStore(
                 from item in context.ExternalWorkItems.AsNoTracking()
                 where item.CaseId != null
                     && item.State == "failed"
+                    && item.Kind != ExternalWorkKinds.DashboardPhoto
                     && ((item.LeaseToken == null && item.LeaseExpiresAtUtc == null)
                         || (item.LeaseToken != null && item.LeaseExpiresAtUtc <= nowUtc))
                 orderby item.DueAtUtc descending, item.Id
