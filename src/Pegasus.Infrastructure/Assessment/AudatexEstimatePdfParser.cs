@@ -168,7 +168,7 @@ internal static class AudatexEstimatePdfParser
     /// <summary>
     /// The reading after each "Odometer:" on the row, with the unit printed
     /// after it, or miles when the next word is not a unit. "Not
-    /// Known" is no reading.
+    /// Known" and zero are no reading.
     /// </summary>
     private static IEnumerable<(long Reading, string Unit)> ReadingsOn(VisualRow row)
     {
@@ -178,9 +178,10 @@ internal static class AudatexEstimatePdfParser
                 || row.Words[index + 1].X >= VehicleValueColumnEnd
                 || !long.TryParse(
                     row.Words[index + 1].Text,
-                    NumberStyles.AllowThousands,
+                    NumberStyles.AllowThousands | NumberStyles.AllowDecimalPoint,
                     CultureInfo.InvariantCulture,
-                    out var reading))
+                    out var reading)
+                || reading == 0)
             {
                 continue;
             }

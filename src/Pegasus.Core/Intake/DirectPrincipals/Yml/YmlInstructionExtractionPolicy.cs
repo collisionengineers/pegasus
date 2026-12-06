@@ -46,10 +46,12 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
         foreach(var (r,l) in Lines) foreach(Match m in r.Matches(b)) yield return L(f,l,m.Groups["value"].Value);
         foreach(Match m in CircRegex().Matches(b)) yield return L(f,"Accident circumstances",m.Groups["value"].Value.Trim(' ','\'', '’'));
         foreach(Match m in LocRegex().Matches(b)) yield return L(f,"Vehicle location",m.Groups["value"].Value); foreach(Match m in ContactRegex().Matches(b)) yield return L(f,"Inspection contact",m.Groups["value"].Value);
+        foreach(Match m in MileageRegex().Matches(b)) yield return L(f,"Mileage",m.Groups["value"].Value);
     }
     private static readonly (Regex,string)[] Lines=[(ClientRegex(),"Our Client"),(VehicleRegex(),"Our Client's Vehicle"),(RegistrationRegex(),"Registration"),(AccidentRegex(),"Date of Accident")];
     private static IntakeContentFragment L(IntakeContentFragment f,string l,string v)=>f with{Text=$"{l}: {WsRegex().Replace(v," ").Trim()}"};
     [GeneratedRegex(@"(?im)^\s*Dear\s+Sirs,?\s*$",RegexOptions.CultureInvariant,100)]private static partial Regex DearRegex(); [GeneratedRegex(@"(?im)^\s*HD\s+UK\s+Network\s*$",RegexOptions.CultureInvariant,100)]private static partial Regex SignatureRegex();
+    [GeneratedRegex(@"(?im)^\s*Mileage\s*:[ \t]*(?<value>[^\r\n]+)",RegexOptions.CultureInvariant,100)]private static partial Regex MileageRegex();
     [GeneratedRegex(@"(?im)^\s*Our\s+Ref\s*:[ \t]*(?<value>[^\r\n]+)",RegexOptions.CultureInvariant,100)]private static partial Regex RefRegex();
     [GeneratedRegex(@"(?im)^\s*Our\s+Client\s*:[ \t]*(?<value>[^\r\n]+)",RegexOptions.CultureInvariant,100)]private static partial Regex ClientRegex(); [GeneratedRegex(@"(?im)^\s*Our\s+Client['‘’]s\s+Vehicle\s*:[ \t]*(?<value>[^\r\n]+)",RegexOptions.CultureInvariant,100)]private static partial Regex VehicleRegex();
     [GeneratedRegex(@"(?im)^\s*Registration\s*:[ \t]*(?<value>[^\r\n]+)",RegexOptions.CultureInvariant,100)]private static partial Regex RegistrationRegex(); [GeneratedRegex(@"(?im)^\s*Date\s+of\s+Accident\s*:[ \t]*(?<value>[^\r\n]+)",RegexOptions.CultureInvariant,100)]private static partial Regex AccidentRegex();

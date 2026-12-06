@@ -18,7 +18,8 @@ public enum ThirdPartyReportFamily
     Laird,
     Montgomery,
     SPrint,
-    JohnRBell
+    JohnRBell,
+    Audaglass
 }
 
 /// <summary>
@@ -200,7 +201,7 @@ internal sealed record ThirdPartySourcePage(
 public static class ThirdPartyReportProfiles
 {
     /// <summary>Versioned with the signature table; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-profiles/4";
+    public const string ProfileVersion = "third-party-report-profiles/6";
 
     /// <summary>The document role recorded on a selected report's candidates.</summary>
     public const string ReportDocumentRole = "third-party-engineer-report";
@@ -222,6 +223,7 @@ public static class ThirdPartyReportProfiles
 
     private const string ExclusiveIssuer = @"Exclusive\s*Vehicle\s*Assessors";
     private const string ConnexusIssuer = @"Connexus\s*Vehicle\s*Assessors";
+    private const string AudaglassIssuer = @"AUDAGLASS\s+ENGINEERING\s+LTD";
     private const string ErehrClaimReference = @"Your\s+Ref\s*:?\s*(?:ER)?EHR\s*\d{4,}";
     private const string RepairableReportTitle = @"REPAIRABLE\s+REPORT";
 
@@ -281,6 +283,21 @@ public static class ThirdPartyReportProfiles
             ThirdPartyDocumentRole.EngineerReport, @"John\s*R\.?\s*Bell",
             [@"(?:Engineer'?s?\s+Report|Repairable\s+Report|Assessment\s+Report)", @"(?:MY\s+REF|CLAIM\s+NO)"], []),
 
+        // Audaglass Engineering reports generated in GtEstimate Web. Plain
+        // estimate exports share the GtEstimate footer and Vehicle Details
+        // block without the engineer report heading, Claim Summary,
+        // Repair&Vehicle Details or Audaglass issuer.
+        new("audaglass/1", "1", "Audaglass Engineering Ltd", ThirdPartyReportFamily.Audaglass,
+            ThirdPartyDocumentRole.EngineerReport, AudaglassIssuer,
+            [
+                @"Engineer\s+Report(?:\s+w/o\s+Images)?",
+                @"Claim\s+Summary",
+                @"Estimate\s+Details",
+                @"Repair&Vehicle\s+Details",
+                @"Vehicle\s+Details",
+                @"GtEstimate\s+Web"
+            ], []),
+
         // Negative roles. Each is routed to its own existing owner and emits no
         // report verdict. The negatives are the overlaps the corpus proves:
         // engineer reports mention Audatex and carry a "vehicle history check"
@@ -314,7 +331,8 @@ public static class ThirdPartyReportProfiles
                 RepairableReportTitle, @"Vehicle\s*Assessors", @"Assessment\s+Report",
                 @"Full\s+Estimate\s+Report", @"Vehicle\s+History\s+Check",
                 @"Consulting\s+Motor\s+Engineers", @"Automotive\s+Claims\s+Assessors",
-                @"laird-assessors\.com", SupplementaryReportTitle
+                @"laird-assessors\.com", SupplementaryReportTitle,
+                AudaglassIssuer
             ]),
 
         // Tractable's PDF never prints its own name (its logo is an image),

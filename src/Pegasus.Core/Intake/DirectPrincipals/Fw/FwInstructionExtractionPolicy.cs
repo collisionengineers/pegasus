@@ -251,7 +251,7 @@ public sealed partial class FwInstructionExtractionPolicy
     [GeneratedRegex(@"(?im)^\s*Accident\s+Date\s*:\s*(?<value>.+?)(?=\s+Time\s*:|$)", RegexOptions.CultureInvariant, 100)]
     private static partial Regex AccidentDateRegex();
 
-    [GeneratedRegex(@"(?im)^\s*M(?:i|e)l(?:e)?age\s*(?:[-:]\s*)+(?<value>[\d,]+(?:\s*(?:miles?|mi))?)", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"(?im)^\s*M(?:i|e)l(?:e)?age\s*(?:[-:]\s*)+(?<value>" + DocumentMileage.PrintedValuePattern + ")", RegexOptions.CultureInvariant, 100)]
     private static partial Regex MileageRegex();
 
     [GeneratedRegex(@"(?ims)^\s*Accident\s+Location\s*:\s*(?<value>.+?)(?=^\s*Circumstances?\s*:)", RegexOptions.CultureInvariant, 100)]

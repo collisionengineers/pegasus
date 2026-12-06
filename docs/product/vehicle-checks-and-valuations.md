@@ -130,6 +130,24 @@ type the lookup itself recorded; a type anyone else recorded stays.
   Case has none, that figure becomes the Case mileage, sourced to the
   report, and moves a Not ready Case on as a lookup would. A mileage the Case
   holds is never replaced.
+- A figure on a report's mileage line (a recognised engineer report, or a
+  report sent with a QDOS instruction) counts as a reading only when nothing,
+  "Viewed", or "Provided by" (such as by the repairing garage) follows it;
+  those words are kept with it. Any other words after it ("Not Viewed",
+  "Extrapolated", "ESTIMATED", "Based On MOT", "approx", "est.") make it not a
+  reading, and so does a sentence in the document saying the mileage was
+  estimated from the vehicle's MOT, calculated from online MOT data,
+  researched on the MOT website or not accessible, or, in our own report's
+  words, calculated from online data or based on average mileage for the
+  vehicle's age and type. A zero is not a reading. A figure that is not a
+  reading stays on the report's recorded reading as evidence and fills
+  nothing. A number takes a comma or a space between thousands and a trailing
+  `.0`; "approx", "c." and "k" are not read as a number. A printed `km`,
+  `kms` or kilometres is kept as kilometres
+  ([principals](principals.md#mileage-where-it-is-and-how-it-is-identified)).
+- Our own reports are never read back as a source: no report signature
+  recognises them, and a QDOS instruction that carries one takes no mileage
+  from it.
 - Otherwise an empty Case mileage takes the lookup's MOT answer for the day
   the lookup was retrieved: the exact reading when an MOT on that day read
   the odometer, else the estimate below. A qualified range or an abstention
