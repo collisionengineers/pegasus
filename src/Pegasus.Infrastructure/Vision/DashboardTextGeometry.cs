@@ -8,7 +8,7 @@ namespace Pegasus.Infrastructure.Vision;
 internal static class DashboardTextGeometry
 {
     internal readonly record struct Point(double X, double Y);
-    internal readonly record struct Box(double Left, double Top, double Right, double Bottom);
+    internal readonly record struct Box(double Left, double Top, double Right, double Bottom, Point TopLeft, Point TopRight, Point BottomRight, Point BottomLeft);
     private readonly record struct Rectangle(double Angle, double MinX, double MinY, double MaxX, double MaxY)
     {
         public double Width => MaxX - MinX;
@@ -69,8 +69,12 @@ internal static class DashboardTextGeometry
             };
             if (Math.Min(expanded.Width, expanded.Height) < 5) continue;
             var points = Corners(expanded);
+            var horizontal = points.OrderBy(point => point.X).ToArray();
+            var leftPair = horizontal[..2].OrderBy(point => point.Y).ToArray();
+            var rightPair = horizontal[2..].OrderBy(point => point.Y).ToArray();
             boxes.Add(new Box(points.Min(point => point.X), points.Min(point => point.Y),
-                points.Max(point => point.X), points.Max(point => point.Y)));
+                points.Max(point => point.X), points.Max(point => point.Y),
+                leftPair[0], rightPair[0], rightPair[1], leftPair[1]));
         }
 
         return boxes;

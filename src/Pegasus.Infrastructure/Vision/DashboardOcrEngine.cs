@@ -16,6 +16,7 @@ public sealed class DashboardOcrEngine : IDisposable
     private readonly InferenceSession detector;
     private readonly InferenceSession recognizer;
     private readonly string[] alphabet;
+    private sealed record Detected(DashboardTextBox Box, SKPoint TopLeft, SKPoint TopRight, SKPoint BottomLeft);
 
     public DashboardOcrEngine(byte[] detectionModel, byte[] recognitionModel)
     {
@@ -30,21 +31,21 @@ public sealed class DashboardOcrEngine : IDisposable
     {
         using var image = SKBitmap.Decode(imageBytes.ToArray());
         if (image is null) return [];
-        var boxes = new List<DashboardTextBox>();
+        var boxes = new List<Detected>();
         DetectView(image, 0, 0, image.Width, image.Height, 500, boxes);
         DetectView(image, 0, 0, image.Width, image.Height, 900, boxes);
         foreach (var y in new[] { 0.0, 0.4 })
         foreach (var x in new[] { 0.0, 0.4 })
             DetectView(image, (int)(image.Width * x), (int)(image.Height * y),
                 (int)(image.Width * (x + 0.6)), (int)(image.Height * (y + 0.6)), 600, boxes);
-        var selected = boxes.OrderByDescending(box => (box.Right - box.Left) * (box.Bottom - box.Top)).Take(40).ToArray();
+        var selected = boxes.OrderByDescending(item => (item.Box.Right - item.Box.Left) * (item.Box.Bottom - item.Box.Top)).Take(40).ToArray();
         var crops = new List<(DashboardTextBox Box, SKBitmap Bitmap)>();
         try
         {
-            foreach (var box in selected)
+            foreach (var detection in selected)
             {
-                var crop = PrepareCrop(image, box);
-                if (crop is not null) crops.Add((box, crop));
+                var crop = PrepareCrop(image, detection);
+                if (crop is not null) crops.Add((detection.Box, crop));
             }
 
             return RecognizeCrops(crops);
@@ -61,7 +62,7 @@ public sealed class DashboardOcrEngine : IDisposable
         recognizer.Dispose();
     }
 
-    private void DetectView(SKBitmap image, int left, int top, int right, int bottom, int limit, List<DashboardTextBox> boxes)
+    private void DetectView(SKBitmap image, int left, int top, int right, int bottom, int limit, List<Detected> boxes)
     {
         var width = right - left; var height = bottom - top;
         var scale = Math.Min(2.0, (double)limit / Math.Max(width, height));
@@ -89,7 +90,11 @@ public sealed class DashboardOcrEngine : IDisposable
             if (w < Math.Max(8, image.Width * 0.008) || h < Math.Max(4, image.Height * 0.004)
                 || (double)w / h is < 0.9 or > 14) continue;
             var candidate = new DashboardTextBox(x1, y1, x2, y2);
-            if (!boxes.Any(existing => Overlap(candidate, existing) > 0.7)) boxes.Add(candidate);
+            SKPoint Map(DashboardTextGeometry.Point point) => new(
+                (float)(Math.Round(point.X * viewWidth / outputWidth) / scale + left),
+                (float)(Math.Round(point.Y * viewHeight / outputHeight) / scale + top));
+            if (!boxes.Any(existing => Overlap(candidate, existing.Box) > 0.7))
+                boxes.Add(new Detected(candidate, Map(box.TopLeft), Map(box.TopRight), Map(box.BottomLeft)));
         }
     }
 
@@ -108,16 +113,38 @@ public sealed class DashboardOcrEngine : IDisposable
         return result;
     }
 
-    private static SKBitmap? PrepareCrop(SKBitmap image, DashboardTextBox box)
+    private static SKBitmap? PrepareCrop(SKBitmap image, Detected detection)
     {
-        var width = box.Right - box.Left; var height = box.Bottom - box.Top;
+        // A minimum-area rectangle becomes a parallelogram after view scaling;
+        // an affine SKMatrix is the corresponding perspective transform with no
+        // perspective terms. This differs from Python's axis-aligned crop.
+        var p = detection.TopLeft; var r = detection.TopRight; var b = detection.BottomLeft;
+        var ax = r.X - p.X; var ay = r.Y - p.Y; var bx = b.X - p.X; var by = b.Y - p.Y;
+        var determinant = ax * by - ay * bx;
+        if (Math.Abs(determinant) < 0.001) return null;
+        var width = Math.Max(1, (int)Math.Round(Math.Sqrt(ax * ax + ay * ay)));
+        var height = Math.Max(1, (int)Math.Round(Math.Sqrt(bx * bx + by * by)));
+        using var warped = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        var matrix = new SKMatrix
+        {
+            ScaleX = width * by / determinant, SkewX = -width * bx / determinant,
+            SkewY = -height * ay / determinant, ScaleY = height * ax / determinant,
+            TransX = width * (bx * p.Y - by * p.X) / determinant,
+            TransY = height * (ay * p.X - ax * p.Y) / determinant,
+            Persp2 = 1
+        };
+        using (var canvas = new SKCanvas(warped))
+        {
+            canvas.SetMatrix(matrix);
+            canvas.DrawBitmap(image, 0, 0);
+        }
         using var grey = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         var values = new byte[width * height];
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
         {
-            var p = image.GetPixel(x + box.Left, y + box.Top);
-            values[y * width + x] = (byte)Math.Clamp((int)Math.Round(0.299 * p.Red + 0.587 * p.Green + 0.114 * p.Blue), 0, 255);
+            var pixel = warped.GetPixel(x, y);
+            values[y * width + x] = (byte)Math.Clamp((int)Math.Round(0.299 * pixel.Red + 0.587 * pixel.Green + 0.114 * pixel.Blue), 0, 255);
         }
 
         var ordered = values.Order().ToArray();
