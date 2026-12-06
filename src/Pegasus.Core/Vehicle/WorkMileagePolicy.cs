@@ -75,7 +75,8 @@ public static class WorkMileagePolicy
                 continue;
             }
 
-            if (candidate.Value is null || candidate.Unit is null)
+            if (candidate.Value is null || (candidate.Unit is null
+                && !(IsPhoto(candidate.Source) && candidate.Check == MileageCheckOutcome.Failed)))
             {
                 if (standing is null) reason = MileageDecisionReason.NotAReading;
                 continue;

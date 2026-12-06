@@ -161,8 +161,8 @@ allowance”: the interpolated estimate plus that allowance, capped at the later
 reading. The package keeps the verdict, reason and bounds. A failed figure
 leaves the box empty unless a dashboard reading settles the conflict. If the
 check cannot answer, the operator chose “Documents yes, dashboard no”: a
-document can fill unchecked, while a dashboard reading needs an agreeing
-document. The work is checked again when an MOT answer arrives and when the
+document can fill unchecked, while a machine-read photo stays alongside the
+box until its check passes. The work is checked again when an MOT answer arrives and when the
 registration changes or is cleared; a staff value, an active staff clear and
 the report-sent boundary remain protected. A mileage already standing before
 the work had candidate records keeps its place when a check fails; a later

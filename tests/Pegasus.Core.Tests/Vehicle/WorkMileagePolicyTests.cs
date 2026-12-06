@@ -387,6 +387,19 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void APhotoThatFailsInBothUnitsConflictsWithTheEstimate()
+    {
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 50_000);
+        var photo = Candidate(MileageCandidateSource.UnlabelledPhoto, 5_000) with
+        {
+            Unit = null, Check = MileageCheckOutcome.Failed
+        };
+        var result = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [photo, estimate], Agree);
+        Assert.Null(result.Standing);
+        Assert.Equal(MileageDecisionReason.ConflictingReadings, result.Reason);
+    }
+
+    [Fact]
     public void LabelledDashboardTakesPrecedenceOverAnUnlabelledPhoto()
     {
         var label = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
