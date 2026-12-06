@@ -509,7 +509,8 @@ public sealed class ImageIntakeWebTests
             new VehicleCaptureReading(Guid.NewGuid(), Guid.NewGuid(), "capture", printedRegistration!, null, null, null, 45000, null), default);
         await using var after = await (await factory.DatabaseAsync).CreateContextAsync();
         Assert.True(await after.CaseWorkflows.Where(item => item.CaseId == caseId).Select(item => item.Version).SingleAsync() > version);
-        Assert.True(await after.CaseWorkflowEvents.AnyAsync(item => item.CaseId == caseId && item.EventType == EfVehicleCaptureFill.EventType));
+        var history = await after.CaseWorkflowEvents.SingleAsync(item => item.CaseId == caseId && item.EventType == EfVehicleCaptureFill.EventType);
+        Assert.Contains("\"mileageChange\":\"Filled\"", history.ResultJson, StringComparison.Ordinal);
         var fields = await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
         Assert.Equal("45000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
     }

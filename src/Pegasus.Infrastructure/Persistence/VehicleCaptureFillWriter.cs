@@ -62,6 +62,8 @@ internal sealed partial class EfVehicleCaptureFill(
                     .Select(item => (item.ValueKind, item.Value)));
             var sourceReceivedAt = await context.IntakeReceipts.Where(item => item.Id == reading.ReceiptId)
                 .Select(item => (DateTimeOffset?)item.ReceivedAtUtc).SingleOrDefaultAsync(cancellationToken) ?? now;
+            var beforeMileage = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileage);
+            var beforeMileageUnit = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileageUnit);
             var mileageApplied = reading.Mileage is { } mileage
                 && await WorkMileageWriter.OfferAsync(context, caseId, workId, caseDataFields,
                     new WorkMileageOffer(MileageCandidateSource.Document, mileage, VehicleMileageUnit.Miles,
@@ -108,7 +110,9 @@ internal sealed partial class EfVehicleCaptureFill(
                 filled[AssessmentVocabulary.VehicleVin] = null;
             }
 
-            var resultJson = JsonSerializer.Serialize(new { Filled = filled, Facts = facts }, JsonOptions);
+            var mileageAfter = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileage);
+            var mileageChange = !mileageApplied ? null : mileageAfter is null ? "Cleared" : beforeMileage is null ? "Filled" : "Replaced";
+            var resultJson = JsonSerializer.Serialize(new { Filled = filled, Facts = facts, MileageChange = mileageChange }, JsonOptions);
             const string reason = "The capture document filled the Case's empty vehicle details.";
             var operationKey = $"vehicle-capture:{reading.IntakeAssetId:N}:{caseId:N}";
             context.CaseWorkflowEvents.Add(new()
@@ -141,7 +145,7 @@ internal sealed partial class EfVehicleCaptureFill(
                 Outcome = "Succeeded",
                 CorrelationId = operationKey,
                 Reason = reason,
-                BeforeJson = null,
+                BeforeJson = mileageApplied ? JsonSerializer.Serialize(new { Mileage = beforeMileage, MileageUnit = beforeMileageUnit }, JsonOptions) : null,
                 AfterJson = resultJson,
                 PolicyVersion = $"{VehicleCaptureFill.PolicyKey}/v{VehicleCaptureFill.PolicyVersion}"
             });

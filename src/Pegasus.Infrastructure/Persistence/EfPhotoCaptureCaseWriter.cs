@@ -195,7 +195,9 @@ public sealed class EfPhotoCaptureCaseWriter(
 
         var beforeVersion = workflow.Version;
         CaseMutationGuard.Advance(workflow);
-        var resultJson = JsonSerializer.Serialize(new { Facts = filled }, JsonOptions);
+        var mileageAfter = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileage);
+        var mileageChange = !mileageApplied ? null : mileageAfter is null ? "Cleared" : beforeMileage is null ? "Filled" : "Replaced";
+        var resultJson = JsonSerializer.Serialize(new { Facts = filled, MileageChange = mileageChange }, JsonOptions);
         // A replaced DVSA estimate keeps its value in the history;
         // a fill into empty fields replaced nothing.
         var beforeJson = replaced.Count == 0 ? null : JsonSerializer.Serialize(new { Facts = replaced }, JsonOptions);
