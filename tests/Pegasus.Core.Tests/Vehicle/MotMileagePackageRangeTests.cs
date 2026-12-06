@@ -38,6 +38,20 @@ public sealed class MotMileagePackageRangeTests
         Assert.Equal(expected, MotMileagePackage.Check(history, candidate).Outcome);
     }
 
+    [Theory]
+    [InlineData(60000L, MotMileageRangeOutcome.Passed)]
+    [InlineData(16000L, MotMileageRangeOutcome.FailedLow)]
+    public void ADocumentCanBeCheckedWhenTheLookupArrivesLater(long figure, MotMileageRangeOutcome expected)
+    {
+        var history = new[]
+        {
+            new MotTestObservation(new DateOnly(2025, 11, 11), "PASSED", null, 47000, VehicleMileageUnit.Miles),
+            new MotTestObservation(new DateOnly(2026, 11, 11), "PASSED", null, 58000, VehicleMileageUnit.Miles)
+        };
+        var result = MotMileagePackage.Check(history, Figure(figure, VehicleMileageUnit.Miles));
+        Assert.Equal(expected, result.Outcome);
+    }
+
     [Fact]
     public void AReadingNineMilesBelowARecentMotPasses()
     {
