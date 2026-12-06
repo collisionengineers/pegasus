@@ -132,7 +132,7 @@ public static class WorkMileagePolicy
                     // D15: "if they cannot both be right, nothing fills and both are shown".
                     return new(null, MileageDecisionReason.ConflictingReadings);
                 }
-                if (sameFigure)
+                if (sameFigure && sameDate)
                 {
                     continue;
                 }
