@@ -349,11 +349,13 @@ either work) are not asked again, as before.
   mileage (as it always has), with its unit and the retail and trade figures
   that came back. Asking a key again takes its row over and replaces its
   figures; the row is never removed, and a failed ask leaves the old answer.
-- A card is tied to the answer its figures came from when the Case save
-  records them, or when a later ask gives the card's own figures again. The
-  card is then the answer's card. A key is asked again only once a card of the
-  Case, for the source and month, is tied to a later answer than its own.
-  An answer from before the ledger kept the figures is never asked again.
+- A card is tied to the answer its figures were fetched by: Get valuation
+  returns the ask's id with the figures, the card carries it into the Case
+  save, and the save stores it on the card while the card still holds exactly
+  that ask's figures. Nothing is matched by figures. A key is asked again only
+  once a card of the Case, for the source and month, is tied to a later answer
+  than its own. An answer from before the ledger kept the figures is never
+  asked again.
 - A month after the current one counts as the current month's ask, and every
   CAP ask is the current month's.
 - Only an answer with figures uses the ask. A source that cannot answer, or
@@ -366,9 +368,9 @@ either work) are not asked again, as before.
 
 ### What a card was priced at
 
-A card is tied to the ask that priced it by a link stored on the card when
-its figures are recorded (or returned again by an ask): the answer the card's
-retail and trade figures came from. Its mileage and unit are what the card was
+A card is tied to the ask that priced it by a link stored on the card when a
+fetched valuation is saved (or recorded by the automatic request): the ask
+Get valuation returned with the figures now on the card. Its mileage and unit are what the card was
 priced at. A card nothing ties is unknown, never assumed current or out of
 date: a card typed by hand or changed after its fetch (changing the figures
 unties it), and a card from before the ledger kept the figures. A work that

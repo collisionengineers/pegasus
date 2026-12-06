@@ -4187,6 +4187,10 @@
                         fill(card, '[data-valuation-retail]', answer.retail);
                         fill(card, '[data-valuation-trade]', answer.trade);
                         fill(card, '[data-valuation-entry-month]', answer.guideMonth);
+                        // Which ask gave these figures, so the save can say what
+                        // the card was priced by; the box carries no words.
+                        var pricedAt = card.querySelector('[data-valuation-priced-at]');
+                        if (pricedAt) { pricedAt.value = answer.answerId || ''; }
                         // The section chooses the card while it is the last
                         // decision, and the calculation follows the new
                         // figures. The Engineer's Value box is left as it

@@ -2159,8 +2159,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     /// A mileage that goes from A to B and back to A is asked again at A once
     /// the Case's card holds B's answer, and every answer stays with the mileage
     /// and unit it was asked at and the figures it gave. A card is tied to the
-    /// answer its figures came from when they are recorded, or when an ask gives
-    /// the card's own figures again; the answer the card holds, and an answer
+    /// answer it is recorded with; the answer the card holds, and an answer
     /// asked after the card, are not asked again.
     /// </summary>
     [Fact]
@@ -2184,7 +2183,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             var claim = await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
             if (claim is not null)
             {
-                await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, at, CancellationToken.None);
+                Assert.NotNull(
+                    await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, at, CancellationToken.None));
             }
 
             return claim;
@@ -2197,9 +2197,17 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.NotNull(await AnswerAsync(a, 17_000m, 0));
         Assert.Null(await AnswerAsync(a, 17_000m, 1));
 
-        // The Case save records A's figures as the card: the card is A's answer.
+        // The Case save records A's figures as the card, with the ask that gave
+        // them: the card is A's answer.
         var card = new ValuationDetails(
-            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, month);
+            ValuationSource.Glasses,
+            new DateOnly(2031, 5, 6),
+            new TimeOnly(11, 30),
+            null,
+            17_000m,
+            16_000m,
+            month,
+            Assert.Single(await AnswersAsync()).Id);
         Assert.True(await store.RecordAutomaticAsync(
             caseId,
             AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
@@ -2221,28 +2229,67 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var second = (await AnswersAsync()).Single(answer => answer.Mileage == 43_000);
         await harness.Database.ExecuteAsync(
             $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{second.Id:D}' WHERE Id = '{cardId:D}'");
-        Assert.NotNull(await AnswerAsync(a, 17_100m, 6));
-        Assert.Null(await AnswerAsync(a, 17_100m, 7));
+        // A live claim holds back an ask of the same key, and an ask that
+        // answered no figures leaves the answer it was taken over from.
+        var reasked = await ledger.TryClaimAsync(a, actor, now.AddMinutes(6), now.AddMinutes(16), CancellationToken.None);
+        Assert.NotNull(reasked);
+        Assert.Null(await ledger.TryClaimAsync(a, actor, now.AddMinutes(7), now.AddMinutes(17), CancellationToken.None));
+        await ledger.ReleaseAsync(a, reasked, CancellationToken.None);
+        Assert.Contains(await AnswersAsync(), answer => answer.Mileage == 42_000 && answer.RetailValue == 17_000m);
+        Assert.NotNull(await AnswerAsync(a, 17_100m, 8));
+        Assert.Null(await AnswerAsync(a, 17_100m, 9));
 
-        // An ask that gives the card's own figures again ties the card to that answer.
-        Assert.NotNull(await AnswerAsync(c, 16_500m, 8));
+        // Another ask giving the card's own figures does not tie the card: only a save does.
+        Assert.NotNull(await AnswerAsync(c, 16_500m, 10));
         var answers = await AnswersAsync();
         long[] mileages = [43_000, 42_000, 44_000];
         Assert.Equal(mileages, answers.Select(answer => answer.Mileage));
         decimal[] retails = [16_500m, 17_100m, 16_500m];
         Assert.Equal(retails, answers.Select(answer => answer.RetailValue!.Value));
         Assert.All(answers, answer => Assert.Equal("miles", answer.MileageUnit));
-        Assert.Equal([cardId], answers.Single(answer => answer.Mileage == 44_000).CardIds);
-        Assert.Empty(answers.Single(answer => answer.Mileage == 43_000).CardIds);
+        Assert.Equal([cardId], answers.Single(answer => answer.Mileage == 43_000).CardIds);
+        Assert.Empty(answers.Single(answer => answer.Mileage == 44_000).CardIds);
+    }
 
-        // A live claim holds back an ask of the same key.
-        Assert.NotNull(await ledger.TryClaimAsync(b, actor, now.AddMinutes(9), now.AddMinutes(19), CancellationToken.None));
-        Assert.Null(await ledger.TryClaimAsync(b, actor, now.AddMinutes(10), now.AddMinutes(20), CancellationToken.None));
-        // An ask that answered no figures leaves the answer it was taken over from.
-        var lapsed = await ledger.TryClaimAsync(b, actor, now.AddMinutes(19), now.AddMinutes(29), CancellationToken.None);
-        Assert.NotNull(lapsed);
-        await ledger.ReleaseAsync(b, lapsed, CancellationToken.None);
-        Assert.Contains(await AnswersAsync(), answer => answer.Mileage == 43_000 && answer.RetailValue == 16_500m);
+    /// <summary>
+    /// A card is stored with the ask it carries only while its figures are the
+    /// figures that ask gave: a card edited after its fetch, or posted with an
+    /// ask that gave other figures, is stored untied and so unknown.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACardIsTiedToTheAskItCarriesOnlyWhileItsFiguresAreThatAsks(bool figuresAgree)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-tie-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var month = new DateOnly(2031, 5, 1);
+        var key = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
+        var claim = await ledger.TryClaimAsync(key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
+        var answerId = await ledger.MarkAnsweredAsync(key, claim!, 17_000m, 16_000m, now, CancellationToken.None);
+
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "guide-valuation-tie-card",
+            new ValuationDetails(
+                ValuationSource.Glasses,
+                new DateOnly(2031, 5, 6),
+                new TimeOnly(11, 30),
+                null,
+                figuresAgree ? 17_000m : 17_717m,
+                16_000m,
+                month,
+                answerId),
+            now,
+            CancellationToken.None));
+
+        var answer = Assert.Single(await ledger.AnswersAsync(caseId, CancellationToken.None));
+        Assert.Equal(figuresAgree ? 1 : 0, answer.CardIds.Count);
     }
 
     /// <summary>

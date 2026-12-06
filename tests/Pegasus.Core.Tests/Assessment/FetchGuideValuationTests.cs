@@ -384,6 +384,8 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(17717m, card.RetailValue);
         Assert.Equal(15600m, card.TradeValue);
         Assert.Null(card.Mileage);
+        // The card is stored with the ask that priced it.
+        Assert.NotNull(card.PricedAtFetchId);
         Assert.Same(actor, Assert.Single(schedule.Requests).Actor);
     }
 
@@ -932,9 +934,8 @@ public sealed class FetchGuideValuationTests
     /// <summary>
     /// The ledger's contract in memory: a key is one row; an answered key is
     /// asked again only once a card of the Case holds a later answer of the
-    /// source and month; and a card is tied to an answer when its figures are
-    /// saved (<see cref="SaveCard"/>) or returned again by an ask, as the
-    /// database holds them.
+    /// source and month; and a card is tied to an answer when a save stores it
+    /// (<see cref="SaveCard"/>, <see cref="TieCard"/>), as the database holds them.
     /// </summary>
     private sealed class MemoryLedger : IGuideValuationFetchLedger
     {
@@ -992,7 +993,7 @@ public sealed class FetchGuideValuationTests
             return Task.FromResult<string?>(token);
         }
 
-        public Task MarkAnsweredAsync(
+        public Task<Guid?> MarkAnsweredAsync(
             GuideValuationFetchKey key,
             string claimToken,
             decimal retailValue,
@@ -1013,16 +1014,10 @@ public sealed class FetchGuideValuationTests
                     Order = ++_order,
                 };
                 _rows[index] = row;
-                foreach (var card in _cards.Where(card => card.Value.Source == key.Source
-                    && card.Value.Month == key.GuideMonth
-                    && card.Value.Retail == retailValue
-                    && card.Value.Trade == tradeValue).ToList())
-                {
-                    _cards[card.Key] = card.Value with { Answer = row.Id };
-                }
+                return Task.FromResult<Guid?>(row.Id);
             }
 
-            return Task.CompletedTask;
+            return Task.FromResult<Guid?>(null);
         }
 
         public Task ReleaseAsync(GuideValuationFetchKey key, string claimToken, CancellationToken cancellationToken)

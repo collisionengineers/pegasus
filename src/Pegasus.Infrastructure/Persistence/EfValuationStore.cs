@@ -766,7 +766,8 @@ public sealed class EfValuationStore(
     {
         // The figures a card holds are the answer it was tied to only while
         // they are unchanged: changing them unties the card, and a save that
-        // returns a fetched figure ties it again (RecordGuideEntriesAsync).
+        // carries the answer its figures were fetched by ties it again
+        // (RecordGuideEntriesAsync).
         if (entity.RetailValue != details.RetailValue
             || entity.TradeValue != details.TradeValue
             || entity.GuideMonth != details.GuideMonth)
@@ -841,8 +842,16 @@ public sealed class EfValuationStore(
         {
             var replaced = await FindReplacedAsync(context, workId, details, cancellationToken);
             var before = replaced is null ? null : Map(replaced);
+            var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, cancellationToken);
             if (before is not null && ValuationPolicy.IsUnchanged(details, before.Details))
             {
+                // Nothing new is recorded, but the card's own figures were
+                // fetched again: it is now priced by that ask.
+                if (pricedBy is not null && replaced is not null && replaced.PricedAtFetchId != pricedBy)
+                {
+                    replaced.PricedAtFetchId = pricedBy;
+                }
+
                 continue;
             }
 
@@ -855,7 +864,7 @@ public sealed class EfValuationStore(
                 RecordedAtUtc = now,
             };
             Write(entity, details, replaced is null ? null : actor.SubjectId, now);
-            entity.PricedAtFetchId ??= await PricedAtAsync(context, workflow.CaseId, details, cancellationToken);
+            entity.PricedAtFetchId = pricedBy ?? entity.PricedAtFetchId;
             if (replaced is null)
             {
                 context.CaseValuations.Add(entity);
@@ -890,19 +899,21 @@ public sealed class EfValuationStore(
     }
 
     /// <summary>
-    /// The answered ask a guide card's figures came from: the Case's latest
-    /// answered ask of the card's source and month that gave exactly those
-    /// figures, or none for a card whose figures no answer gave (typed or edited
-    /// by hand). It is read in the save's own transaction, so a card is tied to
-    /// its answer when its figures are written, and never matched afterwards.
+    /// The answered ask a guide card's figures were fetched by, as the save
+    /// carries it (<see cref="ValuationDetails.PricedAtFetchId"/>): the ask must
+    /// be the Case's own, for the card's source and month, and have given the
+    /// figures the card holds. A card whose figures were edited after the fetch
+    /// holds none, and an id that does not agree with the card is ignored, so
+    /// the card stays as it was. Nothing is matched by figures: no id, no link.
     /// </summary>
-    private static async Task<Guid?> PricedAtAsync(
+    private static async Task<Guid?> FetchedByAsync(
         PegasusDbContext context,
         Guid caseId,
         ValuationDetails details,
         CancellationToken cancellationToken)
     {
-        if (details.GuideMonth is not { } month
+        if (details.PricedAtFetchId is not { } answerId
+            || details.GuideMonth is not { } month
             || details.RetailValue is not { } retail
             || details.TradeValue is not { } trade)
         {
@@ -912,15 +923,15 @@ public sealed class EfValuationStore(
         var source = details.Source.ToString();
         var guideMonth = new DateOnly(month.Year, month.Month, 1);
         return await context.Set<GuideValuationFetchEntity>().AsNoTracking()
-            .Where(row => row.CaseId == caseId
+            .Where(row => row.Id == answerId
+                && row.CaseId == caseId
                 && row.Source == source
                 && row.GuideMonth == guideMonth
                 && row.State == GuideValuationFetchModelConfiguration.Answered
                 && row.RetailValue == retail
                 && row.TradeValue == trade)
-            .OrderByDescending(row => row.AnsweredAtUtc)
             .Select(row => (Guid?)row.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+            .SingleOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>The guide cards a Case save wrote, their rows, and the report's valuation dependencies either side of them.</summary>

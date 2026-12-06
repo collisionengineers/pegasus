@@ -35,7 +35,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         }
     }
 
-    public Task MarkAnsweredAsync(
+    public Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
         decimal retailValue,
@@ -49,10 +49,11 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
             if (rows.TryGetValue(key, out var row) && row.Token == claimToken)
             {
                 rows[key] = row with { Answered = true };
+                return Task.FromResult<Guid?>(Guid.NewGuid());
             }
         }
 
-        return Task.CompletedTask;
+        return Task.FromResult<Guid?>(null);
     }
 
     public Task ReleaseAsync(GuideValuationFetchKey key, string claimToken, CancellationToken cancellationToken)

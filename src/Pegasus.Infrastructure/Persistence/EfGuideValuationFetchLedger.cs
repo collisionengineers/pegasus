@@ -1,7 +1,6 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
-using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -151,7 +150,7 @@ internal sealed class EfGuideValuationFetchLedger(
         return taken == 1 ? token : null;
     }
 
-    public async Task MarkAnsweredAsync(
+    public async Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
         decimal retailValue,
@@ -173,26 +172,9 @@ internal sealed class EfGuideValuationFetchLedger(
                     .SetProperty(item => item.RetailValue, retailValue)
                     .SetProperty(item => item.TradeValue, tradeValue),
                 cancellationToken);
-        if (marked != 1)
-        {
-            return;
-        }
-
-        // A card of the asked work that already holds these figures is this
-        // answer's card: the ask gave the card's own figures again, so the
-        // card is now priced at this ask's mileage and there is no save to say so.
-        var source = key.Source.ToString();
-        var answerId = await Matching(context, key).Select(item => item.Id).SingleAsync(cancellationToken);
-        var workId = await CaseWorkScope.ResolveIdAsync(context, key.CaseId, key.Work, cancellationToken);
-        await context.CaseValuations
-            .Where(card => card.WorkId == workId
-                && card.Source == source
-                && card.GuideMonth == key.GuideMonth
-                && card.RetailValue == retailValue
-                && card.TradeValue == tradeValue)
-            .ExecuteUpdateAsync(
-                set => set.SetProperty(card => card.PricedAtFetchId, answerId),
-                cancellationToken);
+        return marked == 1
+            ? await Matching(context, key).Select(item => (Guid?)item.Id).SingleAsync(cancellationToken)
+            : null;
     }
 
     public async Task ReleaseAsync(

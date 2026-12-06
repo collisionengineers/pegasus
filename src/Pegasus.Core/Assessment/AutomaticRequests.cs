@@ -434,7 +434,8 @@ public sealed class RunAutomaticRequest(
                 null,
                 quote.RetailValue,
                 quote.TradeValue,
-                quote.GuideMonth));
+                quote.GuideMonth,
+                quote.AnswerId));
         return (
             await _store.RecordAutomaticAsync(request.CaseId, actor, operationKey, card, now, cancellationToken)
                 ? AutomaticRequestOutcome.Recorded

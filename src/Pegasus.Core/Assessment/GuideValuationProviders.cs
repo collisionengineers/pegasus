@@ -39,6 +39,12 @@ public sealed record GuideValuationQuote(
     /// (<see cref="GlassVinFillPolicy"/>).
     /// </summary>
     public string? Vin { get; init; }
+
+    /// <summary>
+    /// The ledger's record of the ask that gave these figures, so the card they
+    /// fill can be stored with it (<see cref="ValuationDetails.PricedAtFetchId"/>).
+    /// </summary>
+    public Guid? AnswerId { get; init; }
 }
 
 /// <summary>
@@ -203,11 +209,11 @@ public interface IGuideValuationFetchLedger
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Keeps the figures that came back, and ties to this answer any card of
-    /// the asked work for the source and month that already holds exactly those
-    /// figures (a re-ask that gave the card's figures again).
+    /// Keeps the figures that came back, and answers the ledger's record of the
+    /// ask (null when the claim no longer held), so the card the figures fill
+    /// can be stored with it.
     /// </summary>
-    Task MarkAnsweredAsync(
+    Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
         decimal retailValue,
@@ -399,8 +405,9 @@ public sealed class FetchGuideValuation(
         }
 
         // The figures are the paid answer; whatever follows, the ask is used.
-        await _ledger.MarkAnsweredAsync(
+        var answerId = await _ledger.MarkAnsweredAsync(
             key, claim, quote.RetailValue, quote.TradeValue, _timeProvider.GetUtcNow(), CancellationToken.None);
+        quote = quote with { AnswerId = answerId };
 
         // Every valuation's own report is filed on the Case as its evidence
         // (operator, 1 October 2026). The figures are answered first; the
