@@ -3186,6 +3186,42 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task IdenticalDocumentsKeepBothSourcesWithOneStandingFigure()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(rows);
+            var old = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var ids = old.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => ids.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(old);
+            await context.SaveChangesAsync();
+        }
+        foreach (var source in new[] { "first-report", "second-report" })
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, 68000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, source, source, "reader", 1, now, "AB12CDE",
+                    Check: MileageCheckOutcome.Passed), default);
+            await context.SaveChangesAsync();
+        }
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var candidates = await after.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId
+            && (item.SourceIdentity == "first-report" || item.SourceIdentity == "second-report")).ToListAsync();
+        Assert.Equal(2, candidates.Count);
+        Assert.All(candidates, item => Assert.Equal(68000, item.Value));
+        var mileage = await after.CaseDataFields.SingleAsync(item => item.WorkId == harness.CaseId
+            && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        Assert.Equal("68000", mileage.Value);
+    }
+
+    [Fact]
     public async Task CorrectingRegistrationReconsidersEvidenceForTheCorrectVehicle()
     {
         await using var harness = await Harness.CreateAsync(database);
