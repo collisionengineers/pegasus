@@ -200,10 +200,19 @@ public sealed class WorkMileagePolicyTests
     public void TwoPassedDocumentsThatCannotBothBeRightHoldTheBoxEmpty()
     {
         var earlier = Candidate(MileageCandidateSource.Document, 10_000);
-        var later = Candidate(MileageCandidateSource.Document, 20_000) with { ObservedAt = First.AddDays(1) };
+        var later = Candidate(MileageCandidateSource.Document, 9_000) with { ObservedAt = First.AddDays(1) };
         var decision = WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [later], Agree);
         Assert.Null(decision.Standing);
         Assert.Equal(MileageDecisionReason.ConflictingReadings, decision.Reason);
+    }
+
+    [Fact]
+    public void TwoPassedDocumentsWithAPlausibleLaterReadingChooseTheLaterOne()
+    {
+        var earlier = Candidate(MileageCandidateSource.Document, 10_000);
+        var later = Candidate(MileageCandidateSource.Document, 20_000) with { ObservedAt = First.AddDays(1) };
+        var decision = WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [later], Agree);
+        Assert.Equal(later.Id, decision.Standing?.Id);
     }
 
     [Fact]
