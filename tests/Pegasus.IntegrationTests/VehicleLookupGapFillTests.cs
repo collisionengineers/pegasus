@@ -230,6 +230,43 @@ public sealed class VehicleLookupGapFillTests
         Assert.Equal(testedOn.AddDays(-1_000), estimate.Evidence.Lifetime?.StartedOn);
     }
 
+    [Fact]
+    public async Task AFailedLookupDoesNotOverwriteAnExistingConflictReason()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion, ConfirmedByActor, ConfirmedAtUtc) VALUES ({caseId}, {"vehicle_mileage"}, {"confirmed"}, {"integer"}, {""}, {"vehicle_lookup"}, {"lookup"}, {"lookup"}, {"mileage-check"}, {1}, {"system:mileage-ladder"}, {FixedUtcNow})");
+            context.WorkMileageEmptyStates.Add(new() { Id = Guid.NewGuid(), WorkId = caseId,
+                Reason = "ConflictingReadings", RecordedAtUtc = FixedUtcNow });
+            await context.SaveChangesAsync();
+        }
+        await RecordLookupAsync(database, caseId, outcome: VehicleLookupOutcome.Unavailable,
+            failure: new VehicleLookupFailure("dvsa_unavailable", true));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM WorkMileageEmptyStates WHERE WorkId = '{caseId:D}' AND Reason = 'ConflictingReadings'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM WorkMileageEmptyStates WHERE WorkId = '{caseId:D}'"));
+    }
+
+    [Fact]
+    public async Task APartialDvsaFailureKeepsThePriorSuccessfulNoFillReason()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var last = FixtureRetrievedOn.AddDays(-334);
+        MotTestObservation[] wide = [new(last.AddDays(-365), "PASSED", null, 10_000, VehicleMileageUnit.Miles),
+            new(last, "PASSED", null, 20_000, VehicleMileageUnit.Miles)];
+        await RecordLookupAsync(database, caseId, motHistory: wide);
+        await RecordLookupAsync(database, caseId, outcome: VehicleLookupOutcome.Partial,
+            failure: new VehicleLookupFailure("dvsa_unavailable", true), motHistory: [],
+            recordedAtUtc: FixedUtcNow.AddMinutes(1));
+        Assert.Equal(2, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM WorkMileageEmptyStates WHERE WorkId = '{caseId:D}' AND Reason = 'RangeWiderThanLimit'"));
+    }
+
     [Theory]
     [InlineData("dvla_unavailable", "NoMotHistory")]
     [InlineData("dvsa_unavailable", "LookupUnavailable")]
