@@ -11321,6 +11321,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("ObservedAtUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<string>("ReadingDateSource")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
                     b.Property<string>("Qualifier")
                         .IsRequired()
                         .HasMaxLength(40)

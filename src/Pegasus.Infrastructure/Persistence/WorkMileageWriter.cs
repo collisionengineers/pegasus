@@ -30,7 +30,8 @@ internal sealed record WorkMileageOffer(
     string? ReaderVersion = null,
     string? CheckVerdict = null,
     long? FloorMiles = null,
-    long? CeilingMiles = null);
+    long? CeilingMiles = null,
+    string? ReadingDateSource = null);
 
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
@@ -200,7 +201,7 @@ internal static class WorkMileageWriter
                 ? MileageCandidateQualifier.Zero : offer.Qualifier,
             offer.Check, offer.ArrivedWithInstruction);
         decimal? ownMilesPerDay = null;
-        if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink
+        if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink
             && candidate.Value is > 0 && candidate.Unit is not null && candidate.Qualifier == MileageCandidateQualifier.Reading
             && offer.Check == MileageCheckOutcome.NotCheckedYet && registration is not null
             && (string.IsNullOrWhiteSpace(candidate.Registration)
@@ -373,6 +374,7 @@ internal static class WorkMileageWriter
             Unit = candidate.Unit?.ToString(),
             RawText = offer.RawText,
             ObservedAtUtc = candidate.ObservedAt,
+            ReadingDateSource = offer.ReadingDateSource,
             Qualifier = candidate.Qualifier.ToString(),
             Registration = candidate.Registration,
             ArrivedWithInstruction = candidate.ArrivedWithInstruction,
@@ -553,7 +555,8 @@ internal static class WorkMileageWriter
                     item.DataSourceLabel, item.PolicyKey, item.PolicyVersion, item.ObservedAtUtc, item.Registration,
                     item.ArrivedWithInstruction, RecordedAtUtc: now, Qualifier: qualifier, RawText: item.RawText,
                     Check: check, CheckReason: last.CheckReason, ObservationId: last.ObservationId,
-                    CheckVerdict: last.CheckVerdict, FloorMiles: last.FloorMiles, CeilingMiles: last.CeilingMiles),
+                    CheckVerdict: last.CheckVerdict, FloorMiles: last.FloorMiles, CeilingMiles: last.CeilingMiles,
+                    ReadingDateSource: item.ReadingDateSource),
                 cancellationToken, item.Id, treatAsUnsent: true);
         }
         return changed;

@@ -15,6 +15,7 @@ internal sealed class WorkMileageCandidateEntity
     public string? Unit { get; set; }
     public string? RawText { get; set; }
     public DateTimeOffset ObservedAtUtc { get; set; }
+    public string? ReadingDateSource { get; set; }
     public required string Qualifier { get; set; }
     public string? Registration { get; set; }
     public bool ArrivedWithInstruction { get; set; }

@@ -52,6 +52,7 @@ internal static class WorkMileageCandidateCopier
                 Unit = source.Unit,
                 RawText = source.RawText,
                 ObservedAtUtc = source.ObservedAtUtc,
+                ReadingDateSource = source.ReadingDateSource,
                 Qualifier = source.Qualifier,
                 Registration = source.Registration,
                 ArrivedWithInstruction = source.ArrivedWithInstruction,
