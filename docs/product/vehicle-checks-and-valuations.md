@@ -9,6 +9,10 @@ acts. What the Engineer then decides from it (the Engineer's Value, the
 outcome, the settlement) is in
 [findings-and-settlement](findings-and-settlement.md).
 
+## Dashboard reading
+
+The dashboard reader is switched off. When enabled it reads retained Case photographs in process and records the result; an explicit dashboard label is kept with it. A machine-read figure is not itself a Case mileage: the mileage ladder and its MOT check must consume it before any automatic fill. The operator chose: “Auto-fill when it passes checks (Recommended)”. A dashboard figure without MOT history does not fill on its own.
+
 ## In short
 
 - Every Case carries vehicle identity and specification; where the
