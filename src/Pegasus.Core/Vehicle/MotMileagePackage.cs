@@ -28,7 +28,8 @@ public static class MotMileagePackage
 
     /// <summary>Checks whether two independently dated readings can both be right.</summary>
     public static bool Agrees(WorkMileageCandidate reference, WorkMileageCandidate figure, decimal? ownMilesPerDay) =>
-        MotMileagePlausibilityPolicy.CheckRange(Figure(reference), Figure(figure), ownMilesPerDay).Outcome
+        reference.Value is not null && reference.Unit is not null && figure.Value is not null && figure.Unit is not null
+        && MotMileagePlausibilityPolicy.CheckRange(Figure(reference), Figure(figure), ownMilesPerDay).Outcome
             == MotMileageRangeOutcome.Passed;
 
     private static MotMileageFigure Figure(WorkMileageCandidate candidate) => new(

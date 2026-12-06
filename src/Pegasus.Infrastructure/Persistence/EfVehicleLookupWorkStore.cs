@@ -663,7 +663,7 @@ internal sealed class EfVehicleLookupWorkStore(
         return JsonSerializer.Serialize(new MotTestEnvelope(MotJsonVersion, ordered), JsonOptions);
     }
 
-    private static MotTestObservation[] DeserializeMotTests(string json)
+    internal static MotTestObservation[] DeserializeMotTests(string json)
     {
         var envelope = JsonSerializer.Deserialize<MotTestEnvelope>(json, JsonOptions)
             ?? throw new InvalidDataException("Persisted MOT evidence is missing.");
@@ -673,6 +673,9 @@ internal sealed class EfVehicleLookupWorkStore(
         }
         return envelope.Observations;
     }
+
+    internal static DateOnly? FirstRegisteredOn(VehicleLookupObservationEntity observation) =>
+        DeserializeEstimate(observation.MileageEstimateJson)?.Estimate.Evidence.Lifetime?.StartedOn;
 
     private static string? SerializeEstimate(
         MotMileageEstimate? estimate,

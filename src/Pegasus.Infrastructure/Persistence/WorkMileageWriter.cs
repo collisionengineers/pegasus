@@ -27,7 +27,10 @@ internal sealed record WorkMileageOffer(
     MileageCheckOutcome Check = MileageCheckOutcome.NotCheckedYet,
     string? CheckReason = null,
     Guid? ObservationId = null,
-    string? ReaderVersion = null);
+    string? ReaderVersion = null,
+    string? CheckVerdict = null,
+    long? FloorMiles = null,
+    long? CeilingMiles = null);
 
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
@@ -140,6 +143,32 @@ internal static class WorkMileageWriter
             offer.Registration, offer.Value == 0 && offer.Source == MileageCandidateSource.Document
                 ? MileageCandidateQualifier.Zero : offer.Qualifier,
             offer.Check, offer.ArrivedWithInstruction);
+        decimal? ownMilesPerDay = null;
+        if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink
+            && candidate.Value is > 0 && candidate.Unit is not null && candidate.Qualifier == MileageCandidateQualifier.Reading
+            && offer.Check == MileageCheckOutcome.NotCheckedYet && registration is not null)
+        {
+            var latestLookup = await context.VehicleLookupObservations.AsNoTracking()
+                .Where(item => item.Request.CaseId == caseId && item.Registration == registration)
+                .OrderByDescending(item => item.RetrievedAtUtc).ThenByDescending(item => item.RecordedAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (latestLookup is not null)
+            {
+                var result = MotMileagePackage.Check(EfVehicleLookupWorkStore.DeserializeMotTests(latestLookup.MotTestsJson),
+                    candidate, EfVehicleLookupWorkStore.FirstRegisteredOn(latestLookup));
+                var check = result.Outcome switch
+                {
+                    MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
+                    MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh => MileageCheckOutcome.Failed,
+                    _ => MileageCheckOutcome.CannotCheck
+                };
+                candidate = candidate with { Check = check };
+                offer = offer with { Check = check, CheckReason = result.Reason.ToString(),
+                    CheckVerdict = result.Outcome.ToString(), FloorMiles = result.FloorMiles,
+                    CeilingMiles = result.CeilingMiles, ObservationId = latestLookup.Id };
+                if (result.Estimate is not null) ownMilesPerDay = MotMileagePlausibilityPolicy.OwnMilesPerDay(result.Estimate);
+            }
+        }
         var field = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
         var unit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
         var standing = field is not null
@@ -256,8 +285,8 @@ internal static class WorkMileageWriter
             && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection
             && CaseDataFieldValues.IsCleared(item));
         var state = new WorkMileageState(standing, staffCleared, sent, registration, StaffUnit: staffUnit);
-        var decision = WorkMileagePolicy.Decide(state, all, static (left, right) =>
-            left.Value == right.Value && left.Unit == right.Unit);
+        var decision = WorkMileagePolicy.Decide(state, all, (left, right) =>
+            MotMileagePackage.Agrees(left, right, ownMilesPerDay));
         var selected = decision.Standing?.Id == candidate.Id;
         context.WorkMileageCandidates.Add(new()
         {
@@ -284,6 +313,9 @@ internal static class WorkMileageWriter
             Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1,
             CheckOutcome = candidate.Check.ToString(),
             CheckReason = offer.CheckReason,
+            CheckVerdict = offer.CheckVerdict,
+            FloorMiles = offer.FloorMiles,
+            CeilingMiles = offer.CeilingMiles,
             ObservationId = offer.ObservationId,
             Decision = sent ? "RecordedAfterReportSent" : selected ? "Standing" : "Held",
             DecisionReason = decision.Reason.ToString(),
