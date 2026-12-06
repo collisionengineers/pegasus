@@ -53,6 +53,15 @@ public sealed class MotMileagePackageRangeTests
     }
 
     [Fact]
+    public void AHighOdometerHistoryRejectsALowKilometreDashboardReading()
+    {
+        var history = new[] { new MotTestObservation(new DateOnly(2026, 11, 20), "PASSED", null, 75000, VehicleMileageUnit.Miles) };
+        var result = MotMileagePackage.Check(history, Figure(58425, VehicleMileageUnit.Kilometres));
+        Assert.Equal(MotMileageRangeOutcome.FailedLow, result.Outcome);
+        Assert.Equal(36304, result.FigureMiles);
+    }
+
+    [Fact]
     public void AReadingNineMilesBelowARecentMotPasses()
     {
         var history = new[] { new MotTestObservation(new DateOnly(2026, 11, 23), "PASSED", null, 51626, VehicleMileageUnit.Miles) };
