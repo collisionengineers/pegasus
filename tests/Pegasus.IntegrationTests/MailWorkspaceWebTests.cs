@@ -1965,8 +1965,9 @@ public sealed class MailWorkspaceWebTests
         using var factory = new IntakeWebApplicationFactory(
             "Development", true, useIntegrationTestAuthentication: false, commandInterceptor: counter);
         await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 2);
+        await SeedPrincipalAsync(factory.Services);
         await StoreSearchProjectionAsync(
-            factory, FirstMailboxId, FirstMailboxId + "-0", "Please inspect the vehicle.");
+            factory, FirstMailboxId, FirstMailboxId + "-0", "Please inspect the vehicle.", principalCode: "QDOS");
         using var client = IntakeWebDriver.CreateClient(factory);
         _ = await GetHtmlAsync(client, "/Inbox?search=inspect");
 
@@ -1978,15 +1979,63 @@ public sealed class MailWorkspaceWebTests
         Assert.True(
             counter.CountMatching(sql => sql.Contains("[Text] LIKE", StringComparison.Ordinal)) == 1,
             counter.Describe());
+        Assert.True(counter.CountContaining("[NoCaseFoundCount]") == 1, counter.Describe());
+        Assert.True(counter.CountContaining("UNION ALL", "[DismissedAtUtc]") == 0, counter.Describe());
 
-        // A Principal's search asks whose each matched message is once, not once a scope.
+        // A Principal with no messages stops after resolving the Principal and never reads search text.
         counter.Reset();
         html = await GetHtmlAsync(client, "/Inbox?search=inspect&principal=NO-SUCH");
 
         Assert.DoesNotContain("Message 0 from", html, StringComparison.Ordinal);
         Assert.True(
-            counter.CountContaining("INNER HASH JOIN [dbo].[RetainedMailboxMessages]", "[Principals]") == 1,
+            counter.CountContaining("[RetainedMailboxMessages]", "[Principals]") == 1,
             counter.Describe());
+        Assert.True(
+            counter.CountMatching(sql => sql.Contains("[Text] LIKE", StringComparison.Ordinal)) == 0,
+            counter.Describe());
+
+        // A matching Principal resolves its messages once and seeks only their search text once.
+        counter.Reset();
+        html = await GetHtmlAsync(client, "/Inbox?search=inspect&principal=QDOS");
+
+        Assert.Contains("Message 0 from", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Message 1 from", html, StringComparison.Ordinal);
+        Assert.True(
+            counter.CountContaining("[RetainedMailboxMessages]", "[Principals]") == 1,
+            counter.Describe());
+        Assert.True(
+            counter.CountContaining("[Text] LIKE", "FORCESEEK") == 1,
+            counter.Describe());
+        Assert.True(
+            counter.CountMatching(sql => sql.Contains("[Text] LIKE", StringComparison.Ordinal)) == 1,
+            counter.Describe());
+        Assert.True(counter.CountContaining("[NoCaseFoundCount]") == 1, counter.Describe());
+        Assert.True(counter.CountContaining("UNION ALL", "[DismissedAtUtc]") == 0, counter.Describe());
+
+        // A no-search Principal list composes the Principal filter in SQL without round-tripping ids as JSON.
+        counter.Reset();
+        html = await GetHtmlAsync(client, "/Inbox?principal=QDOS");
+
+        Assert.Contains("Message 0 from", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Message 1 from", html, StringComparison.Ordinal);
+        Assert.True(
+            counter.CountContaining("OPENJSON", "[RetainedMailboxMessages]") == 0,
+            counter.Describe());
+        Assert.True(counter.CountContaining("[NoCaseFoundCount]") == 1, counter.Describe());
+        Assert.True(counter.CountContaining("UNION ALL", "[DismissedAtUtc]") == 0, counter.Describe());
+
+        // The filtered search has already been warmed; adding a matching row
+        // must not add any statements to the full request.
+        counter.Reset();
+        _ = await GetHtmlAsync(client, "/Inbox?search=inspect&principal=QDOS");
+        var oneMatchCommands = counter.Count;
+        await StoreSearchProjectionAsync(
+            factory, FirstMailboxId, FirstMailboxId + "-1", "Please inspect the vehicle.", principalCode: "QDOS");
+        counter.Reset();
+        html = await GetHtmlAsync(client, "/Inbox?search=inspect&principal=QDOS");
+        Assert.Contains("Message 0 from", html, StringComparison.Ordinal);
+        Assert.Contains("Message 1 from", html, StringComparison.Ordinal);
+        Assert.True(counter.Count == oneMatchCommands, counter.Describe());
     }
 
     [Fact]
@@ -3054,6 +3103,35 @@ public sealed class MailWorkspaceWebTests
         Assert.StartsWith($"/Cases/{caseId:D}?", location, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("section=files", location, StringComparison.Ordinal);
         Assert.EndsWith("#case-files-correspondence", location, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A Case's Correspondence joins a send to the Sent item it observed on the exact
+    /// item id: an observed id that differs from a retained Sent item's only by
+    /// letter case is not that item, so the item is not listed (#2438). The same
+    /// seeding with the exact id lists it:
+    /// <see cref="ASentItemInACasesCorrespondenceReturnsToTheCase"/>.
+    /// </summary>
+    [Fact]
+    public async Task ASendWhoseObservedSentIdDiffersOnlyByCaseListsNoSentItem()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        _ = Assert.Single(await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1));
+        await StoreClassificationAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        var caseId = (await AcceptReceiptAsync(
+            factory, await ReceiptIdAsync(factory, FirstMailboxId, FirstMailboxId + "-0"))).Identity.CaseId;
+        await SeedSentMessageAsync(
+            factory, FirstMailboxId, FirstMailboxAddress, "We can inspect the vehicle on Thursday at ten.");
+        var sentId = await MessageIdAsync(factory, FirstMailboxId, SentMessageIdentity);
+        // The send observed another item: its id is the retained one's in upper
+        // case.
+        await SeedCorrespondenceSendAsync(
+            factory, caseId, FirstMailboxId, SentMessageIdentity.ToUpperInvariant());
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var casePage = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files");
+
+        Assert.DoesNotContain($"data-mail-row=\"{sentId:D}\"", casePage, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -4151,7 +4229,8 @@ public sealed class MailWorkspaceWebTests
         IntakeWebApplicationFactory factory,
         string mailboxId,
         string messageId,
-        string body)
+        string body,
+        string? principalCode = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IIntakeReceiptStore>().StoreAsync(
@@ -4179,6 +4258,18 @@ public sealed class MailWorkspaceWebTests
                 ExtractionPolicyKey: "protocol_policy",
                 ExtractionPolicyVersion: 1,
                 Assets: [],
+                MailRouteDecision: principalCode is null
+                    ? null
+                    : new(
+                        MailRouteDisposition.Accepted,
+                        new(principalCode, MailRouteKind.DirectPrincipal, principalCode),
+                        [],
+                        "Fixture accepted route.",
+                        "fixture_mail_route",
+                        1,
+                        [],
+                        [],
+                        null),
                 SearchDocuments: [new("message body", null, body)]),
             CancellationToken.None);
     }
