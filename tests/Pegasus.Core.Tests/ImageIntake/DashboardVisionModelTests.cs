@@ -94,6 +94,7 @@ public sealed class DashboardVisionModelTests
     {
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
+        using var waiting = new CountdownEvent(3);
         var calls = 0;
         using var engine = new OnnxDashboardOcrEngine(() =>
         {
@@ -104,19 +105,51 @@ public sealed class DashboardVisionModelTests
             return new DashboardOcrEngine(models.Detection, models.Recognition);
         }, TimeSpan.FromSeconds(60));
         var bytes = TinyPng();
-        var first = Task.Run(() => engine.Recognize(bytes, CancellationToken.None));
+        var first = Task.Factory.StartNew(() => engine.Recognize(bytes, CancellationToken.None),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
-        var second = Task.Run(() => Assert.Throws<IntakeDependencyUnavailableException>(
-            () => engine.Recognize(bytes, CancellationToken.None)));
+        var others = Enumerable.Range(0, 3).Select(_ => Task.Factory.StartNew(() =>
+        {
+            waiting.Signal();
+            return engine.Recognize(bytes, CancellationToken.None);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
         try
         {
-            await Task.Delay(50);
+            Assert.True(waiting.Wait(TimeSpan.FromSeconds(15)));
+            await Task.Delay(100);
+            Assert.All(others, task => Assert.False(task.IsCompleted));
             Assert.Equal(1, Volatile.Read(ref calls));
         }
         finally { release.Set(); }
-        await Task.WhenAll(first, second);
+        var results = await Task.WhenAll(others.Append(first));
+        Assert.Equal(4, results.Length);
+        Assert.All(results, result => Assert.Empty(result));
         Assert.Empty(engine.Recognize(bytes, CancellationToken.None));
         Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task BusyEngineEventuallyReturnsRetryableFailure()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var engine = new OnnxDashboardOcrEngine(() =>
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            var models = DashboardVisionModels.LoadVerified();
+            return new DashboardOcrEngine(models.Detection, models.Recognition);
+        }, TimeSpan.FromSeconds(60), TimeSpan.FromMilliseconds(50));
+        var bytes = TinyPng();
+        var first = Task.Factory.StartNew(() => engine.Recognize(bytes, CancellationToken.None),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
+        try
+        {
+            Assert.Throws<IntakeDependencyUnavailableException>(() => engine.Recognize(bytes, CancellationToken.None));
+        }
+        finally { release.Set(); }
+        Assert.Empty(await first);
     }
 
     private static byte[] TinyPng()

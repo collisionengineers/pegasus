@@ -7,17 +7,20 @@ namespace Pegasus.Infrastructure.Vision;
 public sealed class OnnxDashboardOcrEngine : IDashboardOcrEngine, IDisposable
 {
     internal static readonly TimeSpan PictureTimeLimit = TimeSpan.FromSeconds(60);
+    internal static readonly TimeSpan EngineWaitLimit = TimeSpan.FromSeconds(30);
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly Func<DashboardOcrEngine> createEngine;
     private readonly TimeSpan timeLimit;
+    private readonly TimeSpan waitLimit;
     private DashboardOcrEngine? engine;
 
-    public OnnxDashboardOcrEngine() : this(CreateEngine, PictureTimeLimit) { }
+    public OnnxDashboardOcrEngine() : this(CreateEngine, PictureTimeLimit, EngineWaitLimit) { }
 
-    internal OnnxDashboardOcrEngine(Func<DashboardOcrEngine> createEngine, TimeSpan timeLimit)
+    internal OnnxDashboardOcrEngine(Func<DashboardOcrEngine> createEngine, TimeSpan timeLimit, TimeSpan? waitLimit = null)
     {
         this.createEngine = createEngine;
         this.timeLimit = timeLimit;
+        this.waitLimit = waitLimit ?? EngineWaitLimit;
     }
 
     private static DashboardOcrEngine CreateEngine()
@@ -28,7 +31,7 @@ public sealed class OnnxDashboardOcrEngine : IDashboardOcrEngine, IDisposable
 
     public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken)
     {
-        if (!gate.Wait(0, cancellationToken))
+        if (!gate.Wait(waitLimit, cancellationToken))
             throw new IntakeDependencyUnavailableException("The dashboard reader is busy.");
         try
         {
