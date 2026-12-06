@@ -167,6 +167,20 @@ public sealed class VehicleLookupGapFillTests
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_mileage"}, {"fact"}, {"integer"}, {original}, {CaseDataCodes.IntakeEvidence}, {"instruction"}, {"instruction"}, {"instruction"}, {1})");
         }
+        if (scenario == "range-failed")
+        {
+            var version = await database.ScalarAsync<long>($"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+            await using var scope = database.CreateAsyncScope();
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, version, Staff, "legacy-save-lease"), default);
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, version, Staff, "legacy-save", null, lease.Token)
+                {
+                    Vehicle = new(FixtureRegistration, null, null, new(5_000, CaseOdometerUnit.Miles, null), null)
+                }, default);
+            Assert.Equal(0, await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM WorkMileageCandidates WHERE WorkId = '{caseId:D}'"));
+        }
         var last = FixtureRetrievedOn.AddDays(-334);
         MotTestObservation[] wide = [new(last.AddDays(-365), "PASSED", null, 10_000, VehicleMileageUnit.Miles),
             new(last, "PASSED", null, 20_000, VehicleMileageUnit.Miles)];
