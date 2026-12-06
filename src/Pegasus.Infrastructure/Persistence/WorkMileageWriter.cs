@@ -469,7 +469,7 @@ internal static class WorkMileageWriter
     {
         var current = CaseDataFieldWriter.Registration(snapshot);
         static string? Normalize(string? registration) => registration is null ? null
-            : string.Concat(registration.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();
+            : string.Concat(registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
         if (string.IsNullOrWhiteSpace(before)
             || string.Equals(Normalize(before), Normalize(current), StringComparison.Ordinal))
         {

@@ -223,7 +223,7 @@ public sealed class WorkMileagePolicyTests
         var state = new WorkMileageState(null, false, false, "AA11AAA");
         Assert.Equal(noRegistration.Id, WorkMileagePolicy.Decide(state, [noRegistration], Agree).Standing?.Id);
         Assert.Null(WorkMileagePolicy.Decide(state, [wrongRegistration], Agree).Standing);
-        var formatted = noRegistration with { Id = Guid.NewGuid(), Registration = "AA11 AAA" };
+        var formatted = noRegistration with { Id = Guid.NewGuid(), Registration = "AA11-AAA" };
         Assert.Equal(formatted.Id, WorkMileagePolicy.Decide(state, [formatted], Agree).Standing?.Id);
     }
 

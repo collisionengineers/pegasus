@@ -177,7 +177,7 @@ public static class WorkMileagePolicy
     // D18: an instruction document without a registration may fill.
     private static string? NormalizeRegistration(string? value) => value is null
         ? null
-        : string.Concat(value.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();
+        : string.Concat(value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
     private static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
         (candidate.Source == MileageCandidateSource.Document && string.IsNullOrWhiteSpace(candidate.Registration))
