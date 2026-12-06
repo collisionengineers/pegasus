@@ -113,6 +113,16 @@ public sealed partial class PhotoCaptureWebTests
         if (unchanged)
         {
             Assert.Null(saved.Data.Vehicle.Mileage.Confirmed);
+            var nextLease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, saved.Version, Issuer, "second-stale-mileage-lease"), default);
+            var second = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, saved.Version, Issuer, "second-stale-mileage-save", null, nextLease.Token)
+                {
+                    Vehicle = new("RY65OFG", "Ford", "Focus", new(posted, CaseOdometerUnit.Miles, null), null),
+                    MileageUnchangedSinceOpen = true
+                }, default);
+            Assert.Equal(48250, second.Data.Vehicle.Mileage.Fact?.Value);
+            Assert.Null(second.Data.Vehicle.Mileage.Confirmed);
         }
         else
         {

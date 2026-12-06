@@ -872,7 +872,7 @@ internal sealed class EfVehicleLookupWorkStore(
             {
                 var identity = observationId.ToString("D");
                 filled.UnionWith(fields
-                    .Where(field => field.ValueKind == CaseDataCodes.Fact
+                    .Where(field => (field.ValueKind == CaseDataCodes.Fact || field.ValueKind == CaseDataCodes.Confirmed)
                         && field.SourceKind == CaseDataCodes.VehicleLookup
                         && field.SourceIdentity == identity)
                     .Select(field => field.FieldName));
@@ -897,7 +897,8 @@ internal sealed class EfVehicleLookupWorkStore(
                 .Select(versionId => versionId.ToString("D"))
                 .ToHashSet(StringComparer.Ordinal);
             filled.UnionWith(fields
-                .Where(field => field.ValueKind == CaseDataCodes.Fact
+                .Where(field => (field.ValueKind == CaseDataCodes.Fact || field.ValueKind == CaseDataCodes.Confirmed)
+                    && field.SourceKind != CaseDataCodes.StaffCorrection
                     && (field.PolicyKey == OriginalReportPrefillPolicy.MileagePolicyKey
                         || field.PolicyKey == OriginalReportPrefillPolicy.InspectionDatePolicyKey)
                     && reportVersions.Contains(field.SourceIdentity))
