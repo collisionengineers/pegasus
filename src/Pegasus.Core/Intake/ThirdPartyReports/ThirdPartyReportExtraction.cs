@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/6";
+    public const string ProfileVersion = "third-party-report-extraction/7";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -735,6 +735,75 @@ public static class ThirdPartyReportExtraction
             @"(?<v>This\s+engineer'?s\s+report\s+is\s+addressed\s+TO\s+THE\s+COURT[^\n]{0,200})")
     ];
 
+    private const string CollisionEngineersLabels =
+        @"Registration|Status|Salvage\s+Value|Legal\s+Status|Impact\s+Magnitude"
+        + @"|Retail\s+Value|Trade\s+Value|Engineer'?s?\s+Value|Glass'?s\s+Code|VIN|Odometer|Engine|Fuel|Extras|Condition";
+
+    private static readonly ThirdPartyFieldRule[] CollisionEngineersRules =
+    [
+        new(F.ReportDate, K.Date, @"Date:(?:\s*Date:)?[ \t]*(?<v>\d{1,2}/\d{1,2}/\d{4})"),
+        new(F.ReportReference, K.Reference, @"Our\s+Ref:[ \t]*(?<v>[a-z]{1,6}\d{3,})", ReferenceRole: "our-ref"),
+        new(F.ClaimReference, K.Reference, @"Your\s+Ref:[ \t]*(?<v>[A-Za-z0-9][A-Za-z0-9/-]*)", ReferenceRole: "your-ref"),
+        new(F.Outcome, K.Text, @"^[ \t]*(?<v>REPAIRABLE|TOTAL\s+LOSS)\s+REPORT[ \t]*$"),
+        new(F.Repairability, K.Text, @"Status[ \t]+(?<v>Repair|Total\s+Loss)\b"),
+        new(F.Roadworthiness, K.Text, @"Legal\s+Status[ \t]+(?<v>Roadworthy|Unroadworthy)\b"),
+        new(F.Severity, K.Text, @"Impact\s+Magnitude[ \t]+(?<v>[A-Za-z][A-Za-z ]{2,29}?)#END#"),
+        new(F.Claimant, K.Text,
+            @"RE:\s*Road\s+traffic\s+Accident:\s*(?<v>[^:\n]{2,60}?)\s*:\s*\d{1,2}/\d{1,2}/\d{4}",
+            PartyRole: "claimant"),
+        new(F.AccidentDate, K.Date, @"RE:\s*Road\s+traffic\s+Accident:\s*[^:\n]+:\s*(?<v>\d{1,2}/\d{1,2}/\d{4})"),
+        new(F.Make, K.Text, @"^[ \t]*Make[ \t]+(?<v>[A-Za-z][A-Za-z \-]{1,24}?)#END#"),
+        new(F.Model, K.Text, @"^[ \t]*Model[ \t]+(?<v>[^\n]{1,40}?)#END#"),
+        new(F.Registration, K.Registration, @"Registration[ \t]+(?<v>[A-Z0-9]{5,8})\b"),
+        new(F.Vin, K.Text, @"^[ \t]*VIN[ \t]+(?<v>[A-HJ-NPR-Z0-9]{11,17})\b"),
+        new(F.Mileage, K.Mileage,
+            @"^[ \t]*Odometer[ \t:]+(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
+                + @")?(?:[ \t]+(?<q>[A-Za-z][^\n]*?))?[ \t]*$",
+            Unit: "miles", RawWholeMatch: true),
+        new(F.MileageUnit, K.Text,
+            @"^[ \t]*Odometer[ \t:]+(?:" + Odometer + @")[ \t]*(?<v>" + DistanceUnit + ")"),
+        new(F.Retail, K.Money, @"^[ \t]*Retail\s+Value[ \t]+" + Money),
+        new(F.Trade, K.Money, @"^[ \t]*Trade\s+Value[ \t]+" + Money),
+        new(F.PreAccidentValue, K.Money, @"^[ \t]*Engineer'?s?\s+Value[ \t]+" + Money, RawWholeMatch: true),
+        new(F.Reserve, K.Money, @"repair\s+reserve\s+of\s*" + Money),
+        new(F.Narrative, K.Text, @"^\s*NATURE\s+OF\s+INCIDENT\s*$", Section: true),
+        new(F.Comments, K.Text, @"^\s*ENGINEER'S\s+COMMENTS\s*$", Section: true),
+        new(F.LabourHours, K.Number, @"^[ \t]*Hours[ \t]+(?<v>[\d.,]+)[ \t]*$",
+            ReferenceRole: R.Assessed, Unit: "hours"),
+        new(F.LabourRate, K.Money, @"^[ \t]*Hourly\s+Rate[ \t]+" + Money,
+            ReferenceRole: R.Assessed, Unit: "per hour"),
+        new(F.LabourAmount, K.Money, @"^[ \t]*Total\s+Labour[ \t]+" + Money, ReferenceRole: R.Assessed),
+        new(F.Parts, K.Money, @"^[ \t]*Parts[ \t]+" + Money, ReferenceRole: R.Assessed),
+        new(F.PaintMaterials, K.Money, @"^[ \t]*Paint/Materials[ \t]+" + Money, ReferenceRole: R.Assessed),
+        new(F.SpecialistCharges, K.Money, @"^[ \t]*Specialist/Other[ \t]+" + Money, ReferenceRole: R.Assessed),
+        new(F.Net, K.Money, @"^[ \t]*Sub\s+total[ \t]+" + Money,
+            ReferenceRole: R.Assessed, RawWholeMatch: true),
+        new(F.VatAmount, K.Money, @"^[ \t]*Vat[ \t]+" + Money, ReferenceRole: R.Assessed),
+        new(F.Gross, K.Money, @"^[ \t]*Total\s+Estimated\s+Cost[ \t]+" + Money,
+            ReferenceRole: R.Assessed, RawWholeMatch: true),
+        new(F.Signatory, K.Text, @"Yours\s+faithfully\s*\n\s*(?<v>[A-Za-z][^\n]{2,50}?)(?:\s+-\s+M\.Inst|\s*$)")
+    ];
+
+    private static readonly ThirdPartyFieldRule[] AudaglassRules =
+    [
+        new(F.ReportDate, K.Date, @"Created:[ \t]*(?<v>\d{1,2}/\d{1,2}/\d{4})"),
+        new(F.ReportReference, K.Reference, @"Estimate\s+ID\s+Estimate\s+Version[ \t]*\n[ \t]*(?<v>CLM\d+)\b",
+            ReferenceRole: "our-ref"),
+        new(F.ClaimReference, K.Reference, @"Claim\s+Number:[ \t]*(?<v>VMG-\d+)\b", ReferenceRole: "your-ref"),
+        new(F.EngineerName, K.Text,
+            @"First\s+Rec\.\s+Date[ \t]+Engineer[ \t]*\n[ \t]*\d{1,2}/\d{1,2}/\d{4}[ \t]+\d{1,2}:\d{2}[ \t]+(?<v>[^\n]+?)[ \t]*$"),
+        new(F.AccidentDate, K.Date, @"Accident\s+Date[ \t]+Repairer[ \t]*\n[ \t]*(?<v>\d{1,2}/\d{1,2}/\d{4})\b"),
+        new(F.Registration, K.Registration, @"^[ \t]*Registration\s+No[ \t]+(?<v>[A-Z0-9]{5,8})[ \t]*$"),
+        new(F.Vin, K.Text, @"^[ \t]*VIN[ \t]+(?<v>[A-HJ-NPR-Z0-9]{11,17})[ \t]*$"),
+        new(F.Mileage, K.Mileage,
+            @"^[ \t]*Miles[ \t]+(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
+                + @")?(?:[ \t]+(?<q>[A-Za-z][^\n]*?))?[ \t]*$",
+            Unit: "miles", RawWholeMatch: true),
+        new(F.MileageUnit, K.Text,
+            @"^[ \t]*Miles[ \t]+(?:" + Odometer + @")[ \t]*(?<v>" + DistanceUnit + ")"),
+        new(F.PreAccidentValue, K.Money, @"^[ \t]*Market\s+Value[ \t]+" + Money, RawWholeMatch: true)
+    ];
+
     /// <summary>The rule table per family.</summary>
     private static readonly Dictionary<ThirdPartyReportFamily, ThirdPartyFamilyRules> Rules = new()
     {
@@ -744,7 +813,9 @@ public static class ThirdPartyReportExtraction
         [ThirdPartyReportFamily.Laird] = new(LairdLabels, LairdRules),
         [ThirdPartyReportFamily.Montgomery] = new(MontgomeryLabels, MontgomeryRules),
         [ThirdPartyReportFamily.SPrint] = new(SPrintLabels, SPrintRules),
-        [ThirdPartyReportFamily.JohnRBell] = new(JohnRBellLabels, JohnRBellRules)
+        [ThirdPartyReportFamily.JohnRBell] = new(JohnRBellLabels, JohnRBellRules),
+        [ThirdPartyReportFamily.CollisionEngineers] = new(CollisionEngineersLabels, CollisionEngineersRules),
+        [ThirdPartyReportFamily.Audaglass] = new(string.Empty, AudaglassRules)
     };
 
     private static readonly Dictionary<ThirdPartyReportFamily, IReadOnlyList<CompiledRule>> CompiledRules =

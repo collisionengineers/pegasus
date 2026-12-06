@@ -411,7 +411,7 @@ evidence, not rules. Which figures count as a reading is
 | MP | Never in the instruction (0 of 25). | Instruction "Mileage:". |
 | OAK | Never in the instruction (0 of 51). Two Cases carry a report figure: "Odometer N" with "calculated from online MOT data" and a consistency report's "Mileage N"; one "Odometer N Miles Provided by the repairing garage". | Instruction "Mileage:" (never populated in those Cases). A standalone Audit reads its recognised original report unless its qualifier or document says the figure was not read from the vehicle. |
 | PARKERS | Not found in the 2 Cases with text. | No mileage field. |
-| PCH | Instruction form "Mileage:" (9 of 248 Cases). Engineer report "Speedo: N Miles" (most Cases); also "Odometer N", "Miles N" and a "VIN Mileage Colour" table. | The form row; the "Speedo:" of a recognised report, unless the document says the figure came from MOT data. The other three layouts are in documents matching no report signature and are not read. |
+| PCH | Instruction form "Mileage:" (9 of 248 Cases). Recognised engineer reports: "Speedo: N Miles" (Connexus/Exclusive/Laird/Montgomery/sPrint), "Odometer N" (Collision Engineers reports, unless marked as MOT-derived) and "Miles N" (Audaglass GtEstimate engineer reports). Also "VIN Mileage Colour" in Authority Notes. | The form row; the mileage of a recognised report, unless its qualifier or document says the figure was not read from the vehicle. The "VIN Mileage Colour" Authority Note has no report signature and is not read. |
 | PHOUSE | Not found in 3 Cases. | No mileage field. |
 | PRIVATE | No document text to read (5 Cases). | No profile reading established. |
 | QCL | Never in the instruction (0 of 48). | Instruction "Mileage", with its printed unit. |
