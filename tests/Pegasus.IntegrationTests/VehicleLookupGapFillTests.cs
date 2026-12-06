@@ -147,6 +147,33 @@ public sealed class VehicleLookupGapFillTests
     /// A Case mileage staff already hold is never overwritten, and the
     /// observation still stores the estimate it would have been compared with.
     /// </summary>
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("wide")]
+    [InlineData("lower")]
+    public async Task APreLadderInstructionMileageSurvivesLookup(string scenario)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_mileage"}, {"fact"}, {"integer"}, {"68000"}, {CaseDataCodes.IntakeEvidence}, {"instruction"}, {"instruction"}, {"instruction"}, {1})");
+        }
+        var last = FixtureRetrievedOn.AddDays(-334);
+        MotTestObservation[] wide = [new(last.AddDays(-365), "PASSED", null, 10_000, VehicleMileageUnit.Miles),
+            new(last, "PASSED", null, 20_000, VehicleMileageUnit.Miles)];
+        MotTestObservation[] lower = [new(FixtureRetrievedOn.AddDays(-10), "PASSED", null, 67_900, VehicleMileageUnit.Miles)];
+        await RecordLookupAsync(database, caseId,
+            outcome: scenario == "failed" ? VehicleLookupOutcome.Unavailable : VehicleLookupOutcome.Current,
+            failure: scenario == "failed" ? new VehicleLookupFailure("dvsa_unavailable", true) : null,
+            motHistory: scenario == "wide" ? wide : lower);
+        Assert.Equal("68000", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM WorkMileageEmptyStates WHERE WorkId = '{caseId:D}'"));
+    }
+
     [Fact]
     public async Task AStaffMileageIsKeptAndTheEstimateIsStillStored()
     {

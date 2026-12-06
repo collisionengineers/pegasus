@@ -15,7 +15,7 @@ internal static class WorkMileageRejudge
     {
         var registration = CaseDataFieldWriter.Registration(snapshot);
         if (registration is null || string.Equals(before, registration, StringComparison.OrdinalIgnoreCase)) return;
-        var (observation, _) = await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
+        var (observation, any) = await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
         // A plate with no successful answer has no usable history yet. Rejudge
         // against that absence instead of carrying a verdict from the old car.
         var lookup = observation is null
@@ -23,12 +23,12 @@ internal static class WorkMileageRejudge
                 "lookup-unavailable", now, null, null, null, [], new VehicleLookupFailure("lookup_unavailable", true))
             : WorkMileageHistory.Read(observation);
         await ApplyAsync(context, snapshot.Work.CaseId, snapshot.WorkId, snapshot.Fields,
-            lookup, observation?.Id, now, cancellationToken);
+            lookup, observation?.Id, now, cancellationToken, notCheckedYet: !any);
     }
 
     internal static async Task ApplyAsync(
         PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
-        VehicleLookupResult lookup, Guid? observationId, DateTimeOffset now, CancellationToken cancellationToken)
+        VehicleLookupResult lookup, Guid? observationId, DateTimeOffset now, CancellationToken cancellationToken, bool notCheckedYet = false)
     {
         var registration = EfVehicleWorkflowStore.CurrentRegistration(fields
             .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -60,11 +60,12 @@ internal static class WorkMileageRejudge
         var recordedAfterSent = new List<WorkMileageCandidate>();
         var checks = new Dictionary<Guid, MotMileageRangeCheck>();
         var unavailableChecks = new HashSet<Guid>();
+        var pendingChecks = new HashSet<Guid>();
         foreach (var item in stored)
         {
             var previous = history.Find(entry => entry.CandidateId == item.Id);
             if (previous is null || previous.Decision == "Withdrawn"
-                || (previous.Decision == "Replaced" && previous.DecisionReason == "ReaderVersionChanged")
+                || (previous.Decision == "Replaced" && previous.DecisionReason is "ReaderVersionChanged" or "StaffCleared" or "StaffValue")
                 || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
                 || !Enum.TryParse<MileageCheckOutcome>(previous.CheckOutcome, out var outcome)) continue;
@@ -76,7 +77,12 @@ internal static class WorkMileageRejudge
                     || string.Equals(string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
                         registration, StringComparison.Ordinal)))
             {
-                if (unavailable)
+                if (notCheckedYet)
+                {
+                    pendingChecks.Add(item.Id);
+                    candidate = candidate with { Check = MileageCheckOutcome.NotCheckedYet };
+                }
+                else if (unavailable)
                 {
                     unavailableChecks.Add(item.Id);
                     candidate = candidate with { Check = MileageCheckOutcome.CannotCheck };
@@ -102,6 +108,9 @@ internal static class WorkMileageRejudge
         var retained = current is null ? null : stored.FindLast(item => item.SourceIdentity == current.SourceIdentity
             && item.Value?.ToString(CultureInfo.InvariantCulture) == current.Value);
         var standing = retained is null ? null : candidates.Find(item => item.Id == retained.Id);
+        // A pre-ladder value has no ledger row to rejudge. Leave it in place
+        // until an arriving candidate creates its ledger through OfferAsync.
+        if (current is not null && stored.Count == 0) return;
         if (current is not null && WorkMileageWriter.IsStaffConfirmed(current)
             && standing?.Source != MileageCandidateSource.Staff
             && long.TryParse(current.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var staffValue))
@@ -130,11 +139,12 @@ internal static class WorkMileageRejudge
             var status = previous.Decision == "RecordedAfterReportSent" ? previous.Decision
                 : decision.Standing?.Id == candidate.Id ? "Standing" : "Held";
             var missingHistory = unavailableChecks.Contains(candidate.Id);
-            var checkObservation = missingHistory ? null : check is null ? previous.ObservationId : observationId;
-            var verdict = missingHistory ? MotMileageRangeOutcome.CannotCheck.ToString() : check?.Outcome.ToString() ?? previous.CheckVerdict;
-            var reason = missingHistory ? MileageDecisionReason.LookupUnavailable.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
-            var floor = missingHistory ? null : check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
-            var ceiling = missingHistory ? null : check?.CeilingMiles ?? (check is null ? previous.CeilingMiles : null);
+            var pending = pendingChecks.Contains(candidate.Id);
+            var checkObservation = missingHistory || pending ? null : check is null ? previous.ObservationId : observationId;
+            var verdict = pending ? null : missingHistory ? MotMileageRangeOutcome.CannotCheck.ToString() : check?.Outcome.ToString() ?? previous.CheckVerdict;
+            var reason = pending ? null : missingHistory ? MileageDecisionReason.LookupUnavailable.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
+            var floor = missingHistory || pending ? null : check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
+            var ceiling = missingHistory || pending ? null : check?.CeilingMiles ?? (check is null ? previous.CeilingMiles : null);
             if (previous.Decision == status && previous.DecisionReason == decision.Reason.ToString()
                 && previous.CheckOutcome == candidate.Check.ToString()
                 && previous.ObservationId == checkObservation && previous.CheckVerdict == verdict

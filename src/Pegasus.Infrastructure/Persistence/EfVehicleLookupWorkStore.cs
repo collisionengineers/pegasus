@@ -250,6 +250,7 @@ internal sealed class EfVehicleLookupWorkStore(
             .Where(item => item.WorkId == workId && assessmentPaths.Contains(item.FieldPath))
             .ToListAsync(cancellationToken);
         var beforeVehicle = ReportVehicleDependencies(caseDataFields);
+        var priorEmptyStates = context.WorkMileageEmptyStates.Local.ToHashSet();
         if (expected.Estimate is { } estimate
             && CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(estimate, MotMileagePackage.WidestRangeMiles) is { } mileage)
         {
@@ -264,10 +265,16 @@ internal sealed class EfVehicleLookupWorkStore(
         }
         else
         {
-            WorkMileageWriter.RecordLookupAbsence(context, workId, caseDataFields, result, expected.Estimate, recordedAtUtc);
+            await WorkMileageWriter.RecordLookupAbsenceAsync(context, workflow.CaseId, workId, caseDataFields, result, expected.Estimate, recordedAtUtc, cancellationToken);
         }
         await WorkMileageRejudge.ApplyAsync(context, workflow.CaseId, workId, caseDataFields,
             result, observationId, recordedAtUtc, cancellationToken);
+        if (CaseDataFieldValues.AcceptedField(caseDataFields, CaseDataFieldNames.VehicleMileage) is not null)
+        {
+            var transientEmptyStates = context.WorkMileageEmptyStates.Local
+                .Where(item => item.WorkId == workId && !priorEmptyStates.Contains(item)).ToArray();
+            context.WorkMileageEmptyStates.RemoveRange(transientEmptyStates);
+        }
         var (beforeAssessment, afterAssessment) = FillVehicleFields(
             context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
         if (readinessSnapshot is not null

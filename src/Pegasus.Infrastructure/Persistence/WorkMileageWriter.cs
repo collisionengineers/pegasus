@@ -728,9 +728,9 @@ internal static class WorkMileageWriter
         }
     }
 
-    public static void RecordLookupAbsence(
-        PegasusDbContext context, Guid workId, List<CaseDataFieldEntity> fields,
-        VehicleLookupResult result, MotMileageEstimate? estimate, DateTimeOffset now)
+    public static async Task RecordLookupAbsenceAsync(
+        PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
+        VehicleLookupResult result, MotMileageEstimate? estimate, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var registration = EfVehicleWorkflowStore.CurrentRegistration(
             fields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -738,10 +738,20 @@ internal static class WorkMileageWriter
         if (!string.Equals(registration, result.Registration, StringComparison.Ordinal)
             || CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage) is not null
             || fields.Any(item => item.FieldName == CaseDataFieldNames.VehicleMileage
-                && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection
+                && item.ValueKind == CaseDataCodes.Confirmed
                 && CaseDataFieldValues.IsCleared(item)))
         {
             return;
+        }
+        if (!WorkMileageHistory.Available(result))
+        {
+            var (previous, _) = await WorkMileageHistory.FindAsync(context, caseId, registration!, cancellationToken);
+            if (previous is not null)
+            {
+                result = WorkMileageHistory.Read(previous);
+                estimate = MotMileagePackage.Estimate(result.MotTests,
+                    DateOnly.FromDateTime(result.RetrievedAtUtc.UtcDateTime), result.FirstRegisteredOn);
+            }
         }
         var packageReason = estimate is null || !WorkMileageHistory.Available(result) ? null
             : CollisionEngineers.MotMileage.VehicleMileagePolicy.NoFillReason(estimate, MotMileagePackage.WidestRangeMiles);

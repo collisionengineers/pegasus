@@ -3406,12 +3406,13 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Theory]
-    [InlineData("Document", "Failed", true)]
-    [InlineData("Document", "Passed", true)]
-    [InlineData("Dashboard", "Failed", false)]
-    [InlineData("Dashboard", "Passed", false)]
+    [InlineData("Document", "Failed", true, false)]
+    [InlineData("Document", "Passed", true, false)]
+    [InlineData("Dashboard", "Failed", false, false)]
+    [InlineData("Dashboard", "Passed", false, false)]
+    [InlineData("Document", "Passed", true, true)]
     public async Task RegistrationCorrectionRechecksSurvivingCandidatesWithoutNewHistory(
-        string source, string oldCheck, bool fills)
+        string source, string oldCheck, bool fills, bool firstRegistration)
     {
         await using var harness = await Harness.CreateAsync(database);
         var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
@@ -3448,16 +3449,16 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 .SingleAsync(item => item.WorkId == harness.CaseId);
             snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
                 && item.ValueKind == CaseDataCodes.Fact).Value = "BB22BBB";
-            await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
-            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, "AB12CDE", now, default);
+            await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, firstRegistration ? null : "AB12CDE", now, default);
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, firstRegistration ? null : "AB12CDE", now, default);
             await context.SaveChangesAsync();
             Assert.Equal(fills ? "42000" : null, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
             var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidateId)
                 .OrderByDescending(item => item.Sequence).FirstAsync();
-            Assert.Equal("CannotCheck", latest.CheckOutcome);
-            Assert.Equal("LookupUnavailable", latest.CheckReason);
+            Assert.Equal("NotCheckedYet", latest.CheckOutcome);
+            Assert.Null(latest.CheckReason);
             Assert.Null(latest.ObservationId);
-            Assert.Equal("CannotCheck", latest.CheckVerdict);
+            Assert.Null(latest.CheckVerdict);
             Assert.Null(latest.FloorMiles);
             Assert.Null(latest.CeilingMiles);
 
