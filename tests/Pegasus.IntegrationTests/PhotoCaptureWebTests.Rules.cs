@@ -70,6 +70,43 @@ public sealed partial class PhotoCaptureWebTests
         await AssertTypedMileageAsync(factory, caseId);
     }
 
+    [Fact]
+    public async Task AnUnchangedOldPostDoesNotUndoThePhotoLinkMileage()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
+        await SeedCaseRegistrationAsync(factory, caseId, "RY65OFG");
+        await SeedDvsaMileageEstimateAsync(factory, caseId, "145137");
+        var link = await IssueLinkAsync(factory, caseId);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var workflows = scope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>();
+        var initial = await workflows.GetAsync(caseId, default);
+        var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, initial!.Version, Issuer, "stale-mileage-lease"), default);
+        using (var typed = await SendAsync(client, HttpMethod.Post, $"{Api}/details", link.Token,
+            new StringContent(JsonSerializer.Serialize(new { details = new { mileage = 48250 } }),
+                Encoding.UTF8, "application/json")))
+        {
+            Assert.Equal(HttpStatusCode.OK, typed.StatusCode);
+        }
+        await SendAndDrainAsync(factory, client, link, FirstOverview, seed: 1);
+        await StandingCaptureDriver.CompleteAsync(client, link.Token.Value);
+        await StandingCaptureDriver.SettleAsync(factory);
+
+        var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(caseId, initial.Version, Issuer, "stale-mileage-save", null, lease.Token)
+            {
+                Vehicle = new("RY65OFG", "Ford", null,
+                    new(145137, CaseOdometerUnit.Miles, null), null)
+            }, default);
+
+        Assert.Equal(48250, saved.Data.Vehicle.Mileage.Fact?.Value);
+        Assert.Null(saved.Data.Vehicle.Mileage.Confirmed);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.False(await db.WorkMileageCandidates.AnyAsync(item => item.WorkId == caseId && item.SourceKind == "Staff"));
+    }
+
     /// <summary>
     /// Send on a closed Case shows "The Case cannot take a photo link." and no
     /// form, and a post issues nothing.

@@ -24,7 +24,8 @@ internal sealed record WorkMileageOffer(
     string? RawText = null,
     MileageCheckOutcome Check = MileageCheckOutcome.NotCheckedYet,
     string? CheckReason = null,
-    Guid? ObservationId = null);
+    Guid? ObservationId = null,
+    string? ReaderVersion = null);
 
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
@@ -118,7 +119,7 @@ internal static class WorkMileageWriter
     {
         var occurrence = offer.Source == MileageCandidateSource.PhotoLink
             ? string.Create(CultureInfo.InvariantCulture, $"{offer.PolicyKey}:{offer.Value}:{offer.Unit}")
-            : offer.PolicyKey;
+            : offer.ReaderVersion is not null ? $"{offer.PolicyKey}:{offer.ReaderVersion}" : offer.PolicyKey;
         var existing = await context.WorkMileageCandidates.AnyAsync(
             item => item.WorkId == workId && item.SourceKind == offer.Source.ToString()
                 && item.SourceIdentity == offer.SourceIdentity && item.Occurrence == occurrence,
@@ -211,6 +212,35 @@ internal static class WorkMileageWriter
             if (retained is not null)
             {
                 standing = all.Find(item => item.Id == retained.Id) ?? standing;
+            }
+        }
+        var superseded = offer.ReaderVersion is null || sent
+            ? Array.Empty<WorkMileageCandidateEntity>()
+            : savedCandidates.Where(item => item.SourceKind == nameof(MileageCandidateSource.Document)
+                && item.SourceIdentity == offer.SourceIdentity && item.PolicyKey == offer.PolicyKey
+                && item.Occurrence != occurrence).ToArray();
+        if (superseded.Length > 0)
+        {
+            var supersededIds = superseded.Select(item => item.Id).ToHashSet();
+            all.RemoveAll(item => supersededIds.Contains(item.Id));
+            if (standing is not null && supersededIds.Contains(standing.Id))
+            {
+                standing = null;
+            }
+            foreach (var earlier in superseded)
+            {
+                var last = outcomes.Find(item => item.CandidateId == earlier.Id);
+                if (last?.Decision == "Replaced")
+                {
+                    continue;
+                }
+                context.WorkMileageDecisions.Add(new()
+                {
+                    Id = Guid.NewGuid(), CandidateId = earlier.Id, Sequence = (last?.Sequence ?? 0) + 1,
+                    CheckOutcome = last?.CheckOutcome ?? MileageCheckOutcome.NotCheckedYet.ToString(),
+                    Decision = "Replaced", DecisionReason = "ReaderVersionChanged",
+                    DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
+                });
             }
         }
         all.Add(candidate);

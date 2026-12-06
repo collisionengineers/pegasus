@@ -27,7 +27,9 @@ public sealed record OriginalReportReading(
     bool OutcomeUnreadable,
     long? Mileage = null,
     string? MileageUnit = null,
-    string? Registration = null);
+    string? Registration = null,
+    string? MileageReaderVersion = null,
+    string? MileageRawText = null);
 
 /// <summary>
 /// A printed outcome or status as the report's reading left it: the usable
@@ -153,7 +155,9 @@ public static class OriginalReportPrefillPolicy
                 candidate.Vehicle.MileageUnit?.Value,
                 candidate.Vehicle.MileageUnit?.Source.Disposition,
                 candidate.Vehicle.Mileage?.Source.Unit),
-            candidate.Vehicle.Registration?.Value);
+            candidate.Vehicle.Registration?.Value,
+            candidate.Vehicle.Mileage?.Source.ReaderVersion,
+            candidate.Vehicle.Mileage?.Source.RawValue);
     }
 
     /// <summary>
@@ -171,7 +175,9 @@ public static class OriginalReportPrefillPolicy
         PrintedOutcome? printedStatus,
         long? mileage = null,
         string? mileageUnit = null,
-        string? registration = null)
+        string? registration = null,
+        string? mileageReaderVersion = null,
+        string? mileageRawText = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sha256);
         var outcome = Outcome(printedOutcome);
@@ -195,7 +201,9 @@ public static class OriginalReportPrefillPolicy
             unreadable,
             odometer,
             odometerUnit,
-            registration);
+            registration,
+            mileageReaderVersion,
+            mileageRawText);
     }
 
     /// <summary>

@@ -353,16 +353,12 @@ internal static class CaseDataFieldWriter
             SetConfirmed(context, snapshot, name, CaseDataCodes.Integer, Integer(value), actor, now);
         void Day(string name, DateOnly? value) =>
             SetConfirmed(context, snapshot, name, CaseDataCodes.Date, Date(value), actor, now);
-        // An explicit mileage edit records its unit as part of the same action.
-        // An unchanged form retains the existing unit and its provenance.
+        // A mileage with no stated unit is in miles: the default, never
+        // staff's choice. Staff's row holds a unit only where it
+        // differs from the one standing without it (CaseOdometer.UnitWrite).
         void MileageUnit(string? unit)
         {
             const string name = CaseDataFieldNames.VehicleMileageUnit;
-            if (mileageTyped)
-            {
-                SetConfirmed(context, snapshot, name, CaseDataCodes.Text, unit, actor, now, forceStaff: true);
-                return;
-            }
             var staff = snapshot.Fields.SingleOrDefault(
                 item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
             if (unit is null)

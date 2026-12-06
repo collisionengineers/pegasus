@@ -177,6 +177,16 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void ACorroboratingDashboardStandsWhenItAgreesWithTheEstimate()
+    {
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
+        var document = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Failed };
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10_000);
+        var decision = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [document, dashboard], Agree);
+        Assert.Equal(dashboard.Id, decision.Standing?.Id);
+    }
+
+    [Fact]
     public void TwoPassedDocumentsThatCannotBothBeRightHoldTheBoxEmpty()
     {
         var earlier = Candidate(MileageCandidateSource.Document, 10_000);
@@ -184,6 +194,14 @@ public sealed class WorkMileagePolicyTests
         var decision = WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [later], Agree);
         Assert.Null(decision.Standing);
         Assert.Equal(MileageDecisionReason.ConflictingReadings, decision.Reason);
+    }
+
+    [Fact]
+    public void TheNewestLookupEstimateSupersedesTheEarlierEstimate()
+    {
+        var older = Candidate(MileageCandidateSource.MotEstimate, 50_000);
+        var newer = Candidate(MileageCandidateSource.MotEstimate, 51_000) with { ObservedAt = First.AddDays(1) };
+        Assert.Equal(newer.Id, WorkMileagePolicy.Decide(new(older, false, false, "AA11AAA"), [newer], Agree).Standing?.Id);
     }
 
     private static WorkMileageCandidate Candidate(MileageCandidateSource source, long value) =>

@@ -1201,7 +1201,7 @@ internal sealed class EfDocumentCustodyStore(
 
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
         var filled = await FillMileageAsync(
-            context, workflow, workId, version, reading.Mileage, reading.MileageUnit, registration: null, reportDate: null,
+            context, workflow, workId, version, reading.Mileage, reading.MileageUnit, registration: null, reportDate: null, readerVersion: null, rawText: null,
             FiledEstimateReading.MileagePolicyKey, FiledEstimateReading.MileagePolicyVersion,
             now, cancellationToken);
         if (retyped.Count > 0 || filled.Count > 0)
@@ -1404,7 +1404,7 @@ internal sealed class EfDocumentCustodyStore(
         DateTimeOffset now,
         CancellationToken cancellationToken) =>
         FillMileageAsync(
-            context, workflow, workId, version, reading?.Mileage, reading?.MileageUnit, reading?.Registration, reading?.ReportDate,
+            context, workflow, workId, version, reading?.Mileage, reading?.MileageUnit, reading?.Registration, reading?.ReportDate, reading?.MileageReaderVersion, reading?.MileageRawText,
             OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
             now, cancellationToken);
 
@@ -1418,6 +1418,8 @@ internal sealed class EfDocumentCustodyStore(
         string? readingUnit,
         string? registration,
         string? reportDate,
+        string? readerVersion,
+        string? rawText,
         string policyKey,
         int policyVersion,
         DateTimeOffset now,
@@ -1446,7 +1448,7 @@ internal sealed class EfDocumentCustodyStore(
         var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
             new WorkMileageOffer(MileageCandidateSource.Document, mileage, unit, CaseDataCodes.IntakeEvidence,
                 version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
-                cameWithInstruction, readingUnit, now), cancellationToken);
+                cameWithInstruction, readingUnit, now, RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
         var filled = applied
             ? new Dictionary<string, string>(StringComparer.Ordinal)
             {

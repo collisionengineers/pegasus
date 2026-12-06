@@ -12,6 +12,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Harness = Pegasus.IntegrationTests.CaseDataCompletenessPersistenceTests.CaseDataHarness;
@@ -3052,6 +3053,44 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             CaseReportGenerationState.Stale,
             expectedStaleEvents: 1,
             expectedReason: CaseReportStaleReasons.AssessmentFactsChanged);
+    }
+
+    [Fact]
+    public async Task ANewReaderVersionSupersedesItsEarlierDocumentCandidate()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(rows);
+            await context.SaveChangesAsync();
+        }
+        async Task<bool> OfferAsync(string readerVersion, long mileage)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var applied = await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, mileage, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "fixture-document", "report", "fixture-reader", 1,
+                    now, "AB12CDE", ReaderVersion: readerVersion), default);
+            await context.SaveChangesAsync();
+            return applied;
+        }
+
+        Assert.True(await OfferAsync("1", 68000));
+        Assert.True(await OfferAsync("2", 68500));
+        Assert.False(await OfferAsync("2", 68500));
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var candidates = await after.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId
+            && item.SourceIdentity == "fixture-document").ToListAsync();
+        Assert.Equal(2, candidates.Count);
+        var earlier = Assert.Single(candidates, item => item.Value == 68000);
+        Assert.True(await after.WorkMileageDecisions.AnyAsync(item => item.CandidateId == earlier.Id && item.Decision == "Replaced"));
+        Assert.Equal("68500", await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+            && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact)
+            .Select(item => item.Value).SingleAsync());
     }
 
     [Fact]

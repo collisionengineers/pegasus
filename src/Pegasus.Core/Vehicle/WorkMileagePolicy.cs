@@ -76,9 +76,12 @@ public static class WorkMileagePolicy
                 {
                     return new(candidate, MileageDecisionReason.Selected);
                 }
-                if (standing is not null && dashboards.Any(dashboard => agrees(dashboard, standing)))
+                var matchingStanding = standing is null
+                    ? null : Array.Find(dashboards, dashboard => agrees(dashboard, standing));
+                if (matchingStanding is not null)
                 {
-                    return new(standing, MileageDecisionReason.Selected);
+                    // D1: the corroborating dashboard is above the MOT estimate.
+                    return new(matchingStanding, MileageDecisionReason.Selected);
                 }
                 return new(null, MileageDecisionReason.ConflictingReadings);
             }
@@ -95,6 +98,16 @@ public static class WorkMileagePolicy
 
             if (standing is null || GetRank(candidate.Source) < GetRank(standing.Source)
                 || (state.StaffAction && candidate.Source == MileageCandidateSource.Staff))
+            {
+                standing = candidate;
+                reason = MileageDecisionReason.Selected;
+                continue;
+            }
+
+            // The newest re-lookup estimate supersedes an older estimate.
+            if (candidate.Source == MileageCandidateSource.MotEstimate
+                && standing.Source == MileageCandidateSource.MotEstimate
+                && candidate.ObservedAt > standing.ObservedAt)
             {
                 standing = candidate;
                 reason = MileageDecisionReason.Selected;

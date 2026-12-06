@@ -316,7 +316,8 @@ public sealed class EfCaseAcceptanceStore(
                             ? new DateTimeOffset(reportDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
                             : receipt.ReceivedAtUtc,
                         reportReading.Registration, ArrivedWithInstruction: true,
-                        OriginalUnitText: reportReading.MileageUnit, RecordedAtUtc: acceptedAtUtc), cancellationToken);
+                        OriginalUnitText: reportReading.MileageUnit, RecordedAtUtc: acceptedAtUtc,
+                        RawText: reportReading.MileageRawText, ReaderVersion: reportReading.MileageReaderVersion), cancellationToken);
             }
         }
         // A new Case with no mileage is created Not ready on every route, the
