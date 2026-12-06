@@ -137,7 +137,8 @@ that boundary. Inspection and Audit each have their own ladder and evidence.
 
 An explicit staff clear stays empty until the registration is corrected. A
 correction leaves all candidates present at that clear set aside; figures that
-arrive afterwards can fill. It withdraws system figures for the old vehicle. Where an existing document reader supplies a different registration, the
+arrive afterwards can fill. It withdraws system figures for the old vehicle;
+a work with no candidate records keeps its existing mileage and unit. Where an existing document reader supplies a different registration, the
 candidate is retained and does not fill. A document without a printed
 registration can fill: the operator chose “Yes, unless it names another car”.
 The filed-estimate reader does not supply its printed registration.

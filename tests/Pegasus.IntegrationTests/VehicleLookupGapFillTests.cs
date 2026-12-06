@@ -436,6 +436,76 @@ public sealed class VehicleLookupGapFillTests
         await AssertStaffCheckAsync(correctedObservation);
     }
 
+    [Fact]
+    public async Task CorrectingRegistrationPreservesPreLadderMileageAndUnit()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_mileage"}, {"fact"}, {"integer"}, {"68000"}, {CaseDataCodes.IntakeEvidence}, {"instruction"}, {"instruction"}, {"reader"}, {1})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO CaseDataFields (WorkId, FieldName, ValueKind, ValueType, Value, SourceKind, SourceIdentity, SourceLabel, PolicyKey, PolicyVersion) VALUES ({caseId}, {"vehicle_mileage_unit"}, {"fact"}, {"text"}, {"Miles"}, {CaseDataCodes.IntakeEvidence}, {"instruction"}, {"instruction"}, {"reader"}, {1})");
+        }
+        var version = await database.ScalarAsync<long>($"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, version, Staff, "legacy-correction-lease"), default);
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, version, Staff, "legacy-correction", null, lease.Token)
+                {
+                    Vehicle = new(CorrectedRegistration, null, null, new(68_000, CaseOdometerUnit.Miles, null), null)
+                }, default);
+        }
+        await using var after = await database.CreateContextAsync();
+        var fields = await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal("68000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal("Miles", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit));
+        Assert.Empty(await after.WorkMileageCandidates.Where(item => item.WorkId == caseId).ToListAsync());
+    }
+
+    [Fact]
+    public async Task EnteringTheFirstRegistrationLeavesTheDocumentNotCheckedYet()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM CaseDataFields WHERE WorkId = {caseId} AND FieldName = {"vehicle_registration"}");
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, 52_000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "instruction-first-plate", "instruction", "reader", 1, FixedUtcNow, null), default);
+            await context.SaveChangesAsync();
+        }
+        var version = await database.ScalarAsync<long>($"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, version, Staff, "first-plate-lease"), default);
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, version, Staff, "first-plate", null, lease.Token)
+                {
+                    Vehicle = new(FixtureRegistration, null, null, new(52_000, CaseOdometerUnit.Miles, null), null)
+                }, default);
+        }
+        await using var after = await database.CreateContextAsync();
+        var fieldsAfter = await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal("52000", CaseDataFieldValues.Accepted(fieldsAfter, CaseDataFieldNames.VehicleMileage));
+        var document = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceIdentity == "instruction-first-plate");
+        var check = await after.WorkMileageDecisions.Where(item => item.CandidateId == document.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("NotCheckedYet", check.CheckOutcome);
+        Assert.Null(check.CheckVerdict);
+        Assert.Null(check.CheckReason);
+        Assert.Null(check.ObservationId);
+        Assert.Null(check.FloorMiles);
+        Assert.Null(check.CeilingMiles);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

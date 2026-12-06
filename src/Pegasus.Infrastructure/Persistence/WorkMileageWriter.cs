@@ -251,8 +251,8 @@ internal static class WorkMileageWriter
             .ToListAsync(cancellationToken);
         savedCandidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
             && !savedCandidates.Exists(existingCandidate => existingCandidate.Id == item.Id)));
-        // Existing works gain a ledger only when another source arrives. Retain
-        // the current row before replacing it, without rewriting old Cases in bulk.
+        // Preserve an unmatched current row when another source arrives. Only a
+        // work with no candidate records is a pre-ladder work under D14.
         if (field is not null && standing is not null
             && !savedCandidates.Any(item => item.SourceIdentity == field.SourceIdentity
                 && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind)))
@@ -268,7 +268,7 @@ internal static class WorkMileageWriter
                     Id = Guid.NewGuid(), WorkId = workId, SourceKind = standing.Source.ToString(),
                     Rank = WorkMileagePolicy.GetRank(standing.Source), SourceIdentity = field.SourceIdentity,
                     DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
-                    Occurrence = string.Create(CultureInfo.InvariantCulture, $"{(savedCandidates.Count == 0 ? "legacy-protected" : "legacy")}:{standing.Value}:{standing.Unit}"),
+                    Occurrence = string.Create(CultureInfo.InvariantCulture, $"{(savedCandidates.Count == 0 ? "legacy-protected" : "unmatched")}:{standing.Value}:{standing.Unit}"),
                     Value = standing.Value, Unit = standing.Unit?.ToString(),
                     ObservedAtUtc = sourceTime, Qualifier = MileageCandidateQualifier.Reading.ToString(),
                     Registration = standing.Source == MileageCandidateSource.Document ? null : registration,
@@ -593,9 +593,14 @@ internal static class WorkMileageWriter
             return;
         }
 
-        var candidates = await context.WorkMileageCandidates
-            .Where(item => item.WorkId == snapshot.WorkId && item.SourceKind != nameof(MileageCandidateSource.Staff))
-            .ToListAsync(cancellationToken);
+        var allCandidates = await context.WorkMileageCandidates
+            .Where(item => item.WorkId == snapshot.WorkId).ToListAsync(cancellationToken);
+        allCandidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == snapshot.WorkId
+            && !allCandidates.Exists(existing => existing.Id == item.Id)));
+        // A work with no candidate records predates the ladder: dev leaves its
+        // mileage and unit alone when the registration is corrected.
+        if (allCandidates.Count == 0) return;
+        var candidates = allCandidates.Where(item => item.SourceKind != nameof(MileageCandidateSource.Staff)).ToList();
         foreach (var candidate in candidates)
         {
             if (string.IsNullOrWhiteSpace(candidate.Registration)
