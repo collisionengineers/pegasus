@@ -3133,6 +3133,30 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task AHistoricalConfirmationWithLookupProvenanceIsStillStaffMileage()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        var confirmed = new CaseDataFieldEntity
+        {
+            WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VehicleMileage, ValueKind = CaseDataCodes.Confirmed,
+            ValueType = CaseDataCodes.Integer, Value = "50000", SourceKind = CaseDataCodes.VehicleLookup,
+            SourceIdentity = "old-lookup", SourceLabel = "lookup", PolicyKey = "legacy", PolicyVersion = 1,
+            ConfirmedByActor = harness.StaffActor.SubjectId, ConfirmedAtUtc = DateTimeOffset.UtcNow
+        };
+        context.CaseDataFields.Add(confirmed);
+        if (!fields.Contains(confirmed)) fields.Add(confirmed);
+        var now = DateTimeOffset.UtcNow;
+        var applied = await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.PhotoLink, 80000, VehicleMileageUnit.Miles,
+                CaseDataCodes.PhotoLink, "photo", "photo", "photo", 1, now, "AB12CDE"), default);
+        Assert.False(applied);
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal(harness.StaffActor.SubjectId, confirmed.ConfirmedByActor);
+    }
+
+    [Fact]
     public async Task RegistrationCorrectionKeepsAStaffValueAndItsInstructionUnit()
     {
         await using var harness = await Harness.CreateAsync(database);

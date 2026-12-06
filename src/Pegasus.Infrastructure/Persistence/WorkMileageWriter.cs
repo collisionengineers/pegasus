@@ -239,7 +239,7 @@ internal static class WorkMileageWriter
             }
         }
         var staffUnitField = fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
-            && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection);
+            && IsStaffConfirmed(item));
         var staffUnit = ParseUnit(staffUnitField?.Value);
         var superseded = offer.ReaderVersion is null || sent || (staffUnit is not null && candidate.Unit != staffUnit)
             ? Array.Empty<WorkMileageCandidateEntity>()
@@ -272,8 +272,7 @@ internal static class WorkMileageWriter
         }
         all.Add(candidate);
         var staffCleared = fields.Any(item => item.FieldName == CaseDataFieldNames.VehicleMileage
-            && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection
-            && CaseDataFieldValues.IsCleared(item));
+            && IsStaffConfirmed(item) && CaseDataFieldValues.IsCleared(item));
         var state = new WorkMileageState(standing, staffCleared, sent, registration, StaffUnit: staffUnit);
         var decision = WorkMileagePolicy.Decide(state, all, static (left, right) =>
             left.Value == right.Value && left.Unit == right.Unit);
@@ -368,7 +367,7 @@ internal static class WorkMileageWriter
         void ClearSystem(string name, string type)
         {
             var confirmed = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
-            if (name == CaseDataFieldNames.VehicleMileageUnit && confirmed?.SourceKind == CaseDataCodes.StaffCorrection)
+            if (name == CaseDataFieldNames.VehicleMileageUnit && confirmed is not null && IsStaffConfirmed(confirmed))
             {
                 return;
             }
@@ -401,7 +400,7 @@ internal static class WorkMileageWriter
             var confirmed = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
             if (confirmed is not null)
             {
-                if (name == CaseDataFieldNames.VehicleMileageUnit && confirmed.SourceKind == CaseDataCodes.StaffCorrection)
+                if (IsStaffConfirmed(confirmed))
                 {
                     return;
                 }
@@ -500,12 +499,12 @@ internal static class WorkMileageWriter
         // D15: "every system figure read for the old registration is withdrawn".
         var oldFields = snapshot.Fields.Where(item =>
                 item.FieldName is (CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit)
-                && item.SourceKind != CaseDataCodes.StaffCorrection)
+                && item.SourceKind != CaseDataCodes.StaffCorrection && !IsStaffConfirmed(item))
             .ToArray();
         var staffMileage = snapshot.Fields.FirstOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileage
-            && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection);
+            && IsStaffConfirmed(item));
         var staffUnit = snapshot.Fields.FirstOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
-            && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection);
+            && IsStaffConfirmed(item));
         WorkMileageCandidateEntity? selected = null;
         WorkMileageDecisionEntity? selectedLast = null;
         if (staffMileage is null && !await WorkMileageSentBoundary.HasSentReportAsync(
@@ -646,7 +645,11 @@ internal static class WorkMileageWriter
         return MileageCandidateQualifier.NotReading;
     }
 
-    private static MileageCandidateSource SourceOf(CaseDataFieldEntity field) => field.SourceKind switch
+    private static bool IsStaffConfirmed(CaseDataFieldEntity field) =>
+        field.ValueKind == CaseDataCodes.Confirmed && field.ConfirmedByActor != "system:mileage-ladder";
+
+    private static MileageCandidateSource SourceOf(CaseDataFieldEntity field) => IsStaffConfirmed(field)
+        ? MileageCandidateSource.Staff : field.SourceKind switch
     {
         CaseDataCodes.StaffCorrection => MileageCandidateSource.Staff,
         CaseDataCodes.PhotoLink => MileageCandidateSource.PhotoLink,
