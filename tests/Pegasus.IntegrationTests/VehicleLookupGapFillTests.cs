@@ -268,6 +268,11 @@ public sealed class VehicleLookupGapFillTests
         await RecordLookupAsync(database, caseId, motHistory: history);
         var filled = Assert.IsType<MotMileageEstimate>((await LatestObservationAsync(database, caseId)).Estimate);
         Assert.Equal(disposes ? MotMileageEstimateKind.Estimate : MotMileageEstimateKind.Exact, filled.Kind);
+        if (!disposes)
+        {
+            Assert.Equal("Passed", await database.ScalarAsync<string>(
+                $"SELECT TOP (1) d.CheckOutcome FROM WorkMileageDecisions d JOIN WorkMileageCandidates c ON c.Id = d.CandidateId WHERE c.WorkId = '{caseId:D}' AND c.SourceKind = 'ExactMot' ORDER BY d.Sequence DESC"));
+        }
         var version = await database.ScalarAsync<long>(
             $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
 

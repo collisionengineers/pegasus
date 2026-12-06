@@ -136,6 +136,57 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void DashboardCanResolveAnEstimateSideWhenNothingCurrentlyStands()
+    {
+        var document = Candidate(MileageCandidateSource.Document, 20000) with { Check = MileageCheckOutcome.Failed };
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10000);
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 10000);
+        var result = WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [document, dashboard, estimate], Agree);
+        Assert.Equal(dashboard.Id, result.Standing?.Id);
+    }
+
+    [Fact]
+    public void TwoFiguresThatBothFailDoNotResolveOneAnother()
+    {
+        var document = Candidate(MileageCandidateSource.Document, 20000) with { Check = MileageCheckOutcome.Failed };
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 20000) with { Check = MileageCheckOutcome.Failed };
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 125000);
+        var result = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [document, dashboard], Agree);
+        Assert.Null(result.Standing);
+        Assert.Equal(MileageDecisionReason.ConflictingReadings, result.Reason);
+    }
+
+    [Theory]
+    [InlineData(MileageCheckOutcome.NotCheckedYet)]
+    [InlineData(MileageCheckOutcome.CannotCheck)]
+    public void UncheckedDocumentsStillUseDateOrder(MileageCheckOutcome check)
+    {
+        var earlier = Candidate(MileageCandidateSource.Document, 50000) with { Check = check };
+        var later = Candidate(MileageCandidateSource.Document, 50050) with { Check = check, ObservedAt = First.AddDays(1) };
+        Assert.Equal(later.Id, WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [later], PackageAgreement).Standing?.Id);
+        var conflict = later with { ObservedAt = First };
+        Assert.Null(WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [conflict], Agree).Standing);
+    }
+
+    [Fact]
+    public void WinnerKeepsItsSelectedReasonWhenLowerRankIsAlsoEvaluated()
+    {
+        var document = Candidate(MileageCandidateSource.Document, 50000);
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 49000);
+        var result = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [document, estimate], Agree);
+        Assert.Equal(document.Id, result.Standing?.Id);
+        Assert.Equal(MileageDecisionReason.Selected, result.Reason);
+    }
+
+    [Fact]
+    public void WrongVehicleDocumentCannotCorroborateAnUncheckedDashboard()
+    {
+        var document = Candidate(MileageCandidateSource.Document, 50000) with { Registration = "BB22BBB" };
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 50000) with { Check = MileageCheckOutcome.CannotCheck };
+        Assert.Null(WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [document, dashboard], Agree).Standing);
+    }
+
+    [Fact]
     public void APhotoLinkCanFillBeforeTheLookupHasAnswered()
     {
         var photo = Candidate(MileageCandidateSource.PhotoLink, 20_000) with { Check = MileageCheckOutcome.NotCheckedYet };
@@ -182,7 +233,7 @@ public sealed class WorkMileagePolicyTests
         var state = new WorkMileageState(null, false, false, "AA11AAA");
         Assert.Equal(noRegistration.Id, WorkMileagePolicy.Decide(state, [noRegistration], Agree).Standing?.Id);
         Assert.Null(WorkMileagePolicy.Decide(state, [wrongRegistration], Agree).Standing);
-        var formatted = noRegistration with { Id = Guid.NewGuid(), Registration = "AA11 AAA" };
+        var formatted = noRegistration with { Id = Guid.NewGuid(), Registration = "AA11-AAA" };
         Assert.Equal(formatted.Id, WorkMileagePolicy.Decide(state, [formatted], Agree).Standing?.Id);
     }
 

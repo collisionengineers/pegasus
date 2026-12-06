@@ -69,20 +69,19 @@ internal sealed partial class EfVehicleCaptureFill(
                         VehicleCaptureFill.PolicyKey, VehicleCaptureFill.PolicyVersion, sourceReceivedAt, reading.Registration,
                         RecordedAtUtc: now),
                     cancellationToken);
-            if (!string.Equals(registration, reading.Registration, StringComparison.Ordinal))
-            {
-                await context.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                return;
-            }
+            var printedRegistration = string.IsNullOrWhiteSpace(reading.Registration) ? null
+                : string.Concat(reading.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
+            var matchesRegistration = printedRegistration is not null
+                && string.Equals(registration, printedRegistration, StringComparison.Ordinal);
+            var facts = matchesRegistration ? FillCaseData(context, caseDataFields, workId, reading) : [];
 
-            var facts = FillCaseData(context, caseDataFields, workId, reading);
             if (mileageApplied)
             {
                 facts.Add(CaseDataFieldNames.VehicleMileage);
                 facts.Add(CaseDataFieldNames.VehicleMileageUnit);
             }
-            var vinFilled = await FillVinAsync(context, workId, reading.Vin, now, cancellationToken);
+            var vinFilled = matchesRegistration
+                ? await FillVinAsync(context, workId, reading.Vin, now, cancellationToken) : null;
             if (facts.Count == 0 && vinFilled is null)
             {
                 await context.SaveChangesAsync(cancellationToken);
@@ -92,6 +91,16 @@ internal sealed partial class EfVehicleCaptureFill(
 
             var beforeVersion = workflow.Version;
             CaseMutationGuard.Advance(workflow);
+            if (mileageApplied && workId == caseId && workflow.State == nameof(CaseLifecycleState.NotReady))
+            {
+                var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                    .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+                if (snapshot is not null)
+                {
+                    CaseInstructionCompleteness.CompleteIfPresent(snapshot);
+                    await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
+                }
+            }
             // The work showed no VIN before the fill, whatever blank row it held.
             var filled = new Dictionary<string, string?>(StringComparer.Ordinal);
             if (vinFilled is not null)
@@ -209,15 +218,9 @@ internal sealed partial class EfVehicleCaptureFill(
             }
             Fill(fieldName, fieldName switch
             {
-                CaseDataFieldNames.VehicleMileage => CaseDataCodes.Integer,
                 CaseDataFieldNames.IncidentDate => CaseDataCodes.Date,
                 _ => CaseDataCodes.Text
             }, value);
-        }
-
-        if (filled.Contains(CaseDataFieldNames.VehicleMileage))
-        {
-            Fill(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, VehicleMileageUnit.Miles.ToString());
         }
 
         return filled;

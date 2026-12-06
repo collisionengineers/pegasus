@@ -162,11 +162,6 @@ public sealed class EfCaseWorkspaceStore(
             {
                 data = data with { VehicleMileage = submittedMileage, VehicleMileageUnit = submittedUnit };
             }
-            if (!request.MileageTyped && request.MileageUnchangedSinceOpen
-                && filledNames.Contains(CaseDataFieldNames.VehicleMileage))
-            {
-                data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };
-            }
             if (filledNames.Contains(CaseDataFieldNames.InspectionDate))
             {
                 data = data with
@@ -180,6 +175,10 @@ public sealed class EfCaseWorkspaceStore(
                         replacedInspectionDate)
                 };
             }
+        }
+        if (!request.MileageTyped && request.MileageUnchangedSinceOpen)
+        {
+            data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };
         }
         // The Received date is the Case's, not a work's: either work's own save
         // sets it, except the Inspection's once the Audit exists, whose view
@@ -203,7 +202,7 @@ public sealed class EfCaseWorkspaceStore(
             CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now, staffMileageEdited);
             if (staffMileageEdited)
             {
-                WorkMileageWriter.RecordStaffAction(context, snapshot, request.Actor, request.OperationKey, now);
+                await WorkMileageWriter.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now, cancellationToken);
             }
             if (movesCase)
             {

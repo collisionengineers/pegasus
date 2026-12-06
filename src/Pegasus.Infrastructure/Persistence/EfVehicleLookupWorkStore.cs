@@ -258,7 +258,9 @@ internal sealed class EfVehicleLookupWorkStore(
                     estimate.MethodKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey ? MileageCandidateSource.ExactMot : MileageCandidateSource.MotEstimate,
                     mileage, VehicleMileageUnit.Miles, CaseDataCodes.VehicleLookup, observationId.ToString("D"),
                     $"{result.Provider}/{result.ProviderVersion}", estimate.MethodKey, estimate.MethodVersion,
-                    result.RetrievedAtUtc, result.Registration, RecordedAtUtc: recordedAtUtc), cancellationToken);
+                    result.RetrievedAtUtc, result.Registration, RecordedAtUtc: recordedAtUtc,
+                    Check: estimate.MethodKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey
+                        ? MileageCheckOutcome.Passed : MileageCheckOutcome.NotCheckedYet), cancellationToken);
         }
         else
         {
@@ -876,7 +878,7 @@ internal sealed class EfVehicleLookupWorkStore(
             {
                 var identity = observationId.ToString("D");
                 filled.UnionWith(fields
-                    .Where(field => field.ValueKind == CaseDataCodes.Fact
+                    .Where(field => (field.ValueKind == CaseDataCodes.Fact || field.ValueKind == CaseDataCodes.Confirmed)
                         && field.SourceKind == CaseDataCodes.VehicleLookup
                         && field.SourceIdentity == identity)
                     .Select(field => field.FieldName));
@@ -901,7 +903,8 @@ internal sealed class EfVehicleLookupWorkStore(
                 .Select(versionId => versionId.ToString("D"))
                 .ToHashSet(StringComparer.Ordinal);
             filled.UnionWith(fields
-                .Where(field => field.ValueKind == CaseDataCodes.Fact
+                .Where(field => (field.ValueKind == CaseDataCodes.Fact || field.ValueKind == CaseDataCodes.Confirmed)
+                    && field.SourceKind != CaseDataCodes.StaffCorrection
                     && (field.PolicyKey == OriginalReportPrefillPolicy.MileagePolicyKey
                         || field.PolicyKey == OriginalReportPrefillPolicy.InspectionDatePolicyKey)
                     && reportVersions.Contains(field.SourceIdentity))
