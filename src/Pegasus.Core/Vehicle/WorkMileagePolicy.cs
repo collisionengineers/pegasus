@@ -133,14 +133,13 @@ public static class WorkMileagePolicy
                 && candidate.Check != MileageCheckOutcome.Failed
                 && standing.Check != MileageCheckOutcome.Failed)
             {
-                var sameFigure = candidate.Value == standing.Value && candidate.Unit == standing.Unit;
                 var sameDate = candidate.ObservedAt.UtcDateTime.Date == standing.ObservedAt.UtcDateTime.Date;
-                if (!sameFigure && (sameDate || !agrees(candidate, standing)))
+                if (!agrees(candidate, standing))
                 {
                     // D15: "if they cannot both be right, nothing fills and both are shown".
                     return new(null, MileageDecisionReason.ConflictingReadings);
                 }
-                if (sameFigure && sameDate)
+                if (sameDate)
                 {
                     continue;
                 }

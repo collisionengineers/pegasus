@@ -295,11 +295,22 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
-    public void DifferentReadingsOnTheSameDayConflictEvenInsideThePackageTolerance()
+    public void EquivalentSameDayReadingsInMilesAndKilometresKeepOneFigure()
+    {
+        var miles = Candidate(MileageCandidateSource.Document, 100_000) with { Check = MileageCheckOutcome.Passed };
+        var kilometres = Candidate(MileageCandidateSource.Document, 160_934) with
+        {
+            Unit = VehicleMileageUnit.Kilometres, Check = MileageCheckOutcome.Passed, ObservedAt = First.AddHours(2)
+        };
+        var decision = WorkMileagePolicy.Decide(new(miles, false, false, "AA11AAA"), [kilometres], PackageAgreement);
+        Assert.Equal(miles.Id, decision.Standing?.Id);
+    }
+
+    [Fact]
+    public void SameDayReadingsThatFailThePairCheckConflict()
     {
         var first = Candidate(MileageCandidateSource.Document, 10_000) with { Check = MileageCheckOutcome.Passed };
-        var second = Candidate(MileageCandidateSource.Document, 10_010) with { Check = MileageCheckOutcome.Passed, ObservedAt = First.AddHours(2) };
-        Assert.True(PackageAgreement(first, second));
+        var second = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Passed };
         var decision = WorkMileagePolicy.Decide(new(first, false, false, "AA11AAA"), [second], PackageAgreement);
         Assert.Null(decision.Standing);
         Assert.Equal(MileageDecisionReason.ConflictingReadings, decision.Reason);
