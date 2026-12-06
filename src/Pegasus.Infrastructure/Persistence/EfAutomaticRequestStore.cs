@@ -329,7 +329,9 @@ internal sealed class EfAutomaticRequestStore(
             return false;
         }
 
-        return await (
+        // The hashes are compared here, ignoring case, so the comparison does
+        // not depend on the database's collation.
+        var unread = await (
             from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
             join version in context.Set<DocumentVersionEntity>().AsNoTracking()
                 on occurrence.VersionId equals version.Id
@@ -341,8 +343,8 @@ internal sealed class EfAutomaticRequestStore(
                 && !version.IsLogicallyRemoved
                 && version.IsRecognisedEstimate == null
                 && document.CustodySubfolder == null
-                && hashes.Contains(version.Sha256.ToLowerInvariant())
-            select version.Id).AnyAsync(cancellationToken);
+            select version.Sha256).ToListAsync(cancellationToken);
+        return unread.Exists(hash => hashes.Contains(hash.Trim().ToLowerInvariant()));
     }
 
     /// <summary>A valuation's answer is a card of its source on the current work.</summary>
