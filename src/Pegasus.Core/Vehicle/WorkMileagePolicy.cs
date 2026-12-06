@@ -1,9 +1,9 @@
 namespace Pegasus.Core.Vehicle;
 
 /// <summary>Decides the working mileage from retained candidates.</summary>
-public sealed class WorkMileagePolicy
+public static class WorkMileagePolicy
 {
-    public WorkMileageDecision Decide(
+    public static WorkMileageDecision Decide(
         WorkMileageState state,
         IReadOnlyList<WorkMileageCandidate> candidates,
         Func<WorkMileageCandidate, WorkMileageCandidate, bool> agrees)

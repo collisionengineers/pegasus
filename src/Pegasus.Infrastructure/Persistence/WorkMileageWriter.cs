@@ -41,7 +41,7 @@ internal static class WorkMileageWriter
         var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, observedAt, registration,
             source == MileageCandidateSource.Document && value == 0 ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
             MileageCheckOutcome.NotCheckedYet, ArrivedWithInstruction: true);
-        var decision = new WorkMileagePolicy().Decide(new(null, false, false, registration), [candidate],
+        var decision = WorkMileagePolicy.Decide(new(null, false, false, registration), [candidate],
             static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
         var selected = decision.Standing?.Id == candidate.Id;
         context.WorkMileageCandidates.Add(new()
@@ -81,7 +81,7 @@ internal static class WorkMileageWriter
         var candidate = new WorkMileageCandidate(Guid.NewGuid(), MileageCandidateSource.Staff, value, unit, now,
             registration, value is null ? MileageCandidateQualifier.Blank : MileageCandidateQualifier.Reading,
             MileageCheckOutcome.NotCheckedYet);
-        var result = new WorkMileagePolicy().Decide(new(null, false, false, registration, StaffAction: true),
+        var result = WorkMileagePolicy.Decide(new(null, false, false, registration, StaffAction: true),
             [candidate], static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
         context.WorkMileageCandidates.Add(new()
         {
@@ -161,7 +161,7 @@ internal static class WorkMileageWriter
                 saved.Registration, qualifier, check, saved.ArrivedWithInstruction));
         }
         all.Add(candidate);
-        var decision = new WorkMileagePolicy().Decide(state, all, static (left, right) =>
+        var decision = WorkMileagePolicy.Decide(state, all, static (left, right) =>
             left.Value == right.Value && left.Unit == right.Unit);
         var selected = decision.Standing?.Id == candidate.Id;
         context.WorkMileageCandidates.Add(new()
