@@ -3615,6 +3615,11 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         else
         {
             Assert.Null(mileage);
+            var candidates = await after.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            Assert.Equal(3, candidates.Count);
+            Assert.Contains(candidates, item => item.SourceKind == nameof(MileageCandidateSource.MotEstimate) && item.SourceIdentity == "estimate" && item.Value == 10000);
+            Assert.Contains(candidates, item => item.SourceKind == nameof(MileageCandidateSource.Dashboard) && item.SourceIdentity == "dashboard" && item.Value == 10000);
+            Assert.Contains(candidates, item => item.SourceKind == nameof(MileageCandidateSource.Document) && item.SourceIdentity == "document" && item.Value == 20000);
         }
     }
 
