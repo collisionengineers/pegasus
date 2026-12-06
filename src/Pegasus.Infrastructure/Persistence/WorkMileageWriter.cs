@@ -63,6 +63,38 @@ internal static class WorkMileageWriter
         }
     }
 
+    public static void RecordStaffAction(
+        PegasusDbContext context, CaseDataSnapshotEntity snapshot,
+        Pegasus.Core.Identity.ActionActor actor, string operationKey, DateTimeOffset now)
+    {
+        var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var value = field is not null && long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
+            ? number : (long?)null;
+        var unitText = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        var unit = value is null ? (VehicleMileageUnit?)null
+            : Enum.TryParse<VehicleMileageUnit>(unitText, true, out var parsed) ? parsed : VehicleMileageUnit.Miles;
+        var registration = CaseDataFieldWriter.Registration(snapshot);
+        var candidate = new WorkMileageCandidate(Guid.NewGuid(), MileageCandidateSource.Staff, value, unit, now,
+            registration, value is null ? MileageCandidateQualifier.Blank : MileageCandidateQualifier.Reading,
+            MileageCheckOutcome.NotCheckedYet);
+        var result = new WorkMileagePolicy().Decide(new(null, false, false, registration, StaffAction: true),
+            [candidate], static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
+        context.WorkMileageCandidates.Add(new()
+        {
+            Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = candidate.Source.ToString(), Rank = 1,
+            SourceIdentity = actor.SubjectId, Occurrence = operationKey, Value = value, Unit = unit?.ToString(),
+            ObservedAtUtc = now, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
+            PolicyKey = CaseDataPolicy.EditPolicyKey, PolicyVersion = CaseDataPolicy.EditPolicyVersion
+        });
+        context.WorkMileageDecisions.Add(new()
+        {
+            Id = Guid.NewGuid(), CandidateId = candidate.Id, CheckOutcome = candidate.Check.ToString(),
+            Decision = value is null ? "Held" : "Standing",
+            DecisionReason = value is null ? MileageDecisionReason.StaffCleared.ToString() : result.Reason.ToString(),
+            DecidedAtUtc = now
+        });
+    }
+
     public static async Task<bool> OfferAsync(
         PegasusDbContext context,
         Guid caseId,

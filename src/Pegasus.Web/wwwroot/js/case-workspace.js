@@ -560,6 +560,7 @@
 
     // ---- the edit session: save as you go, heartbeat, catching up ---------
     function caseForm() { return document.getElementById('case-edit-form'); }
+    var mileageRevision = 0;
     function editorFor(control) {
         var form = control.form || (control.closest ? control.closest('form') : null);
         return form && editorLabels[form.getAttribute('id')] ? form : null;
@@ -664,6 +665,11 @@
     document.addEventListener('input', function (event) {
         var control = event.target;
         if (!editorFor(control)) { return; }
+        if (event.isTrusted && control.name === 'vehicleMileage') {
+            mileageRevision += 1;
+            var mileageFlag = caseForm().elements.namedItem('mileageTyped');
+            if (mileageFlag) { mileageFlag.value = 'true'; }
+        }
         // A press on a radio is an input too, and a composite's would wait
         // out the idle and then save.
         if (typedChoice(control)) { return; }
@@ -1648,6 +1654,10 @@
             });
             carryForward(parsed, command);
             markSent(command.sent);
+            if (command.mileageRevision === mileageRevision) {
+                var savedMileageFlag = caseForm().elements.namedItem('mileageTyped');
+                if (savedMileageFlag) { savedMileageFlag.value = 'false'; }
+            }
             if (command.wording && command.wording.panel.isConnected) {
                 command.wording.panel.pegasusWording.landed(command.wording.state);
             }
@@ -1933,6 +1943,7 @@
             && record.getAttribute('data-case-editing') === 'true';
         if (isCommit) {
             commitInFlight = true;
+            command.mileageRevision = mileageRevision;
             setCommitStatus('saving');
             // Wording left out of the commit was not sent, so a landed commit
             // does not mark it sent: its section still holds it, and no catch

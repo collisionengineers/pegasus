@@ -1496,6 +1496,7 @@ public sealed partial class DetailsModel(
         string? vehicleModel,
         string? vehicleYear,
         long? vehicleMileage,
+        bool mileageTyped,
         string? vehicleMileageUnit,
         string? accidentCircumstances,
         DateOnly? incidentDate,
@@ -1793,6 +1794,7 @@ public sealed partial class DetailsModel(
                     // Save as you go: the session's lease is kept and its
                     // next token issued inside the save.
                     ContinuesSession = true,
+                    MileageTyped = mileageTyped,
                     Valuation = guideValuations.Count == 0 && adoption is null && valuationFields.Count == 0
                         ? null
                         : new(guideValuations, adoption, valuationFields.Count == 0 ? null : valuationFields),

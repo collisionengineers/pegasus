@@ -406,6 +406,9 @@ public sealed record SaveCaseWorkspaceRequest(
     /// </summary>
     public bool ContinuesSession { get; init; }
 
+    /// <summary>The person explicitly edited the mileage control.</summary>
+    public bool MileageTyped { get; init; }
+
     public CaseWorkspaceOverview? Overview { get; init; }
 
     public CaseWorkspaceInspection? Inspection { get; init; }

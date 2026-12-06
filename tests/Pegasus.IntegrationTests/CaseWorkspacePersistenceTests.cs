@@ -3054,6 +3054,26 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             expectedReason: CaseReportStaleReasons.AssessmentFactsChanged);
     }
 
+    [Fact]
+    public async Task ExplicitlyTypingTheExistingMileageMakesItAStaffValue()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "same-mileage-lease");
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "same-mileage") with
+            {
+                MileageTyped = true,
+                Vehicle = new("AB12 CDE", null, null,
+                    new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            }, CancellationToken.None);
+
+        Assert.Equal(CaseDataSourceKind.StaffCorrection, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        Assert.True(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff" && item.Value == Harness.FixtureMileage));
+    }
+
     /// <summary>
     /// Emptying an extracted mileage clears its unit with it. The
     /// Not ready queue's gate reads no mileage recorded, the vehicle evidence

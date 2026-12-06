@@ -156,6 +156,10 @@ public sealed class EfCaseWorkspaceStore(
             var (filledNames, replacedInspectionDate) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(
                 context, request.CaseId, request.ExpectedVersion, snapshot.Fields, cancellationToken);
             data = CaseWorkspacePolicy.KeepSystemCaseDataFills(data, beforeData, filledNames);
+            if (!request.MileageTyped && filledNames.Contains(CaseDataFieldNames.VehicleMileage))
+            {
+                data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };
+            }
             if (filledNames.Contains(CaseDataFieldNames.InspectionDate))
             {
                 data = data with
@@ -186,9 +190,14 @@ public sealed class EfCaseWorkspaceStore(
         {
             await ClaimSourceChoice.RequireActiveAsync(context, data.ClaimSourceId, cancellationToken);
         }
-        if (data != beforeData)
+        var staffMileageEdited = request.MileageTyped || data.VehicleMileage != beforeData.VehicleMileage;
+        if (data != beforeData || staffMileageEdited)
         {
-            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now);
+            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now, staffMileageEdited);
+            if (staffMileageEdited)
+            {
+                WorkMileageWriter.RecordStaffAction(context, snapshot, request.Actor, request.OperationKey, now);
+            }
             if (movesCase)
             {
                 CaseMatchIndexProjector.Apply(
