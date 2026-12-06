@@ -561,8 +561,10 @@ public sealed class VehicleLookupGapFillTests
         Assert.Null(check.CeilingMiles);
     }
 
-    [Fact]
-    public async Task ACorrectionAfterAStaffClearKeepsOldDocumentsSetAsideAndAcceptsTheNewLookup()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SuccessiveCorrectionsKeepStaffClearedDocumentsSetAside(bool lookupBeforeSecondCorrection)
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
@@ -599,10 +601,37 @@ public sealed class VehicleLookupGapFillTests
             Assert.Equal("StaffCleared", last.DecisionReason);
         }
         MotTestObservation[] newHistory = [new(FixtureRetrievedOn.AddDays(-10), "PASSED", null, 100_000, VehicleMileageUnit.Miles)];
-        await RecordLookupAsync(database, caseId, registration: CorrectedRegistration, motHistory: newHistory);
+        if (lookupBeforeSecondCorrection)
+        {
+            await RecordLookupAsync(database, caseId, registration: CorrectedRegistration, motHistory: newHistory);
+            await using var beforeCorrection = await database.CreateContextAsync();
+            var fields = await beforeCorrection.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            Assert.Equal("100000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        }
+        const string thirdRegistration = "CC33CCC";
+        await SaveAsync(thirdRegistration,
+            lookupBeforeSecondCorrection ? new CaseWorkspaceOdometer(100_000, CaseOdometerUnit.Miles, null) : null,
+            "second-correction-after-clear");
+        await using (var afterCorrection = await database.CreateContextAsync())
+        {
+            var fields = await afterCorrection.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+            var document = await afterCorrection.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceIdentity == "instruction-document");
+            var latest = await afterCorrection.WorkMileageDecisions.Where(item => item.CandidateId == document.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Replaced", latest.Decision);
+            Assert.Equal("StaffCleared", latest.DecisionReason);
+        }
+        await RecordLookupAsync(database, caseId, registration: thirdRegistration, motHistory: newHistory,
+            recordedAtUtc: FixedUtcNow.AddMinutes(1));
         await using var after = await database.CreateContextAsync();
         var current = await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
         Assert.Equal("100000", CaseDataFieldValues.Accepted(current, CaseDataFieldNames.VehicleMileage));
+        var heldDocument = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceIdentity == "instruction-document");
+        var decision = await after.WorkMileageDecisions.Where(item => item.CandidateId == heldDocument.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Replaced", decision.Decision);
+        Assert.Equal("StaffCleared", decision.DecisionReason);
     }
 
     [Theory]

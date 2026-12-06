@@ -66,8 +66,7 @@ internal static class WorkMileageRejudge
         foreach (var item in stored)
         {
             var previous = history.Find(entry => entry.CandidateId == item.Id);
-            if (previous is null || previous.Decision == "Withdrawn"
-                || (previous.Decision == "Replaced" && previous.DecisionReason is "ReaderVersionChanged" or "StaffCleared" or "StaffValue")
+            if (previous is null || !WorkMileageWriter.EligibleForSelection(previous, includeAfterReportSent: true)
                 || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
                 || !Enum.TryParse<MileageCheckOutcome>(previous.CheckOutcome, out var outcome)) continue;

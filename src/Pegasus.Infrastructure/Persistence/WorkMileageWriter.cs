@@ -296,8 +296,7 @@ internal static class WorkMileageWriter
         foreach (var saved in savedCandidates)
         {
             var latest = outcomes.Find(item => item.CandidateId == saved.Id);
-            if (latest?.Decision is "Withdrawn" or "RecordedAfterReportSent"
-                || (latest?.Decision == "Replaced" && latest.DecisionReason is "ReaderVersionChanged" or "StaffCleared")
+            if (latest is null || !EligibleForSelection(latest)
                 || !Enum.TryParse<MileageCandidateSource>(saved.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(saved.Qualifier, out var qualifier)
                 || !Enum.TryParse<MileageCheckOutcome>(latest?.CheckOutcome, out var check))
@@ -544,7 +543,8 @@ internal static class WorkMileageWriter
         foreach (var item in candidates.OrderBy(item => item.ObservedAtUtc))
         {
             var last = decisions.Where(entry => entry.CandidateId == item.Id).OrderByDescending(entry => entry.Sequence).FirstOrDefault();
-            if (last is null || item.DataSourceKind is null || item.DataSourceLabel is null
+            if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)
+                || item.DataSourceKind is null || item.DataSourceLabel is null
                 || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
                 || !Enum.TryParse<MileageCheckOutcome>(last.CheckOutcome, out var check)) continue;
@@ -636,8 +636,7 @@ internal static class WorkMileageWriter
             {
                 var last = await context.WorkMileageDecisions.AsNoTracking().Where(item => item.CandidateId == candidate.Id)
                     .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
-                if (last is null || last.Decision == "Withdrawn"
-                    || (last.Decision == "Replaced" && last.DecisionReason is "StaffCleared" or "ReaderVersionChanged")) continue;
+                if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)) continue;
                 context.WorkMileageDecisions.Add(new()
                 {
                     Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = last.Sequence + 1,
@@ -672,8 +671,7 @@ internal static class WorkMileageWriter
             foreach (var item in remaining)
             {
                 var last = decisions.Find(decision => decision.CandidateId == item.Id);
-                if (last is null || last.Decision is "Withdrawn" or "RecordedAfterReportSent"
-                    || (last.Decision == "Replaced" && last.DecisionReason == "ReaderVersionChanged")
+                if (last is null || !EligibleForSelection(last)
                     || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
                     || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
                     || !Enum.TryParse<MileageCheckOutcome>(last.CheckOutcome, out var check))
@@ -803,6 +801,14 @@ internal static class WorkMileageWriter
         if (raw?.Contains("estimat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
         return MileageCandidateQualifier.NotReading;
     }
+
+    // Retired evidence is never selected again, including after later plate
+    // corrections. Report-sent evidence may be rechecked but not selected.
+    internal static bool EligibleForSelection(WorkMileageDecisionEntity decision, bool includeAfterReportSent = false) =>
+        decision.Decision != "Withdrawn"
+        && (includeAfterReportSent || decision.Decision != "RecordedAfterReportSent")
+        && !(decision.Decision == "Replaced"
+            && decision.DecisionReason is "ReaderVersionChanged" or "StaffCleared" or "StaffValue");
 
     internal static bool IsStaffConfirmed(CaseDataFieldEntity field) =>
         field.ValueKind == CaseDataCodes.Confirmed && field.ConfirmedByActor != "system:mileage-ladder";
