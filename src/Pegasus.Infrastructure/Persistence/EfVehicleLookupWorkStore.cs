@@ -174,8 +174,11 @@ internal sealed class EfVehicleLookupWorkStore(
         }
 
         // The estimate holds lists, so it is compared by its serialized value.
-        var estimateJson = SerializeEstimate(expected.Estimate, disposition: null);
-        if (!string.Equals(SerializeEstimate(outcome.Estimate, disposition: null), estimateJson, StringComparison.Ordinal))
+        var estimateJson = SerializeEstimate(expected.Estimate, disposition: null, NoFillReasonOf(expected.Estimate));
+        if (!string.Equals(
+            SerializeEstimate(outcome.Estimate, disposition: null, NoFillReasonOf(outcome.Estimate)),
+            estimateJson,
+            StringComparison.Ordinal))
         {
             throw new InvalidDataException(
                 "The MOT mileage estimate does not match the accepted deterministic policy.");
@@ -483,7 +486,8 @@ internal sealed class EfVehicleLookupWorkStore(
         // figure's own key and version, not this rule's, because that is what
         // classifies an exact reading apart from an estimate wherever it is
         // later shown.
-        if (CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(estimate, MotMileagePackage.WidestRangeMiles) is { } miles)
+        if (estimate is not null
+            && CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(estimate, MotMileagePackage.WidestRangeMiles) is { } miles)
         {
             Fill(
                 CaseDataFieldNames.VehicleMileage,
@@ -686,14 +690,18 @@ internal sealed class EfVehicleLookupWorkStore(
         return envelope.Observations;
     }
 
+    /// <summary>Why the estimate fills no Case mileage, under the rules in force when it is recorded.</summary>
+    private static MotMileageNoFillReason? NoFillReasonOf(MotMileageEstimate? estimate) =>
+        CollisionEngineers.MotMileage.VehicleMileagePolicy.NoFillReason(estimate, MotMileagePackage.WidestRangeMiles);
+
     private static string? SerializeEstimate(
         MotMileageEstimate? estimate,
-        MotMileageEstimateDisposition? disposition) =>
+        MotMileageEstimateDisposition? disposition,
+        MotMileageNoFillReason? noFillReason) =>
         estimate is null
             ? null
             : JsonSerializer.Serialize(
-                new MileageEstimateEnvelope(MileageEstimateJsonVersion, estimate, disposition,
-                    CollisionEngineers.MotMileage.VehicleMileagePolicy.NoFillReason(estimate, MotMileagePackage.WidestRangeMiles)),
+                new MileageEstimateEnvelope(MileageEstimateJsonVersion, estimate, disposition, noFillReason),
                 JsonOptions);
 
     /// <summary>The stored estimate and its disposition; none on an observation recorded before either existed.</summary>
@@ -743,9 +751,13 @@ internal sealed class EfVehicleLookupWorkStore(
         var entered = after is null
             ? (long?)null
             : long.Parse(after.Value, NumberStyles.None, CultureInfo.InvariantCulture);
+        // The no-fill reason is the one recorded with the estimate: a disposition
+        // never re-judges it, so an estimate that filled under earlier rules
+        // keeps none.
         observation.MileageEstimateJson = SerializeEstimate(
             stored.Estimate,
-            MotMileageEstimateDisposition.For(stored.Estimate, entered, actor, now));
+            MotMileageEstimateDisposition.For(stored.Estimate, entered, actor, now),
+            stored.NoFillReason);
         context.CaseHistory.Add(new()
         {
             Id = Guid.NewGuid(),

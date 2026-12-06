@@ -1,6 +1,7 @@
 using MotMileageEstimate = CollisionEngineers.MotMileage.MotMileageEstimate;
 using MotMileageEstimateKind = CollisionEngineers.MotMileage.MotMileageEstimateKind;
 using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
+using MotMileageNoFillReason = CollisionEngineers.MotMileage.MotMileageNoFillReason;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -118,9 +119,12 @@ public sealed class VehicleLookupGapFillTests
     /// November 2026).
     /// </summary>
     [Theory]
-    [InlineData("range", MotMileageEstimateKind.QualifiedRange)]
-    [InlineData("no-mot-history", MotMileageEstimateKind.Abstention)]
-    public async Task ARangeOrAnAbstentionFillsNoMileage(string row, MotMileageEstimateKind kind)
+    [InlineData("range", MotMileageEstimateKind.QualifiedRange, MotMileageNoFillReason.UnconfirmedDrop)]
+    [InlineData("no-mot-history", MotMileageEstimateKind.Abstention, MotMileageNoFillReason.NoMotHistory)]
+    public async Task ARangeOrAnAbstentionFillsNoMileage(
+        string row,
+        MotMileageEstimateKind kind,
+        MotMileageNoFillReason reason)
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
@@ -138,6 +142,7 @@ public sealed class VehicleLookupGapFillTests
             $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName IN ('vehicle_mileage', 'vehicle_mileage_unit')"));
         var observation = await LatestObservationAsync(database, caseId);
         Assert.Equal(kind, observation.Estimate?.Kind);
+        Assert.Equal(reason, observation.EstimateNoFillReason);
         Assert.Equal(MotMileagePackage.Calculate(history), observation.Mileage);
     }
 
@@ -1359,12 +1364,10 @@ public sealed class VehicleLookupGapFillTests
         await RecordLookupAsync(database, caseId, motHistory: history);
         Assert.Equal(fills ? 1 : 0, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
-        if (!fills)
-        {
-            var observation = await LatestObservationAsync(database, caseId);
-            Assert.Equal(CollisionEngineers.MotMileage.MotMileageNoFillReason.ReadingOlderThanLimit,
-                observation.EstimateNoFillReason);
-        }
+        var observation = await LatestObservationAsync(database, caseId);
+        Assert.Equal(
+            fills ? null : (MotMileageNoFillReason?)MotMileageNoFillReason.ReadingOlderThanLimit,
+            observation.EstimateNoFillReason);
     }
 
     [Fact]
@@ -1402,6 +1405,55 @@ public sealed class VehicleLookupGapFillTests
             Assert.Equal(1, await database.ScalarAsync<int>(
                 $"SELECT COUNT(*) FROM VehicleLookupObservations WHERE JSON_VALUE(MileageEstimateJson, '$.noFillReason') = '{reason}'"));
         }
+        else
+        {
+            Assert.Null((await LatestObservationAsync(database, caseId)).EstimateNoFillReason);
+        }
+    }
+
+    /// <summary>
+    /// A disposition keeps the no-fill reason recorded with the estimate. An
+    /// estimate that filled the Case is not re-judged under later rules when
+    /// staff replace its figure: here its stored range is widened past the
+    /// width limit after it filled, and it still records no reason.
+    /// </summary>
+    [Fact]
+    public async Task ADispositionKeepsTheRecordedNoFillReason()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await RecordLookupAsync(database, caseId);
+        Assert.Null((await LatestObservationAsync(database, caseId)).EstimateNoFillReason);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlRawAsync(
+                "UPDATE VehicleLookupObservations SET MileageEstimateJson = JSON_MODIFY(MileageEstimateJson, '$.estimate.high', 1000000)");
+        }
+        var version = await database.ScalarAsync<long>(
+            $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, version, Staff, "staff-mileage-lease-kept-reason"),
+                CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, version, Staff, "staff-mileage-kept-reason", null, lease.Token)
+                {
+                    Vehicle = new(
+                        FixtureRegistration,
+                        "RENAULT",
+                        "CAPTUR",
+                        new CaseWorkspaceOdometer(140_000, CaseOdometerUnit.Miles, null),
+                        null,
+                        "2016")
+                },
+                CancellationToken.None);
+        }
+
+        var observation = await LatestObservationAsync(database, caseId);
+        Assert.NotNull(observation.EstimateDisposition);
+        Assert.Null(observation.EstimateNoFillReason);
     }
 
     private const string LegacyMileageV1 = """
