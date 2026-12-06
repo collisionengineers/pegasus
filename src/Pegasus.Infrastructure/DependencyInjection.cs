@@ -194,6 +194,8 @@ public static class DependencyInjection
         services.AddScoped<IImageIntakeCaseCandidates, EfImageIntakeCaseCandidates>();
         services.AddScoped<IRegisterImageIntake, RegisterImageIntake>();
         services.AddScoped<IVrmSuggestionStore, EfImageVrmSuggestionStore>();
+        services.AddScoped<IDashboardMileageReadingStore, EfDashboardMileageReadingStore>();
+        services.AddScoped<GetDashboardMileageReading>();
         services.TryAddSingleton<IVrmRecognitionEngine, OnnxVrmRecognitionEngine>();
         services.AddScoped<IImageIntakeAutomation, ImageIntakeAutomation>();
         services.AddScoped<IImageIntakeCasePairing, ImageIntakeCasePairing>();
