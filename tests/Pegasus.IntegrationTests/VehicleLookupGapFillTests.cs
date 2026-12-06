@@ -609,6 +609,10 @@ public sealed class VehicleLookupGapFillTests
         }
 
         Assert.Empty(await DerivedFactRowsAsync(database, caseId));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName IN ('vehicle_mileage', 'vehicle_mileage_unit')"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM WorkMileageDecisions WHERE Decision = 'Withdrawn' AND CandidateId IN (SELECT Id FROM WorkMileageCandidates WHERE WorkId = '{caseId:D}')"));
         // The Vehicle type is staff-editable working data, not the lookup's own.
         Assert.Equal("car", await database.ScalarAsync<string>(
             $"SELECT Value FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleType}'"));

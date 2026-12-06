@@ -127,6 +127,48 @@ internal static class WorkMileageWriter
         }
     }
 
+    public static async Task WithdrawOldRegistrationAsync(
+        PegasusDbContext context,
+        CaseDataSnapshotEntity snapshot,
+        string? before,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var current = CaseDataFieldWriter.Registration(snapshot);
+        if (string.Equals(before, current, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var candidates = await context.WorkMileageCandidates
+            .Where(item => item.WorkId == snapshot.WorkId && item.SourceKind != nameof(MileageCandidateSource.Staff))
+            .ToListAsync(cancellationToken);
+        foreach (var candidate in candidates)
+        {
+            if (!string.Equals(candidate.Registration, before, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(candidate.Registration))
+            {
+                continue;
+            }
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = candidate.Id, CheckOutcome = "NotCheckedYet",
+                Decision = "Withdrawn", DecisionReason = "DifferentRegistration", DecidedAtUtc = now
+            });
+        }
+
+        // D15: "every system figure read for the old registration is withdrawn".
+        var oldFields = snapshot.Fields.Where(item =>
+                item.FieldName is (CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit)
+                && item.SourceKind != CaseDataCodes.StaffCorrection)
+            .ToArray();
+        foreach (var field in oldFields)
+        {
+            context.CaseDataFields.Remove(field);
+            snapshot.Fields.Remove(field);
+        }
+    }
+
     private static MileageCandidateSource SourceOf(CaseDataFieldEntity field) => field.SourceKind switch
     {
         CaseDataCodes.StaffCorrection => MileageCandidateSource.Staff,
