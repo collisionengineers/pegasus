@@ -2300,6 +2300,58 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
+    /// An answer fetched on the last day of a London month and saved on the first
+    /// of the next keeps its card's link: the save compares nothing that drifts
+    /// with the clock (the ask's month is as it was keyed at the fetch), so the
+    /// card is tied to its own answer for Glass's, whose later month is the
+    /// current month's ask, and for CAP, which is always the current month's.
+    /// </summary>
+    [Theory]
+    [InlineData(AutomaticRequestKind.GlassesValuation, "2031-04-01")]
+    [InlineData(AutomaticRequestKind.CapValuation, "2031-02-01")]
+    public async Task ACardFetchedAtTheEndOfAMonthAndSavedInTheNextKeepsItsLink(
+        AutomaticRequestKind kind, string cardMonth)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync($"guide-valuation-month-end-accept-{kind}");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var source = AutomaticRequestPolicy.Source(kind)!.Value;
+        var fetchedAt = new DateTimeOffset(2031, 1, 31, 23, 30, 0, TimeSpan.Zero);
+        var savedAt = fetchedAt.AddHours(1);
+        // The ask is keyed in January, as it was made.
+        var key = new GuideValuationFetchKey(caseId, source, new DateOnly(2031, 1, 1), "AB12CDE", 42_000, "miles");
+        var claim = await ledger.TryClaimAsync(
+            key, harness.EngineerActor, fetchedAt, fetchedAt.AddMinutes(10), CancellationToken.None);
+        var answer = await ledger.MarkAnsweredAsync(
+            key, claim!, 17_000m, 16_000m, fetchedAt, CancellationToken.None);
+        Assert.NotNull(answer);
+
+        // The card the save writes names the answer it was priced from, in the
+        // month the guide answered (a later month for Glass's; CAP's is today's).
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            caseId,
+            AutomaticRequestPolicy.Actor(kind),
+            $"guide-valuation-month-end-card-{kind}",
+            new ValuationDetails(
+                source,
+                new DateOnly(2031, 2, 1),
+                new TimeOnly(0, 30),
+                null,
+                17_000m,
+                16_000m,
+                DateOnly.Parse(cardMonth, System.Globalization.CultureInfo.InvariantCulture),
+                answer),
+            savedAt,
+            CancellationToken.None));
+
+        Assert.Equal(1, await harness.Database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseValuations WHERE PricedAtFetchId = '{answer:D}'"));
+    }
+
+    /// <summary>
     /// An answer a card of either work still holds is never asked again: an
     /// Inspection's card at A stays when its copy on the Audit moves on to B, so
     /// pressing A does not pay for A again until no card holds it.

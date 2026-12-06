@@ -842,7 +842,7 @@ public sealed class EfValuationStore(
         {
             var replaced = await FindReplacedAsync(context, workId, details, cancellationToken);
             var before = replaced is null ? null : Map(replaced);
-            var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, Pegasus.Core.LondonCalendar.DateAt(now), cancellationToken);
+            var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, cancellationToken);
             if (before is not null && ValuationPolicy.IsUnchanged(details, before.Details))
             {
                 // Nothing new is recorded, but the card's own figures were
@@ -901,20 +901,23 @@ public sealed class EfValuationStore(
     /// <summary>
     /// The answered ask a guide card's figures were fetched by, as the save
     /// carries it (<see cref="ValuationDetails.PricedAtFetchId"/>): the ask must
-    /// be the Case's own, for the card's source and month, and have given the
-    /// figures the card holds. A card whose figures were edited after the fetch
-    /// holds none, and an id that does not agree with the card is ignored, so
-    /// the card stays as it was. Nothing is matched by figures: no id, no link.
+    /// be the Case's own, for the card's source, answered, and have given the
+    /// figures the card holds. Nothing that can drift is compared: not the
+    /// month (the ask was keyed when it was made, the save is later, and a
+    /// later month's ask is the current month's), and not the vehicle's
+    /// mileage (the card carries none, and the work's may have moved on, which
+    /// is what the link is kept to show). A card whose figures were edited
+    /// after the fetch holds none, and an id that does not agree with the card
+    /// is ignored, so the card stays as it was. Nothing is matched by figures:
+    /// no id, no link.
     /// </summary>
     private static async Task<Guid?> FetchedByAsync(
         PegasusDbContext context,
         Guid caseId,
         ValuationDetails details,
-        DateOnly today,
         CancellationToken cancellationToken)
     {
         if (details.PricedAtFetchId is not { } answerId
-            || details.GuideMonth is not { } month
             || details.RetailValue is not { } retail
             || details.TradeValue is not { } trade)
         {
@@ -922,14 +925,10 @@ public sealed class EfValuationStore(
         }
 
         var source = details.Source.ToString();
-        // The ask is kept under its ledger month: a later month's card is the
-        // current month's ask.
-        var guideMonth = GuideValuationFetchPolicy.LedgerMonth(details.Source, month, today);
         return await context.Set<GuideValuationFetchEntity>().AsNoTracking()
             .Where(row => row.Id == answerId
                 && row.CaseId == caseId
                 && row.Source == source
-                && row.GuideMonth == guideMonth
                 && row.State == GuideValuationFetchModelConfiguration.Answered
                 && row.RetailValue == retail
                 && row.TradeValue == trade)
