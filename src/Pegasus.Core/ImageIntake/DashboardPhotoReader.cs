@@ -8,7 +8,13 @@ public sealed record DashboardReaderGate(bool Enabled = false);
 
 public interface IDashboardOcrEngine
 {
-    IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes);
+    IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken);
+}
+
+/// <summary>A permanent failure or time limit for one image, not a retryable dependency failure.</summary>
+public sealed class DashboardImageException(DashboardDeclineReason reason) : Exception
+{
+    public DashboardDeclineReason Reason { get; } = reason;
 }
 
 public interface IDashboardPhotoLabelLookup
@@ -44,12 +50,16 @@ public sealed class DashboardPhotoReader(
         try
         {
             var bytes = await artifacts.ReadAsync(asset.StorageKey, cancellationToken);
-            if (bytes is null) result = new(null, DashboardDeclineReason.ArtifactMissing);
+            if (bytes is null) throw new IntakeDependencyUnavailableException("The image artifact is unavailable.");
             else if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes.Value.Span)), asset.ContentHash, StringComparison.OrdinalIgnoreCase))
                 result = new(null, DashboardDeclineReason.ArtifactIntegrityFailure);
-            else result = DashboardMileageParser.Parse(engine.Recognize(bytes.Value));
+            else result = DashboardMileageParser.Parse(engine.Recognize(bytes.Value, cancellationToken));
         }
-        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+        catch (DashboardImageException exception)
+        {
+            result = new(null, exception.Reason);
+        }
+        catch (OutOfMemoryException)
         {
             result = new(null, DashboardDeclineReason.RecognitionFailure);
         }

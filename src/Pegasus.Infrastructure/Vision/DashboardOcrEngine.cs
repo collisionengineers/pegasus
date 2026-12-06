@@ -1,4 +1,5 @@
 using System.Text;
+using System.Runtime.InteropServices;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using Pegasus.Core.ImageIntake;
@@ -7,8 +8,8 @@ using SkiaSharp;
 namespace Pegasus.Infrastructure.Vision;
 
 /// <summary>
-/// Local PP-OCRv6 line reader. The detector uses connected components and a
-/// rectangular unclip in place of OpenCV/Clipper. Returned lines remain
+/// Local PP-OCRv6 line reader. In-house contours and offset operations replace
+/// OpenCV/Clipper. Returned lines remain
 /// provisional until parity has been measured.
 /// </summary>
 public sealed class DashboardOcrEngine : IDisposable
@@ -16,7 +17,7 @@ public sealed class DashboardOcrEngine : IDisposable
     private readonly InferenceSession detector;
     private readonly InferenceSession recognizer;
     private readonly string[] alphabet;
-    private sealed record Detected(DashboardTextBox Box, SKPoint TopLeft, SKPoint TopRight, SKPoint BottomLeft);
+    private sealed record Detected(DashboardTextBox Box);
     private sealed record GreyCrop(DashboardTextBox Box, byte[] Pixels, int Width, int Height);
     private sealed record ViewDetection(DashboardTextGeometry.Point[] Points, int Sequence, int Row);
 
@@ -25,64 +26,95 @@ public sealed class DashboardOcrEngine : IDisposable
         // Cases contain many photographs; do not retain the CPU arena's peak
         // allocations from one photograph throughout the Worker's lifetime.
         using var options = new SessionOptions { IntraOpNumThreads = 1, InterOpNumThreads = 1, EnableCpuMemArena = false };
-        detector = new InferenceSession(detectionModel, options);
-        recognizer = new InferenceSession(recognitionModel, options);
-        var chars = recognizer.ModelMetadata.CustomMetadataMap["character"].Split('\n');
-        alphabet = ["", .. chars, " "];
+        var detection = new InferenceSession(detectionModel, options);
+        InferenceSession? recognition = null;
+        try
+        {
+            recognition = new InferenceSession(recognitionModel, options);
+            var chars = recognition.ModelMetadata.CustomMetadataMap["character"].Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n').Split('\n');
+            alphabet = ["", .. chars, " "];
+            detector = detection;
+            recognizer = recognition;
+        }
+        catch
+        {
+            recognition?.Dispose();
+            detection.Dispose();
+            throw;
+        }
     }
 
-    public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes)
+    public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken = default)
     {
-        using var image = DecodeOriented(imageBytes);
-        if (image is null) return [];
+        cancellationToken.ThrowIfCancellationRequested();
+        using var image = DecodeOriented(imageBytes, cancellationToken);
+        if (image.Width < 8 || image.Height < 4) return [];
         var boxes = new List<Detected>();
-        DetectView(image, 0, 0, image.Width, image.Height, 500, boxes);
-        DetectView(image, 0, 0, image.Width, image.Height, 900, boxes);
+        DetectView(image, 0, 0, image.Width, image.Height, 500, boxes, cancellationToken);
+        DetectView(image, 0, 0, image.Width, image.Height, 900, boxes, cancellationToken);
         foreach (var y in new[] { 0.0, 0.4 })
         foreach (var x in new[] { 0.0, 0.4 })
             DetectView(image, (int)(image.Width * x), (int)(image.Height * y),
-                (int)(image.Width * (x + 0.6)), (int)(image.Height * (y + 0.6)), 600, boxes);
+                (int)(image.Width * (x + 0.6)), (int)(image.Height * (y + 0.6)), 600, boxes, cancellationToken);
         var selected = boxes.OrderByDescending(item => (item.Box.Right - item.Box.Left) * (item.Box.Bottom - item.Box.Top)).Take(40).ToArray();
         var crops = new List<GreyCrop>();
         foreach (var detection in selected)
-            crops.Add(PrepareCrop(image, detection));
-        return RecognizeCrops(crops);
+            crops.Add(PrepareCrop(image, detection, cancellationToken));
+        return RecognizeCrops(crops, cancellationToken);
     }
 
     // OpenCV's default JPEG decode applies EXIF orientation before detection.
-    private static SKBitmap? DecodeOriented(ReadOnlyMemory<byte> imageBytes)
+    internal static SKBitmap DecodeOriented(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken)
     {
-        using var stream = new SKMemoryStream(imageBytes.ToArray());
-        using var codec = SKCodec.Create(stream);
-        if (codec is null) return null;
-        var source = SKBitmap.Decode(codec);
-        if (source is null || codec.EncodedOrigin == SKEncodedOrigin.TopLeft) return source;
-        var origin = codec.EncodedOrigin;
-        var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
-            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
-        var result = new SKBitmap(swap ? source.Height : source.Width, swap ? source.Width : source.Height,
-            SKColorType.Rgba8888, SKAlphaType.Opaque);
+        var pinned = MemoryMarshal.TryGetArray(imageBytes, out var segment)
+            ? GCHandle.Alloc(segment.Array, GCHandleType.Pinned) : default;
         try
         {
-            for (var y = 0; y < result.Height; y++)
-            for (var x = 0; x < result.Width; x++)
+            using var data = pinned.IsAllocated
+                ? SKData.Create(pinned.AddrOfPinnedObject() + segment.Offset, segment.Count)
+                : SKData.CreateCopy(imageBytes.Span);
+            using var codec = SKCodec.Create(data);
+            if (codec is null) throw new DashboardImageException(DashboardDeclineReason.RecognitionFailure);
+            if ((long)codec.Info.Width * codec.Info.Height is <= 0 or > OnnxVrmRecognitionEngine.MaximumDecodedPixels)
+                throw new DashboardImageException(DashboardDeclineReason.ImageDimensionsExcessive);
+            var alpha = codec.Info.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Unpremul;
+            var source = SKBitmap.Decode(codec, new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, alpha));
+            if (source is null) throw new DashboardImageException(DashboardDeclineReason.RecognitionFailure);
+            if (codec.EncodedOrigin == SKEncodedOrigin.TopLeft) return source;
+            var origin = codec.EncodedOrigin;
+            var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+                or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+            SKBitmap? result = null;
+            try
             {
-                var (sx, sy) = origin switch
+                result = new SKBitmap(swap ? source.Height : source.Width, swap ? source.Width : source.Height,
+                    SKColorType.Rgba8888, alpha);
+                var input = source.GetPixelSpan(); var output = result.GetPixelSpan();
+                for (var y = 0; y < result.Height; y++)
                 {
-                    SKEncodedOrigin.TopRight => (source.Width - 1 - x, y),
-                    SKEncodedOrigin.BottomRight => (source.Width - 1 - x, source.Height - 1 - y),
-                    SKEncodedOrigin.BottomLeft => (x, source.Height - 1 - y),
-                    SKEncodedOrigin.LeftTop => (y, x),
-                    SKEncodedOrigin.RightTop => (y, source.Height - 1 - x),
-                    SKEncodedOrigin.RightBottom => (source.Width - 1 - y, source.Height - 1 - x),
-                    SKEncodedOrigin.LeftBottom => (source.Width - 1 - y, x),
-                    _ => (x, y)
-                };
-                result.SetPixel(x, y, source.GetPixel(sx, sy));
+                    cancellationToken.ThrowIfCancellationRequested();
+                    for (var x = 0; x < result.Width; x++)
+                    {
+                        var (sx, sy) = origin switch
+                        {
+                            SKEncodedOrigin.TopRight => (source.Width - 1 - x, y),
+                            SKEncodedOrigin.BottomRight => (source.Width - 1 - x, source.Height - 1 - y),
+                            SKEncodedOrigin.BottomLeft => (x, source.Height - 1 - y),
+                            SKEncodedOrigin.LeftTop => (y, x),
+                            SKEncodedOrigin.RightTop => (y, source.Height - 1 - x),
+                            SKEncodedOrigin.RightBottom => (source.Width - 1 - y, source.Height - 1 - x),
+                            SKEncodedOrigin.LeftBottom => (source.Width - 1 - y, x),
+                            _ => (x, y)
+                        };
+                        input.Slice(sy * source.RowBytes + sx * 4, 4).CopyTo(output.Slice(y * result.RowBytes + x * 4, 4));
+                    }
+                }
+                return result;
             }
+            catch { result?.Dispose(); throw; }
+            finally { source.Dispose(); }
         }
-        finally { source.Dispose(); }
-        return result;
+        finally { if (pinned.IsAllocated) pinned.Free(); }
     }
 
     public void Dispose()
@@ -91,19 +123,22 @@ public sealed class DashboardOcrEngine : IDisposable
         recognizer.Dispose();
     }
 
-    private void DetectView(SKBitmap image, int left, int top, int right, int bottom, int limit, List<Detected> boxes)
+    private void DetectView(SKBitmap image, int left, int top, int right, int bottom, int limit, List<Detected> boxes, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var width = right - left; var height = bottom - top;
+        if (width <= 0 || height <= 0) return;
         var scale = Math.Min(2.0, (double)limit / Math.Max(width, height));
         var viewWidth = Math.Max(1, (int)Math.Round(width * scale));
         var viewHeight = Math.Max(1, (int)Math.Round(height * scale));
-        using var view = ResizeLinear(image, left, top, width, height, viewWidth, viewHeight, scale, scale);
+        using var view = ResizeLinear(image, left, top, width, height, viewWidth, viewHeight, scale, scale, cancellationToken);
         var targetWidth = (int)Math.Round((double)viewWidth / 32) * 32;
         var targetHeight = (int)Math.Round((double)viewHeight / 32) * 32;
         if (targetWidth <= 0 || targetHeight <= 0) return;
         using var resized = ResizeLinear(view, 0, 0, viewWidth, viewHeight, targetWidth, targetHeight,
-            (double)targetWidth / viewWidth, (double)targetHeight / viewHeight);
-        var tensor = ImageTensor(resized, targetWidth, targetHeight);
+            (double)targetWidth / viewWidth, (double)targetHeight / viewHeight, cancellationToken);
+        var tensor = ImageTensor(resized, targetWidth, targetHeight, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         using var result = detector.Run([NamedOnnxValue.CreateFromTensor(detector.InputMetadata.Keys.First(), tensor)]);
         var output = result[0].AsTensor<float>();
         var outputHeight = output.Dimensions[2]; var outputWidth = output.Dimensions[3];
@@ -144,9 +179,8 @@ public sealed class DashboardOcrEngine : IDisposable
             if (w < Math.Max(8, image.Width * 0.008) || h < Math.Max(4, image.Height * 0.004)
                 || (double)w / h is < 0.9 or > 14) continue;
             var candidate = new DashboardTextBox(x1, y1, x2, y2);
-            SKPoint Map(DashboardTextGeometry.Point point) => new((float)(point.X / scale + left), (float)(point.Y / scale + top));
             if (!boxes.Any(existing => Overlap(candidate, existing.Box) > 0.7))
-                boxes.Add(new Detected(candidate, Map(points[0]), Map(points[1]), Map(points[3])));
+                boxes.Add(new Detected(candidate));
         }
     }
 
@@ -161,12 +195,16 @@ public sealed class DashboardOcrEngine : IDisposable
     // coefficients and a two-stage fixed-point vertical rounding step.
     // The requested fx/fy remain authoritative even when size rounds.
     private static SKBitmap ResizeLinear(SKBitmap source, int left, int top, int sourceWidth, int sourceHeight,
-        int width, int height, double scaleX, double scaleY)
+        int width, int height, double scaleX, double scaleY, CancellationToken cancellationToken)
     {
         const int coefficientScale = 2048;
         var result = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        try
+        {
+        var input = source.GetPixelSpan(); var output = result.GetPixelSpan();
         for (var y = 0; y < height; y++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var sourceY = (float)((y + 0.5) / scaleY - 0.5);
             var y0 = (int)Math.Floor(sourceY); var fy = sourceY - y0;
             var beta0 = (int)Math.Round((1f - fy) * coefficientScale);
@@ -179,37 +217,48 @@ public sealed class DashboardOcrEngine : IDisposable
                 var alpha0 = (int)Math.Round((1f - fx) * coefficientScale);
                 var alpha1 = (int)Math.Round(fx * coefficientScale);
                 var xa = Math.Clamp(x0, 0, sourceWidth - 1); var xb = Math.Clamp(x0 + 1, 0, sourceWidth - 1);
-                var a = source.GetPixel(left + xa, top + ya); var b = source.GetPixel(left + xb, top + ya);
-                var c = source.GetPixel(left + xa, top + yb); var d = source.GetPixel(left + xb, top + yb);
+                var a = (top + ya) * source.RowBytes + (left + xa) * 4;
+                var b = (top + ya) * source.RowBytes + (left + xb) * 4;
+                var c = (top + yb) * source.RowBytes + (left + xa) * 4;
+                var d = (top + yb) * source.RowBytes + (left + xb) * 4;
                 byte Blend(byte av, byte bv, byte cv, byte dv)
                 {
                     var upper = av * alpha0 + bv * alpha1;
                     var lower = cv * alpha0 + dv * alpha1;
                     return (byte)((((beta0 * (upper >> 4)) >> 16) + ((beta1 * (lower >> 4)) >> 16) + 2) >> 2);
                 }
-                result.SetPixel(x, y, new SKColor(Blend(a.Red, b.Red, c.Red, d.Red),
-                    Blend(a.Green, b.Green, c.Green, d.Green), Blend(a.Blue, b.Blue, c.Blue, d.Blue)));
+                var target = y * result.RowBytes + x * 4;
+                output[target] = Blend(input[a], input[b], input[c], input[d]);
+                output[target + 1] = Blend(input[a + 1], input[b + 1], input[c + 1], input[d + 1]);
+                output[target + 2] = Blend(input[a + 2], input[b + 2], input[c + 2], input[d + 2]);
+                output[target + 3] = 255;
             }
         }
 
         return result;
+        }
+        catch { result.Dispose(); throw; }
     }
 
     // The frozen experiment recognizes axis-aligned boxes, not rectified
     // quadrilaterals. Keep the original coordinates and colour-to-grey weights.
-    private static GreyCrop PrepareCrop(SKBitmap image, Detected detection)
+    private static GreyCrop PrepareCrop(SKBitmap image, Detected detection, CancellationToken cancellationToken)
     {
         var box = detection.Box;
         var width = box.Right - box.Left; var height = box.Bottom - box.Top;
         var values = new byte[width * height];
         var histogram = new int[256];
+        var pixels = image.GetPixelSpan();
         for (var y = 0; y < height; y++)
+        {
+        cancellationToken.ThrowIfCancellationRequested();
         for (var x = 0; x < width; x++)
         {
-            var pixel = image.GetPixel(x + box.Left, y + box.Top);
-            var value = (byte)((pixel.Red * 4899 + pixel.Green * 9617 + pixel.Blue * 1868 + 8192) >> 14);
+            var at = (y + box.Top) * image.RowBytes + (x + box.Left) * 4;
+            var value = (byte)((pixels[at] * 4899 + pixels[at + 1] * 9617 + pixels[at + 2] * 1868 + 8192) >> 14);
             values[y * width + x] = value;
             histogram[value]++;
+        }
         }
 
         var low = Percentile(histogram, values.Length, 0.05);
@@ -234,16 +283,20 @@ public sealed class DashboardOcrEngine : IDisposable
         return lower + (upper - lower) * (position - lowerIndex);
     }
 
-    private static DenseTensor<float> ImageTensor(SKBitmap image, int width, int height)
+    private static DenseTensor<float> ImageTensor(SKBitmap image, int width, int height, CancellationToken cancellationToken)
     {
         var tensor = new DenseTensor<float>([1, 3, height, width]);
+        var pixels = image.GetPixelSpan();
         for (var y = 0; y < height; y++)
+        {
+        cancellationToken.ThrowIfCancellationRequested();
         for (var x = 0; x < width; x++)
         {
-            var pixel = image.GetPixel(x, y);
-            tensor[0, 0, y, x] = NormalizeDetectorPixel(pixel.Blue);
-            tensor[0, 1, y, x] = NormalizeDetectorPixel(pixel.Green);
-            tensor[0, 2, y, x] = NormalizeDetectorPixel(pixel.Red);
+            var at = y * image.RowBytes + x * 4;
+            tensor[0, 0, y, x] = NormalizeDetectorPixel(pixels[at + 2]);
+            tensor[0, 1, y, x] = NormalizeDetectorPixel(pixels[at + 1]);
+            tensor[0, 2, y, x] = NormalizeDetectorPixel(pixels[at]);
+        }
         }
 
         return tensor;
@@ -295,19 +348,21 @@ public sealed class DashboardOcrEngine : IDisposable
             : x < 2 ? a * x * x * x - 5 * a * x * x + 8 * a * x - 4 * a : 0;
     }
 
-    private DashboardTextLine[] RecognizeCrops(List<GreyCrop> crops)
+    private DashboardTextLine[] RecognizeCrops(List<GreyCrop> crops, CancellationToken cancellationToken)
     {
         var sorted = crops.Select((crop, index) => (Crop: crop, Index: index))
             .OrderBy(crop => (double)crop.Crop.Width / crop.Crop.Height).ToArray();
         var output = new DashboardTextLine?[crops.Count];
         for (var first = 0; first < sorted.Length; first += 6)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var batch = sorted.Skip(first).Take(6).ToArray();
             var ratio = Math.Max(320.0 / 48, batch.Max(crop => (double)crop.Crop.Width / crop.Crop.Height));
             var width = (int)(48 * ratio);
             var tensor = new DenseTensor<float>([batch.Length, 3, 48, width]);
             for (var index = 0; index < batch.Length; index++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var image = batch[index].Crop;
                 var resizedWidth = Math.Min(width, (int)Math.Ceiling(48.0 * image.Width / image.Height));
                 for (var y = 0; y < 48; y++)

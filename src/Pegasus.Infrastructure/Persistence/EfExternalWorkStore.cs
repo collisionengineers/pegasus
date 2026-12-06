@@ -585,6 +585,10 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                     cancellationToken);
                 break;
 
+            case ExternalWorkKinds.DashboardPhoto:
+                FailWork(work, failedAtUtc, "queue_poisoned", "OCR processing exhausted the queue retry policy.");
+                break;
+
             default:
                 FailWork(
                     work,

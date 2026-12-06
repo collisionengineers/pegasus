@@ -103,8 +103,7 @@ public sealed class ImageIntakeAutomation(
     IIntakeSubmissionGroupStore? groupStore = null,
     ICaseStaffNotifier? caseNotifier = null,
     RecordedVehicleCaptureReading? captureReadings = null,
-    Pegasus.Core.Triage.ITriageQueries? triageQueries = null,
-    DashboardPhotoReader? dashboardReader = null) : IImageIntakeAutomation
+    Pegasus.Core.Triage.ITriageQueries? triageQueries = null) : IImageIntakeAutomation
 {
     public const string ActorId = "image-intake-automation";
     public const string MatchPolicyKey = "image_registration_match";
@@ -115,27 +114,7 @@ public sealed class ImageIntakeAutomation(
         IntakeReceipt receipt,
         CancellationToken cancellationToken)
     {
-        var outcome = await ApplyCoreAsync(receipt, cancellationToken);
-        if (dashboardReader is { Enabled: true } && receipt.CurrentCaseId is null
-            && outcome.Receipt.CurrentCaseId is not null)
-        {
-            foreach (var asset in outcome.Receipt.AssetRecords.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
-                await dashboardReader.ReadAsync(outcome.Receipt, asset, cancellationToken);
-        }
-        return outcome;
-    }
-
-    private async Task<ImageIntakeAutomationOutcome> ApplyCoreAsync(
-        IntakeReceipt receipt,
-        CancellationToken cancellationToken)
-    {
         ArgumentNullException.ThrowIfNull(receipt);
-        if (dashboardReader is { Enabled: true } && (receipt.CurrentCaseId is not null || receipt.DeclaredCaseId is not null))
-        {
-            foreach (var asset in receipt.AssetRecords.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
-                await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
-        }
-
         if (ImageIntakeLifecycleRules.IsPhotographReadEligible(receipt))
         {
             // An e-mail's photographs were read before mail linking.
@@ -728,14 +707,6 @@ public sealed class ImageIntakeAutomation(
             .ToDictionary(suggestion => suggestion.IntakeAssetId);
         var assetList = assets.ToArray();
         var selectedAssets = InstructionEvidenceImages.Select(assetList);
-        if (dashboardReader is { Enabled: true })
-        {
-            // Unlike registration suggestions, each retained photo gets its own outcome,
-            // even if another asset on this receipt has the same content hash.
-            foreach (var asset in assetList.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
-                await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
-        }
-
         var results = new List<ImageVrmSuggestion>(selectedAssets.Count);
         foreach (var asset in selectedAssets)
         {

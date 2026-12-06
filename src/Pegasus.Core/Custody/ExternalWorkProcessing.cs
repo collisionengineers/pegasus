@@ -1,4 +1,5 @@
 using Pegasus.Core.Intake;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Vehicle;
 
@@ -13,6 +14,7 @@ public static class ExternalWorkKinds
     public const string CopyTriageCaseFiles = "copy_triage_case_files";
     public const string VehicleLookup = "vehicle_lookup";
     public const string IntakeOcr = "intake_ocr";
+    public const string DashboardPhoto = "dashboard_photo";
 
     /// <summary>
     /// A Case's one automatic Glass's valuation request, recorded at its
@@ -136,7 +138,8 @@ public sealed class ProcessQueuedExternalWork(
     IProcessQueuedCustody custody,
     IProcessQueuedVehicleLookup vehicle,
     IProcessIntakeOcr? intakeOcr = null,
-    IProcessQueuedTriageCaseFiles? triageCaseFiles = null) : IProcessQueuedExternalWork
+    IProcessQueuedTriageCaseFiles? triageCaseFiles = null,
+    IProcessDashboardPhoto? dashboardPhoto = null) : IProcessQueuedExternalWork
 {
     public async Task ExecuteAsync(Guid workItemId, CancellationToken cancellationToken)
     {
@@ -168,6 +171,9 @@ public sealed class ProcessQueuedExternalWork(
                 return;
             case ExternalWorkKinds.IntakeOcr when intakeOcr is not null:
                 await intakeOcr.ExecuteAsync(workItemId, cancellationToken);
+                return;
+            case ExternalWorkKinds.DashboardPhoto when dashboardPhoto is not null:
+                await dashboardPhoto.ExecuteAsync(workItemId, cancellationToken);
                 return;
             case ExternalWorkKinds.CopyTriageCaseFiles when triageCaseFiles is not null:
                 await triageCaseFiles.ExecuteAsync(workItemId, cancellationToken);

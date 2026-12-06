@@ -19,7 +19,8 @@ namespace Pegasus.Infrastructure.Persistence;
 
 internal sealed class EfIntakeMutationStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    DashboardReaderGate? dashboardReaderGate = null)
     : IIntakeMutationStore, IAutomaticCaseAssociationStore,
       IAutomaticMailCaseAssociationEvidenceQueries,
       IAutomaticCaseEvidencePromotionStore
@@ -225,6 +226,8 @@ internal sealed class EfIntakeMutationStore(
             MatchPolicyKey = null,
             MatchPolicyVersion = null
         };
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+            receipt.Id, operationKey, occurredAtUtc, cancellationToken);
         receipt.Version++;
         context.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
         {
@@ -382,6 +385,9 @@ internal sealed class EfIntakeMutationStore(
             MatchPolicyKey = request.MatchPolicyKey.Trim(),
             MatchPolicyVersion = request.MatchPolicyVersion
         };
+
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+            receipt.Id, operationKey, occurredAtUtc, cancellationToken);
 
         receipt.Version++;
         // A message whose classification opens a query, joining a Case whose
@@ -633,6 +639,8 @@ internal sealed class EfIntakeMutationStore(
                     association.MatchPolicyKey = null;
                     association.MatchPolicyVersion = null;
                 }
+                await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+                    receipt.Id, request.OperationKey.Trim(), occurredAtUtc, token);
             },
             occurredAtUtc,
             cancellationToken);
@@ -874,6 +882,8 @@ internal sealed class EfIntakeMutationStore(
             Reason = reason,
             LastOperationKey = operationKey
         };
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+            receipt.Id, operationKey, occurredAtUtc, cancellationToken);
         receipt.Version++;
         caseAuthority.CompleteSystemMutation();
         var afterJson = Snapshot(receipt);

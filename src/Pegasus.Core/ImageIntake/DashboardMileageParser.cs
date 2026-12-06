@@ -6,7 +6,7 @@ namespace Pegasus.Core.ImageIntake;
 public sealed record DashboardTextBox(int Left, int Top, int Right, int Bottom);
 public sealed record DashboardTextLine(string Text, double Confidence, DashboardTextBox Box);
 public enum DashboardMileageUnit { Unknown, Miles, Kilometres }
-public enum DashboardDeclineReason { NoCandidate, LowConfidence, NoBand, Ambiguous, AmbiguousUnit, ArtifactMissing, ArtifactReadFailure, ArtifactIntegrityFailure, RecognitionFailure }
+public enum DashboardDeclineReason { NoCandidate, LowConfidence, NoBand, Ambiguous, AmbiguousUnit, ArtifactMissing, ArtifactReadFailure, ArtifactIntegrityFailure, RecognitionFailure, ImageDimensionsExcessive, TimedOut }
 public sealed record DashboardMileageBand(double FloorMiles, double CeilingMiles);
 public sealed record DashboardMileageRead(int Figure, DashboardMileageUnit Unit, DashboardTextLine Line);
 public sealed record DashboardMileageParseResult(DashboardMileageRead? Read, DashboardDeclineReason? DeclineReason);

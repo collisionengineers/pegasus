@@ -80,6 +80,7 @@ Guided photo capture has four settings.
 | Setting | Effect |
 | --- | --- |
 | `Features:PhotoCapture` | The composition gate. Off, nothing of photo capture is registered: `/c`, `/s`, `/capture` and `/PhotoCapture` answer 404 before routing, and the rail item, the Case ribbon's Send photo link, the contact's Photo links tab and Administration › Photo links are absent. Bicep sets it on Web and on the Worker, which settles captures. |
+| `Features:DashboardReader` | Off by default in Web and Worker. One Bicep parameter feeds both. The operator chose “Auto-fill when it passes checks (Recommended)”; the reader remains off until its measured accuracy is reviewed. Only photographs arriving or linked while it is on are queued. |
 | `PhotoCapture:PublicOrigin` | The absolute `https` origin printed in photo links and standing links, required when the gate is on. Production's is `https://pegasus-prod-web-252ow37gij.azurewebsites.net/`; the hosted test instance's is its `:8443` Funnel origin. Bicep sets it on Web. |
 | `TextMessages:Endpoint` | The Azure Communication Services endpoint a photo link text goes through. Bicep sets it on Web from the resource it creates; the Web's managed identity holds Contributor on that resource. |
 | `TextMessages:From` | The SMS-enabled UK mobile number, in E.164, texts are sent from. It is bought on the resource in the portal and set through `PEGASUS_PHOTO_LINK_TEXT_FROM`; while it is empty, or outside Production, no page offers Send by text. |

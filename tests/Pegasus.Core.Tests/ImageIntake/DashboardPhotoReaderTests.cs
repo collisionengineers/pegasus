@@ -65,6 +65,56 @@ public sealed class DashboardPhotoReaderTests
         Assert.Equal(35511, reading.Figure);
     }
 
+    [Fact]
+    public async Task ATransientArtifactFailureIsNotStoredAndTheNextAttemptReadsTheImage()
+    {
+        var store = new FakeReadings();
+        var artifacts = new FailOnceArtifacts();
+        var reader = new DashboardPhotoReader(new(true), new FakeEngine(), store, new FakeLabels(), artifacts);
+        var receipt = Receipt(); var asset = Asset();
+        await Assert.ThrowsAsync<IOException>(() => reader.ReadAsync(receipt, asset, CancellationToken.None));
+        Assert.Null(store.Reading);
+        await reader.ReadAsync(receipt, asset, CancellationToken.None);
+        Assert.Equal(35511, store.Reading?.Figure);
+    }
+
+    [Fact]
+    public async Task ATransientModelFailureIsNotStoredAndTheNextAttemptIsRetried()
+    {
+        var store = new FakeReadings(); var engine = new FailOnceEngine();
+        var reader = new DashboardPhotoReader(new(true), engine, store, new FakeLabels(), new FakeArtifacts());
+        var receipt = Receipt(); var asset = Asset();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reader.ReadAsync(receipt, asset, CancellationToken.None));
+        Assert.Null(store.Reading);
+        await reader.ReadAsync(receipt, asset, CancellationToken.None);
+        Assert.Equal(2, engine.Calls);
+        Assert.Equal(35511, store.Reading?.Figure);
+    }
+
+    [Theory]
+    [InlineData(DashboardDeclineReason.ImageDimensionsExcessive)]
+    [InlineData(DashboardDeclineReason.RecognitionFailure)]
+    [InlineData(DashboardDeclineReason.TimedOut)]
+    public async Task APerPictureFailureIsRecordedOnce(DashboardDeclineReason reason)
+    {
+        var store = new FakeReadings(); var engine = new DecliningEngine(reason);
+        var reader = new DashboardPhotoReader(new(true), engine, store, new FakeLabels(), new FakeArtifacts());
+        var receipt = Receipt(); var asset = Asset();
+        await reader.ReadAsync(receipt, asset, CancellationToken.None);
+        await reader.ReadAsync(receipt, asset, CancellationToken.None);
+        Assert.Equal(reason, store.Reading?.DeclineReason);
+        Assert.Equal(1, engine.Calls);
+    }
+
+    [Fact]
+    public async Task OutOfMemoryIsRecordedForThisPicture()
+    {
+        var store = new FakeReadings();
+        var reader = new DashboardPhotoReader(new(true), new OutOfMemoryEngine(), store, new FakeLabels(), new FakeArtifacts());
+        await reader.ReadAsync(Receipt(), Asset(), CancellationToken.None);
+        Assert.Equal(DashboardDeclineReason.RecognitionFailure, store.Reading?.DeclineReason);
+    }
+
     private static IntakeAssetRecord Asset() => new(
         Guid.NewGuid(), "attachment", "dashboard.jpg", "image/jpeg", IntakeAssetKind.Attachment,
         IntakeAssetDisposition.Attachment, Image.Length, Convert.ToHexString(SHA256.HashData(Image)),
@@ -78,11 +128,37 @@ public sealed class DashboardPhotoReaderTests
     private sealed class FakeEngine : IDashboardOcrEngine
     {
         public int Calls { get; private set; }
-        public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes)
+        public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken)
         {
             Calls++;
             return [new(": 35511 mi", 0.821, new(0, 0, 100, 20))];
         }
+    }
+
+    private sealed class FailOnceEngine : IDashboardOcrEngine
+    {
+        public int Calls { get; private set; }
+        public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken)
+        {
+            if (++Calls == 1) throw new InvalidOperationException();
+            return [new(": 35511 mi", 0.821, new(0, 0, 100, 20))];
+        }
+    }
+
+    private sealed class DecliningEngine(DashboardDeclineReason reason) : IDashboardOcrEngine
+    {
+        public int Calls { get; private set; }
+        public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken)
+        {
+            Calls++;
+            throw new DashboardImageException(reason);
+        }
+    }
+
+    private sealed class OutOfMemoryEngine : IDashboardOcrEngine
+    {
+        public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken) =>
+            throw new OutOfMemoryException();
     }
 
     private sealed class FakeLabels(bool labelled = true) : IDashboardPhotoLabelLookup
@@ -118,6 +194,20 @@ public sealed class DashboardPhotoReaderTests
             Task.FromResult<ReadOnlyMemory<byte>?>(Image);
         public Task<ReadOnlyMemory<byte>?> ReadByHashAsync(string contentHash, CancellationToken cancellationToken) =>
             Task.FromResult<ReadOnlyMemory<byte>?>(null);
+        public Task<string> StoreAsync(string contentHash, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StagedArtifactInventoryItem> StageAsync(Guid stagedReceiptId, string contentHash, Stream content,
+            long contentLength, DateTimeOffset firstSeenAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class FailOnceArtifacts : IIntakeArtifactStore
+    {
+        private bool failed;
+        public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken)
+        {
+            if (!failed) { failed = true; throw new IOException(); }
+            return Task.FromResult<ReadOnlyMemory<byte>?>(Image);
+        }
+        public Task<ReadOnlyMemory<byte>?> ReadByHashAsync(string contentHash, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<string> StoreAsync(string contentHash, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<StagedArtifactInventoryItem> StageAsync(Guid stagedReceiptId, string contentHash, Stream content,
             long contentLength, DateTimeOffset firstSeenAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
