@@ -62,7 +62,9 @@ internal static class WorkMileageRejudge
                 item.ObservedAtUtc, item.Registration, qualifier, outcome, item.ArrivedWithInstruction);
             if (source is (MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
                 && candidate.Value is >= 0 && candidate.Unit is not null && qualifier == MileageCandidateQualifier.Reading
-                && (string.IsNullOrWhiteSpace(item.Registration) || string.Equals(item.Registration, registration, StringComparison.OrdinalIgnoreCase)))
+                && (string.IsNullOrWhiteSpace(item.Registration)
+                    || string.Equals(string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
+                        registration, StringComparison.Ordinal)))
             {
                 var check = MotMileagePackage.Check(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
                 checks.Add(item.Id, check);

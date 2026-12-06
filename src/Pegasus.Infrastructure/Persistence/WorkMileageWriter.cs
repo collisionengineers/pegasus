@@ -146,7 +146,10 @@ internal static class WorkMileageWriter
         decimal? ownMilesPerDay = null;
         if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink
             && candidate.Value is > 0 && candidate.Unit is not null && candidate.Qualifier == MileageCandidateQualifier.Reading
-            && offer.Check == MileageCheckOutcome.NotCheckedYet && registration is not null)
+            && offer.Check == MileageCheckOutcome.NotCheckedYet && registration is not null
+            && (string.IsNullOrWhiteSpace(candidate.Registration)
+                || string.Equals(string.Concat(candidate.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
+                    registration, StringComparison.Ordinal)))
         {
             var latestLookup = await context.VehicleLookupObservations.AsNoTracking()
                 .Where(item => item.Request.CaseId == caseId && item.Registration == registration)
