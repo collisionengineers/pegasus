@@ -456,7 +456,8 @@ internal static class WorkMileageWriter
             }
             return false;
         }
-        if (standing is { Id: var previousId } && previousId != Guid.Empty && previousId != decision.Standing?.Id)
+        if (standing is { Id: var previousId } && previousId != Guid.Empty && previousId != decision.Standing?.Id
+            && !conflictingPhotos.Any(item => item.Id == previousId))
         {
             context.WorkMileageDecisions.Add(new()
             {

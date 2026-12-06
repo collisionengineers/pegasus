@@ -1,10 +1,11 @@
 using CollisionEngineers.MotMileage;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
-using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
@@ -15,6 +16,8 @@ namespace Pegasus.Infrastructure.Persistence;
 public sealed class EfDashboardMileageCandidateSink(
     IDbContextFactory<PegasusDbContext> factory, TimeProvider clock) : IDashboardMileageCandidateSink
 {
+    private static readonly string[] AffectedFields = [CaseDataFieldNames.VehicleMileage, CaseDataFieldNames.VehicleMileageUnit];
+
     public async Task OfferAsync(IntakeReceipt receipt, DashboardMileageReading reading, CancellationToken cancellationToken)
     {
         var caseId = receipt.CurrentCaseId ?? receipt.DeclaredCaseId;
@@ -33,9 +36,9 @@ public sealed class EfDashboardMileageCandidateSink(
         var asset = await context.IntakeAssets.AsNoTracking()
             .SingleOrDefaultAsync(item => item.Id == reading.IntakeAssetId, cancellationToken);
         if (snapshot is null || asset is null) return;
-        var capturedAt = await CaptureTimeAsync(context, receipt, reading.IntakeAssetId, cancellationToken);
-        var observedAt = capturedAt ?? receipt.ReceivedAtUtc;
-        var dateSource = capturedAt is null ? "ReceiptReceived" : "PhotoCaptured";
+        // PhotoCaptureItem.TakenAtUtc comes from file metadata, not a verified
+        // capture time. Judge every photo at the receipt's actual arrival time.
+        var observedAt = receipt.ReceivedAtUtc;
         var now = clock.GetUtcNow();
         var registration = CaseDataFieldWriter.Registration(snapshot);
         var unit = reading.Unit switch
@@ -47,13 +50,27 @@ public sealed class EfDashboardMileageCandidateSink(
         var source = reading.LabelledDashboard ? MileageCandidateSource.Dashboard : MileageCandidateSource.UnlabelledPhoto;
         var offer = new WorkMileageOffer(source, reading.Figure, unit, CaseDataCodes.IntakeEvidence,
             reading.IntakeAssetId.ToString("D"), asset.FileName, "dashboard-mileage", 1, observedAt, null,
-            RecordedAtUtc: now, ReaderVersion: reading.EngineVersion, ReadingDateSource: dateSource);
+            RecordedAtUtc: now, ReaderVersion: reading.EngineVersion, ReadingDateSource: "ReceiptReceived");
         if (unit is null && registration is not null)
             offer = await InferUnitAsync(context, caseId.Value, registration, offer, cancellationToken);
+        var mileageBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var unitBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
         var changed = await WorkMileageWriter.OfferAsync(context, caseId.Value, workId, snapshot.Fields, offer, cancellationToken);
         if (changed)
         {
+            var beforeVersion = workflow.Version;
             CaseMutationGuard.Advance(workflow);
+            var operationKey = $"dashboard-mileage:{reading.IntakeAssetId:N}:{reading.EngineVersion}";
+            CaseMutationHistory.Add(context, workflow, ActionActor.SystemWorker("dashboard-reader"), operationKey,
+                asset.FileName, EfVehicleCaptureFill.EventType, CaseOperationReplay.Hash(operationKey), beforeVersion, workflow.Version,
+                JsonSerializer.Serialize(new { Mileage = mileageBefore, Unit = unitBefore }),
+                JsonSerializer.Serialize(new
+                {
+                    Mileage = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage),
+                    Unit = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit)
+                }), "dashboard-mileage/v1", now);
+            context.CaseWorkflowEvents.Local.Single(item => item.CaseId == caseId && item.OperationKey == operationKey)
+                .ResultJson = JsonSerializer.Serialize(new { Facts = AffectedFields });
             await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, caseId.Value, workId,
                 CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
             if (workId == caseId)
@@ -64,19 +81,6 @@ public sealed class EfDashboardMileageCandidateSink(
         }
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-    }
-
-    private static async Task<DateTimeOffset?> CaptureTimeAsync(PegasusDbContext context, IntakeReceipt receipt,
-        Guid assetId, CancellationToken cancellationToken)
-    {
-        var time = await context.PhotoCaptureItems.AsNoTracking().Where(item => item.IntakeAssetId == assetId)
-            .Select(item => item.TakenAtUtc).SingleOrDefaultAsync(cancellationToken);
-        if (time is not null || receipt.SourceIdentity.Channel != IntakeSourceChannel.PhotoCapture
-            || !PhotoCaptureIntakeRules.TryReadMemberToken(receipt.SourceIdentity.ExternalReceiptToken,
-                out var captureId, out var batch, out var ordinal)) return time;
-        return await context.PhotoCaptureItems.AsNoTracking()
-            .Where(item => item.CaptureId == captureId && item.Batch == batch && item.Ordinal == ordinal)
-            .Select(item => item.TakenAtUtc).SingleOrDefaultAsync(cancellationToken);
     }
 
     private static async Task<WorkMileageOffer> InferUnitAsync(PegasusDbContext context, Guid caseId,
