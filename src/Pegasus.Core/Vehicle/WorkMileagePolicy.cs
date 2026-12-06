@@ -30,15 +30,32 @@ public static class WorkMileagePolicy
             return new(state.Standing, MileageDecisionReason.StaffValue);
         }
 
+        // The lead's provisional rule: labelled dashboards take precedence over
+        // unlabelled photos, and same-kind readings must agree with each other.
+        // Every source remains a separate retained candidate for provenance.
+        var allCandidates = candidates.ToList();
+        if (state.Standing is { } prior && IsPhoto(prior.Source) && allCandidates.All(item => item.Id != prior.Id))
+            allCandidates.Add(prior);
+        var photos = allCandidates.Where(item => IsPhoto(item.Source) && item.Value is > 0
+            && item.Qualifier == MileageCandidateQualifier.Reading && IsForWork(item, state.Registration)).ToArray();
+        var preferred = photos.Any(item => item.Source == MileageCandidateSource.Dashboard)
+            ? photos.Where(item => item.Source == MileageCandidateSource.Dashboard).ToArray() : photos;
+        var photoConflict = preferred.SelectMany((first, index) => preferred.Skip(index + 1)
+            .Select(second => (first, second))).Any(pair => !agrees(pair.first, pair.second));
+        var eligiblePhotos = photoConflict ? new HashSet<Guid>() : preferred.Select(item => item.Id).ToHashSet();
+        var effectiveCandidates = allCandidates.Where(item => !IsPhoto(item.Source) || eligiblePhotos.Contains(item.Id)).ToArray();
+
         var standing = state.ProtectStandingFromCheck && state.Standing is not null
             ? state.Standing with { Check = MileageCheckOutcome.NotCheckedYet } : state.Standing;
-        var reason = MileageDecisionReason.NoCandidate;
+        if (standing is not null && IsPhoto(standing.Source) && !eligiblePhotos.Contains(standing.Id)) standing = null;
+        if (standing is not null && IsPhoto(standing.Source) && standing.Check != MileageCheckOutcome.Passed) standing = null;
+        var reason = photoConflict ? MileageDecisionReason.ConflictingReadings : MileageDecisionReason.NoCandidate;
         if (standing is not null && standing.Source != MileageCandidateSource.Staff
             && !IsForWork(standing, state.Registration))
         {
             standing = null;
         }
-        foreach (var original in candidates.OrderBy(item => GetRank(item.Source)))
+        foreach (var original in effectiveCandidates.OrderBy(item => GetRank(item.Source)))
         {
             var candidate = state.ProtectStandingFromCheck && original.Id == state.Standing?.Id
                 ? original with { Check = MileageCheckOutcome.NotCheckedYet } : original;
@@ -71,14 +88,14 @@ public static class WorkMileagePolicy
 
             // D2: "Leave empty, show both. Nothing fills."
             if (candidate.Check == MileageCheckOutcome.Failed
-                && candidate.Source is (MileageCandidateSource.Document or MileageCandidateSource.ExactMot or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink)
+                && candidate.Source is (MileageCandidateSource.Document or MileageCandidateSource.ExactMot or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink)
                 && (standing is null || GetRank(candidate.Source) <= GetRank(standing.Source)))
             {
                 // D2: "If a dashboard reading agrees with one of them, that one fills automatically".
-                var dashboards = candidates.Where(other =>
-                    other.Source == MileageCandidateSource.Dashboard
+                var dashboards = effectiveCandidates.Where(other =>
+                    IsPhoto(other.Source)
                     && other.Qualifier == MileageCandidateQualifier.Reading
-                    && other.Check != MileageCheckOutcome.Failed
+                    && other.Check == MileageCheckOutcome.Passed
                     && IsForWork(other, state.Registration)).ToArray();
                 if (dashboards.Any(dashboard => agrees(dashboard, candidate)))
                 {
@@ -86,7 +103,7 @@ public static class WorkMileagePolicy
                 }
                 var estimateSide = standing is { Source: MileageCandidateSource.MotEstimate or MileageCandidateSource.ExactMot }
                     ? standing
-                    : candidates.Where(other => other.Source is (MileageCandidateSource.MotEstimate or MileageCandidateSource.ExactMot)
+                    : effectiveCandidates.Where(other => other.Source is (MileageCandidateSource.MotEstimate or MileageCandidateSource.ExactMot)
                         && other.Check != MileageCheckOutcome.Failed && other.Value is not null && other.Unit is not null
                         && IsForWork(other, state.Registration))
                         .OrderByDescending(other => other.ObservedAt).FirstOrDefault();
@@ -101,12 +118,8 @@ public static class WorkMileagePolicy
             }
 
             // D10: "A machine-read dashboard figure does not fill on its own when nothing can check it".
-            if (candidate.Source == MileageCandidateSource.Dashboard
-                && candidate.Check is (MileageCheckOutcome.NotCheckedYet or MileageCheckOutcome.CannotCheck)
-                && !candidates.Any(other => IsDocumentRank(other.Source)
-                    && other.Qualifier == MileageCandidateQualifier.Reading
-                    && other.Check != MileageCheckOutcome.Failed && IsForWork(other, state.Registration)
-                    && agrees(candidate, other)))
+            if (IsPhoto(candidate.Source)
+                && candidate.Check is (MileageCheckOutcome.NotCheckedYet or MileageCheckOutcome.CannotCheck))
             {
                 if (standing is null) reason = MileageDecisionReason.UncheckedDashboard;
                 continue;
@@ -174,6 +187,7 @@ public static class WorkMileagePolicy
         MileageCandidateSource.Staff => 1,
         MileageCandidateSource.Document => 2,
         MileageCandidateSource.Dashboard => 3,
+        MileageCandidateSource.UnlabelledPhoto => 3,
         MileageCandidateSource.ExactMot => 2,
         MileageCandidateSource.PhotoLink => 4,
         MileageCandidateSource.MotEstimate => 5,
@@ -182,6 +196,9 @@ public static class WorkMileagePolicy
 
     private static bool IsDocumentRank(MileageCandidateSource source) =>
         source is MileageCandidateSource.Document or MileageCandidateSource.ExactMot;
+
+    private static bool IsPhoto(MileageCandidateSource source) =>
+        source is MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto;
 
     // D18: an instruction document without a registration may fill.
     private static string? NormalizeRegistration(string? value) => value is null

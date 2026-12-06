@@ -17,6 +17,7 @@ public enum MileageCandidateSource
     Staff,
     Document,
     Dashboard,
+    UnlabelledPhoto,
     ExactMot,
     PhotoLink,
     MotEstimate

@@ -139,7 +139,7 @@ public sealed class WorkMileagePolicyTests
     public void DashboardCanResolveAnEstimateSideWhenNothingCurrentlyStands()
     {
         var document = Candidate(MileageCandidateSource.Document, 20000) with { Check = MileageCheckOutcome.Failed };
-        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10000);
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10000) with { Check = MileageCheckOutcome.Passed };
         var estimate = Candidate(MileageCandidateSource.MotEstimate, 10000);
         var result = WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [document, dashboard, estimate], Agree);
         Assert.Equal(dashboard.Id, result.Standing?.Id);
@@ -242,7 +242,7 @@ public sealed class WorkMileagePolicyTests
     {
         var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
         var document = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Failed };
-        var dashboard = Candidate(MileageCandidateSource.Dashboard, 20_000);
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 20_000) with { Check = MileageCheckOutcome.Passed };
         var decision = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [document, dashboard], Agree);
         Assert.Equal(document.Id, decision.Standing?.Id);
     }
@@ -252,7 +252,7 @@ public sealed class WorkMileagePolicyTests
     {
         var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
         var document = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Failed };
-        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10_000);
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
         var decision = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [document, dashboard], Agree);
         Assert.Equal(dashboard.Id, decision.Standing?.Id);
     }
@@ -262,7 +262,7 @@ public sealed class WorkMileagePolicyTests
     {
         var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
         var document = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Failed };
-        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10_000);
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
         var decision = WorkMileagePolicy.Decide(new(document, false, false, "AA11AAA"), [document, estimate, dashboard], Agree);
         Assert.Equal(dashboard.Id, decision.Standing?.Id);
     }
@@ -355,6 +355,52 @@ public sealed class WorkMileagePolicyTests
 
     private static bool PackageAgreement(WorkMileageCandidate first, WorkMileageCandidate second) =>
         MotMileagePackage.Agrees(first, second, null);
+
+    [Theory]
+    [InlineData(MileageCandidateSource.Dashboard, MileageCheckOutcome.CannotCheck)]
+    [InlineData(MileageCandidateSource.Dashboard, MileageCheckOutcome.NotCheckedYet)]
+    [InlineData(MileageCandidateSource.UnlabelledPhoto, MileageCheckOutcome.CannotCheck)]
+    [InlineData(MileageCandidateSource.UnlabelledPhoto, MileageCheckOutcome.NotCheckedYet)]
+    public void PhotoWithoutPassingCheckNeverFillsEvenWhenDocumentAgrees(MileageCandidateSource source, MileageCheckOutcome check)
+    {
+        var photo = Candidate(source, 10_000) with { Check = check };
+        var document = Candidate(MileageCandidateSource.Document, 10_000) with { Check = MileageCheckOutcome.Passed };
+        Assert.Null(WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [photo], Agree).Standing);
+        Assert.Equal(document.Id, WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [photo, document], Agree).Standing?.Id);
+    }
+
+    [Fact]
+    public void UnlabelledPhotoFillsOnlyAfterPassingTheCheck()
+    {
+        var photo = Candidate(MileageCandidateSource.UnlabelledPhoto, 10_000) with { Check = MileageCheckOutcome.Passed };
+        Assert.Equal(photo.Id, WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [photo], Agree).Standing?.Id);
+    }
+
+    [Fact]
+    public void LabelledDashboardTakesPrecedenceOverAnUnlabelledPhoto()
+    {
+        var label = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var other = Candidate(MileageCandidateSource.UnlabelledPhoto, 11_000) with { Check = MileageCheckOutcome.Passed };
+        Assert.Equal(label.Id, WorkMileagePolicy.Decide(new(other, false, false, "AA11AAA"), [other, label], Agree).Standing?.Id);
+    }
+
+    [Fact]
+    public void DisagreeingPhotosOfTheSameKindCannotFill()
+    {
+        var first = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var second = Candidate(MileageCandidateSource.Dashboard, 12_000) with { Check = MileageCheckOutcome.Passed };
+        var result = WorkMileagePolicy.Decide(new(first, false, false, "AA11AAA"), [first, second], Agree);
+        Assert.Null(result.Standing);
+        Assert.Equal(MileageDecisionReason.ConflictingReadings, result.Reason);
+    }
+
+    [Fact]
+    public void AgreeingPhotosKeepOneStandingReading()
+    {
+        var first = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var second = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
+        Assert.Equal(first.Id, WorkMileagePolicy.Decide(new(first, false, false, "AA11AAA"), [first, second], Agree).Standing?.Id);
+    }
 
     [Fact]
     public void TheNewestLookupEstimateSupersedesTheEarlierEstimate()
