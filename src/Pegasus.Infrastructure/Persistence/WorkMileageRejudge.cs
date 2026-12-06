@@ -90,7 +90,9 @@ internal static class WorkMileageRejudge
                 var kilometres = MotMileagePackage.Check(lookup.MotTests, candidate with { Unit = VehicleMileageUnit.Kilometres }, lookup.FirstRegisteredOn);
                 var milesPass = miles.Outcome == MotMileageRangeOutcome.Passed;
                 var kilometresPass = kilometres.Outcome == MotMileageRangeOutcome.Passed;
-                if (milesPass != kilometresPass)
+                var milesFailed = miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
+                var kilometresFailed = kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
+                if ((milesPass && kilometresFailed) || (kilometresPass && milesFailed))
                 {
                     var inferred = milesPass ? VehicleMileageUnit.Miles : VehicleMileageUnit.Kilometres;
                     candidate = candidate with { Unit = inferred };
@@ -98,8 +100,7 @@ internal static class WorkMileageRejudge
                 }
                 else
                 {
-                    var bothFailed = (miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh)
-                        && (kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh);
+                    var bothFailed = milesFailed && kilometresFailed;
                     checks.Add(item.Id, miles);
                     if (!bothFailed) ambiguousUnitChecks.Add(item.Id);
                     else failedUnknownUnitChecks.Add(item.Id);

@@ -94,10 +94,11 @@ public sealed class EfDashboardMileageCandidateSink(
         var kilometres = Check(VehicleMileageUnit.Kilometres);
         var milesPass = miles.Outcome == MotMileageRangeOutcome.Passed;
         var kilometresPass = kilometres.Outcome == MotMileageRangeOutcome.Passed;
-        if (milesPass != kilometresPass)
+        var milesFailed = miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
+        var kilometresFailed = kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
+        if ((milesPass && kilometresFailed) || (kilometresPass && milesFailed))
             return offer with { Unit = milesPass ? VehicleMileageUnit.Miles : VehicleMileageUnit.Kilometres };
-        var bothFailed = (miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh)
-            && (kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh);
+        var bothFailed = milesFailed && kilometresFailed;
         return offer with { Check = bothFailed ? MileageCheckOutcome.Failed : MileageCheckOutcome.CannotCheck,
             CheckReason = DashboardDeclineReason.AmbiguousUnit.ToString(),
             CheckVerdict = bothFailed ? "Failed" : MotMileageRangeOutcome.CannotCheck.ToString(),
