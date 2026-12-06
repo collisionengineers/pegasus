@@ -31,6 +31,7 @@ public sealed class WorkMileagePolicy
         }
 
         var standing = state.Standing;
+        var reason = MileageDecisionReason.NoCandidate;
         if (standing is not null && standing.Source != MileageCandidateSource.Staff
             && !IsForWork(standing, state.Registration))
         {
@@ -42,6 +43,7 @@ public sealed class WorkMileagePolicy
             if (candidate.Source != MileageCandidateSource.Staff
                 && !IsForWork(candidate, state.Registration))
             {
+                reason = MileageDecisionReason.DifferentRegistration;
                 continue;
             }
 
@@ -49,11 +51,13 @@ public sealed class WorkMileagePolicy
             if (candidate.Source == MileageCandidateSource.Document
                 && candidate.Qualifier != MileageCandidateQualifier.Reading)
             {
+                reason = MileageDecisionReason.NotAReading;
                 continue;
             }
 
             if (candidate.Value is null || candidate.Unit is null)
             {
+                reason = MileageDecisionReason.NotAReading;
                 continue;
             }
 
@@ -62,6 +66,20 @@ public sealed class WorkMileagePolicy
                 && candidate.Source is (MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink)
                 && (standing is null || Rank(candidate.Source) <= Rank(standing.Source)))
             {
+                // D2: "If a dashboard reading agrees with one of them, that one fills automatically".
+                var dashboard = candidates.FirstOrDefault(other =>
+                    other.Source == MileageCandidateSource.Dashboard
+                    && other.Qualifier == MileageCandidateQualifier.Reading
+                    && other.Check != MileageCheckOutcome.Failed
+                    && IsForWork(other, state.Registration));
+                if (dashboard is not null && agrees(dashboard, candidate))
+                {
+                    return new(candidate, MileageDecisionReason.Selected);
+                }
+                if (dashboard is not null && standing is not null && agrees(dashboard, standing))
+                {
+                    return new(standing, MileageDecisionReason.Selected);
+                }
                 return new(null, MileageDecisionReason.ConflictingReadings);
             }
 
@@ -71,6 +89,7 @@ public sealed class WorkMileagePolicy
                 && !candidates.Any(other => other.Source == MileageCandidateSource.Document
                     && other.Qualifier == MileageCandidateQualifier.Reading && agrees(candidate, other)))
             {
+                reason = MileageDecisionReason.UncheckedDashboard;
                 continue;
             }
 
@@ -78,6 +97,7 @@ public sealed class WorkMileagePolicy
                 || (state.StaffAction && candidate.Source == MileageCandidateSource.Staff))
             {
                 standing = candidate;
+                reason = MileageDecisionReason.Selected;
                 continue;
             }
 
@@ -95,13 +115,16 @@ public sealed class WorkMileagePolicy
                 if (candidate.ObservedAt > standing.ObservedAt)
                 {
                     standing = candidate;
+                    reason = MileageDecisionReason.Selected;
                 }
+            }
+            else
+            {
+                reason = MileageDecisionReason.LowerRank;
             }
         }
 
-        return standing is null
-            ? new(null, MileageDecisionReason.NoCandidate)
-            : new(standing, MileageDecisionReason.Selected);
+        return new(standing, reason);
     }
 
     // Lead's interim: an exact MOT is above the customer's guess and below a dashboard.

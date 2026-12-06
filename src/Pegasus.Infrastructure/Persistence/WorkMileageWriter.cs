@@ -133,7 +133,33 @@ internal static class WorkMileageWriter
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
         var state = new WorkMileageState(standing,
             CaseDataFieldValues.IsClearedField(fields, CaseDataFieldNames.VehicleMileage), sent, registration);
-        var decision = new WorkMileagePolicy().Decide(state, [candidate], static (left, right) =>
+        var savedCandidates = await context.WorkMileageCandidates.AsNoTracking()
+            .Where(item => item.WorkId == workId)
+            .OrderBy(item => item.ObservedAtUtc).ThenBy(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var ids = savedCandidates.Select(item => item.Id).ToArray();
+        var outcomes = await context.WorkMileageDecisions.AsNoTracking()
+            .Where(item => ids.Contains(item.CandidateId))
+            .OrderByDescending(item => item.DecidedAtUtc).ThenByDescending(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var all = new List<WorkMileageCandidate>();
+        foreach (var saved in savedCandidates)
+        {
+            var latest = outcomes.Find(item => item.CandidateId == saved.Id);
+            if (latest?.Decision is "Withdrawn" or "RecordedAfterReportSent"
+                || !Enum.TryParse<MileageCandidateSource>(saved.SourceKind, out var source)
+                || !Enum.TryParse<MileageCandidateQualifier>(saved.Qualifier, out var qualifier)
+                || !Enum.TryParse<MileageCheckOutcome>(latest?.CheckOutcome, out var check))
+            {
+                continue;
+            }
+            var savedUnit = Enum.TryParse<VehicleMileageUnit>(saved.Unit, true, out var parsedUnit)
+                ? parsedUnit : (VehicleMileageUnit?)null;
+            all.Add(new(saved.Id, source, saved.Value, savedUnit, saved.ObservedAtUtc,
+                saved.Registration, qualifier, check, saved.ArrivedWithInstruction));
+        }
+        all.Add(candidate);
+        var decision = new WorkMileagePolicy().Decide(state, all, static (left, right) =>
             left.Value == right.Value && left.Unit == right.Unit);
         var selected = decision.Standing?.Id == candidate.Id;
         context.WorkMileageCandidates.Add(new()
