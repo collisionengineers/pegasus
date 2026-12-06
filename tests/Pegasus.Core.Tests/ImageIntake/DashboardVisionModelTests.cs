@@ -79,13 +79,16 @@ public sealed class DashboardVisionModelTests
     [Fact]
     public void DeadlineIsReportedAsThePictureTimeout()
     {
+        var factoryCalled = false;
         using var engine = new OnnxDashboardOcrEngine(() =>
         {
+            factoryCalled = true;
             var models = DashboardVisionModels.LoadVerified();
             return new DashboardOcrEngine(models.Detection, models.Recognition);
-        }, TimeSpan.FromMilliseconds(1));
+        }, TimeSpan.Zero);
         var failure = Assert.Throws<DashboardImageException>(() => engine.Recognize(TinyPng(), CancellationToken.None));
         Assert.Equal(DashboardDeclineReason.TimedOut, failure.Reason);
+        Assert.False(factoryCalled);
     }
 
     [Fact]
@@ -99,23 +102,23 @@ public sealed class DashboardVisionModelTests
         {
             Interlocked.Increment(ref calls);
             entered.Set();
-            if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            release.Wait();
             var models = DashboardVisionModels.LoadVerified();
             return new DashboardOcrEngine(models.Detection, models.Recognition);
         }, TimeSpan.FromSeconds(60));
         var bytes = TinyPng();
         var first = Task.Factory.StartNew(() => engine.Recognize(bytes, CancellationToken.None),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
-        var others = Enumerable.Range(0, 3).Select(_ => Task.Factory.StartNew(() =>
-        {
-            waiting.Signal();
-            return engine.Recognize(bytes, CancellationToken.None);
-        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+        Task<IReadOnlyList<DashboardTextLine>>[] others = [];
         try
         {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
+            others = Enumerable.Range(0, 3).Select(_ => Task.Factory.StartNew(() =>
+            {
+                waiting.Signal();
+                return engine.Recognize(bytes, CancellationToken.None);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
             Assert.True(waiting.Wait(TimeSpan.FromSeconds(15)));
-            await Task.Delay(100);
             Assert.All(others, task => Assert.False(task.IsCompleted));
             Assert.Equal(1, Volatile.Read(ref calls));
         }
@@ -135,16 +138,16 @@ public sealed class DashboardVisionModelTests
         using var engine = new OnnxDashboardOcrEngine(() =>
         {
             entered.Set();
-            if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            release.Wait();
             var models = DashboardVisionModels.LoadVerified();
             return new DashboardOcrEngine(models.Detection, models.Recognition);
-        }, TimeSpan.FromSeconds(60), TimeSpan.FromMilliseconds(50));
+        }, TimeSpan.FromSeconds(60), TimeSpan.Zero);
         var bytes = TinyPng();
         var first = Task.Factory.StartNew(() => engine.Recognize(bytes, CancellationToken.None),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
         try
         {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
             Assert.Throws<DashboardReaderBusyException>(() => engine.Recognize(bytes, CancellationToken.None));
         }
         finally { release.Set(); }

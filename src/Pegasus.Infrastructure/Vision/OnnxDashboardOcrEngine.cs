@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Pegasus.Core.ImageIntake;
 
 namespace Pegasus.Infrastructure.Vision;
@@ -34,12 +35,25 @@ public sealed class OnnxDashboardOcrEngine : IDashboardOcrEngine, IDisposable
             throw new DashboardReaderBusyException();
         try
         {
+            var started = Stopwatch.GetTimestamp();
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             budget.CancelAfter(timeLimit);
             try
             {
+                CheckDeadline();
                 engine ??= createEngine();
-                return engine.Recognize(imageBytes, budget.Token);
+                CheckDeadline();
+                var lines = engine.Recognize(imageBytes, budget.Token);
+                CheckDeadline();
+                return lines;
+
+                void CheckDeadline()
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (Stopwatch.GetElapsedTime(started) >= timeLimit)
+                        throw new DashboardImageException(DashboardDeclineReason.TimedOut);
+                    budget.Token.ThrowIfCancellationRequested();
+                }
             }
             catch (OperationCanceledException) when (budget.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
