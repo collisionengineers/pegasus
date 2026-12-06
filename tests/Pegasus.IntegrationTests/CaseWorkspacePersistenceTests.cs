@@ -3121,6 +3121,35 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task CorrectingRegistrationReconsidersEvidenceForTheCorrectVehicle()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                .SingleAsync(item => item.WorkId == harness.CaseId);
+            Assert.False(await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, snapshot.Fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, 68000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "correct-vehicle", "report", "reader", 1,
+                    now, "BB22BBB"), default));
+            await context.SaveChangesAsync();
+        }
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                .SingleAsync(item => item.WorkId == harness.CaseId);
+            var registration = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+                && item.ValueKind == CaseDataCodes.Fact);
+            registration.Value = "BB22BBB";
+            await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
+            await context.SaveChangesAsync();
+            Assert.Equal("68000", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+            Assert.Equal("correct-vehicle", CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage)?.SourceIdentity);
+        }
+    }
+
+    [Fact]
     public async Task AReaderVersionThatWithdrawsTheReadingClearsTheSystemMileage()
     {
         await using var harness = await Harness.CreateAsync(database);

@@ -448,7 +448,9 @@ internal static class WorkMileageWriter
         CancellationToken cancellationToken)
     {
         var current = CaseDataFieldWriter.Registration(snapshot);
-        if (string.Equals(before, current, StringComparison.OrdinalIgnoreCase))
+        static string? Normalize(string? registration) => registration is null ? null
+            : string.Concat(registration.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();
+        if (string.Equals(Normalize(before), Normalize(current), StringComparison.Ordinal))
         {
             return;
         }
@@ -458,7 +460,7 @@ internal static class WorkMileageWriter
             .ToListAsync(cancellationToken);
         foreach (var candidate in candidates)
         {
-            if (!string.Equals(candidate.Registration, before, StringComparison.OrdinalIgnoreCase)
+            if (!string.Equals(Normalize(candidate.Registration), Normalize(before), StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(candidate.Registration))
             {
                 continue;
@@ -477,14 +479,100 @@ internal static class WorkMileageWriter
                 item.FieldName is (CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit)
                 && item.SourceKind != CaseDataCodes.StaffCorrection)
             .ToArray();
-        foreach (var field in oldFields)
+        var staffMileage = snapshot.Fields.FirstOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileage
+            && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection);
+        var staffUnit = snapshot.Fields.FirstOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
+            && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection);
+        WorkMileageCandidateEntity? selected = null;
+        WorkMileageDecisionEntity? selectedLast = null;
+        if (staffMileage is null && !await WorkMileageSentBoundary.HasSentReportAsync(
+            context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken))
         {
-            context.CaseDataFields.Remove(field);
-            snapshot.Fields.Remove(field);
+            // Only evidence for the corrected registration survives. Evidence
+            // with no registration belonged to the instruction for the old car.
+            var remaining = candidates.Where(item => !string.IsNullOrWhiteSpace(item.Registration)
+                && !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)).ToArray();
+            var ids = remaining.Select(item => item.Id).ToArray();
+            var decisions = await context.WorkMileageDecisions.AsNoTracking()
+                .Where(item => ids.Contains(item.CandidateId)).OrderByDescending(item => item.Sequence)
+                .ToListAsync(cancellationToken);
+            var eligible = new List<WorkMileageCandidate>();
+            foreach (var item in remaining)
+            {
+                var last = decisions.Find(decision => decision.CandidateId == item.Id);
+                if (last is null || last.Decision is "Withdrawn" or "RecordedAfterReportSent"
+                    || (last.Decision == "Replaced" && last.DecisionReason == "ReaderVersionChanged")
+                    || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
+                    || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
+                    || !Enum.TryParse<MileageCheckOutcome>(last.CheckOutcome, out var check))
+                {
+                    continue;
+                }
+                eligible.Add(new(item.Id, source, item.Value, ParseUnit(item.Unit), item.ObservedAtUtc,
+                    item.Registration, qualifier, check, item.ArrivedWithInstruction));
+            }
+            var decision = WorkMileagePolicy.Decide(new(null, false, false, current, StaffUnit: ParseUnit(staffUnit?.Value)),
+                eligible, static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
+            selected = remaining.FirstOrDefault(item => item.Id == decision.Standing?.Id
+                && item.DataSourceKind is not null && item.DataSourceLabel is not null);
+            if (selected is not null)
+            {
+                selectedLast = decisions.Find(item => item.CandidateId == selected.Id);
+                context.WorkMileageDecisions.Add(new()
+                {
+                    Id = Guid.NewGuid(), CandidateId = selected.Id, Sequence = (selectedLast?.Sequence ?? 0) + 1,
+                    CheckOutcome = selectedLast?.CheckOutcome ?? MileageCheckOutcome.NotCheckedYet.ToString(),
+                    Decision = "Standing", DecisionReason = decision.Reason.ToString(), DecidedAtUtc = now
+                });
+            }
         }
-        if (CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null)
+        if (selected is null)
         {
-            RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.DifferentRegistration, now);
+            foreach (var field in oldFields)
+            {
+                context.CaseDataFields.Remove(field);
+                snapshot.Fields.Remove(field);
+            }
+            if (CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null)
+            {
+                RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.DifferentRegistration, now);
+            }
+            return;
+        }
+
+        ApplySelected(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer,
+            selected.Value!.Value.ToString(CultureInfo.InvariantCulture));
+        if (staffUnit is null)
+        {
+            ApplySelected(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, selected.Unit!);
+        }
+
+        void ApplySelected(string name, string type, string value)
+        {
+            var rows = oldFields.Where(item => item.FieldName == name).ToArray();
+            if (rows.Length == 0)
+            {
+                var added = new CaseDataFieldEntity
+                {
+                    WorkId = snapshot.WorkId, FieldName = name, ValueKind = CaseDataCodes.Fact,
+                    ValueType = type, Value = value, SourceKind = selected.DataSourceKind!,
+                    SourceIdentity = selected.SourceIdentity, SourceLabel = selected.DataSourceLabel!,
+                    PolicyKey = selected.PolicyKey, PolicyVersion = selected.PolicyVersion
+                };
+                context.CaseDataFields.Add(added);
+                if (!snapshot.Fields.Contains(added)) snapshot.Fields.Add(added);
+                return;
+            }
+            foreach (var row in rows)
+            {
+                row.Value = value;
+                row.ValueType = type;
+                row.SourceKind = selected.DataSourceKind!;
+                row.SourceIdentity = selected.SourceIdentity;
+                row.SourceLabel = selected.DataSourceLabel!;
+                row.PolicyKey = selected.PolicyKey;
+                row.PolicyVersion = selected.PolicyVersion;
+            }
         }
     }
 
