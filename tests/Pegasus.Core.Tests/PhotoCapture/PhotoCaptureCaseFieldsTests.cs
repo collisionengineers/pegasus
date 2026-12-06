@@ -1,3 +1,4 @@
+using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using Pegasus.Core.Cases;
 using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.Vehicle;
@@ -72,7 +73,7 @@ public sealed class PhotoCaptureCaseFieldsTests
     public void AnExactMotReadingIsNotReplaced() =>
         Assert.False(PhotoCaptureCaseFields.Replaces(
             CaseDataFieldNames.VehicleMileage,
-            Source(CaseDataSourceKind.VehicleLookup, VehicleMileagePolicy.MethodKey),
+            Source(CaseDataSourceKind.VehicleLookup, CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey),
             hasConfirmed: false));
 
     [Theory]
