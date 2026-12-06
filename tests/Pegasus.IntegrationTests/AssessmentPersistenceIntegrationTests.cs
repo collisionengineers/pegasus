@@ -2415,7 +2415,25 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             await context.SaveChangesAsync();
         }
 
+        // The estimate holds the request while it is unread; the picture, with
+        // no outcome of its own, does not hold it once the estimate is read.
+        Assert.True((await TargetAsync()).DocumentsUnread);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.IsRecognisedEstimate, true), CancellationToken.None);
+        }
+
         Assert.False((await TargetAsync()).DocumentsUnread);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(item => item.Id == versionId)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(item => item.IsRecognisedEstimate, (bool?)null), CancellationToken.None);
+        }
 
         // A file still being filed is not yet read; one that failed to file never will be.
         await using (var context = await harness.Factory.CreateDbContextAsync())
