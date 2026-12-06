@@ -185,7 +185,7 @@ public sealed class RecogniseFiledEstimatesTests
 
         await Sweep(store).ExecuteAsync(1);
 
-        Assert.Equal(new[] { "reading", "recognised" }, store.Order);
+        Assert.Equal<string>(["reading", "recognised"], store.Order);
     }
 
     /// <summary>

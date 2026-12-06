@@ -812,7 +812,7 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(AutomaticRequestOutcome.Waiting, outcome);
         Assert.Equal(0, provider.Calls);
         Assert.Empty(store.Recorded);
-        Assert.Equal(new[] { "begin", "complete:Waiting" }, store.Steps);
+        Assert.Equal<string>(["begin", "complete:Waiting"], store.Steps);
     }
 
     /// <summary>
