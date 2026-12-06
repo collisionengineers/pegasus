@@ -157,11 +157,11 @@ internal static class WorkMileageWriter
         // the current row before replacing it, without rewriting old Cases in bulk.
         if (field is not null && standing is not null
             && !savedCandidates.Any(item => item.SourceIdentity == field.SourceIdentity
-                && item.Value == standing.Value && item.SourceKind == standing.Source.ToString()))
+                && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind)))
         {
             var local = context.WorkMileageCandidates.Local.FirstOrDefault(item => item.WorkId == workId
                 && item.SourceIdentity == field.SourceIdentity && item.Value == standing.Value
-                && item.SourceKind == standing.Source.ToString());
+                && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
             if (local is null)
             {
                 var sourceTime = await ExistingSourceTimeAsync(context, workId, field, offer.RecordedAtUtc ?? offer.ObservedAtUtc, cancellationToken);
@@ -212,7 +212,7 @@ internal static class WorkMileageWriter
         if (field is not null && standing is not null)
         {
             var retained = savedCandidates.FindLast(item => item.SourceIdentity == field.SourceIdentity
-                && item.Value == standing.Value && item.SourceKind == standing.Source.ToString());
+                && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
             if (retained is not null)
             {
                 standing = all.Find(item => item.Id == retained.Id) ?? standing;
