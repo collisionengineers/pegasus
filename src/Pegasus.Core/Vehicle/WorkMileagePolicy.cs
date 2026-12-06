@@ -67,16 +67,16 @@ public static class WorkMileagePolicy
                 && (standing is null || Rank(candidate.Source) <= Rank(standing.Source)))
             {
                 // D2: "If a dashboard reading agrees with one of them, that one fills automatically".
-                var dashboard = candidates.FirstOrDefault(other =>
+                var dashboards = candidates.Where(other =>
                     other.Source == MileageCandidateSource.Dashboard
                     && other.Qualifier == MileageCandidateQualifier.Reading
                     && other.Check != MileageCheckOutcome.Failed
-                    && IsForWork(other, state.Registration));
-                if (dashboard is not null && agrees(dashboard, candidate))
+                    && IsForWork(other, state.Registration)).ToArray();
+                if (dashboards.Any(dashboard => agrees(dashboard, candidate)))
                 {
                     return new(candidate, MileageDecisionReason.Selected);
                 }
-                if (dashboard is not null && standing is not null && agrees(dashboard, standing))
+                if (standing is not null && dashboards.Any(dashboard => agrees(dashboard, standing)))
                 {
                     return new(standing, MileageDecisionReason.Selected);
                 }

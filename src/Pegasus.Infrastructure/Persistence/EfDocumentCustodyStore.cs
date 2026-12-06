@@ -1436,7 +1436,8 @@ internal sealed class EfDocumentCustodyStore(
         // The origin receipt's retained bytes identify documents that arrived with the instruction.
         var originReceipt = snapshot.OriginIntakeReceiptId;
         var cameWithInstruction = originReceipt is not null && await context.IntakeAssets.AnyAsync(
-            item => item.IntakeReceiptId == originReceipt && item.ContentHash.ToLower() == version.Sha256.ToLower(),
+            item => item.IntakeReceiptId == originReceipt
+                && EF.Functions.Collate(item.ContentHash, "Latin1_General_100_CI_AS") == version.Sha256,
             cancellationToken);
         var observedAt = DateOnly.TryParseExact(reportDate, "yyyy-MM-dd",
             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedDate)
