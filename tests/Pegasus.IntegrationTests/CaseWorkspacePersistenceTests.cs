@@ -3133,7 +3133,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             await using var context = await harness.Factory.CreateDbContextAsync();
             var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
             var applied = await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
-                new WorkMileageOffer(source, value, VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence,
+                new WorkMileageOffer(source, value, VehicleMileageUnit.Miles,
+                    source == MileageCandidateSource.MotEstimate ? CaseDataCodes.VehicleLookup : CaseDataCodes.IntakeEvidence,
                     identity, label, identity, 1, now, "AB12CDE", Check: check), default);
             await context.SaveChangesAsync();
             return applied;
