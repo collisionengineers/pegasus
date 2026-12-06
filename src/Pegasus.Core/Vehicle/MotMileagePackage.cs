@@ -21,6 +21,21 @@ public static class MotMileagePackage
             OdometerResultType = item.OdometerResultType
         })];
 
+    /// <summary>Checks a reading at its own date using the shared approved range.</summary>
+    public static MotMileageRangeCheck Check(
+        IReadOnlyList<MotTestObservation> observations, WorkMileageCandidate candidate, DateOnly? firstRegisteredOn = null) =>
+        MotMileagePlausibilityPolicy.CheckRange(Observations(observations), Figure(candidate), firstRegisteredOn);
+
+    /// <summary>Checks whether two independently dated readings can both be right.</summary>
+    public static bool Agrees(WorkMileageCandidate reference, WorkMileageCandidate figure, decimal? ownMilesPerDay) =>
+        MotMileagePlausibilityPolicy.CheckRange(Figure(reference), Figure(figure), ownMilesPerDay).Outcome
+            == MotMileageRangeOutcome.Passed;
+
+    private static MotMileageFigure Figure(WorkMileageCandidate candidate) => new(
+        candidate.Value ?? throw new ArgumentException("The reading has no value.", nameof(candidate)),
+        (PackageUnit)(int)(candidate.Unit ?? throw new ArgumentException("The reading has no unit.", nameof(candidate))),
+        DateOnly.FromDateTime(candidate.ObservedAt.UtcDateTime));
+
     public static MotMileageEstimate Estimate(IReadOnlyList<MotTestObservation> observations, DateOnly asOf, DateOnly? firstRegisteredOn = null) =>
         MotMileageEstimationPolicy.Estimate(Observations(observations), asOf, firstRegisteredOn);
 
