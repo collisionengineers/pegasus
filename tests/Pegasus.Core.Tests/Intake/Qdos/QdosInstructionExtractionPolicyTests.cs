@@ -1049,6 +1049,71 @@ public sealed class QdosInstructionExtractionPolicyTests
         Assert.Equal("TOYOTA ALPHARD", Field(result, "Vehicle description").SuggestedValue);
     }
 
+    [Theory]
+    [InlineData("viewed", "Odometer 22404 Miles Viewed ", 22404L)]
+    [InlineData("plain", "Odometer 56842", 56842L)]
+    [InlineData("tax-column", "Odometer      56,870                     Tax Expiry       N/A", 56870L)]
+    [InlineData("colon", "Odometer: 123912 miles", 123912L)]
+    [InlineData("mileage", "Mileage : 129389 Miles\nAverage  Mileage  Of : 130000", 129389L)]
+    [InlineData("current", "No Current Mileage  72,583", 72583L)]
+    [InlineData("actual", "Actual Mileage: 3870", 3870L)]
+    [InlineData("extrapolated", "Odometer 58855 Miles Extrapolated\nfrom recent MOT ", null)]
+    [InlineData("estimated", "Odometer 145,000  ESTIMATED Tax Expiry N/A", null)]
+    [InlineData("based-on", "Odometer: 131,957 miles Based On MOT Condition: Fair", null)]
+    [InlineData("average", "Average  Mileage  Of : 130000", null)]
+    [InlineData("zero", "Speedo: 0 Miles", null)]
+    [InlineData("blank", "Speedo: Miles", null)]
+    public void ACompanionReportsMileageRowIsReadOnlyWhenItIsAReading(
+        string name,
+        string printed,
+        long? mileage)
+    {
+        Assert.NotEmpty(name);
+
+        var result = ExtractWithReport(printed);
+
+        Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    [Fact]
+    public void TwoFormColumnsOnOneLineWithNoCurrentMileageReadsAsCurrentMileage()
+    {
+        // Flattened two-column form: "Sustained Personal Injury: No" on the
+        // left and "Current Mileage: 72,583" on the right.
+        var result = ExtractWithReport(
+            "VAT Registered  No First Registered Keeper Yes No\n"
+            + "Sustained Personal\n"
+            + "Injury \n"
+            + "No Current Mileage  72,583");
+
+        Assert.Equal(72_583L, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    [Fact]
+    public void AReportSayingItsMileageIsFromTheMotOnALaterPageSuppliesNone()
+    {
+        var result = new QdosInstructionExtractionPolicy().Extract(
+            ReadableWithCompanions(
+                [new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 1", "Our Client\u2019s Vehicle: TOYOTA ALPHARD")],
+                new(IntakeEvidenceSource.PdfContent, "report.pdf, page 1", "Speedo: 72850 Miles"),
+                new(
+                    IntakeEvidenceSource.PdfContent,
+                    "report.pdf, page 2",
+                    "calculated using an estimated mileage from the vehicles MOT\nhistory at the time of loss.")),
+            ProcessedAtUtc,
+            QdosContext);
+
+        Assert.Null(Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    private static InstructionExtractionResult ExtractWithReport(string printed) =>
+        new QdosInstructionExtractionPolicy().Extract(
+            ReadableWithCompanions(
+                [new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 1", "Our Client\u2019s Vehicle: TOYOTA ALPHARD")],
+                new IntakeContentFragment(IntakeEvidenceSource.PdfContent, "report.pdf, page 1", printed)),
+            ProcessedAtUtc,
+            QdosContext);
+
     [Fact]
     public void ACompanionReportSuppliesItsMileageAndRegistration()
     {

@@ -420,6 +420,8 @@ public sealed class AudatexEstimatePdfParserTests
     [InlineData("not-known", "Not Known", null, null)]
     [InlineData("no-unit", "34277", 34277L, "miles")]
     [InlineData("km", "51200 km", 51200L, "kilometres")]
+    [InlineData("kms", "51200 kms", 51200L, "kilometres")]
+    [InlineData("zero", "0 miles", null, null)]
     public void ReadsTheOdometerAsPrinted(string name, string odometer, long? mileage, string? unit)
     {
         Assert.NotEmpty(name);

@@ -2,12 +2,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -291,6 +293,7 @@ public sealed class EfCaseAcceptanceStore(
                 context, receipt, principal.Code, instructionText, cancellationToken),
             await CaseDataSnapshotFactory.EstablishRepairerAsync(
                 context, receipt, principal.Code, instructionText, cancellationToken));
+        WorkMileageWriter.RecordAtCreation(context, dataSnapshot, acceptedAtUtc);
         // The mileage the original report states fills the accepted data's
         // empty mileage before the gate reads it, and the report's date is the
         // Audit's Inspection date.
@@ -301,11 +304,23 @@ public sealed class EfCaseAcceptanceStore(
                 reportReading,
                 standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
                 standaloneAuditEvidence.OriginalReportAsset.FileName);
-            OriginalReportPrefillWriter.FillMileage(
-                dataSnapshot,
-                reportReading,
-                standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
-                standaloneAuditEvidence.OriginalReportAsset.FileName);
+            if (reportReading is not null && (reportReading.Mileage is not null || reportReading.CandidateMileage is not null || reportReading.MileageRawText is not null))
+            {
+                var reportUnit = WorkMileageWriter.ParseUnit(reportReading.CandidateMileageUnit ?? reportReading.MileageUnit);
+                var reportMileage = reportReading.CandidateMileage ?? reportReading.Mileage;
+                await WorkMileageWriter.OfferAsync(context, caseId, caseId, dataSnapshot.Fields,
+                    new WorkMileageOffer(MileageCandidateSource.Document, reportMileage, reportUnit,
+                        CaseDataCodes.IntakeEvidence, standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
+                        standaloneAuditEvidence.OriginalReportAsset.FileName,
+                        OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
+                        DateOnly.TryParseExact(reportReading.ReportDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var reportDate)
+                            ? new DateTimeOffset(reportDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
+                            : receipt.ReceivedAtUtc,
+                        reportReading.Registration, ArrivedWithInstruction: true,
+                        OriginalUnitText: reportReading.CandidateMileageUnit ?? reportReading.MileageUnit, RecordedAtUtc: acceptedAtUtc,
+                        Qualifier: WorkMileageWriter.ReportQualifier(reportMileage, reportReading.MileageRawText, reportReading.MileageNotReading),
+                        RawText: reportReading.MileageRawText, ReaderVersion: reportReading.MileageReaderVersion), cancellationToken);
+            }
         }
         // A new Case with no mileage is created Not ready on every route, the
         // automatic one included, and so is one with no registration,

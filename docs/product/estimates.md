@@ -340,7 +340,7 @@ Rules:
 
 - Page one prints the producing company above the assessment number, and
   the vehicle details print `VIN Number:` and `Odometer:` (a reading with its
-  unit, or `Not Known`). A value is read only from the details' own column,
+  unit, or `Not Known`; zero is no reading). A value is read only from the details' own column,
   never from the Model Specs beside it, and a value printed twice differently
   is not read.
 - Neither value replaces one the Case holds, a lookup's included. A filled

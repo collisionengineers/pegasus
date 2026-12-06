@@ -155,9 +155,41 @@ public sealed class EfPhotoCaptureCaseWriter(
         var caseDataFields = await context.CaseDataFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
+        var mileageFact = caseDataFields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        var beforeMileage = mileageFact is null ? null : new ReplacedFact(
+            mileageFact.FieldName, mileageFact.Value, mileageFact.SourceKind, mileageFact.PolicyKey);
+        var unitFact = caseDataFields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+        var beforeUnit = unitFact is null ? null : new ReplacedFact(
+            unitFact.FieldName, unitFact.Value, unitFact.SourceKind, unitFact.PolicyKey);
+        var registration = EfVehicleWorkflowStore.CurrentRegistration(
+            caseDataFields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
+                .Select(item => (item.ValueKind, item.Value)));
+        var mileageApplied = values.TryGetValue(CaseDataFieldNames.VehicleMileage, out var mileageText)
+            && long.TryParse(mileageText, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var mileage)
+            && await WorkMileageWriter.OfferAsync(context, caseId, workId, caseDataFields,
+                new WorkMileageOffer(MileageCandidateSource.PhotoLink, mileage, VehicleMileageUnit.Miles,
+                    CaseDataCodes.PhotoLink, captureId.ToString("D"), sourceLabel,
+                    PhotoCaptureCaseFields.PolicyKey, PhotoCaptureCaseFields.PolicyVersion, now, registration),
+                cancellationToken);
         var (filled, replaced) = FillCaseData(context, caseDataFields, workId, values, captureId, sourceLabel);
+        if (mileageApplied)
+        {
+            filled.Add(CaseDataFieldNames.VehicleMileage);
+            filled.Add(CaseDataFieldNames.VehicleMileageUnit);
+            if (beforeMileage is not null)
+            {
+                replaced.Add(beforeMileage);
+            }
+            if (beforeUnit is not null)
+            {
+                replaced.Add(beforeUnit);
+            }
+        }
         if (filled.Count == 0)
         {
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return [];
         }
 
@@ -238,10 +270,8 @@ public sealed class EfPhotoCaptureCaseWriter(
     /// <summary>
     /// The fields filled, by name, and the facts among them that were
     /// replaced rather than filled into an empty field. A field fills where the Case holds neither
-    /// an extracted fact nor a confirmed value; a filled mileage brings its
-    /// unit, as a looked-up one does. A typed mileage replaces the DVSA
-    /// estimate, and only that, in its own fact row and its unit's.
-    /// (<see cref="PhotoCaptureCaseFields.Replaces"/>).
+    /// an extracted fact nor a confirmed value. Mileage itself is decided by
+    /// <see cref="WorkMileageWriter"/>.
     /// </summary>
     private static (List<string> Filled, List<ReplacedFact> Replaced) FillCaseData(
         PegasusDbContext context,
@@ -258,27 +288,10 @@ public sealed class EfPhotoCaptureCaseWriter(
         {
             var fact = caseDataFields.Find(item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Fact);
             if (string.IsNullOrWhiteSpace(value)
-                || !PhotoCaptureCaseFields.Replaces(
-                    fieldName,
-                    fact is null ? null : EfCaseDataStore.Source(fact),
+                || !VehicleLookupFillPolicy.Fills(
+                    fact is not null,
                     caseDataFields.Exists(item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Confirmed)))
             {
-                return;
-            }
-
-            if (fact is not null)
-            {
-                // The DVSA estimate's own row takes the typed reading, so the
-                // Case holds one mileage fact.
-                replaced.Add(new ReplacedFact(fact.FieldName, fact.Value, fact.SourceKind, fact.PolicyKey));
-                fact.ValueType = valueType;
-                fact.Value = value.Trim();
-                fact.SourceKind = CaseDataCodes.PhotoLink;
-                fact.SourceIdentity = captureId.ToString("D");
-                fact.SourceLabel = sourceLabel;
-                fact.PolicyKey = PhotoCaptureCaseFields.PolicyKey;
-                fact.PolicyVersion = PhotoCaptureCaseFields.PolicyVersion;
-                filled.Add(fieldName);
                 return;
             }
 
@@ -302,6 +315,10 @@ public sealed class EfPhotoCaptureCaseWriter(
 
         foreach (var (fieldName, value) in values.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
+            if (fieldName == CaseDataFieldNames.VehicleMileage)
+            {
+                continue;
+            }
             Fill(fieldName, fieldName switch
             {
                 CaseDataFieldNames.VehicleMileage => CaseDataCodes.Integer,

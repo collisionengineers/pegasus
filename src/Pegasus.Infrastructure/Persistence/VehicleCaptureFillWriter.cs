@@ -60,15 +60,33 @@ internal sealed partial class EfVehicleCaptureFill(
                 caseDataFields
                     .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
                     .Select(item => (item.ValueKind, item.Value)));
+            var sourceReceivedAt = await context.IntakeReceipts.Where(item => item.Id == reading.ReceiptId)
+                .Select(item => (DateTimeOffset?)item.ReceivedAtUtc).SingleOrDefaultAsync(cancellationToken) ?? now;
+            var mileageApplied = reading.Mileage is { } mileage
+                && await WorkMileageWriter.OfferAsync(context, caseId, workId, caseDataFields,
+                    new WorkMileageOffer(MileageCandidateSource.Document, mileage, VehicleMileageUnit.Miles,
+                        CaseDataCodes.IntakeEvidence, reading.IntakeAssetId.ToString("D"), reading.SourceLabel,
+                        VehicleCaptureFill.PolicyKey, VehicleCaptureFill.PolicyVersion, sourceReceivedAt, reading.Registration,
+                        RecordedAtUtc: now),
+                    cancellationToken);
             if (!string.Equals(registration, reading.Registration, StringComparison.Ordinal))
             {
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 return;
             }
 
             var facts = FillCaseData(context, caseDataFields, workId, reading);
+            if (mileageApplied)
+            {
+                facts.Add(CaseDataFieldNames.VehicleMileage);
+                facts.Add(CaseDataFieldNames.VehicleMileageUnit);
+            }
             var vinFilled = await FillVinAsync(context, workId, reading.Vin, now, cancellationToken);
             if (facts.Count == 0 && vinFilled is null)
             {
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 return;
             }
 
@@ -185,6 +203,10 @@ internal sealed partial class EfVehicleCaptureFill(
 
         foreach (var (fieldName, value) in VehicleCaptureFill.CaseDataValues(reading))
         {
+            if (fieldName == CaseDataFieldNames.VehicleMileage)
+            {
+                continue;
+            }
             Fill(fieldName, fieldName switch
             {
                 CaseDataFieldNames.VehicleMileage => CaseDataCodes.Integer,

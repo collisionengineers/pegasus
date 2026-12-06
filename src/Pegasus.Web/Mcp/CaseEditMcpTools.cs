@@ -321,6 +321,7 @@ internal sealed class CaseEditMcpTools(
                                 Overview = overview,
                                 Inspection = inspection,
                                 Vehicle = vehicle,
+                                MileageTyped = vehicleMileage is not null,
                                 Report = report,
                             },
                             cancellationToken);

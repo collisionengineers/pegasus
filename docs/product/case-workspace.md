@@ -276,10 +276,11 @@ report's own, a Held Case included; otherwise the first that applies:
   keeps it.
 - Due by is the exception: staff's override of the instruction's deadline;
   emptying it brings the instruction's deadline back.
-- A system fill never overwrites a value staff or the Automation Actor
-  recorded and never fills a box staff emptied. A field still showing its
-  value from before a fill keeps the fill; a different value typed over it is
-  refused until the page catches up.
+- System mileage sources follow the work's
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage).
+  An explicit staff clear stays empty. An unchanged mileage posted by an old
+  page does not undo a system fill; an explicitly typed value is staff's,
+  even when it matches an existing number.
 
 ## Section rules
 

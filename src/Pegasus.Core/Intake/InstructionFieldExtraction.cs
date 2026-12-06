@@ -957,7 +957,13 @@ internal static partial class InstructionFieldEngine
             return null;
         }
 
-        var normalized = MileageSuffixRegex().Replace(value, string.Empty);
+        var normalized = MileageSuffixRegex().Replace(value.Trim(), string.Empty)
+            .Replace(" ", string.Empty, StringComparison.Ordinal);
+        if (normalized.EndsWith(".0", StringComparison.Ordinal))
+        {
+            normalized = normalized[..^2];
+        }
+
         return long.TryParse(
             normalized,
             NumberStyles.AllowThousands,
@@ -973,7 +979,7 @@ internal static partial class InstructionFieldEngine
     [GeneratedRegex(@"(?<=\d)(?:st|nd|rd|th)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex OrdinalDaySuffixRegex();
 
-    [GeneratedRegex(@"^\s*(?:\d+|\d{1,3}(?:,\d{3})+)\s*(?:miles?|mi)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"^\s*(?:\d{1,3}(?:,\d{3})+|\d{1,3}(?: \d{3})+|\d+)(?:\.0)?\s*(?:" + DocumentMileage.UnitPattern + @"\.?)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex MileageRegex();
 
     [GeneratedRegex("^[A-Z0-9]+$", RegexOptions.CultureInvariant, 100)]
@@ -997,6 +1003,6 @@ internal static partial class InstructionFieldEngine
     [GeneratedRegex(@"[\s-]", RegexOptions.CultureInvariant, 100)]
     private static partial Regex WhitespaceHyphenRegex();
 
-    [GeneratedRegex(@"(?i)\s*(?:miles?|mi)\s*$", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"(?i)\s*(?:kilomet(?:re|er)s?|kms?|miles?|mls|mi)\.?$", RegexOptions.CultureInvariant, 100)]
     private static partial Regex MileageSuffixRegex();
 }

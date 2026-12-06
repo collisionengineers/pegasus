@@ -1,0 +1,74 @@
+namespace Pegasus.Core.Vehicle;
+
+/// <summary>One independently sourced figure for one work.</summary>
+public sealed record WorkMileageCandidate(
+    Guid Id,
+    MileageCandidateSource Source,
+    long? Value,
+    VehicleMileageUnit? Unit,
+    DateTimeOffset ObservedAt,
+    string? Registration,
+    MileageCandidateQualifier Qualifier,
+    MileageCheckOutcome Check,
+    bool ArrivedWithInstruction = false);
+
+public enum MileageCandidateSource
+{
+    Staff,
+    Document,
+    Dashboard,
+    ExactMot,
+    PhotoLink,
+    MotEstimate
+}
+
+public enum MileageCandidateQualifier
+{
+    Reading,
+    Estimated,
+    Extrapolated,
+    Researched,
+    NotReading,
+    Zero,
+    Blank
+}
+
+public enum MileageCheckOutcome
+{
+    NotCheckedYet,
+    Passed,
+    Failed,
+    CannotCheck
+}
+
+public enum MileageDecisionReason
+{
+    None,
+    StaffCleared,
+    StaffValue,
+    StaffUnit,
+    ReportSent,
+    NoCandidate,
+    NotAReading,
+    DifferentRegistration,
+    UncheckedDashboard,
+    ConflictingReadings,
+    LookupUnavailable,
+    NoMotHistory,
+    NoUsableReadings,
+    QualifiedRange,
+    LowerRank,
+    Selected
+}
+
+public sealed record WorkMileageState(
+    WorkMileageCandidate? Standing,
+    bool StaffCleared,
+    bool ReportSent,
+    string? Registration,
+    bool StaffAction = false,
+    VehicleMileageUnit? StaffUnit = null);
+
+public sealed record WorkMileageDecision(
+    WorkMileageCandidate? Standing,
+    MileageDecisionReason Reason);

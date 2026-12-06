@@ -1097,7 +1097,7 @@ public interface IPhotoCaptureCaseWriter
     /// Fills each named Case field that holds neither an extracted fact nor a
     /// confirmed value, as a Fact with "Photo link" provenance; returns the
     /// field names it filled. Nothing already on the Case is replaced, except
-    /// a mileage that is the DVSA estimate (<see cref="PhotoCaptureCaseFields.Replaces"/>).
+    /// a mileage that is the DVSA estimate (<see cref="Pegasus.Core.Vehicle.WorkMileagePolicy"/>).
     /// </summary>
     Task<IReadOnlyList<string>> FillEmptyFieldsAsync(
         Guid caseId,

@@ -101,6 +101,61 @@ public sealed class CreateAuditPersistenceTests
         await AssertTheAuditIsAFullCopyAsync(context, harness, audit.Id);
     }
 
+    [Fact]
+    public async Task TheSentBoundaryBelongsToEachWork()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("mileage-sent-boundary"), default);
+        await using var context = await harness.ContextAsync();
+        Assert.True(await WorkMileageSentBoundary.HasSentReportAsync(context, harness.CaseId, harness.CaseId, default));
+        Assert.False(await WorkMileageSentBoundary.HasSentReportAsync(context, harness.CaseId, result.AuditWorkId, default));
+    }
+
+    [Fact]
+    public async Task CreateAuditCopiesMileageCandidatesAndTheirDecisionsToItsOwnWork()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var candidateId = Guid.NewGuid();
+        var now = DateTimeOffset.Parse("2026-11-01T10:00:00+00:00", System.Globalization.CultureInfo.InvariantCulture);
+        await using (var context = await harness.ContextAsync())
+        {
+            context.WorkMileageCandidates.Add(new()
+            {
+                Id = candidateId,
+                WorkId = harness.CaseId,
+                SourceKind = "Document",
+                Rank = 2,
+                SourceIdentity = "report-1",
+                Occurrence = "page-1",
+                Value = 42_000,
+                Unit = "Miles",
+                ObservedAtUtc = now,
+                Qualifier = "Reading",
+                Registration = "AA11AAA",
+                PolicyKey = "test-report",
+                PolicyVersion = 1
+            });
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = candidateId, Sequence = 1,
+                CheckOutcome = "NotCheckedYet", Decision = "Standing", DecidedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("copy-mileage"), default);
+
+        await using var after = await harness.ContextAsync();
+        var copied = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == result.AuditWorkId);
+        Assert.NotEqual(candidateId, copied.Id);
+        Assert.Equal(42_000, copied.Value);
+        Assert.Equal("Miles", copied.Unit);
+        var decision = await after.WorkMileageDecisions.SingleAsync(item => item.CandidateId == copied.Id);
+        Assert.Equal("NotCheckedYet", decision.CheckOutcome);
+        Assert.Equal("Standing", decision.Decision);
+        Assert.True(await after.WorkMileageCandidates.AnyAsync(item => item.Id == candidateId));
+    }
+
     /// <summary>
     /// A Total loss Inspection: the Audit
     /// keeps every guide card with its values but has no valuation Selected,

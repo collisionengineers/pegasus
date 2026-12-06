@@ -157,6 +157,7 @@ public sealed class EfManualCaseCreationStore(
         var snapshot = CaseDataSnapshotFactory.CreateManual(
             caseEntity, evaluation, now);
         CaseDataFieldWriter.ApplyEditableData(context, snapshot, request.Data, request.Actor, now);
+        WorkMileageWriter.RecordAtCreation(context, snapshot, now);
         // A Case entered by hand is received when it is created; a date the
         // creator typed stands instead. A standalone Audit waits for its
         // original report's date.
