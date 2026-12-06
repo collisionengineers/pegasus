@@ -7,10 +7,10 @@ namespace Pegasus.Core.ImageIntake;
 public static class DashboardPhotoLabels
 {
     public static bool IsDashboard(PhotoCaptureItemKind? kind, string? principalCode, string? fileName) =>
-        kind == PhotoCaptureItemKind.Dashboard || principalCode?.ToUpperInvariant() switch
+        kind == PhotoCaptureItemKind.Dashboard || (principalCode?.ToUpperInvariant() switch
         {
             "QDOS" => QdosInstructionExtractionPolicy.NamesDashboardPhoto(fileName),
             "AMS" => AmsInstructionExtractionPolicy.NamesDashboardPhoto(fileName),
             _ => false
-        };
+        });
 }
