@@ -366,6 +366,7 @@ public sealed class WorkMileagePolicyTests
         var photo = Candidate(source, 10_000) with { Check = check };
         var document = Candidate(MileageCandidateSource.Document, 10_000) with { Check = MileageCheckOutcome.Passed };
         Assert.Null(WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [photo], Agree).Standing);
+        Assert.Null(WorkMileagePolicy.Decide(new(photo, false, false, "AA11AAA"), [photo], Agree).Standing);
         Assert.Equal(document.Id, WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [photo, document], Agree).Standing?.Id);
     }
 

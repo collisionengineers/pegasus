@@ -53,6 +53,18 @@ public sealed class DashboardPhotoReaderTests
         Assert.True(sink.Readings[1].LabelledDashboard);
     }
 
+    [Fact]
+    public async Task AnUnlabelledPhotoIsReadAndOfferedWithItsLabelState()
+    {
+        var sink = new FakeSink();
+        var reader = new DashboardPhotoReader(new(true), new FakeEngine(), new FakeReadings(),
+            new FakeLabels(false), new FakeArtifacts(), sink);
+        await reader.ReadAsync(Receipt(), Asset(), CancellationToken.None);
+        var reading = Assert.Single(sink.Readings);
+        Assert.False(reading.LabelledDashboard);
+        Assert.Equal(35511, reading.Figure);
+    }
+
     private static IntakeAssetRecord Asset() => new(
         Guid.NewGuid(), "attachment", "dashboard.jpg", "image/jpeg", IntakeAssetKind.Attachment,
         IntakeAssetDisposition.Attachment, Image.Length, Convert.ToHexString(SHA256.HashData(Image)),
@@ -73,9 +85,9 @@ public sealed class DashboardPhotoReaderTests
         }
     }
 
-    private sealed class FakeLabels : IDashboardPhotoLabelLookup
+    private sealed class FakeLabels(bool labelled = true) : IDashboardPhotoLabelLookup
     {
-        public Task<bool> IsDashboardCaptureAsync(IntakeReceipt receipt, Guid assetId, CancellationToken cancellationToken) => Task.FromResult(true);
+        public Task<bool> IsDashboardCaptureAsync(IntakeReceipt receipt, Guid assetId, CancellationToken cancellationToken) => Task.FromResult(labelled);
         public Task<string?> FindPrincipalCodeAsync(IntakeReceipt receipt, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
     }
 

@@ -28,6 +28,47 @@ public sealed class VehicleLookupGapFillTests
     private static readonly DateTimeOffset FixedUtcNow =
         new(2026, 8, 22, 18, 47, 0, TimeSpan.Zero);
 
+    [Theory]
+    [InlineData(false, 125000L, MileageCheckOutcome.NotCheckedYet)]
+    [InlineData(true, 125000L, MileageCheckOutcome.Passed)]
+    [InlineData(true, 5000L, MileageCheckOutcome.Failed)]
+    public async Task UnlabelledPhotoIsRetainedAndOnlyFillsAfterItsMotCheck(
+        bool hasHistory, long figure, MileageCheckOutcome expectedCheck)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        if (hasHistory) await RecordLookupAsync(database, caseId);
+        var assetId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.UnlabelledPhoto, figure, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, assetId.ToString("D"), "photo.jpg", "dashboard-mileage", 1,
+                    FixedUtcNow, FixtureRegistration, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1",
+                    ReadingDateSource: "ReceiptReceived"), CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        await using var verify = await database.CreateContextAsync();
+        var candidate = await verify.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetId.ToString("D"));
+        var decision = await verify.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal(MileageCandidateSource.UnlabelledPhoto.ToString(), candidate.SourceKind);
+        Assert.Equal(figure, candidate.Value);
+        Assert.Equal("Miles", candidate.Unit);
+        Assert.Equal("ReceiptReceived", candidate.ReadingDateSource);
+        Assert.Equal(expectedCheck.ToString(), decision.CheckOutcome);
+        if (hasHistory)
+        {
+            Assert.NotNull(decision.CheckVerdict);
+            Assert.NotNull(decision.FloorMiles);
+            Assert.NotNull(decision.CeilingMiles);
+        }
+        var fieldsAfter = await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        var accepted = CaseDataFieldValues.Accepted(fieldsAfter, CaseDataFieldNames.VehicleMileage);
+        Assert.Equal(expectedCheck == MileageCheckOutcome.Passed ? figure.ToString(CultureInfo.InvariantCulture) : null, accepted);
+    }
+
     /// <summary>The day every fixture answer is retrieved, which its MOT mileage estimate stands for.</summary>
     private static readonly DateOnly FixtureRetrievedOn = DateOnly.FromDateTime(FixedUtcNow.UtcDateTime);
 
