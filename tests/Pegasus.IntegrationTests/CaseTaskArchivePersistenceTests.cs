@@ -316,6 +316,18 @@ public sealed class CaseTaskArchivePersistenceTests
     }
 
     [Fact]
+    public async Task DashboardWorkDoesNotHoldUpArchiveInAnyState()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var request = await PrepareArchiveRequestAsync(harness, "dashboard-work");
+        foreach (var state in new[] { "completed", "pending", "failed" })
+            _ = await harness.AddExternalWorkAsync(harness.TaskCaseId, state, ExternalWorkKinds.DashboardPhoto);
+
+        var archived = await harness.ArchiveCase.ExecuteAsync(request, default);
+        Assert.NotNull(archived.Archive);
+    }
+
+    [Fact]
     public async Task ArchiveFailsClosedForAnUnknownExternalWorkKindEvenWhenCompleted()
     {
         await using var harness = await Harness.CreateAsync();

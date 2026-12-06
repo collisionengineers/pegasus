@@ -31,7 +31,7 @@ public sealed class OnnxVrmRecognitionEngine : IVrmRecognitionEngine, IDisposabl
     /// as a technical failure before any pixel is allocated. Fifty megapixels
     /// (~200 MB decoded RGBA) clears every ordinary phone photograph.
     /// </summary>
-    private const long MaximumDecodedPixels = 50_000_000;
+    internal const long MaximumDecodedPixels = 50_000_000;
 
     /// <summary>
     /// The most plates one image sends to the recogniser (the Worker's bound of three),

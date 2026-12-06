@@ -6,6 +6,7 @@ public sealed class MileageWipeClassificationTests
     [InlineData("WorkMileageCandidates")]
     [InlineData("WorkMileageDecisions")]
     [InlineData("WorkMileageEmptyStates")]
+    [InlineData("DashboardMileageReadings")]
     public void MileageLedgerIsClassifiedAsWipedCaseData(string table)
     {
         var script = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "scripts", "Invoke-IntakeDataWipe.ps1"));

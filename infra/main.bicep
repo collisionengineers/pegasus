@@ -22,6 +22,9 @@ param webActivation string = 'disabled'
 @description('Fail-closed Worker activation. Only approved-live-worker enables the five production functions.')
 param workerActivation string = 'disabled'
 
+@description('Dashboard photograph reader for both Web and Worker. Remains off until the operator approves its measured accuracy.')
+param dashboardReaderEnabled bool = false
+
 @allowed([
   'disabled'
   'approved'
@@ -121,6 +124,7 @@ module platform 'modules/platform.bicep' = if (activationAllowed) {
   name: 'pegasus-prod'
   scope: resourceGroup
   params: {
+    dashboardReaderEnabled: dashboardReaderEnabled
     location: location
     webLocation: empty(webLocation) ? location : webLocation
     tags: commonTags

@@ -705,7 +705,8 @@ public sealed class ImageIntakeAutomation(
         // reused rather than recomputed.
         var recordedByAsset = (await suggestionStore.ListForReceiptAsync(receipt.Id, cancellationToken))
             .ToDictionary(suggestion => suggestion.IntakeAssetId);
-        var selectedAssets = InstructionEvidenceImages.Select(assets);
+        var assetList = assets.ToArray();
+        var selectedAssets = InstructionEvidenceImages.Select(assetList);
         var results = new List<ImageVrmSuggestion>(selectedAssets.Count);
         foreach (var asset in selectedAssets)
         {

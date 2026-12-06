@@ -585,6 +585,16 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                     cancellationToken);
                 break;
 
+            case ExternalWorkKinds.DashboardPhoto:
+                if (work.CaseId is { } photoCaseId
+                    && EfDashboardPhotoWorkStore.TryParseKey(work.OperationKey, out var keyCaseId, out var photoAssetId)
+                    && keyCaseId == photoCaseId)
+                    await EfDashboardPhotoWorkStore.RecordFailureAsync(context, photoCaseId, photoAssetId,
+                        Pegasus.Core.ImageIntake.DashboardDeclineReason.RecognitionFailure, cancellationToken);
+                CompletePoisonReplay(work, failedAtUtc);
+                work.ExternalReceipt = "queue_poisoned";
+                break;
+
             default:
                 FailWork(
                     work,
@@ -747,6 +757,16 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                     failureCode,
                     failureReason,
                     cancellationToken);
+                break;
+
+            case ExternalWorkKinds.DashboardPhoto:
+                if (work.CaseId is { } photoCaseId
+                    && EfDashboardPhotoWorkStore.TryParseKey(work.OperationKey, out var keyCaseId, out var photoAssetId)
+                    && keyCaseId == photoCaseId)
+                    await EfDashboardPhotoWorkStore.RecordFailureAsync(context, photoCaseId, photoAssetId,
+                        Pegasus.Core.ImageIntake.DashboardDeclineReason.RecognitionFailure, cancellationToken);
+                CompletePoisonReplay(work, failedAtUtc);
+                work.ExternalReceipt = failureCode;
                 break;
 
             default:

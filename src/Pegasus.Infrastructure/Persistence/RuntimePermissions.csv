@@ -38,6 +38,7 @@ pegasus_web_runtime_role,D,DELETE,CaseWorks
 pegasus_web_runtime_role,D,DELETE,Cases
 pegasus_web_runtime_role,D,DELETE,ClassifierRunItems
 pegasus_web_runtime_role,D,DELETE,ClassifierRuns
+pegasus_web_runtime_role,D,DELETE,DashboardMileageReadings
 pegasus_web_runtime_role,D,DELETE,DocumentContentCacheEntries
 pegasus_web_runtime_role,D,DELETE,DocumentOccurrences
 pegasus_web_runtime_role,D,DELETE,DocumentVersions
@@ -193,6 +194,7 @@ pegasus_web_runtime_role,G,INSERT,Cases
 pegasus_web_runtime_role,G,INSERT,ClassifierRunItems
 pegasus_web_runtime_role,G,INSERT,ClassifierRuns
 pegasus_web_runtime_role,G,INSERT,ContactPrincipalLinks
+pegasus_web_runtime_role,G,INSERT,DashboardMileageReadings
 pegasus_web_runtime_role,G,INSERT,DocumentContentCacheEntries
 pegasus_web_runtime_role,G,INSERT,DocumentOccurrenceTags
 pegasus_web_runtime_role,G,INSERT,DocumentOccurrences
@@ -319,6 +321,7 @@ pegasus_web_runtime_role,G,SELECT,Cases
 pegasus_web_runtime_role,G,SELECT,ClassifierRunItems
 pegasus_web_runtime_role,G,SELECT,ClassifierRuns
 pegasus_web_runtime_role,G,SELECT,ContactPrincipalLinks
+pegasus_web_runtime_role,G,SELECT,DashboardMileageReadings
 pegasus_web_runtime_role,G,SELECT,DocumentContentCacheEntries
 pegasus_web_runtime_role,G,SELECT,DocumentOccurrenceTags
 pegasus_web_runtime_role,G,SELECT,DocumentOccurrences
@@ -539,6 +542,7 @@ pegasus_worker_runtime_role,D,DELETE,Cases
 pegasus_worker_runtime_role,D,DELETE,ClassifierRunItems
 pegasus_worker_runtime_role,D,DELETE,ClassifierRuns
 pegasus_worker_runtime_role,D,DELETE,ContactPrincipalLinks
+pegasus_worker_runtime_role,D,DELETE,DashboardMileageReadings
 pegasus_worker_runtime_role,D,DELETE,DocumentOccurrenceTags
 pegasus_worker_runtime_role,D,DELETE,DocumentOccurrences
 pegasus_worker_runtime_role,D,DELETE,DocumentVersions
@@ -660,6 +664,7 @@ pegasus_worker_runtime_role,G,INSERT,CaseWorkflowEvents
 pegasus_worker_runtime_role,G,INSERT,CaseWorkflows
 pegasus_worker_runtime_role,G,INSERT,CaseWorks
 pegasus_worker_runtime_role,G,INSERT,Cases
+pegasus_worker_runtime_role,G,INSERT,DashboardMileageReadings
 pegasus_worker_runtime_role,G,INSERT,DocumentContentCacheEntries
 pegasus_worker_runtime_role,G,INSERT,DocumentOccurrenceTags
 pegasus_worker_runtime_role,G,INSERT,DocumentOccurrences
@@ -742,6 +747,7 @@ pegasus_worker_runtime_role,G,SELECT,CaseWorkflows
 pegasus_worker_runtime_role,G,SELECT,CaseWorks
 pegasus_worker_runtime_role,G,SELECT,Cases
 pegasus_worker_runtime_role,G,SELECT,ContactPrincipalLinks
+pegasus_worker_runtime_role,G,SELECT,DashboardMileageReadings
 pegasus_worker_runtime_role,G,SELECT,DocumentContentCacheEntries
 pegasus_worker_runtime_role,G,SELECT,DocumentOccurrenceTags
 pegasus_worker_runtime_role,G,SELECT,DocumentOccurrences

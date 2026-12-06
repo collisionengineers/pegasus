@@ -30,7 +30,8 @@ internal sealed record WorkMileageOffer(
     string? ReaderVersion = null,
     string? CheckVerdict = null,
     long? FloorMiles = null,
-    long? CeilingMiles = null);
+    long? CeilingMiles = null,
+    string? ReadingDateSource = null);
 
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
@@ -200,7 +201,7 @@ internal static class WorkMileageWriter
                 ? MileageCandidateQualifier.Zero : offer.Qualifier,
             offer.Check, offer.ArrivedWithInstruction);
         decimal? ownMilesPerDay = null;
-        if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink
+        if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink
             && candidate.Value is > 0 && candidate.Unit is not null && candidate.Qualifier == MileageCandidateQualifier.Reading
             && offer.Check == MileageCheckOutcome.NotCheckedYet && registration is not null
             && (string.IsNullOrWhiteSpace(candidate.Registration)
@@ -359,6 +360,16 @@ internal static class WorkMileageWriter
         var decision = WorkMileagePolicy.Decide(state, all, (left, right) =>
             MotMileagePackage.Agrees(left, right, ownMilesPerDay));
         var selected = decision.Standing?.Id == candidate.Id;
+        var conflictingPhotos = candidate.Source is MileageCandidateSource.Dashboard
+            || (candidate.Source == MileageCandidateSource.UnlabelledPhoto
+                && candidate.Check == MileageCheckOutcome.Passed && candidate.Unit is not null)
+            ? all.Where(item => item.Id != candidate.Id && item.Source == candidate.Source
+                && item.Value is > 0 && candidate.Value is > 0
+                && string.Equals(item.Registration, candidate.Registration, StringComparison.OrdinalIgnoreCase)
+                && (item.Source != MileageCandidateSource.UnlabelledPhoto
+                    || (item.Check == MileageCheckOutcome.Passed && item.Unit is not null))
+                && !MotMileagePackage.Agrees(item, candidate, ownMilesPerDay)).ToArray()
+            : [];
         if (reconsiderCandidateId is null) context.WorkMileageCandidates.Add(new()
         {
             Id = candidate.Id,
@@ -373,6 +384,7 @@ internal static class WorkMileageWriter
             Unit = candidate.Unit?.ToString(),
             RawText = offer.RawText,
             ObservedAtUtc = candidate.ObservedAt,
+            ReadingDateSource = offer.ReadingDateSource,
             Qualifier = candidate.Qualifier.ToString(),
             Registration = candidate.Registration,
             ArrivedWithInstruction = candidate.ArrivedWithInstruction,
@@ -390,9 +402,23 @@ internal static class WorkMileageWriter
             CeilingMiles = offer.CeilingMiles,
             ObservationId = offer.ObservationId,
             Decision = sent ? "RecordedAfterReportSent" : selected ? "Standing" : "Held",
-            DecisionReason = decision.Reason.ToString(),
+            DecisionReason = conflictingPhotos.Length > 0 ? MileageDecisionReason.ConflictingReadings.ToString() : decision.Reason.ToString(),
             DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
         });
+        foreach (var conflicting in conflictingPhotos)
+        {
+            var previous = outcomes.Find(item => item.CandidateId == conflicting.Id);
+            if (previous is null || previous.Decision == "RecordedAfterReportSent") continue;
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = conflicting.Id, Sequence = previous.Sequence + 1,
+                CheckOutcome = previous.CheckOutcome, CheckReason = previous.CheckReason,
+                CheckVerdict = previous.CheckVerdict, FloorMiles = previous.FloorMiles,
+                CeilingMiles = previous.CeilingMiles, ObservationId = previous.ObservationId,
+                Decision = "Held", DecisionReason = MileageDecisionReason.ConflictingReadings.ToString(),
+                DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
+            });
+        }
         // The policy may select a retained dashboard reading when it resolves
         // a conflict. Apply that reading with its own provenance, not the
         // provenance of the arrival that caused the re-evaluation.
@@ -434,7 +460,8 @@ internal static class WorkMileageWriter
             }
             return false;
         }
-        if (standing is { Id: var previousId } && previousId != Guid.Empty && previousId != decision.Standing?.Id)
+        if (standing is { Id: var previousId } && previousId != Guid.Empty && previousId != decision.Standing?.Id
+            && !conflictingPhotos.Any(item => item.Id == previousId))
         {
             context.WorkMileageDecisions.Add(new()
             {
@@ -553,7 +580,8 @@ internal static class WorkMileageWriter
                     item.DataSourceLabel, item.PolicyKey, item.PolicyVersion, item.ObservedAtUtc, item.Registration,
                     item.ArrivedWithInstruction, RecordedAtUtc: now, Qualifier: qualifier, RawText: item.RawText,
                     Check: check, CheckReason: last.CheckReason, ObservationId: last.ObservationId,
-                    CheckVerdict: last.CheckVerdict, FloorMiles: last.FloorMiles, CeilingMiles: last.CeilingMiles),
+                    CheckVerdict: last.CheckVerdict, FloorMiles: last.FloorMiles, CeilingMiles: last.CeilingMiles,
+                    ReadingDateSource: item.ReadingDateSource),
                 cancellationToken, item.Id, treatAsUnsent: true);
         }
         return changed;

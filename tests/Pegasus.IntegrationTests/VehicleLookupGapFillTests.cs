@@ -9,6 +9,10 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Operations;
+using Pegasus.Core.PhotoCapture;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
@@ -27,6 +31,450 @@ public sealed class VehicleLookupGapFillTests
 {
     private static readonly DateTimeOffset FixedUtcNow =
         new(2026, 8, 22, 18, 47, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task DashboardWorkBusyDeferralReturnsAttemptAndFinalFailurePersistsReason()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var assetId = Guid.NewGuid();
+        var workId = Guid.NewGuid();
+        await using (var setup = await database.CreateContextAsync())
+        {
+            var receiptId = await setup.CaseDataSnapshots.Where(item => item.WorkId == caseId)
+                .Select(item => item.OriginIntakeReceiptId!.Value).SingleAsync();
+            setup.IntakeAssets.Add(new IntakeAssetEntity
+            {
+                Id = assetId, IntakeReceiptId = receiptId, SourceLabel = "photo.jpg", FileName = "photo.jpg",
+                MediaType = "image/jpeg", Kind = "attachment", Disposition = "attachment", ContentLength = 1,
+                ContentHash = new string('A', 64), StorageKey = assetId.ToString("N")
+            });
+            setup.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = workId, CaseId = caseId, Kind = ExternalWorkKinds.DashboardPhoto,
+                OperationKey = $"dashboard:{caseId:N}:{assetId:N}:0123456789abcdef",
+                State = "pending", DueAtUtc = FixedUtcNow
+            });
+            await setup.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IDashboardPhotoWorkStore>();
+        var claim = Assert.IsType<DashboardPhotoClaim>(await store.ClaimAsync(workId, FixedUtcNow, TimeSpan.FromMinutes(2), default));
+        Assert.Equal(1, claim.AttemptCount);
+        await store.RetryAsync(claim, FixedUtcNow, true, default);
+        await using (var deferred = await database.CreateContextAsync())
+            Assert.Equal(0, (await deferred.ExternalWorkItems.SingleAsync(item => item.Id == workId)).AttemptCount);
+        for (var attempt = 1; attempt < IntakeOcrPolicy.MaximumAttempts; attempt++)
+        {
+            claim = Assert.IsType<DashboardPhotoClaim>(await store.ClaimAsync(workId, FixedUtcNow, TimeSpan.FromMinutes(2), default));
+            Assert.Equal(attempt, claim.AttemptCount);
+            await store.RetryAsync(claim, FixedUtcNow, false, default);
+        }
+        var processor = new ProcessDashboardPhoto(new DashboardReaderGate(true), store, new UnavailablePhotoReceipt(), null!, new PhotoTestClock());
+        await processor.ExecuteAsync(workId, default);
+        await using var verify = await database.CreateContextAsync();
+        var completed = await verify.ExternalWorkItems.SingleAsync(item => item.Id == workId);
+        Assert.Equal("completed", completed.State);
+        Assert.Equal(IntakeOcrPolicy.MaximumAttempts, completed.AttemptCount);
+        Assert.Equal(nameof(IOException), completed.ExternalReceipt);
+        Assert.Null(completed.LeaseToken);
+        var reading = await verify.DashboardMileageReadings.SingleAsync(item => item.IntakeAssetId == assetId);
+        Assert.Equal(nameof(DashboardDeclineReason.RecognitionFailure), reading.DeclineReason);
+        Assert.False(reading.LabelledDashboard);
+        var receipt = Assert.IsType<IntakeReceipt>(await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(claim.ReceiptId, default));
+        Assert.False(await scope.ServiceProvider.GetRequiredService<IDashboardPhotoLabelLookup>()
+            .IsDashboardCaptureAsync(receipt, assetId, default));
+        var operations = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
+            .GetAsync(100, FixedUtcNow, default);
+        Assert.DoesNotContain(operations.Items, item => item.Id == workId);
+    }
+
+    private sealed class UnavailablePhotoReceipt : IIntakeReceiptQueries
+    {
+        public Task<IntakeReceipt?> GetAsync(Guid id, CancellationToken cancellationToken) => throw new IOException();
+    }
+
+    private sealed class PhotoTestClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => FixedUtcNow;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PoisonedDashboardWorkRecordsADeclineAndDoesNotAppearInOperations(bool useMemberToken)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var assetId = Guid.NewGuid();
+        var workId = Guid.NewGuid();
+        var captureId = Guid.NewGuid();
+        Guid receiptId;
+        await using (var setup = await database.CreateContextAsync())
+        {
+            receiptId = await setup.CaseDataSnapshots.Where(item => item.WorkId == caseId)
+                .Select(item => item.OriginIntakeReceiptId!.Value).SingleAsync();
+            if (useMemberToken)
+            {
+                var source = await setup.IntakeReceipts.SingleAsync(item => item.Id == receiptId);
+                source.SourceChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.PhotoCapture);
+                source.ExternalReceiptToken = PhotoCaptureIntakeRules.MemberToken(captureId, 1, 1);
+            }
+            setup.IntakeAssets.Add(new IntakeAssetEntity
+            {
+                Id = assetId, IntakeReceiptId = receiptId, SourceLabel = "photo.jpg", FileName = "photo.jpg",
+                MediaType = "image/jpeg", Kind = "attachment", Disposition = "attachment", ContentLength = 1,
+                ContentHash = new string('A', 64), StorageKey = assetId.ToString("N")
+            });
+            setup.PhotoCaptures.Add(new PhotoCaptureEntity
+            {
+                Id = captureId, Origin = PhotoCaptureCodes.ToCode(PhotoCaptureOrigin.CaseLink),
+                Destination = PhotoCaptureCodes.ToCode(PhotoCaptureDestination.Case), CaseId = caseId,
+                DetailsJson = "{}", Mode = PhotoCaptureCodes.ToCode(PhotoCaptureMode.Guided),
+                CreatedAtUtc = FixedUtcNow.AddDays(-1), ExpiresAtUtc = FixedUtcNow.AddDays(1)
+            });
+            setup.PhotoCaptureItems.Add(new PhotoCaptureItemEntity
+            {
+                Id = Guid.NewGuid(), CaptureId = captureId, ClientItemId = Guid.NewGuid(), Kind = "dashboard",
+                Batch = 1, Ordinal = 1,
+                FileName = "photo.jpg", MediaType = "image/jpeg", ContentHash = new string('A', 64), ContentLength = 1,
+                IntakeReceiptId = receiptId, IntakeAssetId = useMemberToken ? null : assetId, ReceivedAtUtc = FixedUtcNow
+            });
+            setup.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = workId, CaseId = caseId, Kind = ExternalWorkKinds.DashboardPhoto,
+                OperationKey = $"dashboard:{caseId:N}:{assetId:N}:0123456789abcdef",
+                State = "pending", DueAtUtc = FixedUtcNow
+            });
+            await setup.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IExternalWorkStore>();
+        await store.MarkPoisonedAsync(workId, FixedUtcNow, default);
+        await store.MarkPoisonedAsync(workId, FixedUtcNow, default);
+        await using var verify = await database.CreateContextAsync();
+        var work = await verify.ExternalWorkItems.SingleAsync(item => item.Id == workId);
+        Assert.Equal("completed", work.State);
+        Assert.Equal("queue_poisoned", work.ExternalReceipt);
+        var reading = await verify.DashboardMileageReadings.SingleAsync(item => item.IntakeAssetId == assetId);
+        Assert.Equal(nameof(DashboardDeclineReason.RecognitionFailure), reading.DeclineReason);
+        Assert.True(reading.LabelledDashboard);
+        var receipt = Assert.IsType<IntakeReceipt>(await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, default));
+        Assert.True(await scope.ServiceProvider.GetRequiredService<IDashboardPhotoLabelLookup>()
+            .IsDashboardCaptureAsync(receipt, assetId, default));
+        var operations = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
+            .GetAsync(100, FixedUtcNow, default);
+        Assert.DoesNotContain(operations.Items, item => item.Id == workId);
+    }
+
+    [Fact]
+    public async Task RetainedPhotoIsOfferedWhenAssociatedAndReplayDoesNotDuplicateIt()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var (receipt, reading) = await SeedDashboardReadingAsync(database, caseId, 125_000, false);
+        await using var scope = database.CreateAsyncScope();
+        var sink = scope.ServiceProvider.GetRequiredService<IDashboardMileageCandidateSink>();
+        await sink.OfferAsync(receipt, reading, CancellationToken.None);
+        await using (var before = await database.CreateContextAsync())
+            Assert.False(await before.WorkMileageCandidates.AnyAsync(item => item.SourceIdentity == reading.IntakeAssetId.ToString("D")));
+        var associated = receipt with { AcceptedCaseId = caseId };
+        await sink.OfferAsync(associated, reading, CancellationToken.None);
+        await sink.OfferAsync(associated, reading, CancellationToken.None);
+        await using var after = await database.CreateContextAsync();
+        var candidate = await after.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == reading.IntakeAssetId.ToString("D"));
+        var decision = await after.WorkMileageDecisions.SingleAsync(item => item.CandidateId == candidate.Id);
+        Assert.Equal(nameof(MileageCandidateSource.UnlabelledPhoto), candidate.SourceKind);
+        Assert.Equal(nameof(MileageCheckOutcome.NotCheckedYet), decision.CheckOutcome);
+        Assert.Null(CaseDataFieldValues.Accepted(
+            await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Fact]
+    public async Task PhotoCheckUsesReceiptTimeEvenWhenCaptureItemHasOldFileTimestamp()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var (receipt, reading) = await SeedDashboardReadingAsync(database, caseId, 125_000, true);
+        var captureId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.PhotoCaptures.Add(new PhotoCaptureEntity
+            {
+                Id = captureId, Origin = PhotoCaptureCodes.ToCode(PhotoCaptureOrigin.CaseLink),
+                Destination = PhotoCaptureCodes.ToCode(PhotoCaptureDestination.Case), CaseId = caseId,
+                DetailsJson = "{}", Mode = PhotoCaptureCodes.ToCode(PhotoCaptureMode.Guided),
+                CreatedAtUtc = FixedUtcNow.AddDays(-1), ExpiresAtUtc = FixedUtcNow.AddDays(1)
+            });
+            context.PhotoCaptureItems.Add(new PhotoCaptureItemEntity
+            {
+                Id = Guid.NewGuid(), CaptureId = captureId, ClientItemId = Guid.NewGuid(), Kind = "dashboard",
+                FileName = "photo.jpg", MediaType = "image/jpeg", ContentHash = reading.ContentHash, ContentLength = 1,
+                IntakeReceiptId = receipt.Id, IntakeAssetId = reading.IntakeAssetId,
+                TakenAtUtc = FixedUtcNow.AddMonths(-14), ReceivedAtUtc = FixedUtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IDashboardMileageCandidateSink>()
+            .OfferAsync(receipt with { AcceptedCaseId = caseId }, reading, CancellationToken.None);
+        await using var verify = await database.CreateContextAsync();
+        var candidate = await verify.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == reading.IntakeAssetId.ToString("D"));
+        Assert.Equal(FixedUtcNow, candidate.ObservedAtUtc);
+        Assert.Equal("ReceiptReceived", candidate.ReadingDateSource);
+    }
+
+    [Fact]
+    public async Task CheckedPhotoFillRecordsWorkflowHistoryAndPreservesTheFillForAnOpenEdit()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await RecordLookupAsync(database, caseId);
+        var (receipt, reading) = await SeedDashboardReadingAsync(database, caseId, 125_000, false);
+        long beforeVersion;
+        await using (var context = await database.CreateContextAsync())
+            beforeVersion = await context.CaseWorkflows.Where(item => item.CaseId == caseId).Select(item => item.Version).SingleAsync();
+        await using var scope = database.CreateAsyncScope();
+        var sink = scope.ServiceProvider.GetRequiredService<IDashboardMileageCandidateSink>();
+        await sink.OfferAsync(receipt with { AcceptedCaseId = caseId }, reading, CancellationToken.None);
+        await sink.OfferAsync(receipt with { AcceptedCaseId = caseId }, reading, CancellationToken.None);
+        await using var verify = await database.CreateContextAsync();
+        var events = await verify.CaseWorkflowEvents.Where(item => item.CaseId == caseId && item.AfterVersion > beforeVersion).ToListAsync();
+        var entry = Assert.Single(events);
+        Assert.Equal(EfVehicleCaptureFill.EventType, entry.EventType);
+        Assert.Equal("photo.jpg", entry.Reason);
+        Assert.Equal(beforeVersion, entry.BeforeVersion);
+        Assert.Equal(beforeVersion + 1, entry.AfterVersion);
+        Assert.NotNull(await verify.ActionHistory.SingleOrDefaultAsync(item => item.CorrelationId == entry.OperationKey));
+        Assert.NotNull(await verify.CaseHistory.SingleOrDefaultAsync(item => item.OperationKey == entry.OperationKey));
+        var fields = await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        var (protectedFields, _) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(verify, caseId, beforeVersion, fields, CancellationToken.None);
+        Assert.Contains(CaseDataFieldNames.VehicleMileage, protectedFields);
+        Assert.Contains(CaseDataFieldNames.VehicleMileageUnit, protectedFields);
+        Assert.Equal("125000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Fact]
+    public async Task ConflictingPhotosAreBothRetainedWithConflictHistory()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await RecordLookupAsync(database, caseId);
+        var (receipt, first) = await SeedDashboardReadingAsync(database, caseId, 125_000, false);
+        var (_, second) = await SeedDashboardReadingAsync(database, caseId, 140_000, false);
+        await using var scope = database.CreateAsyncScope();
+        var sink = scope.ServiceProvider.GetRequiredService<IDashboardMileageCandidateSink>();
+        await sink.OfferAsync(receipt with { AcceptedCaseId = caseId }, first, CancellationToken.None);
+        await sink.OfferAsync(receipt with { AcceptedCaseId = caseId }, second, CancellationToken.None);
+        await using var verify = await database.CreateContextAsync();
+        var candidates = await verify.WorkMileageCandidates.Where(item => item.WorkId == caseId
+            && item.SourceKind == nameof(MileageCandidateSource.UnlabelledPhoto)).ToListAsync();
+        Assert.Equal(2, candidates.Count);
+        foreach (var candidate in candidates)
+        {
+            var latest = await verify.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Held", latest.Decision);
+            Assert.Equal(nameof(MileageDecisionReason.ConflictingReadings), latest.DecisionReason);
+            Assert.Equal(nameof(MileageCheckOutcome.Passed), latest.CheckOutcome);
+            Assert.NotNull(latest.FloorMiles);
+            Assert.NotNull(latest.CeilingMiles);
+        }
+        var accepted = CaseDataFieldValues.Accepted(
+            await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage);
+        Assert.NotEqual("125000", accepted);
+        Assert.NotEqual("140000", accepted);
+    }
+
+    private static async Task<(IntakeReceipt Receipt, DashboardMileageReading Reading)> SeedDashboardReadingAsync(
+        LocalDbTestDatabase database, Guid caseId, int figure, bool labelled)
+    {
+        await using var context = await database.CreateContextAsync();
+        var receiptId = await context.CaseDataSnapshots.Where(item => item.WorkId == caseId)
+            .Select(item => item.OriginIntakeReceiptId!.Value).SingleAsync();
+        var assetId = Guid.NewGuid();
+        var hash = new string('A', 64);
+        context.IntakeAssets.Add(new IntakeAssetEntity
+        {
+            Id = assetId, IntakeReceiptId = receiptId, SourceLabel = "photo.jpg", FileName = "photo.jpg",
+            MediaType = "image/jpeg", Kind = "attachment", Disposition = "attachment", ContentLength = 1,
+            ContentHash = hash, StorageKey = assetId.ToString("N")
+        });
+        var key = $"dashboard:{receiptId:N}:{assetId:N}";
+        context.DashboardMileageReadings.Add(new DashboardMileageReadingEntity
+        {
+            Id = Guid.NewGuid(), IntakeReceiptId = receiptId, IntakeAssetId = assetId, ContentHash = hash,
+            LabelledDashboard = labelled, Figure = figure, Unit = nameof(DashboardMileageUnit.Miles), Confidence = 0.99,
+            EngineVersion = "1", OperationKey = key
+        });
+        await context.SaveChangesAsync();
+        var receipt = new IntakeReceipt(receiptId, "photo.jpg", "image/jpeg", 1, hash,
+            new(IntakeSourceChannel.ManualUpload, "fixture"), FixedUtcNow, FixedUtcNow,
+            IntakeDecision.NeedsSorting, "fixture", [], [], null, [], null, null, false, "fixture", "1", null, null);
+        return (receipt, new DashboardMileageReading(receiptId, assetId, hash, labelled, figure,
+            DashboardMileageUnit.Miles, 0.99, null, "1", key));
+    }
+
+    [Theory]
+    [InlineData(false, 125000L, MileageCheckOutcome.NotCheckedYet)]
+    [InlineData(true, 125000L, MileageCheckOutcome.Passed)]
+    [InlineData(true, 5000L, MileageCheckOutcome.Failed)]
+    public async Task UnlabelledPhotoIsRetainedAndOnlyFillsAfterItsMotCheck(
+        bool hasHistory, long figure, MileageCheckOutcome expectedCheck)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        if (hasHistory) await RecordLookupAsync(database, caseId);
+        var assetId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.UnlabelledPhoto, figure, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, assetId.ToString("D"), "photo.jpg", "dashboard-mileage", 1,
+                    FixedUtcNow, null, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1",
+                    ReadingDateSource: "ReceiptReceived"), CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        await using var verify = await database.CreateContextAsync();
+        var candidate = await verify.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetId.ToString("D"));
+        var decision = await verify.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal(MileageCandidateSource.UnlabelledPhoto.ToString(), candidate.SourceKind);
+        Assert.Equal(figure, candidate.Value);
+        Assert.Equal("Miles", candidate.Unit);
+        Assert.Equal("ReceiptReceived", candidate.ReadingDateSource);
+        Assert.Equal(expectedCheck.ToString(), decision.CheckOutcome);
+        if (hasHistory)
+        {
+            Assert.NotNull(decision.CheckVerdict);
+            Assert.NotNull(decision.FloorMiles);
+            Assert.NotNull(decision.CeilingMiles);
+        }
+        var fieldsAfter = await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        var accepted = CaseDataFieldValues.Accepted(fieldsAfter, CaseDataFieldNames.VehicleMileage);
+        if (expectedCheck == MileageCheckOutcome.Passed) Assert.Equal(figure.ToString(CultureInfo.InvariantCulture), accepted);
+        else if (!hasHistory) Assert.Null(accepted);
+        else Assert.NotEqual(figure.ToString(CultureInfo.InvariantCulture), accepted);
+    }
+
+    [Fact]
+    public async Task LaterMotHistoryChecksAndCanResolveAnUnlabelledPhotoWithNoPrintedUnit()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var assetId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var receiptId = await context.CaseDataSnapshots.Where(item => item.WorkId == caseId)
+                .Select(item => item.OriginIntakeReceiptId!.Value).SingleAsync();
+            context.IntakeAssets.Add(new IntakeAssetEntity
+            {
+                Id = assetId, IntakeReceiptId = receiptId, SourceLabel = "photo.jpg", FileName = "photo.jpg",
+                MediaType = "image/jpeg", Kind = "attachment", Disposition = "attachment", ContentLength = 1,
+                ContentHash = new string('A', 64), StorageKey = "photo"
+            });
+            context.DashboardMileageReadings.Add(new DashboardMileageReadingEntity
+            {
+                Id = Guid.NewGuid(), IntakeReceiptId = receiptId, IntakeAssetId = assetId,
+                ContentHash = new string('A', 64), LabelledDashboard = false, Figure = 125_000,
+                Unit = "Unknown", Confidence = 0.99, EngineVersion = "1", OperationKey = $"dashboard:{receiptId:N}:{assetId:N}"
+            });
+            await context.SaveChangesAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.UnlabelledPhoto, 125_000, null,
+                    CaseDataCodes.IntakeEvidence, assetId.ToString("D"), "photo.jpg", "dashboard-mileage", 1,
+                    FixedUtcNow, null, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1",
+                    ReadingDateSource: "ReceiptReceived"), CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        await RecordLookupAsync(database, caseId);
+        await using (var verify = await database.CreateContextAsync())
+        {
+            var candidate = await verify.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetId.ToString("D"));
+            var decision = await verify.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Miles", candidate.Unit);
+            Assert.Equal(MileageCheckOutcome.Passed.ToString(), decision.CheckOutcome);
+            Assert.Equal("125000", CaseDataFieldValues.Accepted(
+                await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage));
+        }
+        await using (var context = await database.CreateContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == caseId);
+            snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration).Value = CorrectedRegistration;
+            await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, FixtureRegistration, FixedUtcNow, CancellationToken.None);
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, FixtureRegistration, FixedUtcNow, CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        MotTestObservation[] correctedHistory =
+        [
+            new(new(2022, 9, 25), "PASSED", null, 40_000, VehicleMileageUnit.Miles),
+            new(new(2023, 9, 25), "PASSED", null, 52_000, VehicleMileageUnit.Miles),
+            new(new(2024, 9, 25), "PASSED", null, 64_000, VehicleMileageUnit.Miles),
+            new(new(2025, 9, 25), "PASSED", null, 75_000, VehicleMileageUnit.Miles)
+        ];
+        await RecordLookupAsync(database, caseId, registration: CorrectedRegistration, motHistory: correctedHistory);
+        await using var rechecked = await database.CreateContextAsync();
+        var corrected = await rechecked.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetId.ToString("D"));
+        var correctedDecision = await rechecked.WorkMileageDecisions.Where(item => item.CandidateId == corrected.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Kilometres", corrected.Unit);
+        Assert.Equal(MileageCheckOutcome.Passed.ToString(), correctedDecision.CheckOutcome);
+        Assert.Equal("Unknown", (await rechecked.DashboardMileageReadings.SingleAsync(item => item.IntakeAssetId == assetId)).Unit);
+    }
+
+    [Fact]
+    public async Task PhotoWithoutRegistrationIsRecheckedForTheFirstPlateAndThenTheCorrectedPlate()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var assetId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == caseId);
+            var registration = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration);
+            registration.Value = string.Empty;
+            await WorkMileageWriter.OfferAsync(context, caseId, caseId, snapshot.Fields,
+                new WorkMileageOffer(MileageCandidateSource.UnlabelledPhoto, 125_000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, assetId.ToString("D"), "photo.jpg", "dashboard-mileage", 1,
+                    FixedUtcNow, null, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1", ReadingDateSource: "ReceiptReceived"),
+                CancellationToken.None);
+            Assert.Null(CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+            registration.Value = FixtureRegistration;
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, null, FixedUtcNow, CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        await RecordLookupAsync(database, caseId);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == caseId);
+            Assert.Equal("125000", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+            snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration).Value = CorrectedRegistration;
+            await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, FixtureRegistration, FixedUtcNow, CancellationToken.None);
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, FixtureRegistration, FixedUtcNow, CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        MotTestObservation[] history =
+        [
+            new(new(2022, 9, 25), "PASSED", null, 150_000, VehicleMileageUnit.Miles),
+            new(new(2023, 9, 25), "PASSED", null, 165_000, VehicleMileageUnit.Miles),
+            new(new(2024, 9, 25), "PASSED", null, 180_000, VehicleMileageUnit.Miles),
+            new(new(2025, 9, 25), "PASSED", null, 195_000, VehicleMileageUnit.Miles)
+        ];
+        await RecordLookupAsync(database, caseId, registration: CorrectedRegistration, motHistory: history);
+        await using var verify = await database.CreateContextAsync();
+        var candidate = await verify.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetId.ToString("D"));
+        var decision = await verify.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Null(candidate.Registration);
+        Assert.Equal(MileageCheckOutcome.Failed.ToString(), decision.CheckOutcome);
+        Assert.NotEqual("125000", CaseDataFieldValues.Accepted(
+            await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage));
+    }
 
     /// <summary>The day every fixture answer is retrieved, which its MOT mileage estimate stands for.</summary>
     private static readonly DateOnly FixtureRetrievedOn = DateOnly.FromDateTime(FixedUtcNow.UtcDateTime);

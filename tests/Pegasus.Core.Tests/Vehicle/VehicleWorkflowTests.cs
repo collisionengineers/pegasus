@@ -3,6 +3,7 @@ using MotMileageEstimateKind = CollisionEngineers.MotMileage.MotMileageEstimateK
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Tests.Vehicle;
@@ -287,6 +288,21 @@ public sealed class VehicleWorkflowTests
         Assert.Equal([workId], vehicle.ProcessedIds);
     }
 
+    [Fact]
+    public async Task TypedDispatcherRoutesDashboardPhotoToItsOwnHandler()
+    {
+        var id = Guid.NewGuid();
+        var custody = new RecordingCustodyProcessor();
+        var vehicle = new RecordingVehicleProcessor();
+        var photo = new RecordingPhotoProcessor();
+        var dispatcher = new ProcessQueuedExternalWork(new MutableExternalWorkReader(new(id, ExternalWorkKinds.DashboardPhoto)),
+            custody, vehicle, dashboardPhoto: photo);
+        await dispatcher.ExecuteAsync(id, CancellationToken.None);
+        Assert.Equal([id], photo.ProcessedIds);
+        Assert.Empty(custody.ProcessedIds);
+        Assert.Empty(vehicle.ProcessedIds);
+    }
+
     public static TheoryData<VehicleLookupResult, int, VehicleLookupWorkState, TimeSpan?> QueueOutcomes()
     {
         return new()
@@ -493,6 +509,16 @@ public sealed class VehicleWorkflowTests
     {
         public List<Guid> ProcessedIds { get; } = [];
 
+        public Task ExecuteAsync(Guid workItemId, CancellationToken cancellationToken)
+        {
+            ProcessedIds.Add(workItemId);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingPhotoProcessor : IProcessDashboardPhoto
+    {
+        public List<Guid> ProcessedIds { get; } = [];
         public Task ExecuteAsync(Guid workItemId, CancellationToken cancellationToken)
         {
             ProcessedIds.Add(workItemId);

@@ -44,7 +44,7 @@ $wipeTables = @(
     'CaseRepairSpecificationSnapshots', 'CaseRepairSpecifications',
     'CaseReportApprovals', 'CaseReportGenerations', 'CaseReportSentEvidence', 'CaseReportWordings',
     'CaseTasks', 'CaseValuations', 'CaseWorkflowEvents', 'CaseWorkflows', 'CaseWorks', 'Cases',
-    'ClassifierRunItems', 'ClassifierRuns',
+    'ClassifierRunItems', 'ClassifierRuns', 'DashboardMileageReadings',
     'WorkMileageCandidates', 'WorkMileageDecisions', 'WorkMileageEmptyStates',
     'DocumentContentCacheEntries', 'DocumentOccurrenceTags', 'DocumentOccurrences', 'DocumentVersions',
     'EditScopes', 'EmailResponseEvidence', 'ExternalWorkItems', 'GeneratedCaseArtifacts',

@@ -4572,6 +4572,26 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.ToTable("ImageTags", (string)null);
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.DashboardMileageReadingEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uniqueidentifier");
+                    b.Property<double?>("Confidence").HasColumnType("float");
+                    b.Property<string>("ContentHash").IsRequired().HasMaxLength(64).HasColumnType("nchar(64)").IsFixedLength();
+                    b.Property<string>("DeclineReason").HasMaxLength(40).HasColumnType("nvarchar(40)");
+                    b.Property<string>("EngineVersion").IsRequired().HasMaxLength(40).HasColumnType("nvarchar(40)");
+                    b.Property<int?>("Figure").HasColumnType("int");
+                    b.Property<Guid>("IntakeAssetId").HasColumnType("uniqueidentifier");
+                    b.Property<Guid>("IntakeReceiptId").HasColumnType("uniqueidentifier");
+                    b.Property<bool>("LabelledDashboard").HasColumnType("bit");
+                    b.Property<string>("OperationKey").IsRequired().HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.Property<string>("Unit").IsRequired().HasMaxLength(20).HasColumnType("nvarchar(20)");
+                    b.HasKey("Id");
+                    b.HasIndex("IntakeAssetId").IsUnique();
+                    b.HasIndex("IntakeReceiptId");
+                    b.HasIndex("OperationKey").IsUnique();
+                    b.ToTable("DashboardMileageReadings", (string)null);
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.ImageVrmSuggestionEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -10434,6 +10454,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Navigation("ImageIntake");
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.DashboardMileageReadingEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.IntakeAssetEntity", "IntakeAsset").WithMany().HasForeignKey("IntakeAssetId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("Pegasus.Infrastructure.Persistence.IntakeReceiptEntity", "IntakeReceipt").WithMany().HasForeignKey("IntakeReceiptId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.Navigation("IntakeAsset");
+                    b.Navigation("IntakeReceipt");
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.ImageVrmSuggestionEntity", b =>
                 {
                     b.HasOne("Pegasus.Infrastructure.Persistence.IntakeAssetEntity", "IntakeAsset")
@@ -11292,6 +11320,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset>("ObservedAtUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ReadingDateSource")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
 
                     b.Property<string>("Qualifier")
                         .IsRequired()

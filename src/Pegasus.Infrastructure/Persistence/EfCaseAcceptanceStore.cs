@@ -6,6 +6,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Tasks;
@@ -18,7 +19,8 @@ public sealed class EfCaseAcceptanceStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider? timeProvider = null,
     IEnumerable<Pegasus.Core.Intake.IPrincipalCaseMatchPolicy>? caseMatchPolicies = null,
-    Pegasus.Core.Vehicle.VehicleLookupAvailability? vehicleLookupAvailability = null)
+    Pegasus.Core.Vehicle.VehicleLookupAvailability? vehicleLookupAvailability = null,
+    DashboardReaderGate? dashboardReaderGate = null)
     : ICaseAcceptanceStore
 {
     private const string CreationReason = "Case created from received item.";
@@ -401,6 +403,8 @@ public sealed class EfCaseAcceptanceStore(
             AcceptanceCommandMaterialJson = command.MaterialJson,
             AcceptanceCommandFingerprint = command.Fingerprint
         });
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, caseId,
+            receipt.Id, request.OperationKey, acceptedAtUtc, cancellationToken);
 
         // The accepted instruction's registration is a Fact on the snapshot
         // above, so the DVLA/MOT lookup is due now rather than on the Worker's

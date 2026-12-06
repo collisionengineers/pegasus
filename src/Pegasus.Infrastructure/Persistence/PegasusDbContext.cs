@@ -41,6 +41,8 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         Set<ImageIntakeSequenceEntity>();
     internal DbSet<ImageIntakeLifecycleEventEntity> ImageIntakeLifecycleEvents =>
         Set<ImageIntakeLifecycleEventEntity>();
+    internal DbSet<DashboardMileageReadingEntity> DashboardMileageReadings => Set<DashboardMileageReadingEntity>();
+
     internal DbSet<ImageVrmSuggestionEntity> ImageVrmSuggestions =>
         Set<ImageVrmSuggestionEntity>();
     internal DbSet<TriageEntity> Triage => Set<TriageEntity>();
@@ -885,6 +887,21 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
                     "[LastAllocatedSequence] >= 0"));
             entity.HasKey(item => item.NormalizedVehicleRegistration);
             entity.Property(item => item.NormalizedVehicleRegistration).HasMaxLength(20);
+        });
+
+        builder.Entity<DashboardMileageReadingEntity>(entity =>
+        {
+            entity.ToTable("DashboardMileageReadings");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.ContentHash).HasMaxLength(64).IsFixedLength().IsRequired();
+            entity.Property(item => item.Unit).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.DeclineReason).HasMaxLength(40);
+            entity.Property(item => item.EngineVersion).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.OperationKey).HasMaxLength(100).IsRequired();
+            entity.HasIndex(item => item.OperationKey).IsUnique();
+            entity.HasIndex(item => item.IntakeAssetId).IsUnique();
+            entity.HasOne(item => item.IntakeReceipt).WithMany().HasForeignKey(item => item.IntakeReceiptId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.IntakeAsset).WithMany().HasForeignKey(item => item.IntakeAssetId).OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<ImageVrmSuggestionEntity>(entity =>

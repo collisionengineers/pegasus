@@ -76,7 +76,8 @@ recorded on the receipt.
 - A scanned document page keeps no image and goes to Azure Document
   Intelligence `prebuilt-layout`, called by the Worker only.
 - Photograph pages, readable pages, corrupt, encrypted and non-renderable
-  input are never sent. Ordinary images are never OCR'd.
+  input and ordinary images are never sent for document OCR.
+- The switched-off dashboard reader runs locally in background work for photographs arriving on a Case or linked to it while the reader is enabled; it records a per-picture reading or decline and whether the picture was labelled as a dashboard. Enabling it does not scan photographs already on Cases. It sends no photograph to the document OCR provider.
 - Every scanned page on a mailbox, manual-upload or Principal API receipt is
   OCR'd, one operation per retained PDF, whether or not the Principal is
   already known. Automation sources are not OCR'd.
