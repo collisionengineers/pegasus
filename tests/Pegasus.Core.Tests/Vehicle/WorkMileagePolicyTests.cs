@@ -196,6 +196,16 @@ public sealed class WorkMileagePolicyTests
         Assert.Equal(dashboard.Id, decision.Standing?.Id);
     }
 
+    [Fact]
+    public void APreviouslyStandingDocumentCanBeResolvedByADashboardOnTheEstimateSide()
+    {
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
+        var document = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Failed };
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10_000);
+        var decision = WorkMileagePolicy.Decide(new(document, false, false, "AA11AAA"), [document, estimate, dashboard], Agree);
+        Assert.Equal(dashboard.Id, decision.Standing?.Id);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

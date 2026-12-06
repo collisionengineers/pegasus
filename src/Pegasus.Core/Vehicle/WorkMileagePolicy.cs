@@ -81,12 +81,17 @@ public static class WorkMileagePolicy
                 {
                     return new(candidate, MileageDecisionReason.Selected);
                 }
-                var matchingStanding = standing is null
-                    ? null : Array.Find(dashboards, dashboard => agrees(dashboard, standing));
-                if (matchingStanding is not null)
+                var estimateSide = standing is { Source: MileageCandidateSource.MotEstimate }
+                    ? standing
+                    : candidates.Where(other => other.Source == MileageCandidateSource.MotEstimate
+                        && other.Value is not null && other.Unit is not null && IsForWork(other, state.Registration))
+                        .OrderByDescending(other => other.ObservedAt).FirstOrDefault();
+                var matchingEstimate = estimateSide is null
+                    ? null : Array.Find(dashboards, dashboard => agrees(dashboard, estimateSide));
+                if (matchingEstimate is not null)
                 {
                     // D1: the corroborating dashboard is above the MOT estimate.
-                    return new(matchingStanding, MileageDecisionReason.Selected);
+                    return new(matchingEstimate, MileageDecisionReason.Selected);
                 }
                 return new(null, MileageDecisionReason.ConflictingReadings);
             }
