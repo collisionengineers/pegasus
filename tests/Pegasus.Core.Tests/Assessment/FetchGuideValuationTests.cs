@@ -883,6 +883,31 @@ public sealed class FetchGuideValuationTests
     }
 
     /// <summary>
+    /// The facts can go between the readiness read after Begin and the fetch's
+    /// own read: the request ends as waiting, nothing is asked or recorded, and
+    /// it is never left marked asked with no outcome.
+    /// </summary>
+    [Fact]
+    public async Task ARequestWhoseFactsGoBetweenTheReadinessReadAndTheFetchEndsWaiting()
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new CountingProvider();
+        var store = new RecordingAutomaticStore(Open());
+        var valued = Valued(caseId, "KY12CAB", 69000);
+        var caseData = new RecordingCaseData(
+            valued, afterTheFirstRead: valued, afterTheSecondRead: Valued(caseId, "KY12CAB", mileage: null));
+
+        var outcome = await Automatic(provider, caseData, store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Waiting, outcome);
+        Assert.Equal(0, provider.Calls);
+        Assert.Equal(3, caseData.Reads);
+        Assert.Empty(store.Recorded);
+        Assert.Equal<string>(["begin", "complete:Waiting"], store.Steps);
+    }
+
+    /// <summary>
     /// Each answer keeps the mileage and the unit it was asked at and the
     /// figures it gave, and the cards tied to it, so a card can be tied to its ask.
     /// </summary>
@@ -1277,8 +1302,10 @@ public sealed class FetchGuideValuationTests
         }
     }
 
-    private sealed class RecordingCaseData(CaseDataProjection? data = null, CaseDataProjection? afterTheFirstRead = null)
-        : ICaseDataQueries
+    private sealed class RecordingCaseData(
+        CaseDataProjection? data = null,
+        CaseDataProjection? afterTheFirstRead = null,
+        CaseDataProjection? afterTheSecondRead = null) : ICaseDataQueries
     {
         public int Reads { get; private set; }
 
@@ -1288,7 +1315,10 @@ public sealed class FetchGuideValuationTests
         {
             Reads++;
             Selectors.Add(work);
-            return Task.FromResult(Reads > 1 && afterTheFirstRead is not null ? afterTheFirstRead : data);
+            return Task.FromResult(
+                Reads > 2 && afterTheSecondRead is not null ? afterTheSecondRead
+                : Reads > 1 && afterTheFirstRead is not null ? afterTheFirstRead
+                : data);
         }
     }
 }

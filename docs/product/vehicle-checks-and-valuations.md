@@ -364,7 +364,8 @@ either work) are not asked again, as before.
   request and the connector's Get valuation. An answer from before the ledger kept the figures is never
   asked again.
 - A month after the current one counts as the current month's ask, and every
-  CAP ask is the current month's.
+  CAP ask is the current month's; a card of such a month is tied to that ask.
+  The month the provider is asked for is as it always was.
 - Only an answer with figures uses the ask. A source that cannot answer, or
   cannot value the vehicle, may be asked again.
 - Two presses at once ask once: a work's source and month holds one claim at a

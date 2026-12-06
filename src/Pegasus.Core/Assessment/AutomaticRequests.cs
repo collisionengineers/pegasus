@@ -466,6 +466,12 @@ public sealed class RunAutomaticRequest(
             // The source has already answered this month for these vehicle facts.
             return (AutomaticRequestOutcome.NotNeeded, null);
         }
+        catch (GuideValuationFactsMissingException)
+        {
+            // The facts went between the readiness read and the fetch's own:
+            // nothing was asked, and the request ends as for a Case with none.
+            return (AutomaticRequestOutcome.Waiting, null);
+        }
 
         var now = _timeProvider.GetUtcNow();
         var recordedAt = LondonCalendar.TimeAt(now);

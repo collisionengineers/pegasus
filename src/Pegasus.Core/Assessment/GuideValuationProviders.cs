@@ -311,6 +311,13 @@ public static class GuideValuationFetchPolicy
                 && string.Equals(unit?.Trim(), otherUnit?.Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
+/// <summary>
+/// The work holds no accepted registration or mileage as the fetch reads it,
+/// before anything is asked of a provider or claimed. Still an
+/// <see cref="InvalidOperationException"/> for every caller that already met it.
+/// </summary>
+public sealed class GuideValuationFactsMissingException(string message) : InvalidOperationException(message);
+
 public sealed record FetchGuideValuationRequest(
     Guid CaseId,
     long ExpectedVersion,
@@ -406,12 +413,12 @@ public sealed class FetchGuideValuation(
         var registration = Accepted(data.Vehicle.Registration)?.Value;
         if (string.IsNullOrWhiteSpace(registration))
         {
-            throw new InvalidOperationException(
+            throw new GuideValuationFactsMissingException(
                 "A confirmed vehicle registration is required before a valuation can be fetched.");
         }
 
         var mileage = Accepted(data.Vehicle.Mileage)?.Value
-            ?? throw new InvalidOperationException(
+            ?? throw new GuideValuationFactsMissingException(
                 "A confirmed mileage is required before a valuation can be fetched.");
 
         var mileageUnit = Accepted(data.Vehicle.MileageUnit)?.Value;

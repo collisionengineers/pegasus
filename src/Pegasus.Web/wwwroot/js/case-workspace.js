@@ -1812,8 +1812,14 @@
         if (!keepSections) { redrawWanted = false; }
         if (commitLanded) {
             // The commit has carried what it carried: a card of a section that
-            // was not drawn afresh no longer holds the ask it was filled by.
-            document.querySelectorAll('[data-valuation-priced-at]').forEach(function (box) { box.value = ''; });
+            // was not drawn afresh no longer holds the ask it sent. A box a
+            // fill set after the commit was sent still holds its own ask.
+            (command.sent || []).forEach(function (state) {
+                var box = state.control;
+                if (box.matches && box.matches('[data-valuation-priced-at]') && box.value === state.value) {
+                    box.value = '';
+                }
+            });
             setCommitStatus('saved', clockNow());
             // The sections showing what the save changed follow it.
             redrawWanted = true;

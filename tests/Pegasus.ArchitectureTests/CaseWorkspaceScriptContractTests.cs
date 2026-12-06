@@ -47,8 +47,9 @@ public sealed class CaseWorkspaceScriptContractTests
     /// A guide card's hidden priced-at value says which ask gave its figures, so
     /// it is cleared by a person's own edit of the retail, the trade or the
     /// month (a script's fill is never trusted and keeps it), and once a commit
-    /// has landed, so a section that was not drawn afresh cannot tie a
-    /// hand-edited card to the ask again.
+    /// that sent it has landed, so a section that was not drawn afresh cannot tie
+    /// a hand-edited card to the ask again; a value a fill set after the commit
+    /// was sent is kept for the commit that carries it.
     /// </summary>
     [Fact]
     public void ACardsPricedAtIsForgottenOnAPersonsEditAndOnceACommitLanded()
@@ -64,9 +65,11 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("document.addEventListener('change', forgetPricedAtOnEdit);", script, StringComparison.Ordinal);
         var landed = script.IndexOf("if (commitLanded) {", StringComparison.Ordinal);
         var cleared = script.IndexOf(
-            "document.querySelectorAll('[data-valuation-priced-at]').forEach(function (box) { box.value = ''; });",
+            "box.matches('[data-valuation-priced-at]') && box.value === state.value",
             StringComparison.Ordinal);
-        Assert.True(landed > 0 && cleared > landed, "A landed commit clears the priced-at values.");
+        Assert.True(
+            landed > 0 && cleared > landed,
+            "A landed commit clears only the priced-at values it sent, not one a later fill set.");
     }
 
     /// <summary>
