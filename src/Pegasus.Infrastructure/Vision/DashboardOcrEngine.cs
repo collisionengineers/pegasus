@@ -68,12 +68,12 @@ public sealed class DashboardOcrEngine : IDisposable
         var scale = Math.Min(2.0, (double)limit / Math.Max(width, height));
         var viewWidth = Math.Max(1, (int)Math.Round(width * scale));
         var viewHeight = Math.Max(1, (int)Math.Round(height * scale));
-        using var view = CropResize(image, left, top, right, bottom, viewWidth, viewHeight);
+        using var view = ResizeLinear(image, left, top, width, height, viewWidth, viewHeight, scale, scale);
         var targetWidth = (int)Math.Round((double)viewWidth / 32) * 32;
         var targetHeight = (int)Math.Round((double)viewHeight / 32) * 32;
         if (targetWidth <= 0 || targetHeight <= 0) return;
-        using var resized = view.Resize(new SKImageInfo(targetWidth, targetHeight), new SKSamplingOptions(SKFilterMode.Linear));
-        if (resized is null) return;
+        using var resized = ResizeLinear(view, 0, 0, viewWidth, viewHeight, targetWidth, targetHeight,
+            (double)targetWidth / viewWidth, (double)targetHeight / viewHeight);
         var tensor = ImageTensor(resized, targetWidth, targetHeight);
         using var result = detector.Run([NamedOnnxValue.CreateFromTensor(detector.InputMetadata.Keys.First(), tensor)]);
         var output = result[0].AsTensor<float>();
@@ -105,14 +105,32 @@ public sealed class DashboardOcrEngine : IDisposable
         return (double)intersection / Math.Max(1, Math.Min((a.Right - a.Left) * (a.Bottom - a.Top), (b.Right - b.Left) * (b.Bottom - b.Top)));
     }
 
-    private static SKBitmap CropResize(SKBitmap source, int left, int top, int right, int bottom, int width, int height)
+    // OpenCV INTER_LINEAR uses the requested fx/fy even when the output size
+    // rounds; a generic bitmap resize instead derives a different scale.
+    private static SKBitmap ResizeLinear(SKBitmap source, int left, int top, int sourceWidth, int sourceHeight,
+        int width, int height, double scaleX, double scaleY)
     {
-        using var subset = new SKBitmap();
-        if (!source.ExtractSubset(subset, new SKRectI(left, top, right, bottom)))
-            throw new InvalidOperationException("The detector view could not be extracted.");
-        return subset.Resize(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque),
-            new SKSamplingOptions(SKFilterMode.Linear))
-            ?? throw new InvalidOperationException("The detector view could not be resized.");
+        var result = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        for (var y = 0; y < height; y++)
+        {
+            var sourceY = (y + 0.5) / scaleY - 0.5;
+            var y0 = (int)Math.Floor(sourceY); var fy = sourceY - y0;
+            var ya = Math.Clamp(y0, 0, sourceHeight - 1); var yb = Math.Clamp(y0 + 1, 0, sourceHeight - 1);
+            for (var x = 0; x < width; x++)
+            {
+                var sourceX = (x + 0.5) / scaleX - 0.5;
+                var x0 = (int)Math.Floor(sourceX); var fx = sourceX - x0;
+                var xa = Math.Clamp(x0, 0, sourceWidth - 1); var xb = Math.Clamp(x0 + 1, 0, sourceWidth - 1);
+                var a = source.GetPixel(left + xa, top + ya); var b = source.GetPixel(left + xb, top + ya);
+                var c = source.GetPixel(left + xa, top + yb); var d = source.GetPixel(left + xb, top + yb);
+                byte Blend(byte av, byte bv, byte cv, byte dv) => (byte)Math.Clamp((int)Math.Round(
+                    (av * (1 - fx) + bv * fx) * (1 - fy) + (cv * (1 - fx) + dv * fx) * fy), 0, 255);
+                result.SetPixel(x, y, new SKColor(Blend(a.Red, b.Red, c.Red, d.Red),
+                    Blend(a.Green, b.Green, c.Green, d.Green), Blend(a.Blue, b.Blue, c.Blue, d.Blue)));
+            }
+        }
+
+        return result;
     }
 
     private static SKBitmap? PrepareCrop(SKBitmap image, Detected detection)
