@@ -63,6 +63,7 @@ internal static class WorkMileageCandidateCopier
             {
                 Id = Guid.NewGuid(),
                 CandidateId = copiedIds[source.CandidateId],
+                Sequence = source.Sequence,
                 CheckOutcome = source.CheckOutcome,
                 CheckReason = source.CheckReason,
                 ObservationId = source.ObservationId,

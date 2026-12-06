@@ -57,7 +57,7 @@ internal static class WorkMileageWriter
         });
         context.WorkMileageDecisions.Add(new()
         {
-            Id = Guid.NewGuid(), CandidateId = candidate.Id, CheckOutcome = candidate.Check.ToString(),
+            Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1, CheckOutcome = candidate.Check.ToString(),
             Decision = selected ? "Standing" : "Held", DecisionReason = decision.Reason.ToString(), DecidedAtUtc = now
         });
         if (!selected)
@@ -101,7 +101,7 @@ internal static class WorkMileageWriter
         });
         context.WorkMileageDecisions.Add(new()
         {
-            Id = Guid.NewGuid(), CandidateId = candidate.Id, CheckOutcome = candidate.Check.ToString(),
+            Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1, CheckOutcome = candidate.Check.ToString(),
             Decision = value is null ? "Held" : "Standing",
             DecisionReason = value is null ? MileageDecisionReason.StaffCleared.ToString() : result.Reason.ToString(),
             DecidedAtUtc = now
@@ -152,7 +152,7 @@ internal static class WorkMileageWriter
         var ids = savedCandidates.Select(item => item.Id).ToArray();
         var outcomes = await context.WorkMileageDecisions.AsNoTracking()
             .Where(item => ids.Contains(item.CandidateId))
-            .OrderByDescending(item => item.DecidedAtUtc).ThenByDescending(item => item.Id)
+            .OrderByDescending(item => item.Sequence)
             .ToListAsync(cancellationToken);
         var all = new List<WorkMileageCandidate>();
         foreach (var saved in savedCandidates)
@@ -205,7 +205,7 @@ internal static class WorkMileageWriter
         });
         context.WorkMileageDecisions.Add(new()
         {
-            Id = Guid.NewGuid(), CandidateId = candidate.Id,
+            Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1,
             CheckOutcome = candidate.Check.ToString(),
             CheckReason = offer.CheckReason,
             ObservationId = offer.ObservationId,
@@ -220,6 +220,17 @@ internal static class WorkMileageWriter
                 RecordEmpty(context, workId, decision.Reason, offer.RecordedAtUtc ?? offer.ObservedAtUtc);
             }
             return false;
+        }
+        if (standing is { Id: var previousId } && previousId != Guid.Empty && previousId != candidate.Id)
+        {
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = previousId,
+                Sequence = (outcomes.Find(item => item.CandidateId == previousId)?.Sequence ?? 0) + 1,
+                CheckOutcome = standing.Check.ToString(),
+                Decision = "Replaced", DecisionReason = MileageDecisionReason.LowerRank.ToString(),
+                DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
+            });
         }
 
         Set(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, offer.Value.ToString(CultureInfo.InvariantCulture));
@@ -281,9 +292,11 @@ internal static class WorkMileageWriter
             {
                 continue;
             }
+            var lastSequence = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+                .MaxAsync(item => (int?)item.Sequence, cancellationToken) ?? 0;
             context.WorkMileageDecisions.Add(new()
             {
-                Id = Guid.NewGuid(), CandidateId = candidate.Id, CheckOutcome = "NotCheckedYet",
+                Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = lastSequence + 1, CheckOutcome = "NotCheckedYet",
                 Decision = "Withdrawn", DecisionReason = "DifferentRegistration", DecidedAtUtc = now
             });
         }

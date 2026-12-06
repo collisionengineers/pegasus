@@ -51,6 +51,30 @@ public sealed class WorkMileagePolicyTests
         Assert.Equal(current.Id, result.Standing?.Id);
     }
 
+    [Theory]
+    [InlineData(MileageCandidateSource.Document)]
+    [InlineData(MileageCandidateSource.Dashboard)]
+    [InlineData(MileageCandidateSource.ExactMot)]
+    [InlineData(MileageCandidateSource.PhotoLink)]
+    [InlineData(MileageCandidateSource.MotEstimate)]
+    public void ASystemCandidateAfterTheReportIsSentCannotChangeTheWork(MileageCandidateSource source)
+    {
+        var current = Candidate(MileageCandidateSource.MotEstimate, 10_000);
+        var incoming = Candidate(source, 20_000);
+        var decision = WorkMileagePolicy.Decide(new(current, false, true, "AA11AAA"), [incoming], Agree);
+        Assert.Equal(current.Id, decision.Standing?.Id);
+        Assert.Equal(MileageDecisionReason.ReportSent, decision.Reason);
+    }
+
+    [Fact]
+    public void StaffCanCorrectAfterTheReportIsSent()
+    {
+        var current = Candidate(MileageCandidateSource.MotEstimate, 10_000);
+        var typed = Candidate(MileageCandidateSource.Staff, 20_000);
+        var decision = WorkMileagePolicy.Decide(new(current, false, true, "AA11AAA", StaffAction: true), [typed], Agree);
+        Assert.Equal(typed.Id, decision.Standing?.Id);
+    }
+
     [Fact]
     public void ARegistrationChangeWithdrawsTheOldSystemValue()
     {

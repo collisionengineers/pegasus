@@ -10,6 +10,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations;
 [Migration("20261206030000_WorkMileageCandidates")]
 public partial class WorkMileageCandidates : Migration
 {
+    private static readonly string[] DecisionSequenceColumns = ["CandidateId", "Sequence"];
     private static readonly string[] CandidateIdentityColumns = ["WorkId", "SourceKind", "SourceIdentity", "Occurrence"];
     protected override void Up(MigrationBuilder migrationBuilder)
     {
@@ -64,6 +65,7 @@ public partial class WorkMileageCandidates : Migration
             {
                 Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                 CandidateId = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                Sequence = table.Column<int>(type: "int", nullable: false),
                 CheckOutcome = table.Column<string>(type: "nvarchar(40)", maxLength: 40, nullable: false),
                 CheckReason = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: true),
                 ObservationId = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
@@ -76,7 +78,7 @@ public partial class WorkMileageCandidates : Migration
                 table.PrimaryKey("PK_WorkMileageDecisions", item => item.Id);
                 table.ForeignKey("FK_WorkMileageDecisions_WorkMileageCandidates_CandidateId", item => item.CandidateId, "WorkMileageCandidates", "Id", onDelete: ReferentialAction.Restrict);
             });
-        migrationBuilder.CreateIndex(name: "IX_WorkMileageDecisions_CandidateId", table: "WorkMileageDecisions", column: "CandidateId");
+        migrationBuilder.CreateIndex(name: "IX_WorkMileageDecisions_CandidateId_Sequence", table: "WorkMileageDecisions", columns: DecisionSequenceColumns, unique: true);
         migrationBuilder.Sql("""
             GRANT SELECT, INSERT ON OBJECT::[dbo].[WorkMileageCandidates] TO [pegasus_web_runtime_role];
             GRANT SELECT, INSERT ON OBJECT::[dbo].[WorkMileageCandidates] TO [pegasus_worker_runtime_role];

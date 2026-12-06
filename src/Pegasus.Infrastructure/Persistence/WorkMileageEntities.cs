@@ -25,6 +25,7 @@ internal sealed class WorkMileageDecisionEntity
 {
     public Guid Id { get; set; }
     public Guid CandidateId { get; set; }
+    public int Sequence { get; set; }
     public required string CheckOutcome { get; set; }
     public string? CheckReason { get; set; }
     public Guid? ObservationId { get; set; }

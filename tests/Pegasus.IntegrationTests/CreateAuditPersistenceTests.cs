@@ -137,7 +137,7 @@ public sealed class CreateAuditPersistenceTests
             });
             context.WorkMileageDecisions.Add(new()
             {
-                Id = Guid.NewGuid(), CandidateId = candidateId,
+                Id = Guid.NewGuid(), CandidateId = candidateId, Sequence = 1,
                 CheckOutcome = "NotCheckedYet", Decision = "Standing", DecidedAtUtc = now
             });
             await context.SaveChangesAsync();

@@ -29,7 +29,7 @@ internal static class WorkMileageModelConfiguration
             entity.Property(item => item.CheckReason).HasMaxLength(100);
             entity.Property(item => item.Decision).HasMaxLength(40).IsRequired();
             entity.Property(item => item.DecisionReason).HasMaxLength(100);
-            entity.HasIndex(item => item.CandidateId);
+            entity.HasIndex(item => new { item.CandidateId, item.Sequence }).IsUnique();
             entity.HasOne<WorkMileageCandidateEntity>().WithMany().HasForeignKey(item => item.CandidateId).OnDelete(DeleteBehavior.Restrict);
         });
         builder.Entity<WorkMileageEmptyStateEntity>(entity =>

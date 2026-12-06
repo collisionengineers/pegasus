@@ -11272,13 +11272,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).ValueGeneratedOnAdd().HasColumnType("uniqueidentifier");
             entity.Property(item => item.CandidateId).HasColumnType("uniqueidentifier");
+            entity.Property(item => item.Sequence).HasColumnType("int");
             entity.Property(item => item.ObservationId).HasColumnType("uniqueidentifier");
             entity.Property(item => item.DecidedAtUtc).HasColumnType("datetimeoffset");
             entity.Property(item => item.CheckOutcome).HasMaxLength(40).IsRequired();
             entity.Property(item => item.CheckReason).HasMaxLength(100);
             entity.Property(item => item.Decision).HasMaxLength(40).IsRequired();
             entity.Property(item => item.DecisionReason).HasMaxLength(100);
-            entity.HasIndex(item => item.CandidateId);
+            entity.HasIndex(item => new { item.CandidateId, item.Sequence }).IsUnique();
             entity.HasOne<WorkMileageCandidateEntity>().WithMany().HasForeignKey(item => item.CandidateId).OnDelete(DeleteBehavior.Restrict);
         });
 
