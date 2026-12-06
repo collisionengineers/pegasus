@@ -40,6 +40,8 @@ public sealed class OnnxDashboardOcrEngine : IDashboardOcrEngine, IDisposable
             budget.CancelAfter(timeLimit);
             try
             {
+                // A native model call cannot be interrupted. Check between
+                // stages and again on return, discarding an overrun result.
                 CheckDeadline();
                 engine ??= createEngine();
                 CheckDeadline();
