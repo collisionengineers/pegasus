@@ -3138,11 +3138,20 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         if (reportRegistration is not null)
             registrations.Add(new(reportRegistration, IntakeEvidenceSource.PdfContent, "companion"));
         InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE", registrations, false, false)];
-        var printed = CaseDataSnapshotFactory.PrintedRegistrationForMileage(fields, mileage.SourceLabel);
+        var printed = CaseDataSnapshotFactory.PrintedRegistrationForMileage(fields, mileage.SourceLabel, "PdfContent:instruction");
         WorkMileageWriter.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, printed);
         Assert.Equal(fills, CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is not null);
         var candidate = context.WorkMileageCandidates.Local.Last(item => item.WorkId == harness.CaseId);
         Assert.Equal(reportRegistration, candidate.Registration);
+    }
+
+    [Fact]
+    public void InstructionMileageDoesNotTreatTheInstructionPlateAsACompanionPlate()
+    {
+        InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE",
+            [new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction")], false, false)];
+        Assert.Null(CaseDataSnapshotFactory.PrintedRegistrationForMileage(fields,
+            "PdfContent:instruction", "PdfContent:instruction"));
     }
 
     [Fact]

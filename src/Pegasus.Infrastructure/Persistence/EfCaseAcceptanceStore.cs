@@ -297,7 +297,8 @@ public sealed class EfCaseAcceptanceStore(
         var printedMileageRegistration = receipt.ExtractionPolicyKey == QdosInstructionExtractionPolicy.Key
             && mileageSource is { SourceKind: CaseDataCodes.IntakeEvidence }
                 ? CaseDataSnapshotFactory.PrintedRegistrationForMileage(
-                    EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson), mileageSource.SourceLabel)
+                    EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson), mileageSource.SourceLabel,
+                    CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleRegistration)?.SourceLabel)
                 : null;
         WorkMileageWriter.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration);
         // The mileage the original report states fills the accepted data's

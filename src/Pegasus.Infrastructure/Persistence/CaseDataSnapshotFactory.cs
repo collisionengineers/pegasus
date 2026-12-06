@@ -210,8 +210,11 @@ internal static class CaseDataSnapshotFactory
     }
 
     internal static string? PrintedRegistrationForMileage(
-        IReadOnlyList<InstructionReviewField> fields, string mileageSourceLabel)
+        IReadOnlyList<InstructionReviewField> fields, string mileageSourceLabel, string? caseRegistrationSourceLabel)
     {
+        // A shared source may be the instruction itself. Its registration is
+        // not evidence that an attached report named that registration.
+        if (string.Equals(mileageSourceLabel, caseRegistrationSourceLabel, StringComparison.Ordinal)) return null;
         var registrations = fields.Where(item => item.ToCaseDataFieldName() == CaseDataFieldNames.VehicleRegistration)
             .SelectMany(item => item.Candidates)
             .Where(candidate => string.Equals($"{candidate.Source}:{candidate.SourceLabel}", mileageSourceLabel, StringComparison.Ordinal))
