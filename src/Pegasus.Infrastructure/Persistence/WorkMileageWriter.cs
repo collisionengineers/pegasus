@@ -324,6 +324,7 @@ internal static class WorkMileageWriter
                     ClearSystem(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text);
                     await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, caseId, workId,
                         CaseReportStaleReasons.AssessmentFactsChanged, offer.RecordedAtUtc ?? offer.ObservedAtUtc, cancellationToken);
+                    return true;
                 }
             }
             return false;
