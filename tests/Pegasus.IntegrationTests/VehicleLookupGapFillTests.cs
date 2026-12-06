@@ -359,9 +359,10 @@ public sealed class VehicleLookupGapFillTests
     }
 
     [Theory]
-    [InlineData(CaseOdometerUnit.Miles)]
-    [InlineData(CaseOdometerUnit.Kilometres)]
-    public async Task StaffMileageIsCheckedAtSaveAndRecheckedWithoutBeingOverwritten(CaseOdometerUnit unit)
+    [InlineData(CaseOdometerUnit.Miles, "Miles", "Miles")]
+    [InlineData(CaseOdometerUnit.Kilometres, "kilometres", "Kilometres")]
+    public async Task StaffMileageIsCheckedAtSaveAndRecheckedWithoutBeingOverwritten(
+        CaseOdometerUnit unit, string expectedCaseUnit, string expectedCandidateUnit)
     {
         var figure = unit == CaseOdometerUnit.Kilometres ? 159_000L : 1_000L;
         var figureText = figure.ToString(CultureInfo.InvariantCulture);
@@ -397,8 +398,8 @@ public sealed class VehicleLookupGapFillTests
             var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
             Assert.Equal(figureText, CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
             Assert.Equal(figure, staff.Value);
-            Assert.Equal(unit.ToString(), CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit));
-            Assert.Equal(unit.ToString(), staff.Unit);
+            Assert.Equal(expectedCaseUnit, CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit));
+            Assert.Equal(expectedCandidateUnit, staff.Unit);
         }
         await AssertStaffCheckAsync(firstObservation);
         await RecordLookupAsync(database, caseId, motHistory: history, recordedAtUtc: FixedUtcNow.AddMinutes(1));
