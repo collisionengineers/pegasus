@@ -3182,7 +3182,17 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             Assert.NotNull(last.FloorMiles);
             return decisions.Count;
         }
-        Assert.Equal(await RejudgeAsync(), await RejudgeAsync());
+        var count = await RejudgeAsync();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.SourceIdentity == "document");
+            var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            latest.DecisionReason = "stale-reason";
+            await context.SaveChangesAsync();
+        }
+        Assert.Equal(count + 1, await RejudgeAsync());
+        Assert.Equal(count + 1, await RejudgeAsync());
     }
 
     [Fact]
@@ -3379,6 +3389,20 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var ids = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).Select(item => item.Id).ToArrayAsync();
             Assert.Equal(ids.Length, await context.WorkMileageDecisions.CountAsync(item => ids.Contains(item.CandidateId) && item.Decision == "Withdrawn"));
         }
+    }
+
+    [Theory]
+    [InlineData("dvla_unavailable", true)]
+    [InlineData("dvla_not_found", true)]
+    [InlineData("dvsa_not_found", true)]
+    [InlineData("dvsa_unavailable", false)]
+    [InlineData("dvsa_malformed", false)]
+    public void EmptyPartialLookupUsesTheAnsweringProvidersIdentity(string failureCode, bool available)
+    {
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        var lookup = new VehicleLookupResult("AB12CDE", VehicleLookupOutcome.Partial, "fixture", "1", "response",
+            now, now, now, null, [], new VehicleLookupFailure(failureCode, true));
+        Assert.Equal(available, WorkMileageHistory.Available(lookup));
     }
 
     [Theory]

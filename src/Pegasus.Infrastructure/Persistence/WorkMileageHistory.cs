@@ -9,8 +9,11 @@ internal static class WorkMileageHistory
     internal static bool Available(VehicleLookupResult result) => result.Outcome switch
     {
         VehicleLookupOutcome.Current or VehicleLookupOutcome.Stale => true,
-        VehicleLookupOutcome.Partial => result.MotTests.Count > 0
-            || result.Failure?.Code is VehicleLookupFailure.DvsaNotFound or VehicleLookupFailure.DvlaNotFound,
+        // A DVLA failure can accompany a successful empty DVSA response.
+        // A DVSA failure does not establish that MOT history is empty.
+        VehicleLookupOutcome.Partial => result.Failure is null
+            || result.Failure.Code == VehicleLookupFailure.DvsaNotFound
+            || result.Failure.Code.StartsWith("dvla_", StringComparison.Ordinal),
         _ => false
     };
 

@@ -135,7 +135,8 @@ internal static class WorkMileageRejudge
             var reason = missingHistory ? MileageDecisionReason.LookupUnavailable.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
             var floor = missingHistory ? null : check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
             var ceiling = missingHistory ? null : check?.CeilingMiles ?? (check is null ? previous.CeilingMiles : null);
-            if (previous.Decision == status && previous.CheckOutcome == candidate.Check.ToString()
+            if (previous.Decision == status && previous.DecisionReason == decision.Reason.ToString()
+                && previous.CheckOutcome == candidate.Check.ToString()
                 && previous.ObservationId == checkObservation && previous.CheckVerdict == verdict
                 && previous.CheckReason == reason && previous.FloorMiles == floor && previous.CeilingMiles == ceiling) continue;
             context.WorkMileageDecisions.Add(new()
