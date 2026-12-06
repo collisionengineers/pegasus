@@ -1355,6 +1355,29 @@ internal sealed class EfIntakeMutationStore(
                 continue;
             }
 
+            if (name == "Vehicle mileage" && draft.VehicleMileage is { } mileage)
+            {
+                var selected = field.Candidates.Count == 1 ? field.Candidates[0]
+                    : field.Candidates.FirstOrDefault(candidate => string.Equals(candidate.Value, field.SuggestedValue,
+                        StringComparison.OrdinalIgnoreCase));
+                if (selected is not null && InstructionDraftFields.MileageValue(selected) is not null)
+                {
+                    if (InstructionDraftFields.MileageMatches(selected, mileage))
+                    {
+                        fields[index] = field with { SuggestedValue = selected.Value, HasConflict = false };
+                        continue;
+                    }
+
+                    // A changed number is staff's even when another old
+                    // candidate happens to have the same printed number.
+                    var sourceUnit = DocumentMileage.UnitOf(selected.Value);
+                    var corrected = sourceUnit is null ? value : $"{value} {sourceUnit}";
+                    fields[index] = field with { SuggestedValue = corrected,
+                        Candidates = [StaffCandidate(corrected), .. field.Candidates], HasConflict = false };
+                    continue;
+                }
+            }
+
             var candidates = field.Candidates.Any(candidate =>
                     string.Equals(candidate.Value, value, StringComparison.OrdinalIgnoreCase))
                 ? field.Candidates

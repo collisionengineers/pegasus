@@ -135,13 +135,25 @@ one. Once the work has report-sent evidence, later system candidates are
 retained without changing its mileage. An initial report does not close
 that boundary. Inspection and Audit each have their own ladder and evidence.
 
+At intake review, the operator chose “Unchanged = the document's”: a figure
+the reviewer left alone stays the document's figure, checked and replaceable;
+one the reviewer changes becomes the staff figure; the comparison is on the
+number, not the text.
+If staff delete the read mileage on Create Case and create the Case blank,
+“As today: the next source fills”: deleting it removes that figure only, so
+the lookup's MOT estimate or a later document can fill, checked as usual; it
+is not the Case page's staff clear.
+
 An explicit staff clear stays empty until the registration is corrected. A
 correction leaves all candidates present at the correction set aside; figures
 that arrive afterwards can fill, starting with the new registration’s lookup. It withdraws system figures for the old vehicle;
 a work with no candidate records keeps its existing mileage and unit. Where an existing document reader supplies a different registration, the
 candidate is retained and does not fill. A document without a printed
 registration can fill: the operator chose “Yes, unless it names another car”.
-The filed-estimate reader does not supply its printed registration.
+Where the car cannot be told, including when a document prints more than one
+registration or its reader supplies none, the operator chose “It can fill,
+subject to the MOT check”. The filed Audatex estimate reader and Principal API
+declaration do not supply a printed registration.
 A candidate identified as estimated, extrapolated, researched, zero or
 blank is not a document reading. While the lookup has not answered, a document can fill unchecked,
 a dashboard reading waits, and a photo-link entry fills an empty box or
