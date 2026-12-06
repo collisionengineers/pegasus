@@ -9,6 +9,26 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>Rechecks retained work mileage when a lookup answers.</summary>
 internal static class WorkMileageRejudge
 {
+    internal static async Task AfterRegistrationCorrectionAsync(
+        PegasusDbContext context, CaseDataSnapshotEntity snapshot, string? before,
+        DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var registration = CaseDataFieldWriter.Registration(snapshot);
+        if (registration is null || string.Equals(before, registration, StringComparison.OrdinalIgnoreCase)) return;
+        var observation = await context.VehicleLookupObservations.AsNoTracking()
+            .Where(item => item.Request.CaseId == snapshot.Work.CaseId && item.Registration == registration)
+            .OrderByDescending(item => item.RetrievedAtUtc).ThenByDescending(item => item.RecordedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (observation is null) return;
+        var lookup = new VehicleLookupResult(observation.Registration, VehicleLookupOutcome.Current,
+            observation.Provider, observation.ProviderVersion, observation.ResponseIdentity,
+            observation.RetrievedAtUtc, observation.EffectiveAtUtc, observation.SourceObservedAtUtc,
+            null, EfVehicleLookupWorkStore.DeserializeMotTests(observation.MotTestsJson), null,
+            EfVehicleLookupWorkStore.FirstRegisteredOn(observation));
+        await ApplyAsync(context, snapshot.Work.CaseId, snapshot.WorkId, snapshot.Fields,
+            lookup, observation.Id, now, cancellationToken);
+    }
+
     internal static async Task ApplyAsync(
         PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
         VehicleLookupResult lookup, Guid observationId, DateTimeOffset now, CancellationToken cancellationToken)

@@ -237,6 +237,7 @@ public sealed class EfCaseWorkspaceStore(
         var beforeAssessment = assessmentFields.ToDictionary(
             item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal);
         await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, registrationBefore, now, cancellationToken);
+        await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, registrationBefore, now, cancellationToken);
         var removedLookupFacts = await CaseDataFieldWriter.RemoveLookupFactsOnRegistrationChangeAsync(
             context, snapshot, registrationBefore, cancellationToken);
         assessmentFields.RemoveAll(item => removedLookupFacts.Contains(item));
