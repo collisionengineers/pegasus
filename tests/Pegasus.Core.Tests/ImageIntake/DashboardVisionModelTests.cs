@@ -79,13 +79,51 @@ public sealed class DashboardVisionModelTests
     [Fact]
     public void DeadlineIsReportedAsThePictureTimeout()
     {
+        var factoryCalled = false;
+        using var engine = new OnnxDashboardOcrEngine(() =>
+        {
+            factoryCalled = true;
+            var models = DashboardVisionModels.LoadVerified();
+            return new DashboardOcrEngine(models.Detection, models.Recognition);
+        }, TimeSpan.Zero);
+        var failure = Assert.Throws<DashboardImageException>(() => engine.Recognize(TinyPng(), CancellationToken.None));
+        Assert.Equal(DashboardDeclineReason.TimedOut, failure.Reason);
+        Assert.False(factoryCalled);
+    }
+
+    [Fact]
+    public void ModelLoadOverrunTimesOutButTheLoadedEngineIsReused()
+    {
+        var clock = new ManualTimestamp();
+        var calls = 0;
+        using var engine = new OnnxDashboardOcrEngine(() =>
+        {
+            calls++;
+            var models = DashboardVisionModels.LoadVerified();
+            var loaded = new DashboardOcrEngine(models.Detection, models.Recognition);
+            clock.Advance(TimeSpan.FromSeconds(61));
+            return loaded;
+        }, TimeSpan.FromSeconds(60), timeProvider: clock);
+        var bytes = TinyPng();
+        var failure = Assert.Throws<DashboardImageException>(() => engine.Recognize(bytes, CancellationToken.None));
+        Assert.Equal(DashboardDeclineReason.TimedOut, failure.Reason);
+        Assert.Empty(engine.Recognize(bytes, CancellationToken.None));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void RecognitionReturningAfterTheDeadlineIsNotReturned()
+    {
+        // The fourth timestamp is read after the engine's Recognize returns.
+        var clock = new ManualTimestamp { AdvanceOnRead = 4 };
         using var engine = new OnnxDashboardOcrEngine(() =>
         {
             var models = DashboardVisionModels.LoadVerified();
             return new DashboardOcrEngine(models.Detection, models.Recognition);
-        }, TimeSpan.FromMilliseconds(1));
+        }, TimeSpan.FromSeconds(60), timeProvider: clock);
         var failure = Assert.Throws<DashboardImageException>(() => engine.Recognize(TinyPng(), CancellationToken.None));
         Assert.Equal(DashboardDeclineReason.TimedOut, failure.Reason);
+        Assert.Equal(4, clock.Reads);
     }
 
     [Fact]
@@ -93,29 +131,27 @@ public sealed class DashboardVisionModelTests
     {
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        using var waiting = new CountdownEvent(3);
         var calls = 0;
         using var engine = new OnnxDashboardOcrEngine(() =>
         {
             Interlocked.Increment(ref calls);
             entered.Set();
-            if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            release.Wait();
             var models = DashboardVisionModels.LoadVerified();
             return new DashboardOcrEngine(models.Detection, models.Recognition);
         }, TimeSpan.FromSeconds(60));
         var bytes = TinyPng();
         var first = Task.Factory.StartNew(() => engine.Recognize(bytes, CancellationToken.None),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
-        var others = Enumerable.Range(0, 3).Select(_ => Task.Factory.StartNew(() =>
-        {
-            waiting.Signal();
-            return engine.Recognize(bytes, CancellationToken.None);
-        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+        Task<IReadOnlyList<DashboardTextLine>>[] others = [];
         try
         {
-            Assert.True(waiting.Wait(TimeSpan.FromSeconds(15)));
-            await Task.Delay(100);
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
+            others = Enumerable.Range(0, 3).Select(_ => Task.Factory.StartNew(() =>
+            {
+                return engine.Recognize(bytes, CancellationToken.None);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+            Assert.True(SpinWait.SpinUntil(() => engine.WaitingCount == 3, TimeSpan.FromSeconds(15)));
             Assert.All(others, task => Assert.False(task.IsCompleted));
             Assert.Equal(1, Volatile.Read(ref calls));
         }
@@ -128,23 +164,23 @@ public sealed class DashboardVisionModelTests
     }
 
     [Fact]
-    public async Task BusyEngineEventuallyReturnsRetryableFailure()
+    public async Task ExpiredSlotWaitReturnsRetryableBusyFailure()
     {
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         using var engine = new OnnxDashboardOcrEngine(() =>
         {
             entered.Set();
-            if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            release.Wait();
             var models = DashboardVisionModels.LoadVerified();
             return new DashboardOcrEngine(models.Detection, models.Recognition);
-        }, TimeSpan.FromSeconds(60), TimeSpan.FromMilliseconds(50));
+        }, TimeSpan.FromSeconds(60), TimeSpan.Zero);
         var bytes = TinyPng();
         var first = Task.Factory.StartNew(() => engine.Recognize(bytes, CancellationToken.None),
             CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
         try
         {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
             Assert.Throws<DashboardReaderBusyException>(() => engine.Recognize(bytes, CancellationToken.None));
         }
         finally { release.Set(); }
@@ -157,6 +193,21 @@ public sealed class DashboardVisionModelTests
         using var image = SKImage.FromBitmap(bitmap);
         using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
         return encoded.ToArray();
+    }
+
+    private sealed class ManualTimestamp : TimeProvider
+    {
+        private long timestamp;
+        public int Reads { get; private set; }
+        public int AdvanceOnRead { get; init; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp()
+        {
+            Reads++;
+            if (Reads == AdvanceOnRead) Advance(TimeSpan.FromSeconds(61));
+            return timestamp;
+        }
+        public void Advance(TimeSpan amount) => timestamp += amount.Ticks;
     }
 
     private static uint Crc32(ReadOnlySpan<byte> bytes)
