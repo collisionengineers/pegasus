@@ -24,6 +24,8 @@ public sealed class DashboardPhotoReader(
     IDashboardPhotoLabelLookup labels,
     IIntakeArtifactStore artifacts)
 {
+    public bool Enabled => gate.Enabled;
+
     public async Task ReadAsync(IntakeReceipt receipt, IntakeAssetRecord asset, CancellationToken cancellationToken)
     {
         if (!gate.Enabled) return;

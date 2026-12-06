@@ -134,7 +134,7 @@ public sealed class ImageIntakeAutomation(
 
         if (receipt.SourceIdentity.Channel == IntakeSourceChannel.PhotoCapture)
         {
-            if (dashboardReader is not null && (receipt.CurrentCaseId is not null || receipt.DeclaredCaseId is not null))
+            if (dashboardReader is { Enabled: true } && (receipt.CurrentCaseId is not null || receipt.DeclaredCaseId is not null))
             {
                 foreach (var asset in receipt.AssetRecords.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
                     await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
@@ -714,7 +714,7 @@ public sealed class ImageIntakeAutomation(
             .ToDictionary(suggestion => suggestion.IntakeAssetId);
         var assetList = assets.ToArray();
         var selectedAssets = InstructionEvidenceImages.Select(assetList);
-        if (dashboardReader is not null)
+        if (dashboardReader is { Enabled: true })
         {
             // Unlike registration suggestions, each retained photo gets its own outcome,
             // even if another asset on this receipt has the same content hash.
