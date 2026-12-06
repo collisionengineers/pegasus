@@ -8,8 +8,8 @@ namespace Pegasus.Infrastructure.Vision;
 
 /// <summary>
 /// Local PP-OCRv6 line reader. The detector uses connected components and a
-/// rectangular unclip in place of OpenCV/Clipper; Skia's interpolation is not
-/// OpenCV's. Returned lines are provisional until the parity measurement.
+/// rectangular unclip in place of OpenCV/Clipper. Returned lines remain
+/// provisional until parity has been measured.
 /// </summary>
 public sealed class DashboardOcrEngine : IDisposable
 {
@@ -169,38 +169,19 @@ public sealed class DashboardOcrEngine : IDisposable
         return result;
     }
 
+    // The frozen experiment recognizes axis-aligned boxes, not rectified
+    // quadrilaterals. Keep the original coordinates and colour-to-grey weights.
     private static SKBitmap? PrepareCrop(SKBitmap image, Detected detection)
     {
-        // A minimum-area rectangle becomes a parallelogram after view scaling;
-        // an affine SKMatrix is the corresponding perspective transform with no
-        // perspective terms. This differs from Python's axis-aligned crop.
-        var p = detection.TopLeft; var r = detection.TopRight; var b = detection.BottomLeft;
-        var ax = r.X - p.X; var ay = r.Y - p.Y; var bx = b.X - p.X; var by = b.Y - p.Y;
-        var determinant = ax * by - ay * bx;
-        if (Math.Abs(determinant) < 0.001) return null;
-        var width = Math.Max(1, (int)Math.Round(Math.Sqrt(ax * ax + ay * ay)));
-        var height = Math.Max(1, (int)Math.Round(Math.Sqrt(bx * bx + by * by)));
-        using var warped = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
-        var matrix = new SKMatrix
-        {
-            ScaleX = width * by / determinant, SkewX = -width * bx / determinant,
-            SkewY = -height * ay / determinant, ScaleY = height * ax / determinant,
-            TransX = width * (bx * p.Y - by * p.X) / determinant,
-            TransY = height * (ay * p.X - ax * p.Y) / determinant,
-            Persp2 = 1
-        };
-        using (var canvas = new SKCanvas(warped))
-        {
-            canvas.SetMatrix(matrix);
-            canvas.DrawBitmap(image, 0, 0);
-        }
+        var box = detection.Box;
+        var width = box.Right - box.Left; var height = box.Bottom - box.Top;
         using var grey = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         var values = new byte[width * height];
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
         {
-            var pixel = warped.GetPixel(x, y);
-            values[y * width + x] = (byte)Math.Clamp((int)Math.Round(0.299 * pixel.Red + 0.587 * pixel.Green + 0.114 * pixel.Blue), 0, 255);
+            var pixel = image.GetPixel(x + box.Left, y + box.Top);
+            values[y * width + x] = (byte)((pixel.Red * 4899 + pixel.Green * 9617 + pixel.Blue * 1868 + 8192) >> 14);
         }
 
         var ordered = values.Order().ToArray();
