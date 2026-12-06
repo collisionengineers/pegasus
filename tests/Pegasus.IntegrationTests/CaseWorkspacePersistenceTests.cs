@@ -3297,6 +3297,12 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await using var context = await harness.Factory.CreateDbContextAsync();
         Assert.True(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
             && item.SourceKind == "Staff" && item.Value == Harness.FixtureMileage));
+        var prior = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId && item.SourceKind != "Staff")
+            .Select(item => item.Id).ToArrayAsync();
+        Assert.NotEmpty(prior);
+        var decisions = await context.WorkMileageDecisions.Where(item => prior.Contains(item.CandidateId)).ToListAsync();
+        Assert.All(prior, id => Assert.NotEqual("Standing", decisions.Where(item => item.CandidateId == id)
+            .OrderByDescending(item => item.Sequence).First().Decision));
     }
 
     /// <summary>

@@ -75,9 +75,9 @@ internal static class WorkMileageWriter
         }
     }
 
-    public static void RecordStaffAction(
+    public static async Task RecordStaffActionAsync(
         PegasusDbContext context, CaseDataSnapshotEntity snapshot,
-        Pegasus.Core.Identity.ActionActor actor, string operationKey, DateTimeOffset now)
+        Pegasus.Core.Identity.ActionActor actor, string operationKey, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var value = field is not null && long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
@@ -91,6 +91,26 @@ internal static class WorkMileageWriter
             MileageCheckOutcome.NotCheckedYet);
         var result = WorkMileagePolicy.Decide(new(null, false, false, registration, StaffAction: true),
             [candidate], static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
+        var existing = await context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == snapshot.WorkId)
+            .Select(item => item.Id).ToListAsync(cancellationToken);
+        existing.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == snapshot.WorkId
+            && !existing.Contains(item.Id)).Select(item => item.Id));
+        var decisions = await context.WorkMileageDecisions.AsNoTracking().Where(item => existing.Contains(item.CandidateId))
+            .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
+        decisions.AddRange(context.WorkMileageDecisions.Local.Where(item => existing.Contains(item.CandidateId)
+            && !decisions.Exists(previous => previous.Id == item.Id)));
+        foreach (var id in existing)
+        {
+            var last = decisions.Where(item => item.CandidateId == id).OrderByDescending(item => item.Sequence).FirstOrDefault();
+            if (last?.Decision != "Standing") continue;
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = id, Sequence = last.Sequence + 1, CheckOutcome = last.CheckOutcome,
+                CheckReason = last.CheckReason, ObservationId = last.ObservationId, Decision = "Replaced",
+                DecisionReason = value is null ? MileageDecisionReason.StaffCleared.ToString() : MileageDecisionReason.StaffValue.ToString(),
+                DecidedAtUtc = now
+            });
+        }
         if (value is null)
         {
             RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.StaffCleared, now);
