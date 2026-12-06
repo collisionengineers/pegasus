@@ -169,7 +169,7 @@ public sealed class DashboardPhotoReaderTests
     private sealed class OutOfMemoryEngine : IDashboardOcrEngine
     {
         public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken) =>
-            throw new OutOfMemoryException();
+            throw new InsufficientMemoryException();
     }
 
     private sealed class FakeLabels(bool labelled = true) : IDashboardPhotoLabelLookup
