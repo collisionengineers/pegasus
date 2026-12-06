@@ -162,7 +162,8 @@ public sealed class EfCaseWorkspaceStore(
             {
                 data = data with { VehicleMileage = submittedMileage, VehicleMileageUnit = submittedUnit };
             }
-            if (!request.MileageTyped && filledNames.Contains(CaseDataFieldNames.VehicleMileage))
+            if (!request.MileageTyped && request.MileageUnchangedSinceOpen
+                && filledNames.Contains(CaseDataFieldNames.VehicleMileage))
             {
                 data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };
             }

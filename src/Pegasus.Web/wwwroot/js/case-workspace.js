@@ -1658,6 +1658,14 @@
                 var mileageForm = caseForm();
                 var savedMileageFlag = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
                 if (savedMileageFlag) { savedMileageFlag.value = 'false'; }
+                if (mileageForm) {
+                    var mileageBox = mileageForm.elements.namedItem('vehicleMileage');
+                    var mileageUnit = mileageForm.elements.namedItem('vehicleMileageUnit');
+                    var openedMileage = mileageForm.elements.namedItem('mileageOpened');
+                    var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
+                    if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
+                    if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
+                }
             }
             if (command.wording && command.wording.panel.isConnected) {
                 command.wording.panel.pegasusWording.landed(command.wording.state);

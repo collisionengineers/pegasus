@@ -28,6 +28,7 @@ public enum MileageCandidateQualifier
     Estimated,
     Extrapolated,
     Researched,
+    NotReading,
     Zero,
     Blank
 }

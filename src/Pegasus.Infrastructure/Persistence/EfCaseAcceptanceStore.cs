@@ -304,9 +304,11 @@ public sealed class EfCaseAcceptanceStore(
                 reportReading,
                 standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
                 standaloneAuditEvidence.OriginalReportAsset.FileName);
-            if (reportReading is { Mileage: { } reportMileage }
-                && Enum.TryParse<VehicleMileageUnit>(reportReading.MileageUnit, true, out var reportUnit))
+            if (reportReading is not null && (reportReading.Mileage is not null || reportReading.CandidateMileage is not null || reportReading.MileageRawText is not null))
             {
+                var reportUnit = Enum.TryParse<VehicleMileageUnit>(reportReading.CandidateMileageUnit ?? reportReading.MileageUnit, true, out var parsedUnit)
+                    ? parsedUnit : (VehicleMileageUnit?)null;
+                var reportMileage = reportReading.CandidateMileage ?? reportReading.Mileage;
                 await WorkMileageWriter.OfferAsync(context, caseId, caseId, dataSnapshot.Fields,
                     new WorkMileageOffer(MileageCandidateSource.Document, reportMileage, reportUnit,
                         CaseDataCodes.IntakeEvidence, standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
@@ -316,7 +318,8 @@ public sealed class EfCaseAcceptanceStore(
                             ? new DateTimeOffset(reportDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
                             : receipt.ReceivedAtUtc,
                         reportReading.Registration, ArrivedWithInstruction: true,
-                        OriginalUnitText: reportReading.MileageUnit, RecordedAtUtc: acceptedAtUtc,
+                        OriginalUnitText: reportReading.CandidateMileageUnit ?? reportReading.MileageUnit, RecordedAtUtc: acceptedAtUtc,
+                        Qualifier: WorkMileageWriter.ReportQualifier(reportMileage, reportReading.MileageRawText, reportReading.MileageNotReading),
                         RawText: reportReading.MileageRawText, ReaderVersion: reportReading.MileageReaderVersion), cancellationToken);
             }
         }

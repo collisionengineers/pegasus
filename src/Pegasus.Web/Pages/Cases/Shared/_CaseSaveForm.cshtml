@@ -9,6 +9,12 @@
 @{
     var workflow = Model.Case!.Workflow;
     var data = Model.Case.Data;
+    var openedMileage = data?.Vehicle.Mileage.Confirmed ?? data?.Vehicle.Mileage.Fact;
+    var sourceUnit = Pegasus.Core.Cases.CaseOdometer.UnitOf(openedMileage?.Value,
+        (data?.Vehicle.MileageUnit.Confirmed ?? data?.Vehicle.MileageUnit.Fact)?.Value);
+    var openedUnit = !string.IsNullOrWhiteSpace(sourceUnit)
+        && (sourceUnit.Equals("km", StringComparison.OrdinalIgnoreCase)
+            || sourceUnit.StartsWith("kilo", StringComparison.OrdinalIgnoreCase)) ? "kilometres" : "miles";
 }
 @if (Model.CanEditCaseFields && data is not null)
 {
@@ -30,6 +36,9 @@
         <input type="hidden" name="section" value="@Model.Section" data-case-section-field />
         <input type="hidden" name="view" value="@Model.ViewRoute" />
         <input type="hidden" name="mileageTyped" value="false" />
+        <input type="hidden" name="mileageOpenedPresent" value="true" />
+        <input type="hidden" name="mileageOpened" value="@openedMileage?.Value" />
+        <input type="hidden" name="mileageUnitOpened" value="@openedUnit" />
         <input type="hidden" name="inspectionDeadline" value="@(Pegasus.Web.Pages.Cases.DetailsModel.Accepted(data!.Inspection.Deadline)?.Value.ToString("yyyy-MM-dd"))" />
         <input type="hidden" name="pavCommentarySaved" value="@Model.PavCommentarySaved" form="case-edit-form" disabled data-carry-forward data-pav-commentary-state />
     </form>

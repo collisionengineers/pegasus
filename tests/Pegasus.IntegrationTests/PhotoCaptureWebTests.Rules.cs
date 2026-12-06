@@ -70,9 +70,12 @@ public sealed partial class PhotoCaptureWebTests
         await AssertTypedMileageAsync(factory, caseId);
     }
 
-    [Fact]
-    public async Task AnUnchangedOldPostDoesNotUndoThePhotoLinkMileage()
+    [Theory]
+    [InlineData("unchanged", 145137L, true)]
+    [InlineData("changed", 150000L, false)]
+    public async Task AStalePostKeepsTheFillUnlessThePersonChangedTheMileage(string name, long posted, bool unchanged)
     {
+        Assert.NotEmpty(name);
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
@@ -98,13 +101,22 @@ public sealed partial class PhotoCaptureWebTests
             new SaveCaseWorkspaceRequest(caseId, initial.Version, Issuer, "stale-mileage-save", null, lease.Token)
             {
                 Vehicle = new("RY65OFG", "Ford", null,
-                    new(145137, CaseOdometerUnit.Miles, null), null)
+                    new(posted, CaseOdometerUnit.Miles, null), null),
+                MileageUnchangedSinceOpen = unchanged
             }, default);
 
         Assert.Equal(48250, saved.Data.Vehicle.Mileage.Fact?.Value);
-        Assert.Null(saved.Data.Vehicle.Mileage.Confirmed);
+        if (unchanged)
+        {
+            Assert.Null(saved.Data.Vehicle.Mileage.Confirmed);
+        }
+        else
+        {
+            Assert.Equal(posted, saved.Data.Vehicle.Mileage.Confirmed?.Value);
+            Assert.Equal(CaseDataSourceKind.StaffCorrection, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
+        }
         await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
-        Assert.False(await db.WorkMileageCandidates.AnyAsync(item => item.WorkId == caseId && item.SourceKind == "Staff"));
+        Assert.Equal(!unchanged, await db.WorkMileageCandidates.AnyAsync(item => item.WorkId == caseId && item.SourceKind == "Staff"));
     }
 
     /// <summary>

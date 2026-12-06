@@ -8,8 +8,8 @@ namespace Pegasus.Infrastructure.Persistence;
 
 internal sealed record WorkMileageOffer(
     MileageCandidateSource Source,
-    long Value,
-    VehicleMileageUnit Unit,
+    long? Value,
+    VehicleMileageUnit? Unit,
     string SourceKind,
     string SourceIdentity,
     string SourceLabel,
@@ -258,7 +258,7 @@ internal static class WorkMileageWriter
             SourceIdentity = offer.SourceIdentity,
             Occurrence = occurrence,
             Value = candidate.Value,
-            Unit = candidate.Unit.ToString(),
+            Unit = candidate.Unit?.ToString(),
             RawText = offer.RawText,
             ObservedAtUtc = candidate.ObservedAt,
             Qualifier = candidate.Qualifier.ToString(),
@@ -297,8 +297,8 @@ internal static class WorkMileageWriter
             });
         }
 
-        Set(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, offer.Value.ToString(CultureInfo.InvariantCulture));
-        Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, offer.OriginalUnitText ?? offer.Unit.ToString());
+        Set(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, offer.Value!.Value.ToString(CultureInfo.InvariantCulture));
+        Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, offer.OriginalUnitText ?? offer.Unit!.Value.ToString());
         return true;
 
         void Set(string name, string type, string newValue)
@@ -435,6 +435,17 @@ internal static class WorkMileageWriter
 
     private static void RecordEmpty(PegasusDbContext context, Guid workId, MileageDecisionReason reason, DateTimeOffset now) =>
         context.WorkMileageEmptyStates.Add(new() { Id = Guid.NewGuid(), WorkId = workId, Reason = reason.ToString(), RecordedAtUtc = now });
+
+    public static MileageCandidateQualifier ReportQualifier(long? value, string? raw, bool notReading)
+    {
+        if (value == 0) return MileageCandidateQualifier.Zero;
+        if (value is null) return MileageCandidateQualifier.Blank;
+        if (!notReading) return MileageCandidateQualifier.Reading;
+        if (raw?.Contains("extrapolat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
+        if (raw?.Contains("research", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
+        if (raw?.Contains("estimat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
+        return MileageCandidateQualifier.NotReading;
+    }
 
     private static MileageCandidateSource SourceOf(CaseDataFieldEntity field) => field.SourceKind switch
     {

@@ -94,7 +94,10 @@ public sealed partial class ThirdPartyReportExtractionTests
 
         Assert.Equal(SourceCandidateDisposition.Ambiguous, row!.Disposition);
         Assert.Equal("115977", row.NormalizedValue);
-        Assert.Null(Cells(text).Mileage);
+        var reading = Cells(text);
+        Assert.Null(reading.Mileage);
+        Assert.Equal(115977L, reading.CandidateMileage);
+        Assert.True(reading.MileageNotReading);
     }
 
     [Theory]

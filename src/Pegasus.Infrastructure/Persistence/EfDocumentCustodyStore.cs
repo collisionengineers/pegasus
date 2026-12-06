@@ -1201,7 +1201,7 @@ internal sealed class EfDocumentCustodyStore(
 
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
         var filled = await FillMileageAsync(
-            context, workflow, workId, version, reading.Mileage, reading.MileageUnit, registration: null, reportDate: null, readerVersion: null, rawText: null,
+            context, workflow, workId, version, reading.Mileage, reading.MileageUnit, registration: null, reportDate: null, readerVersion: null, rawText: null, notReading: false,
             FiledEstimateReading.MileagePolicyKey, FiledEstimateReading.MileagePolicyVersion,
             now, cancellationToken);
         if (retyped.Count > 0 || filled.Count > 0)
@@ -1404,7 +1404,9 @@ internal sealed class EfDocumentCustodyStore(
         DateTimeOffset now,
         CancellationToken cancellationToken) =>
         FillMileageAsync(
-            context, workflow, workId, version, reading?.Mileage, reading?.MileageUnit, reading?.Registration, reading?.ReportDate, reading?.MileageReaderVersion, reading?.MileageRawText,
+            context, workflow, workId, version, reading?.CandidateMileage ?? reading?.Mileage,
+            reading?.CandidateMileageUnit ?? reading?.MileageUnit, reading?.Registration, reading?.ReportDate,
+            reading?.MileageReaderVersion, reading?.MileageRawText, reading?.MileageNotReading ?? false,
             OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
             now, cancellationToken);
 
@@ -1420,15 +1422,18 @@ internal sealed class EfDocumentCustodyStore(
         string? reportDate,
         string? readerVersion,
         string? rawText,
+        bool notReading,
         string policyKey,
         int policyVersion,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        if (reading is not { } mileage || !Enum.TryParse<VehicleMileageUnit>(readingUnit, true, out var unit))
+        if (reading is null && rawText is null)
         {
             return new Dictionary<string, string>();
         }
+        var unit = Enum.TryParse<VehicleMileageUnit>(readingUnit, true, out var parsedUnit)
+            ? parsedUnit : (VehicleMileageUnit?)null;
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
         if (snapshot is null)
@@ -1446,13 +1451,14 @@ internal sealed class EfDocumentCustodyStore(
                 ? new DateTimeOffset(parsedDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
                 : version.CreatedAtUtc;
         var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
-            new WorkMileageOffer(MileageCandidateSource.Document, mileage, unit, CaseDataCodes.IntakeEvidence,
+            new WorkMileageOffer(MileageCandidateSource.Document, reading, unit, CaseDataCodes.IntakeEvidence,
                 version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
-                cameWithInstruction, readingUnit, now, RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
+                cameWithInstruction, readingUnit, now, Qualifier: WorkMileageWriter.ReportQualifier(reading, rawText, notReading),
+                RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
         var filled = applied
             ? new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                [CaseDataFieldNames.VehicleMileage] = mileage.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                [CaseDataFieldNames.VehicleMileage] = reading!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 [CaseDataFieldNames.VehicleMileageUnit] = readingUnit!
             }
             : new Dictionary<string, string>();

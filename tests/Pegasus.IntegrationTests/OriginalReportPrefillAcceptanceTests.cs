@@ -124,6 +124,28 @@ public sealed class OriginalReportPrefillAcceptanceTests
     }
 
     [Fact]
+    public async Task AnEstimatedReportFigureIsRetainedButDoesNotFillTheCase()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "PREFILL");
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Audit, "PREFILL");
+        var evidenceId = await AllocationTestData.SeedAutomaticAuditEvidenceAsync(factory.Services, receipt.Id);
+        var caseId = await AcceptCompleteAuditAsync(factory, receipt, evidenceId,
+            new(SeededReportHash, "Connexus Vehicle Assessors", "2026-03-09", null, null, false,
+                MileageRawText: "Odometer 115,977 ESTIMATED", CandidateMileage: 115977,
+                CandidateMileageUnit: "miles", MileageNotReading: true));
+
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.False(await context.CaseDataFields.AnyAsync(item => item.WorkId == caseId
+            && item.FieldName == CaseDataFieldNames.VehicleMileage));
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal(115977L, candidate.Value);
+        Assert.Equal("Estimated", candidate.Qualifier);
+        var decision = await context.WorkMileageDecisions.SingleAsync(item => item.CandidateId == candidate.Id);
+        Assert.Equal("Held", decision.Decision);
+    }
+
+    [Fact]
     public async Task AReportForADifferentRegistrationIsRetainedButDoesNotFillMileage()
     {
         using var factory = new IntakeWebApplicationFactory();

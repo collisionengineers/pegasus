@@ -77,7 +77,9 @@ public sealed class RecordedOriginalReportReading(
             OriginalReportPrefillPolicy.MileageUnit(Usable(mileageUnit), mileageUnit?.Disposition, mileage?.Unit),
             Usable(First(rows, ThirdPartyReportFields.Registration)),
             mileage?.ReaderVersion,
-            mileage?.RawValue);
+            mileage?.RawValue,
+            InstructionFieldEngine.ParseMileage(mileage?.NormalizedValue),
+            mileage?.Disposition == SourceCandidateDisposition.Ambiguous);
     }
 
     private static RetainedInstructionCandidate? First(
