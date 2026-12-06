@@ -4,6 +4,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
 
@@ -18,7 +19,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// cref="RunAutomaticRequest"/>); the Worker's dispatch leaves them alone.
 /// </summary>
 internal sealed class EfAutomaticRequestStore(
-    IDbContextFactory<PegasusDbContext> contextFactory) : IAutomaticRequestStore
+    IDbContextFactory<PegasusDbContext> contextFactory,
+    DashboardReaderGate? dashboardReaderGate = null) : IAutomaticRequestStore
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
 
@@ -285,7 +287,7 @@ internal sealed class EfAutomaticRequestStore(
         return true;
     }
 
-    private static async Task<AutomaticRequestTarget> TargetAsync(
+    private async Task<AutomaticRequestTarget> TargetAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         AutomaticRequestKind kind,
@@ -329,7 +331,7 @@ internal sealed class EfAutomaticRequestStore(
     /// estimate recognition records it for every such version, whatever the
     /// file. Mail intake records a hash in capitals and custody in lower case.
     /// </summary>
-    private static async Task<bool> HasUnreadDocumentsAsync(
+    private async Task<bool> HasUnreadDocumentsAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         CancellationToken cancellationToken)
@@ -353,17 +355,23 @@ internal sealed class EfAutomaticRequestStore(
             return true;
         }
 
-        // With the dashboard reader on, a photograph of the origin receipt is
-        // read by its own work item (key dashboard:{case}:{asset}:{event}) until
-        // that item completes or fails. A later receipt's picture on the same
-        // Case does not hold the first ask. With the reader off no item exists.
-        var unfinishedPhotos = await context.ExternalWorkItems.AsNoTracking()
-            .Where(item => item.CaseId == workflow.CaseId
-                && item.Kind == ExternalWorkKinds.DashboardPhoto
-                && item.State != ExternalWorkStatePersistence.Completed
-                && item.State != ExternalWorkStatePersistence.Failed)
-            .Select(item => item.OperationKey)
-            .ToListAsync(cancellationToken);
+        // With the dashboard reader switched on (the setting as it stands now:
+        // an item queued while it was on is not waited for once it is off), a
+        // photograph of the origin receipt is read by its own work item (key
+        // dashboard:{case}:{asset}:{event}) until that item completes or fails.
+        // A later receipt's picture on the same Case does not hold the first ask.
+        List<string> unfinishedPhotos = [];
+        if (dashboardReaderGate is { Enabled: true })
+        {
+            unfinishedPhotos = await context.ExternalWorkItems.AsNoTracking()
+                .Where(item => item.CaseId == workflow.CaseId
+                    && item.Kind == ExternalWorkKinds.DashboardPhoto
+                    && item.State != ExternalWorkStatePersistence.Completed
+                    && item.State != ExternalWorkStatePersistence.Failed)
+                .Select(item => item.OperationKey)
+                .ToListAsync(cancellationToken);
+        }
+
         if (unfinishedPhotos.Count > 0)
         {
             var originAssets = (await context.IntakeAssets.AsNoTracking()

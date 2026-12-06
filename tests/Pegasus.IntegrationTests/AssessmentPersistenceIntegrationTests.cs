@@ -12,6 +12,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Lifecycle;
@@ -2580,13 +2581,15 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         await using var harness = await Harness.CreateAsync();
         var accepted = await harness.AcceptAsync("automatic-valuation-dashboard-accept-case");
         var caseId = accepted.Identity.CaseId;
-        var store = new EfAutomaticRequestStore(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory, new DashboardReaderGate(true));
+        var readerOff = new EfAutomaticRequestStore(harness.Factory, new DashboardReaderGate(false));
         var now = harness.Clock.GetUtcNow();
         await harness.Database.ExecuteAsync(
             $"UPDATE ExternalWorkItems SET State = 'completed' WHERE Id = (SELECT CustodyWorkId FROM CaseIntakeLinks WHERE CaseId = '{caseId:D}')");
 
-        async Task<bool> UnreadAsync() =>
-            (await store.ReadAutomaticTargetAsync(caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!
+        async Task<bool> UnreadAsync(EfAutomaticRequestStore? asked = null) =>
+            (await (asked ?? store).ReadAutomaticTargetAsync(
+                caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!
                 .DocumentsUnread;
 
         var laterReceiptId = Guid.NewGuid();
@@ -2661,6 +2664,10 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         }
 
         Assert.True(await UnreadAsync());
+        // Switched off before the Worker took the item, the reader's item is not
+        // waited for.
+        Assert.False(await UnreadAsync(readerOff));
+        Assert.False(await UnreadAsync(new EfAutomaticRequestStore(harness.Factory)));
         await harness.Database.ExecuteAsync($"UPDATE ExternalWorkItems SET State = 'processing' WHERE Id = '{originItem:D}'");
         Assert.True(await UnreadAsync());
         // Once the origin receipt's photograph is read, the later receipt's
