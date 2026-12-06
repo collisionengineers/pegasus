@@ -205,15 +205,13 @@ public sealed class ThirdPartyInsurerSnapshotTests
 public sealed class VehicleMileageUnitSnapshotTests
 {
     [Theory]
-    [InlineData("km", "Mileage: 45,000 km", "45000")]
-    [InlineData("kms", "Mileage 45 000 kms", "45000")]
-    [InlineData("kilometres", "Mileage: 51,200 Kilometres", "51200")]
+    [InlineData("Mileage: 45,000 km", "45000")]
+    [InlineData("Mileage 45 000 kms", "45000")]
+    [InlineData("Mileage: 51,200 Kilometres", "51200")]
     public void PrintedKilometresUnitIsWrittenAtCaseAcceptance(
-        string name,
         string printedLine,
         string expectedMileage)
     {
-        Assert.NotEmpty(name);
         var read = new IntakeSourceReadResult(
             IntakeSourceReadStatus.Readable,
             [new(IntakeEvidenceSource.DocumentContent, "QCL instruction.docx",

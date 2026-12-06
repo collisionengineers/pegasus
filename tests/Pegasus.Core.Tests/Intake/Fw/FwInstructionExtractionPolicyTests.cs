@@ -144,12 +144,11 @@ public sealed class FwInstructionExtractionPolicyTests
     }
 
     [Theory]
-    [InlineData("km", "Mileage: 45,000 km", "45,000 km", 45000L)]
-    [InlineData("kms", "Milage - 45 000 kms", "45 000 kms", 45000L)]
-    [InlineData("bare", "Mileage: 45000", "45000", 45000L)]
-    public void TheMileageKeepsItsPrintedUnit(string name, string line, string printed, long mileage)
+    [InlineData("Mileage: 45,000 km", "45,000 km", 45000L)]
+    [InlineData("Milage - 45 000 kms", "45 000 kms", 45000L)]
+    [InlineData("Mileage: 45000", "45000", 45000L)]
+    public void TheMileageKeepsItsPrintedUnit(string line, string printed, long mileage)
     {
-        Assert.NotEmpty(name);
         var text = Instruction(
                 "29679-01", "Mr Dan-gabriel Ilie", "BA69UMG", "Toyota PRIUS",
                 "05 May 2026", "06 May 2026", "Somstar Recovery & Storage, Birmingham B5 6JX",

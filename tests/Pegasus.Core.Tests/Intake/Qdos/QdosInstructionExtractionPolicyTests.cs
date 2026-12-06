@@ -1050,26 +1050,29 @@ public sealed class QdosInstructionExtractionPolicyTests
     }
 
     [Theory]
-    [InlineData("viewed", "Odometer 22404 Miles Viewed ", 22404L)]
-    [InlineData("plain", "Odometer 56842", 56842L)]
-    [InlineData("tax-column", "Odometer      56,870                     Tax Expiry       N/A", 56870L)]
-    [InlineData("colon", "Odometer: 123912 miles", 123912L)]
-    [InlineData("mileage", "Mileage : 129389 Miles\nAverage  Mileage  Of : 130000", 129389L)]
-    [InlineData("current", "No Current Mileage  72,583", 72583L)]
-    [InlineData("actual", "Actual Mileage: 3870", 3870L)]
-    [InlineData("extrapolated", "Odometer 58855 Miles Extrapolated\nfrom recent MOT ", null)]
-    [InlineData("estimated", "Odometer 145,000  ESTIMATED Tax Expiry N/A", null)]
-    [InlineData("based-on", "Odometer: 131,957 miles Based On MOT Condition: Fair", null)]
-    [InlineData("average", "Average  Mileage  Of : 130000", null)]
-    [InlineData("zero", "Speedo: 0 Miles", null)]
-    [InlineData("blank", "Speedo: Miles", null)]
+    [InlineData("Odometer 22404 Miles Viewed ", 22404L)]
+    [InlineData("Odometer 56842", 56842L)]
+    [InlineData("Odometer      56,870                     Tax Expiry       N/A", 56870L)]
+    [InlineData("Odometer: 123912 miles", 123912L)]
+    [InlineData("Mileage : 129389 Miles\nAverage  Mileage  Of : 130000", 129389L)]
+    [InlineData("No Current Mileage  72,583", 72583L)]
+    [InlineData("Yes Current Mileage  72,583", 72583L)]
+    [InlineData("Current Mileage  72,583", 72583L)]
+    [InlineData("Actual Mileage: 3870", 3870L)]
+    [InlineData("Odometer 8762 Miles Provided by the repairing garage", 8762L)]
+    [InlineData("Odometer 58855 Miles Extrapolated\nfrom recent MOT ", null)]
+    [InlineData("Odometer 22404 Miles Not Viewed", null)]
+    [InlineData("Odometer 45,000 approx", null)]
+    [InlineData("Odometer 45,000 est.", null)]
+    [InlineData("Odometer 145,000  ESTIMATED Tax Expiry N/A", null)]
+    [InlineData("Odometer: 131,957 miles Based On MOT Condition: Fair", null)]
+    [InlineData("Average  Mileage  Of : 130000", null)]
+    [InlineData("Speedo: 0 Miles", null)]
+    [InlineData("Speedo: Miles", null)]
     public void ACompanionReportsMileageRowIsReadOnlyWhenItIsAReading(
-        string name,
         string printed,
         long? mileage)
     {
-        Assert.NotEmpty(name);
-
         var result = ExtractWithReport(printed);
 
         Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
@@ -1104,6 +1107,19 @@ public sealed class QdosInstructionExtractionPolicyTests
             QdosContext);
 
         Assert.Null(Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    [Theory]
+    [InlineData("Vehicle Data", 37092L)]
+    [InlineData("Our valuation is based on the mileage information provided and assuming", null)]
+    [InlineData("Vehicle Data\nEngineers@CollisionEngineers.co.uk", null)]
+    [InlineData("The mileage has been calculated from online data.", null)]
+    [InlineData("The mileage has been based on average mileage for the vehicle's age and type.", null)]
+    public void OurOwnReportSentWithTheInstructionSuppliesNoMileage(string printed, long? mileage)
+    {
+        var result = ExtractWithReport("FAO The Court\nREPAIRABLE REPORT\nOdometer 37092\n" + printed);
+
+        Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
     }
 
     private static InstructionExtractionResult ExtractWithReport(string printed) =>

@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/7";
+    public const string ProfileVersion = "third-party-report-extraction/8";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -308,6 +308,10 @@ public static class ThirdPartyReportExtraction
     // (DocumentMileage owns the vocabulary). A "k" shorthand is not read.
     private const string Odometer = DocumentMileage.NumberPattern + @"(?!\s?k\b)";
     private const string DistanceUnit = DocumentMileage.UnitPattern;
+
+    // A qualifier ends at the next labelled column or the end of the line.
+    private static string MileageTail(string labels) =>
+        @"(?:[ \t]+(?<q>(?!(?:" + labels + @")\b)[^\n]*?))?(?=[ \t]+(?:" + labels + @")\b|[ \t]*$)";
 
     // The same printed heading the Laird signature is gated on, so the
     // document's own words have one owner rather than two spellings.
@@ -344,7 +348,8 @@ public static class ThirdPartyReportExtraction
 
         new(F.Registration, K.Registration, @"Reg\s+No:[ \t]*(?<v>[A-Z0-9]{1,4} ?[A-Z0-9]{1,4})"),
         new(F.Vin, K.Text, @"Vin\s+No:[ \t]*(?<v>[A-HJ-NPR-Z0-9]{11,17})"),
-        new(F.Mileage, K.Mileage, @"Speedo:[ \t]*(?<v>" + Odometer + ")", Unit: "miles", RawWholeMatch: true),
+        new(F.Mileage, K.Mileage, @"Speedo:[ \t]*(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
+            + @")?" + MileageTail(NarrativeLabels), Unit: "miles", RawWholeMatch: true),
         new(F.MileageUnit, K.Text, @"Speedo:[ \t]*(?:" + Odometer + @")?[ \t]*(?<v>" + DistanceUnit + ")"),
         new(F.AccidentDate, K.Date, @"Incident:[ \t]*(?<v>\d{1,2}/\d{1,2}/\d{4})"),
         new(F.Severity, K.Text, @"Damage:[ \t]*(?<v>Light|Moderate|Heavy|Medium|Severe)\b"),
@@ -521,7 +526,7 @@ public static class ThirdPartyReportExtraction
         new(F.Vin, K.Text, @"V\.I\.N[ \t]+(?<v>[A-HJ-NPR-Z0-9]{11,17})"),
         new(F.Mileage, K.Mileage,
             @"Odometer[ \t]+(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
-                + @")?(?:[ \t]+(?<q>ESTIMATED|Extrapolated)\b)?",
+                + @")?" + MileageTail(MontgomeryLabels),
             Unit: "miles", RawWholeMatch: true),
         new(F.MileageUnit, K.Text, @"Odometer[ \t]+(?:" + Odometer + @")[ \t]*(?<v>" + DistanceUnit + ")"),
         new(F.Roadworthiness, K.Text, @"Roadworthy[ \t]+(?<v>YES|NO)\b"),
@@ -586,7 +591,8 @@ public static class ThirdPartyReportExtraction
             RawWholeMatch: true),
         new(F.Vin, K.Text, @"Chassis No[ \t]*:[ \t]*(?<v>[A-HJ-NPR-Z0-9]{11,17})",
             RawWholeMatch: true),
-        new(F.Mileage, K.Mileage, @"Mileage[ \t]*:[ \t]*(?<v>" + Odometer + ")", Unit: "miles"),
+        new(F.Mileage, K.Mileage, @"Mileage[ \t]*:[ \t]*(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
+            + @")?" + MileageTail(SPrintLabels), Unit: "miles", RawWholeMatch: true),
         new(F.MileageUnit, K.Text, @"Mileage[ \t]*:[ \t]*(?:" + Odometer + @")[ \t]*(?<v>" + DistanceUnit + ")"),
         new(F.VehicleLocation, K.Text, @"Inspection Location[ \t]*:[ \t]*(?<v>[^\n]{2,40}?)[ \t]*$"),
         new(F.Repairer, K.Text, @"Repairer[ \t]*:[ \t]*(?<v>[^\n]{3,120}?)[ \t]*$", PartyRole: "repairer"),
@@ -717,7 +723,12 @@ public static class ThirdPartyReportExtraction
         new(F.Make, K.Text, @"^[ \t]*Make[ \t]*\n[ \t]*(?<v>[A-Z][A-Z \-]{1,30}?)[ \t]*$"),
         new(F.Model, K.Text, @"^[ \t]*Model[ \t]*\n[ \t]*(?<v>[A-Z0-9][^\n]{1,40}?)[ \t]*$"),
         new(F.Registration, K.Registration, @"\bReg\.?\s*No\.?\s*:?\s*\n?[ \t]*(?<v>[A-Z]{2}\d{2}\s?[A-Z]{3})\b"),
-        new(F.Mileage, K.Mileage, @"^[ \t]*Mileage[ \t]*\n(?:[^\n]*\n){0,3}?[ \t]*(?<v>\d{4,7})[ \t]*$", Unit: "miles"),
+        // The form records no unit, so only a miles word is read as one; a
+        // printed km falls among the words after the figure.
+        new(F.Mileage, K.Mileage,
+            @"^[ \t]*Mileage[ \t]*\n(?:[^\n]*\n){0,3}?[ \t]*(?<v>\d{4,7})(?:[ \t]*(?:miles?|mls|mi)\b)?"
+                + @"(?:[ \t]+(?<q>[A-Za-z][^\n]*?))?[ \t]*$",
+            Unit: "miles", RawWholeMatch: true),
         new(F.Vin, K.Text, @"^[ \t]*(?<v>[A-HJ-NPR-Z0-9]{17})[ \t]*$", CoLabel: @"Chassis\s*No"),
         new(F.Severity, K.Text, @"\bDegree\s+of\s+Damage\s*:?\s*\n?[ \t]*(?<v>Light|Moderate|Medium|Heavy|Severe)\b"),
         new(F.Roadworthiness, K.Text,
@@ -733,55 +744,6 @@ public static class ThirdPartyReportExtraction
         new(F.MaximumRepairDays, K.Number, @"\bApprox\.?\s*repair\s+time\s*\d+\s*-\s*(?<v>\d+)\s*days", Unit: "days"),
         new(F.Declaration, K.Text,
             @"(?<v>This\s+engineer'?s\s+report\s+is\s+addressed\s+TO\s+THE\s+COURT[^\n]{0,200})")
-    ];
-
-    private const string CollisionEngineersLabels =
-        @"Registration|Status|Salvage\s+Value|Legal\s+Status|Impact\s+Magnitude"
-        + @"|Retail\s+Value|Trade\s+Value|Engineer'?s?\s+Value|Glass'?s\s+Code|VIN|Odometer|Engine|Fuel|Extras|Condition";
-
-    private static readonly ThirdPartyFieldRule[] CollisionEngineersRules =
-    [
-        new(F.ReportDate, K.Date, @"Date:(?:\s*Date:)?[ \t]*(?<v>\d{1,2}/\d{1,2}/\d{4})"),
-        new(F.ReportReference, K.Reference, @"Our\s+Ref:[ \t]*(?<v>[a-z]{1,6}\d{3,})", ReferenceRole: "our-ref"),
-        new(F.ClaimReference, K.Reference, @"Your\s+Ref:[ \t]*(?<v>[A-Za-z0-9][A-Za-z0-9/-]*)", ReferenceRole: "your-ref"),
-        new(F.Outcome, K.Text, @"^[ \t]*(?<v>REPAIRABLE|TOTAL\s+LOSS)\s+REPORT[ \t]*$"),
-        new(F.Repairability, K.Text, @"Status[ \t]+(?<v>Repair|Total\s+Loss)\b"),
-        new(F.Roadworthiness, K.Text, @"Legal\s+Status[ \t]+(?<v>Roadworthy|Unroadworthy)\b"),
-        new(F.Severity, K.Text, @"Impact\s+Magnitude[ \t]+(?<v>[A-Za-z][A-Za-z ]{2,29}?)#END#"),
-        new(F.Claimant, K.Text,
-            @"RE:\s*Road\s+traffic\s+Accident:\s*(?<v>[^:\n]{2,60}?)\s*:\s*\d{1,2}/\d{1,2}/\d{4}",
-            PartyRole: "claimant"),
-        new(F.AccidentDate, K.Date, @"RE:\s*Road\s+traffic\s+Accident:\s*[^:\n]+:\s*(?<v>\d{1,2}/\d{1,2}/\d{4})"),
-        new(F.Make, K.Text, @"^[ \t]*Make[ \t]+(?<v>[A-Za-z][A-Za-z \-]{1,24}?)#END#"),
-        new(F.Model, K.Text, @"^[ \t]*Model[ \t]+(?<v>[^\n]{1,40}?)#END#"),
-        new(F.Registration, K.Registration, @"Registration[ \t]+(?<v>[A-Z0-9]{5,8})\b"),
-        new(F.Vin, K.Text, @"^[ \t]*VIN[ \t]+(?<v>[A-HJ-NPR-Z0-9]{11,17})\b"),
-        new(F.Mileage, K.Mileage,
-            @"^[ \t]*Odometer[ \t:]+(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
-                + @")?(?:[ \t]+(?<q>[A-Za-z][^\n]*?))?[ \t]*$",
-            Unit: "miles", RawWholeMatch: true),
-        new(F.MileageUnit, K.Text,
-            @"^[ \t]*Odometer[ \t:]+(?:" + Odometer + @")[ \t]*(?<v>" + DistanceUnit + ")"),
-        new(F.Retail, K.Money, @"^[ \t]*Retail\s+Value[ \t]+" + Money),
-        new(F.Trade, K.Money, @"^[ \t]*Trade\s+Value[ \t]+" + Money),
-        new(F.PreAccidentValue, K.Money, @"^[ \t]*Engineer'?s?\s+Value[ \t]+" + Money, RawWholeMatch: true),
-        new(F.Reserve, K.Money, @"repair\s+reserve\s+of\s*" + Money),
-        new(F.Narrative, K.Text, @"^\s*NATURE\s+OF\s+INCIDENT\s*$", Section: true),
-        new(F.Comments, K.Text, @"^\s*ENGINEER'S\s+COMMENTS\s*$", Section: true),
-        new(F.LabourHours, K.Number, @"^[ \t]*Hours[ \t]+(?<v>[\d.,]+)[ \t]*$",
-            ReferenceRole: R.Assessed, Unit: "hours"),
-        new(F.LabourRate, K.Money, @"^[ \t]*Hourly\s+Rate[ \t]+" + Money,
-            ReferenceRole: R.Assessed, Unit: "per hour"),
-        new(F.LabourAmount, K.Money, @"^[ \t]*Total\s+Labour[ \t]+" + Money, ReferenceRole: R.Assessed),
-        new(F.Parts, K.Money, @"^[ \t]*Parts[ \t]+" + Money, ReferenceRole: R.Assessed),
-        new(F.PaintMaterials, K.Money, @"^[ \t]*Paint/Materials[ \t]+" + Money, ReferenceRole: R.Assessed),
-        new(F.SpecialistCharges, K.Money, @"^[ \t]*Specialist/Other[ \t]+" + Money, ReferenceRole: R.Assessed),
-        new(F.Net, K.Money, @"^[ \t]*Sub\s+total[ \t]+" + Money,
-            ReferenceRole: R.Assessed, RawWholeMatch: true),
-        new(F.VatAmount, K.Money, @"^[ \t]*Vat[ \t]+" + Money, ReferenceRole: R.Assessed),
-        new(F.Gross, K.Money, @"^[ \t]*Total\s+Estimated\s+Cost[ \t]+" + Money,
-            ReferenceRole: R.Assessed, RawWholeMatch: true),
-        new(F.Signatory, K.Text, @"Yours\s+faithfully\s*\n\s*(?<v>[A-Za-z][^\n]{2,50}?)(?:\s+-\s+M\.Inst|\s*$)")
     ];
 
     private static readonly ThirdPartyFieldRule[] AudaglassRules =
@@ -814,7 +776,6 @@ public static class ThirdPartyReportExtraction
         [ThirdPartyReportFamily.Montgomery] = new(MontgomeryLabels, MontgomeryRules),
         [ThirdPartyReportFamily.SPrint] = new(SPrintLabels, SPrintRules),
         [ThirdPartyReportFamily.JohnRBell] = new(JohnRBellLabels, JohnRBellRules),
-        [ThirdPartyReportFamily.CollisionEngineers] = new(CollisionEngineersLabels, CollisionEngineersRules),
         [ThirdPartyReportFamily.Audaglass] = new(string.Empty, AudaglassRules)
     };
 
@@ -1077,7 +1038,8 @@ public static class ThirdPartyReportExtraction
     /// <summary>
     /// Applies one rule list and resolves each field's disposition: one
     /// distinct value is Usable, several are all persisted as Conflicting, and a
-    /// declared field with none is persisted as Missing.
+    /// declared field with none is persisted as Missing. A mileage that is not a
+    /// reading is persisted as Ambiguous instead.
     /// </summary>
     private static ObservedFields Observe(
         IReadOnlyList<CompiledRule> rules,
@@ -1127,9 +1089,17 @@ public static class ThirdPartyReportExtraction
                         observed[key] = values;
                     }
 
-                    if (values.Any(item =>
-                            string.Equals(item.Normalized, normalized, StringComparison.OrdinalIgnoreCase)))
+                    var duplicate = values.FindIndex(item =>
+                        string.Equals(item.Normalized, normalized, StringComparison.OrdinalIgnoreCase));
+                    if (duplicate >= 0)
                     {
+                        // The same digits printed twice keep the words that say
+                        // they are not a reading, whichever printing came first.
+                        if (key.Field == F.Mileage && DocumentMileage.QualifierSaysNotAReading(qualifier))
+                        {
+                            values[duplicate] = new(rule.Rule, page, Collapse(raw), normalized, qualifier);
+                        }
+
                         continue;
                     }
 
@@ -1159,23 +1129,21 @@ public static class ThirdPartyReportExtraction
                     ? SourceCandidateDisposition.Conflicting
                     : SourceCandidateDisposition.Usable);
 
-            // A zero, and a figure the document says was not read from the
-            // vehicle, stay on the record as evidence. Only a Usable row can
-            // fill anything.
-            if (disposition == SourceCandidateDisposition.Usable
-                && key.Field == F.Mileage
-                && (values[0].Normalized == "0"
-                    || DocumentMileage.QualifierSaysNotAReading(values[0].Qualifier)
-                    || pages.Any(page => DocumentMileage.DocumentSaysNotAReading(page.Text))))
-            {
-                disposition = SourceCandidateDisposition.Ambiguous;
-            }
+            // A zero, and a figure its own words or its document say was not
+            // read from the vehicle, stay on the record as evidence and are
+            // Ambiguous. Conflicting is left for figures that disagree, so the
+            // two are told apart on the row. Only a Usable row can fill.
+            var documentSaysNotAReading = key.Field == F.Mileage
+                && DocumentMileage.DocumentSaysNotAReading(string.Join('\n', pages.Select(page => page.Text)));
 
             rows[key] =
             [
                 .. values.Select(value => ThirdPartySourceCandidates.Create(
                     context, key.Field, documentRole, value.Raw, value.Normalized, value.Page.Page,
-                    value.Page.SourceLabel, ProfileVersion, disposition,
+                    value.Page.SourceLabel, ProfileVersion,
+                    key.Field == F.Mileage && (documentSaysNotAReading || IsNotAReading(value))
+                        ? SourceCandidateDisposition.Ambiguous
+                        : disposition,
                     key.PartyRole, key.ReferenceRole,
                     value.Rule.Unit,
                     value.Rule.Kind == K.Money ? "GBP" : null,
@@ -1185,6 +1153,10 @@ public static class ThirdPartyReportExtraction
 
         return new(declared, rows);
     }
+
+    /// <summary>A printed zero, or a figure its own words say was not read.</summary>
+    private static bool IsNotAReading(Observation value) =>
+        value.Normalized == "0" || DocumentMileage.QualifierSaysNotAReading(value.Qualifier);
 
     /// <summary>
     /// The one typed projection. It reads nothing but the rows it is handed —
