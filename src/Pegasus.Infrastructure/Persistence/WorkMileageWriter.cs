@@ -1,3 +1,4 @@
+using CollisionEngineers.MotMileage;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
@@ -624,7 +625,7 @@ internal static class WorkMileageWriter
     {
         CaseDataCodes.StaffCorrection => MileageCandidateSource.Staff,
         CaseDataCodes.PhotoLink => MileageCandidateSource.PhotoLink,
-        CaseDataCodes.VehicleLookup when field.PolicyKey == VehicleMileagePolicy.MethodKey => MileageCandidateSource.ExactMot,
+        CaseDataCodes.VehicleLookup when field.PolicyKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey => MileageCandidateSource.ExactMot,
         CaseDataCodes.VehicleLookup => MileageCandidateSource.MotEstimate,
         _ => MileageCandidateSource.Document
     };

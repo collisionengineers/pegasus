@@ -70,7 +70,8 @@ off and seven-day blob soft delete; none has a lifecycle rule.
   Reports, Tasks, Triage, ImageIntake, PhotoCapture, AiWork, PrincipalApi,
   WhatsApp,
   Identity, Operations and others); per-Principal extraction policies are
-  under `Intake/DirectPrincipals/`. References no package or project.
+  under `Intake/DirectPrincipals/`. The shared `CollisionEngineers.MotMileage`
+  package owns MOT mileage estimation and its fill policy.
 - `src/Pegasus.Infrastructure`: adapters for Core ports, one folder per
   external system (Box custody, Graph mail, Glass's, Cazana, Brego,
   Experian, DVLA/DVSA, text messages, vision models, document readers,

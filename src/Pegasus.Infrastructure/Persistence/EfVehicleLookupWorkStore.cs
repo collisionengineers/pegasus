@@ -250,11 +250,12 @@ internal sealed class EfVehicleLookupWorkStore(
             .Where(item => item.WorkId == workId && assessmentPaths.Contains(item.FieldPath))
             .ToListAsync(cancellationToken);
         var beforeVehicle = ReportVehicleDependencies(caseDataFields);
-        if (expected.Estimate is { Miles: { } mileage } estimate)
+        if (expected.Estimate is { } estimate
+            && CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(estimate, MotMileagePackage.WidestRangeMiles) is { } mileage)
         {
             await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, caseDataFields,
                 new WorkMileageOffer(
-                    estimate.MethodKey == VehicleMileagePolicy.MethodKey ? MileageCandidateSource.ExactMot : MileageCandidateSource.MotEstimate,
+                    estimate.MethodKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey ? MileageCandidateSource.ExactMot : MileageCandidateSource.MotEstimate,
                     mileage, VehicleMileageUnit.Miles, CaseDataCodes.VehicleLookup, observationId.ToString("D"),
                     $"{result.Provider}/{result.ProviderVersion}", estimate.MethodKey, estimate.MethodVersion,
                     result.RetrievedAtUtc, result.Registration, RecordedAtUtc: recordedAtUtc), cancellationToken);
@@ -366,7 +367,7 @@ internal sealed class EfVehicleLookupWorkStore(
             Reason = result.Failure?.Code,
             BeforeJson = null,
             AfterJson = resultJson,
-            PolicyVersion = $"{VehicleMileagePolicy.MethodKey}/v{VehicleMileagePolicy.MethodVersion}"
+            PolicyVersion = $"{CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey}/v{CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodVersion}"
         });
 
         await context.SaveChangesAsync(cancellationToken);

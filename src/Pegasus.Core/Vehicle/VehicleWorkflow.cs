@@ -1,3 +1,4 @@
+using MotMileageEstimate = CollisionEngineers.MotMileage.MotMileageEstimate;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Vehicle;
@@ -31,7 +32,8 @@ public sealed record VehicleLookupObservation(
     MotMileageEstimate? Estimate,
     VehicleLookupFailure? Failure,
     DateTimeOffset RecordedAtUtc,
-    MotMileageEstimateDisposition? EstimateDisposition = null);
+    MotMileageEstimateDisposition? EstimateDisposition = null,
+    CollisionEngineers.MotMileage.MotMileageNoFillReason? EstimateNoFillReason = null);
 
 public sealed record ConfirmedVehicleField<T>(
     T Value,

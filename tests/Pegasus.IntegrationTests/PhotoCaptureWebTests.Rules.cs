@@ -1,3 +1,4 @@
+using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using System.Net;
 using System.Text;
 using System.Text.Json;

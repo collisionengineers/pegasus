@@ -1,3 +1,4 @@
+using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Cases;
