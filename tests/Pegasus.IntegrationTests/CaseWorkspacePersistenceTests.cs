@@ -3322,6 +3322,24 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task ChangingOnlyTheUnitMakesTheStandingPairStaffMileage()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "unit-only-lease");
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "unit-only") with
+            {
+                Vehicle = new("AB12 CDE", null, null,
+                    new(Harness.FixtureMileage, CaseOdometerUnit.Kilometres, null), null)
+            }, CancellationToken.None);
+        Assert.Equal(CaseDataSourceKind.StaffCorrection, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        Assert.True(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff" && item.Value == Harness.FixtureMileage && item.Unit == "Kilometres"));
+    }
+
+    [Fact]
     public async Task ExplicitlyTypingTheExistingMileageMakesItAStaffValue()
     {
         await using var harness = await Harness.CreateAsync(database);
