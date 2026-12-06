@@ -37,7 +37,9 @@ public static class WorkMileagePolicy
         if (state.Standing is { } prior && IsPhoto(prior.Source) && allCandidates.All(item => item.Id != prior.Id))
             allCandidates.Add(prior);
         var photos = allCandidates.Where(item => IsPhoto(item.Source) && item.Value is > 0
-            && item.Qualifier == MileageCandidateQualifier.Reading && IsForWork(item, state.Registration)).ToArray();
+            && item.Qualifier == MileageCandidateQualifier.Reading && IsForWork(item, state.Registration)
+            && (item.Source != MileageCandidateSource.UnlabelledPhoto
+                || (item.Check == MileageCheckOutcome.Passed && item.Unit is not null))).ToArray();
         var preferred = photos.Any(item => item.Source == MileageCandidateSource.Dashboard)
             ? photos.Where(item => item.Source == MileageCandidateSource.Dashboard).ToArray() : photos;
         var photoConflict = preferred.SelectMany((first, index) => preferred.Skip(index + 1)

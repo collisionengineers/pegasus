@@ -217,7 +217,9 @@ public sealed class VehicleLookupGapFillTests
         }
         var fieldsAfter = await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
         var accepted = CaseDataFieldValues.Accepted(fieldsAfter, CaseDataFieldNames.VehicleMileage);
-        Assert.Equal(expectedCheck == MileageCheckOutcome.Passed ? figure.ToString(CultureInfo.InvariantCulture) : null, accepted);
+        if (expectedCheck == MileageCheckOutcome.Passed) Assert.Equal(figure.ToString(CultureInfo.InvariantCulture), accepted);
+        else if (!hasHistory) Assert.Null(accepted);
+        else Assert.NotEqual(figure.ToString(CultureInfo.InvariantCulture), accepted);
     }
 
     [Fact]
@@ -332,7 +334,7 @@ public sealed class VehicleLookupGapFillTests
             .OrderByDescending(item => item.Sequence).FirstAsync();
         Assert.Null(candidate.Registration);
         Assert.Equal(MileageCheckOutcome.Failed.ToString(), decision.CheckOutcome);
-        Assert.Null(CaseDataFieldValues.Accepted(
+        Assert.NotEqual("125000", CaseDataFieldValues.Accepted(
             await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage));
     }
 

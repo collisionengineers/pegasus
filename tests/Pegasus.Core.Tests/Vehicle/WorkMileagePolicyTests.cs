@@ -398,7 +398,7 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
-    public void APhotoThatFailsInBothUnitsConflictsWithTheEstimate()
+    public void AnUnlabelledPhotoThatFailsInBothUnitsDoesNotDisplaceTheEstimate()
     {
         var estimate = Candidate(MileageCandidateSource.MotEstimate, 50_000);
         var photo = Candidate(MileageCandidateSource.UnlabelledPhoto, 5_000) with
@@ -406,6 +406,27 @@ public sealed class WorkMileagePolicyTests
             Unit = null, Check = MileageCheckOutcome.Failed
         };
         var result = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [photo, estimate], Agree);
+        Assert.Equal(estimate.Id, result.Standing?.Id);
+    }
+
+    [Theory]
+    [InlineData(MileageCheckOutcome.Failed)]
+    [InlineData(MileageCheckOutcome.CannotCheck)]
+    [InlineData(MileageCheckOutcome.NotCheckedYet)]
+    public void AnUnlabelledPhotoWithoutAPassingCheckDoesNotBlockALabelledDashboard(MileageCheckOutcome check)
+    {
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var other = Candidate(MileageCandidateSource.UnlabelledPhoto, 50_000) with { Check = check, Unit = null };
+        var result = WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [other, dashboard], Agree);
+        Assert.Equal(dashboard.Id, result.Standing?.Id);
+    }
+
+    [Fact]
+    public void AFailedLabelledDashboardStillConflictsWithTheEstimate()
+    {
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 50_000);
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 5_000) with { Check = MileageCheckOutcome.Failed };
+        var result = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [dashboard, estimate], Agree);
         Assert.Null(result.Standing);
         Assert.Equal(MileageDecisionReason.ConflictingReadings, result.Reason);
     }

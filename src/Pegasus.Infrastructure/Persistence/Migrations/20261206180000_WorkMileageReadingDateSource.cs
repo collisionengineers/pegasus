@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Pegasus.Infrastructure.Persistence.Migrations;
 
-/// <summary>Retains whether a photo reading's date was capture or receipt time.</summary>
+/// <summary>Retains the source of a photo reading's date.</summary>
 [DbContext(typeof(PegasusDbContext))]
 [Migration("20261206180000_WorkMileageReadingDateSource")]
 public partial class WorkMileageReadingDateSource : Migration

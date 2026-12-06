@@ -360,10 +360,14 @@ internal static class WorkMileageWriter
         var decision = WorkMileagePolicy.Decide(state, all, (left, right) =>
             MotMileagePackage.Agrees(left, right, ownMilesPerDay));
         var selected = decision.Standing?.Id == candidate.Id;
-        var conflictingPhotos = candidate.Source is MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto
+        var conflictingPhotos = candidate.Source is MileageCandidateSource.Dashboard
+            || (candidate.Source == MileageCandidateSource.UnlabelledPhoto
+                && candidate.Check == MileageCheckOutcome.Passed && candidate.Unit is not null)
             ? all.Where(item => item.Id != candidate.Id && item.Source == candidate.Source
                 && item.Value is > 0 && candidate.Value is > 0
                 && string.Equals(item.Registration, candidate.Registration, StringComparison.OrdinalIgnoreCase)
+                && (item.Source != MileageCandidateSource.UnlabelledPhoto
+                    || (item.Check == MileageCheckOutcome.Passed && item.Unit is not null))
                 && !MotMileagePackage.Agrees(item, candidate, ownMilesPerDay)).ToArray()
             : [];
         if (reconsiderCandidateId is null) context.WorkMileageCandidates.Add(new()

@@ -11,7 +11,7 @@ outcome, the settlement) is in
 
 ## Dashboard reading
 
-The dashboard reader is switched off. When enabled it reads retained Case photographs in process and records the result; an explicit dashboard label is kept with it. A machine-read figure is not itself a Case mileage: the mileage ladder and its MOT check must consume it before any automatic fill. The operator chose: “Auto-fill when it passes checks (Recommended)”. A dashboard figure without MOT history does not fill on its own.
+The dashboard reader is switched off. The operator chose “Every photo on a Case (Recommended)” and “Auto-fill when it passes checks (Recommended)”. When enabled it reads retained Case photographs in process and records the result; an explicit dashboard label is kept with it. A machine-read figure is not itself a Case mileage: the mileage ladder and its MOT check must consume it before any automatic fill. For a figure that cannot be checked, the operator chose “Documents yes, dashboard no (Recommended)”; the photo reading stays alongside the box.
 
 ## In short
 
