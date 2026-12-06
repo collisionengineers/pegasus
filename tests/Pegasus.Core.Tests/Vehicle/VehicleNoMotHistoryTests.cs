@@ -1,3 +1,7 @@
+using VehicleMileagePolicy = Pegasus.Core.Vehicle.VehicleMileagePolicy;
+using MotMileageEstimate = CollisionEngineers.MotMileage.MotMileageEstimate;
+using MotMileageEstimateKind = CollisionEngineers.MotMileage.MotMileageEstimateKind;
+using MotMileageAbstentionReason = CollisionEngineers.MotMileage.MotMileageAbstentionReason;
 using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Tests.Vehicle;
@@ -62,7 +66,7 @@ public sealed class VehicleNoMotHistoryTests
         var answered = Observation(VehicleLookupOutcome.Current, null, []);
         Assert.True(VehicleMileagePolicy.HasNoMotHistory(answered, Registration));
 
-        var estimate = MotMileageEstimationPolicy.Estimate(
+        var estimate = MotMileagePackage.Estimate(
             answered.MotTests,
             DateOnly.FromDateTime(answered.Provenance.RetrievedAtUtc.UtcDateTime));
 

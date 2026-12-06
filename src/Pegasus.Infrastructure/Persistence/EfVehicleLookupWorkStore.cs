@@ -1,3 +1,5 @@
+using MotMileageEstimate = CollisionEngineers.MotMileage.MotMileageEstimate;
+using MotMileageNoFillReason = CollisionEngineers.MotMileage.MotMileageNoFillReason;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -353,7 +355,7 @@ internal sealed class EfVehicleLookupWorkStore(
             Reason = result.Failure?.Code,
             BeforeJson = null,
             AfterJson = resultJson,
-            PolicyVersion = $"{VehicleMileagePolicy.MethodKey}/v{VehicleMileagePolicy.MethodVersion}"
+            PolicyVersion = $"{CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey}/v{CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodVersion}"
         });
 
         await context.SaveChangesAsync(cancellationToken);
@@ -481,7 +483,7 @@ internal sealed class EfVehicleLookupWorkStore(
         // figure's own key and version, not this rule's, because that is what
         // classifies an exact reading apart from an estimate wherever it is
         // later shown.
-        if (estimate is { Miles: { } miles })
+        if (CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(estimate, MotMileagePackage.WidestRangeMiles) is { } miles)
         {
             Fill(
                 CaseDataFieldNames.VehicleMileage,
@@ -645,7 +647,8 @@ internal sealed class EfVehicleLookupWorkStore(
             estimate?.Estimate,
             failure,
             entity.RecordedAtUtc,
-            estimate?.Disposition);
+            estimate?.Disposition,
+            estimate?.NoFillReason);
     }
 
     internal static VehicleLookupWorkState MapWorkState(ExternalWorkItemEntity work) =>
@@ -689,7 +692,8 @@ internal sealed class EfVehicleLookupWorkStore(
         estimate is null
             ? null
             : JsonSerializer.Serialize(
-                new MileageEstimateEnvelope(MileageEstimateJsonVersion, estimate, disposition),
+                new MileageEstimateEnvelope(MileageEstimateJsonVersion, estimate, disposition,
+                    CollisionEngineers.MotMileage.VehicleMileagePolicy.NoFillReason(estimate, MotMileagePackage.WidestRangeMiles)),
                 JsonOptions);
 
     /// <summary>The stored estimate and its disposition; none on an observation recorded before either existed.</summary>
@@ -799,7 +803,8 @@ internal sealed class EfVehicleLookupWorkStore(
     private sealed record MileageEstimateEnvelope(
         int Version,
         MotMileageEstimate Estimate,
-        MotMileageEstimateDisposition? Disposition);
+        MotMileageEstimateDisposition? Disposition,
+        MotMileageNoFillReason? NoFillReason = null);
 
     /// <summary>
     /// The assessment values lookups, Glass's VIN fills

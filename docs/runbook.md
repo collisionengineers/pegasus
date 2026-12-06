@@ -432,6 +432,15 @@ pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Reset -RunId <run-id>
 
 ## Locked restore, build, and test
 
+The shared Collision Engineers NuGet feed is private. On a local machine and
+on a release machine, authenticate a GitHub account or token with
+`read:packages` and configure credentials for the `collisionengineers`
+source in the user's NuGet configuration or the
+`NuGetPackageSourceCredentials_collisionengineers` environment variable.
+Do not put the token in the repository. GitHub Actions supplies its job token
+with package-read access; the repository must be granted access to each
+private package.
+
 <a id="ci-runner-and-image"></a>CI runs on GitHub-hosted runners, and CI on
 the exact head is the evidence: nothing it runs is repeated here.
 `.github/workflows/ci.yml` decides the lanes from the paths a change set

@@ -743,9 +743,21 @@ public sealed class ProductionVehicleLookupTests
         Assert.Equal("PASSED", unread.TestStatus);
         Assert.Null(unread.Mileage);
         Assert.Null(unread.MileageUnit);
-        var estimate = MotMileageEstimationPolicy.Estimate(
+        var estimate = MotMileagePackage.Estimate(
             result.MotTests, new DateOnly(2019, 8, 16), result.FirstRegisteredOn);
         Assert.Equal(77_049L, estimate?.Miles);
+    }
+
+    [Fact]
+    public async Task SameDayMotInstantsAndOdometerResultsReachTheSharedEstimator()
+    {
+        using var adapter = CreateWithTests(
+            """{"completedDate":"2026-01-02T09:00:00Z","testResult":"FAILED","odometerValue":"12000","odometerUnit":"MI","odometerResultType":"READ"},{"completedDate":"2026-01-02T15:00:00Z","testResult":"PASSED","odometerValue":"12001","odometerUnit":"MI","odometerResultType":"OK"}""");
+        var result = await adapter.LookupAsync(new VehicleLookupRequest("AB12CDE"), CancellationToken.None);
+        Assert.All(result.MotTests, test => Assert.NotNull(test.CompletedAtUtc));
+        Assert.All(result.MotTests, test => Assert.Equal(
+            CollisionEngineers.VehicleLookup.MotOdometerResultType.Read, test.OdometerResultType));
+        Assert.Equal(12_001L, MotMileagePackage.Estimate(result.MotTests, new DateOnly(2026, 1, 2)).Miles);
     }
 
     [Theory]

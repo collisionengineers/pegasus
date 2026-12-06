@@ -1,3 +1,6 @@
+using MotMileageEstimate = CollisionEngineers.MotMileage.MotMileageEstimate;
+using MotMileageEstimateKind = CollisionEngineers.MotMileage.MotMileageEstimateKind;
+using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -66,7 +69,7 @@ public sealed class VehicleLookupGapFillTests
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
-        var estimate = MotMileageEstimationPolicy.Estimate(FixtureMotHistory(), FixtureRetrievedOn);
+        var estimate = MotMileagePackage.Estimate(FixtureMotHistory(), FixtureRetrievedOn);
         Assert.Equal(MotMileageEstimateKind.Estimate, estimate.Kind);
 
         await RecordLookupAsync(database, caseId);
@@ -135,7 +138,7 @@ public sealed class VehicleLookupGapFillTests
             $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName IN ('vehicle_mileage', 'vehicle_mileage_unit')"));
         var observation = await LatestObservationAsync(database, caseId);
         Assert.Equal(kind, observation.Estimate?.Kind);
-        Assert.Equal(VehicleMileagePolicy.Calculate(history), observation.Mileage);
+        Assert.Equal(MotMileagePackage.Calculate(history), observation.Mileage);
     }
 
     /// <summary>
@@ -162,16 +165,16 @@ public sealed class VehicleLookupGapFillTests
         var estimate = Assert.IsType<MotMileageEstimate>((await LatestObservationAsync(database, caseId)).Estimate);
         Assert.Equal(MotMileageEstimateKind.Estimate, estimate.Kind);
         Assert.Equal(FixtureRetrievedOn, estimate.AsOf);
-        Assert.Equal(MotMileageEstimationPolicy.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles, estimate.Miles);
+        Assert.Equal(MotMileagePackage.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles, estimate.Miles);
     }
 
     /// <summary>
     /// One MOT reading gives no rate of its own, so the lookup carries it
-    /// forward at the vehicle's lifetime rate and fills that as the estimate,
-    /// keeping the interval in the observation's evidence.
+    /// forward at the vehicle's lifetime rate, but does not fill a Case.
+    /// The observation keeps the estimate and its reason.
     /// </summary>
     [Fact]
-    public async Task ASingleMotReadingIsCarriedForwardAtTheLifetimeRate()
+    public async Task ASingleMotReadingAtTheLifetimeRateDoesNotFill()
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
@@ -186,11 +189,14 @@ public sealed class VehicleLookupGapFillTests
             motHistory: history,
             firstRegisteredOn: testedOn.AddDays(-1_000));
 
-        Assert.Equal("36000", await database.ScalarAsync<string>(
-            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
-        Assert.Equal(MotMileageEstimationPolicy.MethodKey, await database.ScalarAsync<string>(
-            $"SELECT PolicyKey FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
-        var estimate = Assert.IsType<MotMileageEstimate>((await LatestObservationAsync(database, caseId)).Estimate);
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM VehicleLookupObservations WHERE JSON_VALUE(MileageEstimateJson, '$.noFillReason') = 'singleReadingLifetimeProjection'"));
+        var observation = await LatestObservationAsync(database, caseId);
+        Assert.Equal(CollisionEngineers.MotMileage.MotMileageNoFillReason.SingleReadingLifetimeProjection,
+            observation.EstimateNoFillReason);
+        var estimate = Assert.IsType<MotMileageEstimate>(observation.Estimate);
         Assert.Equal(36_000L, estimate.Miles);
         Assert.Equal(testedOn.AddDays(-1_000), estimate.Evidence.Lifetime?.StartedOn);
     }
@@ -213,7 +219,7 @@ public sealed class VehicleLookupGapFillTests
             "SELECT COUNT(*) FROM VehicleLookupObservations WHERE MileageEstimateJson LIKE '%lifetime%'"));
         var estimate = Assert.IsType<MotMileageEstimate>((await LatestObservationAsync(database, caseId)).Estimate);
         Assert.Null(estimate.Evidence.Lifetime);
-        Assert.Equal(MotMileageEstimationPolicy.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles, estimate.Miles);
+        Assert.Equal(MotMileagePackage.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles, estimate.Miles);
     }
 
     /// <summary>
@@ -231,7 +237,7 @@ public sealed class VehicleLookupGapFillTests
             caseId,
             supplied: derived => derived with
             {
-                Estimate = MotMileageEstimationPolicy.Estimate(derived.Result.MotTests, FixtureRetrievedOn.AddDays(-1))
+                Estimate = MotMileagePackage.Estimate(derived.Result.MotTests, FixtureRetrievedOn.AddDays(-1))
             }));
 
         Assert.Equal(0, await database.ScalarAsync<int>(
@@ -599,7 +605,7 @@ public sealed class VehicleLookupGapFillTests
                         "RENAULT",
                         "CAPTUR",
                         new CaseWorkspaceOdometer(
-                            MotMileageEstimationPolicy.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles!.Value,
+                            MotMileagePackage.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles!.Value,
                             CaseOdometerUnit.Miles,
                             null),
                         null,
@@ -1048,7 +1054,7 @@ public sealed class VehicleLookupGapFillTests
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
 
-        var first = MotMileageEstimationPolicy.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles;
+        var first = MotMileagePackage.Estimate(FixtureMotHistory(), FixtureRetrievedOn).Miles;
 
         await RecordLookupAsync(database, caseId);
         await RecordLookupAsync(database, caseId, mileage: 999_999);
@@ -1319,6 +1325,94 @@ public sealed class VehicleLookupGapFillTests
             "pegasus_test_lookup_worker",
             connection => record(new EfVehicleLookupWorkStore(new ConnectedContextFactory(connection))));
     }
+
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task ExistingEstimateEnvelopesStillRead(int version)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await RecordLookupAsync(database, caseId);
+        var json = version switch { 1 => LegacyMileageV1, 2 => LegacyMileageV2, _ => LegacyMileageV3 };
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE VehicleLookupObservations SET MileageEstimateJson = {json}");
+        }
+        var estimate = Assert.IsType<MotMileageEstimate>((await LatestObservationAsync(database, caseId)).Estimate);
+        Assert.Equal(version, estimate.Evidence.MethodVersion);
+    }
+
+    [Theory]
+    [InlineData("on-limit", 0, true)]
+    [InlineData("day-over", -1, false)]
+    public async Task AFlatCarryUsesTheCalendarMonthReadingLimit(string row, int offsetDays, bool fills)
+    {
+        _ = row;
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var last = FixtureRetrievedOn.AddMonths(-18).AddDays(offsetDays);
+        MotTestObservation[] history = [new(last, "PASSED", null, 30_000, VehicleMileageUnit.Miles)];
+        await RecordLookupAsync(database, caseId, motHistory: history);
+        Assert.Equal(fills ? 1 : 0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
+        if (!fills)
+        {
+            var observation = await LatestObservationAsync(database, caseId);
+            Assert.Equal(CollisionEngineers.MotMileage.MotMileageNoFillReason.ReadingOlderThanLimit,
+                observation.EstimateNoFillReason);
+        }
+    }
+
+    [Fact]
+    public async Task AFlatCarryIsExemptFromTheWidthLimitWithinTheReadingLimit()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        MotTestObservation[] history =
+            [new(FixtureRetrievedOn.AddDays(-400), "PASSED", null, 30_000, VehicleMileageUnit.Miles)];
+        await RecordLookupAsync(database, caseId, motHistory: history);
+        Assert.Equal("30000", await database.ScalarAsync<string>(
+            $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
+    }
+
+    [Theory]
+    [InlineData("wide", 334, false, "rangeWiderThanLimit")]
+    [InlineData("within", 333, true, null)]
+    [InlineData("old", 550, false, "readingOlderThanLimit")]
+    public async Task TheEstimateFillUsesThePackageReason(string row, int days, bool fills, string? reason)
+    {
+        _ = row;
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var last = FixtureRetrievedOn.AddDays(-days);
+        MotTestObservation[] history =
+        [
+            new(last.AddDays(-365), "PASSED", null, 10_000, VehicleMileageUnit.Miles),
+            new(last, "PASSED", null, 20_000, VehicleMileageUnit.Miles)
+        ];
+        await RecordLookupAsync(database, caseId, motHistory: history);
+        Assert.Equal(fills ? 1 : 0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
+        if (reason is not null)
+        {
+            Assert.Equal(1, await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM VehicleLookupObservations WHERE JSON_VALUE(MileageEstimateJson, '$.noFillReason') = '{reason}'"));
+        }
+    }
+
+    private const string LegacyMileageV1 = """
+        {"version":1,"estimate":{"kind":"estimate","asOf":"2026-11-02","miles":77709,"low":70687,"high":85014,"abstentionReason":null,"methodKey":"mot-mileage-estimate","methodVersion":1,"evidence":{"methodKey":"mot-mileage-estimate","methodVersion":1,"observations":[{"testDate":"2020-12-18","testStatus":"FAILED","expiryDate":null,"mileage":29256,"mileageUnit":"miles"},{"testDate":"2020-12-19","testStatus":"PASSED","expiryDate":"2022-01-02","mileage":29256,"mileageUnit":"miles"},{"testDate":"2021-12-23","testStatus":"PASSED","expiryDate":"2023-01-02","mileage":35118,"mileageUnit":"miles"},{"testDate":"2023-01-11","testStatus":"PASSED","expiryDate":"2024-01-10","mileage":43912,"mileageUnit":"miles"},{"testDate":"2024-01-04","testStatus":"PASSED","expiryDate":"2025-01-10","mileage":50413,"mileageUnit":"miles"},{"testDate":"2024-12-04","testStatus":"PASSED","expiryDate":"2025-12-03","mileage":57002,"mileageUnit":"miles"},{"testDate":"2025-11-10","testStatus":"PASSED","expiryDate":"2026-12-03","mileage":70687,"mileageUnit":"miles"}],"setAsideObservations":[],"readings":[{"episodeStartedOn":"2020-12-18","observedOn":"2020-12-19","miles":29256,"setAsideReason":null},{"episodeStartedOn":"2021-12-23","observedOn":"2021-12-23","miles":35118,"setAsideReason":null},{"episodeStartedOn":"2023-01-11","observedOn":"2023-01-11","miles":43912,"setAsideReason":null},{"episodeStartedOn":"2024-01-04","observedOn":"2024-01-04","miles":50413,"setAsideReason":null},{"episodeStartedOn":"2024-12-04","observedOn":"2024-12-04","miles":57002,"setAsideReason":null},{"episodeStartedOn":"2025-11-10","observedOn":"2025-11-10","miles":70687,"setAsideReason":null}],"intervals":[{"startedOn":"2020-12-19","startMiles":29256,"endedOn":"2021-12-23","endMiles":35118,"days":369,"milesPerDay":15.886178861788618,"weight":124.04562383612662,"setAsideReason":null},{"startedOn":"2021-12-23","startMiles":35118,"endedOn":"2023-01-11","endMiles":43912,"days":384,"milesPerDay":22.901041666666668,"weight":151.0487528344671,"setAsideReason":null},{"startedOn":"2023-01-11","startMiles":43912,"endedOn":"2024-01-04","endMiles":50413,"days":358,"milesPerDay":18.15921787709497,"weight":185.87482219061167,"setAsideReason":null},{"startedOn":"2024-01-04","startMiles":50413,"endedOn":"2024-12-04","endMiles":57002,"days":335,"milesPerDay":19.66865671641791,"weight":228.33800186741362,"setAsideReason":null},{"startedOn":"2024-12-04","startMiles":57002,"endedOn":"2025-11-10","endMiles":70687,"days":341,"milesPerDay":40.131964809384165,"weight":341,"setAsideReason":null}],"segments":[{"readings":[{"observedOn":"2020-12-19","miles":29256},{"observedOn":"2021-12-23","miles":35118},{"observedOn":"2023-01-11","miles":43912},{"observedOn":"2024-01-04","miles":50413},{"observedOn":"2024-12-04","miles":57002},{"observedOn":"2025-11-10","miles":70687}],"milesPerDay":19.66865671641791,"holdouts":[{"observedOn":"2024-01-04","miles":50413,"days":358,"predictedMiles":52111,"errorMiles":-1698},{"observedOn":"2024-12-04","miles":57002,"days":335,"predictedMiles":56496,"errorMiles":506},{"observedOn":"2025-11-10","miles":70687,"days":341,"predictedMiles":63709,"errorMiles":6978}],"horizonDays":358}]},"nonProbabilistic":false},"disposition":null}
+        """;
+    private const string LegacyMileageV2 = """
+        {"version":1,"estimate":{"kind":"estimate","asOf":"2026-11-06","miles":13040,"low":13040,"high":76940,"abstentionReason":null,"methodKey":"mot-mileage-estimate","methodVersion":2,"evidence":{"methodKey":"mot-mileage-estimate","methodVersion":2,"observations":[{"testDate":"2026-04-07","testStatus":"PASSED","expiryDate":"2027-04-06","mileage":13040,"mileageUnit":"miles"}],"setAsideObservations":[],"readings":[{"episodeStartedOn":"2026-04-07","observedOn":"2026-04-07","miles":13040,"setAsideReason":null}],"intervals":[],"segments":[{"readings":[{"observedOn":"2026-04-07","miles":13040}],"milesPerDay":null,"holdouts":[]}]},"nonProbabilistic":false},"disposition":null}
+        """;
+    private const string LegacyMileageV3 = """
+        {"version":1,"estimate":{"kind":"qualifiedRange","asOf":"2026-11-26","miles":null,"low":0,"high":173174,"abstentionReason":null,"methodKey":"mot-mileage-estimate","methodVersion":3,"evidence":{"methodKey":"mot-mileage-estimate","methodVersion":3,"observations":[{"testDate":"2023-08-24","testStatus":"PASSED","expiryDate":"2024-08-23","mileage":50112,"mileageUnit":"miles"},{"testDate":"2023-10-23","testStatus":"PASSED","expiryDate":"2024-10-22","mileage":50165,"mileageUnit":"miles"},{"testDate":"2024-01-19","testStatus":"PASSED","expiryDate":"2025-01-18","mileage":50218,"mileageUnit":"kilometres"},{"testDate":"2024-06-11","testStatus":"PASSED","expiryDate":"2025-06-10","mileage":62941,"mileageUnit":"miles"},{"testDate":"2025-01-03","testStatus":"FAILED","expiryDate":null,"mileage":80390,"mileageUnit":"miles"},{"testDate":"2025-01-03","testStatus":"PASSED","expiryDate":"2026-01-02","mileage":80392,"mileageUnit":"miles"},{"testDate":"2025-12-30","testStatus":"PASSED","expiryDate":"2027-01-02","mileage":118888,"mileageUnit":"kilometres"},{"testDate":"2026-03-27","testStatus":"FAILED","expiryDate":null,"mileage":71456,"mileageUnit":"miles"},{"testDate":"2026-03-30","testStatus":"PASSED","expiryDate":"2027-03-29","mileage":71456,"mileageUnit":"miles"}],"setAsideObservations":[],"readings":[{"episodeStartedOn":"2023-08-24","observedOn":"2023-08-24","miles":50112,"setAsideReason":null},{"episodeStartedOn":"2023-10-23","observedOn":"2023-10-23","miles":50165,"setAsideReason":null},{"episodeStartedOn":"2024-01-19","observedOn":"2024-01-19","miles":31204,"setAsideReason":null},{"episodeStartedOn":"2024-06-11","observedOn":"2024-06-11","miles":62941,"setAsideReason":null},{"episodeStartedOn":"2025-01-03","observedOn":"2025-01-03","miles":null,"setAsideReason":"conflictingReadings"},{"episodeStartedOn":"2025-12-30","observedOn":"2025-12-30","miles":73874,"setAsideReason":null},{"episodeStartedOn":"2026-03-27","observedOn":"2026-03-30","miles":71456,"setAsideReason":"uncorroboratedDrop"}],"intervals":[{"startedOn":"2023-08-24","startMiles":50112,"endedOn":"2023-10-23","endMiles":50165,"days":60,"milesPerDay":0.8833333333333333,"weight":null,"setAsideReason":"shortSpan"},{"startedOn":"2023-10-23","startMiles":50165,"endedOn":"2024-01-19","endMiles":31204,"days":88,"milesPerDay":-215.4659090909091,"weight":null,"setAsideReason":"negativeDelta"},{"startedOn":"2024-01-19","startMiles":31204,"endedOn":"2024-06-11","endMiles":62941,"days":144,"milesPerDay":220.39583333333334,"weight":81.0485736314572,"setAsideReason":null},{"startedOn":"2024-06-11","startMiles":62941,"endedOn":"2025-12-30","endMiles":73874,"days":567,"milesPerDay":19.282186948853617,"weight":365,"setAsideReason":null},{"startedOn":"2025-12-30","startMiles":73874,"endedOn":"2026-03-30","endMiles":71456,"days":90,"milesPerDay":-26.866666666666667,"weight":null,"setAsideReason":"negativeDelta"}],"segments":[{"readings":[{"observedOn":"2023-08-24","miles":50112},{"observedOn":"2023-10-23","miles":50165}],"milesPerDay":null,"holdouts":[]},{"readings":[{"observedOn":"2024-01-19","miles":31204},{"observedOn":"2024-06-11","miles":62941},{"observedOn":"2025-12-30","miles":73874}],"milesPerDay":19.282186948853617,"holdouts":[{"observedOn":"2025-12-30","miles":73874,"days":567,"predictedMiles":187905,"errorMiles":-114031}]}],"lifetime":null},"nonProbabilistic":true},"disposition":null}
+        """;
 
     private static async Task RecordLookupAsync(
         LocalDbTestDatabase database,
