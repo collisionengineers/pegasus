@@ -341,7 +341,7 @@ internal sealed class EfAutomaticRequestStore(
                 && !version.IsLogicallyRemoved
                 && version.IsRecognisedEstimate == null
                 && document.CustodySubfolder == null
-                && hashes.Contains(version.Sha256.ToLower())
+                && hashes.Contains(version.Sha256.ToLowerInvariant())
             select version.Id).AnyAsync(cancellationToken);
     }
 
