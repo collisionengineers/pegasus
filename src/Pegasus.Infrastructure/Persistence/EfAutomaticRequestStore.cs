@@ -246,7 +246,13 @@ internal sealed class EfAutomaticRequestStore(
         var workflow = await context.CaseWorkflows
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
+        // The Case's works are tracked, so the card added to the begun work is
+        // fixed up to it, and a work that is not the Case's is refused.
+        var worksOfTheCase = await context.CaseWorks
+            .Where(work => work.CaseId == caseId)
+            .ToListAsync(cancellationToken);
         if (workflow is null
+            || worksOfTheCase.All(work => work.Id != workId)
             || !AutomaticRequestPolicy.IsNeeded(
                 await SourceTargetAsync(context, workflow, details.Source, cancellationToken, workId)))
         {
