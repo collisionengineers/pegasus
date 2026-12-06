@@ -263,7 +263,7 @@ public static class GuideValuationFetchPolicy
         ArgumentException.ThrowIfNullOrWhiteSpace(registration);
         var month = new DateOnly(guideMonth.Year, guideMonth.Month, 1);
         var current = new DateOnly(today.Year, today.Month, 1);
-        return new(
+        return Canonical(new(
             caseId,
             source,
             month > current || ValuationSources.IsValuedTodayOnly(source) ? current : month,
@@ -271,8 +271,34 @@ public static class GuideValuationFetchPolicy
                 .ToUpperInvariant(),
             mileage,
             mileageUnit?.Trim() ?? string.Empty,
-            work);
+            work));
     }
+
+    /// <summary>
+    /// The key with its mileage in whole miles, the one definition of the same
+    /// mileage that the ask and the card's pricing share
+    /// (<see cref="CaseOdometer.TryWholeMiles"/>): an empty unit is miles, and
+    /// 50,000 miles and its kilometres are one ask. A unit that is stated and
+    /// unreadable stays as stated.
+    /// </summary>
+    public static GuideValuationFetchKey Canonical(GuideValuationFetchKey key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return CaseOdometer.TryWholeMiles(key.Mileage, key.MileageUnit, out var miles)
+            ? key with { Mileage = miles, MileageUnit = CaseOdometer.Format(CaseOdometerUnit.Miles) }
+            : key with { MileageUnit = key.MileageUnit.Trim() };
+    }
+
+    /// <summary>
+    /// Whether two recorded asks are at the same mileage, in whole miles, so a
+    /// ledger row written before keys were in miles is still recognised.
+    /// </summary>
+    public static bool SameMileage(long mileage, string? unit, long otherMileage, string? otherUnit) =>
+        CaseOdometer.TryWholeMiles(mileage, unit, out var miles)
+            && CaseOdometer.TryWholeMiles(otherMileage, otherUnit, out var otherMiles)
+            ? miles == otherMiles
+            : mileage == otherMileage
+                && string.Equals(unit?.Trim(), otherUnit?.Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record FetchGuideValuationRequest(

@@ -347,14 +347,21 @@ either work) are not asked again, as before.
 
 - The ledger keeps one row for each Case, source, guide month, registration and
   mileage (as it always has), with its unit and the retail and trade figures
-  that came back. Asking a key again takes its row over and replaces its
+  that came back. The same mileage is one definition for the ask and for a
+  card's pricing: whole miles, an empty unit being miles, so 50,000 miles with
+  no unit, "Miles" and its 80,467 kilometres are one ask. New rows are kept in
+  whole miles; a row written before keeps its own unit and is still found by
+  its whole miles. Asking a key again takes its row over and replaces its
   figures; the row is never removed, and a failed ask leaves the old answer.
 - A card is tied to the answer its figures were fetched by: Get valuation
   returns the ask's id with the figures, the card carries it into the Case
   save, and the save stores it on the card while the card still holds exactly
   that ask's figures. Nothing is matched by figures. A key is asked again only
   once a card of the Case, for the source and month, is tied to a later answer
-  than its own. An answer from before the ledger kept the figures is never
+  than its own and no card of either work still holds it (an Inspection's card
+  at A stays when its copy on the Audit moves on to B). Every route that
+  records a fetched figure carries the ask: the Case page, the automatic
+  request and the connector's Get valuation. An answer from before the ledger kept the figures is never
   asked again.
 - A month after the current one counts as the current month's ask, and every
   CAP ask is the current month's.

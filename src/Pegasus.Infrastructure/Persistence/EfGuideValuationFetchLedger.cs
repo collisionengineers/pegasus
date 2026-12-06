@@ -100,6 +100,9 @@ internal sealed class EfGuideValuationFetchLedger(
         var token = Guid.NewGuid().ToString("N");
         await using (var context = await contextFactory.CreateDbContextAsync(cancellationToken))
         {
+            // An ask at the same whole miles is one row, however its unit was
+            // spelt when an older row was written.
+            key = await ResolveAsync(context, key, null, cancellationToken);
             context.Set<GuideValuationFetchEntity>().Add(new GuideValuationFetchEntity
             {
                 Id = Guid.NewGuid(),
@@ -163,6 +166,7 @@ internal sealed class EfGuideValuationFetchLedger(
         ArgumentNullException.ThrowIfNull(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(claimToken);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        key = await ResolveAsync(context, key, claimToken, cancellationToken);
         var marked = await Matching(context, key)
             .Where(item => item.ClaimToken == claimToken)
             .ExecuteUpdateAsync(
@@ -187,6 +191,7 @@ internal sealed class EfGuideValuationFetchLedger(
         ArgumentNullException.ThrowIfNull(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(claimToken);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        key = await ResolveAsync(context, key, claimToken, cancellationToken);
         var held = Matching(context, key).Where(item => item.ClaimToken == claimToken);
         // A first ask that gave no figures leaves no row. An ask again that gave
         // none leaves the answer it was taken over from, idle once more.
@@ -232,6 +237,37 @@ internal sealed class EfGuideValuationFetchLedger(
                     row.AnsweredAtUtc ?? DateTimeOffset.MinValue,
                     [.. cards.Where(card => card.AnswerId == row.Id).Select(card => card.Id)])),
         ];
+    }
+
+    /// <summary>
+    /// The key in whole miles (<see cref="GuideValuationFetchPolicy.Canonical"/>),
+    /// or, when the Case already holds an ask of the same source, month,
+    /// registration and whole miles written with another unit text or in
+    /// kilometres, that row's own key: existing rows are not rewritten. A
+    /// claim, when there is one, picks its own row among such rows.
+    /// </summary>
+    private static async Task<GuideValuationFetchKey> ResolveAsync(
+        PegasusDbContext context,
+        GuideValuationFetchKey key,
+        string? claimToken,
+        CancellationToken cancellationToken)
+    {
+        key = GuideValuationFetchPolicy.Canonical(key);
+        var source = key.Source.ToString();
+        var rows = await context.Set<GuideValuationFetchEntity>().AsNoTracking()
+            .Where(item => item.CaseId == key.CaseId
+                && item.Source == source
+                && item.GuideMonth == key.GuideMonth
+                && item.Registration == key.Registration)
+            .ToListAsync(cancellationToken);
+        var same = rows
+            .Where(row => GuideValuationFetchPolicy.SameMileage(
+                row.Mileage, row.MileageUnit, key.Mileage, key.MileageUnit))
+            .OrderByDescending(row => claimToken is not null && row.ClaimToken == claimToken)
+            .ThenByDescending(row => row.AnsweredAtUtc ?? DateTimeOffset.MinValue)
+            .ThenByDescending(row => row.ClaimExpiresAtUtc)
+            .FirstOrDefault();
+        return same is null ? key : key with { Mileage = same.Mileage, MileageUnit = same.MileageUnit };
     }
 
     private static IQueryable<GuideValuationFetchEntity> Matching(

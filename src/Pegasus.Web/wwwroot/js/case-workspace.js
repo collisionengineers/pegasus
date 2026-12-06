@@ -672,6 +672,22 @@
         // commit after the idle.
         if (!event.isTrusted || control.type === 'hidden' || compositeOf(control)) { scheduleCommit(); }
     });
+    // A guide card's figures stand as the ask that gave them only while they
+    // are those figures: a person's own edit of the retail, the trade or the
+    // month leaves the card tied to no ask. The fill from Get valuation is a
+    // script's event, never trusted, so it keeps the link it has just set.
+    function forgetPricedAtOnEdit(event) {
+        var control = event.target;
+        if (!event.isTrusted || !control || !control.matches
+            || !control.matches('[data-valuation-retail], [data-valuation-trade], [data-valuation-entry-month]')) {
+            return;
+        }
+        var card = control.closest('[data-valuation-entry]');
+        var pricedAt = card ? card.querySelector('[data-valuation-priced-at]') : null;
+        if (pricedAt) { pricedAt.value = ''; }
+    }
+    document.addEventListener('input', forgetPricedAtOnEdit);
+    document.addEventListener('change', forgetPricedAtOnEdit);
     document.addEventListener('focusout', function (event) {
         if (commitTimer === null) { return; }
         var host = compositeOf(event.target);
@@ -1795,6 +1811,9 @@
         // The whole record drawn afresh leaves no section to follow a save.
         if (!keepSections) { redrawWanted = false; }
         if (commitLanded) {
+            // The commit has carried what it carried: a card of a section that
+            // was not drawn afresh no longer holds the ask it was filled by.
+            document.querySelectorAll('[data-valuation-priced-at]').forEach(function (box) { box.value = ''; });
             setCommitStatus('saved', clockNow());
             // The sections showing what the save changed follow it.
             redrawWanted = true;

@@ -486,6 +486,33 @@ public sealed class FetchGuideValuationTests
         Assert.Equal([$"defer:{Now + AutomaticRequestPolicy.Wait:O}"], store.Steps);
     }
 
+    /// <summary>
+    /// The ten checks count only the waits for the files: a check that waits
+    /// for the facts or for a held edit lease while files are unread is not one,
+    /// so the files still get their ten once the other reason has gone.
+    /// </summary>
+    [Theory]
+    [InlineData("files", true)]
+    [InlineData("lease", false)]
+    [InlineData("facts", false)]
+    public async Task OnlyAWaitForTheFilesSpendsTheTen(string reason, bool counted)
+    {
+        var caseId = Guid.NewGuid();
+        var target = Open() with
+        {
+            DocumentsUnread = true,
+            EditLeaseExpiresAtUtc = reason == "lease" ? Now.AddMinutes(5) : null,
+        };
+        var store = new RecordingAutomaticStore(target);
+        var caseData = new RecordingCaseData(Valued(caseId, "KY12CAB", reason == "facts" ? null : 69000));
+
+        await Automatic(new CountingProvider(), caseData, store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(
+            [$"{(counted ? "defer-reading" : "defer")}:{Now + AutomaticRequestPolicy.Wait:O}"], store.Steps);
+    }
+
     /// <summary>A lapsed lease is nobody's, so it does not hold the request.</summary>
     [Fact]
     public void ALapsedLeaseDoesNotHoldTheAutomaticRequest() =>
@@ -816,6 +843,46 @@ public sealed class FetchGuideValuationTests
     }
 
     /// <summary>
+    /// The same whole miles is one ask whatever the unit text or the unit: an
+    /// empty unit is miles, and 50,000 miles is 80,467 kilometres; another
+    /// mileage, and a unit that cannot be read, are other asks.
+    /// </summary>
+    [Theory]
+    [InlineData("", 50000, true)]
+    [InlineData("Miles", 50000, true)]
+    [InlineData("miles ", 50000, true)]
+    [InlineData("mi", 50000, true)]
+    [InlineData("km", 80467, true)]
+    [InlineData("Kilometres", 80467, true)]
+    [InlineData("miles", 50001, false)]
+    [InlineData("km", 50000, false)]
+    public void TheSameWholeMilesIsOneAskWhateverItsUnitText(string unit, long mileage, bool same)
+    {
+        var caseId = Guid.NewGuid();
+        var today = new DateOnly(2026, 9, 14);
+        var prior = GuideValuationFetchPolicy.Key(
+            caseId, ValuationSource.Glasses, today, "KY12 CAB", 50000, string.Empty, today);
+        var asked = GuideValuationFetchPolicy.Key(
+            caseId, ValuationSource.Glasses, today, "KY12CAB", mileage, unit, today);
+
+        Assert.Equal(same, prior == asked);
+        Assert.Equal(same, GuideValuationFetchPolicy.SameMileage(50000, string.Empty, mileage, unit));
+    }
+
+    /// <summary>A unit that is stated and unreadable is its own ask, never taken for miles.</summary>
+    [Fact]
+    public void AnUnreadableUnitIsItsOwnAsk()
+    {
+        var caseId = Guid.NewGuid();
+        var today = new DateOnly(2026, 9, 14);
+
+        Assert.NotEqual(
+            GuideValuationFetchPolicy.Key(caseId, ValuationSource.Glasses, today, "KY12CAB", 50000, "furlongs", today),
+            GuideValuationFetchPolicy.Key(caseId, ValuationSource.Glasses, today, "KY12CAB", 50000, string.Empty, today));
+        Assert.True(GuideValuationFetchPolicy.SameMileage(50000, "Furlongs", 50000, "furlongs "));
+    }
+
+    /// <summary>
     /// Each answer keeps the mileage and the unit it was asked at and the
     /// figures it gave, and the cards tied to it, so a card can be tied to its ask.
     /// </summary>
@@ -836,7 +903,7 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(new DateOnly(2026, 9, 1), answer.GuideMonth);
         Assert.Equal("KY12CAB", answer.Registration);
         Assert.Equal(69000, answer.Mileage);
-        Assert.Equal(string.Empty, answer.MileageUnit);
+        Assert.Equal("miles", answer.MileageUnit);
         Assert.Equal(17717m, answer.RetailValue);
         Assert.Equal(15600m, answer.TradeValue);
         Assert.Empty(answer.CardIds);
@@ -1153,7 +1220,8 @@ public sealed class FetchGuideValuationTests
         private Row RowOf(GuideValuationFetchKey key) => _rows.Single(row => Same(row.Key, key));
 
         private static bool Same(GuideValuationFetchKey left, GuideValuationFetchKey right) =>
-            left with { Work = CaseWorkSelector.Current } == right with { Work = CaseWorkSelector.Current };
+            GuideValuationFetchPolicy.Canonical(left) with { Work = CaseWorkSelector.Current }
+            == GuideValuationFetchPolicy.Canonical(right) with { Work = CaseWorkSelector.Current };
 
         private sealed record Row(
             Guid Id,

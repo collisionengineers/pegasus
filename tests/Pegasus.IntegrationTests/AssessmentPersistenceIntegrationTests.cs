@@ -2253,6 +2253,53 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
+    /// The same whole miles is one paid ask however its unit was written: one
+    /// answer, stored before keys were in miles with an empty unit, is not paid
+    /// for again at "Miles", "miles " or its kilometres, and a new answer is
+    /// stored in miles so the other spellings find it.
+    /// </summary>
+    [Fact]
+    public async Task TheSameWholeMilesIsAskedOnceWhateverItsUnitText()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-unit-text-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var actor = harness.EngineerActor;
+        var month = new DateOnly(2031, 5, 1);
+        GuideValuationFetchKey KeyOf(long mileage, string unit) =>
+            new(caseId, ValuationSource.Glasses, month, "AB12CDE", mileage, unit);
+
+        async Task<string?> ClaimAsync(GuideValuationFetchKey key, int minute)
+        {
+            var at = now.AddMinutes(minute);
+            return await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
+        }
+
+        // One answer written before keys were in miles: an empty unit.
+        await harness.Database.ExecuteAsync(
+            $"INSERT INTO GuideValuationFetches (Id, CaseId, Source, GuideMonth, Registration, Mileage, MileageUnit, State, ClaimToken, ClaimExpiresAtUtc, ActorSubjectId, AnsweredAtUtc, RetailValue, TradeValue) VALUES (NEWID(), '{caseId:D}', N'Glasses', '2031-05-01', N'AB12CDE', 50000, N'', N'Answered', REPLICATE('a', 32), '{now:O}', N'test', '{now:O}', 17000, 16000)");
+
+        Assert.Null(await ClaimAsync(KeyOf(50_000, string.Empty), 20));
+        Assert.Null(await ClaimAsync(KeyOf(50_000, "Miles"), 21));
+        Assert.Null(await ClaimAsync(KeyOf(50_000, "miles "), 22));
+        Assert.Null(await ClaimAsync(KeyOf(80_467, "km"), 23));
+        Assert.Equal(1, await harness.Database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM GuideValuationFetches WHERE CaseId = '{caseId:D}'"));
+
+        // Another mileage is another ask, stored in whole miles; the other
+        // spellings of it then find that row.
+        var other = await ClaimAsync(KeyOf(80_467, "km"), 24);
+        Assert.Null(other);
+        var claimed = await ClaimAsync(KeyOf(51_000, "Miles"), 25);
+        Assert.NotNull(claimed);
+        Assert.Null(await ClaimAsync(KeyOf(51_000, string.Empty), 26));
+        Assert.Equal(1, await harness.Database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM GuideValuationFetches WHERE CaseId = '{caseId:D}' AND Mileage = 51000 AND MileageUnit = N'miles'"));
+    }
+
+    /// <summary>
     /// An answer a card of either work still holds is never asked again: an
     /// Inspection's card at A stays when its copy on the Audit moves on to B, so
     /// pressing A does not pay for A again until no card holds it.

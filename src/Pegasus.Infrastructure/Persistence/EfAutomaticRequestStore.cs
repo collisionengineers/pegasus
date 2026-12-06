@@ -343,6 +343,7 @@ internal sealed class EfAutomaticRequestStore(
         // that arrived with the Case may have no version yet and is unread.
         if (await context.CaseIntakeLinks.AsNoTracking().AnyAsync(
                 link => link.IntakeReceiptId == receiptId
+                    && link.CaseId == workflow.CaseId
                     && link.CustodyWork.State != ExternalWorkStatePersistence.Completed
                     && link.CustodyWork.State != ExternalWorkStatePersistence.Failed,
                 cancellationToken))

@@ -21,7 +21,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         DateTimeOffset claimExpiresAtUtc,
         CancellationToken cancellationToken)
     {
-        key = key with { Work = CaseWorkSelector.Current };
+        key = GuideValuationFetchPolicy.Canonical(key) with { Work = CaseWorkSelector.Current };
         lock (gate)
         {
             if (rows.TryGetValue(key, out var row) && (row.Answered || row.Expires > nowUtc))
@@ -43,7 +43,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
-        key = key with { Work = CaseWorkSelector.Current };
+        key = GuideValuationFetchPolicy.Canonical(key) with { Work = CaseWorkSelector.Current };
         lock (gate)
         {
             if (rows.TryGetValue(key, out var row) && row.Token == claimToken)
@@ -58,7 +58,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
 
     public Task ReleaseAsync(GuideValuationFetchKey key, string claimToken, CancellationToken cancellationToken)
     {
-        key = key with { Work = CaseWorkSelector.Current };
+        key = GuideValuationFetchPolicy.Canonical(key) with { Work = CaseWorkSelector.Current };
         lock (gate)
         {
             if (rows.TryGetValue(key, out var row) && row.Token == claimToken && !row.Answered)

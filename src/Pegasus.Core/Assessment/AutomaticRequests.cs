@@ -210,8 +210,8 @@ public static class AutomaticRequestPolicy
     /// How many times a valuation waits, one <see cref="Wait"/> each, for the
     /// files that arrived with the Case to be read before it asks on whatever
     /// figure stands: ten minutes. A file that cannot be read never gets an
-    /// outcome, so the wait is bounded rather than for ever. The number is
-    /// read by the lead from the brief, not ruled by the operator.
+    /// outcome, so the wait is bounded rather than for ever ("10 minutes",
+    /// operator, 6 December 2026).
     /// </summary>
     public const int ReadingWaitLimit = 10;
 
@@ -228,6 +228,23 @@ public static class AutomaticRequestPolicy
         return Source(kind) is not null
             && target.DocumentsUnread
             && target.ReadingWaits < ReadingWaitLimit;
+    }
+
+    /// <summary>
+    /// Whether this check waits for the files and for nothing else: it is the
+    /// wait the ten checks count. A check that waits for the facts or for a
+    /// held edit lease is not one, so those do not spend the ten.
+    /// </summary>
+    public static bool IsReadingWait(
+        AutomaticRequestKind kind,
+        AutomaticRequestTarget target,
+        bool hasVehicleFacts,
+        DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return hasVehicleFacts
+            && !CaseEditAuthority.IsHeld(target.EditLeaseExpiresAtUtc, nowUtc)
+            && WaitsForReading(kind, target);
     }
 
     /// <summary>The valuation source the kind asks; null for the history check.</summary>
@@ -363,12 +380,14 @@ public sealed class RunAutomaticRequest(
 
         var data = await _caseData.GetAsync(request.CaseId, CaseWorkSelector.Current, cancellationToken);
         var now = _timeProvider.GetUtcNow();
-        if (data is null
-            || AutomaticRequestPolicy.Waits(
-                request.Kind, target, AutomaticRequestPolicy.HasFacts(request.Kind, data), now))
+        var hasFacts = data is not null && AutomaticRequestPolicy.HasFacts(request.Kind, data);
+        if (data is null || AutomaticRequestPolicy.Waits(request.Kind, target, hasFacts, now))
         {
             return await DeferAsync(
-                request, now, AutomaticRequestPolicy.WaitsForReading(request.Kind, target), cancellationToken);
+                request,
+                now,
+                data is not null && AutomaticRequestPolicy.IsReadingWait(request.Kind, target, hasFacts, now),
+                cancellationToken);
         }
 
         if (source is not { } valuationSource)
