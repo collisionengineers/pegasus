@@ -128,9 +128,9 @@ public sealed class GuideValuationNotValuedException(
 }
 
 /// <summary>
-/// The source has already answered for this Case, month, registration and
-/// mileage, or is answering now, so it is not asked again. Nothing is fetched
-/// and nothing is charged.
+/// The source has already answered for this work, month, registration and
+/// mileage as its latest answer, or is answering now, so it is not asked
+/// again. Nothing is fetched and nothing is charged.
 /// </summary>
 public sealed class GuideValuationAlreadyFetchedException(ValuationSource source)
     : InvalidOperationException($"{source} has already been asked for this Case.")
@@ -139,9 +139,10 @@ public sealed class GuideValuationAlreadyFetchedException(ValuationSource source
 }
 
 /// <summary>
-/// One paid ask of a guide provider: the Case, the source, the guide month it
-/// values and the registration and mileage it values at. A source is asked
-/// once per key; a corrected registration or mileage is a new key.
+/// One paid ask of a guide provider: the Case, the work, the source, the guide
+/// month it values and the registration and mileage it values at. A source is
+/// not asked again for the key its work's latest answer was asked at; a
+/// corrected registration or mileage is a new key.
 /// </summary>
 public sealed record GuideValuationFetchKey(
     Guid CaseId,
@@ -149,20 +150,41 @@ public sealed record GuideValuationFetchKey(
     DateOnly GuideMonth,
     string Registration,
     long Mileage,
-    string MileageUnit);
+    string MileageUnit,
+    CaseWorkSelector Work = CaseWorkSelector.Current);
 
 /// <summary>
-/// The record of each guide provider ask, so a source is never asked twice
-/// for one key. A claim is taken before the provider is asked; it is
-/// marked answered when figures come back and released when none do, so only
-/// an answer with figures uses the ask. A claim that is neither (its host
-/// stopped mid-ask) lapses at its expiry.
+/// One answered ask of a guide provider, as the ledger holds it: what was
+/// asked (registration, mileage and unit), and the figures that came back, so a
+/// card of the work can be tied to the ask that priced it. An ask answered
+/// before the ledger kept the work and the figures has neither
+/// (<see cref="WorkId"/> and the figures are null) and ties to no card.
+/// </summary>
+public sealed record GuideValuationAnswer(
+    Guid? WorkId,
+    ValuationSource Source,
+    DateOnly GuideMonth,
+    string Registration,
+    long Mileage,
+    string MileageUnit,
+    decimal? RetailValue,
+    decimal? TradeValue,
+    DateTimeOffset AnsweredAtUtc);
+
+/// <summary>
+/// The record of each guide provider ask. A claim is taken before the provider
+/// is asked; it is marked answered, with the figures that came back, when
+/// figures come back and released when none do, so only an answer with figures
+/// uses the ask. A claim that is neither (its host stopped mid-ask) lapses at
+/// its expiry. A work's source and month holds one live claim at a time; its
+/// answers stay as the history of what each card was priced at.
 /// </summary>
 public interface IGuideValuationFetchLedger
 {
     /// <summary>
-    /// The claim's token, or null when the key has been answered or holds a
-    /// live claim.
+    /// The claim's token, or null when the ask repeats the one the work's
+    /// latest answer was asked at (<see cref="GuideValuationFetchPolicy.Repeats"/>)
+    /// or the work's source and month holds a live claim.
     /// </summary>
     Task<string?> TryClaimAsync(
         GuideValuationFetchKey key,
@@ -174,12 +196,23 @@ public interface IGuideValuationFetchLedger
     Task MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        decimal retailValue,
+        decimal tradeValue,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
     Task ReleaseAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The answered asks of one work that kept their figures, oldest first:
+    /// what <see cref="GuideValuationPricingPolicy"/> ties a card to.
+    /// </summary>
+    Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(
+        Guid caseId,
+        CaseWorkSelector work,
         CancellationToken cancellationToken);
 }
 
@@ -204,7 +237,8 @@ public static class GuideValuationFetchPolicy
         string registration,
         long mileage,
         string? mileageUnit,
-        DateOnly today)
+        DateOnly today,
+        CaseWorkSelector work = CaseWorkSelector.Current)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(registration);
         var month = new DateOnly(guideMonth.Year, guideMonth.Month, 1);
@@ -216,7 +250,41 @@ public static class GuideValuationFetchPolicy
             string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
                 .ToUpperInvariant(),
             mileage,
-            mileageUnit?.Trim() ?? string.Empty);
+            mileageUnit?.Trim() ?? string.Empty,
+            work);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="key"/> repeats the ask whose answer the work now
+    /// has: the latest answer of the work's own for the source and month, or,
+    /// while the work has none of its own (a work that copied its cards, an
+    /// answer from before the ledger kept the work), the Case's latest. An
+    /// ask is refused only when it repeats that one, so a mileage that goes
+    /// from A to B and back to A is asked again at A, and a second work is not
+    /// held to the first work's answers once it has its own (D8: "we need to
+    /// make sure this is allowed on valuations as well when the mileage
+    /// changes"). The registration and unit are compared without case.
+    /// </summary>
+    /// <param name="answers">The Case's answered asks, of any work.</param>
+    /// <param name="workId">The work the key asks for.</param>
+    public static bool Repeats(
+        GuideValuationFetchKey key,
+        Guid workId,
+        IReadOnlyCollection<GuideValuationAnswer> answers)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(answers);
+        var ofSourceAndMonth = answers
+            .Where(answer => answer.Source == key.Source && answer.GuideMonth == key.GuideMonth)
+            .ToList();
+        var basis = ofSourceAndMonth.Exists(answer => answer.WorkId == workId)
+            ? ofSourceAndMonth.Where(answer => answer.WorkId == workId)
+            : ofSourceAndMonth;
+        var latest = basis.OrderByDescending(answer => answer.AnsweredAtUtc).FirstOrDefault();
+        return latest is not null
+            && latest.Mileage == key.Mileage
+            && string.Equals(latest.Registration, key.Registration, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(latest.MileageUnit, key.MileageUnit, StringComparison.OrdinalIgnoreCase);
     }
 }
 
@@ -238,8 +306,8 @@ public sealed record FetchGuideValuationRequest(
 /// Case's registration and mileage in the chosen month and answers with the
 /// figures. The figures fill the source's card, where the Engineer reads,
 /// corrects and saves them; the save is the one route to a record, so a
-/// fetched figure and a typed one are the same record. Each source is asked
-/// once per Case, guide month, registration and mileage.
+/// fetched figure and a typed one are the same record. A source is not asked
+/// again for the mileage its work's latest answer was asked at.
 /// </summary>
 public interface IFetchGuideValuation
 {
@@ -325,12 +393,12 @@ public sealed class FetchGuideValuation(
 
         var mileageUnit = Accepted(data.Vehicle.MileageUnit)?.Value;
 
-        // A paid ask is made once per key: the claim is taken before
+        // A paid ask is made once for a repeated key: the claim is taken before
         // the provider is asked, so two presses at once ask it once.
         var now = _timeProvider.GetUtcNow();
         var key = GuideValuationFetchPolicy.Key(
             request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit,
-            LondonCalendar.DateAt(now));
+            LondonCalendar.DateAt(now), request.Work);
         var claim = await _ledger.TryClaimAsync(
             key, request.Actor, now, now.Add(GuideValuationFetchPolicy.ClaimDuration), cancellationToken)
             ?? throw new GuideValuationAlreadyFetchedException(request.Source);
@@ -351,7 +419,8 @@ public sealed class FetchGuideValuation(
         }
 
         // The figures are the paid answer; whatever follows, the ask is used.
-        await _ledger.MarkAnsweredAsync(key, claim, _timeProvider.GetUtcNow(), CancellationToken.None);
+        await _ledger.MarkAnsweredAsync(
+            key, claim, quote.RetailValue, quote.TradeValue, _timeProvider.GetUtcNow(), CancellationToken.None);
 
         // Every valuation's own report is filed on the Case as its evidence
         // (operator, 1 October 2026). The figures are answered first; the
@@ -379,6 +448,20 @@ public sealed class FetchGuideValuation(
         ArgumentNullException.ThrowIfNull(data);
         return !string.IsNullOrWhiteSpace(Accepted(data.Vehicle.Registration)?.Value)
             && Accepted(data.Vehicle.Mileage) is not null;
+    }
+
+    /// <summary>The work's accepted mileage, as a valuation asks it; null when it holds none.</summary>
+    public static long? AcceptedMileage(CaseDataProjection data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return Accepted(data.Vehicle.Mileage)?.Value;
+    }
+
+    /// <summary>The unit of <see cref="AcceptedMileage"/>; null reads as miles.</summary>
+    public static string? AcceptedMileageUnit(CaseDataProjection data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return Accepted(data.Vehicle.MileageUnit)?.Value;
     }
 
     /// <summary>The accepted value of a Case field: confirmed, else the intake fact; never a suggestion.</summary>

@@ -163,11 +163,23 @@ internal sealed class EfAutomaticRequestStore(
     public async Task CompleteAutomaticAsync(
         Guid workItemId,
         AutomaticRequestOutcome outcome,
+        GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
         string? code = outcome == AutomaticRequestOutcome.Recorded ? null : outcome.ToString();
+        // The typed reason is kept only with the outcome it explains.
+        string? reason = outcome == AutomaticRequestOutcome.NotValued ? notValuedReason?.ToString() : null;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var caseId = await context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
+            .Select(item => item.CaseId)
+            .SingleOrDefaultAsync(cancellationToken);
+        // The work the request was made for is the Case's current work as it
+        // settles; a request settled unasked records the work too.
+        Guid? workId = caseId is { } id
+            ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
+            : null;
         await context.ExternalWorkItems
             .Where(item => item.Id == workItemId
                 && WorkKinds.Contains(item.Kind)
@@ -177,6 +189,8 @@ internal sealed class EfAutomaticRequestStore(
                 setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Completed)
                     .SetProperty(item => item.FailureCode, code)
+                    .SetProperty(item => item.FailureReason, reason)
+                    .SetProperty(item => item.WorkId, workId)
                     .SetProperty(item => item.CompletedAtUtc, nowUtc),
                 cancellationToken);
     }

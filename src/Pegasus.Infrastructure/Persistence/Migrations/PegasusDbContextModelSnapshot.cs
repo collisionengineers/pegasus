@@ -4053,6 +4053,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)");
 
+                    b.Property<Guid?>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CaseId");
@@ -4271,6 +4274,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
 
+                    b.Property<decimal?>("RetailValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -4281,10 +4288,20 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<decimal?>("TradeValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid?>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("CaseId", "Source", "GuideMonth", "Registration", "Mileage", "MileageUnit")
-                        .IsUnique();
+                    b.HasIndex("CaseId", "WorkId", "Source", "GuideMonth")
+                        .IsUnique()
+                        .HasFilter("[State] = N'Asking' AND [WorkId] IS NOT NULL");
+
+                    b.HasIndex("CaseId", "WorkId", "Source", "GuideMonth", "AnsweredAtUtc");
 
                     b.ToTable("GuideValuationFetches", null, t =>
                         {

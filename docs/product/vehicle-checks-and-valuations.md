@@ -19,8 +19,8 @@ outcome, the settlement) is in
   disagree with each other give none.
 - Run Experian check writes approved wording into the Vehicle history text,
   which the report prints verbatim.
-- Get valuation asks a paid guide source once per Case, guide month,
-  registration and mileage; Glass's, Brego and Cazana also file their own
+- Get valuation asks a paid guide source once for each registration and
+  mileage its work's latest answer was not asked at; Glass's, Brego and Cazana also file their own
   PDF report and fill an empty VIN, CAP files neither.
 - A plate read from a photograph is a suggestion until a person confirms
   it, except a confident unambiguous read at the 0.80 bar.
@@ -333,22 +333,49 @@ directly.
 - Glass's valuation and Glass's repair estimating are separate systems; the
   valuation source and the estimate import source are never merged.
 
-### Asking once
+### Asking once, and asking again
 
-Each connected source is asked once per Case, guide month, accepted
-registration and accepted mileage, whoever presses, so a repeated press
-costs nothing.
+A source is not asked again for the registration and mileage its work's latest
+answer was asked at, whoever presses, so a repeated press costs nothing. The
+mileage may change in any order: asking again at the new mileage is allowed,
+and so is asking at an earlier mileage again once a later one has been asked.
+"We need to make sure this is allowed on valuations as well when the mileage
+changes" (operator, 6 December 2026).
 
+- The ledger keeps every answer, for the Case's work, source and guide month,
+  with the registration, the mileage and its unit the ask was made at and the
+  retail and trade figures that came back. The ask a press repeats is the
+  work's own latest answer. A work with none of its own, such as an Audit
+  that copied the Inspection's cards, takes the Case's latest, so a copied
+  card is not paid for twice; once it has asked, the work is held to its own
+  answers only.
 - A month after the current one counts as the current month's ask, and every
   CAP ask is the current month's.
 - Only an answer with figures uses the ask. A source that cannot answer, or
   cannot value the vehicle, may be asked again.
-- A corrected accepted registration or mileage allows each source and month
-  one more ask.
-- Two presses at once ask once: the ask is claimed before the provider is
-  called.
+- Two presses at once ask once: a work's source and month holds one claim at a
+  time, taken before the provider is called and lapsing after ten minutes if
+  its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
   nothing and the card says "{Source} has already been asked for this Case."
+
+### What a card was priced at
+
+A card is tied to the ask that priced it by its work, source, guide month and
+figures: the work's latest answer that gave exactly the card's retail and
+trade figures. Its mileage and unit are what the card was priced at. A card
+nothing ties is unknown, never assumed current or out of date: a card typed
+by hand or changed after its fetch, a card another work copied, a card from
+before the ledger kept the work and the figures.
+
+A latest card of a source is priced at another mileage when its priced mileage
+and the work's accepted mileage, both in whole miles, differ. This is carried
+on the Case's Next action as the sources to ask again
+(`CaseNextActionStep.ValuationsToAskAgain`); the step offers nothing and says
+nothing yet. "If the mileage changes the next action on the case should be
+advising it and offering a re-lookup" (operator, 6 December 2026): the words,
+and where the entry stands among the other steps, are the operator's to give.
+No second paid ask is ever made automatically.
 
 ### Notices on the card
 
@@ -464,8 +491,11 @@ beside the automatic lookup: one per source per Case, ever.
   of that source, a source that has already answered that month's ask, or a
   source not connected on the host.
 - The provider is asked once; whatever it answers settles the request. A
-  vehicle it cannot value, or a provider that cannot answer, records nothing
-  and shows no notice.
+  vehicle it cannot value, or a provider that cannot answer, records no card
+  and shows no notice. The provider's typed reason for not valuing (no data
+  for the registration, a vehicle too old, a mileage too high or too low, or
+  declined) is stored on the settled request with the work it was made for;
+  any other outcome stores none.
 - It never chooses its card as the basis. Any later valuation is Get
   valuation.
 - A Case created while a switch is off never gets that source's request, and

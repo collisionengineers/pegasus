@@ -2140,7 +2140,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         await ledger.ReleaseAsync(key, claim!, CancellationToken.None);
         var second = await ledger.TryClaimAsync(key, actor, now, expires, CancellationToken.None);
         Assert.NotNull(second);
-        await ledger.MarkAnsweredAsync(key, second, now, CancellationToken.None);
+        await ledger.MarkAnsweredAsync(key, second, 17717m, 15600m, now, CancellationToken.None);
         await ledger.ReleaseAsync(key, second, CancellationToken.None);
         Assert.Null(await ledger.TryClaimAsync(key, actor, now.AddHours(1), now.AddHours(2), CancellationToken.None));
 
@@ -2153,6 +2153,89 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             $"SELECT COUNT(*) FROM GuideValuationFetches WHERE CaseId = '{caseId:D}' AND Mileage = 42000 AND State = N'Answered' AND AnsweredAtUtc IS NOT NULL"));
         Assert.Equal(1, await harness.Database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM GuideValuationFetches WHERE CaseId = '{caseId:D}' AND Mileage = 43000 AND State = N'Asking'"));
+    }
+
+    /// <summary>
+    /// A mileage that goes from A to B and back to A is asked again at A, and
+    /// every answer stays with the work, the mileage and unit it was asked at
+    /// and the figures it gave; the same ask repeated is still refused, and a
+    /// claim still in the way of another ask of the work's source and month
+    /// holds it back.
+    /// </summary>
+    [Fact]
+    public async Task AGuideValuationAskAtAnEarlierMileageIsAskedAgainAndEveryAnswerStays()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-reask-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var actor = harness.EngineerActor;
+        var a = new GuideValuationFetchKey(
+            caseId, ValuationSource.Cazana, new DateOnly(2031, 5, 1), "AB12CDE", 42_000, "miles");
+        var b = a with { Mileage = 43_000 };
+
+        async Task<string?> AnswerAsync(GuideValuationFetchKey key, decimal retail, DateTimeOffset at)
+        {
+            var claim = await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
+            if (claim is not null)
+            {
+                await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, at, CancellationToken.None);
+            }
+
+            return claim;
+        }
+
+        Assert.NotNull(await AnswerAsync(a, 17_000m, now));
+        Assert.Null(await AnswerAsync(a, 17_000m, now.AddMinutes(1)));
+        Assert.NotNull(await AnswerAsync(b, 16_500m, now.AddMinutes(2)));
+        Assert.NotNull(await AnswerAsync(a, 17_100m, now.AddMinutes(3)));
+        Assert.Null(await AnswerAsync(a, 17_100m, now.AddMinutes(4)));
+
+        var answers = await ledger.AnswersAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+        long[] mileages = [42_000, 43_000, 42_000];
+        decimal[] retails = [17_000m, 16_500m, 17_100m];
+        Assert.Equal(mileages, answers.Select(answer => answer.Mileage));
+        Assert.Equal(retails, answers.Select(answer => answer.RetailValue!.Value));
+        Assert.All(answers, answer => Assert.Equal(caseId, answer.WorkId));
+        Assert.All(answers, answer => Assert.Equal("miles", answer.MileageUnit));
+        Assert.Equal(
+            answers,
+            await ledger.AnswersAsync(caseId, CaseWorkSelector.Primary, CancellationToken.None));
+
+        // Another ask of the same work, source and month waits for a live claim,
+        // whatever mileage it is for, and may take over one that has lapsed.
+        var c = a with { Mileage = 44_000 };
+        Assert.NotNull(await ledger.TryClaimAsync(b, actor, now.AddMinutes(5), now.AddMinutes(15), CancellationToken.None));
+        Assert.Null(await ledger.TryClaimAsync(c, actor, now.AddMinutes(6), now.AddMinutes(16), CancellationToken.None));
+        Assert.NotNull(await ledger.TryClaimAsync(c, actor, now.AddMinutes(16), now.AddMinutes(26), CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A request settled as not valued keeps the provider's typed reason and the
+    /// work it was made for, on its own row; any other outcome keeps none.
+    /// </summary>
+    [Theory]
+    [InlineData(AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.NoVehicleData, "NoVehicleData")]
+    [InlineData(AutomaticRequestOutcome.Unavailable, null, null)]
+    [InlineData(AutomaticRequestOutcome.NotValued, null, null)]
+    public async Task ASettledAutomaticRequestKeepsTheTypedReasonAndTheWork(
+        AutomaticRequestOutcome outcome, GuideValuationNotValuedReason? reason, string? stored)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-reason-accept-case");
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        Assert.True(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+
+        await store.CompleteAutomaticAsync(request.WorkItemId, outcome, reason, now, CancellationToken.None);
+
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var work = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+        Assert.Equal(outcome.ToString(), work.FailureCode);
+        Assert.Equal(stored, work.FailureReason);
+        Assert.Equal(accepted.Identity.CaseId, work.WorkId);
     }
 
     /// <summary>
@@ -2213,7 +2296,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.False(await store.RecordAutomaticAsync(
             caseId, actor, "automatic-valuation:again", card, now, CancellationToken.None));
         await store.CompleteAutomaticAsync(
-            request.WorkItemId, AutomaticRequestOutcome.Recorded, now, CancellationToken.None);
+            request.WorkItemId, AutomaticRequestOutcome.Recorded, null, now, CancellationToken.None);
         Assert.Empty(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
 
         await using (var context = await harness.Factory.CreateDbContextAsync())

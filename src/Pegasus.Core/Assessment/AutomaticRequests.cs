@@ -92,10 +92,18 @@ public interface IAutomaticRequestStore
     /// </summary>
     Task<bool> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
-    /// <summary>Settles the request with its outcome; it is never asked again.</summary>
+    /// <summary>
+    /// Settles the request with its outcome; it is never asked again. A
+    /// valuation the provider answered it cannot value
+    /// (<see cref="AutomaticRequestOutcome.NotValued"/>) also stores the
+    /// provider's typed <paramref name="notValuedReason"/>, with the work the
+    /// request was made for, so the outcome of each guide on each work can be
+    /// read and told apart; any other outcome stores none.
+    /// </summary>
     Task CompleteAutomaticAsync(
         Guid workItemId,
         AutomaticRequestOutcome outcome,
+        GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
@@ -326,12 +334,13 @@ public sealed class RunAutomaticRequest(
             return AutomaticRequestOutcome.NotRecorded;
         }
 
-        var outcome = await AskAsync(request, valuationSource, data.Version, cancellationToken);
-        await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, _timeProvider.GetUtcNow(), cancellationToken);
+        var (outcome, notValuedReason) = await AskAsync(request, valuationSource, data.Version, cancellationToken);
+        await _store.CompleteAutomaticAsync(
+            request.WorkItemId, outcome, notValuedReason, _timeProvider.GetUtcNow(), cancellationToken);
         return outcome;
     }
 
-    private async Task<AutomaticRequestOutcome> AskAsync(
+    private async Task<(AutomaticRequestOutcome Outcome, GuideValuationNotValuedReason? NotValuedReason)> AskAsync(
         AutomaticRequest request,
         ValuationSource source,
         long caseVersion,
@@ -355,18 +364,19 @@ public sealed class RunAutomaticRequest(
                     new DateOnly(today.Year, today.Month, 1)),
                 cancellationToken);
         }
-        catch (GuideValuationNotValuedException)
+        catch (GuideValuationNotValuedException notValued)
         {
-            return AutomaticRequestOutcome.NotValued;
+            // The provider's own reason is kept with the outcome, not dropped.
+            return (AutomaticRequestOutcome.NotValued, notValued.Reason);
         }
         catch (GuideValuationProviderUnavailableException)
         {
-            return AutomaticRequestOutcome.Unavailable;
+            return (AutomaticRequestOutcome.Unavailable, null);
         }
         catch (GuideValuationAlreadyFetchedException)
         {
             // The source has already answered this month for these vehicle facts.
-            return AutomaticRequestOutcome.NotNeeded;
+            return (AutomaticRequestOutcome.NotNeeded, null);
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -382,9 +392,11 @@ public sealed class RunAutomaticRequest(
                 quote.RetailValue,
                 quote.TradeValue,
                 quote.GuideMonth));
-        return await _store.RecordAutomaticAsync(request.CaseId, actor, operationKey, card, now, cancellationToken)
-            ? AutomaticRequestOutcome.Recorded
-            : AutomaticRequestOutcome.NotRecorded;
+        return (
+            await _store.RecordAutomaticAsync(request.CaseId, actor, operationKey, card, now, cancellationToken)
+                ? AutomaticRequestOutcome.Recorded
+                : AutomaticRequestOutcome.NotRecorded,
+            null);
     }
 
     /// <summary>
@@ -426,7 +438,8 @@ public sealed class RunAutomaticRequest(
             }
 
             var outcome = await RunHistoryCheckAsync(request.CaseId, data, claim, actor, operationKey, cancellationToken);
-            await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, _timeProvider.GetUtcNow(), cancellationToken);
+            await _store.CompleteAutomaticAsync(
+                request.WorkItemId, outcome, null, _timeProvider.GetUtcNow(), cancellationToken);
             return outcome;
         }
         finally
@@ -509,7 +522,7 @@ public sealed class RunAutomaticRequest(
         AutomaticRequestOutcome outcome,
         CancellationToken cancellationToken)
     {
-        await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, _timeProvider.GetUtcNow(), cancellationToken);
+        await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, null, _timeProvider.GetUtcNow(), cancellationToken);
         return outcome;
     }
 }

@@ -49,6 +49,9 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
 
     public List<AutomaticRequestKind> TargetsRead { get; } = [];
 
+    /// <summary>The typed reason each settlement was given, in order; null for one with none.</summary>
+    public List<GuideValuationNotValuedReason?> NotValuedReasons { get; } = [];
+
     public Task<IReadOnlyList<AutomaticRequest>> ListDueAutomaticAsync(
         DateTimeOffset nowUtc, int maximumItems, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
@@ -75,10 +78,12 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
     public Task CompleteAutomaticAsync(
         Guid workItemId,
         AutomaticRequestOutcome outcome,
+        GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
         Steps.Add($"complete:{outcome}");
+        NotValuedReasons.Add(notValuedReason);
         return Task.CompletedTask;
     }
 
