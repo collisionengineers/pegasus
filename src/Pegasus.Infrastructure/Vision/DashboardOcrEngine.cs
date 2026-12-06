@@ -21,7 +21,9 @@ public sealed class DashboardOcrEngine : IDisposable
 
     public DashboardOcrEngine(byte[] detectionModel, byte[] recognitionModel)
     {
-        using var options = new SessionOptions { IntraOpNumThreads = 1, InterOpNumThreads = 1 };
+        // Cases contain many photographs; do not retain the CPU arena's peak
+        // allocations from one photograph throughout the Worker's lifetime.
+        using var options = new SessionOptions { IntraOpNumThreads = 1, InterOpNumThreads = 1, EnableCpuMemArena = false };
         detector = new InferenceSession(detectionModel, options);
         recognizer = new InferenceSession(recognitionModel, options);
         var chars = recognizer.ModelMetadata.CustomMetadataMap["character"].Split('\n');
