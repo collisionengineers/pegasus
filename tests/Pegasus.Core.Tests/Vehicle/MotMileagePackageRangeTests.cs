@@ -17,6 +17,27 @@ public sealed class MotMileagePackageRangeTests
         Assert.Null(result.CeilingMiles);
     }
 
+    [Theory]
+    [InlineData("recent-low", 91377L, 94311L, 2026, 12, 2, 2026, 12, 4, MotMileageRangeOutcome.FailedLow)]
+    [InlineData("photo-low", 48250L, 135185L, 2026, 8, 17, 2026, 11, 9, MotMileageRangeOutcome.FailedLow)]
+    [InlineData("dropped-digit", 9301L, 35784L, 2026, 5, 5, 2026, 11, 12, MotMileageRangeOutcome.FailedLow)]
+    [InlineData("placeholder", 1001L, 27038L, 2026, 2, 24, 2026, 11, 12, MotMileageRangeOutcome.FailedLow)]
+    [InlineData("sequence", 23456L, 105342L, 2026, 6, 9, 2026, 11, 12, MotMileageRangeOutcome.FailedLow)]
+    [InlineData("unit-flip", 463460L, 278922L, 2026, 8, 27, 2026, 12, 2, MotMileageRangeOutcome.FailedHigh)]
+    public void KnownWrongFiguresFailAgainstTheirLatestTrustedMot(
+        string name, long figure, long mot, int motYear, int motMonth, int motDay,
+        int caseYear, int caseMonth, int caseDay, MotMileageRangeOutcome expected)
+    {
+        Assert.NotEmpty(name);
+        // R6 measured full histories; this isolates each latest trusted point.
+        var history = new[] { new MotTestObservation(new DateOnly(motYear, motMonth, motDay), "PASSED", null, mot, VehicleMileageUnit.Miles) };
+        var candidate = Figure(figure, VehicleMileageUnit.Miles) with
+        {
+            ObservedAt = new DateTimeOffset(caseYear, caseMonth, caseDay, 0, 0, 0, TimeSpan.Zero)
+        };
+        Assert.Equal(expected, MotMileagePackage.Check(history, candidate).Outcome);
+    }
+
     [Fact]
     public void AReadingNineMilesBelowARecentMotPasses()
     {
