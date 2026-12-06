@@ -73,12 +73,19 @@ internal static class DashboardTextGeometry
             var perimeter = 2 * (rectangle.Width + rectangle.Height);
             if (perimeter <= 0) continue;
             var distance = rectangle.Area * unclipRatio / perimeter;
-            var expanded = rectangle with
+            // RapidOCR's integer polygon offset truncates the input vertices before
+            // expanding them. Retain the original floating-point area and perimeter
+            // for the distance, then use the integer polygon for the rectangle.
+            var integerHull = ConvexHull(Corners(rectangle)
+                .Select(point => new Point((long)point.X, (long)point.Y)).ToList());
+            if (integerHull.Count < 3) continue;
+            var integerRectangle = MinimumRectangle(integerHull);
+            var expanded = integerRectangle with
             {
-                MinX = rectangle.MinX - distance,
-                MinY = rectangle.MinY - distance,
-                MaxX = rectangle.MaxX + distance,
-                MaxY = rectangle.MaxY + distance
+                MinX = integerRectangle.MinX - distance,
+                MinY = integerRectangle.MinY - distance,
+                MaxX = integerRectangle.MaxX + distance,
+                MaxY = integerRectangle.MaxY + distance
             };
             if (Math.Min(expanded.Width, expanded.Height) < 5) continue;
             var points = Corners(expanded);
