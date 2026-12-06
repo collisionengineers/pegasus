@@ -3280,8 +3280,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
     }
 
-    [Fact]
-    public async Task CorrectingRegistrationReconsidersEvidenceForTheCorrectVehicle()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CorrectingRegistrationReconsidersEvidenceForTheCorrectVehicle(bool instructionNamesOldRegistration)
     {
         await using var harness = await Harness.CreateAsync(database);
         var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
@@ -3289,6 +3291,9 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         {
             var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                 .SingleAsync(item => item.WorkId == harness.CaseId);
+            var instruction = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
+                && item.SourceKind == nameof(MileageCandidateSource.Document));
+            instruction.Registration = instructionNamesOldRegistration ? "AB12CDE" : null;
             Assert.False(await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, snapshot.Fields,
                 new WorkMileageOffer(MileageCandidateSource.Document, 68000, VehicleMileageUnit.Miles,
                     CaseDataCodes.IntakeEvidence, "correct-vehicle", "report", "reader", 1,
@@ -3304,8 +3309,14 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             registration.Value = "BB22BBB";
             await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
             await context.SaveChangesAsync();
-            Assert.Equal("68000", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
-            Assert.Equal("correct-vehicle", CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage)?.SourceIdentity);
+            // The registration-free instruction is a second document. Its
+            // later, lower reading conflicts with the retained BB22BBB report.
+            // If it explicitly named the old car, it is withdrawn instead.
+            Assert.Equal(instructionNamesOldRegistration ? "68000" : null,
+                CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+            Assert.Equal(instructionNamesOldRegistration ? "correct-vehicle" : null,
+                CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage)?.SourceIdentity);
+            Assert.Equal(2, await context.WorkMileageCandidates.CountAsync(item => item.WorkId == harness.CaseId));
         }
     }
 
