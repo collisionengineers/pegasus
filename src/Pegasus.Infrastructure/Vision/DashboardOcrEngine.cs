@@ -180,7 +180,7 @@ public sealed class DashboardOcrEngine : IDisposable
         return tensor;
     }
 
-    private IReadOnlyList<DashboardTextLine> RecognizeCrops(List<(DashboardTextBox Box, SKBitmap Bitmap)> crops)
+    private DashboardTextLine[] RecognizeCrops(List<(DashboardTextBox Box, SKBitmap Bitmap)> crops)
     {
         var sorted = crops.Select((crop, index) => (crop.Box, crop.Bitmap, Index: index))
             .OrderBy(crop => (double)crop.Bitmap.Width / crop.Bitmap.Height).ToArray();
