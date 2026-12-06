@@ -196,24 +196,55 @@ public sealed class WorkMileagePolicyTests
         Assert.Equal(dashboard.Id, decision.Standing?.Id);
     }
 
-    [Fact]
-    public void TwoPassedDocumentsThatCannotBothBeRightHoldTheBoxEmpty()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PassedDocumentsOnDifferentDaysChooseTheLaterWhenThePackageAgrees(bool laterArrivedFirst)
     {
         var earlier = Candidate(MileageCandidateSource.Document, 10_000);
-        var later = Candidate(MileageCandidateSource.Document, 9_000) with { ObservedAt = First.AddDays(1) };
-        var decision = WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [later], Agree);
+        var later = Candidate(MileageCandidateSource.Document, 10_050) with { ObservedAt = First.AddDays(1) };
+        var standing = laterArrivedFirst ? later : earlier;
+        var incoming = laterArrivedFirst ? earlier : later;
+        var decision = WorkMileagePolicy.Decide(new(standing, false, false, "AA11AAA"), [incoming], PackageAgreement);
+        Assert.Equal(later.Id, decision.Standing?.Id);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PassedDocumentsThatFailThePackagePairCheckHoldTheBoxEmpty(bool laterArrivedFirst)
+    {
+        var earlier = Candidate(MileageCandidateSource.Document, 10_000);
+        var later = Candidate(MileageCandidateSource.Document, 5_000) with { ObservedAt = First.AddDays(1) };
+        var standing = laterArrivedFirst ? later : earlier;
+        var incoming = laterArrivedFirst ? earlier : later;
+        var decision = WorkMileagePolicy.Decide(new(standing, false, false, "AA11AAA"), [incoming], PackageAgreement);
         Assert.Null(decision.Standing);
         Assert.Equal(MileageDecisionReason.ConflictingReadings, decision.Reason);
     }
 
     [Fact]
-    public void TwoPassedDocumentsWithAPlausibleLaterReadingChooseTheLaterOne()
+    public void DifferentReadingsOnTheSameDayConflictEvenInsideThePackageTolerance()
     {
-        var earlier = Candidate(MileageCandidateSource.Document, 10_000);
-        var later = Candidate(MileageCandidateSource.Document, 20_000) with { ObservedAt = First.AddDays(1) };
-        var decision = WorkMileagePolicy.Decide(new(earlier, false, false, "AA11AAA"), [later], Agree);
-        Assert.Equal(later.Id, decision.Standing?.Id);
+        var first = Candidate(MileageCandidateSource.Document, 10_000);
+        var second = Candidate(MileageCandidateSource.Document, 10_010) with { ObservedAt = First.AddHours(2) };
+        Assert.True(PackageAgreement(first, second));
+        var decision = WorkMileagePolicy.Decide(new(first, false, false, "AA11AAA"), [second], PackageAgreement);
+        Assert.Null(decision.Standing);
+        Assert.Equal(MileageDecisionReason.ConflictingReadings, decision.Reason);
     }
+
+    [Fact]
+    public void IdenticalDocumentFiguresKeepOneStandingFigure()
+    {
+        var first = Candidate(MileageCandidateSource.Document, 10_000);
+        var second = Candidate(MileageCandidateSource.Document, 10_000) with { Id = Guid.NewGuid() };
+        var decision = WorkMileagePolicy.Decide(new(first, false, false, "AA11AAA"), [second], PackageAgreement);
+        Assert.Equal(first.Id, decision.Standing?.Id);
+    }
+
+    private static bool PackageAgreement(WorkMileageCandidate first, WorkMileageCandidate second) =>
+        MotMileagePackage.Agrees(first, second, null);
 
     [Fact]
     public void TheNewestLookupEstimateSupersedesTheEarlierEstimate()

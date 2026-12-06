@@ -125,15 +125,16 @@ public static class WorkMileagePolicy
                 && candidate.Check == MileageCheckOutcome.Passed
                 && standing.Check == MileageCheckOutcome.Passed)
             {
-                var earlier = candidate.ObservedAt < standing.ObservedAt ? candidate : standing;
-                var later = candidate.ObservedAt < standing.ObservedAt ? standing : candidate;
-                var earlierDistance = earlier.Value!.Value * (earlier.Unit == VehicleMileageUnit.Miles ? 1.609344m : 1m);
-                var laterDistance = later.Value!.Value * (later.Unit == VehicleMileageUnit.Miles ? 1.609344m : 1m);
-                if ((candidate.ObservedAt.Date == standing.ObservedAt.Date && !agrees(candidate, standing))
-                    || (candidate.ObservedAt.Date != standing.ObservedAt.Date && laterDistance < earlierDistance))
+                var sameFigure = candidate.Value == standing.Value && candidate.Unit == standing.Unit;
+                var sameDate = candidate.ObservedAt.UtcDateTime.Date == standing.ObservedAt.UtcDateTime.Date;
+                if (!sameFigure && (sameDate || !agrees(candidate, standing)))
                 {
                     // D15: "if they cannot both be right, nothing fills and both are shown".
                     return new(null, MileageDecisionReason.ConflictingReadings);
+                }
+                if (sameFigure)
+                {
+                    continue;
                 }
                 if (candidate.ObservedAt > standing.ObservedAt)
                 {
