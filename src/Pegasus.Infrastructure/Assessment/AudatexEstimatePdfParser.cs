@@ -103,12 +103,14 @@ internal static class AudatexEstimatePdfParser
         var parsed = reader.Complete();
         var vins = rows.SelectMany(VinsOn).Distinct(StringComparer.Ordinal).Take(2).ToArray();
         var readings = rows.SelectMany(ReadingsOn).Distinct().Take(2).ToArray();
+        var registrations = rows.SelectMany(RegistrationsOn).Distinct(StringComparer.Ordinal).Take(2).ToArray();
         return parsed with
         {
             Header = HeaderText(rows),
             Vin = vins.Length == 1 ? vins[0] : null,
             Mileage = readings.Length == 1 ? readings[0].Reading : null,
             MileageUnit = readings.Length == 1 ? readings[0].Unit : null,
+            Registration = registrations.Length == 1 ? registrations[0] : null,
         };
     }
 
@@ -149,6 +151,25 @@ internal static class AudatexEstimatePdfParser
         }
 
         return false;
+    }
+
+    /// <summary>The registration in the vehicle value column.</summary>
+    private static IEnumerable<string> RegistrationsOn(VisualRow row)
+    {
+        for (var index = 0; index < row.Words.Count - 2; index++)
+        {
+            if (row.Words[index].Text != "Registration" || row.Words[index + 1].Text != "Number:")
+            {
+                continue;
+            }
+            var parts = row.Words.Skip(index + 2).TakeWhile(word => word.X < VehicleValueColumnEnd)
+                .Select(word => word.Text).ToArray();
+            var text = string.Concat(parts).ToUpperInvariant();
+            if (text.Length is >= 2 and <= 10 && text != "NOTKNOWN" && text.All(char.IsAsciiLetterOrDigit))
+            {
+                yield return text;
+            }
+        }
     }
 
     /// <summary>The value after each "VIN Number:" on the row.</summary>

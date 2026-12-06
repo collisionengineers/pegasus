@@ -48,7 +48,8 @@ internal static class AudatexEstimateFixture
         string? odometer = null,
         string? secondVin = null,
         string? labourPrice = "£80.00",
-        string? paintPrice = "£80.00")
+        string? paintPrice = "£80.00",
+        string? registration = null)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -76,6 +77,10 @@ internal static class AudatexEstimateFixture
                 Text(159, y, value);
             }
             Text(298, y, specs);
+        }
+        if (registration is not null)
+        {
+            VehicleRow(710, "Registration Number:", registration, "OTHER");
         }
         if (vin is not null)
         {

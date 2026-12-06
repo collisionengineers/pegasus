@@ -177,7 +177,8 @@ public sealed record ParsedEstimate(
     string? Header = null,
     long? Mileage = null,
     string? MileageUnit = null,
-    decimal? LabourRate = null);
+    decimal? LabourRate = null,
+    string? Registration = null);
 
 /// <summary>
 /// The whole import is refused with an operator-readable reason. Wrong

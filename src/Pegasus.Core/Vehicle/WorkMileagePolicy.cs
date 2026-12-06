@@ -120,8 +120,7 @@ public sealed class WorkMileagePolicy
 
     // Lead's interim: an instruction document without a registration may fill.
     private static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
-        (candidate.Source == MileageCandidateSource.Document && candidate.ArrivedWithInstruction
-            && string.IsNullOrWhiteSpace(candidate.Registration))
+        (candidate.Source == MileageCandidateSource.Document && string.IsNullOrWhiteSpace(candidate.Registration))
         || string.Equals(candidate.Registration, registration, StringComparison.OrdinalIgnoreCase);
 
 }
