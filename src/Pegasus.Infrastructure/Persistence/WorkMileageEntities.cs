@@ -30,6 +30,9 @@ internal sealed class WorkMileageDecisionEntity
     public int Sequence { get; set; }
     public required string CheckOutcome { get; set; }
     public string? CheckReason { get; set; }
+    public string? CheckVerdict { get; set; }
+    public long? FloorMiles { get; set; }
+    public long? CeilingMiles { get; set; }
     public Guid? ObservationId { get; set; }
     public required string Decision { get; set; }
     public string? DecisionReason { get; set; }

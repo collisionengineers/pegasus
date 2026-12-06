@@ -29,6 +29,7 @@ internal static class WorkMileageModelConfiguration
             entity.HasKey(item => item.Id);
             entity.Property(item => item.CheckOutcome).HasMaxLength(40).IsRequired();
             entity.Property(item => item.CheckReason).HasMaxLength(100);
+            entity.Property(item => item.CheckVerdict).HasMaxLength(40);
             entity.Property(item => item.Decision).HasMaxLength(40).IsRequired();
             entity.Property(item => item.DecisionReason).HasMaxLength(100);
             entity.HasIndex(item => new { item.CandidateId, item.Sequence }).IsUnique();

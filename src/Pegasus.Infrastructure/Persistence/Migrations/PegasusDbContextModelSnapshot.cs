@@ -11341,6 +11341,16 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("CheckVerdict")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<long?>("FloorMiles")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("CeilingMiles")
+                        .HasColumnType("bigint");
+
                     b.Property<Guid?>("ObservationId")
                         .HasColumnType("uniqueidentifier");
 
