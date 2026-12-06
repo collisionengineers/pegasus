@@ -157,8 +157,9 @@ internal static class WorkMileageWriter
                 .FirstOrDefaultAsync(cancellationToken);
             if (latestLookup is not null)
             {
-                var result = MotMileagePackage.Check(EfVehicleLookupWorkStore.DeserializeMotTests(latestLookup.MotTestsJson),
-                    candidate, EfVehicleLookupWorkStore.FirstRegisteredOn(latestLookup));
+                var history = EfVehicleLookupWorkStore.DeserializeMotTests(latestLookup.MotTestsJson);
+                var firstRegistered = EfVehicleLookupWorkStore.FirstRegisteredOn(latestLookup);
+                var result = MotMileagePackage.Check(history, candidate, firstRegistered);
                 var check = result.Outcome switch
                 {
                     MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
@@ -169,7 +170,9 @@ internal static class WorkMileageWriter
                 offer = offer with { Check = check, CheckReason = result.Reason.ToString(),
                     CheckVerdict = result.Outcome.ToString(), FloorMiles = result.FloorMiles,
                     CeilingMiles = result.CeilingMiles, ObservationId = latestLookup.Id };
-                if (result.Estimate is not null) ownMilesPerDay = MotMileagePlausibilityPolicy.OwnMilesPerDay(result.Estimate);
+                var latestEstimate = MotMileagePackage.Estimate(history,
+                    DateOnly.FromDateTime(latestLookup.RetrievedAtUtc.UtcDateTime), firstRegistered);
+                ownMilesPerDay = MotMileagePlausibilityPolicy.OwnMilesPerDay(latestEstimate);
             }
         }
         var field = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
