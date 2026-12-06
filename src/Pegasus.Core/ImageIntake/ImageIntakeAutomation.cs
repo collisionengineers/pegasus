@@ -116,6 +116,12 @@ public sealed class ImageIntakeAutomation(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(receipt);
+        if (dashboardReader is { Enabled: true } && (receipt.CurrentCaseId is not null || receipt.DeclaredCaseId is not null))
+        {
+            foreach (var asset in receipt.AssetRecords.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
+                await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
+        }
+
         if (ImageIntakeLifecycleRules.IsPhotographReadEligible(receipt))
         {
             // An e-mail's photographs were read before mail linking.
@@ -134,12 +140,6 @@ public sealed class ImageIntakeAutomation(
 
         if (receipt.SourceIdentity.Channel == IntakeSourceChannel.PhotoCapture)
         {
-            if (dashboardReader is { Enabled: true } && (receipt.CurrentCaseId is not null || receipt.DeclaredCaseId is not null))
-            {
-                foreach (var asset in receipt.AssetRecords.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
-                    await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
-            }
-
             return await ApplyPhotoCaptureAsync(receipt, cancellationToken);
         }
 
