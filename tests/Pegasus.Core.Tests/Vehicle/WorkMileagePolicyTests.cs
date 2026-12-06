@@ -126,6 +126,16 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void ARecheckedExactMotThatFailsDoesNotRemainAutomatically()
+    {
+        var exact = Candidate(MileageCandidateSource.ExactMot, 20000) with { Check = MileageCheckOutcome.Failed };
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 10000);
+        var result = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [exact], Agree);
+        Assert.Null(result.Standing);
+        Assert.Equal(MileageDecisionReason.ConflictingReadings, result.Reason);
+    }
+
+    [Fact]
     public void APhotoLinkCanFillBeforeTheLookupHasAnswered()
     {
         var photo = Candidate(MileageCandidateSource.PhotoLink, 20_000) with { Check = MileageCheckOutcome.NotCheckedYet };

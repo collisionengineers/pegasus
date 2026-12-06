@@ -68,7 +68,7 @@ public static class WorkMileagePolicy
 
             // D2: "Leave empty, show both. Nothing fills."
             if (candidate.Check == MileageCheckOutcome.Failed
-                && candidate.Source is (MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink)
+                && candidate.Source is (MileageCandidateSource.Document or MileageCandidateSource.ExactMot or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink)
                 && (standing is null || GetRank(candidate.Source) <= GetRank(standing.Source)))
             {
                 // D2: "If a dashboard reading agrees with one of them, that one fills automatically".
@@ -99,7 +99,7 @@ public static class WorkMileagePolicy
             // D10: "A machine-read dashboard figure does not fill on its own when nothing can check it".
             if (candidate.Source == MileageCandidateSource.Dashboard
                 && candidate.Check is (MileageCheckOutcome.NotCheckedYet or MileageCheckOutcome.CannotCheck)
-                && !candidates.Any(other => other.Source == MileageCandidateSource.Document
+                && !candidates.Any(other => IsDocumentRank(other.Source)
                     && other.Qualifier == MileageCandidateQualifier.Reading && agrees(candidate, other)))
             {
                 reason = MileageDecisionReason.UncheckedDashboard;
