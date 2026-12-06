@@ -103,9 +103,11 @@ public interface IAutomaticRequestStore
 
     /// <summary>
     /// Marks the request as asked, before the provider is asked, so it is
-    /// never asked twice; false when it no longer waits.
+    /// never asked twice, and answers the work it is asked for: the Case's
+    /// current work as it begins, which the ask, its figures and its card then
+    /// keep, whichever work is current after. Null when it no longer waits.
     /// </summary>
-    Task<bool> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+    Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
     /// <summary>
     /// Settles the request with its outcome; it is never asked again. A
@@ -123,12 +125,14 @@ public interface IAutomaticRequestStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Records a valuation's card on the current work in one transaction while
-    /// the Case is open and the work holds no card of the source; false, with
-    /// nothing written, otherwise.
+    /// Records a valuation's card on the work the request began on
+    /// (<paramref name="workId"/>) in one transaction while the Case is open
+    /// and that work holds no card of the source; false, with nothing written,
+    /// otherwise.
     /// </summary>
     Task<bool> RecordAutomaticAsync(
         Guid caseId,
+        Guid workId,
         ActionActor actor,
         string operationKey,
         ValuationDetails card,
@@ -372,12 +376,13 @@ public sealed class RunAutomaticRequest(
             return await CheckHistoryAsync(request, data, now, cancellationToken);
         }
 
-        if (!await _store.BeginAutomaticAsync(request.WorkItemId, now, cancellationToken))
+        if (await _store.BeginAutomaticAsync(request.WorkItemId, now, cancellationToken) is not { } begunWork)
         {
             return AutomaticRequestOutcome.NotRecorded;
         }
 
-        var (outcome, notValuedReason) = await AskAsync(request, valuationSource, data.Version, cancellationToken);
+        var (outcome, notValuedReason) = await AskAsync(
+            request, valuationSource, begunWork, data.Version, cancellationToken);
         await _store.CompleteAutomaticAsync(
             request.WorkItemId, outcome, notValuedReason, _timeProvider.GetUtcNow(), cancellationToken);
         return outcome;
@@ -386,6 +391,7 @@ public sealed class RunAutomaticRequest(
     private async Task<(AutomaticRequestOutcome Outcome, GuideValuationNotValuedReason? NotValuedReason)> AskAsync(
         AutomaticRequest request,
         ValuationSource source,
+        Guid workId,
         long caseVersion,
         CancellationToken cancellationToken)
     {
@@ -404,7 +410,12 @@ public sealed class RunAutomaticRequest(
                     // System work claims no edit lease.
                     string.Empty,
                     source,
-                    new DateOnly(today.Year, today.Month, 1)),
+                    new DateOnly(today.Year, today.Month, 1))
+                {
+                    // The work the request began on, whichever is current now:
+                    // the primary work's id is the Case's.
+                    Work = workId == request.CaseId ? CaseWorkSelector.Primary : CaseWorkSelector.Current,
+                },
                 cancellationToken);
         }
         catch (GuideValuationNotValuedException notValued)
@@ -437,7 +448,7 @@ public sealed class RunAutomaticRequest(
                 quote.GuideMonth,
                 quote.AnswerId));
         return (
-            await _store.RecordAutomaticAsync(request.CaseId, actor, operationKey, card, now, cancellationToken)
+            await _store.RecordAutomaticAsync(request.CaseId, workId, actor, operationKey, card, now, cancellationToken)
                 ? AutomaticRequestOutcome.Recorded
                 : AutomaticRequestOutcome.NotRecorded,
             null);
@@ -476,7 +487,7 @@ public sealed class RunAutomaticRequest(
 
         try
         {
-            if (!await _store.BeginAutomaticAsync(request.WorkItemId, nowUtc, cancellationToken))
+            if (await _store.BeginAutomaticAsync(request.WorkItemId, nowUtc, cancellationToken) is null)
             {
                 return AutomaticRequestOutcome.NotRecorded;
             }

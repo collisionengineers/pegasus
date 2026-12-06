@@ -70,10 +70,16 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         return Task.CompletedTask;
     }
 
-    public Task<bool> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    /// <summary>The work the request begins on; the Case's current work is not the primary one by default.</summary>
+    public Guid BegunWork { get; set; } = new("c0c0c0c0-0000-0000-0000-000000000001");
+
+    /// <summary>The work each card was recorded on.</summary>
+    public List<Guid> RecordedOn { get; } = [];
+
+    public Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         Steps.Add("begin");
-        return Task.FromResult(begins);
+        return Task.FromResult<Guid?>(begins ? BegunWork : null);
     }
 
     public Task CompleteAutomaticAsync(
@@ -90,6 +96,7 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
 
     public Task<bool> RecordAutomaticAsync(
         Guid caseId,
+        Guid workId,
         ActionActor actor,
         string operationKey,
         ValuationDetails card,
@@ -98,6 +105,7 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
     {
         Steps.Add("record");
         Recorded.Add((actor, card));
+        RecordedOn.Add(workId);
         return Task.FromResult(true);
     }
 }

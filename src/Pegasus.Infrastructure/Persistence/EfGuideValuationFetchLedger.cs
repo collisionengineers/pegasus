@@ -12,8 +12,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// ask that answered no figures leaves no row. Asking a key again takes its
 /// row over while it stays <c>Answered</c> (its old figures stand until the new
 /// answer replaces them), which is allowed once a card of the Case holds a later
-/// answer of the same source and month
-/// (<see cref="CaseValuationEntity.PricedAtFetchId"/>): the card has moved on
+/// answer of the same source and month and no card of any work still holds it
+/// (<see cref="CaseValuationEntity.PricedAtFetchId"/>): the cards have moved on
 /// from this answer, as when the mileage went from A to B and is back at A. The
 /// figures are null on a row answered before the ledger kept them, and such a
 /// row is never asked again.
@@ -126,15 +126,17 @@ internal sealed class EfGuideValuationFetchLedger(
         }
 
         // The key is a row already: a claim that lapsed may be taken over, and
-        // so may an answer the Case's card has moved on from (a card of the
-        // source and month holds a later answer). An answer a card holds, one
-        // asked after the card, and one from before the ledger kept the figures
-        // are the same ask and are never taken over.
+        // so may an answer the Case's cards have all moved on from: no card of
+        // any work holds it, and a card of the source and month holds a later
+        // answer. An answer a card still holds (an Inspection's A card stays
+        // when its Audit moves on to B), one asked after the card, and one from
+        // before the ledger kept the figures are never taken over.
         await using var retry = await contextFactory.CreateDbContextAsync(cancellationToken);
         var taken = await Matching(retry, key)
             .Where(item => item.ClaimExpiresAtUtc <= nowUtc
                 && (item.State == GuideValuationFetchModelConfiguration.Asking
                     || (item.RetailValue != null
+                        && !retry.CaseValuations.Any(card => card.PricedAtFetchId == item.Id)
                         && retry.CaseValuations.Any(card => retry.Set<GuideValuationFetchEntity>().Any(later =>
                             later.Id == card.PricedAtFetchId
                             && later.CaseId == item.CaseId

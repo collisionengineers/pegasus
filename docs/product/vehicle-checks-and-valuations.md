@@ -492,11 +492,14 @@ beside the automatic lookup: one per source per Case, ever.
 - It waits until the Case's registration and mileage are both accepted, so a
   mileage the lookup fills is the one valued, and while anyone holds the
   Case's edit lease. Waiting requests are read again each minute.
-- It also waits for the files that arrived with the Case to be read: a
-  current version, still filing or filed, of a file of the receipt that
-  created the Case (found by the hash of its bytes) whose reading outcome is
-  still empty holds the request. While the dashboard reader is off, a picture
-  counts as read: nothing waits on it. The outcome is the Worker's estimate recognition
+- It also waits for the files that arrived with the Case to be read. While the
+  custody work of the receipt that created the Case has not finished (completed
+  or failed) the request holds, because that work is what files the receipt's
+  attachments as case documents. Once it has, a current version, still filing
+  or filed, of a file of that receipt (found by the hash of its bytes) whose
+  reading outcome is still empty holds it. While the dashboard reader is off, a
+  picture counts as read: nothing waits on it, and the reader's outcomes join
+  this wait when that reader is switched on. The outcome is the Worker's estimate recognition
   (`IsRecognisedEstimate`, recorded for every such version whatever the
   file). "Wait until the documents and pictures that arrived with the Case
   have been read (minutes, not days), then ask on whatever figure stands"

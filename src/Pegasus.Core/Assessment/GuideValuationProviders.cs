@@ -190,8 +190,9 @@ public sealed record GuideValuationAnswer(
 /// uses the ask. A claim that is neither (its host stopped mid-ask) lapses at
 /// its expiry. A key is one row, as it has always been: asking it again takes
 /// the row over, which is allowed once a card of the Case for the source and
-/// month holds a later answer (a card holds an answer from the moment its
-/// figures are written or returned), so the card has moved on, and never for an
+/// month holds a later answer and no card of any work still holds it (a card
+/// holds an answer from the moment its fetched figures are saved), so the cards
+/// have moved on, and never for an
 /// answer from before the ledger kept the figures. An answer nobody saved, or
 /// the one the card holds, is not asked again, as before.
 /// </summary>

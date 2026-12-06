@@ -158,7 +158,7 @@ internal sealed class EfAutomaticRequestStore(
                 setters => setters.SetProperty(item => item.DueAtUtc, dueAtUtc), cancellationToken));
     }
 
-    public async Task<bool> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    public async Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // The work the request is made for is the Case's current work as it
@@ -173,7 +173,7 @@ internal sealed class EfAutomaticRequestStore(
             : null;
         // Processing is never picked again: if the host stops while the
         // provider answers, the request is not asked a second time.
-        return await context.ExternalWorkItems
+        var begun = await context.ExternalWorkItems
             .Where(item => item.Id == workItemId
                 && WorkKinds.Contains(item.Kind)
                 && item.State == ExternalWorkStatePersistence.Pending)
@@ -184,6 +184,7 @@ internal sealed class EfAutomaticRequestStore(
                     .SetProperty(item => item.WorkId, workId)
                     .SetProperty(item => item.DueAtUtc, nowUtc),
                 cancellationToken) == 1;
+        return begun ? workId : null;
     }
 
     public async Task CompleteAutomaticAsync(
@@ -230,6 +231,7 @@ internal sealed class EfAutomaticRequestStore(
     /// </summary>
     public async Task<bool> RecordAutomaticAsync(
         Guid caseId,
+        Guid workId,
         ActionActor actor,
         string operationKey,
         ValuationDetails card,
@@ -246,12 +248,11 @@ internal sealed class EfAutomaticRequestStore(
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         if (workflow is null
             || !AutomaticRequestPolicy.IsNeeded(
-                await SourceTargetAsync(context, workflow, details.Source, cancellationToken)))
+                await SourceTargetAsync(context, workflow, details.Source, cancellationToken, workId)))
         {
             return false;
         }
 
-        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
         var recorded = await EfValuationStore.RecordGuideEntriesAsync(
             context, workflow, workId, actor, operationKey, [details], nowUtc, cancellationToken);
         await EfValuationStore.MarkStaleIfNeededAsync(
@@ -310,7 +311,8 @@ internal sealed class EfAutomaticRequestStore(
 
     /// <summary>
     /// Whether a file that arrived with the Case has no reading outcome yet:
-    /// a current, not removed version of the Case's own documents (not a
+    /// the receipt's custody work has not finished (its files have no versions
+    /// yet), or a current, not removed version of the Case's own documents (not a
     /// picture: while the dashboard reader is off a picture counts as read),
     /// still filing or filed, found by the hash of its bytes among the files of
     /// the receipt that created the Case (as the original report is found), whose
@@ -327,6 +329,19 @@ internal sealed class EfAutomaticRequestStore(
         if (workflow.Case.OriginIntakeReceiptId is not { } receiptId)
         {
             return false;
+        }
+
+        // The receipt's files are filed as case documents when its custody work
+        // completes (EfQueuedCustodyProcessor records each as a confirmed
+        // version), so until that work has finished, completed or failed, a file
+        // that arrived with the Case may have no version yet and is unread.
+        if (await context.CaseIntakeLinks.AsNoTracking().AnyAsync(
+                link => link.IntakeReceiptId == receiptId
+                    && link.CustodyWork.State != ExternalWorkStatePersistence.Completed
+                    && link.CustodyWork.State != ExternalWorkStatePersistence.Failed,
+                cancellationToken))
+        {
+            return true;
         }
 
         var hashes = (await context.Set<IntakeAssetEntity>().AsNoTracking()
@@ -367,9 +382,11 @@ internal sealed class EfAutomaticRequestStore(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         ValuationSource source,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? pinnedWorkId = null)
     {
-        var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+        var workId = pinnedWorkId
+            ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
         var sourceName = source.ToString();
         return new(
             IsOpen(workflow),

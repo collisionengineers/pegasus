@@ -726,6 +726,72 @@ public sealed class FetchGuideValuationTests
     }
 
     /// <summary>
+    /// An answer a card of either work still holds is never asked again: an
+    /// Inspection's card at A stays when its copy on the Audit moves on to B, so
+    /// pressing A from the Inspection does not pay for A again.
+    /// </summary>
+    [Fact]
+    public async Task AnAnswerAnyWorksCardStillHoldsIsNotAskedAgain()
+    {
+        var ledger = new MemoryLedger();
+        var provider = new MileagePricedProvider();
+        var request = Request(ValuationSource.Glasses);
+        var month = new DateOnly(2026, 9, 1);
+
+        async Task AskAsync(long mileage) =>
+            await Fetch(
+                    [provider], new RecordingCaseData(Valued(request.CaseId, "KY12CAB", mileage)),
+                    new RecordingSchedule(), new RecordingVins(), ledger)
+                .ExecuteAsync(request, default);
+
+        GuideValuationFetchKey KeyOf(long mileage) => new(
+            request.CaseId, ValuationSource.Glasses, month, "KY12CAB", mileage, string.Empty);
+
+        await AskAsync(69000);
+        var inspection = ledger.SaveCard(ValuationSource.Glasses, month, 69000 / 4m, 69000 / 5m, KeyOf(69000));
+        var audit = ledger.SaveCard(ValuationSource.Glasses, month, 69000 / 4m, 69000 / 5m, KeyOf(69000));
+        await AskAsync(71000);
+        ledger.TieCard(audit, KeyOf(71000));
+
+        // The Audit's card is B's and is later than A, but the Inspection's still holds A.
+        await Assert.ThrowsAsync<GuideValuationAlreadyFetchedException>(() => AskAsync(69000));
+        Assert.Equal(2, provider.Calls);
+
+        // Once no card holds A, it is asked again.
+        ledger.TieCard(inspection, KeyOf(71000));
+        await AskAsync(69000);
+        Assert.Equal(3, provider.Calls);
+    }
+
+    /// <summary>
+    /// An automatic request keeps the work it began on, whichever is current
+    /// after: the ask reads the facts of that work, and its card is recorded on it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAutomaticRequestKeepsTheWorkItBeganOn(bool primary)
+    {
+        var caseId = Guid.NewGuid();
+        var caseData = new RecordingCaseData(Valued(caseId, "KY12CAB", 69000));
+        var store = new RecordingAutomaticStore(Open());
+        if (primary)
+        {
+            store.BegunWork = caseId;
+        }
+
+        var outcome = await Automatic(new CountingProvider(), caseData, store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Recorded, outcome);
+        Assert.Equal(store.BegunWork, Assert.Single(store.RecordedOn));
+        // The fact read before it began is the current work's; the ask reads the begun work's.
+        Assert.Equal(
+            primary ? CaseWorkSelector.Primary : CaseWorkSelector.Current,
+            caseData.Selectors[^1]);
+    }
+
+    /// <summary>
     /// Each answer keeps the mileage and the unit it was asked at and the
     /// figures it gave, and the cards tied to it, so a card can be tied to its ask.
     /// </summary>
@@ -979,6 +1045,7 @@ public sealed class FetchGuideValuationTests
 
             var row = _rows[index];
             var movedOn = row.Retail is not null
+                && _cards.Values.All(card => card.Answer != row.Id)
                 && _cards.Values.Any(card => card.Answer is { } answer
                     && _rows.Exists(later => later.Id == answer
                         && later.Key.Source == key.Source
@@ -1120,9 +1187,12 @@ public sealed class FetchGuideValuationTests
     {
         public int Reads { get; private set; }
 
+        public List<CaseWorkSelector> Selectors { get; } = [];
+
         public Task<CaseDataProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
         {
             Reads++;
+            Selectors.Add(work);
             return Task.FromResult(data);
         }
     }

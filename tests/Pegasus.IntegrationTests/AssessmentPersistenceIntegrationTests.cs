@@ -2210,6 +2210,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             Assert.Single(await AnswersAsync()).Id);
         Assert.True(await store.RecordAutomaticAsync(
             caseId,
+            caseId,
             AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
             "guide-valuation-reask-card",
             card,
@@ -2252,6 +2253,137 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
+    /// An answer a card of either work still holds is never asked again: an
+    /// Inspection's card at A stays when its copy on the Audit moves on to B, so
+    /// pressing A does not pay for A again until no card holds it.
+    /// </summary>
+    [Fact]
+    public async Task AnAnswerAnyWorksCardStillHoldsIsNotAskedAgain()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-two-works-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var actor = harness.EngineerActor;
+        var month = new DateOnly(2031, 5, 1);
+        var a = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
+        var b = a with { Mileage = 43_000 };
+
+        async Task<Guid?> AskAsync(GuideValuationFetchKey key, decimal retail, int minute)
+        {
+            var at = now.AddMinutes(minute);
+            var claim = await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
+            return claim is null
+                ? null
+                : await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, at, CancellationToken.None);
+        }
+
+        var answerA = await AskAsync(a, 17_000m, 0);
+        Assert.NotNull(answerA);
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            caseId,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "guide-valuation-two-works-card",
+            new ValuationDetails(
+                ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, month, answerA),
+            now,
+            CancellationToken.None));
+
+        // Create audit copies the card with its reference.
+        var auditId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = auditId,
+                CaseId = caseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = now
+            });
+            context.CaseValuations.Add(new CaseValuationEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = auditId,
+                Source = nameof(ValuationSource.Glasses),
+                Date = new DateOnly(2031, 5, 6),
+                Time = new TimeOnly(11, 30),
+                GuideMonth = month,
+                RetailValue = 17_000m,
+                TradeValue = 16_000m,
+                PricedAtFetchId = answerA,
+                RecordedBy = "test",
+                RecordedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // The Audit is valued at B and saved; the Inspection's card still holds A.
+        var answerB = await AskAsync(b, 16_500m, 1);
+        Assert.NotNull(answerB);
+        await harness.Database.ExecuteAsync(
+            $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{answerB:D}' WHERE WorkId = '{auditId:D}'");
+        Assert.Null(await AskAsync(a, 17_000m, 2));
+
+        // Once the Inspection's card has moved on too, A is asked again.
+        await harness.Database.ExecuteAsync(
+            $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{answerB:D}' WHERE WorkId = '{caseId:D}'");
+        Assert.NotNull(await AskAsync(a, 17_100m, 3));
+    }
+
+    /// <summary>
+    /// An automatic request keeps the work it began on: the Audit becoming
+    /// current after it began changes neither the work its card is recorded on
+    /// nor the work its outcome is stored with.
+    /// </summary>
+    [Fact]
+    public async Task AnAutomaticRequestKeepsTheWorkItBeganOnWhenAnAuditBecomesCurrent()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-work-pin-accept-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+
+        var begunOn = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
+        Assert.Equal(caseId, begunOn);
+
+        var auditId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = auditId,
+                CaseId = caseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            begunOn!.Value,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "automatic-valuation-work-pin-card",
+            new ValuationDetails(
+                ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, new DateOnly(2031, 5, 1)),
+            now,
+            CancellationToken.None));
+        await store.CompleteAutomaticAsync(
+            request.WorkItemId, AutomaticRequestOutcome.Recorded, null, now, CancellationToken.None);
+
+        await using var read = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(caseId, Assert.Single(read.CaseValuations.AsNoTracking()).WorkId);
+        Assert.Equal(
+            caseId,
+            (await read.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId)).WorkId);
+    }
+
+    /// <summary>
     /// A card is stored with the ask it carries only while its figures are the
     /// figures that ask gave: a card edited after its fetch, or posted with an
     /// ask that gave other figures, is stored untied and so unknown.
@@ -2273,6 +2405,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var answerId = await ledger.MarkAnsweredAsync(key, claim!, 17_000m, 16_000m, now, CancellationToken.None);
 
         Assert.True(await store.RecordAutomaticAsync(
+            caseId,
             caseId,
             AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
             "guide-valuation-tie-card",
@@ -2312,6 +2445,14 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         async Task<AutomaticRequestTarget> TargetAsync() =>
             (await store.ReadAutomaticTargetAsync(caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!;
 
+        // The receipt's files are filed when its custody work completes, so until
+        // that work has finished the files that arrived with the Case are unread.
+        Assert.True((await TargetAsync()).DocumentsUnread);
+        await harness.Database.ExecuteAsync(
+            $"UPDATE ExternalWorkItems SET State = 'processing' WHERE Id = (SELECT CustodyWorkId FROM CaseIntakeLinks WHERE CaseId = '{caseId:D}')");
+        Assert.True((await TargetAsync()).DocumentsUnread);
+        await harness.Database.ExecuteAsync(
+            $"UPDATE ExternalWorkItems SET State = 'completed' WHERE Id = (SELECT CustodyWorkId FROM CaseIntakeLinks WHERE CaseId = '{caseId:D}')");
         Assert.False((await TargetAsync()).DocumentsUnread);
 
         var hash = new string('a', 64);
@@ -2506,7 +2647,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var store = new EfAutomaticRequestStore(harness.Factory);
         var now = harness.Clock.GetUtcNow();
         var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
-        Assert.True(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+        Assert.NotNull(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
 
         await store.CompleteAutomaticAsync(request.WorkItemId, outcome, reason, now, CancellationToken.None);
 
@@ -2568,12 +2709,12 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             15600m,
             new DateOnly(2031, 5, 1));
         var actor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
-        Assert.True(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
-        Assert.False(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+        Assert.NotNull(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+        Assert.Null(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
         Assert.True(await store.RecordAutomaticAsync(
-            caseId, actor, "automatic-valuation:first", card, now, CancellationToken.None));
+            caseId, caseId, actor, "automatic-valuation:first", card, now, CancellationToken.None));
         Assert.False(await store.RecordAutomaticAsync(
-            caseId, actor, "automatic-valuation:again", card, now, CancellationToken.None));
+            caseId, caseId, actor, "automatic-valuation:again", card, now, CancellationToken.None));
         await store.CompleteAutomaticAsync(
             request.WorkItemId, AutomaticRequestOutcome.Recorded, null, now, CancellationToken.None);
         Assert.Empty(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
