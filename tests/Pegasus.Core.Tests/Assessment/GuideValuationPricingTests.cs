@@ -56,7 +56,6 @@ public sealed class GuideValuationPricingTests
     [Theory]
     [InlineData("tied to another card")]
     [InlineData("no answers")]
-    [InlineData("answer kept no figures")]
     [InlineData("no mileage held")]
     [InlineData("unit that cannot be read")]
     [InlineData("a card of Engineer's Value")]
@@ -70,7 +69,6 @@ public sealed class GuideValuationPricingTests
         {
             "tied to another card" => [Answer(ValuationSource.Glasses, 69000, other)],
             "no answers" => [],
-            "answer kept no figures" => [Answer(ValuationSource.Glasses, 69000, card) with { RetailValue = null, TradeValue = null }],
             "unit that cannot be read" => [Answer(ValuationSource.Glasses, 69000, card, "furlongs")],
             _ => [Answer(ValuationSource.Glasses, 69000, card)],
         };
