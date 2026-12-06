@@ -540,11 +540,12 @@ internal static class WorkMileageWriter
             return;
         }
 
+        var chosen = selected ?? throw new InvalidOperationException("No mileage candidate was selected.");
         ApplySelected(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer,
-            selected.Value!.Value.ToString(CultureInfo.InvariantCulture));
+            chosen.Value!.Value.ToString(CultureInfo.InvariantCulture));
         if (staffUnit is null)
         {
-            ApplySelected(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, selected.Unit!);
+            ApplySelected(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, chosen.Unit!);
         }
 
         void ApplySelected(string name, string type, string value)
@@ -555,9 +556,9 @@ internal static class WorkMileageWriter
                 var added = new CaseDataFieldEntity
                 {
                     WorkId = snapshot.WorkId, FieldName = name, ValueKind = CaseDataCodes.Fact,
-                    ValueType = type, Value = value, SourceKind = selected.DataSourceKind!,
-                    SourceIdentity = selected.SourceIdentity, SourceLabel = selected.DataSourceLabel!,
-                    PolicyKey = selected.PolicyKey, PolicyVersion = selected.PolicyVersion
+                    ValueType = type, Value = value, SourceKind = chosen.DataSourceKind!,
+                    SourceIdentity = chosen.SourceIdentity, SourceLabel = chosen.DataSourceLabel!,
+                    PolicyKey = chosen.PolicyKey, PolicyVersion = chosen.PolicyVersion
                 };
                 context.CaseDataFields.Add(added);
                 if (!snapshot.Fields.Contains(added)) snapshot.Fields.Add(added);
@@ -567,11 +568,11 @@ internal static class WorkMileageWriter
             {
                 row.Value = value;
                 row.ValueType = type;
-                row.SourceKind = selected.DataSourceKind!;
-                row.SourceIdentity = selected.SourceIdentity;
-                row.SourceLabel = selected.DataSourceLabel!;
-                row.PolicyKey = selected.PolicyKey;
-                row.PolicyVersion = selected.PolicyVersion;
+                row.SourceKind = chosen.DataSourceKind!;
+                row.SourceIdentity = chosen.SourceIdentity;
+                row.SourceLabel = chosen.DataSourceLabel!;
+                row.PolicyKey = chosen.PolicyKey;
+                row.PolicyVersion = chosen.PolicyVersion;
             }
         }
     }
