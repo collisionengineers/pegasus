@@ -551,7 +551,7 @@ internal static class WorkMileageWriter
                     item.Registration, qualifier, check, item.ArrivedWithInstruction));
             }
             var decision = WorkMileagePolicy.Decide(new(null, false, false, current, StaffUnit: ParseUnit(staffUnit?.Value)),
-                eligible, static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
+                eligible, static (left, right) => MotMileagePackage.Agrees(left, right, null));
             selected = remaining.FirstOrDefault(item => item.Id == decision.Standing?.Id
                 && item.DataSourceKind is not null && item.DataSourceLabel is not null);
             if (selected is not null)
