@@ -215,12 +215,18 @@ public sealed class DashboardOcrEngine : IDisposable
         for (var x = 0; x < width; x++)
         {
             var pixel = image.GetPixel(x, y);
-            tensor[0, 0, y, x] = (pixel.Blue / 255f - 0.5f) / 0.5f;
-            tensor[0, 1, y, x] = (pixel.Green / 255f - 0.5f) / 0.5f;
-            tensor[0, 2, y, x] = (pixel.Red / 255f - 0.5f) / 0.5f;
+            tensor[0, 0, y, x] = NormalizeDetectorPixel(pixel.Blue);
+            tensor[0, 1, y, x] = NormalizeDetectorPixel(pixel.Green);
+            tensor[0, 2, y, x] = NormalizeDetectorPixel(pixel.Red);
         }
 
         return tensor;
+    }
+
+    private static float NormalizeDetectorPixel(byte value)
+    {
+        var scaled = value * (1f / 255f);
+        return (float)(((double)scaled - 0.5) / 0.5);
     }
 
     // Compute the two-stage cubic enlargement and linear reduction on demand,
