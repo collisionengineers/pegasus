@@ -471,7 +471,7 @@ internal static class CaseDataSnapshotFactory
             field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
         if (draft.VehicleMileageUnit is null
             && mileageField?.SuggestedValue is { } suggestedMileage
-            && HasExplicitMilesUnit(suggestedMileage))
+            && DocumentMileage.UnitOf(suggestedMileage) is { } printedUnit)
         {
             AddExtractedValue(
                 snapshot,
@@ -479,7 +479,7 @@ internal static class CaseDataSnapshotFactory
                 mileageField,
                 CaseDataFieldNames.VehicleMileageUnit,
                 CaseDataCodes.Text,
-                "miles");
+                printedUnit);
         }
     }
 
@@ -998,14 +998,6 @@ internal static class CaseDataSnapshotFactory
 
     private static string? Date(DateOnly? value) =>
         value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-    private static bool HasExplicitMilesUnit(string value)
-    {
-        var normalized = value.Trim();
-        return normalized.EndsWith(" mi", StringComparison.OrdinalIgnoreCase)
-            || normalized.EndsWith(" mile", StringComparison.OrdinalIgnoreCase)
-            || normalized.EndsWith(" miles", StringComparison.OrdinalIgnoreCase);
-    }
 
     private static void RequirePolicy(string? key, int? version, string source)
     {

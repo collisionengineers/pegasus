@@ -151,6 +151,17 @@ usable reading, else the estimate below. A qualified range or abstention
 fills nothing. Its miles and unit are stored together. The observation keeps
 the evidence and the estimate's retrieval date.
 
+A figure in a document counts as a reading unless its qualifier or document
+  says it was not read from the vehicle ("Extrapolated", "ESTIMATED",
+  "Based On MOT", estimated or calculated from MOT data, researched on the MOT
+  website, or not accessible); a zero fills nothing. A figure printed alone,
+  "Viewed", or "Provided by" (such as from the repairing garage) counts as a
+  reading and keeps its printed words. A report's excluded figure stays on its
+  recorded reading as evidence. A number takes a comma or a space between
+  thousands and a trailing `.0`; "approx", "c." and "k" are not read. A printed
+  `km`, `kms` or kilometres is kept as kilometres
+  ([principals](principals.md#mileage-where-it-is-and-how-it-is-identified)).
+
 When the latest lookup for the current registration finds no MOT test at
 all (a vehicle before its first MOT), the Mileage box reads "No MOT history"
 with the Lookup tag until a mileage is entered.

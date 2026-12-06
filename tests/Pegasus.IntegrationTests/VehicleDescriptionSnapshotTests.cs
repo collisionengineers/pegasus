@@ -197,6 +197,102 @@ public sealed class ThirdPartyInsurerSnapshotTests
         HasConflict: false);
 }
 
+/// <summary>
+/// A mileage extracted with a printed kilometre unit writes "kilometres" as
+/// the Case's VehicleMileageUnit at Case acceptance, even when the draft's
+/// typed unit property is null.
+/// </summary>
+public sealed class VehicleMileageUnitSnapshotTests
+{
+    [Theory]
+    [InlineData("km", "Mileage: 45,000 km", "45000")]
+    [InlineData("kms", "Mileage 45 000 kms", "45000")]
+    [InlineData("kilometres", "Mileage: 51,200 Kilometres", "51200")]
+    public void PrintedKilometresUnitIsWrittenAtCaseAcceptance(
+        string name,
+        string printedLine,
+        string expectedMileage)
+    {
+        Assert.NotEmpty(name);
+        var read = new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [new(IntakeEvidenceSource.DocumentContent, "QCL instruction.docx",
+                $"Dear Sirs\nRe: Mr Test Person\n{printedLine}\nYours Faithfully\nQC Law\n")],
+            [],
+            [],
+            RequiresOcr: false);
+        var extracted = new QclInstructionExtractionPolicy().Extract(
+            read,
+            new(2026, 5, 6, 12, 0, 0, TimeSpan.Zero),
+            new("QCL", QclInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+        var draft = Assert.IsType<InstructionDraft>(extracted.InstructionDraft);
+        Assert.Null(draft.VehicleMileageUnit);
+
+        var receiptId = Guid.NewGuid();
+        var receipt = new IntakeReceiptEntity
+        {
+            Id = receiptId,
+            SourceFileName = "mileage-unit-probe",
+            MediaType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            SourceHash = "source-hash",
+            SourceChannel = "manual_upload",
+            ExternalReceiptToken = "mileage-unit-probe",
+            SourceReaderKey = "structural-probe",
+            SourceReaderVersion = "1",
+            ExtractionPolicyKey = extracted.PolicyKey,
+            ExtractionPolicyVersion = extracted.PolicyVersion,
+            Decision = "case_created",
+            DecisionReason = "mileage-unit-probe",
+            EvidenceJson = "{\"version\":1,\"data\":[]}",
+            OcrCandidatesJson = "{\"version\":1,\"data\":[]}",
+            FieldsJson = EfIntakeReceiptStore.SerializeFields(extracted.Fields),
+            InstructionDraft = new()
+            {
+                SuggestedPrincipalCode = draft.SuggestedPrincipalCode,
+                ClaimantName = draft.ClaimantName,
+                VehicleMileage = draft.VehicleMileage,
+                VehicleMileageUnit = draft.VehicleMileageUnit
+            }
+        };
+        var accepted = new CaseEntity
+        {
+            Id = Guid.NewGuid(),
+            OriginIntakeReceiptId = receiptId,
+            Reference = "mileage-unit-probe",
+            Type = "inspection",
+            InitialState = "not_ready",
+            CustodyState = "pending"
+        };
+
+        var snapshot = CaseDataSnapshotFactory.Create(
+            accepted,
+            receipt,
+            new(
+                receiptId,
+                1,
+                ActionActor.SystemWorker("system-worker:intake-processing"),
+                "mileage-unit-probe",
+                CaseType.Inspection,
+                "QCL",
+                new(true, false),
+                new(false, "mileage-unit-probe", 1),
+                new Pegasus.Core.Workflow.CaseWorkflowConfiguration("mileage-unit-probe", 1),
+                CaseInspectionMode.PhysicalAddress),
+            DateTimeOffset.UtcNow);
+
+        var mileage = Assert.Single(snapshot.Fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage);
+        Assert.Equal(expectedMileage, mileage.Value);
+        Assert.Equal(CaseDataCodes.Fact, mileage.ValueKind);
+
+        var unit = Assert.Single(snapshot.Fields, item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit);
+        Assert.Equal("kilometres", unit.Value);
+        Assert.Equal(CaseDataCodes.Fact, unit.ValueKind);
+        Assert.Equal(CaseDataCodes.Text, unit.ValueType);
+        Assert.Equal(CaseDataCodes.IntakeEvidence, unit.SourceKind);
+        Assert.Equal("DocumentContent:QCL instruction.docx", unit.SourceLabel);
+    }
+}
+
 internal static class IncidentVehicleSourceFixture
 {
     private const string FileName = "32D6AB434A266A9BCE33434755397C0AAA7680A3AD710470E20859698DC986E1.eml";
