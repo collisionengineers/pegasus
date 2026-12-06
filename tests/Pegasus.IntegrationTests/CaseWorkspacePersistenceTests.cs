@@ -3568,8 +3568,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Null(CaseDataFieldValues.Accepted(rowsAfter, CaseDataFieldNames.VehicleMileageUnit));
     }
 
-    [Fact]
-    public async Task ARecordedDashboardCanResolveAConflictingDocumentAgainstTheEstimate()
+    [Theory]
+    [InlineData(MileageCheckOutcome.NotCheckedYet)]
+    [InlineData(MileageCheckOutcome.Passed)]
+    public async Task OnlyACheckedDashboardCanResolveAConflictingDocumentAgainstTheEstimate(MileageCheckOutcome dashboardCheck)
     {
         await using var harness = await Harness.CreateAsync(database);
         var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
@@ -3597,14 +3599,23 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
 
         Assert.True(await OfferAsync(MileageCandidateSource.MotEstimate, 10000, "estimate", "estimate", MileageCheckOutcome.Passed));
-        Assert.False(await OfferAsync(MileageCandidateSource.Dashboard, 10000, "dashboard", "dashboard photo", MileageCheckOutcome.NotCheckedYet));
-        Assert.True(await OfferAsync(MileageCandidateSource.Document, 20000, "document", "report", MileageCheckOutcome.Failed));
+        var passed = dashboardCheck == MileageCheckOutcome.Passed;
+        Assert.Equal(passed, await OfferAsync(MileageCandidateSource.Dashboard, 10000, "dashboard", "dashboard photo", dashboardCheck));
+        Assert.Equal(!passed, await OfferAsync(MileageCandidateSource.Document, 20000, "document", "report", MileageCheckOutcome.Failed));
         await using var after = await harness.Factory.CreateDbContextAsync();
-        var mileage = await after.CaseDataFields.SingleAsync(item => item.WorkId == harness.CaseId
-            && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
-        Assert.Equal("10000", mileage.Value);
-        Assert.Equal("dashboard", mileage.SourceIdentity);
-        Assert.Equal("dashboard photo", mileage.SourceLabel);
+        var fields = await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        var mileage = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
+        if (passed)
+        {
+            Assert.NotNull(mileage);
+            Assert.Equal("10000", mileage.Value);
+            Assert.Equal("dashboard", mileage.SourceIdentity);
+            Assert.Equal("dashboard photo", mileage.SourceLabel);
+        }
+        else
+        {
+            Assert.Null(mileage);
+        }
     }
 
     [Fact]
