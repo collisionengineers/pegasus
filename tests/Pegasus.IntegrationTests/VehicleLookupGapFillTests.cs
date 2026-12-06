@@ -203,6 +203,48 @@ public sealed class VehicleLookupGapFillTests
         Assert.Equal(testedOn.AddDays(-1_000), estimate.Evidence.Lifetime?.StartedOn);
     }
 
+    [Fact]
+    public async Task StaffMileageIsCheckedAtSaveAndRecheckedWithoutBeingOverwritten()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        MotTestObservation[] history = [new(FixtureRetrievedOn, "PASSED", null, 100000, VehicleMileageUnit.Miles)];
+        await RecordLookupAsync(database, caseId, motHistory: history);
+        var firstObservation = (await LatestObservationAsync(database, caseId)).Id;
+        var version = await database.ScalarAsync<long>($"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, version, Staff, "staff-check-lease"), default);
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, version, Staff, "staff-check", null, lease.Token)
+                {
+                    MileageTyped = true,
+                    Vehicle = new(FixtureRegistration, "RENAULT", "CAPTUR",
+                        new CaseWorkspaceOdometer(1000, CaseOdometerUnit.Miles, null), null, "2016")
+                }, default);
+        }
+        async Task AssertStaffCheckAsync(Guid expectedObservation)
+        {
+            await using var context = await database.CreateContextAsync();
+            var staff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceKind == "Staff");
+            var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == staff.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Standing", latest.Decision);
+            Assert.Equal("FailedLow", latest.CheckVerdict);
+            Assert.Equal(expectedObservation, latest.ObservationId);
+            Assert.NotNull(latest.FloorMiles);
+            Assert.NotNull(latest.CeilingMiles);
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            Assert.Equal("1000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        }
+        await AssertStaffCheckAsync(firstObservation);
+        await RecordLookupAsync(database, caseId, motHistory: history, recordedAtUtc: FixedUtcNow.AddMinutes(1));
+        var secondObservation = await database.ScalarAsync<Guid>(
+            $"SELECT TOP (1) Id FROM VehicleLookupObservations WHERE WorkItemId IN (SELECT WorkItemId FROM VehicleLookupRequests WHERE CaseId = '{caseId:D}') ORDER BY RecordedAtUtc DESC");
+        await AssertStaffCheckAsync(secondObservation);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

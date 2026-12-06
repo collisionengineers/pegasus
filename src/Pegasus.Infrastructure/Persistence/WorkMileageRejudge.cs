@@ -70,9 +70,9 @@ internal static class WorkMileageRejudge
                 || !Enum.TryParse<MileageCheckOutcome>(previous.CheckOutcome, out var outcome)) continue;
             var candidate = new WorkMileageCandidate(item.Id, source, item.Value, WorkMileageWriter.ParseUnit(item.Unit),
                 item.ObservedAtUtc, item.Registration, qualifier, outcome, item.ArrivedWithInstruction);
-            if (source is (MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
+            if (source is (MileageCandidateSource.Staff or MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
                 && candidate.Value is >= 0 && candidate.Unit is not null && qualifier == MileageCandidateQualifier.Reading
-                && (string.IsNullOrWhiteSpace(item.Registration)
+                && (source == MileageCandidateSource.Staff || string.IsNullOrWhiteSpace(item.Registration)
                     || string.Equals(string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
                         registration, StringComparison.Ordinal)))
             {
@@ -103,6 +103,7 @@ internal static class WorkMileageRejudge
             && item.Value?.ToString(CultureInfo.InvariantCulture) == current.Value);
         var standing = retained is null ? null : candidates.Find(item => item.Id == retained.Id);
         if (current is not null && WorkMileageWriter.IsStaffConfirmed(current)
+            && standing?.Source != MileageCandidateSource.Staff
             && long.TryParse(current.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var staffValue))
         {
             standing = new(Guid.Empty, MileageCandidateSource.Staff, staffValue, WorkMileageWriter.ParseUnit(currentUnit),

@@ -95,6 +95,30 @@ internal static class WorkMileageWriter
         var candidate = new WorkMileageCandidate(Guid.NewGuid(), MileageCandidateSource.Staff, value, unit, now,
             registration, value is null ? MileageCandidateQualifier.Blank : MileageCandidateQualifier.Reading,
             MileageCheckOutcome.NotCheckedYet);
+        MotMileageRangeCheck? staffCheck = null;
+        Guid? checkedObservationId = null;
+        var unavailable = false;
+        if (value is >= 0 && unit is not null && registration is not null)
+        {
+            var (observation, any) = await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
+            unavailable = observation is null && any;
+            if (observation is not null)
+            {
+                var lookup = WorkMileageHistory.Read(observation);
+                staffCheck = MotMileagePackage.Check(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
+                checkedObservationId = observation.Id;
+                candidate = candidate with { Check = staffCheck.Outcome switch
+                {
+                    MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
+                    MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh => MileageCheckOutcome.Failed,
+                    _ => MileageCheckOutcome.CannotCheck
+                } };
+            }
+            else if (unavailable)
+            {
+                candidate = candidate with { Check = MileageCheckOutcome.CannotCheck };
+            }
+        }
         var result = WorkMileagePolicy.Decide(new(null, false, false, registration, StaffAction: true),
             [candidate], static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
         var existing = await context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == snapshot.WorkId)
@@ -133,6 +157,9 @@ internal static class WorkMileageWriter
         context.WorkMileageDecisions.Add(new()
         {
             Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1, CheckOutcome = candidate.Check.ToString(),
+            CheckVerdict = unavailable ? MotMileageRangeOutcome.CannotCheck.ToString() : staffCheck?.Outcome.ToString(),
+            CheckReason = unavailable ? MileageDecisionReason.LookupUnavailable.ToString() : staffCheck?.Reason.ToString(),
+            FloorMiles = staffCheck?.FloorMiles, CeilingMiles = staffCheck?.CeilingMiles, ObservationId = checkedObservationId,
             Decision = value is null ? "Held" : "Standing",
             DecisionReason = value is null ? MileageDecisionReason.StaffCleared.ToString() : result.Reason.ToString(),
             DecidedAtUtc = now
