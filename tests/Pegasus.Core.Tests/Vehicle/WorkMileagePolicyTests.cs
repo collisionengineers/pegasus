@@ -13,8 +13,7 @@ public sealed class WorkMileagePolicyTests
     [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.ExactMot)]
     [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.PhotoLink)]
     [InlineData(MileageCandidateSource.Staff, MileageCandidateSource.MotEstimate)]
-    [InlineData(MileageCandidateSource.Document, MileageCandidateSource.ExactMot)]
-    [InlineData(MileageCandidateSource.Dashboard, MileageCandidateSource.ExactMot)]
+    [InlineData(MileageCandidateSource.ExactMot, MileageCandidateSource.Dashboard)]
     [InlineData(MileageCandidateSource.ExactMot, MileageCandidateSource.PhotoLink)]
     [InlineData(MileageCandidateSource.ExactMot, MileageCandidateSource.MotEstimate)]
     [InlineData(MileageCandidateSource.Document, MileageCandidateSource.MotEstimate)]
@@ -145,13 +144,14 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
-    public void AnExactMotStandsAboveTheCustomerPhotoLinkButBelowADashboard()
+    public void AnExactMotSharesTheDocumentRungAndOutranksPhotoSources()
     {
         var exact = Candidate(MileageCandidateSource.ExactMot, 50_000);
         var customer = Candidate(MileageCandidateSource.PhotoLink, 51_000);
         var dashboard = Candidate(MileageCandidateSource.Dashboard, 52_000);
-        Assert.Equal(exact.Id, WorkMileagePolicy.Decide(new(exact, false, false, "AA11AAA"), [customer], Agree).Standing?.Id);
-        Assert.Equal(dashboard.Id, WorkMileagePolicy.Decide(new(exact, false, false, "AA11AAA"), [dashboard], Agree).Standing?.Id);
+        Assert.Equal(exact.Id, WorkMileagePolicy.Decide(new(exact, false, false, "AA11AAA"), [customer, dashboard], Agree).Standing?.Id);
+        var later = Candidate(MileageCandidateSource.Document, 50_000) with { ObservedAt = First.AddDays(1) };
+        Assert.Equal(later.Id, WorkMileagePolicy.Decide(new(exact, false, false, "AA11AAA"), [later], Agree).Standing?.Id);
     }
 
     [Fact]

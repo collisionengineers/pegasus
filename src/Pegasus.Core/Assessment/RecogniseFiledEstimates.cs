@@ -81,8 +81,7 @@ public sealed record FiledEstimateReading(
     DocumentSemanticRole? HeaderType,
     string? Vin,
     long? Mileage,
-    string? MileageUnit,
-    string? Registration = null)
+    string? MileageUnit)
 {
     /// <summary>The policy a Case mileage filled from a filed estimate records.</summary>
     public const string MileagePolicyKey = "filed-estimate-mileage";
@@ -110,8 +109,7 @@ public sealed record FiledEstimateReading(
             FiledEstimateTypePolicy.HeaderType(parsed.Header),
             GlassVinFillPolicy.Carried(parsed.Vin),
             parsed.Mileage,
-            parsed.Mileage is null ? null : parsed.MileageUnit,
-            parsed.Registration);
+            parsed.Mileage is null ? null : parsed.MileageUnit);
         return reading is { HeaderType: null, Vin: null, Mileage: null } ? null : reading;
     }
 }

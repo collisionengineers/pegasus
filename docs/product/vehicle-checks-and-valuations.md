@@ -128,8 +128,8 @@ The operator chose: “Full ladder, higher replaces”. Each work keeps its
 mileage candidates, their source and date, unit and outcome. Staff-entered
 mileage is first; instruction, Principal API and document figures follow;
 a dashboard reading is next, then the customer's photo-link entry, then
-an MOT estimate. An exact same-day MOT reading currently stands between a
-dashboard and a customer entry, pending the operator's answer. Before the
+an MOT estimate. An exact same-day MOT reading shares the document rung: the operator
+chose “With documents”. Before the
 work's report is sent, a higher-ranked eligible candidate replaces a lower
 one. Once the work has report-sent evidence, later system candidates are
 retained without changing its mileage. An initial report does not close
@@ -138,7 +138,7 @@ that boundary. Inspection and Audit each have their own ladder and evidence.
 An explicit staff clear stays empty. A registration correction withdraws
 system figures for the old vehicle. A document carrying a different
 registration is retained and does not fill. A document without a printed
-registration can fill; the operator is considering the lead's interim rule.
+registration can fill: the operator chose “Yes, unless it names another car”.
 A candidate identified as estimated, extrapolated, researched, zero or
 blank is not a document reading. While the lookup has not answered, a document can fill unchecked,
 a dashboard reading waits, and a photo-link entry fills an empty box or

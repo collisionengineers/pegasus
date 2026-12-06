@@ -51,6 +51,10 @@ public enum MileageDecisionReason
     DifferentRegistration,
     UncheckedDashboard,
     ConflictingReadings,
+    LookupUnavailable,
+    NoMotHistory,
+    NoUsableReadings,
+    QualifiedRange,
     LowerRank,
     Selected
 }

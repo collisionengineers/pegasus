@@ -50,7 +50,7 @@ internal static class WorkMileageWriter
         var selected = decision.Standing?.Id == candidate.Id;
         context.WorkMileageCandidates.Add(new()
         {
-            Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = source.ToString(), Rank = (int)source + 1,
+            Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = source.ToString(), Rank = WorkMileagePolicy.GetRank(source),
             SourceIdentity = field.SourceIdentity, Occurrence = field.PolicyKey, Value = value, Unit = unit.ToString(),
             ObservedAtUtc = observedAt, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
             ArrivedWithInstruction = true, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
@@ -190,7 +190,7 @@ internal static class WorkMileageWriter
             Id = candidate.Id,
             WorkId = workId,
             SourceKind = candidate.Source.ToString(),
-            Rank = (int)candidate.Source + 1,
+            Rank = WorkMileagePolicy.GetRank(candidate.Source),
             SourceIdentity = offer.SourceIdentity,
             Occurrence = occurrence,
             Value = candidate.Value,
@@ -242,8 +242,18 @@ internal static class WorkMileageWriter
             var confirmed = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
             if (confirmed is not null)
             {
-                context.CaseDataFields.Remove(confirmed);
-                fields.Remove(confirmed);
+                // A system-sourced confirmed row can stand above its old fact.
+                // Replace it in place: the Worker cannot delete Case-data rows.
+                confirmed.Value = newValue;
+                confirmed.ValueType = type;
+                confirmed.SourceKind = offer.SourceKind;
+                confirmed.SourceIdentity = offer.SourceIdentity;
+                confirmed.SourceLabel = offer.SourceLabel;
+                confirmed.PolicyKey = offer.PolicyKey;
+                confirmed.PolicyVersion = offer.PolicyVersion;
+                confirmed.ConfirmedByActor = "system:mileage-ladder";
+                confirmed.ConfirmedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc;
+                return;
             }
             var fact = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Fact);
             if (fact is null)
@@ -315,6 +325,30 @@ internal static class WorkMileageWriter
         {
             RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.DifferentRegistration, now);
         }
+    }
+
+    public static void RecordLookupAbsence(
+        PegasusDbContext context, Guid workId, List<CaseDataFieldEntity> fields,
+        VehicleLookupResult result, MotMileageEstimate? estimate, DateTimeOffset now)
+    {
+        var registration = EfVehicleWorkflowStore.CurrentRegistration(
+            fields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
+                .Select(item => (item.ValueKind, item.Value)));
+        if (!string.Equals(registration, result.Registration, StringComparison.Ordinal)
+            || CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage) is not null
+            || CaseDataFieldValues.IsClearedField(fields, CaseDataFieldNames.VehicleMileage))
+        {
+            return;
+        }
+        var reason = estimate switch
+        {
+            { Kind: MotMileageEstimateKind.QualifiedRange } => MileageDecisionReason.QualifiedRange,
+            { AbstentionReason: MotMileageAbstentionReason.NoMotHistory } => MileageDecisionReason.NoMotHistory,
+            { AbstentionReason: MotMileageAbstentionReason.NoUsableReadings } => MileageDecisionReason.NoUsableReadings,
+            { AbstentionReason: MotMileageAbstentionReason.ConflictingReadings } => MileageDecisionReason.ConflictingReadings,
+            _ => MileageDecisionReason.LookupUnavailable
+        };
+        RecordEmpty(context, workId, reason, now);
     }
 
     private static void RecordEmpty(PegasusDbContext context, Guid workId, MileageDecisionReason reason, DateTimeOffset now) =>

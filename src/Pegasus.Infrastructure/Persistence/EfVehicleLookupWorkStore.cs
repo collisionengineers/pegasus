@@ -259,6 +259,10 @@ internal sealed class EfVehicleLookupWorkStore(
                     $"{result.Provider}/{result.ProviderVersion}", estimate.MethodKey, estimate.MethodVersion,
                     recordedAtUtc, result.Registration), cancellationToken);
         }
+        else
+        {
+            WorkMileageWriter.RecordLookupAbsence(context, workId, caseDataFields, result, expected.Estimate, recordedAtUtc);
+        }
         var (beforeAssessment, afterAssessment) = FillVehicleFields(
             context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
         if (readinessSnapshot is not null

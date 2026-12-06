@@ -37,7 +37,7 @@ public static class WorkMileagePolicy
         {
             standing = null;
         }
-        foreach (var candidate in candidates.OrderBy(item => Rank(item.Source)))
+        foreach (var candidate in candidates.OrderBy(item => GetRank(item.Source)))
         {
             // D15: "every system figure read for the old registration is withdrawn".
             if (candidate.Source != MileageCandidateSource.Staff
@@ -64,7 +64,7 @@ public static class WorkMileagePolicy
             // D2: "Leave empty, show both. Nothing fills."
             if (candidate.Check == MileageCheckOutcome.Failed
                 && candidate.Source is (MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink)
-                && (standing is null || Rank(candidate.Source) <= Rank(standing.Source)))
+                && (standing is null || GetRank(candidate.Source) <= GetRank(standing.Source)))
             {
                 // D2: "If a dashboard reading agrees with one of them, that one fills automatically".
                 var dashboards = candidates.Where(other =>
@@ -93,7 +93,7 @@ public static class WorkMileagePolicy
                 continue;
             }
 
-            if (standing is null || Rank(candidate.Source) < Rank(standing.Source)
+            if (standing is null || GetRank(candidate.Source) < GetRank(standing.Source)
                 || (state.StaffAction && candidate.Source == MileageCandidateSource.Staff))
             {
                 standing = candidate;
@@ -102,8 +102,8 @@ public static class WorkMileagePolicy
             }
 
             // D15: "If two documents give different figures and both pass the check, the later-dated document fills".
-            if (candidate.Source == MileageCandidateSource.Document
-                && standing.Source == MileageCandidateSource.Document
+            if (IsDocumentRank(candidate.Source)
+                && IsDocumentRank(standing.Source)
                 && candidate.Check == MileageCheckOutcome.Passed
                 && standing.Check == MileageCheckOutcome.Passed)
             {
@@ -127,21 +127,22 @@ public static class WorkMileagePolicy
         return new(standing, reason);
     }
 
-    // Lead's interim: an exact MOT is above the customer's guess and below a dashboard.
-    private static int Rank(MileageCandidateSource source) => source switch
+    // D17: "it counts as a document reading (rung 2)".
+    public static int GetRank(MileageCandidateSource source) => source switch
     {
         MileageCandidateSource.Staff => 1,
         MileageCandidateSource.Document => 2,
         MileageCandidateSource.Dashboard => 3,
-        MileageCandidateSource.ExactMot => ExactMotRank(),
-        MileageCandidateSource.PhotoLink => 5,
-        MileageCandidateSource.MotEstimate => 6,
+        MileageCandidateSource.ExactMot => 2,
+        MileageCandidateSource.PhotoLink => 4,
+        MileageCandidateSource.MotEstimate => 5,
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
 
-    private static int ExactMotRank() => 4;
+    private static bool IsDocumentRank(MileageCandidateSource source) =>
+        source is MileageCandidateSource.Document or MileageCandidateSource.ExactMot;
 
-    // Lead's interim: an instruction document without a registration may fill.
+    // D18: an instruction document without a registration may fill.
     private static string? NormalizeRegistration(string? value) => value is null
         ? null
         : string.Concat(value.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();

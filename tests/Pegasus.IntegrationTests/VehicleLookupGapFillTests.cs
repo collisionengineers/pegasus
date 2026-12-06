@@ -136,6 +136,8 @@ public sealed class VehicleLookupGapFillTests
         var observation = await LatestObservationAsync(database, caseId);
         Assert.Equal(kind, observation.Estimate?.Kind);
         Assert.Equal(VehicleMileagePolicy.Calculate(history), observation.Mileage);
+        Assert.Equal(row == "range" ? "QualifiedRange" : "NoMotHistory", await database.ScalarAsync<string>(
+            $"SELECT Reason FROM WorkMileageEmptyStates WHERE WorkId = '{caseId:D}'"));
     }
 
     /// <summary>

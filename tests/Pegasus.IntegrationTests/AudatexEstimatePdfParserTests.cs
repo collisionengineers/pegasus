@@ -389,12 +389,10 @@ public sealed class AudatexEstimatePdfParserTests
     public void ReadsTheHeaderVinAndOdometerTheReportPrints()
     {
         var result = Parse(AudatexEstimateFixture.Build(
-            header: "TEL: COLLISION ENGINEERS", vin: "WVWZZZ1KZAW000001", odometer: "24,534 miles", registration: "AA11 AAA"));
+            header: "TEL: COLLISION ENGINEERS", vin: "WVWZZZ1KZAW000001", odometer: "24,534 miles"));
 
         Assert.Equal("TEL: COLLISION ENGINEERS 1 TEST ROAD", result.Header);
         Assert.Equal("WVWZZZ1KZAW000001", result.Vin);
-        Assert.Equal("AA11AAA", result.Registration);
-        Assert.Equal("AA11AAA", FiledEstimateReading.From(result)?.Registration);
         Assert.Equal(24534L, result.Mileage);
         Assert.Equal("miles", result.MileageUnit);
         // The lines are read exactly as before.
