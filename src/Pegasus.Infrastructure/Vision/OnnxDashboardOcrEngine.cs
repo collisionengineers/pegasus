@@ -1,5 +1,4 @@
 using Pegasus.Core.ImageIntake;
-using Pegasus.Core.Intake;
 
 namespace Pegasus.Infrastructure.Vision;
 
@@ -32,7 +31,7 @@ public sealed class OnnxDashboardOcrEngine : IDashboardOcrEngine, IDisposable
     public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken)
     {
         if (!gate.Wait(waitLimit, cancellationToken))
-            throw new IntakeDependencyUnavailableException("The dashboard reader is busy.");
+            throw new DashboardReaderBusyException();
         try
         {
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

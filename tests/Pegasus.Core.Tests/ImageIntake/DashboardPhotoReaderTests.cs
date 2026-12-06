@@ -79,6 +79,17 @@ public sealed class DashboardPhotoReaderTests
     }
 
     [Fact]
+    public async Task MissingArtifactIsRecordedImmediatelyWithoutCallingTheEngine()
+    {
+        var store = new FakeReadings();
+        var engine = new FakeEngine();
+        var reader = new DashboardPhotoReader(new(true), engine, store, new FakeLabels(), new MissingArtifacts());
+        await reader.ReadAsync(Receipt(), Asset(), CancellationToken.None);
+        Assert.Equal(DashboardDeclineReason.ArtifactMissing, store.Reading?.DeclineReason);
+        Assert.Equal(0, engine.Calls);
+    }
+
+    [Fact]
     public async Task ATransientModelFailureIsNotStoredAndTheNextAttemptIsRetried()
     {
         var store = new FakeReadings(); var engine = new FailOnceEngine();
@@ -207,6 +218,15 @@ public sealed class DashboardPhotoReaderTests
             if (!failed) { failed = true; throw new IOException(); }
             return Task.FromResult<ReadOnlyMemory<byte>?>(Image);
         }
+        public Task<ReadOnlyMemory<byte>?> ReadByHashAsync(string contentHash, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<string> StoreAsync(string contentHash, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StagedArtifactInventoryItem> StageAsync(Guid stagedReceiptId, string contentHash, Stream content,
+            long contentLength, DateTimeOffset firstSeenAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class MissingArtifacts : IIntakeArtifactStore
+    {
+        public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) => Task.FromResult<ReadOnlyMemory<byte>?>(null);
         public Task<ReadOnlyMemory<byte>?> ReadByHashAsync(string contentHash, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<string> StoreAsync(string contentHash, ReadOnlyMemory<byte> content, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<StagedArtifactInventoryItem> StageAsync(Guid stagedReceiptId, string contentHash, Stream content,

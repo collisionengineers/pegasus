@@ -17,6 +17,8 @@ public sealed class DashboardImageException(DashboardDeclineReason reason) : Exc
     public DashboardDeclineReason Reason { get; } = reason;
 }
 
+public sealed class DashboardReaderBusyException() : Exception("The dashboard reader is busy.");
+
 public interface IDashboardPhotoLabelLookup
 {
     Task<bool> IsDashboardCaptureAsync(IntakeReceipt receipt, Guid assetId, CancellationToken cancellationToken);
@@ -50,7 +52,7 @@ public sealed class DashboardPhotoReader(
         try
         {
             var bytes = await artifacts.ReadAsync(asset.StorageKey, cancellationToken);
-            if (bytes is null) throw new IntakeDependencyUnavailableException("The image artifact is unavailable.");
+            if (bytes is null) result = new(null, DashboardDeclineReason.ArtifactMissing);
             else if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes.Value.Span)), asset.ContentHash, StringComparison.OrdinalIgnoreCase))
                 result = new(null, DashboardDeclineReason.ArtifactIntegrityFailure);
             else result = DashboardMileageParser.Parse(engine.Recognize(bytes.Value, cancellationToken));

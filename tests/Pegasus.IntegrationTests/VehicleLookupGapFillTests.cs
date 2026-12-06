@@ -32,6 +32,45 @@ public sealed class VehicleLookupGapFillTests
         new(2026, 8, 22, 18, 47, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task DashboardWorkBusyDeferralReturnsAttemptAndFinalFailurePersistsReason()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var (_, reading) = await SeedDashboardReadingAsync(database, caseId, 125_000, false);
+        var workId = Guid.NewGuid();
+        await using (var setup = await database.CreateContextAsync())
+        {
+            setup.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = workId, CaseId = caseId, Kind = ExternalWorkKinds.DashboardPhoto,
+                OperationKey = $"dashboard:{caseId:N}:{reading.IntakeAssetId:N}:0123456789abcdef",
+                State = "pending", DueAtUtc = FixedUtcNow
+            });
+            await setup.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IDashboardPhotoWorkStore>();
+        var claim = Assert.IsType<DashboardPhotoClaim>(await store.ClaimAsync(workId, FixedUtcNow, TimeSpan.FromMinutes(2), default));
+        Assert.Equal(1, claim.AttemptCount);
+        await store.RetryAsync(claim, FixedUtcNow, true, default);
+        await using (var deferred = await database.CreateContextAsync())
+            Assert.Equal(0, (await deferred.ExternalWorkItems.SingleAsync(item => item.Id == workId)).AttemptCount);
+        for (var attempt = 1; attempt <= IntakeOcrPolicy.MaximumAttempts; attempt++)
+        {
+            claim = Assert.IsType<DashboardPhotoClaim>(await store.ClaimAsync(workId, FixedUtcNow, TimeSpan.FromMinutes(2), default));
+            Assert.Equal(attempt, claim.AttemptCount);
+            if (attempt < IntakeOcrPolicy.MaximumAttempts) await store.RetryAsync(claim, FixedUtcNow, false, default);
+            else await store.FailAsync(claim, nameof(IOException), FixedUtcNow, default);
+        }
+        await using var verify = await database.CreateContextAsync();
+        var failed = await verify.ExternalWorkItems.SingleAsync(item => item.Id == workId);
+        Assert.Equal("failed", failed.State);
+        Assert.Equal(IntakeOcrPolicy.MaximumAttempts, failed.AttemptCount);
+        Assert.Equal(nameof(IOException), failed.FailureReason);
+        Assert.Null(failed.LeaseToken);
+    }
+
+    [Fact]
     public async Task RetainedPhotoIsOfferedWhenAssociatedAndReplayDoesNotDuplicateIt()
     {
         await using var database = await CreateDatabaseAsync();

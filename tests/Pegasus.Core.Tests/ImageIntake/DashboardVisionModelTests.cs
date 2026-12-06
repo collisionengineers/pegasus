@@ -146,7 +146,7 @@ public sealed class DashboardVisionModelTests
         Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
         try
         {
-            Assert.Throws<IntakeDependencyUnavailableException>(() => engine.Recognize(bytes, CancellationToken.None));
+            Assert.Throws<DashboardReaderBusyException>(() => engine.Recognize(bytes, CancellationToken.None));
         }
         finally { release.Set(); }
         Assert.Empty(await first);

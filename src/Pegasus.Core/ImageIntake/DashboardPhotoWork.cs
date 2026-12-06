@@ -2,7 +2,7 @@ using Pegasus.Core.Intake;
 
 namespace Pegasus.Core.ImageIntake;
 
-public sealed record DashboardPhotoClaim(Guid WorkItemId, Guid CaseId, Guid ReceiptId, Guid AssetId, string LeaseToken);
+public sealed record DashboardPhotoClaim(Guid WorkItemId, Guid CaseId, Guid ReceiptId, Guid AssetId, string LeaseToken, int AttemptCount);
 
 /// <summary>Stores one durable external work item and processing lease per picture and Case.</summary>
 public interface IDashboardPhotoWorkStore
@@ -10,7 +10,8 @@ public interface IDashboardPhotoWorkStore
     Task<DashboardPhotoClaim?> ClaimAsync(Guid workItemId, DateTimeOffset now, TimeSpan lease,
         CancellationToken cancellationToken);
     Task CompleteAsync(DashboardPhotoClaim claim, string outcome, DateTimeOffset now, CancellationToken cancellationToken);
-    Task RetryAsync(DashboardPhotoClaim claim, DateTimeOffset dueAt, CancellationToken cancellationToken);
+    Task RetryAsync(DashboardPhotoClaim claim, DateTimeOffset dueAt, bool returnAttempt, CancellationToken cancellationToken);
+    Task FailAsync(DashboardPhotoClaim claim, string reason, DateTimeOffset now, CancellationToken cancellationToken);
 }
 
 public interface IProcessDashboardPhoto
@@ -47,9 +48,16 @@ public sealed class ProcessDashboardPhoto(
             await reader.ReadAsync(receipt, asset, cancellationToken);
             await store.CompleteAsync(claim, "recorded", clock.GetUtcNow(), cancellationToken);
         }
+        catch (DashboardReaderBusyException) when (!cancellationToken.IsCancellationRequested)
+        {
+            await store.RetryAsync(claim, clock.GetUtcNow() + RetryDelay, true, cancellationToken);
+        }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception) && !cancellationToken.IsCancellationRequested)
         {
-            await store.RetryAsync(claim, clock.GetUtcNow() + RetryDelay, cancellationToken);
+            if (claim.AttemptCount >= IntakeOcrPolicy.MaximumAttempts)
+                await store.FailAsync(claim, exception.GetType().Name, clock.GetUtcNow(), cancellationToken);
+            else
+                await store.RetryAsync(claim, clock.GetUtcNow() + RetryDelay, false, cancellationToken);
         }
     }
 }

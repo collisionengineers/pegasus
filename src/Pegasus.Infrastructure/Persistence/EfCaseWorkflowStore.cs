@@ -2328,6 +2328,7 @@ public sealed partial class EfCaseWorkflowStore(
                         || (item.Kind != ExternalWorkKinds.CreateCaseCustody
                             && item.Kind != ExternalWorkKinds.CreateAuditReferenceCustody
                             && item.Kind != ExternalWorkKinds.VehicleLookup
+                            && item.Kind != ExternalWorkKinds.DashboardPhoto
                             && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind))),
                 cancellationToken);
         return new(isCustodyConfirmed, hasBlockingExternalWork);
