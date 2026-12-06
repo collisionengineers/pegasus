@@ -17,11 +17,52 @@ internal sealed record WorkMileageOffer(
     int PolicyVersion,
     DateTimeOffset ObservedAtUtc,
     string? Registration,
-    bool ArrivedWithInstruction = false);
+    bool ArrivedWithInstruction = false,
+    string? OriginalUnitText = null);
 
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
 {
+    public static void RecordAtCreation(PegasusDbContext context, CaseDataSnapshotEntity snapshot, DateTimeOffset now)
+    {
+        var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        if (field is null || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+        {
+            return;
+        }
+        var registration = CaseDataFieldWriter.Registration(snapshot);
+        var unitText = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        var unit = Enum.TryParse<VehicleMileageUnit>(unitText, true, out var parsed) ? parsed : VehicleMileageUnit.Miles;
+        var source = SourceOf(field);
+        var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, now, registration,
+            source == MileageCandidateSource.Document && value == 0 ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
+            MileageCheckOutcome.NotCheckedYet, ArrivedWithInstruction: true);
+        var decision = new WorkMileagePolicy().Decide(new(null, false, false, registration), [candidate],
+            static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
+        var selected = decision.Standing?.Id == candidate.Id;
+        context.WorkMileageCandidates.Add(new()
+        {
+            Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = source.ToString(), Rank = (int)source + 1,
+            SourceIdentity = field.SourceIdentity, Occurrence = field.PolicyKey, Value = value, Unit = unit.ToString(),
+            ObservedAtUtc = now, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
+            ArrivedWithInstruction = true, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
+        });
+        context.WorkMileageDecisions.Add(new()
+        {
+            Id = Guid.NewGuid(), CandidateId = candidate.Id, CheckOutcome = candidate.Check.ToString(),
+            Decision = selected ? "Standing" : "Held", DecisionReason = decision.Reason.ToString(), DecidedAtUtc = now
+        });
+        if (!selected)
+        {
+            var rows = snapshot.Fields.Where(item => item.FieldName is
+                (CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit)).ToArray();
+            foreach (var row in rows)
+            {
+                snapshot.Fields.Remove(row);
+            }
+        }
+    }
+
     public static async Task<bool> OfferAsync(
         PegasusDbContext context,
         Guid caseId,
@@ -92,7 +133,7 @@ internal static class WorkMileageWriter
         }
 
         Set(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, offer.Value.ToString(CultureInfo.InvariantCulture));
-        Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, offer.Unit.ToString());
+        Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, offer.OriginalUnitText ?? offer.Unit.ToString());
         return true;
 
         void Set(string name, string type, string newValue)
