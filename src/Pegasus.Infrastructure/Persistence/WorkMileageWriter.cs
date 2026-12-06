@@ -622,7 +622,9 @@ internal static class WorkMileageWriter
                 .Select(item => (item.ValueKind, item.Value)));
         if (!string.Equals(registration, result.Registration, StringComparison.Ordinal)
             || CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage) is not null
-            || CaseDataFieldValues.IsClearedField(fields, CaseDataFieldNames.VehicleMileage))
+            || fields.Any(item => item.FieldName == CaseDataFieldNames.VehicleMileage
+                && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection
+                && CaseDataFieldValues.IsCleared(item)))
         {
             return;
         }
