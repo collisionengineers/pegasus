@@ -156,6 +156,41 @@ public sealed class CreateAuditPersistenceTests
         Assert.True(await after.WorkMileageCandidates.AnyAsync(item => item.Id == candidateId));
     }
 
+    [Fact]
+    public async Task AuditReconsidersAReadingReceivedAfterTheInspectionWasSent()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.Parse("2026-11-01T10:00:00+00:00", System.Globalization.CultureInfo.InvariantCulture);
+        await using (var context = await harness.ContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(fields);
+            var candidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = "Document", Rank = 2,
+                SourceIdentity = "late-report", DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "report",
+                Occurrence = "reader", Value = 42000, Unit = "Miles", ObservedAtUtc = now, Qualifier = "Reading",
+                PolicyKey = "reader", PolicyVersion = 1
+            };
+            context.WorkMileageCandidates.Add(candidate);
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1, CheckOutcome = "NotCheckedYet",
+                Decision = "RecordedAfterReportSent", DecidedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("reconsider-after-sent"), default);
+        await using var after = await harness.ContextAsync();
+        var fieldsAfter = await after.CaseDataFields.Where(item => item.WorkId == result.AuditWorkId).ToListAsync();
+        Assert.Equal("42000", CaseDataFieldValues.Accepted(fieldsAfter, CaseDataFieldNames.VehicleMileage));
+        var copied = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == result.AuditWorkId && item.SourceIdentity == "late-report");
+        var history = await after.WorkMileageDecisions.Where(item => item.CandidateId == copied.Id).ToListAsync();
+        Assert.DoesNotContain(history, item => item.Decision == "RecordedAfterReportSent");
+        Assert.Equal("Standing", history.OrderByDescending(item => item.Sequence).First().Decision);
+    }
+
     /// <summary>
     /// A Total loss Inspection: the Audit
     /// keeps every guide card with its values but has no valuation Selected,

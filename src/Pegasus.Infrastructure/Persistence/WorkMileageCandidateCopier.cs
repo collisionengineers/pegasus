@@ -5,7 +5,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>Copies evidence with the work snapshot without changing the source work.</summary>
 internal static class WorkMileageCandidateCopier
 {
-    public static async Task CopyAsync(
+    public static async Task<IReadOnlyList<Guid>> CopyAsync(
         PegasusDbContext context,
         Guid sourceWorkId,
         Guid destinationWorkId,
@@ -26,7 +26,7 @@ internal static class WorkMileageCandidateCopier
             .ToListAsync(cancellationToken);
         if (candidates.Count == 0)
         {
-            return;
+            return [];
         }
 
         var ids = candidates.Select(item => item.Id).ToArray();
@@ -69,10 +69,13 @@ internal static class WorkMileageCandidateCopier
                 CheckOutcome = source.CheckOutcome,
                 CheckReason = source.CheckReason,
                 ObservationId = source.ObservationId,
-                Decision = source.Decision,
-                DecisionReason = source.DecisionReason,
+                Decision = source.Decision == "RecordedAfterReportSent" ? "Held" : source.Decision,
+                DecisionReason = source.Decision == "RecordedAfterReportSent" ? "ReportBoundaryReset" : source.DecisionReason,
                 DecidedAtUtc = source.DecidedAtUtc
             });
         }
+        return [.. candidates.Where(candidate => decisions.Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstOrDefault()?.Decision == "RecordedAfterReportSent")
+            .Select(candidate => copiedIds[candidate.Id])];
     }
 }

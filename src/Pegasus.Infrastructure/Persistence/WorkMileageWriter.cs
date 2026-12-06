@@ -138,15 +138,20 @@ internal static class WorkMileageWriter
         Guid workId,
         List<CaseDataFieldEntity> fields,
         WorkMileageOffer offer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? reconsiderCandidateId = null,
+        bool treatAsUnsent = false)
     {
         var occurrence = offer.Source == MileageCandidateSource.PhotoLink
             ? string.Create(CultureInfo.InvariantCulture, $"{offer.PolicyKey}:{offer.Value}:{offer.Unit}")
             : offer.ReaderVersion is not null ? $"{offer.PolicyKey}:{offer.ReaderVersion}" : offer.PolicyKey;
-        var existing = await context.WorkMileageCandidates.AnyAsync(
-            item => item.WorkId == workId && item.SourceKind == offer.Source.ToString()
-                && item.SourceIdentity == offer.SourceIdentity && item.Occurrence == occurrence,
-            cancellationToken);
+        var existing = reconsiderCandidateId is null &&
+            (context.WorkMileageCandidates.Local.Any(item => item.WorkId == workId && item.SourceKind == offer.Source.ToString()
+                && item.SourceIdentity == offer.SourceIdentity && item.Occurrence == occurrence)
+            || await context.WorkMileageCandidates.AnyAsync(
+                item => item.WorkId == workId && item.SourceKind == offer.Source.ToString()
+                    && item.SourceIdentity == offer.SourceIdentity && item.Occurrence == occurrence,
+                cancellationToken));
         if (existing)
         {
             return false;
@@ -156,7 +161,7 @@ internal static class WorkMileageWriter
             fields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
                 .Select(item => (item.ValueKind, item.Value)));
         var candidate = new WorkMileageCandidate(
-            Guid.NewGuid(), offer.Source, offer.Value, offer.Unit, offer.ObservedAtUtc,
+            reconsiderCandidateId ?? Guid.NewGuid(), offer.Source, offer.Value, offer.Unit, offer.ObservedAtUtc,
             offer.Registration, offer.Value == 0 && offer.Source == MileageCandidateSource.Document
                 ? MileageCandidateQualifier.Zero : offer.Qualifier,
             offer.Check, offer.ArrivedWithInstruction);
@@ -169,11 +174,13 @@ internal static class WorkMileageWriter
                     offer.ObservedAtUtc, registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet)
                 : null;
         var hadStanding = standing is not null;
-        var sent = await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
+        var sent = !treatAsUnsent && await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
         var savedCandidates = await context.WorkMileageCandidates.AsNoTracking()
             .Where(item => item.WorkId == workId)
             .OrderBy(item => item.ObservedAtUtc).ThenBy(item => item.Id)
             .ToListAsync(cancellationToken);
+        savedCandidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
+            && !savedCandidates.Exists(existingCandidate => existingCandidate.Id == item.Id)));
         // Existing works gain a ledger only when another source arrives. Retain
         // the current row before replacing it, without rewriting old Cases in bulk.
         if (field is not null && standing is not null
@@ -272,6 +279,7 @@ internal static class WorkMileageWriter
                 });
             }
         }
+        if (reconsiderCandidateId is not null) all.RemoveAll(item => item.Id == reconsiderCandidateId);
         all.Add(candidate);
         var staffCleared = fields.Any(item => item.FieldName == CaseDataFieldNames.VehicleMileage
             && IsStaffConfirmed(item) && CaseDataFieldValues.IsCleared(item));
@@ -279,7 +287,7 @@ internal static class WorkMileageWriter
         var decision = WorkMileagePolicy.Decide(state, all, static (left, right) =>
             left.Value == right.Value && left.Unit == right.Unit);
         var selected = decision.Standing?.Id == candidate.Id;
-        context.WorkMileageCandidates.Add(new()
+        if (reconsiderCandidateId is null) context.WorkMileageCandidates.Add(new()
         {
             Id = candidate.Id,
             WorkId = workId,
@@ -301,7 +309,8 @@ internal static class WorkMileageWriter
         });
         context.WorkMileageDecisions.Add(new()
         {
-            Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1,
+            Id = Guid.NewGuid(), CandidateId = candidate.Id,
+            Sequence = (outcomes.Find(item => item.CandidateId == candidate.Id)?.Sequence ?? 0) + 1,
             CheckOutcome = candidate.Check.ToString(),
             CheckReason = offer.CheckReason,
             ObservationId = offer.ObservationId,
@@ -441,6 +450,36 @@ internal static class WorkMileageWriter
             fact.PolicyKey = offer.PolicyKey;
             fact.PolicyVersion = offer.PolicyVersion;
         }
+    }
+
+    internal static async Task<bool> ReconsiderAsync(
+        PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
+        IReadOnlyCollection<Guid> candidateIds, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var candidates = await context.WorkMileageCandidates.Where(item => candidateIds.Contains(item.Id))
+            .ToListAsync(cancellationToken);
+        candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => candidateIds.Contains(item.Id)
+            && !candidates.Exists(existing => existing.Id == item.Id)));
+        var decisions = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
+            .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
+        decisions.AddRange(context.WorkMileageDecisions.Local.Where(item => candidateIds.Contains(item.CandidateId)
+            && !decisions.Exists(existing => existing.Id == item.Id)));
+        var changed = false;
+        foreach (var item in candidates.OrderBy(item => item.ObservedAtUtc))
+        {
+            var last = decisions.Where(entry => entry.CandidateId == item.Id).OrderByDescending(entry => entry.Sequence).FirstOrDefault();
+            if (last is null || item.DataSourceKind is null || item.DataSourceLabel is null
+                || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
+                || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
+                || !Enum.TryParse<MileageCheckOutcome>(last.CheckOutcome, out var check)) continue;
+            changed |= await OfferAsync(context, caseId, workId, fields,
+                new WorkMileageOffer(source, item.Value, ParseUnit(item.Unit), item.DataSourceKind, item.SourceIdentity,
+                    item.DataSourceLabel, item.PolicyKey, item.PolicyVersion, item.ObservedAtUtc, item.Registration,
+                    item.ArrivedWithInstruction, RecordedAtUtc: now, Qualifier: qualifier, RawText: item.RawText,
+                    Check: check, CheckReason: last.CheckReason, ObservationId: last.ObservationId),
+                cancellationToken, item.Id, treatAsUnsent: true);
+        }
+        return changed;
     }
 
     private static async Task<DateTimeOffset> ExistingSourceTimeAsync(
