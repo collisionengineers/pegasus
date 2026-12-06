@@ -3121,6 +3121,52 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task ADelayedLookupRechecksAnUncheckedDocumentAndClearsAConflictOnlyOnce()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        var observationId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(rows);
+            var old = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var ids = old.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => ids.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(old);
+            await context.SaveChangesAsync();
+        }
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            Assert.True(await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, 48250, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "document", "report", "reader", 1, now, "AB12CDE"), default));
+            await context.SaveChangesAsync();
+        }
+        var result = new VehicleLookupResult("AB12CDE", VehicleLookupOutcome.Current, "fixture", "1", "response",
+            now, now, now, null,
+            [new MotTestObservation(DateOnly.FromDateTime(now.UtcDateTime), "PASSED", null, 135185, VehicleMileageUnit.Miles)], null);
+        async Task<int> RejudgeAsync()
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            await WorkMileageRejudge.ApplyAsync(context, harness.CaseId, harness.CaseId, fields, result, observationId, now, default);
+            await context.SaveChangesAsync();
+            Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+            var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.SourceIdentity == "document");
+            var decisions = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id).OrderBy(item => item.Sequence).ToListAsync();
+            var last = decisions[^1];
+            Assert.Equal("FailedLow", last.CheckVerdict);
+            Assert.Equal(observationId, last.ObservationId);
+            Assert.NotNull(last.FloorMiles);
+            return decisions.Count;
+        }
+        Assert.Equal(await RejudgeAsync(), await RejudgeAsync());
+    }
+
+    [Fact]
     public async Task CorrectingRegistrationReconsidersEvidenceForTheCorrectVehicle()
     {
         await using var harness = await Harness.CreateAsync(database);

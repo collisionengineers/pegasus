@@ -264,6 +264,8 @@ internal sealed class EfVehicleLookupWorkStore(
         {
             WorkMileageWriter.RecordLookupAbsence(context, workId, caseDataFields, result, expected.Estimate, recordedAtUtc);
         }
+        await WorkMileageRejudge.ApplyAsync(context, workflow.CaseId, workId, caseDataFields,
+            result, observationId, recordedAtUtc, cancellationToken);
         var (beforeAssessment, afterAssessment) = FillVehicleFields(
             context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
         if (readinessSnapshot is not null
