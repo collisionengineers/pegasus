@@ -63,6 +63,8 @@ internal static class WorkMileageRejudge
         var checks = new Dictionary<Guid, MotMileageRangeCheck>();
         var unavailableChecks = new HashSet<Guid>();
         var pendingChecks = new HashSet<Guid>();
+        var ambiguousUnitChecks = new HashSet<Guid>();
+        var failedUnknownUnitChecks = new HashSet<Guid>();
         foreach (var item in stored)
         {
             var previous = history.Find(entry => entry.CandidateId == item.Id);
@@ -72,6 +74,13 @@ internal static class WorkMileageRejudge
                 || !Enum.TryParse<MileageCheckOutcome>(previous.CheckOutcome, out var outcome)) continue;
             var candidate = new WorkMileageCandidate(item.Id, source, item.Value, WorkMileageWriter.ParseUnit(item.Unit),
                 item.ObservedAtUtc, item.Registration, qualifier, outcome, item.ArrivedWithInstruction);
+            if (source is (MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto)
+                && candidate.Value is > 0 && candidate.Unit is null && (unavailable || notCheckedYet))
+            {
+                if (notCheckedYet) pendingChecks.Add(item.Id);
+                else unavailableChecks.Add(item.Id);
+                candidate = candidate with { Check = notCheckedYet ? MileageCheckOutcome.NotCheckedYet : MileageCheckOutcome.CannotCheck };
+            }
             if (source is (MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto)
                 && candidate.Value is > 0 && candidate.Unit is null && !unavailable && !notCheckedYet
                 && (string.IsNullOrWhiteSpace(item.Registration) || string.Equals(
@@ -86,6 +95,15 @@ internal static class WorkMileageRejudge
                     var inferred = milesPass ? VehicleMileageUnit.Miles : VehicleMileageUnit.Kilometres;
                     candidate = candidate with { Unit = inferred };
                     item.Unit = inferred.ToString();
+                }
+                else
+                {
+                    var bothFailed = (miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh)
+                        && (kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh);
+                    checks.Add(item.Id, miles);
+                    if (!bothFailed) ambiguousUnitChecks.Add(item.Id);
+                    else failedUnknownUnitChecks.Add(item.Id);
+                    candidate = candidate with { Check = bothFailed ? MileageCheckOutcome.Failed : MileageCheckOutcome.CannotCheck };
                 }
             }
             if (source is (MileageCandidateSource.Staff or MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
@@ -160,8 +178,12 @@ internal static class WorkMileageRejudge
             var missingHistory = unavailableChecks.Contains(candidate.Id);
             var pending = pendingChecks.Contains(candidate.Id);
             var checkObservation = missingHistory || pending ? null : check is null ? previous.ObservationId : observationId;
-            var verdict = pending ? null : missingHistory ? MotMileageRangeOutcome.CannotCheck.ToString() : check?.Outcome.ToString() ?? previous.CheckVerdict;
-            var reason = pending ? null : missingHistory ? MileageDecisionReason.LookupUnavailable.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
+            var ambiguousUnit = ambiguousUnitChecks.Contains(candidate.Id);
+            var failedUnknownUnit = failedUnknownUnitChecks.Contains(candidate.Id);
+            var verdict = pending ? null : missingHistory || ambiguousUnit ? MotMileageRangeOutcome.CannotCheck.ToString()
+                : failedUnknownUnit ? "Failed" : check?.Outcome.ToString() ?? previous.CheckVerdict;
+            var reason = pending ? null : missingHistory ? MileageDecisionReason.LookupUnavailable.ToString()
+                : ambiguousUnit || failedUnknownUnit ? Pegasus.Core.ImageIntake.DashboardDeclineReason.AmbiguousUnit.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
             var floor = missingHistory || pending ? null : check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
             var ceiling = missingHistory || pending ? null : check?.CeilingMiles ?? (check is null ? previous.CeilingMiles : null);
             if (previous.Decision == status && previous.DecisionReason == decision.Reason.ToString()

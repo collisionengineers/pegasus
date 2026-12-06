@@ -69,6 +69,33 @@ public sealed class VehicleLookupGapFillTests
         Assert.Equal(expectedCheck == MileageCheckOutcome.Passed ? figure.ToString(CultureInfo.InvariantCulture) : null, accepted);
     }
 
+    [Fact]
+    public async Task LaterMotHistoryChecksAndCanResolveAnUnlabelledPhotoWithNoPrintedUnit()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var assetId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.UnlabelledPhoto, 125_000, null,
+                    CaseDataCodes.IntakeEvidence, assetId.ToString("D"), "photo.jpg", "dashboard-mileage", 1,
+                    FixedUtcNow, FixtureRegistration, RecordedAtUtc: FixedUtcNow, ReaderVersion: "1",
+                    ReadingDateSource: "ReceiptReceived"), CancellationToken.None);
+            await context.SaveChangesAsync();
+        }
+        await RecordLookupAsync(database, caseId);
+        await using var verify = await database.CreateContextAsync();
+        var candidate = await verify.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetId.ToString("D"));
+        var decision = await verify.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Miles", candidate.Unit);
+        Assert.Equal(MileageCheckOutcome.Passed.ToString(), decision.CheckOutcome);
+        Assert.Equal("125000", CaseDataFieldValues.Accepted(
+            await verify.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync(), CaseDataFieldNames.VehicleMileage));
+    }
+
     /// <summary>The day every fixture answer is retrieved, which its MOT mileage estimate stands for.</summary>
     private static readonly DateOnly FixtureRetrievedOn = DateOnly.FromDateTime(FixedUtcNow.UtcDateTime);
 
