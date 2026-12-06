@@ -243,6 +243,7 @@ public sealed partial class ThirdPartyReportExtractionTests
 
         Assert.Equal(46954L, reading.Mileage);
         Assert.Equal("miles", reading.MileageUnit);
+        Assert.Equal("FY21XPH", reading.Registration);
     }
 
     [Fact]
