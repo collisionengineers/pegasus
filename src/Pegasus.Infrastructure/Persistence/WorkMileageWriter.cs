@@ -626,14 +626,11 @@ internal static class WorkMileageWriter
         {
             return;
         }
-        var reason = estimate switch
-        {
-            { Kind: MotMileageEstimateKind.QualifiedRange } => MileageDecisionReason.QualifiedRange,
-            { AbstentionReason: MotMileageAbstentionReason.NoMotHistory } => MileageDecisionReason.NoMotHistory,
-            { AbstentionReason: MotMileageAbstentionReason.NoUsableReadings } => MileageDecisionReason.NoUsableReadings,
-            { AbstentionReason: MotMileageAbstentionReason.ConflictingReadings } => MileageDecisionReason.ConflictingReadings,
-            _ => MileageDecisionReason.LookupUnavailable
-        };
+        var packageReason = estimate is null ? null
+            : CollisionEngineers.MotMileage.VehicleMileagePolicy.NoFillReason(estimate, MotMileagePackage.WidestRangeMiles);
+        var reason = packageReason is not null
+            && Enum.TryParse<MileageDecisionReason>(packageReason.ToString(), out var parsed)
+                ? parsed : MileageDecisionReason.LookupUnavailable;
         RecordEmpty(context, workId, reason, now);
     }
 

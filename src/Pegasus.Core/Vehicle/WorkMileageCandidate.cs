@@ -57,6 +57,15 @@ public enum MileageDecisionReason
     NoMotHistory,
     NoUsableReadings,
     QualifiedRange,
+    BeforeFirstReading,
+    BetweenOdometers,
+    UnconfirmedDrop,
+    LatestRise,
+    RangeWithoutReason,
+    ReadingOlderThanLimit,
+    AbstentionWithoutReason,
+    SingleReadingLifetimeProjection,
+    RangeWiderThanLimit,
     LowerRank,
     Selected
 }
