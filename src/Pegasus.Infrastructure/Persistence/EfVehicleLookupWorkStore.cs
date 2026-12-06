@@ -250,8 +250,17 @@ internal sealed class EfVehicleLookupWorkStore(
             .Where(item => item.WorkId == workId && assessmentPaths.Contains(item.FieldPath))
             .ToListAsync(cancellationToken);
         var beforeVehicle = ReportVehicleDependencies(caseDataFields);
+        if (expected.Estimate is { Miles: { } mileage } estimate)
+        {
+            await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, caseDataFields,
+                new WorkMileageOffer(
+                    estimate.MethodKey == VehicleMileagePolicy.MethodKey ? MileageCandidateSource.ExactMot : MileageCandidateSource.MotEstimate,
+                    mileage, VehicleMileageUnit.Miles, CaseDataCodes.VehicleLookup, observationId.ToString("D"),
+                    $"{result.Provider}/{result.ProviderVersion}", estimate.MethodKey, estimate.MethodVersion,
+                    recordedAtUtc, result.Registration), cancellationToken);
+        }
         var (beforeAssessment, afterAssessment) = FillVehicleFields(
-            context, caseDataFields, assessmentRows, workId, observationId, result, expected.Estimate, recordedAtUtc);
+            context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
         if (readinessSnapshot is not null
             && (CaseInstructionCompleteness.CompleteIfPresent(readinessSnapshot)
                 || (awaitsMileage
@@ -390,7 +399,6 @@ internal sealed class EfVehicleLookupWorkStore(
         Guid workId,
         Guid observationId,
         VehicleLookupResult result,
-        MotMileageEstimate? estimate,
         DateTimeOffset recordedAtUtc)
     {
         // An answer describes the vehicle it looked up. One for a registration
@@ -475,28 +483,6 @@ internal sealed class EfVehicleLookupWorkStore(
             result.Vehicle?.ManufactureYear?.ToString(CultureInfo.InvariantCulture),
             VehicleLookupFillPolicy.PolicyKey,
             VehicleLookupFillPolicy.PolicyVersion);
-        // The mileage is the estimate for the day of the lookup (operator, 16
-        // October 2026). Only an Exact or an Estimate carries a figure; a
-        // qualified range or an abstention fills nothing. It carries the
-        // figure's own key and version, not this rule's, because that is what
-        // classifies an exact reading apart from an estimate wherever it is
-        // later shown.
-        if (estimate is { Miles: { } miles })
-        {
-            Fill(
-                CaseDataFieldNames.VehicleMileage,
-                CaseDataCodes.Integer,
-                miles.ToString(CultureInfo.InvariantCulture),
-                estimate.MethodKey,
-                estimate.MethodVersion);
-            Fill(
-                CaseDataFieldNames.VehicleMileageUnit,
-                CaseDataCodes.Text,
-                nameof(VehicleMileageUnit.Miles),
-                estimate.MethodKey,
-                estimate.MethodVersion);
-        }
-
         // The Vehicle type keeps its fill rule; the facts only the lookup records
         // follow each answer. Both are read once by the caller, so report
         // freshness compares their values before and after this answer.

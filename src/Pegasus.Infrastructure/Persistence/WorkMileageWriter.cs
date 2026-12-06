@@ -1,0 +1,138 @@
+using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Cases;
+using Pegasus.Core.PhotoCapture;
+using Pegasus.Core.Vehicle;
+
+namespace Pegasus.Infrastructure.Persistence;
+
+internal sealed record WorkMileageOffer(
+    MileageCandidateSource Source,
+    long Value,
+    VehicleMileageUnit Unit,
+    string SourceKind,
+    string SourceIdentity,
+    string SourceLabel,
+    string PolicyKey,
+    int PolicyVersion,
+    DateTimeOffset ObservedAtUtc,
+    string? Registration,
+    bool ArrivedWithInstruction = false);
+
+/// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
+internal static class WorkMileageWriter
+{
+    public static async Task<bool> OfferAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid workId,
+        List<CaseDataFieldEntity> fields,
+        WorkMileageOffer offer,
+        CancellationToken cancellationToken)
+    {
+        var existing = await context.WorkMileageCandidates.AnyAsync(
+            item => item.WorkId == workId && item.SourceKind == offer.Source.ToString()
+                && item.SourceIdentity == offer.SourceIdentity && item.Occurrence == offer.PolicyKey,
+            cancellationToken);
+        if (existing)
+        {
+            return false;
+        }
+
+        var registration = EfVehicleWorkflowStore.CurrentRegistration(
+            fields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
+                .Select(item => (item.ValueKind, item.Value)));
+        var candidate = new WorkMileageCandidate(
+            Guid.NewGuid(), offer.Source, offer.Value, offer.Unit, offer.ObservedAtUtc,
+            offer.Registration, offer.Value == 0 && offer.Source == MileageCandidateSource.Document
+                ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
+            MileageCheckOutcome.NotCheckedYet, offer.ArrivedWithInstruction);
+        var field = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
+        var unit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
+        var standing = field is not null
+            && long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+                ? new WorkMileageCandidate(Guid.Empty, SourceOf(field), value,
+                    Enum.TryParse<VehicleMileageUnit>(unit, true, out var parsed) ? parsed : VehicleMileageUnit.Miles,
+                    offer.ObservedAtUtc, registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet)
+                : null;
+        var sent = await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
+        var state = new WorkMileageState(standing,
+            CaseDataFieldValues.IsClearedField(fields, CaseDataFieldNames.VehicleMileage), sent, registration);
+        var decision = new WorkMileagePolicy().Decide(state, [candidate], static (left, right) =>
+            left.Value == right.Value && left.Unit == right.Unit);
+        var selected = decision.Standing?.Id == candidate.Id;
+        context.WorkMileageCandidates.Add(new()
+        {
+            Id = candidate.Id,
+            WorkId = workId,
+            SourceKind = candidate.Source.ToString(),
+            Rank = (int)candidate.Source + 1,
+            SourceIdentity = offer.SourceIdentity,
+            Occurrence = offer.PolicyKey,
+            Value = candidate.Value,
+            Unit = candidate.Unit.ToString(),
+            ObservedAtUtc = candidate.ObservedAt,
+            Qualifier = candidate.Qualifier.ToString(),
+            Registration = candidate.Registration,
+            ArrivedWithInstruction = candidate.ArrivedWithInstruction,
+            PolicyKey = offer.PolicyKey,
+            PolicyVersion = offer.PolicyVersion
+        });
+        context.WorkMileageDecisions.Add(new()
+        {
+            Id = Guid.NewGuid(), CandidateId = candidate.Id,
+            CheckOutcome = candidate.Check.ToString(),
+            Decision = sent ? "RecordedAfterReportSent" : selected ? "Standing" : "Held",
+            DecisionReason = decision.Reason.ToString(),
+            DecidedAtUtc = offer.ObservedAtUtc
+        });
+        if (!selected)
+        {
+            return false;
+        }
+
+        Set(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, offer.Value.ToString(CultureInfo.InvariantCulture));
+        Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, offer.Unit.ToString());
+        return true;
+
+        void Set(string name, string type, string newValue)
+        {
+            var confirmed = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
+            if (confirmed is not null)
+            {
+                context.CaseDataFields.Remove(confirmed);
+                fields.Remove(confirmed);
+            }
+            var fact = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Fact);
+            if (fact is null)
+            {
+                fact = new CaseDataFieldEntity
+                {
+                    WorkId = workId, FieldName = name, ValueKind = CaseDataCodes.Fact,
+                    ValueType = type, Value = newValue, SourceKind = offer.SourceKind,
+                    SourceIdentity = offer.SourceIdentity, SourceLabel = offer.SourceLabel,
+                    PolicyKey = offer.PolicyKey, PolicyVersion = offer.PolicyVersion
+                };
+                context.CaseDataFields.Add(fact);
+                fields.Add(fact);
+                return;
+            }
+            fact.Value = newValue;
+            fact.ValueType = type;
+            fact.SourceKind = offer.SourceKind;
+            fact.SourceIdentity = offer.SourceIdentity;
+            fact.SourceLabel = offer.SourceLabel;
+            fact.PolicyKey = offer.PolicyKey;
+            fact.PolicyVersion = offer.PolicyVersion;
+        }
+    }
+
+    private static MileageCandidateSource SourceOf(CaseDataFieldEntity field) => field.SourceKind switch
+    {
+        CaseDataCodes.StaffCorrection => MileageCandidateSource.Staff,
+        CaseDataCodes.PhotoLink => MileageCandidateSource.PhotoLink,
+        CaseDataCodes.VehicleLookup when field.PolicyKey == VehicleMileagePolicy.MethodKey => MileageCandidateSource.ExactMot,
+        CaseDataCodes.VehicleLookup => MileageCandidateSource.MotEstimate,
+        _ => MileageCandidateSource.Document
+    };
+}

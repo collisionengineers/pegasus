@@ -151,6 +151,7 @@ public sealed class EfLinkedCaseReplacementStore(
         NewCaseAssessmentDefaults.Apply(context, replacementCaseId, replacementPrincipal, now);
         var replacementCaseData = CloneCaseDataSnapshot(originalCaseData, replacementCase);
         context.CaseDataSnapshots.Add(replacementCaseData);
+        await WorkMileageCandidateCopier.CopyAsync(context, originalCaseData.WorkId, replacementCaseId, cancellationToken);
         ConfirmReplacementPrincipal(replacementCaseData, request, now);
         // The replacement case must be matchable in its own right: the Created in error
         // original's index row stays (redirects resolve through it), and the replacement

@@ -155,9 +155,34 @@ public sealed class EfPhotoCaptureCaseWriter(
         var caseDataFields = await context.CaseDataFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
+        var mileageFact = caseDataFields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        var beforeMileage = mileageFact is null ? null : new ReplacedFact(
+            mileageFact.FieldName, mileageFact.Value, mileageFact.SourceKind, mileageFact.PolicyKey);
+        var registration = EfVehicleWorkflowStore.CurrentRegistration(
+            caseDataFields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
+                .Select(item => (item.ValueKind, item.Value)));
+        var mileageApplied = values.TryGetValue(CaseDataFieldNames.VehicleMileage, out var mileageText)
+            && long.TryParse(mileageText, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var mileage)
+            && await WorkMileageWriter.OfferAsync(context, caseId, workId, caseDataFields,
+                new WorkMileageOffer(MileageCandidateSource.PhotoLink, mileage, VehicleMileageUnit.Miles,
+                    CaseDataCodes.PhotoLink, captureId.ToString("D"), sourceLabel,
+                    PhotoCaptureCaseFields.PolicyKey, PhotoCaptureCaseFields.PolicyVersion, now, registration),
+                cancellationToken);
         var (filled, replaced) = FillCaseData(context, caseDataFields, workId, values, captureId, sourceLabel);
+        if (mileageApplied)
+        {
+            filled.Add(CaseDataFieldNames.VehicleMileage);
+            filled.Add(CaseDataFieldNames.VehicleMileageUnit);
+            if (beforeMileage is not null)
+            {
+                replaced.Add(beforeMileage);
+            }
+        }
         if (filled.Count == 0)
         {
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return [];
         }
 
@@ -302,6 +327,10 @@ public sealed class EfPhotoCaptureCaseWriter(
 
         foreach (var (fieldName, value) in values.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
+            if (fieldName == CaseDataFieldNames.VehicleMileage)
+            {
+                continue;
+            }
             Fill(fieldName, fieldName switch
             {
                 CaseDataFieldNames.VehicleMileage => CaseDataCodes.Integer,
