@@ -3055,9 +3055,12 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             expectedReason: CaseReportStaleReasons.AssessmentFactsChanged);
     }
 
-    [Fact]
-    public async Task ANewReaderVersionSupersedesItsEarlierDocumentCandidate()
+    [Theory]
+    [InlineData("open", false)]
+    [InlineData("staff-cleared", true)]
+    public async Task ANewReaderVersionSupersedesItsEarlierDocumentCandidate(string name, bool staffCleared)
     {
+        Assert.NotEmpty(name);
         await using var harness = await Harness.CreateAsync(database);
         var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -3080,7 +3083,21 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
 
         Assert.True(await OfferAsync("1", 68000));
-        Assert.True(await OfferAsync("2", 68500));
+        if (staffCleared)
+        {
+            await using var cleared = await harness.Factory.CreateDbContextAsync();
+            cleared.CaseDataFields.Add(new()
+            {
+                WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VehicleMileage,
+                ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Integer, Value = string.Empty,
+                SourceKind = CaseDataCodes.StaffCorrection, SourceIdentity = harness.StaffActor.SubjectId,
+                SourceLabel = "staff case-data correction", PolicyKey = CaseDataPolicy.EditPolicyKey,
+                PolicyVersion = CaseDataPolicy.EditPolicyVersion, ConfirmedByActor = harness.StaffActor.SubjectId,
+                ConfirmedAtUtc = now
+            });
+            await cleared.SaveChangesAsync();
+        }
+        Assert.Equal(!staffCleared, await OfferAsync("2", 68500));
         Assert.False(await OfferAsync("2", 68500));
         await using var after = await harness.Factory.CreateDbContextAsync();
         var candidates = await after.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId
@@ -3088,9 +3105,15 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(2, candidates.Count);
         var earlier = Assert.Single(candidates, item => item.Value == 68000);
         Assert.True(await after.WorkMileageDecisions.AnyAsync(item => item.CandidateId == earlier.Id && item.Decision == "Replaced"));
-        Assert.Equal("68500", await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+        Assert.Equal(staffCleared ? "68000" : "68500", await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId
             && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact)
             .Select(item => item.Value).SingleAsync());
+        if (staffCleared)
+        {
+            Assert.Equal(string.Empty, await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Confirmed)
+                .Select(item => item.Value).SingleAsync());
+        }
     }
 
     [Fact]
