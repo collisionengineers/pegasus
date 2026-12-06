@@ -2569,6 +2569,112 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
+    /// With the dashboard reader on, the first automatic valuation ask also
+    /// waits while a dashboard photograph of the origin receipt has not been read
+    /// (its work item is neither completed nor failed); a photograph of a later
+    /// receipt on the same Case does not hold it.
+    /// </summary>
+    [Fact]
+    public async Task AValuationRequestWaitsForTheDashboardReadingOfTheOriginReceiptsPhotographs()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-dashboard-accept-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        await harness.Database.ExecuteAsync(
+            $"UPDATE ExternalWorkItems SET State = 'completed' WHERE Id = (SELECT CustodyWorkId FROM CaseIntakeLinks WHERE CaseId = '{caseId:D}')");
+
+        async Task<bool> UnreadAsync() =>
+            (await store.ReadAutomaticTargetAsync(caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!
+                .DocumentsUnread;
+
+        var laterReceiptId = Guid.NewGuid();
+        var originPhoto = Guid.NewGuid();
+        var laterPhoto = Guid.NewGuid();
+        var originItem = Guid.NewGuid();
+        var laterItem = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.Add(new IntakeReceiptEntity
+            {
+                Id = laterReceiptId,
+                SourceFileName = "later.eml",
+                MediaType = "message/rfc822",
+                SourceLength = 1,
+                SourceHash = new string('1', 64),
+                SourceChannel = "manual_upload",
+                ExternalReceiptToken = $"dashboard-later:{laterReceiptId:N}",
+                ReceivedAtUtc = now,
+                ProcessedAtUtc = now,
+                SourceReaderKey = "dashboard-test",
+                SourceReaderVersion = "1",
+                Version = 0,
+                Decision = "case_created",
+                DecisionReason = "Dashboard wait test fixture.",
+                EvidenceJson = "[]",
+                FieldsJson = "[]",
+                OcrCandidatesJson = "[]"
+            });
+            await context.SaveChangesAsync();
+            foreach (var (assetId, receiptId, label, hashDigit) in new[]
+            {
+                (originPhoto, harness.ReceiptId, "origin", 'c'),
+                (laterPhoto, laterReceiptId, "later", 'd')
+            })
+            {
+                context.Add(new IntakeAssetEntity
+                {
+                    Id = assetId,
+                    IntakeReceiptId = receiptId,
+                    SourceLabel = $"{label}.jpg",
+                    FileName = $"{label}.jpg",
+                    MediaType = "image/jpeg",
+                    Kind = "attachment",
+                    Disposition = "attached",
+                    ContentLength = 10,
+                    ContentHash = new string(hashDigit, 64),
+                    StorageKey = $"test/dashboard-{label}"
+                });
+            }
+
+            await context.SaveChangesAsync();
+            context.Add(new ExternalWorkItemEntity
+            {
+                Id = originItem,
+                CaseId = caseId,
+                Kind = Pegasus.Core.Custody.ExternalWorkKinds.DashboardPhoto,
+                OperationKey = $"dashboard:{caseId:N}:{originPhoto:N}:0123456789abcdef",
+                State = "pending",
+                DueAtUtc = now
+            });
+            context.Add(new ExternalWorkItemEntity
+            {
+                Id = laterItem,
+                CaseId = caseId,
+                Kind = Pegasus.Core.Custody.ExternalWorkKinds.DashboardPhoto,
+                OperationKey = $"dashboard:{caseId:N}:{laterPhoto:N}:0123456789abcdef",
+                State = "pending",
+                DueAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.True(await UnreadAsync());
+        await harness.Database.ExecuteAsync($"UPDATE ExternalWorkItems SET State = 'processing' WHERE Id = '{originItem:D}'");
+        Assert.True(await UnreadAsync());
+        // Once the origin receipt's photograph is read, the later receipt's
+        // unfinished one does not hold the first ask.
+        await harness.Database.ExecuteAsync($"UPDATE ExternalWorkItems SET State = 'completed' WHERE Id = '{originItem:D}'");
+        Assert.False(await UnreadAsync());
+        // A photograph that failed is not waited for either.
+        await harness.Database.ExecuteAsync($"UPDATE ExternalWorkItems SET State = 'pending' WHERE Id = '{originItem:D}'");
+        Assert.True(await UnreadAsync());
+        await harness.Database.ExecuteAsync($"UPDATE ExternalWorkItems SET State = 'failed' WHERE Id = '{originItem:D}'");
+        Assert.False(await UnreadAsync());
+    }
+
+    /// <summary>
     /// A valuation request is held, a counted minute at a time, while a current
     /// version of a file of the receipt that created the Case, still filing or
     /// filed, has no reading outcome (D13); a picture, a file that failed to file,

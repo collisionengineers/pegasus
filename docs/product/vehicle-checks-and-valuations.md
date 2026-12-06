@@ -576,8 +576,10 @@ beside the automatic lookup: one per source per Case, ever.
   attachments as case documents. Once it has, a current version, still filing
   or filed, of a file of that receipt (found by the hash of its bytes) whose
   reading outcome is still empty holds it. While the dashboard reader is off, a
-  picture counts as read: nothing waits on it, and the reader's outcomes join
-  this wait when that reader is switched on. The outcome is the Worker's estimate recognition
+  picture counts as read: nothing waits on it. With the reader on, a photograph
+  of that receipt whose dashboard reading has not completed or failed holds the
+  request too, and counts toward the same ten checks; a later receipt's
+  picture on the same Case does not. The outcome is the Worker's estimate recognition
   (`IsRecognisedEstimate`, recorded for every such version whatever the
   file), and a version is recognised only after what its estimate states (the
   mileage among it) has been recorded on the Case, so the wait never opens

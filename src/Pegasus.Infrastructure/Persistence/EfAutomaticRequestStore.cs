@@ -322,7 +322,9 @@ internal sealed class EfAutomaticRequestStore(
     /// picture: while the dashboard reader is off a picture counts as read),
     /// still filing or filed, found by the hash of its bytes among the files of
     /// the receipt that created the Case (as the original report is found), whose
-    /// <see cref="DocumentVersionEntity.IsRecognisedEstimate"/> is still null.
+    /// <see cref="DocumentVersionEntity.IsRecognisedEstimate"/> is still null; and,
+    /// with the dashboard reader on, a photograph of that receipt whose dashboard
+    /// work item has not completed or failed.
     /// That is the one durable per-file reading outcome there is; the Worker's
     /// estimate recognition records it for every such version, whatever the
     /// file. Mail intake records a hash in capitals and custody in lower case.
@@ -349,6 +351,35 @@ internal sealed class EfAutomaticRequestStore(
                 cancellationToken))
         {
             return true;
+        }
+
+        // With the dashboard reader on, a photograph of the origin receipt is
+        // read by its own work item (key dashboard:{case}:{asset}:{event}) until
+        // that item completes or fails. A later receipt's picture on the same
+        // Case does not hold the first ask. With the reader off no item exists.
+        var unfinishedPhotos = await context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.CaseId == workflow.CaseId
+                && item.Kind == ExternalWorkKinds.DashboardPhoto
+                && item.State != ExternalWorkStatePersistence.Completed
+                && item.State != ExternalWorkStatePersistence.Failed)
+            .Select(item => item.OperationKey)
+            .ToListAsync(cancellationToken);
+        if (unfinishedPhotos.Count > 0)
+        {
+            var originAssets = (await context.IntakeAssets.AsNoTracking()
+                    .Where(asset => asset.IntakeReceiptId == receiptId)
+                    .Select(asset => asset.Id)
+                    .ToListAsync(cancellationToken))
+                .ToHashSet();
+            foreach (var key in unfinishedPhotos)
+            {
+                if (EfDashboardPhotoWorkStore.TryParseKey(key, out var keyCaseId, out var assetId)
+                    && keyCaseId == workflow.CaseId
+                    && originAssets.Contains(assetId))
+                {
+                    return true;
+                }
+            }
         }
 
         var hashes = (await context.Set<IntakeAssetEntity>().AsNoTracking()
