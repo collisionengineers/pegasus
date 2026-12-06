@@ -16,15 +16,19 @@ internal static class WorkMileageRejudge
         var registration = CaseDataFieldWriter.Registration(snapshot);
         if (registration is null || string.Equals(before, registration, StringComparison.OrdinalIgnoreCase)) return;
         var (observation, _) = await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
-        if (observation is null) return;
-        var lookup = WorkMileageHistory.Read(observation);
+        // A plate with no successful answer has no usable history yet. Rejudge
+        // against that absence instead of carrying a verdict from the old car.
+        var lookup = observation is null
+            ? new VehicleLookupResult(registration, VehicleLookupOutcome.Unavailable, "mileage-check", "1",
+                "lookup-unavailable", now, null, null, null, [], new VehicleLookupFailure("lookup_unavailable", true))
+            : WorkMileageHistory.Read(observation);
         await ApplyAsync(context, snapshot.Work.CaseId, snapshot.WorkId, snapshot.Fields,
-            lookup, observation.Id, now, cancellationToken);
+            lookup, observation?.Id, now, cancellationToken);
     }
 
     internal static async Task ApplyAsync(
         PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
-        VehicleLookupResult lookup, Guid observationId, DateTimeOffset now, CancellationToken cancellationToken)
+        VehicleLookupResult lookup, Guid? observationId, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var registration = EfVehicleWorkflowStore.CurrentRegistration(fields
             .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -53,12 +57,13 @@ internal static class WorkMileageRejudge
         history.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
 
         var candidates = new List<WorkMileageCandidate>();
+        var recordedAfterSent = new List<WorkMileageCandidate>();
         var checks = new Dictionary<Guid, MotMileageRangeCheck>();
         var unavailableChecks = new HashSet<Guid>();
         foreach (var item in stored)
         {
             var previous = history.Find(entry => entry.CandidateId == item.Id);
-            if (previous is null || previous.Decision is "Withdrawn" or "RecordedAfterReportSent"
+            if (previous is null || previous.Decision == "Withdrawn"
                 || (previous.Decision == "Replaced" && previous.DecisionReason == "ReaderVersionChanged")
                 || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
@@ -88,7 +93,8 @@ internal static class WorkMileageRejudge
                     } };
                 }
             }
-            candidates.Add(candidate);
+            if (previous.Decision == "RecordedAfterReportSent") recordedAfterSent.Add(candidate);
+            else candidates.Add(candidate);
         }
 
         var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
@@ -102,6 +108,10 @@ internal static class WorkMileageRejudge
             standing = new(Guid.Empty, MileageCandidateSource.Staff, staffValue, WorkMileageWriter.ParseUnit(currentUnit),
                 now, registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet);
         }
+        // An unchecked dashboard cannot remain standing by virtue of its old
+        // check; the policy can select it again if a document corroborates it.
+        if (standing is { Source: MileageCandidateSource.Dashboard,
+            Check: MileageCheckOutcome.NotCheckedYet or MileageCheckOutcome.CannotCheck }) standing = null;
         var cleared = fields.Any(item => item.FieldName == CaseDataFieldNames.VehicleMileage
             && WorkMileageWriter.IsStaffConfirmed(item) && CaseDataFieldValues.IsCleared(item));
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
@@ -112,11 +122,12 @@ internal static class WorkMileageRejudge
         var decision = WorkMileagePolicy.Decide(new(standing, cleared, sent, registration, StaffUnit: WorkMileageWriter.ParseUnit(staffUnit?.Value)),
             candidates, (left, right) => MotMileagePackage.Agrees(left, right, rate));
 
-        foreach (var candidate in candidates)
+        foreach (var candidate in candidates.Concat(recordedAfterSent))
         {
             var previous = history.Find(item => item.CandidateId == candidate.Id)!;
             checks.TryGetValue(candidate.Id, out var check);
-            var status = decision.Standing?.Id == candidate.Id ? "Standing" : "Held";
+            var status = previous.Decision == "RecordedAfterReportSent" ? previous.Decision
+                : decision.Standing?.Id == candidate.Id ? "Standing" : "Held";
             var missingHistory = unavailableChecks.Contains(candidate.Id);
             var checkObservation = missingHistory ? null : check is null ? previous.ObservationId : observationId;
             var verdict = missingHistory ? MotMileageRangeOutcome.CannotCheck.ToString() : check?.Outcome.ToString() ?? previous.CheckVerdict;
@@ -158,15 +169,16 @@ internal static class WorkMileageRejudge
             {
                 row = new CaseDataFieldEntity { WorkId = workId, FieldName = name, ValueKind = CaseDataCodes.Confirmed,
                     ValueType = type, Value = string.Empty, SourceKind = CaseDataCodes.VehicleLookup,
-                    SourceIdentity = observationId.ToString("D"), SourceLabel = lookup.Provider,
+                    SourceIdentity = observationId?.ToString("D") ?? current!.SourceIdentity,
+                    SourceLabel = observationId is null ? current!.SourceLabel : lookup.Provider,
                     PolicyKey = "mileage-check", PolicyVersion = 1 };
                 context.CaseDataFields.Add(row);
                 if (!fields.Contains(row)) fields.Add(row);
             }
             row.Value = string.Empty;
-            row.SourceKind = CaseDataCodes.VehicleLookup;
-            row.SourceIdentity = observationId.ToString("D");
-            row.SourceLabel = lookup.Provider;
+            row.SourceKind = observationId is null ? current!.SourceKind : CaseDataCodes.VehicleLookup;
+            row.SourceIdentity = observationId?.ToString("D") ?? current!.SourceIdentity;
+            row.SourceLabel = observationId is null ? current!.SourceLabel : lookup.Provider;
             row.ConfirmedByActor = "system:mileage-ladder";
             row.ConfirmedAtUtc = now;
         }
@@ -175,6 +187,18 @@ internal static class WorkMileageRejudge
         {
             var row = fields.Find(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed)
                 ?? fields.Find(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Fact);
+            if (row is null)
+            {
+                var deleted = context.ChangeTracker.Entries<CaseDataFieldEntity>().FirstOrDefault(entry =>
+                    entry.State == EntityState.Deleted && entry.Entity.WorkId == workId
+                    && entry.Entity.FieldName == name && entry.Entity.ValueKind == CaseDataCodes.Fact);
+                if (deleted is not null)
+                {
+                    row = deleted.Entity;
+                    deleted.State = EntityState.Modified;
+                    if (!fields.Contains(row)) fields.Add(row);
+                }
+            }
             if (row is null)
             {
                 row = new CaseDataFieldEntity { WorkId = workId, FieldName = name, ValueKind = CaseDataCodes.Fact,

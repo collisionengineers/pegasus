@@ -3381,6 +3381,60 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
     }
 
+    [Theory]
+    [InlineData("Document", "Failed", true)]
+    [InlineData("Document", "Passed", true)]
+    [InlineData("Dashboard", "Failed", false)]
+    [InlineData("Dashboard", "Passed", false)]
+    public async Task RegistrationCorrectionRechecksSurvivingCandidatesWithoutNewHistory(
+        string source, string oldCheck, bool fills)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        Guid candidateId;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var old = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var ids = old.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => ids.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(old);
+            var candidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = source,
+                Rank = source == "Document" ? 2 : 3, SourceIdentity = "surviving-reading",
+                DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "reading",
+                Occurrence = "reader", Value = 42000, Unit = "Miles", ObservedAtUtc = now,
+                Qualifier = "Reading", Registration = source == "Document" ? null : "BB22BBB",
+                PolicyKey = "reader", PolicyVersion = 1
+            };
+            candidateId = candidate.Id;
+            context.WorkMileageCandidates.Add(candidate);
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1,
+                CheckOutcome = oldCheck, CheckReason = "old-plate-check", ObservationId = Guid.NewGuid(),
+                Decision = "Standing", DecidedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                .SingleAsync(item => item.WorkId == harness.CaseId);
+            snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+                && item.ValueKind == CaseDataCodes.Fact).Value = "BB22BBB";
+            await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, "AB12CDE", now, default);
+            await context.SaveChangesAsync();
+            Assert.Equal(fills ? "42000" : null, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+            var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidateId)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("CannotCheck", latest.CheckOutcome);
+            Assert.Equal("LookupUnavailable", latest.CheckReason);
+            Assert.Null(latest.ObservationId);
+        }
+    }
+
     [Fact]
     public async Task CorrectingRegistrationReconsidersEvidenceForTheCorrectVehicle()
     {
