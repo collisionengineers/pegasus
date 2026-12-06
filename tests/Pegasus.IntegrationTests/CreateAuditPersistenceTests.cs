@@ -880,6 +880,20 @@ public sealed class CreateAuditPersistenceTests
         var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-audit-replace"), default);
         await harness.ExecuteSqlAsync(
             $"UPDATE CaseDataFields SET Value = 'Audit Claimant' WHERE WorkId = '{result.AuditWorkId:D}' AND FieldName = '{CaseDataFieldNames.ClaimantName}'");
+        await using (var source = await harness.ContextAsync())
+        {
+            var candidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = "Document", Rank = 2,
+                SourceIdentity = "inspection-late-report", DataSourceKind = CaseDataCodes.IntakeEvidence,
+                DataSourceLabel = "report", Occurrence = "reader", Value = 42000, Unit = "Miles",
+                ObservedAtUtc = DateTimeOffset.UtcNow, Qualifier = "Reading", PolicyKey = "reader", PolicyVersion = 1
+            };
+            source.WorkMileageCandidates.Add(candidate);
+            source.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = candidate.Id,
+                Sequence = 1, CheckOutcome = "NotCheckedYet", Decision = "RecordedAfterReportSent", DecidedAtUtc = DateTimeOffset.UtcNow });
+            await source.SaveChangesAsync();
+        }
         await harness.SeedPrincipalAsync("AUDR");
         var (version, token) = await harness.ClaimAsync("replace-after-audit");
         var replace = new CreateLinkedReplacement(
@@ -909,6 +923,10 @@ public sealed class CreateAuditPersistenceTests
             .Select(item => item.Value)
             .SingleAsync();
         Assert.Equal("Jane Inspection", claimant);
+        var copiedCandidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == replacementCase.Id
+            && item.SourceIdentity == "inspection-late-report");
+        var decisions = await context.WorkMileageDecisions.Where(item => item.CandidateId == copiedCandidate.Id).ToListAsync();
+        Assert.DoesNotContain(decisions, item => item.Decision == "RecordedAfterReportSent");
     }
 
     /// <summary>
