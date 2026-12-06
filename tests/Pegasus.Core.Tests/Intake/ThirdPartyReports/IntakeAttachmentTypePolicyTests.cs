@@ -110,6 +110,39 @@ public sealed class IntakeAttachmentTypePolicyTests
     public void AnEngineerReportNamingAudatexIsNotAnEstimate() =>
         Assert.Null(IntakeAttachmentTypePolicy.FilingType(ExclusiveEngineerReport));
 
+    /// <summary>
+    /// An Audaglass report is recognised as an engineer report, so it is filed
+    /// as the instruction's document rather than as a photo sheet: the shape
+    /// of a.PCH26057-p's "ENG REPORT 1-25.pdf" (its photographs listed by file
+    /// name), a total-loss report, and one carrying its totals block.
+    /// </summary>
+    [Theory]
+    [InlineData("photographs")]
+    [InlineData("total-loss")]
+    [InlineData("totals")]
+    public void AnAudaglassReportIsNotAPhotoSheet(string shape)
+    {
+        var report = ThirdPartyReportExtractionTests.AudaglassReport;
+        var text = shape switch
+        {
+            "photographs" => report + "\nImages\nName\nDSC09795.JPG\nUploaded On\n27/10/2026 10:56"
+                + "\nName\nDSC09796.JPG\nUploaded On\n27/10/2026 10:56",
+            "total-loss" => report.Replace(
+                "Market Value £15,170.00", "Market Value £15,170.00 Total loss Yes", StringComparison.Ordinal),
+            "totals" => report + "\n" + ThirdPartyReportExtractionTests.AudaglassTotalsAndPhotographs,
+            _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, null)
+        };
+
+        Assert.Null(IntakeAttachmentTypePolicy.FilingType(text));
+    }
+
+    [Fact]
+    public void TheSamePhotographListWithoutTheAudaglassReportIsOther() =>
+        Assert.Equal(
+            DocumentSemanticRole.Other,
+            IntakeAttachmentTypePolicy.FilingType(
+                "Images\nName\nDSC09795.JPG\nUploaded On\n27/10/2026 10:56"));
+
     [Fact]
     public void TheInstructionItselfHasNoOtherType() =>
         Assert.Null(IntakeAttachmentTypePolicy.FilingType(AuditInstruction));

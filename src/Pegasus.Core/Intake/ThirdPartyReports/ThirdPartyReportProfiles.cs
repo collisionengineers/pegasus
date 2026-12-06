@@ -19,7 +19,6 @@ public enum ThirdPartyReportFamily
     Montgomery,
     SPrint,
     JohnRBell,
-    CollisionEngineers,
     Audaglass
 }
 
@@ -202,7 +201,7 @@ internal sealed record ThirdPartySourcePage(
 public static class ThirdPartyReportProfiles
 {
     /// <summary>Versioned with the signature table; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-profiles/5";
+    public const string ProfileVersion = "third-party-report-profiles/6";
 
     /// <summary>The document role recorded on a selected report's candidates.</summary>
     public const string ReportDocumentRole = "third-party-engineer-report";
@@ -224,7 +223,6 @@ public static class ThirdPartyReportProfiles
 
     private const string ExclusiveIssuer = @"Exclusive\s*Vehicle\s*Assessors";
     private const string ConnexusIssuer = @"Connexus\s*Vehicle\s*Assessors";
-    private const string CollisionEngineersIssuer = @"engineers@collisionengineers\.co\.uk";
     private const string AudaglassIssuer = @"AUDAGLASS\s+ENGINEERING\s+LTD";
     private const string ErehrClaimReference = @"Your\s+Ref\s*:?\s*(?:ER)?EHR\s*\d{4,}";
     private const string RepairableReportTitle = @"REPAIRABLE\s+REPORT";
@@ -285,19 +283,6 @@ public static class ThirdPartyReportProfiles
             ThirdPartyDocumentRole.EngineerReport, @"John\s*R\.?\s*Bell",
             [@"(?:Engineer'?s?\s+Report|Repairable\s+Report|Assessment\s+Report)", @"(?:MY\s+REF|CLAIM\s+NO)"], []),
 
-        // Collision Engineers' registration-named report format. Instruction
-        // letters also carry the email address as recipient, so the report's
-        // own court title, vehicle data block and statement of truth are
-        // required.
-        new("collision-engineers/1", "1", "Collision Engineers", ThirdPartyReportFamily.CollisionEngineers,
-            ThirdPartyDocumentRole.EngineerReport, CollisionEngineersIssuer,
-            [
-                @"FAO\s+The\s+Court",
-                @"(?:REPAIRABLE|TOTAL\s+LOSS)\s+REPORT",
-                @"Vehicle\s+Data",
-                @"Statement\s+of\s+Truth"
-            ], []),
-
         // Audaglass Engineering reports generated in GtEstimate Web. Plain
         // estimate exports share the GtEstimate footer and Vehicle Details
         // block without the engineer report heading, Claim Summary,
@@ -330,8 +315,7 @@ public static class ThirdPartyReportProfiles
             [@"(?:Total|Amount)\s+Due"],
             [
                 RepairableReportTitle, @"Vehicle\s*Assessors", @"laird-assessors\.com",
-                @"Automotive\s+Claims\s+Assessors", @"Montgomery\s*Assessors",
-                CollisionEngineersIssuer
+                @"Automotive\s+Claims\s+Assessors", @"Montgomery\s*Assessors"
             ]),
 
         // The Laird domain and the Supplementary heading are denied here for
@@ -348,7 +332,7 @@ public static class ThirdPartyReportProfiles
                 @"Full\s+Estimate\s+Report", @"Vehicle\s+History\s+Check",
                 @"Consulting\s+Motor\s+Engineers", @"Automotive\s+Claims\s+Assessors",
                 @"laird-assessors\.com", SupplementaryReportTitle,
-                CollisionEngineersIssuer, AudaglassIssuer
+                AudaglassIssuer
             ]),
 
         // Tractable's PDF never prints its own name (its logo is an image),

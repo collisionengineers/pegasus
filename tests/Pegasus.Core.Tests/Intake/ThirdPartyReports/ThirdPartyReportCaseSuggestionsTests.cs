@@ -47,6 +47,17 @@ public sealed class ThirdPartyReportCaseSuggestionsTests
     }
 
     [Fact]
+    public async Task AManualUploadsAudaglassReportLooksUpItsRegistration()
+    {
+        var harness = new Harness(IntakeSourceChannel.ManualUpload);
+        harness.Analyses.Record(harness.Analysis(ThirdPartyReportExtractionTests.AudaglassReport));
+
+        await harness.FindAsync();
+
+        Assert.Equal("AB16CDE", harness.Queries.Keys?.NormalizedVrm);
+    }
+
+    [Fact]
     public async Task MailIsNotAManualUploadAndSuggestsNothing()
     {
         var harness = new Harness(IntakeSourceChannel.Mailbox);

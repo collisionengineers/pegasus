@@ -43,7 +43,10 @@ public sealed partial class QdosInstructionExtractionPolicy
     // v15 also reads an attached report's "Odometer", "Mileage :",
     // "Current Mileage" and "Actual Mileage:" rows, and takes no mileage a
     // report says was not read from the vehicle.
-    public const int Version = 15;
+    // v16 takes a figure as a reading only with nothing, "Viewed" or
+    // "Provided by" after it, reads "Current Mileage" after either column
+    // answer, and reads no mileage from our own report.
+    public const int Version = 16;
     public const string SupportedPrincipalCode = "QDOS";
 
     public string PrincipalCode => SupportedPrincipalCode;
@@ -414,8 +417,11 @@ public sealed partial class QdosInstructionExtractionPolicy
         // was not read from the vehicle, so this is asked of whole documents.
         var notReadFromVehicle = readResult.Content.Concat(readResult.CompanionContent)
             .GroupBy(DocumentOf, StringComparer.Ordinal)
-            .Where(document => DocumentMileage.DocumentSaysNotAReading(
-                string.Join('\n', document.Select(fragment => fragment.Text))))
+            .Where(document =>
+            {
+                var text = string.Join('\n', document.Select(fragment => fragment.Text));
+                return DocumentMileage.DocumentSaysNotAReading(text) || DocumentMileage.IsOwnReport(text);
+            })
             .Select(document => document.Key)
             .ToHashSet(StringComparer.Ordinal);
         for (var index = 0; index < readResult.Content.Count; index++)
@@ -484,8 +490,9 @@ public sealed partial class QdosInstructionExtractionPolicy
     /// reports write them as columns of one physical line
     /// ("Vehicle: … Colour: … Speedo: … Reg No: …"). A mileage line
     /// contributes only when it prints a reading: a blank ("Speedo: Miles"),
-    /// a zero, a figure qualified by any word but "Viewed" and a document
-    /// that says its mileage was not read from the vehicle give none.
+    /// a zero, a figure followed by any words but "Viewed" or "Provided by",
+    /// a document that says its mileage was not read from the vehicle, and
+    /// our own report give none.
     /// Appended after all content, so the letter outranks.
     /// </summary>
     private static IEnumerable<IntakeContentFragment> ReportFacts(
@@ -549,9 +556,9 @@ public sealed partial class QdosInstructionExtractionPolicy
     /// <summary>
     /// The reading one report line prints: the "Speedo:" column of the
     /// bodyshop layout, or the line's own "Odometer", "Mileage :",
-    /// "Current Mileage" or "Actual Mileage:" figure. The latter is a reading
-    /// only where nothing, "Viewed" or the next "Tax Expiry" column follows the
-    /// unit.
+    /// "Current Mileage" or "Actual Mileage:" figure. Either is a reading only
+    /// where nothing, "Viewed" or "Provided by" follows the unit before the
+    /// next "Tax Expiry" column; any other words make it no reading.
     /// </summary>
     private static string? ReportMileage(string line)
     {
@@ -559,18 +566,21 @@ public sealed partial class QdosInstructionExtractionPolicy
         if (speedo.Success)
         {
             var value = CutAtNextColumnLabel(speedo.Groups["value"].Value);
-            return value.Any(char.IsDigit) && InstructionFieldEngine.ParseMileage(value) != 0
-                ? value
-                : null;
+            return Reading(ReportSpeedoValueRegex().Match(value));
         }
 
         var row = ReportMileageRowRegex().Match(line);
-        if (!row.Success)
+        return Reading(row);
+    }
+
+    private static string? Reading(Match match)
+    {
+        if (!match.Success || DocumentMileage.QualifierSaysNotAReading(match.Groups["q"].Value))
         {
             return null;
         }
 
-        var reading = $"{row.Groups["number"].Value} {row.Groups["unit"].Value}".TrimEnd();
+        var reading = $"{match.Groups["number"].Value} {match.Groups["unit"].Value}".TrimEnd();
         return InstructionFieldEngine.ParseMileage(reading) is > 0 ? reading : null;
     }
 
@@ -881,13 +891,22 @@ public sealed partial class QdosInstructionExtractionPolicy
     [GeneratedRegex(@"(?i)\bspeedo(?:meter)?\s*:\s*(?<value>.*)$", RegexOptions.CultureInvariant, 100)]
     private static partial Regex SpeedoColumnRegex();
 
+    private const string ReportReadingValuePattern =
+        @"(?<number>" + DocumentMileage.NumberPattern + @")(?!\s?k\b)"
+        + @"(?:[ \t]*(?<unit>" + DocumentMileage.UnitPattern + @"))?"
+        + @"(?:[ \t]+(?<q>(?!Tax\s+Expiry\b)[^\r\n]*?))?"
+        + @"(?=[ \t]+Tax\s+Expiry\b|[ \t]*$)";
+
+    [GeneratedRegex(@"(?i)^[ \t]*" + ReportReadingValuePattern,
+        RegexOptions.CultureInvariant, 100)]
+    private static partial Regex ReportSpeedoValueRegex();
+
+    // The claimant form prints "Current Mileage" after the neighbouring
+    // column's "Yes" or "No" answer on the same line.
     [GeneratedRegex(
-        @"(?i)^\s*(?:Odometer\b\s*:?|Mileage\s*:|(?:No\s+)?Current\s+Mileage\b\s*:?|Actual\s+Mileage\s*:)\s*"
-            + @"(?<number>" + DocumentMileage.NumberPattern + @")(?!\s?k\b)"
-            + @"(?:\s*(?<unit>" + DocumentMileage.UnitPattern + @"))?"
-            + @"(?:\s*$|\s+(?:Viewed|Tax\s+Expiry)\b)",
-        RegexOptions.CultureInvariant,
-        100)]
+        @"(?i)^[ \t]*(?:Odometer\b[ \t]*:?|Mileage[ \t]*:|(?:(?:Yes|No)[ \t]+)?Current[ \t]+Mileage\b[ \t]*:?|Actual[ \t]+Mileage[ \t]*:)[ \t]*"
+            + ReportReadingValuePattern,
+        RegexOptions.CultureInvariant, 100)]
     private static partial Regex ReportMileageRowRegex();
 
     [GeneratedRegex(@",\s*page\s+\d+\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
