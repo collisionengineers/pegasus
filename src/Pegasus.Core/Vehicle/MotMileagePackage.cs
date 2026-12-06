@@ -21,6 +21,22 @@ public static class MotMileagePackage
             OdometerResultType = item.OdometerResultType
         })];
 
+    /// <summary>Checks a reading at its own date using the shared approved range.</summary>
+    public static MotMileageRangeCheck Check(
+        IReadOnlyList<MotTestObservation> observations, WorkMileageCandidate candidate, DateOnly? firstRegisteredOn = null) =>
+        MotMileagePlausibilityPolicy.CheckRange(Observations(observations), Figure(candidate), firstRegisteredOn);
+
+    /// <summary>Checks whether two independently dated readings can both be right.</summary>
+    public static bool Agrees(WorkMileageCandidate reference, WorkMileageCandidate figure, decimal? ownMilesPerDay) =>
+        reference.Value is not null && reference.Unit is not null && figure.Value is not null && figure.Unit is not null
+        && MotMileagePlausibilityPolicy.CheckRange(Figure(reference), Figure(figure), ownMilesPerDay).Outcome
+            == MotMileageRangeOutcome.Passed;
+
+    private static MotMileageFigure Figure(WorkMileageCandidate candidate) => new(
+        candidate.Value ?? throw new ArgumentException("The reading has no value.", nameof(candidate)),
+        ToPackage(candidate.Unit ?? throw new ArgumentException("The reading has no unit.", nameof(candidate))),
+        DateOnly.FromDateTime(candidate.ObservedAt.UtcDateTime));
+
     // The two unit enums are mapped by name, never by number: a reordered
     // member must not turn miles into kilometres.
     internal static PackageUnit ToPackage(VehicleMileageUnit unit) => unit switch

@@ -255,8 +255,33 @@ internal sealed class EfVehicleLookupWorkStore(
             .Where(item => item.WorkId == workId && assessmentPaths.Contains(item.FieldPath))
             .ToListAsync(cancellationToken);
         var beforeVehicle = ReportVehicleDependencies(caseDataFields);
+        var priorEmptyStates = context.WorkMileageEmptyStates.Local.ToHashSet();
+        if (expected.Estimate is { } estimate
+            && CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(estimate, MotMileagePackage.WidestRangeMiles) is { } mileage)
+        {
+            await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, caseDataFields,
+                new WorkMileageOffer(
+                    estimate.MethodKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey ? MileageCandidateSource.ExactMot : MileageCandidateSource.MotEstimate,
+                    mileage, VehicleMileageUnit.Miles, CaseDataCodes.VehicleLookup, observationId.ToString("D"),
+                    $"{result.Provider}/{result.ProviderVersion}", estimate.MethodKey, estimate.MethodVersion,
+                    result.RetrievedAtUtc, result.Registration, RecordedAtUtc: recordedAtUtc,
+                    Check: estimate.MethodKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey
+                        ? MileageCheckOutcome.Passed : MileageCheckOutcome.NotCheckedYet), cancellationToken);
+        }
+        else
+        {
+            await WorkMileageWriter.RecordLookupAbsenceAsync(context, workflow.CaseId, workId, caseDataFields, result, expected.Estimate, recordedAtUtc, cancellationToken);
+        }
+        await WorkMileageRejudge.ApplyAsync(context, workflow.CaseId, workId, caseDataFields,
+            result, observationId, recordedAtUtc, cancellationToken);
+        if (CaseDataFieldValues.AcceptedField(caseDataFields, CaseDataFieldNames.VehicleMileage) is not null)
+        {
+            var transientEmptyStates = context.WorkMileageEmptyStates.Local
+                .Where(item => item.WorkId == workId && !priorEmptyStates.Contains(item)).ToArray();
+            context.WorkMileageEmptyStates.RemoveRange(transientEmptyStates);
+        }
         var (beforeAssessment, afterAssessment) = FillVehicleFields(
-            context, caseDataFields, assessmentRows, workId, observationId, result, expected.Estimate, recordedAtUtc);
+            context, caseDataFields, assessmentRows, workId, observationId, result, recordedAtUtc);
         if (readinessSnapshot is not null
             && (CaseInstructionCompleteness.CompleteIfPresent(readinessSnapshot)
                 || (awaitsMileage
@@ -395,7 +420,6 @@ internal sealed class EfVehicleLookupWorkStore(
         Guid workId,
         Guid observationId,
         VehicleLookupResult result,
-        MotMileageEstimate? estimate,
         DateTimeOffset recordedAtUtc)
     {
         // An answer describes the vehicle it looked up. One for a registration
@@ -480,29 +504,6 @@ internal sealed class EfVehicleLookupWorkStore(
             result.Vehicle?.ManufactureYear?.ToString(CultureInfo.InvariantCulture),
             VehicleLookupFillPolicy.PolicyKey,
             VehicleLookupFillPolicy.PolicyVersion);
-        // The mileage is the estimate for the day of the lookup (operator, 16
-        // October 2026). Only an Exact or an Estimate carries a figure; a
-        // qualified range or an abstention fills nothing. It carries the
-        // figure's own key and version, not this rule's, because that is what
-        // classifies an exact reading apart from an estimate wherever it is
-        // later shown.
-        if (estimate is not null
-            && CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(estimate, MotMileagePackage.WidestRangeMiles) is { } miles)
-        {
-            Fill(
-                CaseDataFieldNames.VehicleMileage,
-                CaseDataCodes.Integer,
-                miles.ToString(CultureInfo.InvariantCulture),
-                estimate.MethodKey,
-                estimate.MethodVersion);
-            Fill(
-                CaseDataFieldNames.VehicleMileageUnit,
-                CaseDataCodes.Text,
-                nameof(VehicleMileageUnit.Miles),
-                estimate.MethodKey,
-                estimate.MethodVersion);
-        }
-
         // The Vehicle type keeps its fill rule; the facts only the lookup records
         // follow each answer. Both are read once by the caller, so report
         // freshness compares their values before and after this answer.
@@ -679,7 +680,7 @@ internal sealed class EfVehicleLookupWorkStore(
         return JsonSerializer.Serialize(new MotTestEnvelope(MotJsonVersion, ordered), JsonOptions);
     }
 
-    private static MotTestObservation[] DeserializeMotTests(string json)
+    internal static MotTestObservation[] DeserializeMotTests(string json)
     {
         var envelope = JsonSerializer.Deserialize<MotTestEnvelope>(json, JsonOptions)
             ?? throw new InvalidDataException("Persisted MOT evidence is missing.");
@@ -689,6 +690,9 @@ internal sealed class EfVehicleLookupWorkStore(
         }
         return envelope.Observations;
     }
+
+    internal static DateOnly? FirstRegisteredOn(VehicleLookupObservationEntity observation) =>
+        DeserializeEstimate(observation.MileageEstimateJson)?.Estimate.Evidence.Lifetime?.StartedOn;
 
     /// <summary>Why the estimate fills no Case mileage, under the rules in force when it is recorded.</summary>
     private static MotMileageNoFillReason? NoFillReasonOf(MotMileageEstimate? estimate) =>
@@ -785,7 +789,7 @@ internal sealed class EfVehicleLookupWorkStore(
         _ => throw new ArgumentOutOfRangeException(nameof(outcome))
     };
 
-    private static VehicleLookupOutcome ParseOutcome(string outcome) => outcome switch
+    internal static VehicleLookupOutcome ParseOutcome(string outcome) => outcome switch
     {
         "current" => VehicleLookupOutcome.Current,
         "stale" => VehicleLookupOutcome.Stale,
@@ -816,7 +820,7 @@ internal sealed class EfVehicleLookupWorkStore(
         int Version,
         MotMileageEstimate Estimate,
         MotMileageEstimateDisposition? Disposition,
-        MotMileageNoFillReason? NoFillReason = null);
+        MotMileageNoFillReason? NoFillReason);
 
     /// <summary>
     /// The assessment values lookups, Glass's VIN fills
@@ -897,7 +901,7 @@ internal sealed class EfVehicleLookupWorkStore(
             {
                 var identity = observationId.ToString("D");
                 filled.UnionWith(fields
-                    .Where(field => field.ValueKind == CaseDataCodes.Fact
+                    .Where(field => (field.ValueKind == CaseDataCodes.Fact || field.ValueKind == CaseDataCodes.Confirmed)
                         && field.SourceKind == CaseDataCodes.VehicleLookup
                         && field.SourceIdentity == identity)
                     .Select(field => field.FieldName));
@@ -922,7 +926,8 @@ internal sealed class EfVehicleLookupWorkStore(
                 .Select(versionId => versionId.ToString("D"))
                 .ToHashSet(StringComparer.Ordinal);
             filled.UnionWith(fields
-                .Where(field => field.ValueKind == CaseDataCodes.Fact
+                .Where(field => (field.ValueKind == CaseDataCodes.Fact || field.ValueKind == CaseDataCodes.Confirmed)
+                    && field.SourceKind != CaseDataCodes.StaffCorrection
                     && (field.PolicyKey == OriginalReportPrefillPolicy.MileagePolicyKey
                         || field.PolicyKey == OriginalReportPrefillPolicy.InspectionDatePolicyKey)
                     && reportVersions.Contains(field.SourceIdentity))

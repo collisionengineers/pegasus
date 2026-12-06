@@ -18,6 +18,8 @@ public sealed class VehicleNoMotHistoryTests
     [InlineData("current", VehicleLookupOutcome.Current, null)]
     [InlineData("stale", VehicleLookupOutcome.Stale, null)]
     [InlineData("dvsa-404", VehicleLookupOutcome.Partial, VehicleLookupFailure.DvsaNotFound)]
+    [InlineData("dvla-404", VehicleLookupOutcome.Partial, VehicleLookupFailure.DvlaNotFound)]
+    [InlineData("dvla-unavailable", VehicleLookupOutcome.Partial, "dvla_unavailable")]
     public void AnAnsweredLookupWithNoMotTestHasNoMotHistory(string row, VehicleLookupOutcome outcome, string? failureCode)
     {
         _ = row;
@@ -35,7 +37,6 @@ public sealed class VehicleNoMotHistoryTests
     [InlineData("unavailable", VehicleLookupOutcome.Unavailable, "dvsa_unavailable")]
     [InlineData("throttled", VehicleLookupOutcome.Throttled, "dvsa_throttled")]
     [InlineData("partial-other", VehicleLookupOutcome.Partial, "dvsa_unreadable_tests")]
-    [InlineData("partial-dvla", VehicleLookupOutcome.Partial, VehicleLookupFailure.DvlaNotFound)]
     public void ALookupThatDidNotReadTheMotHistoryClaimsNothing(string row, VehicleLookupOutcome outcome, string? failureCode)
     {
         _ = row;

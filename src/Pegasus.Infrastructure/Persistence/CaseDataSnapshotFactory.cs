@@ -209,6 +209,20 @@ internal static class CaseDataSnapshotFactory
         return snapshot;
     }
 
+    internal static string? PrintedRegistrationForMileage(
+        IReadOnlyList<InstructionReviewField> fields, string mileageSourceLabel, string? caseRegistrationSourceLabel)
+    {
+        // A shared source may be the instruction itself. Its registration is
+        // not evidence that an attached report named that registration.
+        if (string.Equals(mileageSourceLabel, caseRegistrationSourceLabel, StringComparison.Ordinal)) return null;
+        var registrations = fields.Where(item => item.ToCaseDataFieldName() == CaseDataFieldNames.VehicleRegistration)
+            .SelectMany(item => item.Candidates)
+            .Where(candidate => string.Equals($"{candidate.Source}:{candidate.SourceLabel}", mileageSourceLabel, StringComparison.Ordinal))
+            .Select(candidate => string.Concat(candidate.Value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant())
+            .Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        return registrations.Length == 1 ? registrations[0] : null;
+    }
+
     /// <summary>
     /// An image-based Principal's inspection mode, applied to a new Case:
     /// the exact Image Based Assessment address and mode, with the

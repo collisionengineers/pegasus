@@ -15,8 +15,8 @@ outcome, the settlement) is in
   instruction omits them, the DVLA/DVSA lookup supplies them. A lookup fills
   only empty fields and never overwrites what the instruction or a person
   recorded.
-- Any usable MOT reading gives the Case a mileage figure; only readings that
-  disagree with each other give none.
+- The MOT answer can provide an exact or estimated mileage. A qualified
+  range or an abstention does not fill a mileage.
 - Run Experian check writes approved wording into the Vehicle history text,
   which the report prints verbatim.
 - Get valuation asks a paid guide source once per Case, guide month,
@@ -47,9 +47,9 @@ suggestion).
 
 **What an answer fills.**
 
-- Make, Model, Year and Mileage fill only where the Case holds neither an
-  extracted fact nor a confirmed value, including an earlier lookup's. They
-  land as working values with Lookup provenance.
+- Make, Model and Year fill only where the Case holds neither an
+  extracted fact nor a confirmed value, including an earlier lookup's.
+  Mileage follows the ladder below. Filled values carry Lookup provenance.
 - Model comes from DVSA's MOT history record (DVLA supplies none). Every
   other described member is DVLA's, else DVSA's.
 - Vehicle type follows [Vehicle type](#vehicle-type) and fills only where
@@ -124,13 +124,52 @@ type the lookup itself recorded; a type anyone else recorded stays.
 
 ### What fills the Case mileage
 
-- A mileage from the instruction, or from a document supplied with it,
-  ranks first ([intake](intake.md)).
-- When a recognised original report on an Audit states a mileage and the
-  Case has none, that figure becomes the Case mileage, sourced to the
-  report, and moves a Not ready Case on as a lookup would. A mileage the Case
-  holds is never replaced.
-- A figure on a report's mileage line (a recognised engineer report, or a
+The operator chose: “Full ladder, higher replaces”. Each work keeps its
+mileage candidates, their source and date, unit and outcome. Staff-entered
+mileage is first; instruction, Principal API and document figures follow;
+a dashboard reading is next, then the customer's photo-link entry, then
+an MOT estimate. An exact same-day MOT reading shares the document rung: the operator
+chose “With documents”. Before the
+work's report is sent, a higher-ranked eligible candidate replaces a lower
+one. Once the work has report-sent evidence, later system candidates are
+retained without changing its mileage. An initial report does not close
+that boundary. Inspection and Audit each have their own ladder and evidence.
+
+An explicit staff clear stays empty until the registration is corrected. A
+correction leaves all candidates present at the correction set aside; figures
+that arrive afterwards can fill, starting with the new registration’s lookup. It withdraws system figures for the old vehicle;
+a work with no candidate records keeps its existing mileage and unit. Where an existing document reader supplies a different registration, the
+candidate is retained and does not fill. A document without a printed
+registration can fill: the operator chose “Yes, unless it names another car”.
+The filed-estimate reader does not supply its printed registration.
+A candidate identified as estimated, extrapolated, researched, zero or
+blank is not a document reading. While the lookup has not answered, a document can fill unchecked,
+a dashboard reading waits, and a photo-link entry fills an empty box or
+replaces an estimate. The dashboard reader remains switched off.
+
+The shared MOT package checks each document, dashboard and photo-link figure
+against the history for its registration at the figure's own date, in its own
+unit. The operator approved: “Floor: last trusted MOT reading less 60 days of
+the car's own driving (minimum 1,000 miles). Ceiling: reading + 1,000 + days x
+the larger of 3 x its usual daily mileage or 60. Cap 300 a day.” When the
+figure is between two MOT readings, the operator chose “Estimate plus the usual
+allowance”: the interpolated estimate plus that allowance, capped at the later
+reading. The package keeps the verdict, reason and bounds. A failed figure
+leaves the box empty unless a dashboard reading settles the conflict. If the
+check cannot answer, the operator chose “Documents yes, dashboard no”: a
+document can fill unchecked, while a dashboard reading needs an agreeing
+document. The work is checked again when an MOT answer arrives and when the
+registration changes or is cleared; a staff value, an active staff clear and
+the report-sent boundary remain protected. A mileage already standing before
+the work had candidate records keeps its place when a check fails; a later
+higher-ranked arrival or staff action can replace it.
+
+An MOT answer for the lookup's day is an exact reading where that day has a
+usable reading, else the estimate below. A qualified range or abstention
+fills nothing. Its miles and unit are stored together. The observation keeps
+the evidence and the estimate's retrieval date.
+
+A figure on a report's mileage line (a recognised engineer report, or a
   report sent with a QDOS instruction) counts as a reading only when nothing,
   "Viewed", or "Provided by" (such as by the repairing garage) follows it;
   those words are kept with it. Any other words after it ("Not Viewed",
@@ -145,17 +184,9 @@ type the lookup itself recorded; a type anyone else recorded stays.
   `.0`; "approx", "c." and "k" are not read as a number. A printed `km`,
   `kms` or kilometres is kept as kilometres
   ([principals](principals.md#mileage-where-it-is-and-how-it-is-identified)).
-- Our own reports are never read back as a source: no report signature
+Our own reports are never read back as a source: no report signature
   recognises them, and a QDOS instruction that carries one takes no mileage
   from it.
-- Otherwise an empty Case mileage takes the lookup's MOT answer for the day
-  the lookup was retrieved: the exact reading when an MOT on that day read
-  the odometer, else the estimate below. A qualified range or an abstention
-  fills nothing. The figure is always in miles; a kilometre reading is
-  converted and rounded to the whole mile. The estimate stands for the
-  lookup's retrieval date, so it can be derived again from the kept
-  observation.
-- A mileage already on the Case is never re-derived by a later lookup.
 
 When the latest lookup for the current registration finds no MOT test at
 all (a vehicle before its first MOT), the Mileage box reads "No MOT history"
