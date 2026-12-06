@@ -43,6 +43,8 @@
                       LogicalName="Pegasus.Infrastructure.Vision.Models.PP-OCRv6_det_small.onnx" />
     <EmbeddedResource Include="Vision\Models\PP-OCRv6_rec_small.onnx"
                       LogicalName="Pegasus.Infrastructure.Vision.Models.PP-OCRv6_rec_small.onnx" />
+    <EmbeddedResource Include="Vision\Models\dashboard-model-licenses.md" />
+    <EmbeddedResource Include="Vision\Models\dashboard-apache-license.txt" />
     <EmbeddedResource Include="Vision\Models\dashboard-models-manifest.json"
                       LogicalName="Pegasus.Infrastructure.Vision.Models.dashboard-models-manifest.json" />
     <EmbeddedResource Include="Vision\Models\vision-models-manifest.json"
