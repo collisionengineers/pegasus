@@ -134,6 +134,12 @@ public sealed class ImageIntakeAutomation(
 
         if (receipt.SourceIdentity.Channel == IntakeSourceChannel.PhotoCapture)
         {
+            if (dashboardReader is not null && (receipt.CurrentCaseId is not null || receipt.DeclaredCaseId is not null))
+            {
+                foreach (var asset in receipt.AssetRecords.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
+                    await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
+            }
+
             return await ApplyPhotoCaptureAsync(receipt, cancellationToken);
         }
 
@@ -706,12 +712,20 @@ public sealed class ImageIntakeAutomation(
         // reused rather than recomputed.
         var recordedByAsset = (await suggestionStore.ListForReceiptAsync(receipt.Id, cancellationToken))
             .ToDictionary(suggestion => suggestion.IntakeAssetId);
-        var selectedAssets = InstructionEvidenceImages.Select(assets);
+        var assetList = assets.ToArray();
+        var selectedAssets = InstructionEvidenceImages.Select(assetList);
+        if (dashboardReader is not null)
+        {
+            // Unlike registration suggestions, each retained photo gets its own outcome,
+            // even if another asset on this receipt has the same content hash.
+            foreach (var asset in assetList.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
+                await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
+        }
+
         var results = new List<ImageVrmSuggestion>(selectedAssets.Count);
         foreach (var asset in selectedAssets)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (dashboardReader is not null) await dashboardReader.ReadAsync(receipt, asset, cancellationToken);
             if (recordedByAsset.TryGetValue(asset.Id, out var recorded)
                 && string.Equals(recorded.StorageKey, asset.StorageKey, StringComparison.Ordinal)
                 && string.Equals(recorded.ContentHash, asset.ContentHash, StringComparison.OrdinalIgnoreCase))
