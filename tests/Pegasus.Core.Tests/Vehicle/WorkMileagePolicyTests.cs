@@ -258,6 +258,17 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void AnUncheckedDashboardCannotSettleAFailedDocumentAgainstAnEstimate()
+    {
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
+        var document = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Failed };
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.NotCheckedYet };
+        var decision = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [document, dashboard, estimate], Agree);
+        Assert.Null(decision.Standing);
+        Assert.Equal(MileageDecisionReason.ConflictingReadings, decision.Reason);
+    }
+
+    [Fact]
     public void APreviouslyStandingDocumentCanBeResolvedByADashboardOnTheEstimateSide()
     {
         var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
