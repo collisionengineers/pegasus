@@ -158,6 +158,9 @@ public sealed class EfPhotoCaptureCaseWriter(
         var mileageFact = caseDataFields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
         var beforeMileage = mileageFact is null ? null : new ReplacedFact(
             mileageFact.FieldName, mileageFact.Value, mileageFact.SourceKind, mileageFact.PolicyKey);
+        var unitFact = caseDataFields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+        var beforeUnit = unitFact is null ? null : new ReplacedFact(
+            unitFact.FieldName, unitFact.Value, unitFact.SourceKind, unitFact.PolicyKey);
         var registration = EfVehicleWorkflowStore.CurrentRegistration(
             caseDataFields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
                 .Select(item => (item.ValueKind, item.Value)));
@@ -177,6 +180,10 @@ public sealed class EfPhotoCaptureCaseWriter(
             if (beforeMileage is not null)
             {
                 replaced.Add(beforeMileage);
+            }
+            if (beforeUnit is not null)
+            {
+                replaced.Add(beforeUnit);
             }
         }
         if (filled.Count == 0)

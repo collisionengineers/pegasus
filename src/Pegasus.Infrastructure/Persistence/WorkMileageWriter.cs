@@ -149,11 +149,45 @@ internal static class WorkMileageWriter
             .Where(item => item.WorkId == workId)
             .OrderBy(item => item.ObservedAtUtc).ThenBy(item => item.Id)
             .ToListAsync(cancellationToken);
+        // Existing works gain a ledger only when another source arrives. Retain
+        // the current row before replacing it, without rewriting old Cases in bulk.
+        if (field is not null && standing is not null
+            && !savedCandidates.Any(item => item.SourceIdentity == field.SourceIdentity
+                && item.Value == standing.Value && item.SourceKind == standing.Source.ToString()))
+        {
+            var local = context.WorkMileageCandidates.Local.FirstOrDefault(item => item.WorkId == workId
+                && item.SourceIdentity == field.SourceIdentity && item.Value == standing.Value
+                && item.SourceKind == standing.Source.ToString());
+            if (local is null)
+            {
+                var sourceTime = await ExistingSourceTimeAsync(context, workId, field, offer.RecordedAtUtc ?? offer.ObservedAtUtc, cancellationToken);
+                local = new WorkMileageCandidateEntity
+                {
+                    Id = Guid.NewGuid(), WorkId = workId, SourceKind = standing.Source.ToString(),
+                    Rank = WorkMileagePolicy.GetRank(standing.Source), SourceIdentity = field.SourceIdentity,
+                    Occurrence = string.Create(CultureInfo.InvariantCulture, $"legacy:{standing.Value}:{standing.Unit}"),
+                    Value = standing.Value, Unit = standing.Unit?.ToString(),
+                    ObservedAtUtc = sourceTime, Qualifier = MileageCandidateQualifier.Reading.ToString(),
+                    Registration = registration, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
+                };
+                context.WorkMileageCandidates.Add(local);
+                context.WorkMileageDecisions.Add(new()
+                {
+                    Id = Guid.NewGuid(), CandidateId = local.Id, Sequence = 1,
+                    CheckOutcome = MileageCheckOutcome.NotCheckedYet.ToString(), Decision = "Standing",
+                    DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
+                });
+            }
+            savedCandidates.Add(local);
+        }
         var ids = savedCandidates.Select(item => item.Id).ToArray();
         var outcomes = await context.WorkMileageDecisions.AsNoTracking()
             .Where(item => ids.Contains(item.CandidateId))
             .OrderByDescending(item => item.Sequence)
             .ToListAsync(cancellationToken);
+        outcomes.AddRange(context.WorkMileageDecisions.Local.Where(item => ids.Contains(item.CandidateId)
+            && !outcomes.Exists(existingOutcome => existingOutcome.Id == item.Id)));
+        outcomes.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
         var all = new List<WorkMileageCandidate>();
         foreach (var saved in savedCandidates)
         {
@@ -277,6 +311,24 @@ internal static class WorkMileageWriter
             fact.PolicyKey = offer.PolicyKey;
             fact.PolicyVersion = offer.PolicyVersion;
         }
+    }
+
+    private static async Task<DateTimeOffset> ExistingSourceTimeAsync(
+        PegasusDbContext context, Guid workId, CaseDataFieldEntity field,
+        DateTimeOffset fallback, CancellationToken cancellationToken)
+    {
+        if (field.SourceKind == CaseDataCodes.VehicleLookup && Guid.TryParse(field.SourceIdentity, out var observationId))
+        {
+            var retrieved = await context.VehicleLookupObservations.Where(item => item.Id == observationId)
+                .Select(item => (DateTimeOffset?)item.RetrievedAtUtc).SingleOrDefaultAsync(cancellationToken);
+            if (retrieved is not null)
+            {
+                return retrieved.Value;
+            }
+        }
+        var snapshot = await context.CaseDataSnapshots.Where(item => item.WorkId == workId)
+            .Select(item => new { item.OriginReceivedAtUtc, item.AcceptedAtUtc }).SingleOrDefaultAsync(cancellationToken);
+        return snapshot?.OriginReceivedAtUtc ?? snapshot?.AcceptedAtUtc ?? fallback;
     }
 
     public static async Task WithdrawOldRegistrationAsync(

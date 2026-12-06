@@ -301,6 +301,10 @@ public sealed partial class PhotoCaptureWebTests
         var unit = replaced[CaseDataFieldNames.VehicleMileageUnit];
         Assert.Equal(nameof(VehicleMileageUnit.Miles), unit.GetProperty("value").GetString());
         Assert.Equal(CaseDataCodes.VehicleLookup, unit.GetProperty("sourceKind").GetString());
+        var retained = await db.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceKind == nameof(MileageCandidateSource.MotEstimate));
+        Assert.Equal(long.Parse(miles, System.Globalization.CultureInfo.InvariantCulture), retained.Value);
+        Assert.True(await db.WorkMileageDecisions.AnyAsync(item => item.CandidateId == retained.Id && item.Decision == "Replaced"));
     }
 
     /// <summary>
