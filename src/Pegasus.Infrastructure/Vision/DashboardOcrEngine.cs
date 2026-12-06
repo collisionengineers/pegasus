@@ -18,6 +18,7 @@ public sealed class DashboardOcrEngine : IDisposable
     private readonly string[] alphabet;
     private sealed record Detected(DashboardTextBox Box, SKPoint TopLeft, SKPoint TopRight, SKPoint BottomLeft);
     private sealed record GreyCrop(DashboardTextBox Box, byte[] Pixels, int Width, int Height);
+    private sealed record ViewDetection(DashboardTextGeometry.Point[] Points, int Sequence, int Row);
 
     public DashboardOcrEngine(byte[] detectionModel, byte[] recognitionModel)
     {
@@ -107,22 +108,45 @@ public sealed class DashboardOcrEngine : IDisposable
         var output = result[0].AsTensor<float>();
         var outputHeight = output.Dimensions[2]; var outputWidth = output.Dimensions[3];
         var map = output.ToArray();
+        var viewBoxes = new List<ViewDetection>();
         foreach (var box in DashboardTextGeometry.Find(map, outputWidth, outputHeight))
         {
-            // Python maps detected axis-aligned boxes back to the source view.
-            var x1 = Math.Clamp((int)(Math.Round(box.Left * viewWidth / outputWidth) / scale) + left, 0, image.Width);
-            var x2 = Math.Clamp((int)(Math.Round(box.Right * viewWidth / outputWidth) / scale) + left + 1, 0, image.Width);
-            var y1 = Math.Clamp((int)(Math.Round(box.Top * viewHeight / outputHeight) / scale) + top, 0, image.Height);
-            var y2 = Math.Clamp((int)(Math.Round(box.Bottom * viewHeight / outputHeight) / scale) + top + 1, 0, image.Height);
+            DashboardTextGeometry.Point InView(DashboardTextGeometry.Point point) => new(
+                Math.Clamp(Math.Round(point.X * viewWidth / outputWidth), 0, viewWidth - 1),
+                Math.Clamp(Math.Round(point.Y * viewHeight / outputHeight), 0, viewHeight - 1));
+            var points = new[] { InView(box.TopLeft), InView(box.TopRight), InView(box.BottomRight), InView(box.BottomLeft) }
+                .OrderBy(point => point.X).ToArray();
+            var leftPair = points[..2].OrderBy(point => point.Y).ToArray();
+            var rightPair = points[2..].OrderBy(point => point.Y).ToArray();
+            var ordered = new[] { leftPair[0], rightPair[0], rightPair[1], leftPair[1] };
+            static double Length(DashboardTextGeometry.Point a, DashboardTextGeometry.Point b) =>
+                Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+            if ((int)Length(ordered[0], ordered[1]) <= 3 || (int)Length(ordered[0], ordered[3]) <= 3) continue;
+            viewBoxes.Add(new ViewDetection(ordered, viewBoxes.Count, 0));
+        }
+        // RapidOCR first sorts by top-left y, groups consecutive y values less
+        // than ten pixels apart, then sorts each group by top-left x.
+        var ySorted = viewBoxes.OrderBy(item => item.Points[0].Y).ToArray();
+        var row = 0;
+        for (var index = 0; index < ySorted.Length; index++)
+        {
+            if (index > 0 && ySorted[index].Points[0].Y - ySorted[index - 1].Points[0].Y >= 10) row++;
+            ySorted[index] = ySorted[index] with { Row = row };
+        }
+        foreach (var item in ySorted.OrderBy(item => item.Row).ThenBy(item => item.Points[0].X).ThenBy(item => item.Sequence))
+        {
+            var points = item.Points;
+            var x1 = Math.Clamp((int)(points.Min(point => point.X) / scale) + left, 0, image.Width);
+            var x2 = Math.Clamp((int)(points.Max(point => point.X) / scale) + left + 1, 0, image.Width);
+            var y1 = Math.Clamp((int)(points.Min(point => point.Y) / scale) + top, 0, image.Height);
+            var y2 = Math.Clamp((int)(points.Max(point => point.Y) / scale) + top + 1, 0, image.Height);
             var w = x2 - x1; var h = y2 - y1;
             if (w < Math.Max(8, image.Width * 0.008) || h < Math.Max(4, image.Height * 0.004)
                 || (double)w / h is < 0.9 or > 14) continue;
             var candidate = new DashboardTextBox(x1, y1, x2, y2);
-            SKPoint Map(DashboardTextGeometry.Point point) => new(
-                (float)(Math.Round(point.X * viewWidth / outputWidth) / scale + left),
-                (float)(Math.Round(point.Y * viewHeight / outputHeight) / scale + top));
+            SKPoint Map(DashboardTextGeometry.Point point) => new((float)(point.X / scale + left), (float)(point.Y / scale + top));
             if (!boxes.Any(existing => Overlap(candidate, existing.Box) > 0.7))
-                boxes.Add(new Detected(candidate, Map(box.TopLeft), Map(box.TopRight), Map(box.BottomLeft)));
+                boxes.Add(new Detected(candidate, Map(points[0]), Map(points[1]), Map(points[3])));
         }
     }
 
