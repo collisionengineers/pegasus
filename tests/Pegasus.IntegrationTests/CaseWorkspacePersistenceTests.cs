@@ -3274,7 +3274,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var beforeMileage = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, null, DateTimeOffset.UtcNow, default);
         Assert.Equal(beforeMileage, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
-        Assert.False(context.WorkMileageDecisions.Local.Any(item => item.Decision == "Withdrawn"));
+        Assert.DoesNotContain(context.WorkMileageDecisions.Local, item => item.Decision == "Withdrawn");
     }
 
     [Fact]
@@ -3346,7 +3346,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             && item.ValueKind == CaseDataCodes.Fact).Value = "BB22BBB";
         await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", DateTimeOffset.UtcNow, default);
         Assert.Equal(mileage, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
-        Assert.False(context.WorkMileageDecisions.Local.Any(item => item.Decision == "Withdrawn"));
+        Assert.DoesNotContain(context.WorkMileageDecisions.Local, item => item.Decision == "Withdrawn");
     }
 
     [Fact]
