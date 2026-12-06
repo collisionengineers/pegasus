@@ -43,7 +43,7 @@ public static class WorkMileagePolicy
             if (candidate.Source != MileageCandidateSource.Staff
                 && !IsForWork(candidate, state.Registration))
             {
-                reason = MileageDecisionReason.DifferentRegistration;
+                if (standing is null) reason = MileageDecisionReason.DifferentRegistration;
                 continue;
             }
 
@@ -51,18 +51,18 @@ public static class WorkMileagePolicy
             if (candidate.Source == MileageCandidateSource.Document
                 && candidate.Qualifier != MileageCandidateQualifier.Reading)
             {
-                reason = MileageDecisionReason.NotAReading;
+                if (standing is null) reason = MileageDecisionReason.NotAReading;
                 continue;
             }
 
             if (candidate.Value is null || candidate.Unit is null)
             {
-                reason = MileageDecisionReason.NotAReading;
+                if (standing is null) reason = MileageDecisionReason.NotAReading;
                 continue;
             }
             if (!state.StaffAction && state.StaffUnit is { } staffUnit && candidate.Unit != staffUnit)
             {
-                reason = MileageDecisionReason.StaffUnit;
+                if (standing is null) reason = MileageDecisionReason.StaffUnit;
                 continue;
             }
 
@@ -81,12 +81,18 @@ public static class WorkMileagePolicy
                 {
                     return new(candidate, MileageDecisionReason.Selected);
                 }
-                var matchingStanding = standing is null
-                    ? null : Array.Find(dashboards, dashboard => agrees(dashboard, standing));
-                if (matchingStanding is not null)
+                var estimateSide = standing is { Source: MileageCandidateSource.MotEstimate or MileageCandidateSource.ExactMot }
+                    ? standing
+                    : candidates.Where(other => other.Source is (MileageCandidateSource.MotEstimate or MileageCandidateSource.ExactMot)
+                        && other.Check != MileageCheckOutcome.Failed && other.Value is not null && other.Unit is not null
+                        && IsForWork(other, state.Registration))
+                        .OrderByDescending(other => other.ObservedAt).FirstOrDefault();
+                var matchingEstimate = estimateSide is null
+                    ? null : Array.Find(dashboards, dashboard => agrees(dashboard, estimateSide));
+                if (matchingEstimate is not null)
                 {
                     // D1: the corroborating dashboard is above the MOT estimate.
-                    return new(matchingStanding, MileageDecisionReason.Selected);
+                    return new(matchingEstimate, MileageDecisionReason.Selected);
                 }
                 return new(null, MileageDecisionReason.ConflictingReadings);
             }
@@ -94,10 +100,12 @@ public static class WorkMileagePolicy
             // D10: "A machine-read dashboard figure does not fill on its own when nothing can check it".
             if (candidate.Source == MileageCandidateSource.Dashboard
                 && candidate.Check is (MileageCheckOutcome.NotCheckedYet or MileageCheckOutcome.CannotCheck)
-                && !candidates.Any(other => other.Source == MileageCandidateSource.Document
-                    && other.Qualifier == MileageCandidateQualifier.Reading && agrees(candidate, other)))
+                && !candidates.Any(other => IsDocumentRank(other.Source)
+                    && other.Qualifier == MileageCandidateQualifier.Reading
+                    && other.Check != MileageCheckOutcome.Failed && IsForWork(other, state.Registration)
+                    && agrees(candidate, other)))
             {
-                reason = MileageDecisionReason.UncheckedDashboard;
+                if (standing is null) reason = MileageDecisionReason.UncheckedDashboard;
                 continue;
             }
 
@@ -122,8 +130,8 @@ public static class WorkMileagePolicy
             // D15: "If two documents give different figures and both pass the check, the later-dated document fills".
             if (IsDocumentRank(candidate.Source)
                 && IsDocumentRank(standing.Source)
-                && candidate.Check == MileageCheckOutcome.Passed
-                && standing.Check == MileageCheckOutcome.Passed)
+                && candidate.Check != MileageCheckOutcome.Failed
+                && standing.Check != MileageCheckOutcome.Failed)
             {
                 var earlier = candidate.ObservedAt < standing.ObservedAt ? candidate : standing;
                 var later = candidate.ObservedAt < standing.ObservedAt ? standing : candidate;
@@ -143,11 +151,12 @@ public static class WorkMileagePolicy
             }
             else
             {
-                reason = MileageDecisionReason.LowerRank;
+                if (reason != MileageDecisionReason.Selected) reason = MileageDecisionReason.LowerRank;
             }
         }
 
-        return new(standing, reason);
+        return new(standing, standing is not null && reason == MileageDecisionReason.NoCandidate
+            ? MileageDecisionReason.LowerRank : reason);
     }
 
     // D17: "it counts as a document reading (rung 2)".
