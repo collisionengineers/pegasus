@@ -1,3 +1,5 @@
+using Pegasus.Core.Intake;
+
 namespace Pegasus.Core.ImageIntake;
 
 /// <summary>A per-picture observation, not an authority to fill a Case.</summary>
@@ -17,6 +19,12 @@ public interface IDashboardMileageReadingStore
 {
     Task<DashboardMileageReading> RecordAsync(DashboardMileageReading reading, CancellationToken cancellationToken);
     Task<DashboardMileageReading?> FindByAssetAsync(Guid intakeAssetId, CancellationToken cancellationToken);
+}
+
+/// <summary>Offers a retained photo result to its associated work's mileage ladder.</summary>
+public interface IDashboardMileageCandidateSink
+{
+    Task OfferAsync(IntakeReceipt receipt, DashboardMileageReading reading, CancellationToken cancellationToken);
 }
 
 /// <summary>The ladder can read a stored per-picture result without initiating recognition.</summary>

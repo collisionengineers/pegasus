@@ -72,7 +72,23 @@ internal static class WorkMileageRejudge
                 || !Enum.TryParse<MileageCheckOutcome>(previous.CheckOutcome, out var outcome)) continue;
             var candidate = new WorkMileageCandidate(item.Id, source, item.Value, WorkMileageWriter.ParseUnit(item.Unit),
                 item.ObservedAtUtc, item.Registration, qualifier, outcome, item.ArrivedWithInstruction);
-            if (source is (MileageCandidateSource.Staff or MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
+            if (source is (MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto)
+                && candidate.Value is > 0 && candidate.Unit is null && !unavailable && !notCheckedYet
+                && (string.IsNullOrWhiteSpace(item.Registration) || string.Equals(
+                    string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(), registration, StringComparison.Ordinal)))
+            {
+                var miles = MotMileagePackage.Check(lookup.MotTests, candidate with { Unit = VehicleMileageUnit.Miles }, lookup.FirstRegisteredOn);
+                var kilometres = MotMileagePackage.Check(lookup.MotTests, candidate with { Unit = VehicleMileageUnit.Kilometres }, lookup.FirstRegisteredOn);
+                var milesPass = miles.Outcome == MotMileageRangeOutcome.Passed;
+                var kilometresPass = kilometres.Outcome == MotMileageRangeOutcome.Passed;
+                if (milesPass != kilometresPass)
+                {
+                    var inferred = milesPass ? VehicleMileageUnit.Miles : VehicleMileageUnit.Kilometres;
+                    candidate = candidate with { Unit = inferred };
+                    item.Unit = inferred.ToString();
+                }
+            }
+            if (source is (MileageCandidateSource.Staff or MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
                 && candidate.Value is >= 0 && candidate.Unit is not null && qualifier == MileageCandidateQualifier.Reading
                 && (registration is null || source == MileageCandidateSource.Staff || string.IsNullOrWhiteSpace(item.Registration)
                     || string.Equals(string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
@@ -119,9 +135,8 @@ internal static class WorkMileageRejudge
             standing = new(Guid.Empty, MileageCandidateSource.Staff, staffValue, WorkMileageWriter.ParseUnit(currentUnit),
                 now, registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet);
         }
-        // An unchecked dashboard cannot remain standing by virtue of its old
-        // check; the policy can select it again if a document corroborates it.
-        if (standing is { Source: MileageCandidateSource.Dashboard,
+        // An unchecked photo cannot remain standing by virtue of its old check.
+        if (standing is { Source: MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto,
             Check: MileageCheckOutcome.NotCheckedYet or MileageCheckOutcome.CannotCheck }) standing = null;
         var cleared = fields.Any(item => item.FieldName == CaseDataFieldNames.VehicleMileage
             && WorkMileageWriter.IsStaffConfirmed(item) && CaseDataFieldValues.IsCleared(item));

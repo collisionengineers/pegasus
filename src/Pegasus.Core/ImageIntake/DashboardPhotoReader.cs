@@ -23,7 +23,8 @@ public sealed class DashboardPhotoReader(
     IDashboardOcrEngine engine,
     IDashboardMileageReadingStore store,
     IDashboardPhotoLabelLookup labels,
-    IIntakeArtifactStore artifacts)
+    IIntakeArtifactStore artifacts,
+    IDashboardMileageCandidateSink? candidateSink = null)
 {
     public bool Enabled => gate.Enabled;
 
@@ -31,7 +32,11 @@ public sealed class DashboardPhotoReader(
     {
         if (!gate.Enabled) return;
         var prior = await store.FindByAssetAsync(asset.Id, cancellationToken);
-        if (prior is not null && string.Equals(prior.ContentHash, asset.ContentHash, StringComparison.OrdinalIgnoreCase)) return;
+        if (prior is not null && string.Equals(prior.ContentHash, asset.ContentHash, StringComparison.OrdinalIgnoreCase))
+        {
+            if (candidateSink is not null) await candidateSink.OfferAsync(receipt, prior, cancellationToken);
+            return;
+        }
         var principal = await labels.FindPrincipalCodeAsync(receipt, cancellationToken);
         var labelled = await labels.IsDashboardCaptureAsync(receipt, asset.Id, cancellationToken)
             || DashboardPhotoLabels.IsDashboard(null, principal, asset.FileName);
@@ -52,6 +57,7 @@ public sealed class DashboardPhotoReader(
         var reading = new DashboardMileageReading(receipt.Id, asset.Id, asset.ContentHash, labelled,
             result.Read?.Figure, result.Read?.Unit ?? DashboardMileageUnit.Unknown, result.Read?.Line.Confidence,
             result.DeclineReason, "1", $"dashboard:{receipt.Id:N}:{asset.Id:N}");
-        await store.RecordAsync(reading, cancellationToken);
+        var recorded = await store.RecordAsync(reading, cancellationToken);
+        if (candidateSink is not null) await candidateSink.OfferAsync(receipt, recorded, cancellationToken);
     }
 }

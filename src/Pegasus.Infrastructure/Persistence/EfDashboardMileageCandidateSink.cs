@@ -1,0 +1,106 @@
+using CollisionEngineers.MotMileage;
+using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Cases;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
+using Pegasus.Core.PhotoCapture;
+using Pegasus.Core.Reports;
+using Pegasus.Core.Vehicle;
+using Pegasus.Core.Workflow;
+
+namespace Pegasus.Infrastructure.Persistence;
+
+/// <summary>Offers each retained photo reading under the Case's existing mileage lock.</summary>
+public sealed class EfDashboardMileageCandidateSink(
+    IDbContextFactory<PegasusDbContext> factory, TimeProvider clock) : IDashboardMileageCandidateSink
+{
+    public async Task OfferAsync(IntakeReceipt receipt, DashboardMileageReading reading, CancellationToken cancellationToken)
+    {
+        var caseId = receipt.CurrentCaseId ?? receipt.DeclaredCaseId;
+        if (caseId is null || reading.Figure is null) return;
+        await using var context = await factory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId.Value, cancellationToken);
+        var workflow = await context.CaseWorkflows.Include(item => item.Case)
+            .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
+        if (workflow is null || workflow.ArchivedAtUtc is not null
+            || !Enum.TryParse<CaseLifecycleState>(workflow.State, false, out var state)
+            || CaseLifecycleRules.IsTerminal(state)) return;
+        var workId = await CaseWorkScope.CurrentIdAsync(context, caseId.Value, cancellationToken);
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+        var asset = await context.IntakeAssets.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == reading.IntakeAssetId, cancellationToken);
+        if (snapshot is null || asset is null) return;
+        var capturedAt = await CaptureTimeAsync(context, receipt, reading.IntakeAssetId, cancellationToken);
+        var observedAt = capturedAt ?? receipt.ReceivedAtUtc;
+        var dateSource = capturedAt is null ? "ReceiptReceived" : "PhotoCaptured";
+        var now = clock.GetUtcNow();
+        var registration = CaseDataFieldWriter.Registration(snapshot);
+        var unit = reading.Unit switch
+        {
+            DashboardMileageUnit.Miles => VehicleMileageUnit.Miles,
+            DashboardMileageUnit.Kilometres => VehicleMileageUnit.Kilometres,
+            _ => (VehicleMileageUnit?)null
+        };
+        var source = reading.LabelledDashboard ? MileageCandidateSource.Dashboard : MileageCandidateSource.UnlabelledPhoto;
+        var offer = new WorkMileageOffer(source, reading.Figure, unit, CaseDataCodes.IntakeEvidence,
+            reading.IntakeAssetId.ToString("D"), asset.FileName, "dashboard-mileage", 1, observedAt, registration,
+            RecordedAtUtc: now, ReaderVersion: reading.EngineVersion, ReadingDateSource: dateSource);
+        if (unit is null && registration is not null)
+            offer = await InferUnitAsync(context, caseId.Value, offer, cancellationToken);
+        var changed = await WorkMileageWriter.OfferAsync(context, caseId.Value, workId, snapshot.Fields, offer, cancellationToken);
+        if (changed)
+        {
+            CaseMutationGuard.Advance(workflow);
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, caseId.Value, workId,
+                CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+            if (workId == caseId)
+            {
+                CaseInstructionCompleteness.CompleteIfPresent(snapshot);
+                await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
+            }
+        }
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    private static async Task<DateTimeOffset?> CaptureTimeAsync(PegasusDbContext context, IntakeReceipt receipt,
+        Guid assetId, CancellationToken cancellationToken)
+    {
+        var time = await context.PhotoCaptureItems.AsNoTracking().Where(item => item.IntakeAssetId == assetId)
+            .Select(item => item.TakenAtUtc).SingleOrDefaultAsync(cancellationToken);
+        if (time is not null || receipt.SourceIdentity.Channel != IntakeSourceChannel.PhotoCapture
+            || !PhotoCaptureIntakeRules.TryReadMemberToken(receipt.SourceIdentity.ExternalReceiptToken,
+                out var captureId, out var batch, out var ordinal)) return time;
+        return await context.PhotoCaptureItems.AsNoTracking()
+            .Where(item => item.CaptureId == captureId && item.Batch == batch && item.Ordinal == ordinal)
+            .Select(item => item.TakenAtUtc).SingleOrDefaultAsync(cancellationToken);
+    }
+
+    private static async Task<WorkMileageOffer> InferUnitAsync(PegasusDbContext context, Guid caseId,
+        WorkMileageOffer offer, CancellationToken cancellationToken)
+    {
+        var (lookup, _) = await WorkMileageHistory.FindAsync(context, caseId, offer.Registration!, cancellationToken);
+        if (lookup is null) return offer with { Check = MileageCheckOutcome.CannotCheck,
+            CheckReason = MileageDecisionReason.LookupUnavailable.ToString(), CheckVerdict = MotMileageRangeOutcome.CannotCheck.ToString() };
+        var history = EfVehicleLookupWorkStore.DeserializeMotTests(lookup.MotTestsJson);
+        var firstRegistered = EfVehicleLookupWorkStore.FirstRegisteredOn(lookup);
+        MotMileageRangeCheck Check(VehicleMileageUnit unit) => MotMileagePackage.Check(history,
+            new WorkMileageCandidate(Guid.Empty, offer.Source, offer.Value, unit, offer.ObservedAtUtc,
+                offer.Registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet), firstRegistered);
+        var miles = Check(VehicleMileageUnit.Miles);
+        var kilometres = Check(VehicleMileageUnit.Kilometres);
+        var milesPass = miles.Outcome == MotMileageRangeOutcome.Passed;
+        var kilometresPass = kilometres.Outcome == MotMileageRangeOutcome.Passed;
+        if (milesPass != kilometresPass)
+            return offer with { Unit = milesPass ? VehicleMileageUnit.Miles : VehicleMileageUnit.Kilometres };
+        var bothFailed = (miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh)
+            && (kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh);
+        return offer with { Check = bothFailed ? MileageCheckOutcome.Failed : MileageCheckOutcome.CannotCheck,
+            CheckReason = DashboardDeclineReason.AmbiguousUnit.ToString(),
+            CheckVerdict = bothFailed ? "Failed" : MotMileageRangeOutcome.CannotCheck.ToString(),
+            FloorMiles = miles.FloorMiles, CeilingMiles = miles.CeilingMiles, ObservationId = lookup.Id };
+    }
+}

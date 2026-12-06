@@ -115,6 +115,20 @@ public sealed class ImageIntakeAutomation(
         IntakeReceipt receipt,
         CancellationToken cancellationToken)
     {
+        var outcome = await ApplyCoreAsync(receipt, cancellationToken);
+        if (dashboardReader is { Enabled: true } && receipt.CurrentCaseId is null
+            && outcome.Receipt.CurrentCaseId is not null)
+        {
+            foreach (var asset in outcome.Receipt.AssetRecords.Where(asset => InstructionEvidenceImages.Select([asset]).Count != 0))
+                await dashboardReader.ReadAsync(outcome.Receipt, asset, cancellationToken);
+        }
+        return outcome;
+    }
+
+    private async Task<ImageIntakeAutomationOutcome> ApplyCoreAsync(
+        IntakeReceipt receipt,
+        CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(receipt);
         if (dashboardReader is { Enabled: true } && (receipt.CurrentCaseId is not null || receipt.DeclaredCaseId is not null))
         {

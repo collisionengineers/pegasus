@@ -36,6 +36,23 @@ public sealed class DashboardPhotoReaderTests
         Assert.Equal(DashboardMileageUnit.Miles, store.Reading.Unit);
     }
 
+    [Fact]
+    public async Task APreviouslyReadPhotoIsOfferedAgainAfterTheReceiptIsAssociated()
+    {
+        var store = new FakeReadings();
+        var engine = new FakeEngine();
+        var sink = new FakeSink();
+        var reader = new DashboardPhotoReader(new(true), engine, store, new FakeLabels(), new FakeArtifacts(), sink);
+        var receipt = Receipt();
+        var asset = Asset();
+        await reader.ReadAsync(receipt, asset, CancellationToken.None);
+        await reader.ReadAsync(receipt with { AcceptedCaseId = Guid.NewGuid() }, asset, CancellationToken.None);
+        Assert.Equal(1, engine.Calls);
+        Assert.Equal(2, sink.Readings.Count);
+        Assert.Equal(asset.Id, sink.Readings[1].IntakeAssetId);
+        Assert.True(sink.Readings[1].LabelledDashboard);
+    }
+
     private static IntakeAssetRecord Asset() => new(
         Guid.NewGuid(), "attachment", "dashboard.jpg", "image/jpeg", IntakeAssetKind.Attachment,
         IntakeAssetDisposition.Attachment, Image.Length, Convert.ToHexString(SHA256.HashData(Image)),
@@ -71,6 +88,16 @@ public sealed class DashboardPhotoReaderTests
             return Task.FromResult(reading);
         }
         public Task<DashboardMileageReading?> FindByAssetAsync(Guid intakeAssetId, CancellationToken cancellationToken) => Task.FromResult(Reading);
+    }
+
+    private sealed class FakeSink : IDashboardMileageCandidateSink
+    {
+        public List<DashboardMileageReading> Readings { get; } = [];
+        public Task OfferAsync(IntakeReceipt receipt, DashboardMileageReading reading, CancellationToken cancellationToken)
+        {
+            Readings.Add(reading);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class FakeArtifacts : IIntakeArtifactStore

@@ -97,9 +97,10 @@ public static class WorkMileagePolicy
                     && other.Qualifier == MileageCandidateQualifier.Reading
                     && other.Check == MileageCheckOutcome.Passed
                     && IsForWork(other, state.Registration)).ToArray();
-                if (dashboards.Any(dashboard => agrees(dashboard, candidate)))
+                var matchingReading = Array.Find(dashboards, dashboard => agrees(dashboard, candidate));
+                if (matchingReading is not null)
                 {
-                    return CheckResolution(candidate);
+                    return CheckResolution(IsPhoto(candidate.Source) ? matchingReading : candidate);
                 }
                 var estimateSide = standing is { Source: MileageCandidateSource.MotEstimate or MileageCandidateSource.ExactMot }
                     ? standing

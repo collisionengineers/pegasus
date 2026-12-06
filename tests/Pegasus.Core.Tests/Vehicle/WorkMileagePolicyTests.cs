@@ -377,6 +377,15 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void AFailedPhotoCannotFillEvenWhenAnotherPhotoAgrees()
+    {
+        var failed = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Failed };
+        var checkedPhoto = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };
+        Assert.Equal(checkedPhoto.Id,
+            WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [failed, checkedPhoto], Agree).Standing?.Id);
+    }
+
+    [Fact]
     public void LabelledDashboardTakesPrecedenceOverAnUnlabelledPhoto()
     {
         var label = Candidate(MileageCandidateSource.Dashboard, 10_000) with { Check = MileageCheckOutcome.Passed };

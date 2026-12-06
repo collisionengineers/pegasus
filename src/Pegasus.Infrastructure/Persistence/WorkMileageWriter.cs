@@ -360,6 +360,12 @@ internal static class WorkMileageWriter
         var decision = WorkMileagePolicy.Decide(state, all, (left, right) =>
             MotMileagePackage.Agrees(left, right, ownMilesPerDay));
         var selected = decision.Standing?.Id == candidate.Id;
+        var conflictingPhotos = candidate.Source is MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto
+            ? all.Where(item => item.Id != candidate.Id && item.Source == candidate.Source
+                && item.Value is > 0 && candidate.Value is > 0
+                && string.Equals(item.Registration, candidate.Registration, StringComparison.OrdinalIgnoreCase)
+                && !MotMileagePackage.Agrees(item, candidate, ownMilesPerDay)).ToArray()
+            : [];
         if (reconsiderCandidateId is null) context.WorkMileageCandidates.Add(new()
         {
             Id = candidate.Id,
@@ -392,9 +398,23 @@ internal static class WorkMileageWriter
             CeilingMiles = offer.CeilingMiles,
             ObservationId = offer.ObservationId,
             Decision = sent ? "RecordedAfterReportSent" : selected ? "Standing" : "Held",
-            DecisionReason = decision.Reason.ToString(),
+            DecisionReason = conflictingPhotos.Length > 0 ? MileageDecisionReason.ConflictingReadings.ToString() : decision.Reason.ToString(),
             DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
         });
+        foreach (var conflicting in conflictingPhotos)
+        {
+            var previous = outcomes.Find(item => item.CandidateId == conflicting.Id);
+            if (previous is null || previous.Decision == "RecordedAfterReportSent") continue;
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = conflicting.Id, Sequence = previous.Sequence + 1,
+                CheckOutcome = previous.CheckOutcome, CheckReason = previous.CheckReason,
+                CheckVerdict = previous.CheckVerdict, FloorMiles = previous.FloorMiles,
+                CeilingMiles = previous.CeilingMiles, ObservationId = previous.ObservationId,
+                Decision = "Held", DecisionReason = MileageDecisionReason.ConflictingReadings.ToString(),
+                DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
+            });
+        }
         // The policy may select a retained dashboard reading when it resolves
         // a conflict. Apply that reading with its own provenance, not the
         // provenance of the arrival that caused the re-evaluation.
