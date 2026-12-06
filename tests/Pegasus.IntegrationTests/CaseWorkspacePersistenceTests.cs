@@ -3133,6 +3133,20 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task CreationDoesNotRemoveMileageForAnUnrecognisedConnectorUnit()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var unit = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+        unit.Value = "m";
+        var mileage = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        WorkMileageWriter.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow);
+        Assert.Equal(mileage, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal("m", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit));
+    }
+
+    [Fact]
     public async Task AHistoricalConfirmationWithLookupProvenanceIsStillStaffMileage()
     {
         await using var harness = await Harness.CreateAsync(database);

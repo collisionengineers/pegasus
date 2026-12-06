@@ -64,7 +64,7 @@ internal static class WorkMileageWriter
             Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1, CheckOutcome = candidate.Check.ToString(),
             Decision = selected ? "Standing" : "Held", DecisionReason = decision.Reason.ToString(), DecidedAtUtc = now
         });
-        if (!selected)
+        if (!selected && (unit is not null || value == 0))
         {
             RecordEmpty(context, snapshot.WorkId, decision.Reason, now);
             var rows = snapshot.Fields.Where(item => item.FieldName is
