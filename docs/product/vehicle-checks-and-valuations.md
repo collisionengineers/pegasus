@@ -501,7 +501,9 @@ beside the automatic lookup: one per source per Case, ever.
   picture counts as read: nothing waits on it, and the reader's outcomes join
   this wait when that reader is switched on. The outcome is the Worker's estimate recognition
   (`IsRecognisedEstimate`, recorded for every such version whatever the
-  file). "Wait until the documents and pictures that arrived with the Case
+  file), and a version is recognised only after what its estimate states (the
+  mileage among it) has been recorded on the Case, so the wait never opens
+  before the mileage is there. "Wait until the documents and pictures that arrived with the Case
   have been read (minutes, not days), then ask on whatever figure stands"
   (operator, 6 December 2026). The wait is bounded: "10 minutes": ten one-minute
   checks, counted in the request's attempt count, then the valuation is asked
@@ -509,6 +511,9 @@ beside the automatic lookup: one per source per Case, ever.
   the valuation is marked as priced at a different mileage (D20). A file that cannot be read never
   gets an outcome, and a file filed later, such as a late photo link or
   report, never holds the request.
+- Beginning the request fixes the work it is for. If that work holds no
+  accepted registration and mileage, the request ends as waiting and is not
+  asked.
 - Its card is recorded as system work: the Case version advances and the
   edit lease is left standing. The report and an empty VIN follow as they do
   for staff.

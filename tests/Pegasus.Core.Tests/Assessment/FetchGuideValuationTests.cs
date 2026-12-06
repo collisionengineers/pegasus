@@ -792,6 +792,30 @@ public sealed class FetchGuideValuationTests
     }
 
     /// <summary>
+    /// Readiness is read again on the work the request began on: where that
+    /// work holds no accepted mileage the request ends as waiting, settled and
+    /// never asked, rather than throwing after it was marked asked.
+    /// </summary>
+    [Fact]
+    public async Task ARequestWhoseBegunWorkHasNoMileageEndsWaitingAndIsNeverAsked()
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new CountingProvider();
+        var store = new RecordingAutomaticStore(Open());
+        var caseData = new RecordingCaseData(
+            Valued(caseId, "KY12CAB", 69000),
+            afterTheFirstRead: Valued(caseId, "KY12CAB", mileage: null));
+
+        var outcome = await Automatic(provider, caseData, store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Waiting, outcome);
+        Assert.Equal(0, provider.Calls);
+        Assert.Empty(store.Recorded);
+        Assert.Equal(new[] { "begin", "complete:Waiting" }, store.Steps);
+    }
+
+    /// <summary>
     /// Each answer keeps the mileage and the unit it was asked at and the
     /// figures it gave, and the cards tied to it, so a card can be tied to its ask.
     /// </summary>
@@ -918,7 +942,7 @@ public sealed class FetchGuideValuationTests
         source,
         new DateOnly(2026, 9, 14));
 
-    private static CaseDataProjection Valued(Guid caseId, string registration, long mileage)
+    private static CaseDataProjection Valued(Guid caseId, string registration, long? mileage)
     {
         var text = new CaseField<string>(null, null, null);
         var date = new CaseField<DateOnly>(null, null, null);
@@ -938,7 +962,9 @@ public sealed class FetchGuideValuationTests
                 text,
                 text,
                 text,
-                new(new(mileage, CaseDataValueKind.Fact, source), null, null),
+                mileage is { } miles
+                    ? new(new(miles, CaseDataValueKind.Fact, source), null, null)
+                    : new(null, null, null),
                 text),
             new(date, text),
             new(new DateOnly(1970, 1, 1), text),
@@ -1183,7 +1209,8 @@ public sealed class FetchGuideValuationTests
         }
     }
 
-    private sealed class RecordingCaseData(CaseDataProjection? data = null) : ICaseDataQueries
+    private sealed class RecordingCaseData(CaseDataProjection? data = null, CaseDataProjection? afterTheFirstRead = null)
+        : ICaseDataQueries
     {
         public int Reads { get; private set; }
 
@@ -1193,7 +1220,7 @@ public sealed class FetchGuideValuationTests
         {
             Reads++;
             Selectors.Add(work);
-            return Task.FromResult(data);
+            return Task.FromResult(Reads > 1 && afterTheFirstRead is not null ? afterTheFirstRead : data);
         }
     }
 }

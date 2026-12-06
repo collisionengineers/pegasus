@@ -381,8 +381,23 @@ public sealed class RunAutomaticRequest(
             return AutomaticRequestOutcome.NotRecorded;
         }
 
+        // Beginning pinned the work the request is for, which is not always the
+        // one readiness was read on: its own facts decide whether it can be asked.
+        var begunData = await _caseData.GetAsync(
+            request.CaseId,
+            begunWork == request.CaseId ? CaseWorkSelector.Primary : CaseWorkSelector.Current,
+            cancellationToken);
+        if (begunData is null || !AutomaticRequestPolicy.HasFacts(request.Kind, begunData))
+        {
+            // Processing is never picked again, so the request ends as it does
+            // for a Case with no accepted mileage and is never an unhandled throw.
+            await _store.CompleteAutomaticAsync(
+                request.WorkItemId, AutomaticRequestOutcome.Waiting, null, _timeProvider.GetUtcNow(), cancellationToken);
+            return AutomaticRequestOutcome.Waiting;
+        }
+
         var (outcome, notValuedReason) = await AskAsync(
-            request, valuationSource, begunWork, data.Version, cancellationToken);
+            request, valuationSource, begunWork, begunData.Version, cancellationToken);
         await _store.CompleteAutomaticAsync(
             request.WorkItemId, outcome, notValuedReason, _timeProvider.GetUtcNow(), cancellationToken);
         return outcome;
