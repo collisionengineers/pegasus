@@ -212,7 +212,8 @@ public sealed class DashboardOcrEngine : IDisposable
             grey.SetPixel(x, y, new SKColor(value, value, value));
         }
 
-        return grey.Resize(new SKImageInfo(width * 3, height * 3), new SKSamplingOptions(SKCubicResampler.Mitchell));
+        // Sample the virtual 3x cubic enlargement without allocating it.
+        return grey.Copy();
     }
 
     private static double Percentile(byte[] values, double fraction)
@@ -236,6 +237,46 @@ public sealed class DashboardOcrEngine : IDisposable
         return tensor;
     }
 
+    // Compute the two-stage cubic enlargement and linear reduction on demand,
+    // without allocating a bitmap with nine times the source area.
+    private static byte SampleTripleLinear(SKBitmap image, int x, int y, int targetWidth, int targetHeight)
+    {
+        var virtualWidth = image.Width * 3; var virtualHeight = image.Height * 3;
+        var sx = (x + 0.5) * virtualWidth / targetWidth - 0.5;
+        var sy = (y + 0.5) * virtualHeight / targetHeight - 0.5;
+        var ix = (int)Math.Floor(sx); var iy = (int)Math.Floor(sy);
+        var fx = sx - ix; var fy = sy - iy;
+        var x0 = Math.Clamp(ix, 0, virtualWidth - 1); var x1 = Math.Clamp(ix + 1, 0, virtualWidth - 1);
+        var y0 = Math.Clamp(iy, 0, virtualHeight - 1); var y1 = Math.Clamp(iy + 1, 0, virtualHeight - 1);
+        var a = CubicSample(image, x0, y0); var b = CubicSample(image, x1, y0);
+        var c = CubicSample(image, x0, y1); var d = CubicSample(image, x1, y1);
+        return (byte)Math.Clamp((int)Math.Round((a * (1 - fx) + b * fx) * (1 - fy)
+            + (c * (1 - fx) + d * fx) * fy), 0, 255);
+    }
+
+    private static byte CubicSample(SKBitmap image, int x, int y)
+    {
+        var sx = (x + 0.5) / 3 - 0.5; var sy = (y + 0.5) / 3 - 0.5;
+        var ix = (int)Math.Floor(sx); var iy = (int)Math.Floor(sy);
+        double total = 0;
+        for (var dy = -1; dy <= 2; dy++)
+        for (var dx = -1; dx <= 2; dx++)
+        {
+            var px = Math.Clamp(ix + dx, 0, image.Width - 1); var py = Math.Clamp(iy + dy, 0, image.Height - 1);
+            total += image.GetPixel(px, py).Red * CubicWeight(sx - ix - dx) * CubicWeight(sy - iy - dy);
+        }
+
+        return (byte)Math.Clamp((int)Math.Round(total), 0, 255);
+    }
+
+    private static double CubicWeight(double distance)
+    {
+        const double a = -0.75;
+        var x = Math.Abs(distance);
+        return x <= 1 ? (a + 2) * x * x * x - (a + 3) * x * x + 1
+            : x < 2 ? a * x * x * x - 5 * a * x * x + 8 * a * x - 4 * a : 0;
+    }
+
     private DashboardTextLine[] RecognizeCrops(List<(DashboardTextBox Box, SKBitmap Bitmap)> crops)
     {
         var sorted = crops.Select((crop, index) => (crop.Box, crop.Bitmap, Index: index))
@@ -251,12 +292,10 @@ public sealed class DashboardOcrEngine : IDisposable
             {
                 var image = batch[index].Bitmap;
                 var resizedWidth = Math.Min(width, (int)Math.Ceiling(48.0 * image.Width / image.Height));
-                using var resized = image.Resize(new SKImageInfo(resizedWidth, 48), new SKSamplingOptions(SKFilterMode.Linear));
-                if (resized is null) continue;
                 for (var y = 0; y < 48; y++)
                 for (var x = 0; x < resizedWidth; x++)
                 {
-                    var pixel = resized.GetPixel(x, y); var value = (pixel.Red / 255f - 0.5f) / 0.5f;
+                    var value = (SampleTripleLinear(image, x, y, resizedWidth, 48) / 255f - 0.5f) / 0.5f;
                     for (var channel = 0; channel < 3; channel++) tensor[index, channel, y, x] = value;
                 }
             }
