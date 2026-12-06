@@ -168,7 +168,9 @@ internal sealed class EfAutomaticRequestStore(
             .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
             .Select(item => item.CaseId)
             .SingleOrDefaultAsync(cancellationToken);
-        Guid? workId = caseId == Guid.Empty ? null : await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        Guid? workId = caseId is { } id
+            ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
+            : null;
         // Processing is never picked again: if the host stops while the
         // provider answers, the request is not asked a second time.
         return await context.ExternalWorkItems
