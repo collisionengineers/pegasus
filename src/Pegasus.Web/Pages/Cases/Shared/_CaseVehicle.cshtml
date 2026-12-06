@@ -215,6 +215,10 @@
                     <div class="@ValueClass(mileageText) @(noMotHistory ? null : "mono")" data-vehicle-mileage-read>@Value(mileageText)</div>
                     @if (editFields)
                     {
+                        <input type="hidden" name="mileageTyped" value="false" form="case-edit-form" />
+                        <input type="hidden" name="mileageOpenedPresent" value="true" form="case-edit-form" />
+                        <input type="hidden" name="mileageOpened" value="@mileageValue?.Value" form="case-edit-form" />
+                        <input type="hidden" name="mileageUnitOpened" value="@(unitWord == "km" ? "kilometres" : "miles")" form="case-edit-form" />
                         <input id="edit-mileage" class="fi mono" name="vehicleMileage" type="number" min="0" step="1" inputmode="numeric" form="case-edit-form" value="@mileageValue?.Value" />
                     }
                 </div>
