@@ -825,6 +825,24 @@ public sealed class CreateAuditPersistenceTests
             Assert.Equal(evidence.EvidenceId, primary.ReportSentEvidenceId);
         }
 
+        await using (var context = await harness.ContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == auditWorkId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(fields);
+            var candidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(), WorkId = auditWorkId, SourceKind = "Document", Rank = 2,
+                SourceIdentity = "after-sent", DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "report",
+                Occurrence = "reader", Value = 42000, Unit = "Miles", ObservedAtUtc = now,
+                Qualifier = "Reading", PolicyKey = "reader", PolicyVersion = 1
+            };
+            context.WorkMileageCandidates.Add(candidate);
+            context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1,
+                CheckOutcome = "NotCheckedYet", Decision = "RecordedAfterReportSent", DecidedAtUtc = now });
+            await context.SaveChangesAsync();
+        }
+
         // Unlink asks its state rule (only while Report preparation is active) of the
         // workflow it reads under its lock, so the Case is put back to With Engineer first.
         await harness.ExecuteSqlAsync(
@@ -841,6 +859,12 @@ public sealed class CreateAuditPersistenceTests
             var retained = await context.CaseReportSentEvidence.AsNoTracking().SingleAsync(item => item.Id == evidence.EvidenceId);
             Assert.Equal(evidence.EvidenceId, primary.ReportSentEvidenceId);
             Assert.Equal(harness.CaseId, retained.CaseId);
+            var auditFields = await context.CaseDataFields.Where(item => item.WorkId == auditWorkId).ToListAsync();
+            Assert.Equal("42000", CaseDataFieldValues.Accepted(auditFields, CaseDataFieldNames.VehicleMileage));
+            var reconsidered = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == auditWorkId && item.SourceIdentity == "after-sent");
+            var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == reconsidered.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Standing", latest.Decision);
         }
     }
 
