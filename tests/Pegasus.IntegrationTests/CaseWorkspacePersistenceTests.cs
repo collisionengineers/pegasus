@@ -3120,8 +3120,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
     }
 
-    [Fact]
-    public async Task ADelayedLookupRechecksAnUncheckedDocumentAndClearsAConflictOnlyOnce()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADelayedLookupRechecksAnUncheckedDocumentAndHonoursTheSentBoundary(bool sent)
     {
         await using var harness = await Harness.CreateAsync(database);
         var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
@@ -3145,6 +3147,23 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                     CaseDataCodes.IntakeEvidence, "document", "report", "reader", 1, now, "AB12CDE"), default));
             await context.SaveChangesAsync();
         }
+        if (sent)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var evidence = new CaseReportSentEvidenceEntity
+            {
+                Id = Guid.NewGuid(), CaseId = null, MailboxIdentity = "fixture", SentFolderIdentity = "sent",
+                ImmutableItemIdentity = "sent-item", InternetMessageIdentity = "sent@test.invalid",
+                ConversationIdentity = "conversation", ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "sent-source",
+                SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64), SentAtUtc = now, DiscoveredAtUtc = now,
+                DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
+                RetentionOperationKey = "mileage-sent", RetentionRequestHash = new string('C', 64)
+            };
+            context.Add(evidence);
+            var work = await context.CaseWorks.SingleAsync(item => item.Id == harness.CaseId);
+            work.ReportSentEvidenceId = evidence.Id;
+            await context.SaveChangesAsync();
+        }
         var result = new VehicleLookupResult("AB12CDE", VehicleLookupOutcome.Current, "fixture", "1", "response",
             now, now, now, null,
             [new MotTestObservation(DateOnly.FromDateTime(now.UtcDateTime), "PASSED", null, 135185, VehicleMileageUnit.Miles)], null);
@@ -3154,7 +3173,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
             await WorkMileageRejudge.ApplyAsync(context, harness.CaseId, harness.CaseId, fields, result, observationId, now, default);
             await context.SaveChangesAsync();
-            Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+            Assert.Equal(sent ? "48250" : null, CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
             var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.SourceIdentity == "document");
             var decisions = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id).OrderBy(item => item.Sequence).ToListAsync();
             var last = decisions[^1];
