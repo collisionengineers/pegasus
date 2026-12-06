@@ -196,6 +196,7 @@ internal static class WorkMileageWriter
         {
             var latest = outcomes.Find(item => item.CandidateId == saved.Id);
             if (latest?.Decision is "Withdrawn" or "RecordedAfterReportSent"
+                || (latest?.Decision == "Replaced" && latest.DecisionReason == "ReaderVersionChanged")
                 || !Enum.TryParse<MileageCandidateSource>(saved.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(saved.Qualifier, out var qualifier)
                 || !Enum.TryParse<MileageCheckOutcome>(latest?.CheckOutcome, out var check))
