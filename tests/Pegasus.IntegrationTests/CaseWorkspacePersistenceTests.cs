@@ -3117,6 +3117,40 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task ARecordedDashboardCanResolveAConflictingDocumentAgainstTheEstimate()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(rows);
+            await context.SaveChangesAsync();
+        }
+        async Task<bool> OfferAsync(MileageCandidateSource source, long value, string identity, string label, MileageCheckOutcome check)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var applied = await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(source, value, VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence,
+                    identity, label, identity, 1, now, "AB12CDE", Check: check), default);
+            await context.SaveChangesAsync();
+            return applied;
+        }
+
+        Assert.True(await OfferAsync(MileageCandidateSource.MotEstimate, 10000, "estimate", "estimate", MileageCheckOutcome.Passed));
+        Assert.False(await OfferAsync(MileageCandidateSource.Dashboard, 10000, "dashboard", "dashboard photo", MileageCheckOutcome.NotCheckedYet));
+        Assert.True(await OfferAsync(MileageCandidateSource.Document, 20000, "document", "report", MileageCheckOutcome.Failed));
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var mileage = await after.CaseDataFields.SingleAsync(item => item.WorkId == harness.CaseId
+            && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        Assert.Equal("10000", mileage.Value);
+        Assert.Equal("dashboard", mileage.SourceIdentity);
+        Assert.Equal("dashboard photo", mileage.SourceLabel);
+    }
+
+    [Fact]
     public async Task ExplicitlyTypingTheExistingMileageMakesItAStaffValue()
     {
         await using var harness = await Harness.CreateAsync(database);

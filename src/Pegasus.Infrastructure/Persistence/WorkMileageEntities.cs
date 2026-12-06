@@ -8,6 +8,8 @@ internal sealed class WorkMileageCandidateEntity
     public required string SourceKind { get; set; }
     public int Rank { get; set; }
     public required string SourceIdentity { get; set; }
+    public string? DataSourceKind { get; set; }
+    public string? DataSourceLabel { get; set; }
     public required string Occurrence { get; set; }
     public long? Value { get; set; }
     public string? Unit { get; set; }

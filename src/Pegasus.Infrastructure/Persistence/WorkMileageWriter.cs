@@ -53,7 +53,8 @@ internal static class WorkMileageWriter
         context.WorkMileageCandidates.Add(new()
         {
             Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = source.ToString(), Rank = WorkMileagePolicy.GetRank(source),
-            SourceIdentity = field.SourceIdentity, Occurrence = field.PolicyKey, Value = value, Unit = unit.ToString(),
+            SourceIdentity = field.SourceIdentity, DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
+            Occurrence = field.PolicyKey, Value = value, Unit = unit.ToString(),
             ObservedAtUtc = observedAt, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
             ArrivedWithInstruction = true, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
         });
@@ -168,6 +169,7 @@ internal static class WorkMileageWriter
                 {
                     Id = Guid.NewGuid(), WorkId = workId, SourceKind = standing.Source.ToString(),
                     Rank = WorkMileagePolicy.GetRank(standing.Source), SourceIdentity = field.SourceIdentity,
+                    DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
                     Occurrence = string.Create(CultureInfo.InvariantCulture, $"legacy:{standing.Value}:{standing.Unit}"),
                     Value = standing.Value, Unit = standing.Unit?.ToString(),
                     ObservedAtUtc = sourceTime, Qualifier = MileageCandidateQualifier.Reading.ToString(),
@@ -263,6 +265,8 @@ internal static class WorkMileageWriter
             SourceKind = candidate.Source.ToString(),
             Rank = WorkMileagePolicy.GetRank(candidate.Source),
             SourceIdentity = offer.SourceIdentity,
+            DataSourceKind = offer.SourceKind,
+            DataSourceLabel = offer.SourceLabel,
             Occurrence = occurrence,
             Value = candidate.Value,
             Unit = candidate.Unit?.ToString(),
@@ -284,6 +288,31 @@ internal static class WorkMileageWriter
             DecisionReason = decision.Reason.ToString(),
             DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
         });
+        // The policy may select a retained dashboard reading when it resolves
+        // a conflict. Apply that reading with its own provenance, not the
+        // provenance of the arrival that caused the re-evaluation.
+        if (!selected && decision.Standing is { } chosen && chosen.Id != standing?.Id)
+        {
+            var retained = savedCandidates.Find(item => item.Id == chosen.Id);
+            if (retained is not null && retained.DataSourceKind is not null && retained.DataSourceLabel is not null
+                && chosen.Value is not null && chosen.Unit is not null)
+            {
+                var last = outcomes.Find(item => item.CandidateId == chosen.Id);
+                context.WorkMileageDecisions.Add(new()
+                {
+                    Id = Guid.NewGuid(), CandidateId = chosen.Id, Sequence = (last?.Sequence ?? 0) + 1,
+                    CheckOutcome = chosen.Check.ToString(), Decision = "Standing",
+                    DecisionReason = decision.Reason.ToString(), DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
+                });
+                offer = offer with
+                {
+                    Value = chosen.Value, Unit = chosen.Unit, OriginalUnitText = null,
+                    SourceKind = retained.DataSourceKind, SourceIdentity = retained.SourceIdentity,
+                    SourceLabel = retained.DataSourceLabel, PolicyKey = retained.PolicyKey, PolicyVersion = retained.PolicyVersion
+                };
+                selected = true;
+            }
+        }
         if (!selected)
         {
             if (decision.Standing is null)
@@ -299,7 +328,7 @@ internal static class WorkMileageWriter
             }
             return false;
         }
-        if (standing is { Id: var previousId } && previousId != Guid.Empty && previousId != candidate.Id)
+        if (standing is { Id: var previousId } && previousId != Guid.Empty && previousId != decision.Standing?.Id)
         {
             context.WorkMileageDecisions.Add(new()
             {

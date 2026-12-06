@@ -12,6 +12,8 @@ internal static class WorkMileageModelConfiguration
             entity.HasKey(item => item.Id);
             entity.Property(item => item.SourceKind).HasMaxLength(40).IsRequired();
             entity.Property(item => item.SourceIdentity).HasMaxLength(500).IsRequired();
+            entity.Property(item => item.DataSourceKind).HasMaxLength(100);
+            entity.Property(item => item.DataSourceLabel).HasMaxLength(500);
             entity.Property(item => item.Occurrence).HasMaxLength(100).IsRequired();
             entity.Property(item => item.Unit).HasMaxLength(40);
             entity.Property(item => item.RawText).HasMaxLength(2000);

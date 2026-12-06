@@ -45,6 +45,8 @@ internal static class WorkMileageCandidateCopier
                 SourceKind = source.SourceKind,
                 Rank = source.Rank,
                 SourceIdentity = source.SourceIdentity,
+                DataSourceKind = source.DataSourceKind,
+                DataSourceLabel = source.DataSourceLabel,
                 Occurrence = source.Occurrence,
                 Value = source.Value,
                 Unit = source.Unit,

@@ -23,6 +23,8 @@ public partial class WorkMileageCandidates : Migration
                 SourceKind = table.Column<string>(type: "nvarchar(40)", maxLength: 40, nullable: false),
                 Rank = table.Column<int>(type: "int", nullable: false),
                 SourceIdentity = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
+                DataSourceKind = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: true),
+                DataSourceLabel = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
                 Occurrence = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
                 Value = table.Column<long>(type: "bigint", nullable: true),
                 Unit = table.Column<string>(type: "nvarchar(40)", maxLength: 40, nullable: true),
