@@ -1,3 +1,4 @@
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
@@ -95,8 +96,30 @@ public sealed class CaseTaskScheduleWebTests
         Assert.Null(step);
     }
 
+    /// <summary>
+    /// Guide cards priced at another mileage than the work's now are carried on
+    /// the step as data (D8); they choose no step and say nothing, since the
+    /// words and the place in the order are the operator's.
+    /// </summary>
+    [Fact]
+    public void ValuationsToAskAgainAreCarriedWithoutChangingTheStep()
+    {
+        var plain = NextAction(CaseLifecycleState.NotReady, null);
+        var carried = NextAction(CaseLifecycleState.NotReady, null, valuations: [ValuationSource.Glasses]);
+
+        Assert.NotNull(plain);
+        Assert.NotNull(carried);
+        Assert.Null(plain.ValuationsToAskAgain);
+        Assert.Equal([ValuationSource.Glasses], carried.ValuationsToAskAgain);
+        Assert.Equal(plain, carried with { ValuationsToAskAgain = null });
+        Assert.Null(NextAction(CaseLifecycleState.PrincipalCancelled, null, valuations: [ValuationSource.Glasses]));
+    }
+
     private static CaseNextActionStep? NextAction(
-        CaseLifecycleState state, CaseOpenTask? takeover, string? holdReason = null)
+        CaseLifecycleState state,
+        CaseOpenTask? takeover,
+        string? holdReason = null,
+        IReadOnlyList<ValuationSource>? valuations = null)
     {
         var caseId = Guid.NewGuid();
         var workflow = new CaseWorkflowRecord(
@@ -114,6 +137,7 @@ public sealed class CaseTaskScheduleWebTests
             _ => null,
             null,
             false,
-            takeoverTask: takeover);
+            takeoverTask: takeover,
+            valuationsToAskAgain: valuations);
     }
 }

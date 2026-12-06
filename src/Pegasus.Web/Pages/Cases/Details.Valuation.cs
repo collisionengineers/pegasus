@@ -718,6 +718,14 @@ public sealed partial class DetailsModel
         public string? RetailValue { get; set; }
 
         public string? TradeValue { get; set; }
+
+        /// <summary>
+        /// The answered ask Get valuation returned with the figures now in the
+        /// boxes; empty when the figures were typed or not fetched in this edit.
+        /// The save stores it on the card only while the boxes still hold the
+        /// figures that ask gave.
+        /// </summary>
+        public Guid? PricedAtFetchId { get; set; }
     }
 
     /// <summary>
@@ -754,9 +762,13 @@ public sealed partial class DetailsModel
                 null,
                 Box(form.RetailValue, value => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture)),
                 Box(form.TradeValue, value => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture)),
-                ParseGuideMonth(form.GuideMonth));
+                ParseGuideMonth(form.GuideMonth),
+                form.PricedAtFetchId);
             // A card carries no mileage, so one a card recorded earlier is no difference.
-            if (ValuationPolicy.FindReplaced(details, recorded) is { } replaced
+            // A card whose figures a new ask just returned still goes on, so the save
+            // can store which ask priced it.
+            if (form.PricedAtFetchId is null
+                && ValuationPolicy.FindReplaced(details, recorded) is { } replaced
                 && ValuationPolicy.IsUnchanged(details with { Mileage = replaced.Details.Mileage }, replaced.Details))
             {
                 continue;
@@ -862,7 +874,8 @@ public sealed partial class DetailsModel
                     status = "ok",
                     retail = quote.RetailValue.ToString("0.00", CultureInfo.InvariantCulture),
                     trade = quote.TradeValue.ToString("0.00", CultureInfo.InvariantCulture),
-                    guideMonth = quote.GuideMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture)
+                    guideMonth = quote.GuideMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                    answerId = quote.AnswerId
                 });
             }
         }

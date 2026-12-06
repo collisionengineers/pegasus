@@ -6,10 +6,17 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// One paid ask of a guide provider for a Case: its key is unique, so a
-/// source is asked once per Case, guide month, registration and mileage. A row
-/// is <c>Asking</c> while its claim runs and <c>Answered</c> once figures came
-/// back; an ask that answered no figures leaves no row.
+/// One paid ask of a guide provider for a Case: its key is unique, so a key
+/// is one row, as it has always been. A row is <c>Asking</c> while its first
+/// claim runs and <c>Answered</c> once figures came back, with the figures; an
+/// ask that answered no figures leaves no row. Asking a key again takes its
+/// row over while it stays <c>Answered</c> (its old figures stand until the new
+/// answer replaces them), which is allowed once a card of the Case holds a later
+/// answer of the same source and month
+/// (<see cref="CaseValuationEntity.PricedAtFetchId"/>): the card has moved on
+/// from this answer, as when the mileage went from A to B and is back at A. The
+/// figures are null on a row answered before the ledger kept them, and such a
+/// row is never asked again.
 /// </summary>
 internal sealed class GuideValuationFetchEntity
 {
@@ -24,6 +31,8 @@ internal sealed class GuideValuationFetchEntity
     public required string ClaimToken { get; set; }
     public DateTimeOffset ClaimExpiresAtUtc { get; set; }
     public DateTimeOffset? AnsweredAtUtc { get; set; }
+    public decimal? RetailValue { get; set; }
+    public decimal? TradeValue { get; set; }
     public required string ActorSubjectId { get; set; }
 }
 
@@ -57,6 +66,8 @@ internal static class GuideValuationFetchModelConfiguration
             entity.Property(item => item.State).HasMaxLength(20).IsRequired();
             entity.Property(item => item.ClaimToken).HasMaxLength(32).IsFixedLength().IsRequired();
             entity.Property(item => item.ActorSubjectId).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.RetailValue).HasPrecision(18, 2);
+            entity.Property(item => item.TradeValue).HasPrecision(18, 2);
             entity.HasIndex(item => new
             {
                 item.CaseId,
@@ -114,10 +125,22 @@ internal sealed class EfGuideValuationFetchLedger(
             }
         }
 
+        // The key is a row already: a claim that lapsed may be taken over, and
+        // so may an answer the Case's card has moved on from (a card of the
+        // source and month holds a later answer). An answer a card holds, one
+        // asked after the card, and one from before the ledger kept the figures
+        // are the same ask and are never taken over.
         await using var retry = await contextFactory.CreateDbContextAsync(cancellationToken);
         var taken = await Matching(retry, key)
-            .Where(item => item.State == GuideValuationFetchModelConfiguration.Asking
-                && item.ClaimExpiresAtUtc <= nowUtc)
+            .Where(item => item.ClaimExpiresAtUtc <= nowUtc
+                && (item.State == GuideValuationFetchModelConfiguration.Asking
+                    || (item.RetailValue != null
+                        && retry.CaseValuations.Any(card => retry.Set<GuideValuationFetchEntity>().Any(later =>
+                            later.Id == card.PricedAtFetchId
+                            && later.CaseId == item.CaseId
+                            && later.Source == item.Source
+                            && later.GuideMonth == item.GuideMonth
+                            && later.AnsweredAtUtc > item.AnsweredAtUtc)))))
             .ExecuteUpdateAsync(
                 set => set
                     .SetProperty(item => item.ClaimToken, token)
@@ -127,22 +150,31 @@ internal sealed class EfGuideValuationFetchLedger(
         return taken == 1 ? token : null;
     }
 
-    public async Task MarkAnsweredAsync(
+    public async Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        decimal retailValue,
+        decimal tradeValue,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(claimToken);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await Matching(context, key)
+        var marked = await Matching(context, key)
             .Where(item => item.ClaimToken == claimToken)
             .ExecuteUpdateAsync(
                 set => set
                     .SetProperty(item => item.State, GuideValuationFetchModelConfiguration.Answered)
-                    .SetProperty(item => item.AnsweredAtUtc, nowUtc),
+                    .SetProperty(item => item.AnsweredAtUtc, nowUtc)
+                    // An answered row holds no claim: it can be asked again.
+                    .SetProperty(item => item.ClaimExpiresAtUtc, nowUtc)
+                    .SetProperty(item => item.RetailValue, retailValue)
+                    .SetProperty(item => item.TradeValue, tradeValue),
                 cancellationToken);
+        return marked == 1
+            ? await Matching(context, key).Select(item => (Guid?)item.Id).SingleAsync(cancellationToken)
+            : null;
     }
 
     public async Task ReleaseAsync(
@@ -153,10 +185,51 @@ internal sealed class EfGuideValuationFetchLedger(
         ArgumentNullException.ThrowIfNull(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(claimToken);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await Matching(context, key)
-            .Where(item => item.ClaimToken == claimToken
-                && item.State == GuideValuationFetchModelConfiguration.Asking)
+        var held = Matching(context, key).Where(item => item.ClaimToken == claimToken);
+        // A first ask that gave no figures leaves no row. An ask again that gave
+        // none leaves the answer it was taken over from, idle once more.
+        await held
+            .Where(item => item.State == GuideValuationFetchModelConfiguration.Asking)
             .ExecuteDeleteAsync(cancellationToken);
+        await held
+            .Where(item => item.State == GuideValuationFetchModelConfiguration.Answered)
+            .ExecuteUpdateAsync(
+                set => set.SetProperty(item => item.ClaimExpiresAtUtc, item => item.AnsweredAtUtc!.Value),
+                cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = await context.Set<GuideValuationFetchEntity>().AsNoTracking()
+            .Where(item => item.CaseId == caseId
+                && item.State == GuideValuationFetchModelConfiguration.Answered
+                && item.RetailValue != null
+                && item.TradeValue != null)
+            .ToListAsync(cancellationToken);
+        var ids = rows.Select(row => row.Id).ToList();
+        var cards = await context.CaseValuations.AsNoTracking()
+            .Where(card => card.PricedAtFetchId != null && ids.Contains(card.PricedAtFetchId.Value))
+            .Select(card => new { card.Id, AnswerId = card.PricedAtFetchId!.Value })
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. rows
+                .OrderBy(row => row.AnsweredAtUtc)
+                .Select(row => new GuideValuationAnswer(
+                    row.Id,
+                    Enum.Parse<ValuationSource>(row.Source),
+                    row.GuideMonth,
+                    row.Registration,
+                    row.Mileage,
+                    row.MileageUnit,
+                    row.RetailValue,
+                    row.TradeValue,
+                    row.AnsweredAtUtc ?? DateTimeOffset.MinValue,
+                    [.. cards.Where(card => card.AnswerId == row.Id).Select(card => card.Id)])),
+        ];
     }
 
     private static IQueryable<GuideValuationFetchEntity> Matching(

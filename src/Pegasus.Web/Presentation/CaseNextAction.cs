@@ -20,6 +20,11 @@ namespace Pegasus.Web.Presentation;
 /// <paramref name="HoldReason"/> is a Held Case's reason the hold was placed
 /// with, when one is stored: the line under the step, and the Cases quick
 /// detail's Current work.
+/// <paramref name="ValuationsToAskAgain"/> names the guide sources whose card
+/// was priced at another mileage than the work's now (D8: "if the mileage
+/// changes the next action on the case should be advising it and offering a
+/// re-lookup"). It carries no words and draws nothing: the entry's words and its
+/// place in the order are the operator's to give (D5), so nothing reads it yet.
 /// </summary>
 public sealed record CaseNextActionStep(
     string Label,
@@ -31,7 +36,8 @@ public sealed record CaseNextActionStep(
     bool MarksGarageAuthorised = false,
     string? Notice = null,
     string? HoldReason = null,
-    CaseOpenTask? TakeoverTask = null);
+    CaseOpenTask? TakeoverTask = null,
+    IReadOnlyList<ValuationSource>? ValuationsToAskAgain = null);
 
 /// <summary>
 /// The one Next action of a Case: the Case page's aside states it and the
@@ -77,6 +83,12 @@ public static class CaseNextAction
     /// then reads Generate initial report. The send step reads Send initial
     /// report while the current report is one.
     /// </param>
+    /// <param name="valuationsToAskAgain">
+    /// The guide sources whose card was priced at another mileage than the
+    /// work's now (<see cref="GuideValuationPricingPolicy.ToAskAgain"/>); the
+    /// step carries them as <see cref="CaseNextActionStep.ValuationsToAskAgain"/>
+    /// and no step is chosen or worded because of them.
+    /// </param>
     public static CaseNextActionStep? Of(
         CaseWorkflowRecord workflow,
         CaseType caseType,
@@ -89,7 +101,40 @@ public static class CaseNextAction
         bool hasOpenTasks = false,
         CaseAuditLimit? auditLimit = null,
         bool nextReportIsInitial = false,
-        CaseOpenTask? takeoverTask = null)
+        CaseOpenTask? takeoverTask = null,
+        IReadOnlyList<ValuationSource>? valuationsToAskAgain = null)
+    {
+        var step = StepOf(
+            workflow,
+            caseType,
+            works,
+            firstRequirement,
+            reportBlockers,
+            blockerSection,
+            currentReport,
+            reportSent,
+            hasOpenTasks,
+            auditLimit,
+            nextReportIsInitial,
+            takeoverTask);
+        return step is not null && valuationsToAskAgain is { Count: > 0 }
+            ? step with { ValuationsToAskAgain = valuationsToAskAgain }
+            : step;
+    }
+
+    private static CaseNextActionStep? StepOf(
+        CaseWorkflowRecord workflow,
+        CaseType caseType,
+        CaseWorkSet? works,
+        string? firstRequirement,
+        IReadOnlyList<AssessmentReadinessItem> reportBlockers,
+        Func<AssessmentReadinessItem, string?> blockerSection,
+        CaseReportGenerationRecord? currentReport,
+        bool reportSent,
+        bool hasOpenTasks,
+        CaseAuditLimit? auditLimit,
+        bool nextReportIsInitial,
+        CaseOpenTask? takeoverTask)
     {
         ArgumentNullException.ThrowIfNull(workflow);
         ArgumentNullException.ThrowIfNull(reportBlockers);

@@ -58,7 +58,10 @@ public static class ValuationSources
 /// back, so any of its mileage, retail, trade and guide month may be absent
 /// (operator, 23 September 2026); an Engineer's Value row always carries its
 /// retail and trade, and an AI market research row its retail alone
-/// (operator, 21 October 2026).
+/// (operator, 21 October 2026). <paramref name="PricedAtFetchId"/> is carried
+/// only into a save: the answered guide ask the figures were fetched by (what
+/// Get valuation returned with them), which the save stores on the card; it is
+/// never read back from a card and is not part of its history.
 /// </summary>
 public sealed record ValuationDetails(
     ValuationSource Source,
@@ -67,7 +70,8 @@ public sealed record ValuationDetails(
     long? Mileage,
     decimal? RetailValue,
     decimal? TradeValue,
-    DateOnly? GuideMonth = null);
+    DateOnly? GuideMonth = null,
+    [property: System.Text.Json.Serialization.JsonIgnore] Guid? PricedAtFetchId = null);
 
 public sealed record CaseValuation(
     Guid ValuationId,

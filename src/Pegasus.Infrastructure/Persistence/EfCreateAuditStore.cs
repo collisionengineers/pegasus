@@ -475,6 +475,7 @@ public sealed class EfCreateAuditStore(
                 Mileage = source.Mileage,
                 RetailValue = source.RetailValue,
                 TradeValue = source.TradeValue,
+                PricedAtFetchId = source.PricedAtFetchId,
                 RecordedBy = source.RecordedBy,
                 RecordedAtUtc = source.RecordedAtUtc,
                 LastEditedBy = source.LastEditedBy,

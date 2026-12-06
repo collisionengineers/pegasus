@@ -105,6 +105,7 @@
                     @if (editable)
                     {
                         <input type="hidden" name="@(field)Source" value="@source" form="case-edit-form" />
+                        <input type="hidden" name="@(field)PricedAtFetchId" form="case-edit-form" data-valuation-priced-at />
                     }
                     <div class="valuation-card-head">
                         <h3>@ValuationLabels.SourceLabel(source)</h3>

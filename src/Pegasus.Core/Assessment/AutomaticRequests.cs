@@ -51,13 +51,19 @@ public sealed record AutomaticRequest(Guid WorkItemId, Guid CaseId, AutomaticReq
 /// valuation's source, or Vehicle history text for the history check), its
 /// edit lease, and whether its lifecycle state accepts an assessment save
 /// (<see cref="AssessmentPolicy.IsWritableState"/>), so its Vehicle history
-/// text is editable.
+/// text is editable. For a valuation it also says whether a file that arrived
+/// with the Case (a current, confirmed version of a file of the receipt that
+/// created it) has no reading outcome yet (<paramref name="DocumentsUnread"/>),
+/// and how many times the request has waited for one
+/// (<paramref name="ReadingWaits"/>).
 /// </summary>
 public sealed record AutomaticRequestTarget(
     bool IsOpen,
     bool HoldsAnswer,
     DateTimeOffset? EditLeaseExpiresAtUtc,
-    bool AcceptsAssessment);
+    bool AcceptsAssessment,
+    bool DocumentsUnread = false,
+    int ReadingWaits = 0);
 
 /// <summary>
 /// The automatic requests and the Case they ask for. A request is recorded
@@ -83,8 +89,17 @@ public interface IAutomaticRequestStore
         AutomaticRequestKind kind,
         CancellationToken cancellationToken);
 
-    /// <summary>Leaves the request waiting until <paramref name="dueAtUtc"/>.</summary>
-    Task DeferAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken);
+    /// <summary>
+    /// Leaves the request waiting until <paramref name="dueAtUtc"/>. A wait
+    /// for the Case's files to be read (<paramref name="isReadingWait"/>) is
+    /// counted on the request, so the wait is bounded
+    /// (<see cref="AutomaticRequestPolicy.ReadingWaitLimit"/>).
+    /// </summary>
+    Task DeferAutomaticAsync(
+        Guid workItemId,
+        DateTimeOffset dueAtUtc,
+        bool isReadingWait,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// Marks the request as asked, before the provider is asked, so it is
@@ -92,10 +107,18 @@ public interface IAutomaticRequestStore
     /// </summary>
     Task<bool> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
-    /// <summary>Settles the request with its outcome; it is never asked again.</summary>
+    /// <summary>
+    /// Settles the request with its outcome; it is never asked again. A
+    /// valuation the provider answered it cannot value
+    /// (<see cref="AutomaticRequestOutcome.NotValued"/>) also stores the
+    /// provider's typed <paramref name="notValuedReason"/>, with the work the
+    /// request was made for, so the outcome of each guide on each work can be
+    /// read and told apart; any other outcome stores none.
+    /// </summary>
     Task CompleteAutomaticAsync(
         Guid workItemId,
         AutomaticRequestOutcome outcome,
+        GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
@@ -179,6 +202,30 @@ public static class AutomaticRequestPolicy
     /// <summary>How long a waiting request waits before it is read again.</summary>
     public static readonly TimeSpan Wait = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// How many times a valuation waits, one <see cref="Wait"/> each, for the
+    /// files that arrived with the Case to be read before it asks on whatever
+    /// figure stands: ten minutes. A file that cannot be read never gets an
+    /// outcome, so the wait is bounded rather than for ever. The number is
+    /// read by the lead from the brief, not ruled by the operator.
+    /// </summary>
+    public const int ReadingWaitLimit = 10;
+
+    /// <summary>
+    /// Whether a valuation still waits for the files that arrived with the Case
+    /// to be read (D13: "Wait until the documents and pictures that arrived with
+    /// the Case have been read (minutes, not days), then ask on whatever figure
+    /// stands"): a file has no outcome yet and the wait has not spent
+    /// <see cref="ReadingWaitLimit"/>. The history check never waits for it.
+    /// </summary>
+    public static bool WaitsForReading(AutomaticRequestKind kind, AutomaticRequestTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Source(kind) is not null
+            && target.DocumentsUnread
+            && target.ReadingWaits < ReadingWaitLimit;
+    }
+
     /// <summary>The valuation source the kind asks; null for the history check.</summary>
     public static ValuationSource? Source(AutomaticRequestKind kind) => kind switch
     {
@@ -230,7 +277,9 @@ public static class AutomaticRequestPolicy
     /// fills is the one valued. The history check is Run Experian check run by
     /// the system, which is offered only while the Vehicle history text is
     /// editable, so it also waits while the Case's state accepts no
-    /// assessment save, such as a Held Case; a valuation does not.
+    /// assessment save, such as a Held Case; a valuation does not, but waits
+    /// for the files that arrived with the Case to be read
+    /// (<see cref="WaitsForReading"/>).
     /// </summary>
     public static bool Waits(
         AutomaticRequestKind kind,
@@ -241,7 +290,8 @@ public static class AutomaticRequestPolicy
         ArgumentNullException.ThrowIfNull(target);
         return !hasVehicleFacts
             || CaseEditAuthority.IsHeld(target.EditLeaseExpiresAtUtc, nowUtc)
-            || (Source(kind) is null && !target.AcceptsAssessment);
+            || (Source(kind) is null && !target.AcceptsAssessment)
+            || WaitsForReading(kind, target);
     }
 }
 
@@ -313,7 +363,8 @@ public sealed class RunAutomaticRequest(
             || AutomaticRequestPolicy.Waits(
                 request.Kind, target, AutomaticRequestPolicy.HasFacts(request.Kind, data), now))
         {
-            return await DeferAsync(request, now, cancellationToken);
+            return await DeferAsync(
+                request, now, AutomaticRequestPolicy.WaitsForReading(request.Kind, target), cancellationToken);
         }
 
         if (source is not { } valuationSource)
@@ -326,12 +377,13 @@ public sealed class RunAutomaticRequest(
             return AutomaticRequestOutcome.NotRecorded;
         }
 
-        var outcome = await AskAsync(request, valuationSource, data.Version, cancellationToken);
-        await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, _timeProvider.GetUtcNow(), cancellationToken);
+        var (outcome, notValuedReason) = await AskAsync(request, valuationSource, data.Version, cancellationToken);
+        await _store.CompleteAutomaticAsync(
+            request.WorkItemId, outcome, notValuedReason, _timeProvider.GetUtcNow(), cancellationToken);
         return outcome;
     }
 
-    private async Task<AutomaticRequestOutcome> AskAsync(
+    private async Task<(AutomaticRequestOutcome Outcome, GuideValuationNotValuedReason? NotValuedReason)> AskAsync(
         AutomaticRequest request,
         ValuationSource source,
         long caseVersion,
@@ -355,18 +407,19 @@ public sealed class RunAutomaticRequest(
                     new DateOnly(today.Year, today.Month, 1)),
                 cancellationToken);
         }
-        catch (GuideValuationNotValuedException)
+        catch (GuideValuationNotValuedException notValued)
         {
-            return AutomaticRequestOutcome.NotValued;
+            // The provider's own reason is kept with the outcome, not dropped.
+            return (AutomaticRequestOutcome.NotValued, notValued.Reason);
         }
         catch (GuideValuationProviderUnavailableException)
         {
-            return AutomaticRequestOutcome.Unavailable;
+            return (AutomaticRequestOutcome.Unavailable, null);
         }
         catch (GuideValuationAlreadyFetchedException)
         {
             // The source has already answered this month for these vehicle facts.
-            return AutomaticRequestOutcome.NotNeeded;
+            return (AutomaticRequestOutcome.NotNeeded, null);
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -381,10 +434,13 @@ public sealed class RunAutomaticRequest(
                 null,
                 quote.RetailValue,
                 quote.TradeValue,
-                quote.GuideMonth));
-        return await _store.RecordAutomaticAsync(request.CaseId, actor, operationKey, card, now, cancellationToken)
-            ? AutomaticRequestOutcome.Recorded
-            : AutomaticRequestOutcome.NotRecorded;
+                quote.GuideMonth,
+                quote.AnswerId));
+        return (
+            await _store.RecordAutomaticAsync(request.CaseId, actor, operationKey, card, now, cancellationToken)
+                ? AutomaticRequestOutcome.Recorded
+                : AutomaticRequestOutcome.NotRecorded,
+            null);
     }
 
     /// <summary>
@@ -415,7 +471,7 @@ public sealed class RunAutomaticRequest(
         catch (Exception exception) when (exception is CaseEditLeaseConflictException or CaseVersionConflictException)
         {
             // Someone took the lease, or the Case moved, since it was read.
-            return await DeferAsync(request, nowUtc, cancellationToken);
+            return await DeferAsync(request, nowUtc, isReadingWait: false, cancellationToken);
         }
 
         try
@@ -426,7 +482,8 @@ public sealed class RunAutomaticRequest(
             }
 
             var outcome = await RunHistoryCheckAsync(request.CaseId, data, claim, actor, operationKey, cancellationToken);
-            await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, _timeProvider.GetUtcNow(), cancellationToken);
+            await _store.CompleteAutomaticAsync(
+                request.WorkItemId, outcome, null, _timeProvider.GetUtcNow(), cancellationToken);
             return outcome;
         }
         finally
@@ -498,9 +555,11 @@ public sealed class RunAutomaticRequest(
     private async Task<AutomaticRequestOutcome> DeferAsync(
         AutomaticRequest request,
         DateTimeOffset nowUtc,
+        bool isReadingWait,
         CancellationToken cancellationToken)
     {
-        await _store.DeferAutomaticAsync(request.WorkItemId, nowUtc + AutomaticRequestPolicy.Wait, cancellationToken);
+        await _store.DeferAutomaticAsync(
+            request.WorkItemId, nowUtc + AutomaticRequestPolicy.Wait, isReadingWait, cancellationToken);
         return AutomaticRequestOutcome.Waiting;
     }
 
@@ -509,7 +568,7 @@ public sealed class RunAutomaticRequest(
         AutomaticRequestOutcome outcome,
         CancellationToken cancellationToken)
     {
-        await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, _timeProvider.GetUtcNow(), cancellationToken);
+        await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, null, _timeProvider.GetUtcNow(), cancellationToken);
         return outcome;
     }
 }
