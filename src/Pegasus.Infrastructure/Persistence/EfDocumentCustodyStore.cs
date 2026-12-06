@@ -1457,8 +1457,8 @@ internal sealed class EfDocumentCustodyStore(
         var filled = applied
             ? new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                [CaseDataFieldNames.VehicleMileage] = reading!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                [CaseDataFieldNames.VehicleMileageUnit] = readingUnit!
+                [CaseDataFieldNames.VehicleMileage] = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage) ?? string.Empty,
+                [CaseDataFieldNames.VehicleMileageUnit] = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit) ?? string.Empty
             }
             : new Dictionary<string, string>();
         if (applied)
