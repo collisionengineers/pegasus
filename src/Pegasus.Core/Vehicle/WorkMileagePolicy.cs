@@ -82,7 +82,7 @@ public static class WorkMileagePolicy
                     && IsForWork(other, state.Registration)).ToArray();
                 if (dashboards.Any(dashboard => agrees(dashboard, candidate)))
                 {
-                    return new(candidate, MileageDecisionReason.Selected);
+                    return CheckResolution(candidate);
                 }
                 var estimateSide = standing is { Source: MileageCandidateSource.MotEstimate or MileageCandidateSource.ExactMot }
                     ? standing
@@ -95,7 +95,7 @@ public static class WorkMileagePolicy
                 if (matchingEstimate is not null)
                 {
                     // D1: the corroborating dashboard is above the MOT estimate.
-                    return new(matchingEstimate, MileageDecisionReason.Selected);
+                    return CheckResolution(matchingEstimate);
                 }
                 return new(state.ProtectStandingFromCheck ? state.Standing : null, MileageDecisionReason.ConflictingReadings);
             }
@@ -160,6 +160,12 @@ public static class WorkMileagePolicy
 
         return new(standing, standing is not null && reason == MileageDecisionReason.NoCandidate
             ? MileageDecisionReason.LowerRank : reason);
+
+        WorkMileageDecision CheckResolution(WorkMileageCandidate selected) =>
+            state.ProtectStandingFromCheck && state.Standing is { } protectedFigure
+                && GetRank(selected.Source) >= GetRank(protectedFigure.Source)
+                ? new(protectedFigure, MileageDecisionReason.ConflictingReadings)
+                : new(selected, MileageDecisionReason.Selected);
     }
 
     // D17: "it counts as a document reading (rung 2)".

@@ -338,6 +338,21 @@ public sealed class WorkMileagePolicyTests
         Assert.Equal(document.Id, afterDocument.Standing?.Id);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DashboardAgreementCannotDemoteAProtectedDocument(bool agreesWithFailedDocument)
+    {
+        var protectedDocument = Candidate(MileageCandidateSource.Document, 5_000);
+        var failedDocument = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Failed };
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, agreesWithFailedDocument ? 20_000 : 10_000);
+        var result = WorkMileagePolicy.Decide(
+            new(protectedDocument, false, false, "AA11AAA", ProtectStandingFromCheck: true),
+            [failedDocument, dashboard, estimate], Agree);
+        Assert.Equal(protectedDocument.Id, result.Standing?.Id);
+    }
+
     private static bool PackageAgreement(WorkMileageCandidate first, WorkMileageCandidate second) =>
         MotMileagePackage.Agrees(first, second, null);
 

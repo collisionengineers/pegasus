@@ -589,6 +589,15 @@ public sealed class VehicleLookupGapFillTests
                 }, default);
         }
         await SaveAsync(FixtureRegistration, null, "clear-old-mileage");
+        await using (var context = await database.CreateContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, 81_000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "document-during-clear", "later document", "reader", 1,
+                    FixedUtcNow.AddMinutes(1), null), default);
+            await context.SaveChangesAsync();
+        }
         await SaveAsync(CorrectedRegistration, null, "correct-after-clear");
         await using (var context = await database.CreateContextAsync())
         {
@@ -599,6 +608,11 @@ public sealed class VehicleLookupGapFillTests
                 .OrderByDescending(item => item.Sequence).FirstAsync();
             Assert.Equal("Replaced", last.Decision);
             Assert.Equal("StaffCleared", last.DecisionReason);
+            var intervening = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceIdentity == "document-during-clear");
+            var interveningLast = await context.WorkMileageDecisions.Where(item => item.CandidateId == intervening.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Replaced", interveningLast.Decision);
+            Assert.Equal("StaffCleared", interveningLast.DecisionReason);
         }
         MotTestObservation[] newHistory = [new(FixtureRetrievedOn.AddDays(-10), "PASSED", null, 100_000, VehicleMileageUnit.Miles)];
         if (lookupBeforeSecondCorrection)
