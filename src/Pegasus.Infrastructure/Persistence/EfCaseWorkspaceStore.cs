@@ -155,7 +155,13 @@ public sealed class EfCaseWorkspaceStore(
             // page showed empty before the fill is not one staff emptied.
             var (filledNames, replacedInspectionDate) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(
                 context, request.CaseId, request.ExpectedVersion, snapshot.Fields, cancellationToken);
+            var submittedMileage = data.VehicleMileage;
+            var submittedUnit = data.VehicleMileageUnit;
             data = CaseWorkspacePolicy.KeepSystemCaseDataFills(data, beforeData, filledNames);
+            if (request.MileageTyped)
+            {
+                data = data with { VehicleMileage = submittedMileage, VehicleMileageUnit = submittedUnit };
+            }
             if (!request.MileageTyped && filledNames.Contains(CaseDataFieldNames.VehicleMileage))
             {
                 data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };

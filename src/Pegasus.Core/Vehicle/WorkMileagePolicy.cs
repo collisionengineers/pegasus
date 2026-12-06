@@ -119,8 +119,12 @@ public sealed class WorkMileagePolicy
     private static int ExactMotRank() => 4;
 
     // Lead's interim: an instruction document without a registration may fill.
+    private static string? NormalizeRegistration(string? value) => value is null
+        ? null
+        : string.Concat(value.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();
+
     private static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
         (candidate.Source == MileageCandidateSource.Document && string.IsNullOrWhiteSpace(candidate.Registration))
-        || string.Equals(candidate.Registration, registration, StringComparison.OrdinalIgnoreCase);
+        || string.Equals(NormalizeRegistration(candidate.Registration), NormalizeRegistration(registration), StringComparison.Ordinal);
 
 }

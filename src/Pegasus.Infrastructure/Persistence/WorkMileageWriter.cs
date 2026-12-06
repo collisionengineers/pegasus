@@ -18,7 +18,8 @@ internal sealed record WorkMileageOffer(
     DateTimeOffset ObservedAtUtc,
     string? Registration,
     bool ArrivedWithInstruction = false,
-    string? OriginalUnitText = null);
+    string? OriginalUnitText = null,
+    DateTimeOffset? RecordedAtUtc = null);
 
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
@@ -34,7 +35,8 @@ internal static class WorkMileageWriter
         var unitText = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
         var unit = Enum.TryParse<VehicleMileageUnit>(unitText, true, out var parsed) ? parsed : VehicleMileageUnit.Miles;
         var source = SourceOf(field);
-        var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, now, registration,
+        var observedAt = source == MileageCandidateSource.Document ? snapshot.OriginReceivedAtUtc ?? now : now;
+        var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, observedAt, registration,
             source == MileageCandidateSource.Document && value == 0 ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
             MileageCheckOutcome.NotCheckedYet, ArrivedWithInstruction: true);
         var decision = new WorkMileagePolicy().Decide(new(null, false, false, registration), [candidate],
@@ -44,7 +46,7 @@ internal static class WorkMileageWriter
         {
             Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = source.ToString(), Rank = (int)source + 1,
             SourceIdentity = field.SourceIdentity, Occurrence = field.PolicyKey, Value = value, Unit = unit.ToString(),
-            ObservedAtUtc = now, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
+            ObservedAtUtc = observedAt, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
             ArrivedWithInstruction = true, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
         });
         context.WorkMileageDecisions.Add(new()
@@ -157,7 +159,7 @@ internal static class WorkMileageWriter
             CheckOutcome = candidate.Check.ToString(),
             Decision = sent ? "RecordedAfterReportSent" : selected ? "Standing" : "Held",
             DecisionReason = decision.Reason.ToString(),
-            DecidedAtUtc = offer.ObservedAtUtc
+            DecidedAtUtc = offer.RecordedAtUtc ?? offer.ObservedAtUtc
         });
         if (!selected)
         {

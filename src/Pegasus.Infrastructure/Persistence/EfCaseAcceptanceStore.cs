@@ -312,8 +312,11 @@ public sealed class EfCaseAcceptanceStore(
                         CaseDataCodes.IntakeEvidence, standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
                         standaloneAuditEvidence.OriginalReportAsset.FileName,
                         OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
-                        acceptedAtUtc, reportReading.Registration, ArrivedWithInstruction: true,
-                        OriginalUnitText: reportReading.MileageUnit), cancellationToken);
+                        DateOnly.TryParseExact(reportReading.ReportDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var reportDate)
+                            ? new DateTimeOffset(reportDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
+                            : receipt.ReceivedAtUtc,
+                        reportReading.Registration, ArrivedWithInstruction: true,
+                        OriginalUnitText: reportReading.MileageUnit, RecordedAtUtc: acceptedAtUtc), cancellationToken);
             }
         }
         // A new Case with no mileage is created Not ready on every route, the

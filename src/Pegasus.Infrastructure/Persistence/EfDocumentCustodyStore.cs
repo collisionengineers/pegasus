@@ -1201,7 +1201,7 @@ internal sealed class EfDocumentCustodyStore(
 
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
         var filled = await FillMileageAsync(
-            context, workflow, workId, version, reading.Mileage, reading.MileageUnit, reading.Registration,
+            context, workflow, workId, version, reading.Mileage, reading.MileageUnit, reading.Registration, reportDate: null,
             FiledEstimateReading.MileagePolicyKey, FiledEstimateReading.MileagePolicyVersion,
             now, cancellationToken);
         if (retyped.Count > 0 || filled.Count > 0)
@@ -1404,7 +1404,7 @@ internal sealed class EfDocumentCustodyStore(
         DateTimeOffset now,
         CancellationToken cancellationToken) =>
         FillMileageAsync(
-            context, workflow, workId, version, reading?.Mileage, reading?.MileageUnit, reading?.Registration,
+            context, workflow, workId, version, reading?.Mileage, reading?.MileageUnit, reading?.Registration, reading?.ReportDate,
             OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
             now, cancellationToken);
 
@@ -1417,6 +1417,7 @@ internal sealed class EfDocumentCustodyStore(
         long? reading,
         string? readingUnit,
         string? registration,
+        string? reportDate,
         string policyKey,
         int policyVersion,
         DateTimeOffset now,
@@ -1437,10 +1438,14 @@ internal sealed class EfDocumentCustodyStore(
         var cameWithInstruction = originReceipt is not null && await context.IntakeAssets.AnyAsync(
             item => item.IntakeReceiptId == originReceipt && item.ContentHash.ToLower() == version.Sha256.ToLower(),
             cancellationToken);
+        var observedAt = DateOnly.TryParseExact(reportDate, "yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedDate)
+                ? new DateTimeOffset(parsedDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
+                : version.CreatedAtUtc;
         var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
             new WorkMileageOffer(MileageCandidateSource.Document, mileage, unit, CaseDataCodes.IntakeEvidence,
-                version.Id.ToString("D"), version.FileName, policyKey, policyVersion, now, registration,
-                cameWithInstruction, readingUnit), cancellationToken);
+                version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
+                cameWithInstruction, readingUnit, now), cancellationToken);
         var filled = applied
             ? new Dictionary<string, string>(StringComparer.Ordinal)
             {

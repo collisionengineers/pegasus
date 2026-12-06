@@ -134,6 +134,8 @@ public sealed class WorkMileagePolicyTests
         var state = new WorkMileageState(null, false, false, "AA11AAA");
         Assert.Equal(noRegistration.Id, policy.Decide(state, [noRegistration], Agree).Standing?.Id);
         Assert.Null(policy.Decide(state, [wrongRegistration], Agree).Standing);
+        var formatted = noRegistration with { Id = Guid.NewGuid(), Registration = "AA11 AAA" };
+        Assert.Equal(formatted.Id, policy.Decide(state, [formatted], Agree).Standing?.Id);
     }
 
     private static WorkMileageCandidate Candidate(MileageCandidateSource source, long value) =>
