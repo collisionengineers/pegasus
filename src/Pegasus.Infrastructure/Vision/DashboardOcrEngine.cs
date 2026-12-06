@@ -17,6 +17,7 @@ public sealed class DashboardOcrEngine : IDisposable
     private readonly InferenceSession recognizer;
     private readonly string[] alphabet;
     private sealed record Detected(DashboardTextBox Box, SKPoint TopLeft, SKPoint TopRight, SKPoint BottomLeft);
+    private sealed record GreyCrop(DashboardTextBox Box, byte[] Pixels, int Width, int Height);
 
     public DashboardOcrEngine(byte[] detectionModel, byte[] recognitionModel)
     {
@@ -39,21 +40,10 @@ public sealed class DashboardOcrEngine : IDisposable
             DetectView(image, (int)(image.Width * x), (int)(image.Height * y),
                 (int)(image.Width * (x + 0.6)), (int)(image.Height * (y + 0.6)), 600, boxes);
         var selected = boxes.OrderByDescending(item => (item.Box.Right - item.Box.Left) * (item.Box.Bottom - item.Box.Top)).Take(40).ToArray();
-        var crops = new List<(DashboardTextBox Box, SKBitmap Bitmap)>();
-        try
-        {
-            foreach (var detection in selected)
-            {
-                var crop = PrepareCrop(image, detection);
-                if (crop is not null) crops.Add((detection.Box, crop));
-            }
-
-            return RecognizeCrops(crops);
-        }
-        finally
-        {
-            foreach (var (_, bitmap) in crops) bitmap.Dispose();
-        }
+        var crops = new List<GreyCrop>();
+        foreach (var detection in selected)
+            crops.Add(PrepareCrop(image, detection));
+        return RecognizeCrops(crops);
     }
 
     // OpenCV's default JPEG decode applies EXIF orientation before detection.
@@ -181,36 +171,41 @@ public sealed class DashboardOcrEngine : IDisposable
 
     // The frozen experiment recognizes axis-aligned boxes, not rectified
     // quadrilaterals. Keep the original coordinates and colour-to-grey weights.
-    private static SKBitmap? PrepareCrop(SKBitmap image, Detected detection)
+    private static GreyCrop PrepareCrop(SKBitmap image, Detected detection)
     {
         var box = detection.Box;
         var width = box.Right - box.Left; var height = box.Bottom - box.Top;
-        using var grey = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         var values = new byte[width * height];
+        var histogram = new int[256];
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
         {
             var pixel = image.GetPixel(x + box.Left, y + box.Top);
-            values[y * width + x] = (byte)((pixel.Red * 4899 + pixel.Green * 9617 + pixel.Blue * 1868 + 8192) >> 14);
+            var value = (byte)((pixel.Red * 4899 + pixel.Green * 9617 + pixel.Blue * 1868 + 8192) >> 14);
+            values[y * width + x] = value;
+            histogram[value]++;
         }
 
-        var ordered = values.Order().ToArray();
-        var low = Percentile(ordered, 0.05); var high = Percentile(ordered, 0.95);
-        for (var y = 0; y < height; y++)
-        for (var x = 0; x < width; x++)
-        {
-            var value = (byte)Math.Clamp((values[y * width + x] - low) * 255 / Math.Max(high - low, 1), 0, 255);
-            grey.SetPixel(x, y, new SKColor(value, value, value));
-        }
-
-        // Sample the virtual 3x cubic enlargement without allocating it.
-        return grey.Copy();
+        var low = Percentile(histogram, values.Length, 0.05);
+        var high = Percentile(histogram, values.Length, 0.95);
+        for (var index = 0; index < values.Length; index++)
+            values[index] = (byte)Math.Clamp((values[index] - low) * 255 / Math.Max(high - low, 1), 0, 255);
+        return new GreyCrop(box, values, width, height);
     }
 
-    private static double Percentile(byte[] values, double fraction)
+    private static double Percentile(int[] histogram, int count, double fraction)
     {
-        var position = (values.Length - 1) * fraction; var lower = (int)position;
-        return values[lower] + (values[Math.Min(values.Length - 1, lower + 1)] - values[lower]) * (position - lower);
+        var position = (count - 1) * fraction;
+        var lowerIndex = (int)position; var upperIndex = Math.Min(count - 1, lowerIndex + 1);
+        var lower = 0; var upper = 0; var cumulative = 0; var found = false;
+        for (var value = 0; value < histogram.Length; value++)
+        {
+            cumulative += histogram[value];
+            if (!found && cumulative > lowerIndex) { lower = value; found = true; }
+            if (cumulative > upperIndex) { upper = value; break; }
+        }
+
+        return lower + (upper - lower) * (position - lowerIndex);
     }
 
     private static DenseTensor<float> ImageTensor(SKBitmap image, int width, int height)
@@ -230,7 +225,7 @@ public sealed class DashboardOcrEngine : IDisposable
 
     // Compute the two-stage cubic enlargement and linear reduction on demand,
     // without allocating a bitmap with nine times the source area.
-    private static byte SampleTripleLinear(SKBitmap image, int x, int y, int targetWidth, int targetHeight)
+    private static byte SampleTripleLinear(GreyCrop image, int x, int y, int targetWidth, int targetHeight)
     {
         var virtualWidth = image.Width * 3; var virtualHeight = image.Height * 3;
         var sx = (x + 0.5) * virtualWidth / targetWidth - 0.5;
@@ -245,7 +240,7 @@ public sealed class DashboardOcrEngine : IDisposable
             + (c * (1 - fx) + d * fx) * fy), 0, 255);
     }
 
-    private static byte CubicSample(SKBitmap image, int x, int y)
+    private static byte CubicSample(GreyCrop image, int x, int y)
     {
         var sx = (x + 0.5) / 3 - 0.5; var sy = (y + 0.5) / 3 - 0.5;
         var ix = (int)Math.Floor(sx); var iy = (int)Math.Floor(sy);
@@ -254,7 +249,7 @@ public sealed class DashboardOcrEngine : IDisposable
         for (var dx = -1; dx <= 2; dx++)
         {
             var px = Math.Clamp(ix + dx, 0, image.Width - 1); var py = Math.Clamp(iy + dy, 0, image.Height - 1);
-            total += image.GetPixel(px, py).Red * CubicWeight(sx - ix - dx) * CubicWeight(sy - iy - dy);
+            total += image.Pixels[py * image.Width + px] * CubicWeight(sx - ix - dx) * CubicWeight(sy - iy - dy);
         }
 
         return (byte)Math.Clamp((int)Math.Round(total), 0, 255);
@@ -268,20 +263,20 @@ public sealed class DashboardOcrEngine : IDisposable
             : x < 2 ? a * x * x * x - 5 * a * x * x + 8 * a * x - 4 * a : 0;
     }
 
-    private DashboardTextLine[] RecognizeCrops(List<(DashboardTextBox Box, SKBitmap Bitmap)> crops)
+    private DashboardTextLine[] RecognizeCrops(List<GreyCrop> crops)
     {
-        var sorted = crops.Select((crop, index) => (crop.Box, crop.Bitmap, Index: index))
-            .OrderBy(crop => (double)crop.Bitmap.Width / crop.Bitmap.Height).ToArray();
+        var sorted = crops.Select((crop, index) => (Crop: crop, Index: index))
+            .OrderBy(crop => (double)crop.Crop.Width / crop.Crop.Height).ToArray();
         var output = new DashboardTextLine?[crops.Count];
         for (var first = 0; first < sorted.Length; first += 6)
         {
             var batch = sorted.Skip(first).Take(6).ToArray();
-            var ratio = Math.Max(320.0 / 48, batch.Max(crop => (double)crop.Bitmap.Width / crop.Bitmap.Height));
+            var ratio = Math.Max(320.0 / 48, batch.Max(crop => (double)crop.Crop.Width / crop.Crop.Height));
             var width = (int)(48 * ratio);
             var tensor = new DenseTensor<float>([batch.Length, 3, 48, width]);
             for (var index = 0; index < batch.Length; index++)
             {
-                var image = batch[index].Bitmap;
+                var image = batch[index].Crop;
                 var resizedWidth = Math.Min(width, (int)Math.Ceiling(48.0 * image.Width / image.Height));
                 for (var y = 0; y < 48; y++)
                 for (var x = 0; x < resizedWidth; x++)
@@ -313,7 +308,7 @@ public sealed class DashboardOcrEngine : IDisposable
                 }
 
                 var confidence = scores.Count == 0 ? 0 : Math.Round(scores.Average(), 3);
-                output[batch[index].Index] = new DashboardTextLine(text.ToString(), confidence, batch[index].Box);
+                output[batch[index].Index] = new DashboardTextLine(text.ToString(), confidence, batch[index].Crop.Box);
             }
         }
 
