@@ -49,14 +49,14 @@ public static partial class DocumentMileage
     }
 
     /// <summary>
-    /// Whether the words printed on the figure's own line say it is not a
-    /// reading: an estimated, extrapolated or researched figure, one based on
-    /// MOT data, or an inaccessible odometer. A figure printed alone, "Viewed",
-    /// or "Provided by" (such as from the repairing garage) counts as a reading.
+    /// Whether the words printed after the figure on its own line make it not
+    /// a reading. Only nothing, "Viewed", or "Provided by" (such as by the
+    /// repairing garage) leave it a reading; any other words ("Not Viewed",
+    /// "Extrapolated", "ESTIMATED", "approx", "est.") make it evidence only.
     /// </summary>
     internal static bool QualifierSaysNotAReading(string? qualifier) =>
         !string.IsNullOrWhiteSpace(qualifier)
-        && NotAReadingQualifierRegex().IsMatch(qualifier);
+        && !ReadingQualifierRegex().IsMatch(qualifier.Trim());
 
     /// <summary>
     /// Whether the document says in a sentence that its mileage was not read
@@ -65,23 +65,52 @@ public static partial class DocumentMileage
     internal static bool DocumentSaysNotAReading(string text) =>
         NotAReadingSentenceRegex().IsMatch(text);
 
+    /// <summary>
+    /// Whether the document is one of our own reports, which is never read
+    /// back as a source: it prints the statement of truth's mileage sentence,
+    /// or our e-mail address with the report's Vehicle Data block and its
+    /// Odometer cell (<c>AssessmentReportContract.StatementOfTruth3</c>,
+    /// <c>AssessmentReportWording.CompanyEmail</c> and <c>VehicleDataHeading</c>).
+    /// </summary>
+    internal static bool IsOwnReport(string text) =>
+        OwnReportSentenceRegex().IsMatch(text)
+        || (OwnReportAddressRegex().IsMatch(text)
+            && OwnReportVehicleDataRegex().IsMatch(text)
+            && OwnReportOdometerRegex().IsMatch(text));
+
+    [GeneratedRegex(@"Our\s+valuation\s+is\s+based\s+on\s+the\s+mileage\s+information\s+provided",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex OwnReportSentenceRegex();
+
+    [GeneratedRegex(@"engineers@collisionengineers\.co\.uk",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex OwnReportAddressRegex();
+
+    [GeneratedRegex(@"Vehicle\s+Data", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex OwnReportVehicleDataRegex();
+
+    [GeneratedRegex(@"\bOdometer\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex OwnReportOdometerRegex();
+
     [GeneratedRegex(
         @"(?:\d|\s)(?<unit>kilomet(?:re|er)s?|kms?|miles?|mls|mi)\.?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         100)]
     private static partial Regex TrailingUnitRegex();
 
-    [GeneratedRegex(
-        @"\b(?:estimated?|extrapolated|researched|based\s+on\s+MOT|calculated\s+from\s+(?:online\s+)?MOT|inaccessible)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        100)]
-    private static partial Regex NotAReadingQualifierRegex();
+    [GeneratedRegex(@"^(?:Viewed|Provided\s+by(?:\s+.*)?)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex ReadingQualifierRegex();
 
     [GeneratedRegex(
         @"estimated\s+mileage\s+from\s+the\s+vehicle'?s'?\s+MOT"
             + @"|mileage\s+researched\s+on\s+the\s+MOT\s+website"
             + @"|mileage\s+has\s+been\s+calculated\s+from\s+online\s+MOT"
-            + @"|mileage\s+reading\s+was\s+inaccessible",
+            + @"|mileage\s+reading\s+was\s+inaccessible"
+            // Our own report's sentences for an online-data or average figure
+            // (ReportWording.MileageSentence).
+            + @"|mileage\s+has\s+been\s+calculated\s+from\s+online\s+data"
+            + @"|mileage\s+has\s+been\s+based\s+on\s+average\s+mileage\s+for\s+the\s+vehicle['\u2019]?s\s+age\s+and\s+type",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         100)]
     private static partial Regex NotAReadingSentenceRegex();
