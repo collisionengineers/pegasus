@@ -141,26 +141,36 @@ public sealed class DashboardOcrEngine : IDisposable
         return (double)intersection / Math.Max(1, Math.Min((a.Right - a.Left) * (a.Bottom - a.Top), (b.Right - b.Left) * (b.Bottom - b.Top)));
     }
 
-    // OpenCV INTER_LINEAR uses the requested fx/fy even when the output size
-    // rounds; a generic bitmap resize instead derives a different scale.
+    // OpenCV 5.1's 8-bit INTER_LINEAR path uses 11-bit interpolation
+    // coefficients and a two-stage fixed-point vertical rounding step.
+    // The requested fx/fy remain authoritative even when size rounds.
     private static SKBitmap ResizeLinear(SKBitmap source, int left, int top, int sourceWidth, int sourceHeight,
         int width, int height, double scaleX, double scaleY)
     {
+        const int coefficientScale = 2048;
         var result = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         for (var y = 0; y < height; y++)
         {
-            var sourceY = (y + 0.5) / scaleY - 0.5;
+            var sourceY = (float)((y + 0.5) / scaleY - 0.5);
             var y0 = (int)Math.Floor(sourceY); var fy = sourceY - y0;
+            var beta0 = (int)Math.Round((1f - fy) * coefficientScale);
+            var beta1 = (int)Math.Round(fy * coefficientScale);
             var ya = Math.Clamp(y0, 0, sourceHeight - 1); var yb = Math.Clamp(y0 + 1, 0, sourceHeight - 1);
             for (var x = 0; x < width; x++)
             {
-                var sourceX = (x + 0.5) / scaleX - 0.5;
+                var sourceX = (float)((x + 0.5) / scaleX - 0.5);
                 var x0 = (int)Math.Floor(sourceX); var fx = sourceX - x0;
+                var alpha0 = (int)Math.Round((1f - fx) * coefficientScale);
+                var alpha1 = (int)Math.Round(fx * coefficientScale);
                 var xa = Math.Clamp(x0, 0, sourceWidth - 1); var xb = Math.Clamp(x0 + 1, 0, sourceWidth - 1);
                 var a = source.GetPixel(left + xa, top + ya); var b = source.GetPixel(left + xb, top + ya);
                 var c = source.GetPixel(left + xa, top + yb); var d = source.GetPixel(left + xb, top + yb);
-                byte Blend(byte av, byte bv, byte cv, byte dv) => (byte)Math.Clamp((int)Math.Round(
-                    (av * (1 - fx) + bv * fx) * (1 - fy) + (cv * (1 - fx) + dv * fx) * fy), 0, 255);
+                byte Blend(byte av, byte bv, byte cv, byte dv)
+                {
+                    var upper = av * alpha0 + bv * alpha1;
+                    var lower = cv * alpha0 + dv * alpha1;
+                    return (byte)((((beta0 * (upper >> 4)) >> 16) + ((beta1 * (lower >> 4)) >> 16) + 2) >> 2);
+                }
                 result.SetPixel(x, y, new SKColor(Blend(a.Red, b.Red, c.Red, d.Red),
                     Blend(a.Green, b.Green, c.Green, d.Green), Blend(a.Blue, b.Blue, c.Blue, d.Blue)));
             }
