@@ -1,14 +1,20 @@
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.PhotoCapture;
 
 namespace Pegasus.Infrastructure.Persistence;
 
 public sealed class EfDashboardPhotoLabelLookup(IDbContextFactory<PegasusDbContext> factory) : IDashboardPhotoLabelLookup
 {
-    public async Task<bool> IsDashboardCaptureAsync(Guid assetId, CancellationToken cancellationToken)
+    public async Task<bool> IsDashboardCaptureAsync(IntakeReceipt receipt, Guid assetId, CancellationToken cancellationToken)
     {
         await using var context = await factory.CreateDbContextAsync(cancellationToken);
+        if (await context.PhotoCaptureItems.AsNoTracking().AnyAsync(
+            item => item.IntakeAssetId == assetId && item.Kind == "dashboard", cancellationToken)) return true;
+        if (receipt.SourceIdentity.Channel != IntakeSourceChannel.PhotoCapture
+            || !PhotoCaptureIntakeRules.TryReadMemberToken(receipt.SourceIdentity.ExternalReceiptToken, out var captureId, out var batch, out var ordinal)) return false;
         return await context.PhotoCaptureItems.AsNoTracking().AnyAsync(
-            item => item.IntakeAssetId == assetId && item.Kind == "dashboard", cancellationToken);
+            item => item.CaptureId == captureId && item.Batch == batch && item.Ordinal == ordinal && item.Kind == "dashboard", cancellationToken);
     }
 }
