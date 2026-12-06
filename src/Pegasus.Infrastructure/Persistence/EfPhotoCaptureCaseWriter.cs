@@ -263,10 +263,8 @@ public sealed class EfPhotoCaptureCaseWriter(
     /// <summary>
     /// The fields filled, by name, and the facts among them that were
     /// replaced rather than filled into an empty field. A field fills where the Case holds neither
-    /// an extracted fact nor a confirmed value; a filled mileage brings its
-    /// unit, as a looked-up one does. A typed mileage replaces the DVSA
-    /// estimate, and only that, in its own fact row and its unit's.
-    /// (<see cref="PhotoCaptureCaseFields.Replaces"/>).
+    /// an extracted fact nor a confirmed value. Mileage itself is decided by
+    /// <see cref="WorkMileageWriter"/>.
     /// </summary>
     private static (List<string> Filled, List<ReplacedFact> Replaced) FillCaseData(
         PegasusDbContext context,
@@ -283,27 +281,10 @@ public sealed class EfPhotoCaptureCaseWriter(
         {
             var fact = caseDataFields.Find(item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Fact);
             if (string.IsNullOrWhiteSpace(value)
-                || !PhotoCaptureCaseFields.Replaces(
-                    fieldName,
-                    fact is null ? null : EfCaseDataStore.Source(fact),
+                || !VehicleLookupFillPolicy.Fills(
+                    fact is not null,
                     caseDataFields.Exists(item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Confirmed)))
             {
-                return;
-            }
-
-            if (fact is not null)
-            {
-                // The DVSA estimate's own row takes the typed reading, so the
-                // Case holds one mileage fact.
-                replaced.Add(new ReplacedFact(fact.FieldName, fact.Value, fact.SourceKind, fact.PolicyKey));
-                fact.ValueType = valueType;
-                fact.Value = value.Trim();
-                fact.SourceKind = CaseDataCodes.PhotoLink;
-                fact.SourceIdentity = captureId.ToString("D");
-                fact.SourceLabel = sourceLabel;
-                fact.PolicyKey = PhotoCaptureCaseFields.PolicyKey;
-                fact.PolicyVersion = PhotoCaptureCaseFields.PolicyVersion;
-                filled.Add(fieldName);
                 return;
             }
 
