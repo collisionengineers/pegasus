@@ -29,7 +29,7 @@ public sealed class DashboardMileageParserTests
         var cases = JsonSerializer.Deserialize<Fixture[]>(stream, JsonOptions);
         Assert.NotNull(cases);
         var example = Assert.Single(cases, item => item.Key == key);
-        var result = new DashboardMileageParser().Parse(example.Lines);
+        var result = DashboardMileageParser.Parse(example.Lines);
         if (example.Figure is null)
         {
             Assert.Null(result.Read);
@@ -51,10 +51,9 @@ public sealed class DashboardMileageParserTests
             new("50000 mi", 0.99, new(1, 1, 100, 20)),
             new("70000 mi", 0.99, new(1, 100, 100, 120))
         ];
-        var parser = new DashboardMileageParser();
-        Assert.Equal(DashboardDeclineReason.Ambiguous, parser.Parse(lines).DeclineReason);
-        Assert.Equal(DashboardDeclineReason.NoBand, parser.Parse(lines, requireBand: true).DeclineReason);
-        var checkedResult = parser.Parse(lines, new(49000, 51000), requireBand: true);
+        Assert.Equal(DashboardDeclineReason.Ambiguous, DashboardMileageParser.Parse(lines).DeclineReason);
+        Assert.Equal(DashboardDeclineReason.NoBand, DashboardMileageParser.Parse(lines, requireBand: true).DeclineReason);
+        var checkedResult = DashboardMileageParser.Parse(lines, new(49000, 51000), requireBand: true);
         Assert.Equal(50000, checkedResult.Read?.Figure);
     }
 

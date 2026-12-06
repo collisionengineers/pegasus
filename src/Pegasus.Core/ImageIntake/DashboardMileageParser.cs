@@ -12,7 +12,7 @@ public sealed record DashboardMileageRead(int Figure, DashboardMileageUnit Unit,
 public sealed record DashboardMileageParseResult(DashboardMileageRead? Read, DashboardDeclineReason? DeclineReason);
 
 /// <summary>Frozen display-line rules; the optional band does not establish the source of a figure.</summary>
-public sealed class DashboardMileageParser
+public static class DashboardMileageParser
 {
     private const string Unit = @"(?:miles|mile|mls|mles|mi|kms|km|ml|m)";
     private const string Number = @"(?:[0-9]{4,7}|[0-9]{1,3},[0-9]{3})";
@@ -27,7 +27,7 @@ public sealed class DashboardMileageParser
     private static readonly Regex Trip = new(@"^\s*(?:trip\b|[ab]\s*[:=]?(?=\s|[0-9]))", Options);
 
     // Rules 1-2: input lines, exact grammar, and trip-line exclusion.
-    public DashboardMileageParseResult Parse(
+    public static DashboardMileageParseResult Parse(
         IReadOnlyList<DashboardTextLine> lines,
         DashboardMileageBand? band = null,
         bool requireBand = false)
