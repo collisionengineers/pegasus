@@ -111,30 +111,19 @@ public sealed class IntakeAttachmentTypePolicyTests
         Assert.Null(IntakeAttachmentTypePolicy.FilingType(ExclusiveEngineerReport));
 
     /// <summary>
-    /// An Audaglass report is recognised as an engineer report, so it is filed
-    /// as the instruction's document rather than as a photo sheet: the shape
-    /// of a.PCH26057-p's "ENG REPORT 1-25.pdf" (its photographs listed by file
-    /// name), a total-loss report, and one carrying its totals block.
+    /// Recognising Audaglass reports changes no filed type (operator ruling,
+    /// D31): each shape is filed as before. A report that lists its
+    /// photographs by file name, as a.PCH26057-p's "ENG REPORT 1-25.pdf" and
+    /// the one carrying its totals block do, reads as a photo sheet and is
+    /// Other; the report alone, total loss or not, is an Instruction.
     /// </summary>
     [Theory]
-    [InlineData("photographs")]
-    [InlineData("total-loss")]
-    [InlineData("totals")]
-    public void AnAudaglassReportIsNotAPhotoSheet(string shape)
-    {
-        var report = ThirdPartyReportExtractionTests.AudaglassReport;
-        var text = shape switch
-        {
-            "photographs" => report + "\nImages\nName\nDSC09795.JPG\nUploaded On\n27/10/2026 10:56"
-                + "\nName\nDSC09796.JPG\nUploaded On\n27/10/2026 10:56",
-            "total-loss" => report.Replace(
-                "Market Value £15,170.00", "Market Value £15,170.00 Total loss Yes", StringComparison.Ordinal),
-            "totals" => report + "\n" + ThirdPartyReportExtractionTests.AudaglassTotalsAndPhotographs,
-            _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, null)
-        };
-
-        Assert.Null(IntakeAttachmentTypePolicy.FilingType(text));
-    }
+    [InlineData("report", null)]
+    [InlineData("photographs", DocumentSemanticRole.Other)]
+    [InlineData("total-loss", null)]
+    [InlineData("totals", DocumentSemanticRole.Other)]
+    public void AnAudaglassReportIsFiledAsBefore(string shape, DocumentSemanticRole? filed) =>
+        Assert.Equal(filed, IntakeAttachmentTypePolicy.FilingType(ThirdPartyReportExtractionTests.AudaglassShape(shape)));
 
     [Fact]
     public void TheSamePhotographListWithoutTheAudaglassReportIsOther() =>

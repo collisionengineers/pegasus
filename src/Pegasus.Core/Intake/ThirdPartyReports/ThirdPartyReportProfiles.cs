@@ -347,6 +347,24 @@ public static class ThirdPartyReportProfiles
     private static readonly CompiledSignature[] Compiled =
         [.. SignatureTable.Select(CompiledSignature.Compile)];
 
+    // Recognising an Audaglass report changes no filed type (operator ruling
+    // on the mileage plan, D31), so filing reads the table as it stood before
+    // that family: its own signature does not count, and the photo sheet
+    // signature does not deny its issuer.
+    private static readonly CompiledSignature[] FilingCompiled =
+    [
+        .. SignatureTable
+            .Where(signature => signature.Family != ThirdPartyReportFamily.Audaglass)
+            .Select(signature => string.Equals(signature.Key, ImageEvidenceSignatureKey, StringComparison.Ordinal)
+                ? signature with
+                {
+                    Negative = [.. signature.Negative.Where(negative =>
+                        !string.Equals(negative, AudaglassIssuer, StringComparison.Ordinal))]
+                }
+                : signature)
+            .Select(CompiledSignature.Compile)
+    ];
+
     private static readonly string[] KnownIssuerList =
         SignatureTable
             .Select(signature => signature.Issuer)
@@ -432,11 +450,12 @@ public static class ThirdPartyReportProfiles
 
     /// <summary>
     /// Every signature one document's flattened text
-    /// (<see cref="ThirdPartySourcePage.Flatten"/>) matches, evaluated as
-    /// <see cref="Select"/> evaluates them.
+    /// (<see cref="ThirdPartySourcePage.Flatten"/>) matches for filing: the
+    /// table without the Audaglass family, as it stood before that family was
+    /// recognised.
     /// </summary>
-    internal static IReadOnlyList<ThirdPartyDocumentSignature> MatchingSignatures(string flatDocument) =>
-        [.. Compiled.Where(candidate => candidate.Matches(flatDocument)).Select(candidate => candidate.Signature)];
+    internal static IReadOnlyList<ThirdPartyDocumentSignature> FilingSignatures(string flatDocument) =>
+        [.. FilingCompiled.Where(candidate => candidate.Matches(flatDocument)).Select(candidate => candidate.Signature)];
 
     private static string Document(IReadOnlyList<ThirdPartySourcePage> pages) =>
         string.Join(' ', pages.Select(page => page.Flat));

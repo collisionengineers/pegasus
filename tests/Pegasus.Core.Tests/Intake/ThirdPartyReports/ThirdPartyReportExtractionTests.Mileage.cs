@@ -350,6 +350,38 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Equal("VMG-100001", Value(result, ThirdPartyReportFields.ClaimReference, "your-ref"));
     }
 
+    /// <summary>
+    /// The Audaglass shapes the filing tests use, built from
+    /// <see cref="AudaglassReport"/>.
+    /// </summary>
+    internal static string AudaglassShape(string shape) => shape switch
+    {
+        "report" => AudaglassReport,
+        "photographs" => AudaglassReport + "\nImages\nName\nDSC09795.JPG\nUploaded On\n27/10/2026 10:56"
+            + "\nName\nDSC09796.JPG\nUploaded On\n27/10/2026 10:56",
+        "total-loss" => AudaglassReport.Replace(
+            "Market Value £15,170.00", "Market Value £15,170.00 Total loss Yes", StringComparison.Ordinal),
+        "totals" => AudaglassReport + "\n" + AudaglassTotalsAndPhotographs,
+        _ => throw new ArgumentOutOfRangeException(nameof(shape), shape, null)
+    };
+
+    /// <summary>
+    /// Whatever type an Audaglass report is filed with, its mileage is read
+    /// from the same text.
+    /// </summary>
+    [Theory]
+    [InlineData("report")]
+    [InlineData("photographs")]
+    [InlineData("total-loss")]
+    [InlineData("totals")]
+    public void AudaglassMileageIsReadFromEveryFilingShape(string shape)
+    {
+        var text = AudaglassShape(shape);
+
+        Assert.Equal(ThirdPartyReportFamily.Audaglass, Read(text).Selection.Family);
+        Assert.Equal(40881L, Cells(text).Mileage);
+    }
+
     [Fact]
     public void AudaglassIsOfferedInTheAssessorList() =>
         Assert.Contains("Audaglass Engineering Ltd", ThirdPartyReportProfiles.KnownIssuers);
