@@ -51,6 +51,12 @@ internal static class WorkMileageRejudge
         var stored = await context.WorkMileageCandidates.Where(item => item.WorkId == workId).ToListAsync(cancellationToken);
         stored.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
             && !stored.Exists(existing => existing.Id == item.Id)));
+        var photoAssets = stored.Where(item => item.SourceKind is nameof(MileageCandidateSource.Dashboard) or nameof(MileageCandidateSource.UnlabelledPhoto))
+            .Select(item => Guid.TryParse(item.SourceIdentity, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty).ToArray();
+        var unknownUnitAssets = (await context.DashboardMileageReadings.AsNoTracking()
+            .Where(item => photoAssets.Contains(item.IntakeAssetId) && item.Unit == "Unknown")
+            .Select(item => item.IntakeAssetId).ToListAsync(cancellationToken)).ToHashSet();
         var ids = stored.Select(item => item.Id).ToArray();
         var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => ids.Contains(item.CandidateId))
             .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
@@ -74,6 +80,13 @@ internal static class WorkMileageRejudge
                 || !Enum.TryParse<MileageCheckOutcome>(previous.CheckOutcome, out var outcome)) continue;
             var candidate = new WorkMileageCandidate(item.Id, source, item.Value, WorkMileageWriter.ParseUnit(item.Unit),
                 item.ObservedAtUtc, item.Registration, qualifier, outcome, item.ArrivedWithInstruction);
+            // An inferred unit belongs to the previous check. Start again from
+            // the retained photo's original unit when a lookup changes.
+            if (Guid.TryParse(item.SourceIdentity, out var assetId) && unknownUnitAssets.Contains(assetId))
+            {
+                item.Unit = null;
+                candidate = candidate with { Unit = null };
+            }
             if (source is (MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto)
                 && candidate.Value is > 0 && candidate.Unit is null && (unavailable || notCheckedYet))
             {
