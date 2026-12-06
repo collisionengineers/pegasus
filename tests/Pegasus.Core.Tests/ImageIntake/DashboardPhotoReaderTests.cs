@@ -59,6 +59,7 @@ public sealed class DashboardPhotoReaderTests
     private sealed class FakeLabels : IDashboardPhotoLabelLookup
     {
         public Task<bool> IsDashboardCaptureAsync(IntakeReceipt receipt, Guid assetId, CancellationToken cancellationToken) => Task.FromResult(true);
+        public Task<string?> FindPrincipalCodeAsync(IntakeReceipt receipt, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
     }
 
     private sealed class FakeReadings : IDashboardMileageReadingStore

@@ -14,6 +14,7 @@ public interface IDashboardOcrEngine
 public interface IDashboardPhotoLabelLookup
 {
     Task<bool> IsDashboardCaptureAsync(IntakeReceipt receipt, Guid assetId, CancellationToken cancellationToken);
+    Task<string?> FindPrincipalCodeAsync(IntakeReceipt receipt, CancellationToken cancellationToken);
 }
 
 /// <summary>Read and retain an asset-scoped result; the ladder decides whether it can fill.</summary>
@@ -31,8 +32,9 @@ public sealed class DashboardPhotoReader(
         if (!gate.Enabled) return;
         var prior = await store.FindByAssetAsync(asset.Id, cancellationToken);
         if (prior is not null && string.Equals(prior.ContentHash, asset.ContentHash, StringComparison.OrdinalIgnoreCase)) return;
+        var principal = await labels.FindPrincipalCodeAsync(receipt, cancellationToken);
         var labelled = await labels.IsDashboardCaptureAsync(receipt, asset.Id, cancellationToken)
-            || DashboardPhotoLabels.IsDashboard(null, receipt.InstructionDraft?.SuggestedPrincipalCode, asset.FileName);
+            || DashboardPhotoLabels.IsDashboard(null, principal, asset.FileName);
         DashboardMileageParseResult result;
         try
         {

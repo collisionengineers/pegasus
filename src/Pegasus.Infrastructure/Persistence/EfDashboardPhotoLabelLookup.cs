@@ -7,6 +7,16 @@ namespace Pegasus.Infrastructure.Persistence;
 
 public sealed class EfDashboardPhotoLabelLookup(IDbContextFactory<PegasusDbContext> factory) : IDashboardPhotoLabelLookup
 {
+    public async Task<string?> FindPrincipalCodeAsync(IntakeReceipt receipt, CancellationToken cancellationToken)
+    {
+        var caseId = receipt.CurrentCaseId ?? receipt.DeclaredCaseId;
+        if (caseId is null) return receipt.InstructionDraft?.SuggestedPrincipalCode;
+        await using var context = await factory.CreateDbContextAsync(cancellationToken);
+        return await context.Cases.AsNoTracking().Where(item => item.Id == caseId)
+            .Select(item => item.Principal.Code).SingleOrDefaultAsync(cancellationToken)
+            ?? receipt.InstructionDraft?.SuggestedPrincipalCode;
+    }
+
     public async Task<bool> IsDashboardCaptureAsync(IntakeReceipt receipt, Guid assetId, CancellationToken cancellationToken)
     {
         await using var context = await factory.CreateDbContextAsync(cancellationToken);
