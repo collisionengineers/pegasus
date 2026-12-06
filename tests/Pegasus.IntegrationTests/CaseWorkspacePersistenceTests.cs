@@ -3117,6 +3117,38 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task AReaderVersionThatWithdrawsTheReadingClearsTheSystemMileage()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(rows);
+            await context.SaveChangesAsync();
+        }
+        async Task<bool> OfferAsync(string version, MileageCandidateQualifier qualifier)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var changed = await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, 68000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "fixture-document", "report", "fixture-reader", 1,
+                    now, "AB12CDE", Qualifier: qualifier, ReaderVersion: version), default);
+            await context.SaveChangesAsync();
+            return changed;
+        }
+
+        Assert.True(await OfferAsync("1", MileageCandidateQualifier.Reading));
+        Assert.True(await OfferAsync("2", MileageCandidateQualifier.Estimated));
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var rowsAfter = await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        Assert.Null(CaseDataFieldValues.Accepted(rowsAfter, CaseDataFieldNames.VehicleMileage));
+        Assert.Null(CaseDataFieldValues.Accepted(rowsAfter, CaseDataFieldNames.VehicleMileageUnit));
+    }
+
+    [Fact]
     public async Task ARecordedDashboardCanResolveAConflictingDocumentAgainstTheEstimate()
     {
         await using var harness = await Harness.CreateAsync(database);
