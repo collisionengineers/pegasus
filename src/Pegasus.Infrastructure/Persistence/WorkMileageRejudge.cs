@@ -15,16 +15,9 @@ internal static class WorkMileageRejudge
     {
         var registration = CaseDataFieldWriter.Registration(snapshot);
         if (registration is null || string.Equals(before, registration, StringComparison.OrdinalIgnoreCase)) return;
-        var observation = await context.VehicleLookupObservations.AsNoTracking()
-            .Where(item => item.Request.CaseId == snapshot.Work.CaseId && item.Registration == registration)
-            .OrderByDescending(item => item.RetrievedAtUtc).ThenByDescending(item => item.RecordedAtUtc)
-            .FirstOrDefaultAsync(cancellationToken);
+        var (observation, _) = await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
         if (observation is null) return;
-        var lookup = new VehicleLookupResult(observation.Registration, VehicleLookupOutcome.Current,
-            observation.Provider, observation.ProviderVersion, observation.ResponseIdentity,
-            observation.RetrievedAtUtc, observation.EffectiveAtUtc, observation.SourceObservedAtUtc,
-            null, EfVehicleLookupWorkStore.DeserializeMotTests(observation.MotTestsJson), null,
-            EfVehicleLookupWorkStore.FirstRegisteredOn(observation));
+        var lookup = WorkMileageHistory.Read(observation);
         await ApplyAsync(context, snapshot.Work.CaseId, snapshot.WorkId, snapshot.Fields,
             lookup, observation.Id, now, cancellationToken);
     }
@@ -37,6 +30,17 @@ internal static class WorkMileageRejudge
             .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
             .Select(item => (item.ValueKind, item.Value)));
         if (!string.Equals(registration, lookup.Registration, StringComparison.Ordinal)) return;
+        var unavailable = !WorkMileageHistory.Available(lookup);
+        if (unavailable)
+        {
+            var (previous, _) = await WorkMileageHistory.FindAsync(context, caseId, registration!, cancellationToken);
+            if (previous is not null)
+            {
+                lookup = WorkMileageHistory.Read(previous);
+                observationId = previous.Id;
+                unavailable = false;
+            }
+        }
 
         var stored = await context.WorkMileageCandidates.Where(item => item.WorkId == workId).ToListAsync(cancellationToken);
         stored.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
@@ -50,6 +54,7 @@ internal static class WorkMileageRejudge
 
         var candidates = new List<WorkMileageCandidate>();
         var checks = new Dictionary<Guid, MotMileageRangeCheck>();
+        var unavailableChecks = new HashSet<Guid>();
         foreach (var item in stored)
         {
             var previous = history.Find(entry => entry.CandidateId == item.Id);
@@ -66,14 +71,22 @@ internal static class WorkMileageRejudge
                     || string.Equals(string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
                         registration, StringComparison.Ordinal)))
             {
-                var check = MotMileagePackage.Check(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
-                checks.Add(item.Id, check);
-                candidate = candidate with { Check = check.Outcome switch
+                if (unavailable)
                 {
-                    MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
-                    MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh => MileageCheckOutcome.Failed,
-                    _ => MileageCheckOutcome.CannotCheck
-                } };
+                    unavailableChecks.Add(item.Id);
+                    candidate = candidate with { Check = MileageCheckOutcome.CannotCheck };
+                }
+                else
+                {
+                    var check = MotMileagePackage.Check(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
+                    checks.Add(item.Id, check);
+                    candidate = candidate with { Check = check.Outcome switch
+                    {
+                        MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
+                        MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh => MileageCheckOutcome.Failed,
+                        _ => MileageCheckOutcome.CannotCheck
+                    } };
+                }
             }
             candidates.Add(candidate);
         }
@@ -104,11 +117,12 @@ internal static class WorkMileageRejudge
             var previous = history.Find(item => item.CandidateId == candidate.Id)!;
             checks.TryGetValue(candidate.Id, out var check);
             var status = decision.Standing?.Id == candidate.Id ? "Standing" : "Held";
-            var checkObservation = check is null ? previous.ObservationId : observationId;
-            var verdict = check?.Outcome.ToString() ?? previous.CheckVerdict;
-            var reason = check?.Reason.ToString() ?? previous.CheckReason;
-            var floor = check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
-            var ceiling = check?.CeilingMiles ?? (check is null ? previous.CeilingMiles : null);
+            var missingHistory = unavailableChecks.Contains(candidate.Id);
+            var checkObservation = missingHistory ? null : check is null ? previous.ObservationId : observationId;
+            var verdict = missingHistory ? MotMileageRangeOutcome.CannotCheck.ToString() : check?.Outcome.ToString() ?? previous.CheckVerdict;
+            var reason = missingHistory ? MileageDecisionReason.LookupUnavailable.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
+            var floor = missingHistory ? null : check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
+            var ceiling = missingHistory ? null : check?.CeilingMiles ?? (check is null ? previous.CeilingMiles : null);
             if (previous.Decision == status && previous.CheckOutcome == candidate.Check.ToString()
                 && previous.ObservationId == checkObservation && previous.CheckVerdict == verdict
                 && previous.CheckReason == reason && previous.FloorMiles == floor && previous.CeilingMiles == ceiling) continue;

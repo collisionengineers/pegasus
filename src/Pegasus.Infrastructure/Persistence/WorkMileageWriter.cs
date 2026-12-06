@@ -180,11 +180,15 @@ internal static class WorkMileageWriter
                 || string.Equals(string.Concat(candidate.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
                     registration, StringComparison.Ordinal)))
         {
-            var latestLookup = await context.VehicleLookupObservations.AsNoTracking()
-                .Where(item => item.Request.CaseId == caseId && item.Registration == registration)
-                .OrderByDescending(item => item.RetrievedAtUtc).ThenByDescending(item => item.RecordedAtUtc)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (latestLookup is not null)
+            var (latestLookup, anyLookup) = await WorkMileageHistory.FindAsync(context, caseId, registration, cancellationToken);
+            if (latestLookup is null && anyLookup)
+            {
+                candidate = candidate with { Check = MileageCheckOutcome.CannotCheck };
+                offer = offer with { Check = MileageCheckOutcome.CannotCheck,
+                    CheckReason = MileageDecisionReason.LookupUnavailable.ToString(),
+                    CheckVerdict = MotMileageRangeOutcome.CannotCheck.ToString() };
+            }
+            else if (latestLookup is not null)
             {
                 var history = EfVehicleLookupWorkStore.DeserializeMotTests(latestLookup.MotTestsJson);
                 var firstRegistered = EfVehicleLookupWorkStore.FirstRegisteredOn(latestLookup);

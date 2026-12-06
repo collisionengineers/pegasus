@@ -203,6 +203,36 @@ public sealed class VehicleLookupGapFillTests
         Assert.Equal(testedOn.AddDays(-1_000), estimate.Evidence.Lifetime?.StartedOn);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedLookupUsesEarlierSuccessfulHistoryWhenAvailable(bool earlierSuccess)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        Guid? successfulId = null;
+        if (earlierSuccess)
+        {
+            await RecordLookupAsync(database, caseId);
+            successfulId = (await LatestObservationAsync(database, caseId)).Id;
+        }
+        await RecordLookupAsync(database, caseId, outcome: VehicleLookupOutcome.Unavailable,
+            failure: new VehicleLookupFailure("provider_unavailable", Retryable: true));
+        await using var context = await database.CreateContextAsync();
+        var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 50000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "report", "report", "reader", 1,
+                FixedUtcNow, FixtureRegistration), default);
+        await context.SaveChangesAsync();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceIdentity == "report");
+        var last = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal(successfulId, last.ObservationId);
+        Assert.Equal(earlierSuccess ? "Failed" : "CannotCheck", last.CheckOutcome);
+        if (!earlierSuccess) Assert.Equal("LookupUnavailable", last.CheckReason);
+    }
+
     /// <summary>
     /// An observation recorded before the lifetime interval existed holds an
     /// estimate without that member, and still reads.
@@ -1465,7 +1495,8 @@ public sealed class VehicleLookupGapFillTests
                 TimeSpan.FromMinutes(5),
                 CancellationToken.None));
         // Both providers not finding the vehicle carries no evidence at all.
-        VehicleDetails? vehicle = outcome == VehicleLookupOutcome.NotFound
+        VehicleDetails? vehicle = outcome is VehicleLookupOutcome.NotFound or VehicleLookupOutcome.Throttled
+            or VehicleLookupOutcome.Unavailable or VehicleLookupOutcome.Failed
             ? null
             : new(
                 "RENAULT",
@@ -1478,7 +1509,8 @@ public sealed class VehicleLookupGapFillTests
                 revenueWeightKg,
                 Colour: colour,
                 TaxDueDate: clearTax ? null : FixtureTaxDueDate);
-        IReadOnlyList<MotTestObservation> motTests = outcome == VehicleLookupOutcome.NotFound
+        IReadOnlyList<MotTestObservation> motTests = outcome is VehicleLookupOutcome.NotFound or VehicleLookupOutcome.Throttled
+            or VehicleLookupOutcome.Unavailable or VehicleLookupOutcome.Failed
             ? []
             : motHistory ?? FixtureMotHistory(mileage, clearMot);
         var result = new VehicleLookupResult(

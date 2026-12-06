@@ -767,7 +767,7 @@ internal sealed class EfVehicleLookupWorkStore(
         _ => throw new ArgumentOutOfRangeException(nameof(outcome))
     };
 
-    private static VehicleLookupOutcome ParseOutcome(string outcome) => outcome switch
+    internal static VehicleLookupOutcome ParseOutcome(string outcome) => outcome switch
     {
         "current" => VehicleLookupOutcome.Current,
         "stale" => VehicleLookupOutcome.Stale,
