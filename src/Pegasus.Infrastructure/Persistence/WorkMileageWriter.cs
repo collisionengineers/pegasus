@@ -450,7 +450,8 @@ internal static class WorkMileageWriter
         var current = CaseDataFieldWriter.Registration(snapshot);
         static string? Normalize(string? registration) => registration is null ? null
             : string.Concat(registration.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();
-        if (string.Equals(Normalize(before), Normalize(current), StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(before)
+            || string.Equals(Normalize(before), Normalize(current), StringComparison.Ordinal))
         {
             return;
         }
@@ -465,11 +466,13 @@ internal static class WorkMileageWriter
             {
                 continue;
             }
-            var lastSequence = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
-                .MaxAsync(item => (int?)item.Sequence, cancellationToken) ?? 0;
+            var last = await context.WorkMileageDecisions.AsNoTracking().Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
+            if (last?.Decision == "Withdrawn") continue;
             context.WorkMileageDecisions.Add(new()
             {
-                Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = lastSequence + 1, CheckOutcome = "NotCheckedYet",
+                Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = (last?.Sequence ?? 0) + 1,
+                CheckOutcome = last?.CheckOutcome ?? MileageCheckOutcome.NotCheckedYet.ToString(),
                 Decision = "Withdrawn", DecisionReason = "DifferentRegistration", DecidedAtUtc = now
             });
         }
@@ -530,10 +533,13 @@ internal static class WorkMileageWriter
         {
             foreach (var field in oldFields)
             {
+                if (staffMileage is not null && !CaseDataFieldValues.IsCleared(staffMileage)
+                    && field.FieldName == CaseDataFieldNames.VehicleMileageUnit) continue;
                 context.CaseDataFields.Remove(field);
                 snapshot.Fields.Remove(field);
             }
-            if (CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null)
+            if (staffMileage is null
+                && CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null)
             {
                 RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.DifferentRegistration, now);
             }
