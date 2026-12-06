@@ -102,6 +102,16 @@ public sealed class CreateAuditPersistenceTests
     }
 
     [Fact]
+    public async Task TheSentBoundaryBelongsToEachWork()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("mileage-sent-boundary"), default);
+        await using var context = await harness.ContextAsync();
+        Assert.True(await WorkMileageSentBoundary.HasSentReportAsync(context, harness.CaseId, harness.CaseId, default));
+        Assert.False(await WorkMileageSentBoundary.HasSentReportAsync(context, harness.CaseId, result.AuditWorkId, default));
+    }
+
+    [Fact]
     public async Task CreateAuditCopiesMileageCandidatesAndTheirDecisionsToItsOwnWork()
     {
         await using var harness = await Harness.CreateAsync();

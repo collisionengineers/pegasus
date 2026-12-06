@@ -11248,6 +11248,13 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
         {
             entity.ToTable("WorkMileageCandidates");
             entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).ValueGeneratedOnAdd().HasColumnType("uniqueidentifier");
+            entity.Property(item => item.WorkId).HasColumnType("uniqueidentifier");
+            entity.Property(item => item.Rank).HasColumnType("int");
+            entity.Property(item => item.Value).HasColumnType("bigint");
+            entity.Property(item => item.ObservedAtUtc).HasColumnType("datetimeoffset");
+            entity.Property(item => item.ArrivedWithInstruction).HasColumnType("bit");
+            entity.Property(item => item.PolicyVersion).HasColumnType("int");
             entity.Property(item => item.SourceKind).HasMaxLength(40).IsRequired();
             entity.Property(item => item.SourceIdentity).HasMaxLength(500).IsRequired();
             entity.Property(item => item.Occurrence).HasMaxLength(100).IsRequired();
@@ -11263,6 +11270,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
         {
             entity.ToTable("WorkMileageDecisions");
             entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).ValueGeneratedOnAdd().HasColumnType("uniqueidentifier");
+            entity.Property(item => item.CandidateId).HasColumnType("uniqueidentifier");
+            entity.Property(item => item.ObservationId).HasColumnType("uniqueidentifier");
+            entity.Property(item => item.DecidedAtUtc).HasColumnType("datetimeoffset");
             entity.Property(item => item.CheckOutcome).HasMaxLength(40).IsRequired();
             entity.Property(item => item.CheckReason).HasMaxLength(100);
             entity.Property(item => item.Decision).HasMaxLength(40).IsRequired();

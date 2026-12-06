@@ -852,11 +852,10 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// A mileage with no stated unit is in miles: the page shows Miles and
-    /// the save records no unit of staff's, since nobody chose one (#2109).
+    /// A typed mileage and its unit are recorded together.
     /// </summary>
     [Fact]
-    public async Task ATypedMileageIsInMilesAndRecordsNoUnitOfStaffs()
+    public async Task ATypedMileageRecordsItsMilesUnitTogether()
     {
         using var factory = new IntakeWebApplicationFactory(
             useIntegrationTestAuthentication: true);
@@ -872,7 +871,7 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
             .GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
         Assert.NotNull(data);
         Assert.Equal(51234L, data!.Vehicle.Mileage.Confirmed?.Value);
-        Assert.Null(data.Vehicle.MileageUnit.Confirmed);
+        Assert.Equal("miles", data.Vehicle.MileageUnit.Confirmed?.Value);
         Assert.Null(data.Vehicle.MileageUnit.Fact);
 
         var saved = await GetHtmlAsync(client, $"/Cases/{caseId:D}");
@@ -908,14 +907,14 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
         Assert.Equal(42000L, data!.Vehicle.Mileage.Confirmed?.Value);
         Assert.Equal("kilometres", data.Vehicle.MileageUnit.Confirmed?.Value);
 
-        // Back to Miles is back to the default: staff's unit goes.
+        // Returning to Miles records the selected unit with the staff figure.
         await SaveMileageAsync(client, caseId, "42000", "Changed the odometer unit back to miles.", "miles");
 
         await using var after = factory.Services.CreateAsyncScope();
         var restored = await after.ServiceProvider.GetRequiredService<ICaseDataQueries>()
             .GetAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
         Assert.Equal(42000L, restored!.Vehicle.Mileage.Confirmed?.Value);
-        Assert.Null(restored.Vehicle.MileageUnit.Confirmed);
+        Assert.Equal("miles", restored.Vehicle.MileageUnit.Confirmed?.Value);
     }
 
     /// <summary>

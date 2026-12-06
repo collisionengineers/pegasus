@@ -138,6 +138,26 @@ public sealed class WorkMileagePolicyTests
         Assert.Equal(formatted.Id, policy.Decide(state, [formatted], Agree).Standing?.Id);
     }
 
+    [Fact]
+    public void ACorroboratingDashboardSettlesAFailedDocumentAgainstAnEstimate()
+    {
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 10_000);
+        var document = Candidate(MileageCandidateSource.Document, 20_000) with { Check = MileageCheckOutcome.Failed };
+        var dashboard = Candidate(MileageCandidateSource.Dashboard, 20_000);
+        var decision = new WorkMileagePolicy().Decide(new(estimate, false, false, "AA11AAA"), [document, dashboard], Agree);
+        Assert.Equal(document.Id, decision.Standing?.Id);
+    }
+
+    [Fact]
+    public void TwoPassedDocumentsThatCannotBothBeRightHoldTheBoxEmpty()
+    {
+        var earlier = Candidate(MileageCandidateSource.Document, 10_000);
+        var later = Candidate(MileageCandidateSource.Document, 20_000) with { ObservedAt = First.AddDays(1) };
+        var decision = new WorkMileagePolicy().Decide(new(earlier, false, false, "AA11AAA"), [later], Agree);
+        Assert.Null(decision.Standing);
+        Assert.Equal(MileageDecisionReason.ConflictingReadings, decision.Reason);
+    }
+
     private static WorkMileageCandidate Candidate(MileageCandidateSource source, long value) =>
         new(Guid.NewGuid(), source, value, VehicleMileageUnit.Miles, First, "AA11AAA",
             MileageCandidateQualifier.Reading, MileageCheckOutcome.Passed);

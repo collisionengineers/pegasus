@@ -19,7 +19,9 @@ internal sealed record WorkMileageOffer(
     string? Registration,
     bool ArrivedWithInstruction = false,
     string? OriginalUnitText = null,
-    DateTimeOffset? RecordedAtUtc = null);
+    DateTimeOffset? RecordedAtUtc = null,
+    MileageCandidateQualifier Qualifier = MileageCandidateQualifier.Reading,
+    string? RawText = null);
 
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
@@ -120,7 +122,7 @@ internal static class WorkMileageWriter
         var candidate = new WorkMileageCandidate(
             Guid.NewGuid(), offer.Source, offer.Value, offer.Unit, offer.ObservedAtUtc,
             offer.Registration, offer.Value == 0 && offer.Source == MileageCandidateSource.Document
-                ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
+                ? MileageCandidateQualifier.Zero : offer.Qualifier,
             MileageCheckOutcome.NotCheckedYet, offer.ArrivedWithInstruction);
         var field = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
         var unit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
@@ -172,6 +174,7 @@ internal static class WorkMileageWriter
             Occurrence = offer.PolicyKey,
             Value = candidate.Value,
             Unit = candidate.Unit.ToString(),
+            RawText = offer.RawText,
             ObservedAtUtc = candidate.ObservedAt,
             Qualifier = candidate.Qualifier.ToString(),
             Registration = candidate.Registration,

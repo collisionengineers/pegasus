@@ -665,7 +665,7 @@
     document.addEventListener('input', function (event) {
         var control = event.target;
         if (!editorFor(control)) { return; }
-        if (event.isTrusted && control.name === 'vehicleMileage') {
+        if (event.isTrusted && (control.name === 'vehicleMileage' || control.name === 'vehicleMileageUnit')) {
             mileageRevision += 1;
             var mileageFlag = caseForm().elements.namedItem('mileageTyped');
             if (mileageFlag) { mileageFlag.value = 'true'; }
