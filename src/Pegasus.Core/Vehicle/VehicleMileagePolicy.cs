@@ -25,7 +25,8 @@ public static class VehicleMileagePolicy
             MotTests.Count: 0,
             Mileage: null
         }
-        && (observation.Failure is null || observation.Failure.Code == VehicleLookupFailure.DvsaNotFound)
+        && (observation.Failure is null || observation.Failure.Code == VehicleLookupFailure.DvsaNotFound
+            || observation.Failure.Code.StartsWith("dvla_", StringComparison.Ordinal))
         && registration is not null
         && string.Equals(
             observation.Registration,

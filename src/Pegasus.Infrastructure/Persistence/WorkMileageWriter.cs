@@ -743,7 +743,7 @@ internal static class WorkMileageWriter
         {
             return;
         }
-        var packageReason = estimate is null ? null
+        var packageReason = estimate is null || !WorkMileageHistory.Available(result) ? null
             : CollisionEngineers.MotMileage.VehicleMileagePolicy.NoFillReason(estimate, MotMileagePackage.WidestRangeMiles);
         var reason = packageReason is not null
             && Enum.TryParse<MileageDecisionReason>(packageReason.ToString(), out var parsed)
