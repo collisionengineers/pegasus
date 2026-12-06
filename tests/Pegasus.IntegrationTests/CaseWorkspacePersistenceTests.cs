@@ -3160,6 +3160,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+            snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+                && item.ValueKind == CaseDataCodes.Fact).Value = "BB22BBB";
             await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
             await context.SaveChangesAsync();
         }
