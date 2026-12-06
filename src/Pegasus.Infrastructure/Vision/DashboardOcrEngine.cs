@@ -29,7 +29,7 @@ public sealed class DashboardOcrEngine : IDisposable
 
     public IReadOnlyList<DashboardTextLine> Recognize(ReadOnlyMemory<byte> imageBytes)
     {
-        using var image = SKBitmap.Decode(imageBytes.ToArray());
+        using var image = DecodeOriented(imageBytes);
         if (image is null) return [];
         var boxes = new List<Detected>();
         DetectView(image, 0, 0, image.Width, image.Height, 500, boxes);
@@ -54,6 +54,42 @@ public sealed class DashboardOcrEngine : IDisposable
         {
             foreach (var (_, bitmap) in crops) bitmap.Dispose();
         }
+    }
+
+    // OpenCV's default JPEG decode applies EXIF orientation before detection.
+    private static SKBitmap? DecodeOriented(ReadOnlyMemory<byte> imageBytes)
+    {
+        using var stream = new SKMemoryStream(imageBytes.ToArray());
+        using var codec = SKCodec.Create(stream);
+        if (codec is null) return null;
+        var source = SKBitmap.Decode(codec);
+        if (source is null || codec.EncodedOrigin == SKEncodedOrigin.TopLeft) return source;
+        var origin = codec.EncodedOrigin;
+        var swap = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop
+            or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+        var result = new SKBitmap(swap ? source.Height : source.Width, swap ? source.Width : source.Height,
+            SKColorType.Rgba8888, SKAlphaType.Opaque);
+        try
+        {
+            for (var y = 0; y < result.Height; y++)
+            for (var x = 0; x < result.Width; x++)
+            {
+                var (sx, sy) = origin switch
+                {
+                    SKEncodedOrigin.TopRight => (source.Width - 1 - x, y),
+                    SKEncodedOrigin.BottomRight => (source.Width - 1 - x, source.Height - 1 - y),
+                    SKEncodedOrigin.BottomLeft => (x, source.Height - 1 - y),
+                    SKEncodedOrigin.LeftTop => (y, x),
+                    SKEncodedOrigin.RightTop => (y, source.Height - 1 - x),
+                    SKEncodedOrigin.RightBottom => (source.Width - 1 - y, source.Height - 1 - x),
+                    SKEncodedOrigin.LeftBottom => (source.Width - 1 - y, x),
+                    _ => (x, y)
+                };
+                result.SetPixel(x, y, source.GetPixel(sx, sy));
+            }
+        }
+        finally { source.Dispose(); }
+        return result;
     }
 
     public void Dispose()
