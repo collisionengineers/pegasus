@@ -2333,7 +2333,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
                 ContentHash = hash.ToUpperInvariant(),
                 StorageKey = "test/estimate"
             });
-            context.Add(new CaseDocumentEntity { Id = documentId, CaseId = caseId, Ordinal = 1 });
+            context.Add(new CaseDocumentEntity { Id = documentId, CaseId = caseId, Ordinal = 1, SourceOccurrenceIdentity = "test-estimate-document" });
             context.Add(new DocumentVersionEntity
             {
                 Id = versionId,
@@ -2383,7 +2383,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
                 ContentHash = pictureHash,
                 StorageKey = "test/photo"
             });
-            context.Add(new CaseDocumentEntity { Id = pictureId, CaseId = caseId, Ordinal = 2 });
+            context.Add(new CaseDocumentEntity { Id = pictureId, CaseId = caseId, Ordinal = 2, SourceOccurrenceIdentity = "test-photo-document" });
             context.Add(new DocumentVersionEntity
             {
                 Id = pictureVersionId,
