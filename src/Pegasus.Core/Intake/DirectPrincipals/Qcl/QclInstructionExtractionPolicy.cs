@@ -207,7 +207,7 @@ public sealed partial class QclInstructionExtractionPolicy
     [GeneratedRegex(@"(?im)^\s*Location\s*:?[ \t]*(?<value>.+?)(?=\s+Contact\s+no\s*:|$)", RegexOptions.CultureInvariant, 100)]
     private static partial Regex LocationRegex();
 
-    [GeneratedRegex(@"(?im)^\s*Mileage\s*:?[ \t]*(?<value>[\d,]+(?:\s*(?:miles?|mi))?)", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"(?im)^\s*Mileage\s*:?[ \t]*(?<value>" + DocumentMileage.PrintedValuePattern + ")", RegexOptions.CultureInvariant, 100)]
     private static partial Regex MileageRegex();
 
     [GeneratedRegex(@"(?im)^\s*(?:Accident\s+)?Circumstances?\s*:\s*(?<value>[^\r\n]+)", RegexOptions.CultureInvariant, 100)]

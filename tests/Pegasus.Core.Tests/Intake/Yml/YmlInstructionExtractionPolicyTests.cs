@@ -60,6 +60,20 @@ public sealed class YmlInstructionExtractionPolicyTests
         Assert.Equal("Toyota Corolla", draft.VehicleMake);
     }
 
+    [Fact]
+    public void TheMileageLineOfTheLetterBodyIsForwarded()
+    {
+        var result = Extract(
+            "HD UK Network\nOur Ref: HD1234\n\nDear Sirs,\n\nOur Client: Test Person\n"
+            + "Registration: AB12 CDE\nMileage: 45,000 km\n\nHD UK Network\n");
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal(45_000L, draft.VehicleMileage);
+        Assert.Equal(
+            "45,000 km",
+            Assert.Single(result.Fields, field => field.Name == "Vehicle mileage").SuggestedValue);
+    }
+
     private static InstructionExtractionResult Extract(string text) =>
         new YmlInstructionExtractionPolicy().Extract(
             new(

@@ -95,6 +95,7 @@ public static class CaseOdometer
             case "mile":
             case "miles":
             case "mi":
+            case "mls":
                 unit = CaseOdometerUnit.Miles;
                 return true;
             case "kilometre":
@@ -102,6 +103,7 @@ public static class CaseOdometer
             case "kilometer":
             case "kilometers":
             case "km":
+            case "kms":
                 unit = CaseOdometerUnit.Kilometres;
                 return true;
             default:

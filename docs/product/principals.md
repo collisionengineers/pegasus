@@ -389,6 +389,43 @@ in each policy.
   Address:". The letter asks for a desktop inspection ("arrange an
   inspection") and gives no inspection address.
 
+### Mileage: where it is and how it is identified
+
+The counts are from the production and test-instance Cases surveyed and are
+evidence, not rules. Which figures count as a reading is
+[vehicle checks](vehicle-checks-and-valuations.md)'s.
+
+| Principal | Where the documents print it | What is read |
+| --- | --- | --- |
+| ABRAHAMS | Not found in 6 Cases. | No mileage field. |
+| ALS | Not found in 6 Cases. | No mileage field. |
+| AMS | Not found in 7 Cases. | No mileage field. |
+| AX | Never in the instruction (0 of 87 Cases with text). | No mileage field. |
+| BC | Never in the instruction (0 of 27). | No mileage field. |
+| BLACK | Never in the instruction (0 of 35). | Instruction "Mileage:". |
+| DFD | Never in the instruction (0 of 27). | Instruction "Mileage" line or form field. |
+| FW | Never in the instruction (0 of 53). | Instruction "Insured mileage", "Milage" or "Mileage", with its printed unit. |
+| KBS | Never in the instruction (0 of 43). | Instruction "Mileage:". |
+| KERR | No reading in 5 Cases; one text asks the garage to obtain it, which is not a reading. | No mileage field. |
+| KMR | Not found in 3 Cases. | No mileage field. |
+| MP | Never in the instruction (0 of 25). | Instruction "Mileage:". |
+| OAK | Never in the instruction (0 of 51). Two Cases carry a report figure: "Odometer N" with "calculated from online MOT data" and a consistency report's "Mileage N"; one "Odometer N Miles Provided by the repairing garage". | Instruction "Mileage:" (never populated in those Cases). A figure not marked as read fills nothing. |
+| PARKERS | Not found in the 2 Cases with text. | No mileage field. |
+| PCH | Instruction form "Mileage:" (9 of 248 Cases). Engineer report "Speedo: N Miles" (most Cases); also "Odometer N", "Miles N" and a "VIN Mileage Colour" table. | The form row; the "Speedo:" of a recognised report, unless the document says the figure came from MOT data. The other three layouts are in documents matching no report signature and are not read. |
+| PHOUSE | Not found in 3 Cases. | No mileage field. |
+| PRIVATE | No document text to read (5 Cases). | No profile reading established. |
+| QCL | Never in the instruction (0 of 48). | Instruction "Mileage", with its printed unit. |
+| QDOS | Never in the instruction letter (0 of 527 letter Cases). Companion engineer and bodyshop reports: "Speedo: N Miles", "Odometer N Miles Viewed", "Odometer N", "Odometer: N miles", "Mileage : N Miles", "Current Mileage N". Not readings: a blank, "Extrapolated", "ESTIMATED", "Based On MOT", "Provided by", an MOT-estimate sentence, "Average Mileage Of" and the valuation text's assumed figure. | Those report rows, from every document sent with the instruction; a standalone Audit also reads its recognised original report. |
+| RJS | Never in the instruction (0 of 38). | Instruction "Mileage". |
+| SBL | Never in the instruction (0 of 33). | Instruction "Mileage". |
+| SWADE | No document text to read (1 Case). | No profile reading established. |
+| TEN | Not found in 8 Cases. | No mileage field. |
+| TEST | No document text to read (1 Case). | No profile reading established. |
+| TP | Not found in 2 Cases. | No mileage field. |
+| ULA | Never in the instruction (0 of 21 Cases with text). The repairer's Audatex estimate: "Odometer: N miles"; "Not Known" and "0 miles" are not readings. | The filed-estimate reading of "Odometer:". |
+| WLS | Not found in 1 Case. | No mileage field. |
+| YML | Never in the instruction (0 of 13). | The letter body's "Mileage:" line. |
+
 ### Matching to an existing Case
 
 The match keys are Principal-specific; the shared eliminator, association
@@ -465,10 +502,11 @@ the same Case.
   "Claimant's Vehicle:", "Registration:", "Date of Accident:" or "Accident
   Date:" and the mileage labels. Typographic apostrophes count as `'`.
 - Rows prefixed "TP" (third party) never feed the claimant's fields.
-- A document named as a report (`Bodyshopreport…`, `EngineersReport…`)
-  contributes its "Vehicle:" line as the client vehicle and its "Speedo:" line
-  as mileage only when it carries digits; the instruction letter always
-  outranks it.
+- The instruction's documents and those sent with it, whatever their names,
+  contribute a "Vehicle:" line as the client vehicle and, where it is a
+  [reading](vehicle-checks-and-valuations.md), a mileage from a "Speedo:"
+  column or an "Odometer", "Mileage:" or "Current Mileage" line; the
+  instruction letter always outranks them.
 - Accident circumstances are the paragraph after the letter's consistency
   prompt, up to the next block; Audit letters carry none.
 - Subject facts rank below every document: "Our Ref", "RTA on DD_MM_YYYY" or
