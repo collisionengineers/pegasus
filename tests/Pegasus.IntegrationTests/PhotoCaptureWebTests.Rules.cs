@@ -352,6 +352,7 @@ public sealed partial class PhotoCaptureWebTests
             .Where(item => item.AggregateId == aggregateId && item.EventKind == EfPhotoCaptureCaseWriter.FilledEventType)
             .ToListAsync());
         Assert.NotNull(history.BeforeJson);
+        Assert.Contains("\"mileageChange\":\"Replaced\"", history.AfterJson, StringComparison.Ordinal);
         using var before = JsonDocument.Parse(history.BeforeJson);
         var replaced = before.RootElement.GetProperty("facts").EnumerateArray()
             .ToDictionary(fact => fact.GetProperty("fieldName").GetString()!, fact => fact);

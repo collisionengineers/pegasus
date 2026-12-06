@@ -1220,12 +1220,12 @@ internal sealed class EfDocumentCustodyStore(
                 JsonSerializer.Serialize(new
                 {
                     Documents = retyped.Select(item => new { item.Id, SemanticRole = item.Before.ToString() }),
-                    Fields = filled.ToDictionary(item => item.Key, _ => (string?)null)
+                    Fields = filled.ToDictionary(item => item.Key, item => item.Value.Before)
                 }),
                 JsonSerializer.Serialize(new
                 {
                     Documents = retyped.Select(item => new { item.Id, SemanticRole = reading.HeaderType.ToString() }),
-                    Fields = filled
+                    Fields = filled.ToDictionary(item => item.Key, item => item.Value.After)
                 }),
                 "filed-estimate-reading-v1",
                 now);
@@ -1293,12 +1293,12 @@ internal sealed class EfDocumentCustodyStore(
                 workflow.Case.StandaloneAuditAssessment is { } verdict ? AuditAssessmentCode.Parse(verdict) : null,
                 now,
                 cancellationToken))
-            .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-        // The history lists the mileage it filled beside the cells, empty before.
+            .ToDictionary(item => item.Key, item => (Before: item.Value.Before, After: (string?)item.Value.After), StringComparer.Ordinal);
+        // Keep both the previous and resulting mileage beside the report cells.
         foreach (var (fieldName, value) in await FillReportMileageAsync(
                      context, workflow, workId, version, markedReading, now, cancellationToken))
         {
-            filled[fieldName] = (null, value);
+            filled[fieldName] = value;
         }
         // The report's date is the Audit's Inspection date. A generated report
         // prints it, so one made before this date no longer stands.
@@ -1395,7 +1395,7 @@ internal sealed class EfDocumentCustodyStore(
     /// itself when nothing else is missing. Only a Not ready Case is
     /// re-checked, so a Case past it is never sent back.
     /// </summary>
-    private static Task<Dictionary<string, string>> FillReportMileageAsync(
+    private static Task<Dictionary<string, (string? Before, string? After)>> FillReportMileageAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         Guid workId,
@@ -1411,7 +1411,7 @@ internal sealed class EfDocumentCustodyStore(
             now, cancellationToken);
 
     /// <summary>Offers a document's mileage to the work and rechecks readiness.</summary>
-    private static async Task<Dictionary<string, string>> FillMileageAsync(
+    private static async Task<Dictionary<string, (string? Before, string? After)>> FillMileageAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         Guid workId,
@@ -1430,14 +1430,14 @@ internal sealed class EfDocumentCustodyStore(
     {
         if (reading is null && rawText is null)
         {
-            return new Dictionary<string, string>();
+            return new Dictionary<string, (string? Before, string? After)>();
         }
         var unit = WorkMileageWriter.ParseUnit(readingUnit);
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
         if (snapshot is null)
         {
-            return new Dictionary<string, string>();
+            return new Dictionary<string, (string? Before, string? After)>();
         }
         // The origin receipt's retained bytes identify documents that arrived with the instruction.
         var originReceipt = snapshot.OriginIntakeReceiptId;
@@ -1449,18 +1449,20 @@ internal sealed class EfDocumentCustodyStore(
             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedDate)
                 ? new DateTimeOffset(parsedDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
                 : version.CreatedAtUtc;
+        var mileageBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var unitBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
         var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
             new WorkMileageOffer(MileageCandidateSource.Document, reading, unit, CaseDataCodes.IntakeEvidence,
                 version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
                 cameWithInstruction, readingUnit, now, Qualifier: WorkMileageWriter.ReportQualifier(reading, rawText, notReading),
                 RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
         var filled = applied
-            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            ? new Dictionary<string, (string? Before, string? After)>(StringComparer.Ordinal)
             {
-                [CaseDataFieldNames.VehicleMileage] = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage) ?? string.Empty,
-                [CaseDataFieldNames.VehicleMileageUnit] = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit) ?? string.Empty
+                [CaseDataFieldNames.VehicleMileage] = (mileageBefore, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage)),
+                [CaseDataFieldNames.VehicleMileageUnit] = (unitBefore, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit))
             }
-            : new Dictionary<string, string>();
+            : new Dictionary<string, (string? Before, string? After)>();
         if (applied)
         {
             await EfCaseReportGenerationStore.MarkWorkStaleAsync(
