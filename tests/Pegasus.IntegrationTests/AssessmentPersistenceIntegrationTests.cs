@@ -2140,7 +2140,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         await ledger.ReleaseAsync(key, claim!, CancellationToken.None);
         var second = await ledger.TryClaimAsync(key, actor, now, expires, CancellationToken.None);
         Assert.NotNull(second);
-        await ledger.MarkAnsweredAsync(key, second, 17717m, 15600m, now, CancellationToken.None);
+        await ledger.MarkAnsweredAsync(key, second, 17717m, 15600m, key.GuideMonth, now, CancellationToken.None);
         await ledger.ReleaseAsync(key, second, CancellationToken.None);
         Assert.Null(await ledger.TryClaimAsync(key, actor, now.AddHours(1), now.AddHours(2), CancellationToken.None));
 
@@ -2184,7 +2184,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             if (claim is not null)
             {
                 Assert.NotNull(
-                    await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, at, CancellationToken.None));
+                    await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None));
             }
 
             return claim;
@@ -2308,7 +2308,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     /// </summary>
     [Theory]
     [InlineData(AutomaticRequestKind.GlassesValuation, "2031-04-01")]
-    [InlineData(AutomaticRequestKind.CapValuation, "2031-02-01")]
+    [InlineData(AutomaticRequestKind.CapValuation, "2031-01-01")]
     public async Task ACardFetchedAtTheEndOfAMonthAndSavedInTheNextKeepsItsLink(
         AutomaticRequestKind kind, string cardMonth)
     {
@@ -2324,8 +2324,10 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var key = new GuideValuationFetchKey(caseId, source, new DateOnly(2031, 1, 1), "AB12CDE", 42_000, "miles");
         var claim = await ledger.TryClaimAsync(
             key, harness.EngineerActor, fetchedAt, fetchedAt.AddMinutes(10), CancellationToken.None);
+        // The guide quoted a later month for Glass's; CAP quotes the month it was asked in.
+        var quotedMonth = DateOnly.Parse(cardMonth, System.Globalization.CultureInfo.InvariantCulture);
         var answer = await ledger.MarkAnsweredAsync(
-            key, claim!, 17_000m, 16_000m, fetchedAt, CancellationToken.None);
+            key, claim!, 17_000m, 16_000m, quotedMonth, fetchedAt, CancellationToken.None);
         Assert.NotNull(answer);
 
         // The card the save writes names the answer it was priced from, in the
@@ -2349,6 +2351,48 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
 
         Assert.Equal(1, await harness.Database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseValuations WHERE PricedAtFetchId = '{answer:D}'"));
+    }
+
+    /// <summary>
+    /// An answer fetched for one month is never tied to another month's card,
+    /// whatever its figures: a save that posts the answer id of April's ask with
+    /// May's card of the same figures leaves May's card unlinked.
+    /// </summary>
+    [Fact]
+    public async Task AnAnswerForOneMonthIsNotTiedToAnotherMonthsCard()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var outcome = await harness.AcceptAsync("guide-valuation-other-month-accept-case");
+        var caseId = outcome.Identity.CaseId;
+        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var key = new GuideValuationFetchKey(
+            caseId, ValuationSource.Glasses, new DateOnly(2031, 1, 1), "AB12CDE", 42_000, "miles");
+        var claim = await ledger.TryClaimAsync(
+            key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
+        var april = await ledger.MarkAnsweredAsync(
+            key, claim!, 17_000m, 16_000m, new DateOnly(2031, 4, 1), now, CancellationToken.None);
+
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId,
+            caseId,
+            AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
+            "guide-valuation-other-month-card",
+            new ValuationDetails(
+                ValuationSource.Glasses,
+                new DateOnly(2031, 5, 6),
+                new TimeOnly(11, 30),
+                null,
+                17_000m,
+                16_000m,
+                new DateOnly(2031, 5, 1),
+                april),
+            now,
+            CancellationToken.None));
+
+        Assert.Equal(0, await harness.Database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseValuations WHERE PricedAtFetchId = '{april:D}'"));
     }
 
     /// <summary>
@@ -2376,7 +2420,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             var claim = await ledger.TryClaimAsync(key, actor, at, at.AddMinutes(10), CancellationToken.None);
             return claim is null
                 ? null
-                : await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, at, CancellationToken.None);
+                : await ledger.MarkAnsweredAsync(key, claim, retail, retail - 1000m, key.GuideMonth, at, CancellationToken.None);
         }
 
         var answerA = await AskAsync(a, 17_000m, 0);
@@ -2501,7 +2545,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var month = new DateOnly(2031, 5, 1);
         var key = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, month, "AB12CDE", 42_000, "miles");
         var claim = await ledger.TryClaimAsync(key, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
-        var answerId = await ledger.MarkAnsweredAsync(key, claim!, 17_000m, 16_000m, now, CancellationToken.None);
+        var answerId = await ledger.MarkAnsweredAsync(key, claim!, 17_000m, 16_000m, key.GuideMonth, now, CancellationToken.None);
 
         Assert.True(await store.RecordAutomaticAsync(
             caseId,

@@ -1183,6 +1183,7 @@ public sealed class FetchGuideValuationTests
             string claimToken,
             decimal retailValue,
             decimal tradeValue,
+            DateOnly quotedMonth,
             DateTimeOffset nowUtc,
             CancellationToken cancellationToken)
         {

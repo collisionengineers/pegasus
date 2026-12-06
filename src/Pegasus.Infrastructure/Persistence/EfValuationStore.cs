@@ -902,9 +902,9 @@ public sealed class EfValuationStore(
     /// The answered ask a guide card's figures were fetched by, as the save
     /// carries it (<see cref="ValuationDetails.PricedAtFetchId"/>): the ask must
     /// be the Case's own, for the card's source, answered, and have given the
-    /// figures the card holds. Nothing that can drift is compared: not the
-    /// month (the ask was keyed when it was made, the save is later, and a
-    /// later month's ask is the current month's), and not the vehicle's
+    /// figures the card holds, quoted for the card's own month (the month the
+    /// ask stored when it was answered). Nothing that can drift is compared: not
+    /// the ledger's key month (the save is later than the ask), and not the vehicle's
     /// mileage (the card carries none, and the work's may have moved on, which
     /// is what the link is kept to show). A card whose figures were edited
     /// after the fetch holds none, and an id that does not agree with the card
@@ -918,18 +918,25 @@ public sealed class EfValuationStore(
         CancellationToken cancellationToken)
     {
         if (details.PricedAtFetchId is not { } answerId
+            || details.GuideMonth is not { } month
             || details.RetailValue is not { } retail
             || details.TradeValue is not { } trade)
         {
             return null;
         }
 
+        // The month the guide quoted is stored with the ask, at the ask: the
+        // card must be of that month, so no clock is involved and a month
+        // end between the fetch and the save changes nothing, and an answer
+        // fetched for one month is never tied to another month's card.
+        var quotedMonth = new DateOnly(month.Year, month.Month, 1);
         var source = details.Source.ToString();
         return await context.Set<GuideValuationFetchEntity>().AsNoTracking()
             .Where(row => row.Id == answerId
                 && row.CaseId == caseId
                 && row.Source == source
                 && row.State == GuideValuationFetchModelConfiguration.Answered
+                && row.QuotedMonth == quotedMonth
                 && row.RetailValue == retail
                 && row.TradeValue == trade)
             .Select(row => (Guid?)row.Id)

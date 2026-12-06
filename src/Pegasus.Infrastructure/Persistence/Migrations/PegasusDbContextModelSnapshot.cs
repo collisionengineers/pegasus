@@ -4275,6 +4275,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<DateOnly?>("QuotedMonth")
+                        .HasColumnType("date");
+
                     b.Property<string>("Registration")
                         .IsRequired()
                         .HasMaxLength(32)

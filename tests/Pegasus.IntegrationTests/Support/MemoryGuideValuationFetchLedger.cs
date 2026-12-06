@@ -40,6 +40,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         string claimToken,
         decimal retailValue,
         decimal tradeValue,
+        DateOnly quotedMonth,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {

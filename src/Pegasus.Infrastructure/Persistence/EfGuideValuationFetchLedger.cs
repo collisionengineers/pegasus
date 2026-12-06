@@ -33,6 +33,9 @@ internal sealed class GuideValuationFetchEntity
     public DateTimeOffset? AnsweredAtUtc { get; set; }
     public decimal? RetailValue { get; set; }
     public decimal? TradeValue { get; set; }
+
+    /// <summary>The month the guide quoted the figures for; null on a row written before it was kept.</summary>
+    public DateOnly? QuotedMonth { get; set; }
     public required string ActorSubjectId { get; set; }
 }
 
@@ -68,6 +71,7 @@ internal static class GuideValuationFetchModelConfiguration
             entity.Property(item => item.ActorSubjectId).HasMaxLength(200).IsRequired();
             entity.Property(item => item.RetailValue).HasPrecision(18, 2);
             entity.Property(item => item.TradeValue).HasPrecision(18, 2);
+            entity.Property(item => item.QuotedMonth).HasColumnType("date");
             entity.HasIndex(item => new
             {
                 item.CaseId,
@@ -160,6 +164,7 @@ internal sealed class EfGuideValuationFetchLedger(
         string claimToken,
         decimal retailValue,
         decimal tradeValue,
+        DateOnly quotedMonth,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
@@ -176,7 +181,8 @@ internal sealed class EfGuideValuationFetchLedger(
                     // An answered row holds no claim: it can be asked again.
                     .SetProperty(item => item.ClaimExpiresAtUtc, nowUtc)
                     .SetProperty(item => item.RetailValue, retailValue)
-                    .SetProperty(item => item.TradeValue, tradeValue),
+                    .SetProperty(item => item.TradeValue, tradeValue)
+                    .SetProperty(item => item.QuotedMonth, new DateOnly(quotedMonth.Year, quotedMonth.Month, 1)),
                 cancellationToken);
         return marked == 1
             ? await Matching(context, key).Select(item => (Guid?)item.Id).SingleAsync(cancellationToken)

@@ -9,8 +9,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations;
 /// Each guide valuation ask keeps the figures it answered, and each guide card
 /// keeps the answered ask it was priced by, so a card can be tied to the
 /// mileage it was priced at and asking again at an earlier mileage is allowed.
-/// GuideValuationFetches gains RetailValue and TradeValue (null on a row
-/// written before, which is never asked again); CaseValuations gains
+/// GuideValuationFetches gains RetailValue, TradeValue and QuotedMonth (the
+/// month the guide quoted; null on a row written before, which is never asked
+/// again and never tied to a card); CaseValuations gains
 /// PricedAtFetchId (null on a card written before, which is unknown) and a
 /// filtered index on it; ExternalWorkItems gains WorkId, the work an automatic
 /// request was made for. Additive only: nullable columns and one new index; no
@@ -40,6 +41,12 @@ public partial class GuideValuationAnswersKeepTheirWork : Migration
             scale: 2,
             nullable: true);
 
+        migrationBuilder.AddColumn<DateOnly>(
+            name: "QuotedMonth",
+            table: "GuideValuationFetches",
+            type: "date",
+            nullable: true);
+
         migrationBuilder.AddColumn<Guid>(
             name: "PricedAtFetchId",
             table: "CaseValuations",
@@ -67,6 +74,7 @@ public partial class GuideValuationAnswersKeepTheirWork : Migration
 
         migrationBuilder.DropColumn(name: "WorkId", table: "ExternalWorkItems");
         migrationBuilder.DropColumn(name: "PricedAtFetchId", table: "CaseValuations");
+        migrationBuilder.DropColumn(name: "QuotedMonth", table: "GuideValuationFetches");
         migrationBuilder.DropColumn(name: "TradeValue", table: "GuideValuationFetches");
         migrationBuilder.DropColumn(name: "RetailValue", table: "GuideValuationFetches");
     }
