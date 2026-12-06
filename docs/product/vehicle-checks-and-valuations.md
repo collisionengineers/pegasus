@@ -143,8 +143,22 @@ The filed-estimate reader does not supply its printed registration.
 A candidate identified as estimated, extrapolated, researched, zero or
 blank is not a document reading. While the lookup has not answered, a document can fill unchecked,
 a dashboard reading waits, and a photo-link entry fills an empty box or
-replaces an estimate. The shared package's consistency check and dashboard
-reader are separate work; this change does not enable them.
+replaces an estimate. The dashboard reader remains switched off.
+
+The shared MOT package checks each document, dashboard and photo-link figure
+against the history for its registration at the figure's own date, in its own
+unit. The operator approved: “Floor: last trusted MOT reading less 60 days of
+the car's own driving (minimum 1,000 miles). Ceiling: reading + 1,000 + days x
+the larger of 3 x its usual daily mileage or 60. Cap 300 a day.” When the
+figure is between two MOT readings, the operator chose “Estimate plus the usual
+allowance”: the interpolated estimate plus that allowance, capped at the later
+reading. The package keeps the verdict, reason and bounds. A failed figure
+leaves the box empty unless a dashboard reading settles the conflict. If the
+check cannot answer, the operator chose “Documents yes, dashboard no”: a
+document can fill unchecked, while a dashboard reading needs an agreeing
+document. The work is checked again when an MOT answer arrives and when the
+registration changes; a staff value or clear and the report-sent boundary
+remain protected.
 
 An MOT answer for the lookup's day is an exact reading where that day has a
 usable reading, else the estimate below. A qualified range or abstention
