@@ -44,7 +44,8 @@ internal static class WorkMileageWriter
         var unit = string.IsNullOrWhiteSpace(unitText) ? VehicleMileageUnit.Miles : ParseUnit(unitText);
         var source = SourceOf(field);
         var observedAt = source == MileageCandidateSource.Document ? snapshot.OriginReceivedAtUtc ?? now : now;
-        var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, observedAt, registration,
+        var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, observedAt,
+            source == MileageCandidateSource.Document ? null : registration,
             source == MileageCandidateSource.Document && value == 0 ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
             MileageCheckOutcome.NotCheckedYet, ArrivedWithInstruction: true);
         var decision = WorkMileagePolicy.Decide(new(null, false, false, registration), [candidate],
@@ -55,7 +56,7 @@ internal static class WorkMileageWriter
             Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = source.ToString(), Rank = WorkMileagePolicy.GetRank(source),
             SourceIdentity = field.SourceIdentity, DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
             Occurrence = field.PolicyKey, Value = value, Unit = unit.ToString(),
-            ObservedAtUtc = observedAt, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
+            ObservedAtUtc = observedAt, Qualifier = candidate.Qualifier.ToString(), Registration = candidate.Registration,
             ArrivedWithInstruction = true, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
         });
         context.WorkMileageDecisions.Add(new()
@@ -193,7 +194,8 @@ internal static class WorkMileageWriter
                     Occurrence = string.Create(CultureInfo.InvariantCulture, $"legacy:{standing.Value}:{standing.Unit}"),
                     Value = standing.Value, Unit = standing.Unit?.ToString(),
                     ObservedAtUtc = sourceTime, Qualifier = MileageCandidateQualifier.Reading.ToString(),
-                    Registration = registration, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
+                    Registration = standing.Source == MileageCandidateSource.Document ? null : registration,
+                    PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
                 };
                 context.WorkMileageCandidates.Add(local);
                 context.WorkMileageDecisions.Add(new()
@@ -480,8 +482,8 @@ internal static class WorkMileageWriter
             .ToListAsync(cancellationToken);
         foreach (var candidate in candidates)
         {
-            if (!string.Equals(Normalize(candidate.Registration), Normalize(before), StringComparison.Ordinal)
-                && !string.IsNullOrWhiteSpace(candidate.Registration))
+            if (string.IsNullOrWhiteSpace(candidate.Registration)
+                || !string.Equals(Normalize(candidate.Registration), Normalize(before), StringComparison.Ordinal))
             {
                 continue;
             }
@@ -505,15 +507,26 @@ internal static class WorkMileageWriter
             && IsStaffConfirmed(item));
         var staffUnit = snapshot.Fields.FirstOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && IsStaffConfirmed(item));
+        if (staffMileage is not null && CaseDataFieldValues.IsCleared(staffMileage))
+        {
+            context.CaseDataFields.Remove(staffMileage);
+            snapshot.Fields.Remove(staffMileage);
+            staffMileage = null;
+            if (staffUnit is not null && CaseDataFieldValues.IsCleared(staffUnit))
+            {
+                context.CaseDataFields.Remove(staffUnit);
+                snapshot.Fields.Remove(staffUnit);
+                staffUnit = null;
+            }
+        }
         WorkMileageCandidateEntity? selected = null;
         WorkMileageDecisionEntity? selectedLast = null;
         if (staffMileage is null && !await WorkMileageSentBoundary.HasSentReportAsync(
             context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken))
         {
-            // Only evidence for the corrected registration survives. Evidence
-            // with no registration belonged to the instruction for the old car.
-            var remaining = candidates.Where(item => !string.IsNullOrWhiteSpace(item.Registration)
-                && !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)).ToArray();
+            // D18: a document naming no registration remains eligible.
+            var remaining = candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
+                || !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)).ToArray();
             var ids = remaining.Select(item => item.Id).ToArray();
             var decisions = await context.WorkMileageDecisions.AsNoTracking()
                 .Where(item => ids.Contains(item.CandidateId)).OrderByDescending(item => item.Sequence)
