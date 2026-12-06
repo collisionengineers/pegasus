@@ -6,11 +6,10 @@ namespace Pegasus.Core.Assessment;
 public enum GuideCardPricedAt
 {
     /// <summary>
-    /// Not known, and so neither current nor out of date: no answered ask of
-    /// the work gave exactly this card's figures (a card typed by hand or
-    /// edited after its fetch, a card another work copied, a card from before
-    /// the ledger kept the work and the figures), or the work holds no mileage,
-    /// or a mileage unit that cannot be read.
+    /// Not known, and so neither current nor out of date: no answered ask is
+    /// tied to this card (a card typed by hand or edited after its fetch, a
+    /// card from before the ledger kept the figures), or the work holds no
+    /// mileage, or a mileage unit that cannot be read.
     /// </summary>
     Unknown,
 
@@ -34,16 +33,16 @@ public sealed record GuideCardPricing(
 /// <summary>
 /// Whether a guide card was priced at the mileage its work holds now (D8: "if
 /// the mileage changes the next action on the case should be advising it and
-/// offering a re-lookup"). A card is tied to the ask that priced it by its
-/// work, source, guide month and figures: the latest answered ask of the work
-/// that gave exactly those figures. A card nothing ties is
+/// offering a re-lookup"). A card is tied to the ask that priced it by the
+/// link the ledger stores when the card's figures are written or returned
+/// (<see cref="GuideValuationAnswer.CardIds"/>). A card nothing ties is
 /// <see cref="GuideCardPricedAt.Unknown"/>, never assumed current or out of
 /// date. Mileages are compared in whole miles, as a provider is asked for them.
 /// </summary>
 public static class GuideValuationPricingPolicy
 {
     /// <param name="card">A guide card of the work.</param>
-    /// <param name="answers">The work's answered asks, oldest first (<see cref="IGuideValuationFetchLedger.AnswersAsync"/>).</param>
+    /// <param name="answers">The Case's answered asks (<see cref="IGuideValuationFetchLedger.AnswersAsync"/>).</param>
     /// <param name="workMileage">The work's accepted mileage; null when it holds none.</param>
     /// <param name="workUnit">The unit of <paramref name="workMileage"/>; null reads as miles.</param>
     public static GuideCardPricing Of(
@@ -55,19 +54,12 @@ public static class GuideValuationPricingPolicy
         ArgumentNullException.ThrowIfNull(card);
         ArgumentNullException.ThrowIfNull(answers);
         var details = card.Details;
-        if (!ValuationSources.IsGuide(details.Source)
-            || details.GuideMonth is not { } month
-            || details.RetailValue is not { } retail
-            || details.TradeValue is not { } trade)
+        if (!ValuationSources.IsGuide(details.Source))
         {
             return new(details.Source, GuideCardPricedAt.Unknown);
         }
 
-        var answer = GuideValuationFetchPolicy.LatestOf(answers
-            .Where(item => item.Source == details.Source
-                && item.GuideMonth == new DateOnly(month.Year, month.Month, 1)
-                && item.RetailValue == retail
-                && item.TradeValue == trade));
+        var answer = answers.FirstOrDefault(item => item.CardIds.Contains(card.ValuationId));
         if (answer is null)
         {
             return new(details.Source, GuideCardPricedAt.Unknown);
@@ -166,7 +158,7 @@ public sealed class ListValuationsToAskAgain(
             return [];
         }
 
-        var answers = await _ledger.AnswersAsync(caseId, work, cancellationToken);
+        var answers = await _ledger.AnswersAsync(caseId, cancellationToken);
         return GuideValuationPricingPolicy.ToAskAgain(
             cards, answers, FetchGuideValuation.AcceptedMileage(data), FetchGuideValuation.AcceptedMileageUnit(data));
     }

@@ -161,6 +161,14 @@ internal sealed class EfAutomaticRequestStore(
     public async Task<bool> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // The work the request is made for is the Case's current work as it
+        // starts, which is the work its ask values; the work that is current
+        // when it settles may be another.
+        var caseId = await context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
+            .Select(item => item.CaseId)
+            .SingleOrDefaultAsync(cancellationToken);
+        Guid? workId = caseId == Guid.Empty ? null : await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
         // Processing is never picked again: if the host stops while the
         // provider answers, the request is not asked a second time.
         return await context.ExternalWorkItems
@@ -171,6 +179,7 @@ internal sealed class EfAutomaticRequestStore(
                 setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Processing)
                     .SetProperty(item => item.AttemptCount, item => item.AttemptCount + 1)
+                    .SetProperty(item => item.WorkId, workId)
                     .SetProperty(item => item.DueAtUtc, nowUtc),
                 cancellationToken) == 1;
     }
@@ -190,8 +199,8 @@ internal sealed class EfAutomaticRequestStore(
             .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
             .Select(item => item.CaseId)
             .SingleOrDefaultAsync(cancellationToken);
-        // The work the request was made for is the Case's current work as it
-        // settles; a request settled unasked records the work too.
+        // The work the request was made for is the one it began on; a request
+        // settled unasked, which never began, records the Case's current work.
         Guid? workId = caseId is { } id
             ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
             : null;
@@ -205,7 +214,7 @@ internal sealed class EfAutomaticRequestStore(
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Completed)
                     .SetProperty(item => item.FailureCode, code)
                     .SetProperty(item => item.FailureReason, reason)
-                    .SetProperty(item => item.WorkId, workId)
+                    .SetProperty(item => item.WorkId, item => item.WorkId ?? workId)
                     .SetProperty(item => item.CompletedAtUtc, nowUtc),
                 cancellationToken);
     }
@@ -299,9 +308,10 @@ internal sealed class EfAutomaticRequestStore(
 
     /// <summary>
     /// Whether a file that arrived with the Case has no reading outcome yet:
-    /// a current, confirmed version of the Case's own documents, found by the
-    /// hash of its bytes among the files of the receipt that created the Case
-    /// (as the original report is found), whose
+    /// a current, not removed version of the Case's own documents (not a
+    /// picture: while the dashboard reader is off a picture counts as read),
+    /// still filing or filed, found by the hash of its bytes among the files of
+    /// the receipt that created the Case (as the original report is found), whose
     /// <see cref="DocumentVersionEntity.IsRecognisedEstimate"/> is still null.
     /// That is the one durable per-file reading outcome there is; the Worker's
     /// estimate recognition records it for every such version, whatever the
@@ -338,7 +348,10 @@ internal sealed class EfAutomaticRequestStore(
             join document in context.Set<CaseDocumentEntity>().AsNoTracking()
                 on version.DocumentId equals document.Id
             where occurrence.CaseId == workflow.CaseId
-                && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                // A file still being filed is not yet read; one that failed to
+                // file never will be, and so is not waited for.
+                && version.CustodyStatus != DocumentCustodyStatus.Failed
+                && occurrence.SemanticRole != DocumentSemanticRole.Image
                 && version.IsCurrent
                 && !version.IsLogicallyRemoved
                 && version.IsRecognisedEstimate == null

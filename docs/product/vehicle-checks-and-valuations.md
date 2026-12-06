@@ -20,7 +20,8 @@ outcome, the settlement) is in
 - Run Experian check writes approved wording into the Vehicle history text,
   which the report prints verbatim.
 - Get valuation asks a paid guide source once for each registration and
-  mileage its work's latest answer was not asked at; Glass's, Brego and Cazana also file their own
+  mileage, and again at an earlier mileage once the card has moved on to a
+  later answer; Glass's, Brego and Cazana also file their own
   PDF report and fill an empty VIN, CAP files neither.
 - A plate read from a photograph is a suggestion until a person confirms
   it, except a confident unambiguous read at the 0.80 bar.
@@ -335,20 +336,24 @@ directly.
 
 ### Asking once, and asking again
 
-A source is not asked again for the registration and mileage its work's latest
-answer was asked at, whoever presses, so a repeated press costs nothing. The
-mileage may change in any order: asking again at the new mileage is allowed,
-and so is asking at an earlier mileage again once a later one has been asked.
-"We need to make sure this is allowed on valuations as well when the mileage
-changes" (operator, 6 December 2026).
+A source is not asked again for a registration and mileage it has answered,
+whoever presses, so a repeated press costs nothing. The mileage may change in
+any order: asking again at the new mileage is allowed, and so is asking at an
+earlier mileage again once the Case's card has moved on to a later answer (A,
+then B, then A). "We need to make sure this is allowed on valuations as well
+when the mileage changes" (operator, 6 December 2026). An answer nobody saved,
+the answer the card holds, and an ask at a mileage that has not changed (on
+either work) are not asked again, as before.
 
-- The ledger keeps every answer, for the Case's work, source and guide month,
-  with the registration, the mileage and its unit the ask was made at and the
-  retail and trade figures that came back. The ask a press repeats is the
-  work's own latest answer. A work with none of its own, such as an Audit
-  that copied the Inspection's cards, takes the Case's latest, so a copied
-  card is not paid for twice; once it has asked, the work is held to its own
-  answers only.
+- The ledger keeps one row for each Case, source, guide month, registration and
+  mileage (as it always has), with its unit and the retail and trade figures
+  that came back. Asking a key again takes its row over and replaces its
+  figures; the row is never removed, and a failed ask leaves the old answer.
+- A card is tied to the answer its figures came from when the Case save
+  records them, or when a later ask gives the card's own figures again. The
+  card is then the answer's card. A key is asked again only once a card of the
+  Case, for the source and month, is tied to a later answer than its own.
+  An answer from before the ledger kept the figures is never asked again.
 - A month after the current one counts as the current month's ask, and every
   CAP ask is the current month's.
 - Only an answer with figures uses the ask. A source that cannot answer, or
@@ -361,12 +366,13 @@ changes" (operator, 6 December 2026).
 
 ### What a card was priced at
 
-A card is tied to the ask that priced it by its work, source, guide month and
-figures: the work's latest answer that gave exactly the card's retail and
-trade figures. Its mileage and unit are what the card was priced at. A card
-nothing ties is unknown, never assumed current or out of date: a card typed
-by hand or changed after its fetch, a card another work copied, a card from
-before the ledger kept the work and the figures.
+A card is tied to the ask that priced it by a link stored on the card when
+its figures are recorded (or returned again by an ask): the answer the card's
+retail and trade figures came from. Its mileage and unit are what the card was
+priced at. A card nothing ties is unknown, never assumed current or out of
+date: a card typed by hand or changed after its fetch (changing the figures
+unties it), and a card from before the ledger kept the figures. A work that
+copies its cards (an Audit) copies the link.
 
 A latest card of a source is priced at another mileage when its priced mileage
 and the work's accepted mileage, both in whole miles, differ. This is carried
@@ -485,15 +491,17 @@ beside the automatic lookup: one per source per Case, ever.
   mileage the lookup fills is the one valued, and while anyone holds the
   Case's edit lease. Waiting requests are read again each minute.
 - It also waits for the files that arrived with the Case to be read: a
-  current, confirmed version of a file of the receipt that created the Case
-  (found by the hash of its bytes) whose reading outcome is still empty
-  holds the request. The outcome is the Worker's estimate recognition
+  current version, still filing or filed, of a file of the receipt that
+  created the Case (found by the hash of its bytes) whose reading outcome is
+  still empty holds the request. While the dashboard reader is off, a picture
+  counts as read: nothing waits on it. The outcome is the Worker's estimate recognition
   (`IsRecognisedEstimate`, recorded for every such version whatever the
   file). "Wait until the documents and pictures that arrived with the Case
   have been read (minutes, not days), then ask on whatever figure stands"
-  (operator, 6 December 2026). The wait is bounded: each such wait is
-  counted in the request's attempt count and, after ten one-minute waits, the
-  request asks on whatever figure stands. A file that cannot be read never
+  (operator, 6 December 2026). The wait is bounded: "10 minutes": ten one-minute
+  checks, counted in the request's attempt count, then the valuation is asked
+  (operator, 6 December 2026). If a document read later changes the mileage,
+  the valuation is marked as priced at a different mileage (D20). A file that cannot be read never
   gets an outcome, and a file filed later, such as a late photo link or
   report, never holds the request.
 - Its card is recorded as system work: the Case version advances and the

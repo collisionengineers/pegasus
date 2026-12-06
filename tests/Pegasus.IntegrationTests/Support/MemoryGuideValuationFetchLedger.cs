@@ -6,15 +6,12 @@ namespace Pegasus.IntegrationTests.Support;
 
 /// <summary>
 /// The guide valuation ask ledger's contract in memory, for a host whose Case
-/// is a recording fake with no Cases row for the ledger's key: one live claim
-/// per work, source and month, and every answer kept, as the database holds
-/// them. A work is the key's selector, the Case's own id for the primary work.
+/// is a recording fake with no Cases row for the ledger's key and no cards: a
+/// key is one row, and an answered key is not asked again.
 /// </summary>
 internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedger
 {
-    private static readonly Guid CurrentWork = new("c0c0c0c0-0000-0000-0000-000000000001");
-
-    private readonly List<Row> rows = [];
+    private readonly Dictionary<GuideValuationFetchKey, (string Token, bool Answered, DateTimeOffset Expires)> rows = [];
     private readonly Lock gate = new();
 
     public Task<string?> TryClaimAsync(
@@ -24,26 +21,16 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         DateTimeOffset claimExpiresAtUtc,
         CancellationToken cancellationToken)
     {
+        key = key with { Work = CaseWorkSelector.Current };
         lock (gate)
         {
-            var live = rows.Find(row => !row.Answered && SameSlot(row.Key, key));
-            if (live is not null)
-            {
-                if (live.Expires > nowUtc)
-                {
-                    return Task.FromResult<string?>(null);
-                }
-
-                rows.Remove(live);
-            }
-
-            if (GuideValuationFetchPolicy.Repeats(key, WorkOf(key.CaseId, key.Work), AnswersOf(key.CaseId, null)))
+            if (rows.TryGetValue(key, out var row) && (row.Answered || row.Expires > nowUtc))
             {
                 return Task.FromResult<string?>(null);
             }
 
             var token = Guid.NewGuid().ToString("N");
-            rows.Add(new Row(key, token, false, claimExpiresAtUtc, null, null, null));
+            rows[key] = (token, false, claimExpiresAtUtc);
             return Task.FromResult<string?>(token);
         }
     }
@@ -56,18 +43,12 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
+        key = key with { Work = CaseWorkSelector.Current };
         lock (gate)
         {
-            var index = rows.FindIndex(row => row.Key == key && row.Token == claimToken && !row.Answered);
-            if (index >= 0)
+            if (rows.TryGetValue(key, out var row) && row.Token == claimToken)
             {
-                rows[index] = rows[index] with
-                {
-                    Answered = true,
-                    Retail = retailValue,
-                    Trade = tradeValue,
-                    AnsweredAt = nowUtc,
-                };
+                rows[key] = row with { Answered = true };
             }
         }
 
@@ -76,56 +57,18 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
 
     public Task ReleaseAsync(GuideValuationFetchKey key, string claimToken, CancellationToken cancellationToken)
     {
+        key = key with { Work = CaseWorkSelector.Current };
         lock (gate)
         {
-            rows.RemoveAll(row => row.Key == key && row.Token == claimToken && !row.Answered);
+            if (rows.TryGetValue(key, out var row) && row.Token == claimToken && !row.Answered)
+            {
+                rows.Remove(key);
+            }
         }
 
         return Task.CompletedTask;
     }
 
-    public Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(
-        Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
-    {
-        lock (gate)
-        {
-            return Task.FromResult<IReadOnlyList<GuideValuationAnswer>>(
-                [.. AnswersOf(caseId, WorkOf(caseId, work)).OrderBy(answer => answer.AnsweredAtUtc)]);
-        }
-    }
-
-    private static bool SameSlot(GuideValuationFetchKey left, GuideValuationFetchKey right) =>
-        left.CaseId == right.CaseId
-        && left.Work == right.Work
-        && left.Source == right.Source
-        && left.GuideMonth == right.GuideMonth;
-
-    private static Guid WorkOf(Guid caseId, CaseWorkSelector work) =>
-        work == CaseWorkSelector.Primary ? caseId : CurrentWork;
-
-    private List<GuideValuationAnswer> AnswersOf(Guid caseId, Guid? workId) =>
-        [
-            .. rows
-                .Where(row => row.Answered && row.Key.CaseId == caseId
-                    && (workId is null || WorkOf(caseId, row.Key.Work) == workId))
-                .Select(row => new GuideValuationAnswer(
-                    WorkOf(caseId, row.Key.Work),
-                    row.Key.Source,
-                    row.Key.GuideMonth,
-                    row.Key.Registration,
-                    row.Key.Mileage,
-                    row.Key.MileageUnit,
-                    row.Retail,
-                    row.Trade,
-                    row.AnsweredAt!.Value)),
-        ];
-
-    private sealed record Row(
-        GuideValuationFetchKey Key,
-        string Token,
-        bool Answered,
-        DateTimeOffset Expires,
-        decimal? Retail,
-        decimal? Trade,
-        DateTimeOffset? AnsweredAt);
+    public Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(Guid caseId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<GuideValuationAnswer>>([]);
 }

@@ -2936,6 +2936,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<long?>("Mileage")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid?>("PricedAtFetchId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset>("RecordedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -2964,6 +2967,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PricedAtFetchId")
+                        .HasFilter("[PricedAtFetchId] IS NOT NULL");
 
                     b.HasIndex("WorkId", "Date", "Time");
 
@@ -4292,16 +4298,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
-                    b.Property<Guid?>("WorkId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.HasKey("Id");
 
-                    b.HasIndex("CaseId", "WorkId", "Source", "GuideMonth")
-                        .IsUnique()
-                        .HasFilter("[State] = N'Asking' AND [WorkId] IS NOT NULL");
-
-                    b.HasIndex("CaseId", "WorkId", "Source", "GuideMonth", "AnsweredAtUtc");
+                    b.HasIndex("CaseId", "Source", "GuideMonth", "Registration", "Mileage", "MileageUnit")
+                        .IsUnique();
 
                     b.ToTable("GuideValuationFetches", null, t =>
                         {

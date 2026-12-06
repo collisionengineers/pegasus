@@ -1,25 +1,24 @@
 using Pegasus.Core.Assessment;
-using Pegasus.Core.Cases;
 
 namespace Pegasus.Core.Tests.Assessment;
 
 /// <summary>
 /// Whether a guide card was priced at the mileage its work holds now (D8: "if
 /// the mileage changes the next action on the case should be advising it and
-/// offering a re-lookup"): a card is tied to its ask by work, source, month
-/// and figures, and one nothing ties is unknown, never current or out of date.
+/// offering a re-lookup"): a card is tied to its ask by the link the ledger
+/// stores, and one nothing ties is unknown, never current or out of date.
 /// </summary>
 public sealed class GuideValuationPricingTests
 {
-    private static readonly Guid Work = Guid.NewGuid();
     private static readonly DateOnly Month = new(2031, 5, 1);
     private static readonly DateTimeOffset First = new(2031, 5, 10, 9, 0, 0, TimeSpan.Zero);
 
     [Fact]
     public void ACardPricedAtTheMileageTheWorkHoldsIsCurrent()
     {
-        var pricing = GuideValuationPricingPolicy.Of(
-            Card(ValuationSource.Glasses, 17717m, 15600m), [Answer(ValuationSource.Glasses, 69000)], 69000, null);
+        var card = Card(ValuationSource.Glasses, 17717m, 15600m);
+
+        var pricing = GuideValuationPricingPolicy.Of(card, [Answer(ValuationSource.Glasses, 69000, card)], 69000, null);
 
         Assert.Equal(GuideCardPricedAt.SameMileage, pricing.State);
         Assert.Equal(69000, pricing.PricedMileage);
@@ -28,8 +27,9 @@ public sealed class GuideValuationPricingTests
     [Fact]
     public void ACardPricedAtAnotherMileageThanTheWorkHoldsNowIsOutOfDate()
     {
-        var pricing = GuideValuationPricingPolicy.Of(
-            Card(ValuationSource.Glasses, 17717m, 15600m), [Answer(ValuationSource.Glasses, 69000)], 71500, null);
+        var card = Card(ValuationSource.Glasses, 17717m, 15600m);
+
+        var pricing = GuideValuationPricingPolicy.Of(card, [Answer(ValuationSource.Glasses, 69000, card)], 71500, null);
 
         Assert.Equal(GuideCardPricedAt.OtherMileage, pricing.State);
         Assert.Equal(69000, pricing.PricedMileage);
@@ -44,65 +44,40 @@ public sealed class GuideValuationPricingTests
     public void MileagesAreComparedInWholeMiles(
         long pricedMileage, string? pricedUnit, long workMileage, string? workUnit, GuideCardPricedAt expected)
     {
+        var card = Card(ValuationSource.Glasses, 17717m, 15600m);
+
         var pricing = GuideValuationPricingPolicy.Of(
-            Card(ValuationSource.Glasses, 17717m, 15600m),
-            [Answer(ValuationSource.Glasses, pricedMileage, pricedUnit ?? string.Empty)],
-            workMileage,
-            workUnit);
+            card, [Answer(ValuationSource.Glasses, pricedMileage, card, pricedUnit ?? string.Empty)], workMileage, workUnit);
 
         Assert.Equal(expected, pricing.State);
     }
 
     /// <summary>A card nothing ties to an ask is unknown: it is not assumed current, and it is not flagged.</summary>
     [Theory]
-    [InlineData("edited figures")]
-    [InlineData("another source")]
-    [InlineData("another month")]
+    [InlineData("tied to another card")]
     [InlineData("no answers")]
     [InlineData("answer kept no figures")]
     [InlineData("no mileage held")]
     [InlineData("unit that cannot be read")]
-    [InlineData("a card with a blank box")]
+    [InlineData("a card of Engineer's Value")]
     public void ACardNothingTiesToAnAskIsUnknown(string scenario)
     {
-        var card = scenario switch
-        {
-            "edited figures" => Card(ValuationSource.Glasses, 17700m, 15600m),
-            "a card with a blank box" => Card(ValuationSource.Glasses, 17717m, null),
-            _ => Card(ValuationSource.Glasses, 17717m, 15600m),
-        };
+        var card = scenario == "a card of Engineer's Value"
+            ? Card(ValuationSource.EngineersValue, 17717m, 15600m)
+            : Card(ValuationSource.Glasses, 17717m, 15600m);
+        var other = Card(ValuationSource.Glasses, 17717m, 15600m);
         IReadOnlyList<GuideValuationAnswer> answers = scenario switch
         {
-            "another source" => [Answer(ValuationSource.Brego, 69000)],
-            "another month" => [Answer(ValuationSource.Glasses, 69000) with { GuideMonth = Month.AddMonths(-1) }],
+            "tied to another card" => [Answer(ValuationSource.Glasses, 69000, other)],
             "no answers" => [],
-            "answer kept no figures" =>
-                [Answer(ValuationSource.Glasses, 69000) with { WorkId = null, RetailValue = null, TradeValue = null }],
-            "unit that cannot be read" => [Answer(ValuationSource.Glasses, 69000, "furlongs")],
-            _ => [Answer(ValuationSource.Glasses, 69000)],
+            "answer kept no figures" => [Answer(ValuationSource.Glasses, 69000, card) with { RetailValue = null, TradeValue = null }],
+            "unit that cannot be read" => [Answer(ValuationSource.Glasses, 69000, card, "furlongs")],
+            _ => [Answer(ValuationSource.Glasses, 69000, card)],
         };
 
         var pricing = GuideValuationPricingPolicy.Of(card, answers, scenario == "no mileage held" ? null : 71500, null);
 
         Assert.Equal(GuideCardPricedAt.Unknown, pricing.State);
-    }
-
-    /// <summary>The ask that gave the card's figures is the latest one that did, so a figure asked twice is the later ask.</summary>
-    [Fact]
-    public void TheLatestAskThatGaveTheCardsFiguresPricedIt()
-    {
-        var pricing = GuideValuationPricingPolicy.Of(
-            Card(ValuationSource.Glasses, 17717m, 15600m),
-            [
-                Answer(ValuationSource.Glasses, 69000),
-                Answer(ValuationSource.Glasses, 71500) with { AnsweredAtUtc = First.AddDays(3) },
-                Answer(ValuationSource.Glasses, 80000) with { AnsweredAtUtc = First.AddDays(1), RetailValue = 17000m },
-            ],
-            71500,
-            null);
-
-        Assert.Equal(GuideCardPricedAt.SameMileage, pricing.State);
-        Assert.Equal(71500, pricing.PricedMileage);
     }
 
     /// <summary>
@@ -118,9 +93,9 @@ public sealed class GuideValuationPricingTests
         var engineers = Card(ValuationSource.EngineersValue, 17717m, 15600m);
         GuideValuationAnswer[] answers =
         [
-            Answer(ValuationSource.Glasses, 69000),
-            Answer(ValuationSource.Glasses, 60000) with { RetailValue = 18000m, TradeValue = 16000m, GuideMonth = Month.AddMonths(-1) },
-            Answer(ValuationSource.Brego, 71500),
+            Answer(ValuationSource.Glasses, 60000, older),
+            Answer(ValuationSource.Glasses, 69000, latest),
+            Answer(ValuationSource.Brego, 71500, brego),
         ];
 
         var sources = GuideValuationPricingPolicy.ToAskAgain([older, latest, brego, engineers], answers, 71500, null);
@@ -131,9 +106,10 @@ public sealed class GuideValuationPricingTests
     [Fact]
     public void NoCardOutOfDateAdvisesNothing()
     {
+        var card = Card(ValuationSource.Glasses, 17717m, 15600m);
+
         Assert.Empty(GuideValuationPricingPolicy.ToAskAgain([], [], 71500, null));
-        Assert.Empty(GuideValuationPricingPolicy.ToAskAgain(
-            [Card(ValuationSource.Glasses, 17717m, 15600m)], [Answer(ValuationSource.Glasses, 69000)], 69000, null));
+        Assert.Empty(GuideValuationPricingPolicy.ToAskAgain([card], [Answer(ValuationSource.Glasses, 69000, card)], 69000, null));
     }
 
     private static CaseValuation Card(
@@ -149,6 +125,16 @@ public sealed class GuideValuationPricingTests
             "test",
             First);
 
-    private static GuideValuationAnswer Answer(ValuationSource source, long mileage, string unit = "miles") => new(
-        Work, source, Month, "KY12CAB", mileage, unit, 17717m, 15600m, First);
+    private static GuideValuationAnswer Answer(
+        ValuationSource source, long mileage, CaseValuation card, string unit = "miles") => new(
+        Guid.NewGuid(),
+        source,
+        card.Details.GuideMonth ?? Month,
+        "KY12CAB",
+        mileage,
+        unit,
+        card.Details.RetailValue,
+        card.Details.TradeValue,
+        First,
+        [card.ValuationId]);
 }

@@ -128,9 +128,10 @@ public sealed class GuideValuationNotValuedException(
 }
 
 /// <summary>
-/// The source has already answered for this work, month, registration and
-/// mileage as its latest answer, or is answering now, so it is not asked
-/// again. Nothing is fetched and nothing is charged.
+/// The source has already answered for this Case, month, registration and
+/// mileage, and the Case's card has not moved on from that answer, or it is
+/// answering now, so it is not asked again. Nothing is fetched and nothing is
+/// charged.
 /// </summary>
 public sealed class GuideValuationAlreadyFetchedException(ValuationSource source)
     : InvalidOperationException($"{source} has already been asked for this Case.")
@@ -139,10 +140,12 @@ public sealed class GuideValuationAlreadyFetchedException(ValuationSource source
 }
 
 /// <summary>
-/// One paid ask of a guide provider: the Case, the work, the source, the guide
-/// month it values and the registration and mileage it values at. A source is
-/// not asked again for the key its work's latest answer was asked at; a
-/// corrected registration or mileage is a new key.
+/// One paid ask of a guide provider: the Case, the source, the guide month it
+/// values and the registration and mileage it values at. A source is not asked
+/// again for a key already answered; a corrected registration or mileage is a
+/// new key, and asking at an earlier key again is allowed once the Case's card
+/// has moved on to a later answer (D8: "we need to make sure this is allowed on
+/// valuations as well when the mileage changes").
 /// </summary>
 public sealed record GuideValuationFetchKey(
     Guid CaseId,
@@ -155,13 +158,15 @@ public sealed record GuideValuationFetchKey(
 
 /// <summary>
 /// One answered ask of a guide provider, as the ledger holds it: what was
-/// asked (registration, mileage and unit), and the figures that came back, so a
-/// card of the work can be tied to the ask that priced it. An ask answered
-/// before the ledger kept the work and the figures has neither
-/// (<see cref="WorkId"/> and the figures are null) and ties to no card.
+/// asked (registration, mileage and unit), the figures that came back, and the
+/// cards of the Case that hold those figures as the answer
+/// (<see cref="CardIds"/>), so a card is tied to the ask that priced it by a
+/// stored link, not by comparing figures afterwards. An ask answered before
+/// the ledger kept the figures has none (they are null) and no card is tied to
+/// it.
 /// </summary>
 public sealed record GuideValuationAnswer(
-    Guid? WorkId,
+    Guid Id,
     ValuationSource Source,
     DateOnly GuideMonth,
     string Registration,
@@ -169,22 +174,26 @@ public sealed record GuideValuationAnswer(
     string MileageUnit,
     decimal? RetailValue,
     decimal? TradeValue,
-    DateTimeOffset AnsweredAtUtc);
+    DateTimeOffset AnsweredAtUtc,
+    IReadOnlyList<Guid> CardIds);
 
 /// <summary>
 /// The record of each guide provider ask. A claim is taken before the provider
 /// is asked; it is marked answered, with the figures that came back, when
 /// figures come back and released when none do, so only an answer with figures
 /// uses the ask. A claim that is neither (its host stopped mid-ask) lapses at
-/// its expiry. A work's source and month holds one live claim at a time; its
-/// answers stay as the history of what each card was priced at.
+/// its expiry. A key is one row, as it has always been: asking it again takes
+/// the row over, which is allowed once a card of the Case for the source and
+/// month holds a later answer (a card holds an answer from the moment its
+/// figures are written or returned), so the card has moved on, and never for an
+/// answer from before the ledger kept the figures. An answer nobody saved, or
+/// the one the card holds, is not asked again, as before.
 /// </summary>
 public interface IGuideValuationFetchLedger
 {
     /// <summary>
-    /// The claim's token, or null when the ask repeats the one the work's
-    /// latest answer was asked at (<see cref="GuideValuationFetchPolicy.Repeats"/>)
-    /// or the work's source and month holds a live claim.
+    /// The claim's token, or null when the key was answered and the Case's card
+    /// has not moved on from that answer, or the key holds a live claim.
     /// </summary>
     Task<string?> TryClaimAsync(
         GuideValuationFetchKey key,
@@ -193,6 +202,11 @@ public interface IGuideValuationFetchLedger
         DateTimeOffset claimExpiresAtUtc,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Keeps the figures that came back, and ties to this answer any card of
+    /// the asked work for the source and month that already holds exactly those
+    /// figures (a re-ask that gave the card's figures again).
+    /// </summary>
     Task MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
@@ -207,12 +221,11 @@ public interface IGuideValuationFetchLedger
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The answered asks of one work that kept their figures, oldest first:
-    /// what <see cref="GuideValuationPricingPolicy"/> ties a card to.
+    /// The Case's answered asks that kept their figures: what
+    /// <see cref="GuideValuationPricingPolicy"/> ties a card to.
     /// </summary>
     Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(
         Guid caseId,
-        CaseWorkSelector work,
         CancellationToken cancellationToken);
 }
 
@@ -253,51 +266,6 @@ public static class GuideValuationFetchPolicy
             mileageUnit?.Trim() ?? string.Empty,
             work);
     }
-
-    /// <summary>
-    /// Whether <paramref name="key"/> repeats the ask whose answer the work now
-    /// has: the latest answer of the work's own for the source and month, or,
-    /// while the work has none of its own (a work that copied its cards, an
-    /// answer from before the ledger kept the work), the Case's latest. An
-    /// ask is refused only when it repeats that one, so a mileage that goes
-    /// from A to B and back to A is asked again at A, and a second work is not
-    /// held to the first work's answers once it has its own (D8: "we need to
-    /// make sure this is allowed on valuations as well when the mileage
-    /// changes"). The registration and unit are compared without case.
-    /// </summary>
-    /// <param name="answers">The Case's answered asks, of any work, oldest first.</param>
-    /// <param name="workId">The work the key asks for.</param>
-    public static bool Repeats(
-        GuideValuationFetchKey key,
-        Guid workId,
-        IReadOnlyCollection<GuideValuationAnswer> answers)
-    {
-        ArgumentNullException.ThrowIfNull(key);
-        ArgumentNullException.ThrowIfNull(answers);
-        var ofSourceAndMonth = answers
-            .Where(answer => answer.Source == key.Source && answer.GuideMonth == key.GuideMonth)
-            .ToList();
-        var basis = ofSourceAndMonth.Exists(answer => answer.WorkId == workId)
-            ? ofSourceAndMonth.Where(answer => answer.WorkId == workId)
-            : ofSourceAndMonth;
-        var latest = LatestOf(basis);
-        return latest is not null
-            && latest.Mileage == key.Mileage
-            && string.Equals(latest.Registration, key.Registration, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(latest.MileageUnit, key.MileageUnit, StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// The latest of answers listed oldest first: the latest answering time,
-    /// and of answers at the same moment the one listed last.
-    /// </summary>
-    internal static GuideValuationAnswer? LatestOf(IEnumerable<GuideValuationAnswer> answers) =>
-        answers
-            .Select((answer, index) => (Answer: answer, Index: index))
-            .OrderByDescending(item => item.Answer.AnsweredAtUtc)
-            .ThenByDescending(item => item.Index)
-            .Select(item => item.Answer)
-            .FirstOrDefault();
 }
 
 public sealed record FetchGuideValuationRequest(
@@ -319,7 +287,7 @@ public sealed record FetchGuideValuationRequest(
 /// figures. The figures fill the source's card, where the Engineer reads,
 /// corrects and saves them; the save is the one route to a record, so a
 /// fetched figure and a typed one are the same record. A source is not asked
-/// again for the mileage its work's latest answer was asked at.
+/// again for an ask whose answer a card of the Case holds.
 /// </summary>
 public interface IFetchGuideValuation
 {
@@ -405,8 +373,8 @@ public sealed class FetchGuideValuation(
 
         var mileageUnit = Accepted(data.Vehicle.MileageUnit)?.Value;
 
-        // A paid ask is made once for a repeated key: the claim is taken before
-        // the provider is asked, so two presses at once ask it once.
+        // A paid ask is not repeated while a card holds its answer: the claim
+        // is taken before the provider is asked, so two presses at once ask it once.
         var now = _timeProvider.GetUtcNow();
         var key = GuideValuationFetchPolicy.Key(
             request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit,
