@@ -155,10 +155,10 @@ public sealed class EfPhotoCaptureCaseWriter(
         var caseDataFields = await context.CaseDataFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
-        var mileageFact = caseDataFields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        var mileageFact = CaseDataFieldValues.AcceptedField(caseDataFields, CaseDataFieldNames.VehicleMileage);
         var beforeMileage = mileageFact is null ? null : new ReplacedFact(
             mileageFact.FieldName, mileageFact.Value, mileageFact.SourceKind, mileageFact.PolicyKey);
-        var unitFact = caseDataFields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+        var unitFact = CaseDataFieldValues.AcceptedField(caseDataFields, CaseDataFieldNames.VehicleMileageUnit);
         var beforeUnit = unitFact is null ? null : new ReplacedFact(
             unitFact.FieldName, unitFact.Value, unitFact.SourceKind, unitFact.PolicyKey);
         var registration = EfVehicleWorkflowStore.CurrentRegistration(
@@ -321,15 +321,9 @@ public sealed class EfPhotoCaptureCaseWriter(
             }
             Fill(fieldName, fieldName switch
             {
-                CaseDataFieldNames.VehicleMileage => CaseDataCodes.Integer,
                 CaseDataFieldNames.IncidentDate => CaseDataCodes.Date,
                 _ => CaseDataCodes.Text
             }, value);
-        }
-
-        if (filled.Contains(CaseDataFieldNames.VehicleMileage))
-        {
-            Fill(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, VehicleMileageUnit.Miles.ToString());
         }
 
         return (filled, replaced);
