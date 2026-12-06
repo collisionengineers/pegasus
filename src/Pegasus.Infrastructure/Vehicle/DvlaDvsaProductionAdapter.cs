@@ -381,13 +381,27 @@ internal sealed class DvlaDvsaProductionAdapter(
         var expiry = ParseProviderDate(Text(value, "expiryDate"));
         // DVSA writes a placeholder 0 on an odometer it did not read, so only a
         // value it read, in a unit we know, is a reading. The test stands.
-        var resultType = Text(value, "odometerResultType")?.Trim();
-        var unit = string.IsNullOrEmpty(resultType)
-            || string.Equals(resultType, "READ", StringComparison.OrdinalIgnoreCase)
-                ? ParseMileageUnit(Text(value, "odometerUnit"))
-                : null;
+        var resultType = Text(value, "odometerResultType")?.Trim().ToUpperInvariant() switch
+        {
+            null or "" => (CollisionEngineers.VehicleLookup.MotOdometerResultType?)null,
+            "READ" or "OK" => CollisionEngineers.VehicleLookup.MotOdometerResultType.Read,
+            "UNREADABLE" => CollisionEngineers.VehicleLookup.MotOdometerResultType.Unreadable,
+            "NO_ODOMETER" or "NOT_READ" => CollisionEngineers.VehicleLookup.MotOdometerResultType.NoOdometer,
+            _ => CollisionEngineers.VehicleLookup.MotOdometerResultType.Unknown
+        };
+        var unit = resultType is null or CollisionEngineers.VehicleLookup.MotOdometerResultType.Read
+            ? ParseMileageUnit(Text(value, "odometerUnit")) : null;
         var mileage = unit is null ? null : LongNumber(value, "odometerValue");
-        return new(date, Text(value, "testResult")!, expiry, mileage, mileage is null ? null : unit);
+        var completed = Text(value, "completedDate");
+        var instant = completed is not null && completed.Contains('T')
+            && DateTimeOffset.TryParse(completed, CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed)
+                ? (DateTimeOffset?)parsed : null;
+        return new(date, Text(value, "testResult")!, expiry, mileage, mileage is null ? null : unit)
+        {
+            CompletedAtUtc = instant,
+            OdometerResultType = resultType
+        };
     }
 
     private static VehicleMileageUnit? ParseMileageUnit(string? value) =>

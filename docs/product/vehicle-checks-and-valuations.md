@@ -158,7 +158,7 @@ The estimator keeps every raw test and:
   segment's clean intervals (one clean interval is enough), and uses no
   cohort prior;
 - interpolates between two readings of one segment, and after the latest
-  reading projects it forward at that rate, with no horizon.
+  reading projects it forward at that rate.
 
 With no clean interval (one MOT on record, tests under 90 days apart, or an
 earlier day whose readings disagree), the latest reading of the first
@@ -169,12 +169,29 @@ to the same 90-day and 300-miles-a-day limits. The latest reading stands
 unchanged where no date comes back, the date is not before the reading, the
 interval is set aside, or the reading follows a corroborated odometer drop.
 
-The estimator answers a qualified range or abstains, and so fills nothing,
-only where the history disagrees with itself: two different readings on one
-day, a later reading below the odometer that no test confirms, a date
-between two odometers or before the first reading. It abstains when DVSA
-holds no test or no usable reading. Pegasus shows no mileage range and no
-mileage discrepancy.
+The shared MOT mileage package compares an interior reading with the line
+between its neighbours when their rise is non-negative and at most 300 miles a
+day. A reading above the later neighbour is set aside for a rise over 300 a
+day, at least five times the line, or 1.55–1.67 times it. A reading below the
+earlier neighbour is set aside at at most 0.15 times the line or at
+0.59–0.65 times it. The ratios apply only when the line is at least 1,000
+miles. Neighbouring suspects are retained. A reading set aside is never the
+exact answer on its date. A failed test and retest that cannot both be right are compared with
+neighbouring episodes. Same-day readings are settled by the latest completion
+instant when all usable readings have one and those at that instant agree;
+otherwise differing readings on the latest usable day conflict. An impossible
+latest rise can produce a qualified range.
+
+A qualified range or abstention fills nothing. No MOT history fills nothing:
+"Empty, with the reason". An estimate fills nothing when its last reading is
+more than 18 calendar months old, when it projects a single reading using the
+lifetime rate, or when its own range is wider than 100,000 miles. The rule is
+"Wider than 100,000 miles"; exactly 100,000 is allowed. A reading carried
+forward unchanged remains eligible inside the 18-month limit even when its
+range is wider: "A reading carried forward unchanged still fills while it is
+under 18 months old." The observation stores the package's no-fill reason.
+Existing Case mileage is not rewritten when this method changes. Pegasus shows
+no new mileage range or discrepancy wording.
 
 **Setting an estimate aside.** A save that replaces or clears a mileage the
 estimate filled records the set-aside estimate, the figure entered (none

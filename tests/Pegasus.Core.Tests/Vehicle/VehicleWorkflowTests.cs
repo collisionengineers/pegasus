@@ -1,3 +1,5 @@
+using MotMileageEstimate = CollisionEngineers.MotMileage.MotMileageEstimate;
+using MotMileageEstimateKind = CollisionEngineers.MotMileage.MotMileageEstimateKind;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
@@ -70,7 +72,7 @@ public sealed class VehicleWorkflowTests
         ];
 
         var calculation = Assert.IsType<VehicleMileageCalculation>(
-            VehicleMileagePolicy.Calculate(observations));
+            MotMileagePackage.Calculate(observations));
 
         Assert.Equal(70_257, calculation.Value);
         Assert.Equal(VehicleMileageUnit.Miles, calculation.Unit);
@@ -89,7 +91,7 @@ public sealed class VehicleWorkflowTests
         ];
 
         var calculation = Assert.IsType<VehicleMileageCalculation>(
-            VehicleMileagePolicy.Calculate(observations));
+            MotMileagePackage.Calculate(observations));
 
         Assert.Equal(62_137, calculation.Value);
         Assert.Equal(2, calculation.SupportingObservationCount);
@@ -106,17 +108,34 @@ public sealed class VehicleWorkflowTests
         ];
 
         var calculation = Assert.IsType<VehicleMileageCalculation>(
-            VehicleMileagePolicy.Calculate(observations.Reverse().ToArray()));
+            MotMileagePackage.Calculate(observations.Reverse().ToArray()));
         Assert.Equal(22000, calculation.Value);
         Assert.Equal(new DateOnly(2030, 4, 1), calculation.ObservedOn);
         Assert.Equal(2, calculation.SupportingObservationCount);
-        Assert.Equal(VehicleMileagePolicy.MethodKey, calculation.MethodKey);
+        Assert.Equal(CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey, calculation.MethodKey);
 
-        Assert.Null(VehicleMileagePolicy.Calculate(
+        Assert.Null(MotMileagePackage.Calculate(
         [
             observations[0],
             observations[0] with { Mileage = 22001 }
         ]));
+    }
+
+    [Theory]
+    [InlineData(100_000, true)]
+    [InlineData(100_001, false)]
+    public void TheApprovedWidthBoundaryIsStrict(long width, bool fills)
+    {
+        var asOf = new DateOnly(2026, 8, 22);
+        MotTestObservation[] history =
+        [
+            new(asOf.AddDays(-600), "PASSED", null, 10_000, VehicleMileageUnit.Miles),
+            new(asOf.AddDays(-200), "PASSED", null, 20_000, VehicleMileageUnit.Miles)
+        ];
+        var estimate = MotMileagePackage.Estimate(history, asOf) with { Low = 0, High = width };
+        var mileage = CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(
+            estimate, MotMileagePackage.WidestRangeMiles);
+        Assert.Equal(fills, mileage.HasValue);
     }
 
     [Theory]
@@ -191,8 +210,8 @@ public sealed class VehicleWorkflowTests
         var estimate = Assert.IsType<MotMileageEstimate>(answered.Estimate);
         Assert.Equal(MotMileageEstimateKind.Estimate, estimate.Kind);
         Assert.Equal(retrievedOn, estimate.AsOf);
-        Assert.Equal(MotMileageEstimationPolicy.Estimate(history, retrievedOn).Miles, estimate.Miles);
-        Assert.Equal(VehicleMileagePolicy.Calculate(history), answered.Mileage);
+        Assert.Equal(MotMileagePackage.Estimate(history, retrievedOn).Miles, estimate.Miles);
+        Assert.Equal(MotMileagePackage.Calculate(history), answered.Mileage);
         Assert.Null(notFound.Estimate);
 
         static async Task<VehicleLookupProcessedOutcome> ProcessAsync(VehicleLookupResult result)
