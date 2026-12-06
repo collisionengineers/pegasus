@@ -196,7 +196,8 @@ public sealed class EfCaseWorkspaceStore(
         {
             await ClaimSourceChoice.RequireActiveAsync(context, data.ClaimSourceId, cancellationToken);
         }
-        var staffMileageEdited = request.MileageTyped || data.VehicleMileage != beforeData.VehicleMileage;
+        var staffMileageEdited = request.MileageTyped || data.VehicleMileage != beforeData.VehicleMileage
+            || (data.VehicleMileage is not null && data.VehicleMileageUnit != beforeData.VehicleMileageUnit);
         if (data != beforeData || staffMileageEdited)
         {
             CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now, staffMileageEdited);

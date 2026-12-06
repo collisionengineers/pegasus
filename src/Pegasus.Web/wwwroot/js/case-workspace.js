@@ -1951,6 +1951,7 @@
         var isCommit = !!command && command.editor === 'case-edit-form'
             && record.getAttribute('data-case-editing') === 'true';
         if (isCommit) {
+            body.set('mileageScriptRan', 'true');
             commitInFlight = true;
             command.mileageRevision = mileageRevision;
             setCommitStatus('saving');

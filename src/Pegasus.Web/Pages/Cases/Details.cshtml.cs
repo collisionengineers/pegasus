@@ -1497,6 +1497,7 @@ public sealed partial class DetailsModel(
         string? vehicleYear,
         long? vehicleMileage,
         bool mileageTyped,
+        bool mileageScriptRan,
         bool mileageOpenedPresent,
         long? mileageOpened,
         string? mileageUnitOpened,
@@ -1798,9 +1799,9 @@ public sealed partial class DetailsModel(
                     // next token issued inside the save.
                     ContinuesSession = true,
                     MileageTyped = Posted(nameof(vehicleMileage))
-                        && (mileageTyped || (mileageOpenedPresent && vehicleMileage != mileageOpened)),
+                        && (mileageTyped || (!mileageScriptRan && mileageOpenedPresent && vehicleMileage != mileageOpened)),
                     MileageUnchangedSinceOpen = Posted(nameof(vehicleMileage)) && mileageOpenedPresent && !mileageTyped
-                        && vehicleMileage == mileageOpened
+                        && (mileageScriptRan || vehicleMileage == mileageOpened)
                         && string.Equals(vehicleMileageUnit, mileageUnitOpened, StringComparison.OrdinalIgnoreCase),
                     Valuation = guideValuations.Count == 0 && adoption is null && valuationFields.Count == 0
                         ? null

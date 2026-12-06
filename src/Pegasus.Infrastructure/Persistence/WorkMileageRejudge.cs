@@ -83,18 +83,17 @@ internal static class WorkMileageRejudge
         var retained = current is null ? null : stored.FindLast(item => item.SourceIdentity == current.SourceIdentity
             && item.Value?.ToString(CultureInfo.InvariantCulture) == current.Value);
         var standing = retained is null ? null : candidates.Find(item => item.Id == retained.Id);
-        if (current?.SourceKind == CaseDataCodes.StaffCorrection
+        if (current is not null && WorkMileageWriter.IsStaffConfirmed(current)
             && long.TryParse(current.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var staffValue))
         {
             standing = new(Guid.Empty, MileageCandidateSource.Staff, staffValue, WorkMileageWriter.ParseUnit(currentUnit),
                 now, registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet);
         }
         var cleared = fields.Any(item => item.FieldName == CaseDataFieldNames.VehicleMileage
-            && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection
-            && CaseDataFieldValues.IsCleared(item));
+            && WorkMileageWriter.IsStaffConfirmed(item) && CaseDataFieldValues.IsCleared(item));
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
         var staffUnit = fields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
-            && item.ValueKind == CaseDataCodes.Confirmed && item.SourceKind == CaseDataCodes.StaffCorrection);
+            && WorkMileageWriter.IsStaffConfirmed(item));
         var estimate = MotMileagePackage.Estimate(lookup.MotTests, DateOnly.FromDateTime(lookup.RetrievedAtUtc.UtcDateTime), lookup.FirstRegisteredOn);
         var rate = MotMileagePlausibilityPolicy.OwnMilesPerDay(estimate);
         var decision = WorkMileagePolicy.Decide(new(standing, cleared, sent, registration, StaffUnit: WorkMileageWriter.ParseUnit(staffUnit?.Value)),

@@ -24,8 +24,8 @@ public sealed class WorkMileagePolicyTests
     [InlineData(MileageCandidateSource.Dashboard, MileageCandidateSource.PhotoLink)]
     public void ABetterSourceWinsRegardlessOfArrivalOrder(MileageCandidateSource higher, MileageCandidateSource lower)
     {
-        var first = Candidate(higher, 10_000);
-        var second = Candidate(lower, 20_000);
+        var first = Candidate(higher, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var second = Candidate(lower, 20_000) with { Check = MileageCheckOutcome.Passed };
         var state = new WorkMileageState(null, false, false, "AA11AAA");
 
         Assert.Equal(first.Id, WorkMileagePolicy.Decide(state, [first, second], Agree).Standing?.Id);
@@ -272,8 +272,8 @@ public sealed class WorkMileagePolicyTests
     [InlineData(true)]
     public void PassedDocumentsOnDifferentDaysChooseTheLaterWhenThePackageAgrees(bool laterArrivedFirst)
     {
-        var earlier = Candidate(MileageCandidateSource.Document, 10_000);
-        var later = Candidate(MileageCandidateSource.Document, 10_050) with { ObservedAt = First.AddDays(1) };
+        var earlier = Candidate(MileageCandidateSource.Document, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var later = Candidate(MileageCandidateSource.Document, 10_050) with { Check = MileageCheckOutcome.Passed, ObservedAt = First.AddDays(1) };
         var standing = laterArrivedFirst ? later : earlier;
         var incoming = laterArrivedFirst ? earlier : later;
         var decision = WorkMileagePolicy.Decide(new(standing, false, false, "AA11AAA"), [incoming], PackageAgreement);
@@ -285,8 +285,8 @@ public sealed class WorkMileagePolicyTests
     [InlineData(true)]
     public void PassedDocumentsThatFailThePackagePairCheckHoldTheBoxEmpty(bool laterArrivedFirst)
     {
-        var earlier = Candidate(MileageCandidateSource.Document, 10_000);
-        var later = Candidate(MileageCandidateSource.Document, 5_000) with { ObservedAt = First.AddDays(1) };
+        var earlier = Candidate(MileageCandidateSource.Document, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var later = Candidate(MileageCandidateSource.Document, 5_000) with { Check = MileageCheckOutcome.Passed, ObservedAt = First.AddDays(1) };
         var standing = laterArrivedFirst ? later : earlier;
         var incoming = laterArrivedFirst ? earlier : later;
         var decision = WorkMileagePolicy.Decide(new(standing, false, false, "AA11AAA"), [incoming], PackageAgreement);
@@ -297,8 +297,8 @@ public sealed class WorkMileagePolicyTests
     [Fact]
     public void DifferentReadingsOnTheSameDayConflictEvenInsideThePackageTolerance()
     {
-        var first = Candidate(MileageCandidateSource.Document, 10_000);
-        var second = Candidate(MileageCandidateSource.Document, 10_010) with { ObservedAt = First.AddHours(2) };
+        var first = Candidate(MileageCandidateSource.Document, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var second = Candidate(MileageCandidateSource.Document, 10_010) with { Check = MileageCheckOutcome.Passed, ObservedAt = First.AddHours(2) };
         Assert.True(PackageAgreement(first, second));
         var decision = WorkMileagePolicy.Decide(new(first, false, false, "AA11AAA"), [second], PackageAgreement);
         Assert.Null(decision.Standing);
@@ -308,8 +308,8 @@ public sealed class WorkMileagePolicyTests
     [Fact]
     public void IdenticalDocumentFiguresKeepOneStandingFigure()
     {
-        var first = Candidate(MileageCandidateSource.Document, 10_000);
-        var second = Candidate(MileageCandidateSource.Document, 10_000) with { Id = Guid.NewGuid() };
+        var first = Candidate(MileageCandidateSource.Document, 10_000) with { Check = MileageCheckOutcome.Passed };
+        var second = Candidate(MileageCandidateSource.Document, 10_000) with { Check = MileageCheckOutcome.Passed, Id = Guid.NewGuid() };
         var decision = WorkMileagePolicy.Decide(new(first, false, false, "AA11AAA"), [second], PackageAgreement);
         Assert.Equal(first.Id, decision.Standing?.Id);
     }
@@ -327,7 +327,7 @@ public sealed class WorkMileagePolicyTests
 
     private static WorkMileageCandidate Candidate(MileageCandidateSource source, long value) =>
         new(Guid.NewGuid(), source, value, VehicleMileageUnit.Miles, First, "AA11AAA",
-            MileageCandidateQualifier.Reading, MileageCheckOutcome.Passed);
+            MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet);
 
     private static bool Agree(WorkMileageCandidate first, WorkMileageCandidate second) => first.Value == second.Value;
 }

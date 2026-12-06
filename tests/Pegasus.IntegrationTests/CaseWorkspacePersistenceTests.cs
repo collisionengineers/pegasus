@@ -9,6 +9,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
@@ -3056,11 +3057,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Theory]
-    [InlineData("open", false)]
-    [InlineData("staff-cleared", true)]
-    public async Task ANewReaderVersionSupersedesItsEarlierDocumentCandidate(string name, bool staffCleared)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANewReaderVersionSupersedesItsEarlierDocumentCandidate(bool staffCleared)
     {
-        Assert.NotEmpty(name);
         await using var harness = await Harness.CreateAsync(database);
         var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -3221,6 +3221,40 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal("68000", mileage.Value);
     }
 
+    [Theory]
+    [InlineData("BB22BBB", false)]
+    [InlineData(null, true)]
+    public async Task CompanionMileageUsesItsOwnPrintedRegistration(string? reportRegistration, bool fills)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        mileage.SourceKind = CaseDataCodes.IntakeEvidence;
+        mileage.SourceLabel = "PdfContent:companion";
+        var registrations = new List<InstructionFieldCandidate>
+        {
+            new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction")
+        };
+        if (reportRegistration is not null)
+            registrations.Add(new(reportRegistration, IntakeEvidenceSource.PdfContent, "companion"));
+        InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE", registrations, false, false)];
+        var printed = CaseDataSnapshotFactory.PrintedRegistrationForMileage(fields, mileage.SourceLabel, "PdfContent:instruction");
+        WorkMileageWriter.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, printed);
+        Assert.Equal(fills, CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is not null);
+        var candidate = context.WorkMileageCandidates.Local.Last(item => item.WorkId == harness.CaseId);
+        Assert.Equal(reportRegistration, candidate.Registration);
+    }
+
+    [Fact]
+    public void InstructionMileageDoesNotTreatTheInstructionPlateAsACompanionPlate()
+    {
+        InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE",
+            [new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction")], false, false)];
+        Assert.Null(CaseDataSnapshotFactory.PrintedRegistrationForMileage(fields,
+            "PdfContent:instruction", "PdfContent:instruction"));
+    }
+
     [Fact]
     public async Task FirstRegistrationDoesNotWithdrawInstructionMileage()
     {
@@ -3231,6 +3265,44 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, null, DateTimeOffset.UtcNow, default);
         Assert.Equal(beforeMileage, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
         Assert.False(context.WorkMileageDecisions.Local.Any(item => item.Decision == "Withdrawn"));
+    }
+
+    [Fact]
+    public async Task CreationDoesNotRemoveMileageForAnUnrecognisedConnectorUnit()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var unit = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+        unit.Value = "m";
+        var mileage = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        WorkMileageWriter.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow);
+        Assert.Equal(mileage, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal("m", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit));
+    }
+
+    [Fact]
+    public async Task AHistoricalConfirmationWithLookupProvenanceIsStillStaffMileage()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        var confirmed = new CaseDataFieldEntity
+        {
+            WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VehicleMileage, ValueKind = CaseDataCodes.Confirmed,
+            ValueType = CaseDataCodes.Integer, Value = "50000", SourceKind = CaseDataCodes.VehicleLookup,
+            SourceIdentity = "old-lookup", SourceLabel = "lookup", PolicyKey = "legacy", PolicyVersion = 1,
+            ConfirmedByActor = harness.StaffActor.SubjectId, ConfirmedAtUtc = DateTimeOffset.UtcNow
+        };
+        context.CaseDataFields.Add(confirmed);
+        if (!fields.Contains(confirmed)) fields.Add(confirmed);
+        var now = DateTimeOffset.UtcNow;
+        var applied = await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.PhotoLink, 80000, VehicleMileageUnit.Miles,
+                CaseDataCodes.PhotoLink, "photo", "photo", "photo", 1, now, "AB12CDE"), default);
+        Assert.False(applied);
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal(harness.StaffActor.SubjectId, confirmed.ConfirmedByActor);
     }
 
     [Fact]
@@ -3254,7 +3326,21 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
-    public async Task RegistrationCorrectionKeepsTheStaffClearReason()
+    public async Task RegistrationCorrectionKeepsARegistrationlessInstructionFigure()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var mileage = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+            && item.ValueKind == CaseDataCodes.Fact).Value = "BB22BBB";
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", DateTimeOffset.UtcNow, default);
+        Assert.Equal(mileage, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+        Assert.False(context.WorkMileageDecisions.Local.Any(item => item.Decision == "Withdrawn"));
+    }
+
+    [Fact]
+    public async Task RegistrationCorrectionLiftsAnEarlierStaffClear()
     {
         await using var harness = await Harness.CreateAsync(database);
         await using var context = await harness.Factory.CreateDbContextAsync();
@@ -3267,8 +3353,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             PolicyVersion = CaseDataPolicy.EditPolicyVersion
         });
         await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "OLD123", DateTimeOffset.UtcNow, default);
-        Assert.True(CaseDataFieldValues.IsClearedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
-        Assert.False(context.WorkMileageEmptyStates.Local.Any(item => item.Reason == "DifferentRegistration"));
+        Assert.False(CaseDataFieldValues.IsClearedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
     }
 
     [Fact]
@@ -3279,6 +3364,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+            var original = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId);
+            original.Registration = "AB12CDE";
             snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
                 && item.ValueKind == CaseDataCodes.Fact).Value = "BB22BBB";
             await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
@@ -3396,6 +3483,24 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal("10000", mileage.Value);
         Assert.Equal("dashboard", mileage.SourceIdentity);
         Assert.Equal("dashboard photo", mileage.SourceLabel);
+    }
+
+    [Fact]
+    public async Task ChangingOnlyTheUnitMakesTheStandingPairStaffMileage()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "unit-only-lease");
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "unit-only") with
+            {
+                Vehicle = new("AB12 CDE", null, null,
+                    new(Harness.FixtureMileage, CaseOdometerUnit.Kilometres, null), null)
+            }, CancellationToken.None);
+        Assert.Equal(CaseDataSourceKind.StaffCorrection, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        Assert.True(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff" && item.Value == Harness.FixtureMileage && item.Unit == "Kilometres"));
     }
 
     [Fact]
