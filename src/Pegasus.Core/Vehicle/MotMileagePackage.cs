@@ -26,6 +26,75 @@ public static class MotMileagePackage
         IReadOnlyList<MotTestObservation> observations, WorkMileageCandidate candidate, DateOnly? firstRegisteredOn = null) =>
         MotMileagePlausibilityPolicy.CheckRange(Observations(observations), Figure(candidate), firstRegisteredOn);
 
+    /// <summary>Maps a package range result to the ladder's check outcome.</summary>
+    public static MileageCheckOutcome CheckOutcome(MotMileageRangeOutcome outcome) => outcome switch
+    {
+        MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
+        MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh => MileageCheckOutcome.Failed,
+        _ => MileageCheckOutcome.CannotCheck
+    };
+
+    /// <summary>Whether this source occurrence can be checked on the named path.</summary>
+    public static bool IsCheckable(WorkMileageCandidate candidate, string? registration, bool offered)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (candidate.Unit is null || candidate.Qualifier != MileageCandidateQualifier.Reading) return false;
+        if (offered)
+        {
+            if (candidate.Source is not (MileageCandidateSource.Document or MileageCandidateSource.Dashboard
+                    or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink)
+                || candidate.Value is not > 0 || candidate.Check != MileageCheckOutcome.NotCheckedYet
+                || registration is null) return false;
+        }
+        else if (candidate.Source is not (MileageCandidateSource.Staff or MileageCandidateSource.Document
+                     or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto
+                     or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
+                 || candidate.Value is not >= 0)
+        {
+            return false;
+        }
+
+        return (!offered && (registration is null || candidate.Source == MileageCandidateSource.Staff))
+            || string.IsNullOrWhiteSpace(candidate.Registration)
+            || string.Equals(WorkMileagePolicy.NormalizeRegistration(candidate.Registration),
+                registration, StringComparison.Ordinal);
+    }
+
+    /// <summary>Infers a photo unit only when exactly one interpretation passes and the other fails.</summary>
+    public static (VehicleMileageUnit? Unit, MotMileageRangeCheck MilesCheck, bool BothFailed) InferPhotoUnit(
+        IReadOnlyList<MotTestObservation> observations, WorkMileageCandidate candidate, DateOnly? firstRegisteredOn = null)
+    {
+        var miles = Check(observations, candidate with { Unit = VehicleMileageUnit.Miles }, firstRegisteredOn);
+        var kilometres = Check(observations, candidate with { Unit = VehicleMileageUnit.Kilometres }, firstRegisteredOn);
+        var milesPass = miles.Outcome == MotMileageRangeOutcome.Passed;
+        var kilometresPass = kilometres.Outcome == MotMileageRangeOutcome.Passed;
+        var milesFailed = miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
+        var kilometresFailed = kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
+        VehicleMileageUnit? unit = milesPass && kilometresFailed ? VehicleMileageUnit.Miles
+            : kilometresPass && milesFailed ? VehicleMileageUnit.Kilometres : null;
+        return (unit, miles, milesFailed && kilometresFailed);
+    }
+
+    /// <summary>The car's rate used by the approved figure-agreement check.</summary>
+    public static decimal? OwnMilesPerDay(MotMileageEstimate estimate) =>
+        MotMileagePlausibilityPolicy.OwnMilesPerDay(estimate);
+
+    /// <summary>The figure and no-fill reason under Pegasus's approved width limit.</summary>
+    public static long? FillMiles(MotMileageEstimate? estimate) => PackagePolicy.FillMiles(estimate, WidestRangeMiles);
+
+    /// <summary>The reason an estimate fills no mileage under the approved width limit.</summary>
+    public static MotMileageNoFillReason? NoFillReason(MotMileageEstimate? estimate) =>
+        PackagePolicy.NoFillReason(estimate, WidestRangeMiles);
+
+    /// <summary>Whether the lookup policy key identifies an exact MOT reading.</summary>
+    public static bool IsExactReading(string? methodKey) => methodKey == PackagePolicy.MethodKey;
+
+    /// <summary>The shared exact-reading policy key.</summary>
+    public static string ExactReadingMethodKey => PackagePolicy.MethodKey;
+
+    /// <summary>The shared exact-reading policy version.</summary>
+    public static int ExactReadingMethodVersion => PackagePolicy.MethodVersion;
+
     /// <summary>Checks whether two independently dated readings can both be right.</summary>
     public static bool Agrees(WorkMileageCandidate reference, WorkMileageCandidate figure, decimal? ownMilesPerDay) =>
         reference.Value is not null && reference.Unit is not null && figure.Value is not null && figure.Unit is not null

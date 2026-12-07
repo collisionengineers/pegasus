@@ -42,12 +42,15 @@ public sealed record Principal(
     string? SendFromMailbox = null,
     // Whether its reports carry vehicle images; false generates them without.
     // (operator, 6 October 2026). Its own setting since 25 November 2026.
-    bool ReportImages = true)
+    bool ReportImages = true,
+    PrincipalReportAddressee? ReportAddressee = null)
 {
     /// <summary>
     /// The Principal's report sending rules (Report Sending SOP v8). Every
     /// Principal has them; one built without naming them has the defaults.
     /// </summary>
+    public PrincipalReportAddressee ReportAddressee { get; init; } = ReportAddressee ?? PrincipalReportAddressee.Default;
+
     public PrincipalReportSendingRules ReportSending { get; init; } =
         ReportSending ?? PrincipalReportSendingRules.Default;
 
@@ -366,7 +369,8 @@ public sealed record UpdatePrincipalReportSendingRequest(
     ActionActor Actor,
     string OperationKey,
     PrincipalReportSendingRules Rules,
-    long ExpectedContactVersion);
+    long ExpectedContactVersion,
+    PrincipalReportAddressee? Addressee = null);
 
 public interface IUpdatePrincipalReportSending
 {

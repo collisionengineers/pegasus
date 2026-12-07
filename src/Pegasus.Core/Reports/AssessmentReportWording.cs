@@ -386,14 +386,12 @@ public static class AssessmentReportWording
     public const string FaoTheCourt = "FAO The Court";
 
     /// <summary>
-    /// The assessment report's Report For block: the FAO line, then the
-    /// addressee, while FAO The Court is on. The image pack and the fee
-    /// note's Bill To print the addressee alone.
+    /// The assessment report's Report For block, with the Principal's report FAO choice.
     /// </summary>
     public static IReadOnlyList<string> ReportForBlock(AssessmentReportSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return snapshot.Content.AddressToTheCourt
+        return snapshot.ReportFaoTheCourt
             ? [FaoTheCourt, .. snapshot.ReportFor]
             : snapshot.ReportFor;
     }
@@ -524,12 +522,14 @@ public static class AssessmentReportWording
         AssessmentCaseOwnedData owned,
         string? principalName,
         string? principalAddress,
-        string? principalPostcode)
+        string? principalPostcode,
+        PrincipalReportAddressee? setting = null)
     {
         ArgumentNullException.ThrowIfNull(owned);
-        return owned.PrivateCustomer
-            ? ReportFor(owned.ClaimantName, owned.ClaimantAddress, null)
-            : ReportFor(principalName, principalAddress, principalPostcode);
+        if (owned.PrivateCustomer) return ReportFor(owned.ClaimantName, owned.ClaimantAddress, null);
+        if (setting is { Mode: PrincipalReportAddresseeMode.TypedLines })
+            return (setting.TypedLines ?? string.Empty).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        return ReportFor(principalName, principalAddress, principalPostcode);
     }
 
     /// <summary>
@@ -567,6 +567,10 @@ public static class AssessmentReportWording
     /// the last, so the block ends with the town and its postcode. A line
     /// left over stands alone beneath the first.
     /// </summary>
+    public static IReadOnlyList<string> FeeNoteBillTo(AssessmentReportSnapshot snapshot) =>
+        snapshot.TypedAddressee ? snapshot.ReportFor :
+        snapshot.FeeNoteFaoTheCourt ? [FaoTheCourt, .. BillTo(snapshot.ReportFor)] : BillTo(snapshot.ReportFor);
+
     public static IReadOnlyList<string> BillTo(IReadOnlyList<string> reportFor)
     {
         ArgumentNullException.ThrowIfNull(reportFor);

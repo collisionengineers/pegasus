@@ -5,6 +5,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Intake;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -121,6 +122,41 @@ public sealed class OriginalReportPrefillAcceptanceTests
         Assert.Equal("Bodyshopreport-V1.pdf", mileage.SourceLabel);
         Assert.Equal(OriginalReportPrefillPolicy.MileagePolicyKey, mileage.PolicyKey);
         Assert.Equal("miles", fields[CaseDataFieldNames.VehicleMileageUnit].Value);
+    }
+
+    [Fact]
+    public async Task AReportStatingAMileageWithTheFullReaderVersionCreatesTheAuditAndPersistsItsCandidate()
+    {
+        Assert.True(MimeKitPdfPigOpenXmlIntakeSourceReader.ReaderVersion.Length > WorkMileageModelConfiguration.OccurrenceMaxLength);
+        using var factory = new IntakeWebApplicationFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "PREFILL");
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Audit, "PREFILL");
+        var evidenceId = await AllocationTestData.SeedAutomaticAuditEvidenceAsync(factory.Services, receipt.Id);
+
+        var caseId = await AcceptCompleteAuditAsync(
+            factory,
+            receipt,
+            evidenceId,
+            new(
+                SeededReportHash,
+                "Connexus Vehicle Assessors",
+                "2026-03-09",
+                null,
+                null,
+                false,
+                28136,
+                "miles",
+                MileageReaderVersion: MimeKitPdfPigOpenXmlIntakeSourceReader.ReaderVersion,
+                MileageRawText: "Speedo: 28136 Miles"));
+
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Equal(
+            nameof(CaseLifecycleState.Review),
+            await context.CaseWorkflows.Where(item => item.CaseId == caseId).Select(item => item.State).SingleAsync());
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal(28136L, candidate.Value);
+        Assert.Equal(OriginalReportPrefillPolicy.MileagePolicyKey, candidate.PolicyKey);
+        Assert.InRange(candidate.Occurrence.Length, 1, WorkMileageModelConfiguration.OccurrenceMaxLength);
     }
 
     [Fact]

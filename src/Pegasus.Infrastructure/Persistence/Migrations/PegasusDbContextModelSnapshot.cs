@@ -7101,6 +7101,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(40)")
                         .HasDefaultValue("principal_sequence");
 
+                    b.Property<string>("ReportAddresseeMode").IsRequired().ValueGeneratedOnAdd().HasMaxLength(40).HasColumnType("nvarchar(40)").HasDefaultValue("PrincipalNameAndAddress");
+                    b.Property<string>("ReportAddresseeLines").HasMaxLength(1000).HasColumnType("nvarchar(1000)");
+                    b.Property<bool>("ReportAddresseeReportFao").HasColumnType("bit").HasDefaultValue(true);
+                    b.Property<bool>("ReportAddresseeFeeFao").ValueGeneratedOnAdd().HasColumnType("bit").HasDefaultValue(false);
+
                     b.Property<bool>("ReportImages")
                         .HasColumnType("bit")
                         .HasDefaultValue(true);

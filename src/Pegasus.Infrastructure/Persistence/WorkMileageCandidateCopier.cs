@@ -21,24 +21,21 @@ internal static class WorkMileageCandidateCopier
                 Reason = source.Reason, RecordedAtUtc = source.RecordedAtUtc
             });
         }
-        var candidates = await context.WorkMileageCandidates.AsNoTracking()
-            .Where(item => item.WorkId == sourceWorkId)
-            .ToListAsync(cancellationToken);
+        var sourceLedger = await WorkMileageLedger.LoadPersistedAsync(context, sourceWorkId, cancellationToken);
+        var candidates = sourceLedger.Candidates;
         if (candidates.Count == 0)
         {
             return [];
         }
 
-        var ids = candidates.Select(item => item.Id).ToArray();
-        var decisions = await context.WorkMileageDecisions.AsNoTracking()
-            .Where(item => ids.Contains(item.CandidateId))
-            .ToListAsync(cancellationToken);
+        var decisions = sourceLedger.Decisions;
+        var destinationLedger = new WorkMileageLedger(context, destinationWorkId, [], []);
         var copiedIds = new Dictionary<Guid, Guid>();
         foreach (var source in candidates)
         {
             var id = Guid.NewGuid();
             copiedIds.Add(source.Id, id);
-            context.WorkMileageCandidates.Add(new()
+            destinationLedger.StageCandidate(new()
             {
                 Id = id,
                 WorkId = destinationWorkId,
@@ -62,7 +59,7 @@ internal static class WorkMileageCandidateCopier
         }
         foreach (var source in decisions)
         {
-            context.WorkMileageDecisions.Add(new()
+            destinationLedger.StageDecision(new()
             {
                 Id = Guid.NewGuid(),
                 CandidateId = copiedIds[source.CandidateId],

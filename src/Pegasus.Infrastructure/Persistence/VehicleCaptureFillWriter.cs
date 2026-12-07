@@ -72,7 +72,7 @@ internal sealed partial class EfVehicleCaptureFill(
                         RecordedAtUtc: now),
                     cancellationToken);
             var printedRegistration = string.IsNullOrWhiteSpace(reading.Registration) ? null
-                : string.Concat(reading.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
+                : WorkMileagePolicy.NormalizeRegistration(reading.Registration);
             var matchesRegistration = printedRegistration is not null
                 && string.Equals(registration, printedRegistration, StringComparison.Ordinal);
             var facts = matchesRegistration ? FillCaseData(context, caseDataFields, workId, reading) : [];

@@ -563,6 +563,10 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.DefaultInspectionPostcode).HasMaxLength(20);
             entity.Property(item => item.DefaultInspectionSourceKind).HasMaxLength(40);
             entity.Property(item => item.DefaultInspectionSourceRecordId).HasMaxLength(200);
+            entity.Property(item => item.ReportAddresseeMode).HasMaxLength(40).HasDefaultValue("PrincipalNameAndAddress").IsRequired();
+            entity.Property(item => item.ReportAddresseeLines).HasMaxLength(Pegasus.Core.Cases.ContactDirectoryPolicy.MaximumAddressLength);
+            entity.Property(item => item.ReportAddresseeReportFao).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(item => item.ReportAddresseeFeeFao).HasDefaultValue(false);
             entity.Property(item => item.ReportSendingRulesJson)
                 .IsRequired()
                 .HasDefaultValue(EfOrganizationAdministration.DefaultReportSendingJson);
@@ -1294,6 +1298,10 @@ internal sealed class PrincipalEntity
     public string? DefaultInspectionSourceRecordId { get; set; }
     public long? DefaultInspectionSourceVersion { get; set; }
     public decimal DefaultFee { get; set; } = Pegasus.Core.Cases.PrincipalDefaultFeePolicy.Standard;
+    public string ReportAddresseeMode { get; set; } = "PrincipalNameAndAddress";
+    public string? ReportAddresseeLines { get; set; }
+    public bool ReportAddresseeReportFao { get; set; } = true;
+    public bool ReportAddresseeFeeFao { get; set; }
     public string ReportSendingRulesJson { get; set; } = EfOrganizationAdministration.DefaultReportSendingJson;
     // The Outgoing mailbox a report send starts on, and whether its
     // reports carry vehicle images; their own settings.

@@ -45,12 +45,15 @@ names and sending rules.
   (`reference/rendererref1`) or the old case manager's wording, never a
   placeholder; the one exception is the `TOTAL LOSS` badge without a
   category. Every page carries the template's header, footer and type.
-- **Report For** is the Principal's name, address lines and postcode (printed
-  once; no address prints the name alone). While **FAO The Court** is on,
-  the assessment report alone prints `FAO The Court` above it. A one-off Case
+- **Report For** follows the Principal's Report sending addressee: its name
+  and address, or typed lines. In name-and-address mode the report's FAO tick
+  starts on and adds `FAO The Court`; the fee note's separate tick starts off.
+  The image pack never adds the FAO line. Typed lines print on all three
+  documents without an additional FAO line. A one-off Case
   under the Private customer record is addressed, on the report and the fee
   note's Bill To, to the Claimant's name and address (name alone without
-  one), with no Your Ref when there is no claim number.
+  one), with no Your Ref when there is no claim number. It uses the Private
+  customer Principal's FAO ticks even when that record has typed lines.
 - The statement of truth is Core's accepted wording; no Case edits it. Its
   Glass's guide sentence prints only with **Disclose guide source** on and a
   Glass's guide used. **Include statement of truth** off leaves out its
@@ -80,8 +83,8 @@ Settlement (Contract Repair on a contract repair) and Salvage.
   wording. The Engineer may rename, move, take off and put back blocks and
   add a paragraph ("New paragraph" until named). Wording equal to the
   composed sentence or heading is no change.
-- The settings list ticks each offered block, then Disclose guide source,
-  FAO The Court and Include statement of truth (the last two start on). The
+- The settings list ticks each offered block, then Disclose guide source
+  and Include statement of truth (which starts on). The
   PAV commentary tick reads "PAV commentary"; it and Unrelated damage print
   exactly while ticked.
 - PAV commentary prints the PAV commentary text (up to 4,000
@@ -409,7 +412,7 @@ Case" or "Rule N: …". A Claim Source is copied only by a rule.
 
 ## Report sending rules
 
-Each Principal's rules are edited on its Sending rules tab
+Each Principal's rules are edited on its Report sending tab
 ([administration](administration.md); each Principal's own rules are
 [principals](principals.md)'s): an "On every Case" list of actions and
 numbered rules, each "If … Then …". Send from,
