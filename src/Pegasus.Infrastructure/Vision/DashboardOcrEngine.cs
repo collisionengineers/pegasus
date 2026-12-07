@@ -142,7 +142,7 @@ public sealed class DashboardOcrEngine : IDisposable
         using var result = detector.Run([NamedOnnxValue.CreateFromTensor(detector.InputMetadata.Keys.First(), tensor)]);
         var output = result[0].AsTensor<float>();
         var outputHeight = output.Dimensions[2]; var outputWidth = output.Dimensions[3];
-        var map = output.ToArray();
+        var map = ((DenseTensor<float>)output).Buffer.Span;
         var viewBoxes = new List<ViewDetection>();
         foreach (var box in DashboardTextGeometry.Find(map, outputWidth, outputHeight))
         {
