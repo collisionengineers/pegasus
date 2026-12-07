@@ -1666,7 +1666,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     /// The size a part decodes to, as a bound read from its encoded length
     /// before it is decoded; null for a stream that cannot be measured.
     /// </summary>
-    private static long? DeclaredDecodedLength(MimeContent? content)
+    private static long? DeclaredDecodedLength(IMimeContent? content)
     {
         if (content?.Stream is not { CanSeek: true } stream)
         {
@@ -1880,7 +1880,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     /// budget once the archive's own bytes are charged. Read from the
     /// directory, before any file is.
     /// </summary>
-    private static bool ArchiveFits(IReadOnlyList<ZipArchiveEntry> files, MimeLimitState limits)
+    private static bool ArchiveFits(ZipArchiveEntry[] files, MimeLimitState limits)
     {
         if (files.Count > limits.RemainingArchiveFiles)
         {
