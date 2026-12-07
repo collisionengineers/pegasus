@@ -1765,8 +1765,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         // One batched lookup for the page, keyed on the unique OriginReceiptId
         // index, so mail that registered a Vehicle images record carries its
         // reference and current lifecycle state without per-row queries.
-        var imageIntakes = receiptIds.Length == 0
-            ? new Dictionary<Guid, (Guid Id, string Reference, ImageInitiatedCaseState State)>()
+        Dictionary<Guid, ImageIntakeRow> imageIntakes = receiptIds.Length == 0
+            ? []
             : (await context.ImageIntakes
                 .AsNoTracking()
                 .Where(item => receiptIds.Contains(item.OriginReceiptId))
@@ -1780,7 +1780,10 @@ internal sealed class EfRetainedMailboxMessageStore(
                 .ToListAsync(cancellationToken))
                 .ToDictionary(
                     item => item.OriginReceiptId,
-                    item => (item.Id, item.ImageIntakeReference, EfImageIntakeStore.ParseState(item.LifecycleState)));
+                    item => new ImageIntakeRow(
+                        item.Id,
+                        item.ImageIntakeReference,
+                        EfImageIntakeStore.ParseState(item.LifecycleState)));
         // One Cases read and one CaseQueries read for the page, never one per row.
         var pageCaseIds = associations.Current.Values.Select(item => item.CaseId)
             .Concat(allocationStates.Values.Where(item => item.CaseId is not null).Select(item => item.CaseId!.Value))
@@ -1866,8 +1869,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                 var triageCase = receipt is null
                     ? null
                     : triageCases.GetValueOrDefault(receipt.Id);
-                var hasImageIntake = receipt is not null
-                    && imageIntakes.TryGetValue(receipt.Id, out var imageIntake);
+                var imageIntake = receipt is null
+                    ? null
+                    : imageIntakes.GetValueOrDefault(receipt.Id);
                 // The manual acceptance route writes a CaseIntakeLinks row; the
                 // automatic allocation route records its created case on the
                 // succeeded attempt; a Triage request records the Triage Case it
@@ -1952,9 +1956,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                         : caseFact.Registration,
                     CaseType = caseFact is null ? null : CaseTypeCodes.Parse(caseFact.Type),
                     Query = messageQuery,
-                    ImageIntakeId = hasImageIntake ? imageIntake.Id : null,
-                    ImageIntakeReference = hasImageIntake ? imageIntake.Reference : null,
-                    ImageIntakeState = hasImageIntake ? imageIntake.State : null
+                    ImageIntakeId = imageIntake?.Id,
+                    ImageIntakeReference = imageIntake?.Reference,
+                    ImageIntakeState = imageIntake?.State
                 };
             })
             .ToArray();
@@ -2374,6 +2378,8 @@ internal sealed class EfRetainedMailboxMessageStore(
     private sealed record PrincipalMessageRow(Guid ReceiptId, Guid MessageId, bool IsSent);
 
     private sealed record InboxScopeCountsRow(int AllCount, int NoCaseFoundCount, int DismissedCount);
+
+    private sealed record ImageIntakeRow(Guid Id, string Reference, ImageInitiatedCaseState State);
 
     private static List<SummaryRow> AddSearchMatches(
         List<SummaryRow> rows,

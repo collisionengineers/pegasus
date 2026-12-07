@@ -58,8 +58,12 @@ internal sealed class EfIntakeLogQueries(
         {
             query = query.Where(item =>
                 (item.InstructionDraft != null && item.InstructionDraft.SuggestedPrincipalCode == principalCode)
-                || context.IntakeAllocationAttempts.Any(attempt =>
-                    attempt.IntakeReceiptId == item.Id && attempt.PrincipalCode == principalCode)
+                || (item.ManualAssociation == null
+                    && context.IntakeAllocationAttempts
+                        .Where(attempt => attempt.IntakeReceiptId == item.Id)
+                        .OrderByDescending(attempt => attempt.AttemptNumber)
+                        .Take(1)
+                        .Any(attempt => attempt.PrincipalCode == principalCode))
                 || (item.ManualAssociation != null && item.ManualAssociation.IsActive
                     && item.ManualAssociation.Case.Principal.Code == principalCode)
                 || (item.ManualAssociation == null && context.CaseIntakeLinks.Any(link =>
@@ -73,8 +77,14 @@ internal sealed class EfIntakeLogQueries(
                 || (item.InstructionDraft != null
                     && ((item.InstructionDraft.VehicleRegistration != null && item.InstructionDraft.VehicleRegistration.Contains(text))
                         || (item.InstructionDraft.ClaimNumber != null && item.InstructionDraft.ClaimNumber.Contains(text))))
-                || context.IntakeAllocationAttempts.Any(attempt =>
-                    attempt.IntakeReceiptId == item.Id && attempt.CaseReference != null && attempt.CaseReference.Contains(text))
+                || (item.ManualAssociation == null
+                    && context.IntakeAllocationAttempts
+                        .Where(attempt => attempt.IntakeReceiptId == item.Id)
+                        .OrderByDescending(attempt => attempt.AttemptNumber)
+                        .Take(1)
+                        .Any(attempt => attempt.Status == "succeeded"
+                            && attempt.CaseReference != null
+                            && attempt.CaseReference.Contains(text)))
                 || (item.ManualAssociation != null && item.ManualAssociation.IsActive
                     && item.ManualAssociation.Case.Reference.Contains(text))
                 || (item.ManualAssociation == null && context.CaseIntakeLinks.Any(link =>
