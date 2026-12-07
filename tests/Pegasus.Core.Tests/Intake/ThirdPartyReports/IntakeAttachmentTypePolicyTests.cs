@@ -99,6 +99,16 @@ public sealed class IntakeAttachmentTypePolicyTests
         Assert.Equal(DocumentSemanticRole.Other, IntakeAttachmentTypePolicy.FilingType(ExclusivePhotoSheet));
 
     [Fact]
+    public void ACompanionSheetThatMentionsTheReportInProseIsStillOther() =>
+        Assert.Equal(
+            DocumentSemanticRole.Other,
+            IntakeAttachmentTypePolicy.FilingType("""
+                IMG_0001.jpg
+                IMG_0002.jpg
+                Photos for the Total Loss Report
+                """));
+
+    [Fact]
     public void LairdsVehicleImagesSheetIsOther() =>
         Assert.Equal(DocumentSemanticRole.Other, IntakeAttachmentTypePolicy.FilingType(LairdPhotoSheet));
 

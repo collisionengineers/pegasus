@@ -155,6 +155,35 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Fact]
+    public void AHistoryPrintedStraightAfterTheSalvageSectionDoesNotConflict()
+    {
+        // The salvage paragraph is absent and a history section that quotes
+        // the matrix sentence follows straight after the SALVAGE heading: the
+        // section boundary ends the salvage paragraph there, and the title's
+        // own category stands.
+        var text = ConnexusTotalLossCatN.Replace(
+            """
+            SALVAGE
+            We are not aware of any outstanding recovery charge nor have we been advised that any storage charges are
+            accruing. Under the current salvage categorisation matrix this would be Category 'N' meaning there was no apparent
+            structural damage evident within the scope of our inspection.
+            """,
+            """
+            SALVAGE
+            No assessment made.
+            VEHICLE HISTORY
+            Under the previous salvage categorisation matrix this was Category S.
+            """,
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+        Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    [Fact]
     public void TheSalvageParagraphCarriesTheCategoryWhenTheTitleDoesNot()
     {
         // The title's own category annotation worded away, the SALVAGE

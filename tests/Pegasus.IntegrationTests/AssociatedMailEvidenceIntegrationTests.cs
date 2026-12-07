@@ -570,7 +570,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             factory.Services,
             ReportFollowUp(
                 ("connexus-report.pdf", ConnexusReport),
-                ("connexus-supplementary.pdf", ConnexusReport + " Supplementary")));
+                ("connexus-supplementary.pdf", ConnexusSupplementaryReport)));
 
         await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
         var files = await FiledRolesAsync(db, caseId);
@@ -712,14 +712,28 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.IsType<CaseWorkflowRecord>(await services.GetRequiredService<ICaseWorkflowQueries>()
             .GetAsync(caseId, default)).Version;
 
-    private const string ConnexusReport =
-        "Engineer Repairable Report Our Ref: 48450/1 Roadworthy: No Connexus Vehicle Assessors";
+    /// <summary>
+    /// The Connexus report the fixtures attach: its title is printed as a
+    /// heading line of its own, with the details under it, as a real report
+    /// prints them.
+    /// </summary>
+    private static readonly string[] ConnexusReport =
+    [
+        "Engineer Repairable Report",
+        "Our Ref: 48450/1 Roadworthy: No Connexus Vehicle Assessors"
+    ];
 
-    private static TestEmail ReportFollowUp(params (string FileName, string Text)[] reports) =>
+    private static readonly string[] ConnexusSupplementaryReport =
+    [
+        "Engineer Repairable Report - Supplementary Report",
+        "Our Ref: 48450/2 Roadworthy: No Connexus Vehicle Assessors"
+    ];
+
+    private static TestEmail ReportFollowUp(params (string FileName, string[] Lines)[] reports) =>
         IntakeTestEvidence.CreateEmail("report-follow-up.eml", "Please find the engineer's report attached.",
             subject: "Fw: (EREF10) RTA on 09/09/2031 : Mr Test Person (Our Ref: SCL/ND/48450/1)",
             attachments: [.. reports.Select(report =>
-                (report.FileName, "application/pdf", IntakeTestEvidence.CreatePdf(report.Text)))]);
+                (report.FileName, "application/pdf", IntakeTestEvidence.CreatePdf(report.Lines)))]);
 
     private static async Task<Dictionary<string, DocumentSemanticRole>> FiledRolesAsync(
         PegasusDbContext db, Guid caseId) =>

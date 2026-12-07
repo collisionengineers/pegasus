@@ -633,6 +633,72 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Fact]
+    public void ACompanionSheetThatMentionsTheReportInProseKeepsItsOwnRole()
+    {
+        // The photo sheet mentions the report it belongs to; only an actual
+        // report heading suppresses the companion roles, so the sheet stays
+        // image evidence.
+        var result = Read("""
+            IMG_0001.jpg
+            IMG_0002.jpg
+            Photos for the Total Loss Report
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NonReportDocumentRole, result.Selection.Reason);
+        Assert.Equal(ThirdPartyDocumentRole.ImageEvidence, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void AnInvoiceThatMentionsTheReportInProseKeepsItsOwnRole()
+    {
+        var result = Read("""
+            INVOICE
+            Total Due £125.00
+            Fee for Total Loss Report
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NonReportDocumentRole, result.Selection.Reason);
+        Assert.Equal(ThirdPartyDocumentRole.Invoice, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void TheShortExclusiveLetterheadAloneStaysEligibleForCompanionRoles()
+    {
+        // A photo sheet under the short letterhead is not a report: the
+        // letterhead without "Vehicle" names no issuer until a report heading
+        // stands under it.
+        var result = Read("""
+            Exclusive Assessors
+            IMG_0001.jpg
+            IMG_0002.jpg
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyDocumentRole.ImageEvidence, result.Selection.DocumentRole);
+    }
+
+    [Fact]
+    public void AReportThatQuotesTheInstructionWordsInProseStaysAReport()
+    {
+        var text = ConnexusTotalLossCatS + """
+
+            We received an urgent new instruction from the principal on 02 December 2026 and
+            attended the same day.
+            """;
+        var result = Read(text);
+
+        // The denial is the printed instruction heading on a line of its own;
+        // a report that quotes the words in prose keeps its family.
+        Assert.Equal(ThirdPartySelectionOutcome.Selected, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyReportFamily.Connexus, result.Selection.Family);
+        Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    [Fact]
     public void ARepairableReportThatCitesAnEarlierTotalLossReportKeepsItsOwnTitle()
     {
         var result = Read(ConnexusHeader + EarlierTotalLossCitation);
