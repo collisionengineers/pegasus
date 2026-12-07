@@ -259,8 +259,8 @@ span.blocker-name{cursor:default;text-decoration:none}
 #section-valuation .valuation-card-head{display:flex;align-items:center;gap:6px;min-height:28px;min-width:0}
 #section-valuation .valuation-card-head h3{margin:0;font-size:13px;font-weight:700;line-height:1.3;min-width:0}
 #section-valuation .valuation-card-word{margin-left:auto;font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--red-dark)}
-#section-valuation .valuation-card-head .btn{margin-left:auto;white-space:nowrap}
-#section-valuation .valuation-card-word:not([hidden])+.btn{margin-left:8px}
+#section-valuation .valuation-card-head .btn,#section-valuation .valuation-card-head .valuation-research-switch{margin-left:auto;white-space:nowrap}
+#section-valuation .valuation-card-word:not([hidden])+.btn,#section-valuation .valuation-card-word:not([hidden])+.valuation-research-switch{margin-left:8px}
 #section-valuation .valuation-card-figs{display:grid;gap:2px}
 #section-valuation .valuation-card-fig{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,120px);align-items:center;gap:8px;min-height:28px;font-size:12.5px}
 #section-valuation .valuation-card-fig>.lbl,#section-valuation .valuation-card-fig>label{color:var(--muted);font-size:12.5px;font-weight:400;margin:0}
@@ -290,16 +290,17 @@ span.blocker-name{cursor:default;text-decoration:none}
 #section-valuation .add--vat .calc-amount{float:none;justify-self:end;margin:0}
 #section-valuation .valuation-deductions{display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr);gap:12px 24px;align-items:start}
 /* Previous total loss: the tick box, then −10 % / −20 % on the
-   case-layout-switch look; a percentage is a radio of the field. */
+   case-layout-switch look; a percentage is a radio of the field. The market
+   research card's Manual / AI switch is the same pair, in its head's corner. */
 #section-valuation .valuation-ptl>.lbl{min-height:13px}
 #section-valuation .fc .fi.valuation-ptl-row{border:0;padding:0;background:transparent;align-items:center;flex-wrap:wrap;gap:8px 12px}
 #section-valuation .valuation-ptl-row .choice{min-height:var(--control)}
-#section-valuation .valuation-ptl-switch{margin:0}
-#section-valuation .valuation-ptl-switch label{position:relative;display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:2px;font:600 11.5px var(--mono);color:var(--muted);cursor:pointer}
-#section-valuation .valuation-ptl-switch input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
-#section-valuation .valuation-ptl-switch label:has(input:checked){background:var(--nav-2);color:var(--nav-text)}
+#section-valuation .valuation-ptl-switch,#section-valuation .valuation-research-switch{margin:0}
+#section-valuation .valuation-ptl-switch label,#section-valuation .valuation-research-switch label{position:relative;display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:2px;font:600 11.5px var(--mono);color:var(--muted);cursor:pointer}
+#section-valuation .valuation-ptl-switch input,#section-valuation .valuation-research-switch input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+#section-valuation .valuation-ptl-switch label:has(input:checked),#section-valuation .valuation-research-switch label:has(input:checked){background:var(--nav-2);color:var(--nav-text)}
 #section-valuation .valuation-ptl-switch label:has(input:disabled){opacity:.45;cursor:default}
-#section-valuation .valuation-ptl-switch label:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:1px}
+#section-valuation .valuation-ptl-switch label:has(input:focus-visible),#section-valuation .valuation-research-switch label:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:1px}
 /* What an adjustment comes to, beside its control. */
 #section-valuation .calc-amount{float:right;margin-left:8px;font:600 11px var(--mono);letter-spacing:0;text-transform:none;color:var(--ink)}
 #section-valuation .valuation-calc[aria-busy="true"] .calc-amount{opacity:.65}

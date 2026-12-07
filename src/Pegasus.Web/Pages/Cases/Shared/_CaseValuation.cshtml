@@ -27,6 +27,19 @@
     the existing research job. Research submitted from Pegasus Desktop has
     its own space under the calculation, the same in both modes
     (_CaseMarketResearch, 27 November 2026).
+
+    Market research has a Manual / AI switch in its card's corner (operator,
+    5 December 2026: "Market Research should just have a toggle switch in the
+    corner manual/ai - if the user enters a market research value here that
+    goes in the engineers value (with any deductions or additions etc)
+    whereas the AI page is more like requesting the job"). AI is the card
+    above. Manual is a card of its own source in the same place: its Retail
+    box belongs to the Case form as a guide card's boxes do, and typing a
+    figure there chooses it as the basis (a click chooses it too, as for any
+    card). The switch only shows one side or the other; it stores nothing.
+    It opens on Manual while the typed card is the chosen basis, else on AI.
+    Without script both cards stand and the switch is not shown: the script
+    shows it and puts the other side away.
 *@
 @model Pegasus.Web.Pages.Cases.DetailsModel
 @using System.Globalization
@@ -43,14 +56,19 @@
     var headTools = new Pegasus.Web.Pages.Cases.CaseSectionHeadView(Model, "valuation");
     // The five guide sources, each one card (v28 P8, P13).
     var guideSources = new[] { ValuationSource.Glasses, ValuationSource.Brego, ValuationSource.SuperCap, ValuationSource.Cap, ValuationSource.Cazana };
-    // Every other recorded card is AI market research's.
-    var researchCards = Model.GuideValuations.Where(valuation => !guideSources.Contains(valuation.Details.Source)).ToArray();
+    // AI market research's recorded cards, newest first.
+    var researchCards = Model.GuideValuations.Where(valuation => valuation.Details.Source == ValuationSource.AiMarketResearch).ToArray();
     // The card shown as chosen: the calculator's basis while editing, the recorded basis while reading.
     var selectedId = editable ? Model.DefaultBasis?.ValuationId : Model.RecordedValuation?.GuideValuationId;
     // The research job lands on the current work, so the Inspection view does not offer it.
     var researchOffered = editable && !Model.IsInspectionView;
     var researchLabel = ValuationLabels.SourceLabel(ValuationSource.AiMarketResearch);
     var researchSlug = ValuationLabels.SourceSlug(ValuationSource.AiMarketResearch);
+    // Market research typed on the Case: the switch's Manual side.
+    var typedResearch = Model.LatestRecorded(ValuationSource.ManualMarketResearch);
+    var typedLabel = ValuationLabels.SourceLabel(ValuationSource.ManualMarketResearch);
+    var typedSlug = ValuationLabels.SourceSlug(ValuationSource.ManualMarketResearch);
+    var opensOnManual = typedResearch is not null && selectedId == typedResearch.ValuationId;
 
     string GetValuationAction(ValuationSource source) =>
         Url.Page("/Cases/Details", "GetValuation", new { id = caseId, source, view = Model.ViewRoute })!;
@@ -200,12 +218,56 @@
                 var asks = researchOffered && row == 0;
                 var usable = editable && valuation is { Details.RetailValue: > 0m };
                 var retail = valuation?.Details.RetailValue;
+                if (row == 0)
+                {
+                    var typedSelected = typedResearch is not null && selectedId == typedResearch.ValuationId;
+                    var typedRetail = typedResearch?.Details.RetailValue;
+                    var typedField = "guideEntries[" + guideSources.Length.ToString(CultureInfo.InvariantCulture) + "].";
+                    @* Market research typed on the Case, in the AI card's place
+                       while the switch is on Manual (the script hides the side
+                       not shown, so either stands in the same grid cell): a
+                       Retail box of the Case form, chosen by typing a figure
+                       or by a click. *@
+                    <div class="valuation-card entry @(typedSelected ? "sel" : null)"
+                         tabindex="@(editable ? "0" : null)"
+                         data-valuation-entry="@typedSlug"
+                         data-valuation-source-card="@ValuationSource.ManualMarketResearch"
+                         data-valuation-card="@(typedResearch?.ValuationId.ToString("D") ?? typedSlug)"
+                         data-retail="@Figure(typedRetail)"
+                         data-valuation-research-side="manual"
+                         data-valuation-typing-chooses>
+                        @if (editable)
+                        {
+                            <input type="hidden" name="@(typedField)Source" value="@ValuationSource.ManualMarketResearch" form="case-edit-form" />
+                        }
+                        <div class="valuation-card-head">
+                            <h3>@typedLabel</h3>
+                            @if (editable && typedResearch is not null && Pegasus.Web.Pages.Cases.DetailsModel.CanBeBasis(typedResearch))
+                            {
+                                <label class="pick sr-only">
+                                    <input type="radio" name="selection.GuideValuationId" value="@typedResearch.ValuationId"
+                                           form="case-edit-form" checked="@(typedSelected ? "checked" : null)"
+                                           data-valuation-basis
+                                           data-source-name="@typedLabel" />
+                                    @ValuationLabels.Basis
+                                </label>
+                            }
+                            <span class="valuation-card-word" data-valuation-chosen-word hidden="@(typedSelected ? null : "hidden")">@ValuationLabels.Selected</span>
+                            @{ ResearchSwitch("manual", opensOnManual); }
+                        </div>
+                        <div class="valuation-card-figs">
+                            @{ CardFigure(editable, "f-valuation-" + typedSlug + "-retail", ValuationLabels.Retail, typedRetail, typedField + "RetailValue", "retail"); }
+                        </div>
+                        <div class="notice notice--info valuation-card-note" data-valuation-needs-retail hidden>@ValuationLabels.UseNeedsRetail</div>
+                    </div>
+                }
                 <div class="valuation-card valuation-card--research @(selected ? "sel" : null) @(pending is null ? null : "is-pending")"
                      tabindex="@(usable ? "0" : null)"
                      data-valuation-pending="@pending?.JobId"
                      data-valuation-card="@(valuation?.ValuationId.ToString("D") ?? researchSlug)"
                      data-valuation-source-card="@ValuationSource.AiMarketResearch"
-                     data-retail="@Figure(retail)">
+                     data-retail="@Figure(retail)"
+                     data-valuation-research-side="@(row == 0 ? "ai" : null)">
                     @if (asks)
                     {
                         @* The research form carries the month, the lease, the
@@ -221,7 +283,11 @@
                     }
                     <div class="valuation-card-head">
                         <h3>@researchLabel</h3>
-                        <span class="src-tag src-tag--ai">AI</span>
+                        @if (row > 0)
+                        {
+                            @* The switch's AI says it on the card that carries it. *@
+                            <span class="src-tag src-tag--ai">AI</span>
+                        }
                         @if (usable)
                         {
                             <label class="pick sr-only">
@@ -233,6 +299,10 @@
                             </label>
                         }
                         <span class="valuation-card-word" data-valuation-chosen-word hidden="@(selected ? null : "hidden")">@ValuationLabels.Selected</span>
+                        @if (row == 0)
+                        {
+                            ResearchSwitch("ai", opensOnManual);
+                        }
                     </div>
                     <div class="valuation-card-figs">
                         @{ CardFigure(false, null, ValuationLabels.Retail, retail, null, null, pending is not null); }
@@ -280,6 +350,20 @@
 </section>
 
 @functions {
+    // The market research card's Manual / AI switch, in its head's corner:
+    // the previous total loss choice's look, showing one side or the other
+    // and recording nothing. Each side's card carries its own pair, both on
+    // the side the section opens on. Without script it is not shown and both
+    // cards stand; the script shows it and puts the other card away.
+    private void ResearchSwitch(string card, bool opensOnManual)
+    {
+        var name = "valuation-research-side-" + card;
+        <span class="case-layout-switch valuation-research-switch" role="radiogroup" aria-label="@ValuationLabels.MarketResearch" data-valuation-research-switch hidden>
+            <label><input type="radio" name="@name" value="manual" checked="@(opensOnManual ? "checked" : null)" /><span>@ValuationLabels.ResearchManual</span></label>
+            <label><input type="radio" name="@name" value="ai" checked="@(opensOnManual ? null : "checked")" /><span>@ValuationLabels.ResearchAi</span></label>
+        </span>
+    }
+
     // One figure line of a card: its label, then the figure as text while
     // reading, or the Case form's box in the same place while editing.
     private void CardFigure(bool editable, string? id, string label, decimal? value, string? name, string? kind, bool pending = false)

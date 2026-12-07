@@ -1609,7 +1609,11 @@ public sealed partial class DetailsModel(
                     ? await listCaseValuations.ExecuteAsync(id, work, cancellationToken)
                     : [];
                 var adoption = carriesCalculator
-                    ? ChosenCalculation(selection, guideEntries ?? [], recordedCards)
+                    ? ChosenCalculation(
+                        selection,
+                        guideEntries ?? [],
+                        recordedCards,
+                        assessmentFields.GetValueOrDefault(AssessmentVocabulary.ValueEngineer))
                     : null;
                 var preparationSubmitted = preparationEdits is { Length: > 0 };
                 var wordingSubmitted = wordingEdits is { Length: > 0 };

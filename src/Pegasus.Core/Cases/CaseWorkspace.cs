@@ -699,11 +699,13 @@ public static class CaseWorkspaceChangeSummary
             parts.Add("Report wording");
         }
 
-        // A guide card the save recorded names its source and guide month
-        // (ValuationPolicy.ValidateGuideEntry requires the month).
+        // A card the save recorded names its source, and its guide month
+        // when it has one.
         foreach (var valuation in valuationsRecorded ?? [])
         {
-            parts.Add($"Valuation: {ValuationPolicy.SourceName(valuation.Source)} {valuation.GuideMonth?.ToString("MMM yyyy", CultureInfo.InvariantCulture)}");
+            parts.Add(valuation.GuideMonth is { } month
+                ? $"Valuation: {ValuationPolicy.SourceName(valuation.Source)} {month.ToString("MMM yyyy", CultureInfo.InvariantCulture)}"
+                : $"Valuation: {ValuationPolicy.SourceName(valuation.Source)}");
         }
 
         if (valuationAdopted)

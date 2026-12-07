@@ -24,6 +24,7 @@ public sealed class FetchGuideValuationTests
     [Theory]
     [InlineData(ValuationSource.EngineersValue)]
     [InlineData(ValuationSource.AiMarketResearch)]
+    [InlineData(ValuationSource.ManualMarketResearch)]
     public async Task OnlyAGuideSourceCanBeFetched(ValuationSource source)
     {
         var fetch = Fetch([], new RecordingCaseData(), new RecordingSchedule(), new RecordingVins());

@@ -393,10 +393,9 @@ public sealed class FetchGuideValuation(
             throw new ArgumentException("An operation key is required.", nameof(request));
         }
 
-        // A guide is fetched; the Engineer's Value is confirmed by hand and
-        // AI market research runs its own job.
-        if (!ValuationPolicy.IsManuallyRecordable(request.Source)
-            || request.Source == ValuationSource.EngineersValue)
+        // A guide is fetched; the Engineer's Value is confirmed by hand, AI
+        // market research runs its own job and typed market research is typed.
+        if (!ValuationSources.IsGuide(request.Source))
         {
             throw new ArgumentOutOfRangeException(
                 nameof(request),

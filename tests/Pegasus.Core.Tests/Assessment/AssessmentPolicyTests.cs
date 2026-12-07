@@ -598,6 +598,25 @@ public sealed class AssessmentPolicyTests
         Assert.Equal("true", research[AssessmentVocabulary.ValueFromMarketResearch]);
     }
 
+    /// <summary>
+    /// Reports are held this release (operator, 7 December 2026: "We dont
+    /// really want to be affecting reports wording and changing that on this
+    /// release"): a typed market research basis writes exactly the report
+    /// values an AI market research basis writes.
+    /// </summary>
+    [Fact]
+    public void ATypedMarketResearchCardWritesTheReportValuesAnAiResearchCardWrites()
+    {
+        Assert.Equal(
+            ValuationPolicy.ReportValues(ValuationSource.AiMarketResearch, 4500m, 3200.5m),
+            ValuationPolicy.ReportValues(ValuationSource.ManualMarketResearch, 4500m, 3200.5m));
+        Assert.Equal(
+            ValuationPolicy.ReportValues(ValuationSource.AiMarketResearch, 4500m, null),
+            ValuationPolicy.ReportValues(ValuationSource.ManualMarketResearch, 4500m, null));
+        // The report's guide sentence turns on Glass's alone.
+        Assert.False(new Pegasus.Core.Reports.ReportGuideSources([ValuationSource.ManualMarketResearch]).UsesGlassesValuationGuide);
+    }
+
     [Fact]
     public void AnImpactsLocationIsOneOfTheElevenAreasAndNeverMultiple()
     {

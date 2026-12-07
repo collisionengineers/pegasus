@@ -986,6 +986,11 @@ public static class CaseWorkspaceLabels
         // who submitted it and when, and nothing of acceptance or review.
         public const string MarketResearch = "Market research";
 
+        // The market research card's two sides, in the operator's words
+        // (5 December 2026): "a toggle switch in the corner manual/ai".
+        public const string ResearchManual = "Manual";
+        public const string ResearchAi = "AI";
+
         /// <summary>One submission's line: "Submitted by {name}, {date}", the date in the office's zone.</summary>
         public static string SubmittedBy(string name, DateTimeOffset submittedAtUtc) =>
             "Submitted by " + name + ", " + OperatorLabels.OfficeDate(submittedAtUtc);
@@ -1012,6 +1017,7 @@ public static class CaseWorkspaceLabels
             ValuationSource.Cazana => "cazana",
             ValuationSource.EngineersValue => "engineers-value",
             ValuationSource.AiMarketResearch => "ai-market-research",
+            ValuationSource.ManualMarketResearch => "market-research",
             ValuationSource.Brego => "brego",
             ValuationSource.Cap => "cap",
             ValuationSource.SuperCap => "super-cap",

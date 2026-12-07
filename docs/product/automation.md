@@ -782,6 +782,9 @@ no record means on.
 ### Market research from Pegasus Desktop
 
 - The **AI market research** action stays a request for automated agents.
+  It is the AI side of the market research card's Manual / AI switch;
+  research typed on the Manual side is the Engineer's own figure and starts
+  no job ([findings-and-settlement](findings-and-settlement.md#market-research)).
   Research and its report are made in Pegasus Desktop, whose own agent
   writes the report and files it under the signed-in member of staff.
 - By default the application shows the report for accept or reject before
