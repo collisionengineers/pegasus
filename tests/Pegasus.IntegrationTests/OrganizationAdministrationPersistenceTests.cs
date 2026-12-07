@@ -22,6 +22,55 @@ public sealed class OrganizationAdministrationPersistenceTests
         new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task PrincipalAddresseeDefaultsAndSaveRoundTrip()
+    {
+        using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var row = await context.Principals.AsNoTracking().Where(item => item.Code == QdosPrincipal.Code)
+            .Select(item => new { item.Id, item.Version, ContactVersion = item.Organization.Version,
+                item.ReportAddresseeMode, item.ReportAddresseeLines, item.ReportAddresseeReportFao, item.ReportAddresseeFeeFao })
+            .SingleAsync();
+        Assert.Equal("PrincipalNameAndAddress", row.ReportAddresseeMode);
+        Assert.Null(row.ReportAddresseeLines);
+        Assert.True(row.ReportAddresseeReportFao);
+        Assert.False(row.ReportAddresseeFeeFao);
+        var get = services.GetRequiredService<IGetPrincipal>();
+        var before = await get.ExecuteAsync(Administrator, row.Id, default);
+        var update = services.GetRequiredService<IUpdatePrincipalReportSending>();
+        var saved = await update.ExecuteAsync(new(row.Id, row.Version, Administrator, "principal:addressee:test",
+            before!.Principal.ReportSending, row.ContactVersion,
+            new(PrincipalReportAddresseeMode.TypedLines, "  FAO The Court \n ")), default);
+        Assert.Equal("FAO The Court", saved.ReportAddressee.TypedLines);
+        Assert.Equal(row.Version + 1, saved.Version);
+        var after = await get.ExecuteAsync(Administrator, row.Id, default);
+        Assert.Equal(saved.ReportAddressee, after!.Principal.ReportAddressee);
+    }
+
+    [Fact]
+    public async Task SavingAnUnchangedAddresseeKeepsThePrincipalVersion()
+    {
+        using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var row = await context.Principals.AsNoTracking().Where(item => item.Code == QdosPrincipal.Code)
+            .Select(item => new { item.Id, item.Version, ContactVersion = item.Organization.Version }).SingleAsync();
+        var get = services.GetRequiredService<IGetPrincipal>();
+        var before = await get.ExecuteAsync(Administrator, row.Id, default);
+        var update = services.GetRequiredService<IUpdatePrincipalReportSending>();
+        var saved = await update.ExecuteAsync(new(row.Id, row.Version, Administrator, "principal:addressee:unchanged",
+            before!.Principal.ReportSending, row.ContactVersion, before.Principal.ReportAddressee), default);
+        var after = await get.ExecuteAsync(Administrator, row.Id, default);
+        Assert.Equal(row.Version, saved.Version);
+        Assert.Equal(row.Version, after!.Principal.Version);
+        Assert.Equal(before.Principal.ReportAddressee, after.Principal.ReportAddressee);
+    }
+
+    [Fact]
     public async Task ExistingPrincipalSettingsAdvanceAndCheckTheOwningContactVersion()
     {
         using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
@@ -401,6 +450,10 @@ public sealed class OrganizationAdministrationPersistenceTests
                 .SetProperty(item => item.InvoicePaymentTerms, "30 days")
                 .SetProperty(item => item.SendFromMailbox, "engineers@collisionengineers.co.uk")
                 .SetProperty(item => item.ReportImages, false)
+                .SetProperty(item => item.ReportAddresseeMode, "TypedLines")
+                .SetProperty(item => item.ReportAddresseeLines, "The Court\nFirst street")
+                .SetProperty(item => item.ReportAddresseeReportFao, false)
+                .SetProperty(item => item.ReportAddresseeFeeFao, true)
                 .SetProperty(item => item.DefaultInspectionLocationLabel, "Directory Web Caller Yard")
                 .SetProperty(item => item.DefaultInspectionAddress, "1 Directory Way, DW1 2EF")
                 .SetProperty(item => item.DefaultInspectionPostcode, "DW1 2EF")
@@ -466,6 +519,13 @@ public sealed class OrganizationAdministrationPersistenceTests
         // And starts on its predecessor's Send from and Report images.
         Assert.Equal("engineers@collisionengineers.co.uk", persistedSuccessor.SendFromMailbox);
         Assert.False(persistedSuccessor.ReportImages);
+        Assert.Equal(new PrincipalReportAddressee(PrincipalReportAddresseeMode.TypedLines,
+            "The Court\nFirst street", false, true), persistedSuccessor.ReportAddressee);
+        var successorRow = await seedContext.Principals.AsNoTracking().SingleAsync(item => item.Id == successor.Id);
+        Assert.Equal("TypedLines", successorRow.ReportAddresseeMode);
+        Assert.Equal("The Court\nFirst street", successorRow.ReportAddresseeLines);
+        Assert.False(successorRow.ReportAddresseeReportFao);
+        Assert.True(successorRow.ReportAddresseeFeeFao);
         // A successor code is named as its predecessor was.
         Assert.Equal("{REG} Initial", persistedSuccessor.ReportNames.InspectionFirst);
         // And prints the fee note VAT number its predecessor did.

@@ -427,7 +427,7 @@ public sealed partial class AssessmentReportRendererTests
         await using var provider = RendererProvider();
         var draft = new GenerateAssessmentReportDraft(provider.GetRequiredService<IAssessmentReportRenderer>());
         var snapshot = ReadySnapshot();
-        Assert.True(snapshot.Content.AddressToTheCourt);
+        Assert.True(snapshot.ReportFaoTheCourt);
         var addressee = snapshot.ReportFor[0];
 
         var report = PageTexts((await draft.ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport)).Pdf);
@@ -448,7 +448,7 @@ public sealed partial class AssessmentReportRendererTests
         Assert.DoesNotContain(AssessmentReportWording.FaoTheCourt, feeNote, StringComparison.Ordinal);
 
         var off = PageTexts((await draft.ExecuteAsync(
-            snapshot with { Content = snapshot.Content with { AddressToTheCourt = false } },
+            snapshot with { ReportFaoTheCourt = false },
             CaseReportArtifactKind.AssessmentReport)).Pdf);
         Assert.DoesNotContain(AssessmentReportWording.FaoTheCourt, string.Join(" ", off), StringComparison.Ordinal);
     }

@@ -1234,13 +1234,12 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         AssessmentVocabulary.ReportDiscloseGuideSource,
         AssessmentVocabulary.ReportValuationCommentary,
         AssessmentVocabulary.ReportIncludeUnrelatedDamage,
-        AssessmentVocabulary.ReportFaoTheCourt,
         AssessmentVocabulary.ReportIncludeStatementOfTruth
     ];
 
     /// <summary>
     /// The Case page posts every switch as it drew it. A first save that
-    /// changes something else records no row for the five report content
+    /// changes something else records no row for the four report content
     /// switches (each drawn at the setting a Case with no row reads) and
     /// names none in its history line; a switch staff then change is recorded.
     /// </summary>
@@ -1268,7 +1267,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                     [AssessmentVocabulary.ReportDiscloseGuideSource] = "false",
                     [AssessmentVocabulary.ReportValuationCommentary] = "false",
                     [AssessmentVocabulary.ReportIncludeUnrelatedDamage] = "false",
-                    [AssessmentVocabulary.ReportFaoTheCourt] = "true",
                     [AssessmentVocabulary.ReportIncludeStatementOfTruth] = "true"
                 }, null, null),
                 ContinuesSession = true
@@ -1296,7 +1294,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                     [AssessmentVocabulary.ReportDiscloseGuideSource] = "true",
                     [AssessmentVocabulary.ReportValuationCommentary] = "false",
                     [AssessmentVocabulary.ReportIncludeUnrelatedDamage] = "false",
-                    [AssessmentVocabulary.ReportFaoTheCourt] = "false",
                     [AssessmentVocabulary.ReportIncludeStatementOfTruth] = "true"
                 }, null, null),
                 ContinuesSession = true
@@ -1304,7 +1301,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             CancellationToken.None);
 
         Assert.Equal("true", changed.Assessment.Field(AssessmentVocabulary.ReportDiscloseGuideSource)?.Value);
-        Assert.Equal("false", changed.Assessment.Field(AssessmentVocabulary.ReportFaoTheCourt)?.Value);
         Assert.Null(changed.Assessment.Field(AssessmentVocabulary.ReportValuationCommentary));
         Assert.Null(changed.Assessment.Field(AssessmentVocabulary.ReportIncludeUnrelatedDamage));
         Assert.Null(changed.Assessment.Field(AssessmentVocabulary.ReportIncludeStatementOfTruth));

@@ -56,7 +56,7 @@ code. When a change takes effect is stated with each setting.
 | Fee note VAT number | this doc |
 | Audit workflow | this doc |
 | Accepted e-mail identities (shown read only; released code, not stored) | this doc, [Mail routes](#mail-routes) |
-| Send from, report sending rules, report names, "Report carries vehicle images", Principal's own invoice | [reports-and-sending](reports-and-sending.md) |
+| Send from, report addressee and sending rules, report names, "Report carries vehicle images", Principal's own invoice | [reports-and-sending](reports-and-sending.md) |
 | Principal API credential | [principal-api](principal-api.md) |
 
 How a Principal's reports and Close case rejections go back (e-mail, the
@@ -103,6 +103,16 @@ owns the rule.
 - For the Principals in the Report Sending Quick Reference, the Report
   sending tab is the only statement of how a report goes: their notes hold no
   "Sending Report:" passage.
+
+### Report addressee
+
+- Report sending sets the Principal's report addressee to its name and
+  address or typed lines. The report's FAO The Court tick starts on; the fee
+  note's separate tick starts off. Typed lines can consist solely of
+  `FAO The Court` and print as typed on the report, fee note and image pack.
+- A generation freezes the addressee it was issued with. A Private customer
+  Case uses its Claimant instead, with the Private customer Principal's FAO
+  ticks.
 
 ### Fee note VAT number
 
