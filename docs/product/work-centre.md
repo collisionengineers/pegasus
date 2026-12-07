@@ -481,10 +481,7 @@ full Case**.
   failed document storage first, then a missing original report (the quick
   detail reads an Audit's documents so it matches the aside), then the
   configured requirements. An open task that takes over Next action is the
-  step instead, and Current work is its description; never in Held. Where
-  [Create audit is suggested](cases.md#create-audit) and the step is not
-  already Create audit, Current work reads the step, " · " and "Create
-  audit", or "Create audit" alone when no step remains.
+  step instead, and Current work is its description; never in Held.
 - A garage Audit's "External estimate incomplete" is named from any queue;
   Vehicle registration and Vehicle mileage are named only from the Not ready
   queue. A garage Audit on its repair invoice hold reads as any Held Case,

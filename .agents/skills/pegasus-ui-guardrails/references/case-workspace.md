@@ -69,14 +69,13 @@ first report's: the Inspection, or a standalone Audit Case's first Audit.
 - The Next action is the viewed work's: the primary view states
   that report's own step and lists its blockers, nothing once a send of that report
   is accepted; the Audit view states the Audit's. Once the report is stored and unsent on an
-  Inspection + Audit Case with no Audit, the step is Create audit with the Actions menu's own
-  control (`data-dialog-open` or the `.menu-gated` span with its reason) and Send report beside
-  it. A standalone Audit's step stays Send report, suggested or not. Send report ends at the
-  accepted send (Submitted), not at the observed Sent item.
-- A suggested Create audit (`AuditPolicy.ShouldSuggestCreateAudit`) adds no words, card or
-  highlight: where the step is anything else, or there is none, the same control stands beside it
-  (`data-next-audit-suggestion`). Draw it once, never on the primary view, and never decide the
-  suggestion in Razor.
+  Inspection + Audit Case with no Audit, or on an unpaired PCH standalone Audit Case where
+  `AuditPolicy.TakesAuditStep` holds (primary original report or Collision Engineers' outcome is
+  Total loss), the step is Create audit with the Actions menu's own control (`data-dialog-open`
+  or the `.menu-gated` span with its reason) and Send report beside it; never decide the rule
+  in Razor, and never draw Create audit beside another step or before the report is stored.
+  Any other standalone Audit's step stays Send report. Send report ends at the accepted send
+  (Submitted), not at the observed Sent item.
 - Report in the Audit view shows the Audit report alone; the Views
   card is the route to the primary report, and the aside's Original report card after
   Figures holds the primary report's own figures as generated. A standalone Audit Case's
@@ -409,7 +408,7 @@ Next action is one step: an open task that takes over Next action (never on a He
 its description with Complete, when tasks may change, and a Tasks link), else
 the first outstanding Case requirement, else
 the state's step, else the report's first blocker, drawn in full with one full-width control. Do not
-list anything else in it, except a suggested Create audit beside the step (above), that while the Case is Unassigned Take sits beside Assign Engineer,
+list anything else in it, except that while the Case is Unassigned Take sits beside Assign Engineer,
 and that once Report sent is recorded the Case's open
 tasks are the step or follow it, in the blocker style, each opening the Tasks dialog. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
 until opened and remembered per browser (`data-collapse-folded`): the Case requirements (in any state), then every

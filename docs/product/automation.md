@@ -270,7 +270,7 @@ and other Case work.
 - `create_audit` in `pegasus_case_action` is the staff Create audit under
   Core's one rule ([cases](cases.md#create-audit)); the result's
   `auditReference` is the new report's reference and the Case/PO is
-  unchanged. A suggested Create audit adds no tool. `pegasus_report_list`,
+  unchanged. `pegasus_report_list`,
   `pegasus_report_action`, `pegasus_report_send` and the two report wording
   tools take `work`: `current` (the default, the Audit once a Case has one),
   or the first report's own key, `inspection` on an Inspection + Audit Case
