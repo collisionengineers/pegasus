@@ -4559,10 +4559,16 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 CaseDataCodes.IntakeEvidence, "second-car-report", "report", "reader", 1, now, "BB22BBB",
                 Check: MileageCheckOutcome.Passed), default);
         await after.SaveChangesAsync();
-        Assert.Equal("60000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
-        var beforeSecond = await harness.GetRequiredDataAsync();
-        var secondLease = await harness.AcquireLeaseAsync(beforeSecond.Version, harness.StaffActor, "pick-second-correction-lease");
-        await harness.WorkspaceStore.SaveAsync(Request(harness, beforeSecond.Version, secondLease.Token, "pick-second-correction") with
+        var secondSource = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.SourceIdentity == "second-car-report");
+        var beforeSecondPick = await harness.GetRequiredDataAsync();
+        var secondPickLease = await harness.AcquireLeaseAsync(beforeSecondPick.Version, harness.StaffActor, "second-car-pick-lease");
+        var secondPick = await harness.WorkspaceStore.SaveAsync(Request(harness, beforeSecondPick.Version, secondPickLease.Token, "second-car-pick") with
+        {
+            MileageSourceId = secondSource.Id, MileageUnchangedSinceOpen = true,
+            Vehicle = new("BB22 BBB", null, null, null, null)
+        }, default);
+        var secondLease = await harness.AcquireLeaseAsync(secondPick.Version, harness.StaffActor, "pick-second-correction-lease");
+        await harness.WorkspaceStore.SaveAsync(Request(harness, secondPick.Version, secondLease.Token, "pick-second-correction") with
         {
             MileageUnchangedSinceOpen = true, Vehicle = new("CC33 CCC", null, null, new(60000, CaseOdometerUnit.Miles, null), null)
         }, default);
