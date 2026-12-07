@@ -466,6 +466,50 @@ public sealed class EfImageIntakeStore(
         return ordered.Distinct().ToArray();
     }
 
+    /// <summary>
+    /// The Case a completed merge put this receipt's photographs on, or null:
+    /// the Image intake whose state is merged and whose receipts (its origin
+    /// and its registered group members, the set the gallery shows) include
+    /// this receipt. An active receipt association alone is not evidence, as
+    /// the pairing writes one per member before a merge that can still fail
+    /// or give way; and a later reversal of the association changes nothing,
+    /// because the merge is where the photographs were filed.
+    /// </summary>
+    internal static async Task<Guid?> FindMergedCaseAsync(
+        PegasusDbContext context,
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        // The receipt is a record's origin, or the processed receipt of a
+        // group member: the latest evaluation of the member's staged receipt.
+        var groupIds = await (
+                from evaluation in context.IntakeEvaluations.AsNoTracking()
+                where evaluation.ProcessedReceiptId == receiptId
+                join member in context.IntakeSubmissionGroupMembers.AsNoTracking()
+                    on evaluation.StagedReceiptId equals member.StagedReceiptId
+                select (Guid?)member.GroupId)
+            .Distinct()
+            .ToArrayAsync(cancellationToken);
+        var candidates = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.LifecycleState == ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase)
+                && item.MergedIntoCaseId != null
+                && (item.OriginReceiptId == receiptId
+                    || (item.SubmissionGroupId != null && groupIds.Contains(item.SubmissionGroupId))))
+            .Select(item => new { item.OriginReceiptId, item.SubmissionGroupId, item.MergedIntoCaseId })
+            .ToArrayAsync(cancellationToken);
+        foreach (var candidate in candidates)
+        {
+            var receipts = await ResolveOrderedImageReceiptIdsAsync(
+                context, candidate.OriginReceiptId, candidate.SubmissionGroupId, cancellationToken);
+            if (receipts.Contains(receiptId))
+            {
+                return candidate.MergedIntoCaseId;
+            }
+        }
+
+        return null;
+    }
+
     public async Task EnsureRegisteredReceiptDecisionAsync(
         Guid intakeReceiptId,
         CancellationToken cancellationToken)
@@ -604,20 +648,30 @@ public sealed class EfImageIntakeStore(
             throw new DbUpdateConcurrencyException(
                 "This Image Intake changed before the principal assignment.");
         }
-        await EfEditScopeStore.RequireAsync(
-            context,
-            EditScopeKind.ImageIntake,
-            entity.Id,
-            entity.LifecycleVersion,
-            request.ExpectedVersion,
-            request.Actor,
-            request.EditLeaseToken,
-            timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow(),
-            cancellationToken);
+        // The system worker (the pairing recording the chat's Principal) holds no
+        // lease, as the system merge holds none; staff and the Automation do.
+        var leased = request.Actor.Kind != ActorKind.SystemWorker;
+        if (leased)
+        {
+            await EfEditScopeStore.RequireAsync(
+                context,
+                EditScopeKind.ImageIntake,
+                entity.Id,
+                entity.LifecycleVersion,
+                request.ExpectedVersion,
+                request.Actor,
+                request.EditLeaseToken,
+                timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow(),
+                cancellationToken);
+        }
 
         if (entity.PrincipalId == request.PrincipalId)
         {
-            EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+            if (leased)
+            {
+                EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+            }
+
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Map(entity);
@@ -633,7 +687,11 @@ public sealed class EfImageIntakeStore(
 
         entity.PrincipalId = request.PrincipalId;
         entity.LifecycleVersion++;
-        EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+        if (leased)
+        {
+            EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+        }
+
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(entity);

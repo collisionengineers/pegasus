@@ -132,6 +132,27 @@ public sealed class CaseDataOperationsTests
     }
 
     /// <summary>
+    /// A Repairer address on the Case, such as the one the WhatsApp party
+    /// fill copies from the contact, is offered as Repairer location, named
+    /// by the repairer it came from.
+    /// </summary>
+    [Fact]
+    public void ARepairerAddressIsOfferedAsRepairerLocationNamedByTheRepairer()
+    {
+        var choices = InspectionAddressChoices.Resolve(new(
+            "1 Claimant Road",
+            RepairerAddress: "12 Oak Lane, OL1 3QR",
+            "3 Storage Way",
+            [],
+            RepairerName: "Oakwood Repairs"));
+
+        var repairer = Assert.Single(choices, choice => choice.Kind == InspectionAddressChoiceKind.RepairerLocation);
+        Assert.True(repairer.IsAvailable);
+        Assert.Equal("12 Oak Lane, OL1 3QR", repairer.Address);
+        Assert.Equal("Oakwood Repairs", repairer.SourceLabel);
+    }
+
+    /// <summary>
     /// The Principal's reviewed inspection locations are offered by their own
     /// names, in the order given, between Storage location and the previous
     /// addresses (operator, 16 October 2026).

@@ -229,6 +229,12 @@ internal sealed class EfWhatsAppPartyFillStore(
             Put(CaseDataFieldNames.RepairerId, CaseDataCodes.Text, organization.Id.ToString("D"));
             Put(CaseDataFieldNames.RepairerVersion, CaseDataCodes.Integer, version);
             Put(CaseDataFieldNames.RepairerName, CaseDataCodes.Text, organization.Name);
+            // As linking a Repairer by hand does: the contact's address comes
+            // too, so Repairer location is one of the Case's Inspect at options.
+            Put(
+                CaseDataFieldNames.RepairerAddress,
+                CaseDataCodes.Text,
+                EfContactDirectoryAdministration.FullAddress(organization.Address, organization.Postcode));
         }
 
         if (written.Count == 0)

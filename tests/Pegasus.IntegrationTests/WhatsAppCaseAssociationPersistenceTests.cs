@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
 
@@ -44,7 +45,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(
             1,
             await database.ScalarAsync<int>(
-                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v1'"));
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v2'"));
     }
 
     [Fact]
@@ -290,6 +291,205 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(caseNow, Assert.Single(await LinksOfAsync(database, "photo-first")).CaseId);
         Assert.Equal(caseLater, Assert.Single(await LinksOfAsync(database, "old-waiting")).CaseId);
     }
+
+    [Fact]
+    public async Task AMergedRecordsMessagesStandLinkedToTheMergedCaseWithReasonImageOnCaseAndVersion2()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 71, registration: "ST34 UVW");
+        await ApplyAsync(database, Image("m-shot", At, null), Message("m-chatter", At.AddMinutes(1), "no plate"));
+        await AddMergedRecordAsync(database, "m-shot", caseId);
+
+        Assert.Equal(new WhatsAppAssociationSummary(2, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        Assert.Equal(new WhatsAppAssociationSummary(1, 0), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+
+        var link = Assert.Single(await LinksOfAsync(database, "m-shot"));
+        Assert.Equal(caseId, link.CaseId);
+        Assert.Equal("whatsapp-association", link.LinkedByActor);
+        Assert.Equal("image_on_case", link.LinkReason);
+        Assert.Equal(WhatsAppCaseAssociationPolicy.PolicyKey, link.PolicyKey);
+        Assert.Equal(2, link.PolicyVersion);
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
+        Assert.Equal(
+            1,
+            await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = N'case' AND AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_message_linked' AND PolicyVersion = N'whatsapp-case-association/v2'"));
+    }
+
+    [Fact]
+    public async Task ARecordWhoseMergeDidNotCompleteLinksNothingThoughItsReceiptStandsAssociated()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 72, registration: "ST34 UVW");
+        await ApplyAsync(database, Image("m-shot", At, null));
+        // The pairing writes a receipt association per member before the merge,
+        // which then failed or gave way: the record still awaits its Case.
+        var receiptId = await AddReceiptAsync(database);
+        await AddRecordAsync(database, receiptId, mergedInto: null);
+        await AssociateAsync(database, receiptId, caseId, active: true);
+        await PointMessageAtReceiptAsync(database, "m-shot", receiptId);
+
+        await SweepOf(database).ExecuteAsync(100, CancellationToken.None);
+
+        Assert.Empty(await LinksOfAsync(database, "m-shot"));
+    }
+
+    [Fact]
+    public async Task AMessageWhoseTextNamesAnotherCaseIsLeftForStaff()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var mergedInto = await SeedCaseAsync(database, 73, registration: "ST34 UVW");
+        var named = await SeedCaseAsync(database, 74, claimToken: "CLAIM-77001");
+        await ApplyAsync(database, Image("m-shot", At, "ref CLAIM-77001, photos attached"));
+        await AddMergedRecordAsync(database, "m-shot", mergedInto);
+
+        await SweepOf(database).ExecuteAsync(100, CancellationToken.None);
+
+        // The claim reference names one Case and the photograph is on another:
+        // no signal outranks the other, so nothing is left to agree on.
+        Assert.Empty(await LinksOfAsync(database, "m-shot"));
+        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
+        Assert.NotEqual(named, mergedInto);
+    }
+
+    [Fact]
+    public async Task AStaffUnlinkedMessageIsNotLinkedAgainThoughItsImageIsOnTheCase()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 75, registration: "ST34 UVW");
+        var otherCaseId = await SeedCaseAsync(database, 76);
+        await ApplyAsync(database, Image("m-shot", At, null));
+        await AddMergedRecordAsync(database, "m-shot", caseId);
+        var messageId = await MessageIdAsync(database, "m-shot");
+        var store = new EfWhatsAppCaseAssociationStore(Factory(database));
+        await new LinkWhatsAppMessagesToCase(store, new FixedTimeProvider(At))
+            .ExecuteAsync(new(Staff, otherCaseId, [messageId], "asked by phone", "link-1"), CancellationToken.None);
+        await new UnlinkWhatsAppMessageFromCase(store, new FixedTimeProvider(At.AddMinutes(1)))
+            .ExecuteAsync(new(Staff, otherCaseId, messageId, "wrong Case", "unlink-1"), CancellationToken.None);
+
+        await SweepOf(database).ExecuteAsync(100, CancellationToken.None);
+
+        var ended = Assert.Single(await LinksOfAsync(database, "m-shot"));
+        Assert.Equal(otherCaseId, ended.CaseId);
+        Assert.NotNull(ended.UnlinkedAtUtc);
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
+    }
+
+    [Fact]
+    public async Task AReversedAssociationAfterTheMergeLeavesTheLinkOnTheMergedCase()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var mergedInto = await SeedCaseAsync(database, 77, registration: "ST34 UVW");
+        var reassignedTo = await SeedCaseAsync(database, 78);
+        await ApplyAsync(database, Image("m-shot", At, null));
+        var receiptId = await AddReceiptAsync(database);
+        await AddRecordAsync(database, receiptId, mergedInto);
+        // The receipt's association was reversed and moved to another Case after
+        // the merge; the photographs stayed where the merge filed them.
+        await AssociateAsync(database, receiptId, reassignedTo, active: false);
+        await PointMessageAtReceiptAsync(database, "m-shot", receiptId);
+
+        await SweepOf(database).ExecuteAsync(100, CancellationToken.None);
+
+        var link = Assert.Single(await LinksOfAsync(database, "m-shot"));
+        Assert.Equal(mergedInto, link.CaseId);
+        Assert.Equal("image_on_case", link.LinkReason);
+    }
+
+    private static async Task AddMergedRecordAsync(LocalDbTestDatabase database, string providerMessageId, Guid caseId)
+    {
+        var receiptId = await AddReceiptAsync(database);
+        await AddRecordAsync(database, receiptId, caseId);
+        await PointMessageAtReceiptAsync(database, providerMessageId, receiptId);
+    }
+
+    private static async Task<Guid> AddReceiptAsync(LocalDbTestDatabase database)
+    {
+        await using var context = await database.CreateContextAsync();
+        var id = Guid.NewGuid();
+        context.IntakeReceipts.Add(new IntakeReceiptEntity
+        {
+            Id = id,
+            SourceFileName = "shot.jpg",
+            MediaType = "image/jpeg",
+            SourceLength = 3,
+            SourceHash = $"{id:N}{id:N}",
+            SourceChannel = "whatsapp",
+            ExternalReceiptToken = "wa-" + id.ToString("N"),
+            ReceivedAtUtc = At,
+            ProcessedAtUtc = At,
+            SourceReaderKey = "test",
+            SourceReaderVersion = "1",
+            Version = 1,
+            Decision = "needs_sorting",
+            DecisionReason = "test",
+            EvidenceJson = EfIntakeReceiptStore.SerializeEvidence([]),
+            FieldsJson = EfIntakeReceiptStore.SerializeFields([]),
+            OcrCandidatesJson = EfIntakeReceiptStore.SerializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>([])
+        });
+        await context.SaveChangesAsync();
+        return id;
+    }
+
+    /// <summary>
+    /// The Vehicle images record a receipt originated: merged into
+    /// <paramref name="mergedInto"/>, or still awaiting its Case when null.
+    /// </summary>
+    private static async Task AddRecordAsync(LocalDbTestDatabase database, Guid receiptId, Guid? mergedInto)
+    {
+        await using var context = await database.CreateContextAsync();
+        context.ImageIntakes.Add(new ImageIntakeEntity
+        {
+            Id = Guid.NewGuid(),
+            OriginReceiptId = receiptId,
+            SourceChannel = "whatsapp",
+            ExternalReceiptToken = $"wa-{receiptId:N}",
+            SourceHash = new string('s', 64),
+            EvaluationRevisionId = Guid.NewGuid(),
+            NormalizedVehicleRegistration = "ST34UVW",
+            ImageIntakeReference = "ST34UVW-" + receiptId.ToString("N")[..6].ToUpperInvariant(),
+            CreatedAtUtc = At,
+            CreatedByActorKind = "SystemWorker",
+            CreatedByActorSubjectId = "image-intake-automation",
+            Reason = "Registered.",
+            CreationOperationKey = $"image-intake-register:group:{receiptId:N}",
+            RequestFingerprint = new string('a', 64),
+            LifecycleState = mergedInto is null ? "awaiting_instruction" : "merged_into_instruction_case",
+            LifecycleVersion = mergedInto is null ? 1 : 2,
+            MergedIntoCaseId = mergedInto,
+            MergedIntoCaseReference = mergedInto is null ? null : "QDOS310071"
+        });
+        await context.SaveChangesAsync();
+    }
+
+    private static async Task AssociateAsync(LocalDbTestDatabase database, Guid receiptId, Guid caseId, bool active)
+    {
+        await using var context = await database.CreateContextAsync();
+        context.IntakeManualAssociations.Add(new IntakeManualAssociationEntity
+        {
+            IntakeReceiptId = receiptId,
+            CaseId = caseId,
+            IsActive = active,
+            Version = 0,
+            LinkedAtUtc = At,
+            UnlinkedAtUtc = active ? null : At.AddMinutes(5),
+            ActorKind = "SystemWorker",
+            ActorSubjectId = "image-intake-automation",
+            ActorRolesJson = "[]",
+            Reason = "Automatic association: the confirmed registration matches its Case unambiguously.",
+            LastOperationKey = $"image-intake-associate:{receiptId:N}"
+        });
+        await context.SaveChangesAsync();
+    }
+
+    private static Task PointMessageAtReceiptAsync(LocalDbTestDatabase database, string providerMessageId, Guid receiptId) =>
+        database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET IntakeReceiptId = '{receiptId:D}' WHERE ProviderMessageId = N'{providerMessageId}'");
+
+    private static WhatsAppMessageInput Image(string id, DateTimeOffset at, string? body) =>
+        new(
+            id, null, ChatJid, false, Author, null, null, at, "image", null, null, false, body, null, null,
+            "image/jpeg", 1000, null, false, null, null, null, null, null, null, null, null, null);
 
     private static async Task<WhatsAppCaseLinkError> ErrorAsync(Func<Task> action) =>
         (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(action)).Error;

@@ -392,6 +392,30 @@
                         else
                         {
                             <div><dt>Source</dt><dd>@OperatorLabels.SourceChannel(Model.Detail.Record.Origin.SourceIdentity.Channel)</dd></div>
+                            @* The chat the photographs came from, read from its messages: the confirmed
+                               contacts by type, who sent, and the Principals they suggest. Never stored. *@
+                            @if (Model.Source is { } imageSource)
+                            {
+                                <div>
+                                    <dt>Image Source</dt>
+                                    <dd data-image-source="@(imageSource.Contacts.Count == 0 ? "none" : "contact")">
+                                        @if (imageSource.Contacts.Count == 0)
+                                        {
+                                            <span class="muted">No confirmed contact</span>
+                                        }
+                                        @foreach (var contact in imageSource.Contacts)
+                                        {
+                                            <span>@contact.Name</span>
+                                            <span class="photo-link-sub">@OperatorLabels.Contacts.Type(contact.Role)</span>
+                                        }
+                                        <span class="photo-link-sub">@(imageSource.ChatName)@(imageSource.Senders.Count == 0 ? null : " · " + string.Join(" · ", imageSource.Senders))</span>
+                                    </dd>
+                                </div>
+                                @if (imageSource.SuggestedPrincipals.Count > 0)
+                                {
+                                    <div><dt>Suggested Principal</dt><dd data-image-suggested-principal="@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))"></dd></div>
+                                }
+                            }
                             @if (Model.SourceAsset is { } sourceAsset)
                             {
                                 <div><dt>Original file</dt><dd>@sourceAsset.FileName · @Record.CustodyLabel(sourceAsset.CustodyState)</dd></div>

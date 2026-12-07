@@ -120,6 +120,32 @@
                             <div class="fact"><dt>Source</dt><dd>@Model.SourceLabel</dd></div>
                         </dl>
                     }
+                    @* The chat a WhatsApp burst came from, read from its messages: the confirmed
+                       contacts by type, who sent, and the Principals they suggest. Never stored. *@
+                    @if (Model.Source is { } imageSource)
+                    {
+                        <dl class="fact-grid unidentified-facts">
+                            <div class="fact">
+                                <dt>Image Source</dt>
+                                <dd data-unidentified-image-source="@(imageSource.Contacts.Count == 0 ? "none" : "contact")">
+                                    @if (imageSource.Contacts.Count == 0)
+                                    {
+                                        <span class="muted">No confirmed contact</span>
+                                    }
+                                    @foreach (var contact in imageSource.Contacts)
+                                    {
+                                        <span>@contact.Name</span>
+                                        <span class="muted">@OperatorLabels.Contacts.Type(contact.Role)</span>
+                                    }
+                                    <span class="muted">@(imageSource.ChatName)@(imageSource.Senders.Count == 0 ? null : " · " + string.Join(" · ", imageSource.Senders))</span>
+                                </dd>
+                            </div>
+                            @if (imageSource.SuggestedPrincipals.Count > 0)
+                            {
+                                <div class="fact"><dt>Suggested Principal</dt><dd data-unidentified-suggested-principal="@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))"></dd></div>
+                            }
+                        </dl>
+                    }
                     @if (Model.RetainedFiles.Count > 0)
                     {
                         <ul class="unidentified-files" aria-label="Retained files">

@@ -139,7 +139,9 @@ on the parties copied onto their Cases.
   becoming the Principal. A Repairer may hold the vehicle and supply
   evidence. The Image Source is whoever actually supplied the images. One
   organisation may play several of these parts on one Case, and different
-  parts on different Cases.
+  parts on different Cases. A Vehicle images record made from a chat shows
+  its Image Source ([image-intake](image-intake.md#image-intake-records));
+  no Case field holds one.
 - The sender's identity alone never settles who the Principal is
   ([principals](principals.md)).
 - The reusable directory record is separate from the party copy, roles and
@@ -209,7 +211,10 @@ Its Repairer is, in order:
 - A Case records its own repairer name and address as ordinary Case facts
   with their provenance.
 - Staff may link the Case to an active Repairer. Linking copies the
-  Repairer's identity, version, name and address onto the Case.
+  Repairer's identity, version, name and address onto the Case. So does the
+  fill from a WhatsApp chat's confirmed Repairer contact
+  ([whatsapp](whatsapp.md#parties-from-a-chat)), which copies the contact's
+  address with its postcode as the contact holds them.
 - While a Repairer is linked, its name and address boxes stay editable, and
   what staff type is saved as the Case's own. A save keeps the link the Case
   holds without copying from the directory again, even when that Repairer is

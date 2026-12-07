@@ -45,7 +45,8 @@ internal sealed record UnidentifiedToolDetail(
     IReadOnlyList<UnidentifiedReadingToolItem> Readings,
     bool CanRegisterImages,
     string? SuggestedRegistration,
-    string CorrelationId);
+    string CorrelationId,
+    ImageIntakeSourceToolItem? ImageSource = null);
 
 /// <summary>
 /// One registration reading of retained image material: what the plate
@@ -145,9 +146,22 @@ internal sealed class UnidentifiedMcpTools(
     StaffIntakeActions intakeActions,
     IImageIntakeStore imageIntakes,
     TimeProvider timeProvider,
-    AutomationMcpAuditor auditor)
+    AutomationMcpAuditor auditor,
+    IImageIntakeSourceReads? sourceReads = null,
+    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null)
 {
     private const string ReferenceDescription = "Exact canonical U-reference, for example U17.";
+
+    /// <summary>
+    /// Whether this caller may read what the chats say: the Image Source is
+    /// read from the WhatsApp messages, so a connector holding the intake
+    /// scope alone gets the item without it, and nothing is read where the
+    /// reader's token is not configured.
+    /// </summary>
+    private bool MayReadChats(AutomationActorContext context) =>
+        whatsAppBridge?.IsConfigured == true
+        && sourceReads is not null
+        && context.Scopes.Contains(AutomationMcp.WhatsAppScope, StringComparer.Ordinal);
 
     [McpServerTool(
         Name = "pegasus_unidentified_list",
@@ -195,7 +209,7 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one Unidentified item by exact U-reference, including safe detail, immutable history, the registration readings the record shows (each with the readingId pegasus_unidentified_action dismiss_reading takes) and whether Register images is offered, with the registration the readings agree on.")]
+    [Description("Gets one Unidentified item by exact U-reference, including safe detail, immutable history, the registration readings the record shows (each with the readingId pegasus_unidentified_action dismiss_reading takes) and whether Register images is offered, with the registration the readings agree on. For photographs that came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type and the Principals they suggest; it is read, never stored.")]
     public async Task<UnidentifiedToolDetail> GetAsync(
         [Description(ReferenceDescription)] string reference,
         CancellationToken cancellationToken = default)
@@ -210,6 +224,13 @@ internal sealed class UnidentifiedMcpTools(
                     ?? throw new McpException("The Unidentified reference was not found.");
                 var itemContext = await getContext.ExecuteAsync(context.Actor, item.Id, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
+                // A WhatsApp burst's chat is named by the member tokens its
+                // receipts were submitted under, which its messages keep.
+                var source = MayReadChats(context) && itemContext.SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
+                    ? ImageSourceToolItem.From(await sourceReads!.ReadAsync(
+                        itemContext.MemberReceipts.Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(),
+                        cancellationToken))
+                    : null;
                 return new UnidentifiedToolDetail(
                     Map(item),
                     await GetSourcesAsync(item, context.Actor, cancellationToken),
@@ -219,7 +240,8 @@ internal sealed class UnidentifiedMcpTools(
                         .ToArray(),
                     itemContext.CanRegisterImages,
                     itemContext.SuggestedRegistration,
-                    context.TraceIdentifier);
+                    context.TraceIdentifier,
+                    source);
             },
             cancellationToken);
     }

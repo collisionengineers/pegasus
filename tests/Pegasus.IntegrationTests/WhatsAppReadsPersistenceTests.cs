@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
@@ -997,6 +998,96 @@ public sealed class WhatsAppReadsPersistenceTests
             new(WhatsAppChatScope.NeedsCase, null, 0, 10), CancellationToken.None)).Total);
         Assert.Empty(await new EfWhatsAppCaseAssociationStore(Factory(database)).ListUnlinkedAsync(null, 10, CancellationToken.None));
     }
+
+    /// <summary>
+    /// The Image Source of a record's photographs, read by the member token a
+    /// message keeps as soon as its burst was submitted: the chat, who sent,
+    /// the confirmed contacts, and the Principals they suggest. A chat
+    /// confirmed to a Principal's organisation names the one active Principal
+    /// behind it; the read needs no receipt link on the message.
+    /// </summary>
+    [Fact]
+    public async Task AnImageSourceIsReadByMemberTokenBeforeTheReceiptLinkAndAPrincipalChatNamesItsPrincipal()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Message("s1", ContactChat, At, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("s2", ContactChat, At.AddSeconds(5), null) with { SenderDisplayName = "Sam", MessageType = "image" });
+        await MarkTokenAsync(database, "s1", "wa-token-1");
+        await MarkTokenAsync(database, "s2", "wa-token-2");
+        await using (var context = await database.CreateContextAsync())
+        {
+            var qdos = await SeededPrincipals.QdosAsync(context);
+            await ConfirmChatAsync(database, ContactChat, qdos.OrganizationId, WhatsAppLinkStates.Confirmed);
+        }
+
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+        var source = await reads.ReadAsync(["wa-token-1", "wa-token-2"], CancellationToken.None);
+
+        Assert.NotNull(source);
+        Assert.Equal("A garage", source.ChatName);
+        Assert.Equal(["Sam"], source.Senders.ToArray());
+        var contact = Assert.Single(source.Contacts);
+        Assert.Equal(ContactRole.Principal, contact.Role);
+        Assert.Equal("QDOS", Assert.Single(contact.Principals).Code);
+        Assert.Equal("QDOS", Assert.Single(source.SuggestedPrincipals).Code);
+        Assert.Equal(contact.Principals[0].Id, source.PrincipalToRecord!.Id);
+
+        // The receipt link is not needed: nothing was written to the message but its token.
+        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE IntakeReceiptId IS NOT NULL"));
+        Assert.Null(await reads.ReadAsync(["wa-token-none"], CancellationToken.None));
+        Assert.Null(await reads.ReadAsync([], CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A chat confirmed to a Claim Source or Repairer suggests the Principals
+    /// the contact is linked to and records nothing; a chat with no confirmed
+    /// contact shows its chat and sender alone.
+    /// </summary>
+    [Fact]
+    public async Task AClaimSourceChatAdvisesItsLinkedPrincipalsAndAnUnlinkedChatAdvisesNothing()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Message("c1", OtherChat, At, null) with { SenderDisplayName = "Pat", MessageType = "image" },
+            Message("g1", GroupChat, At, null) with { SenderDisplayName = "Anonymous", SenderPhoneNormalized = "+447700900555", MessageType = "image" });
+        await MarkTokenAsync(database, "c1", "wa-token-c1");
+        await MarkTokenAsync(database, "g1", "wa-token-g1");
+        await using (var context = await database.CreateContextAsync())
+        {
+            var qdos = await SeededPrincipals.QdosAsync(context);
+            var insurer = await AddContactAsync(database, "Hallam Claims", "claim_source");
+            context.Add(new ContactPrincipalLinkEntity { PrincipalId = qdos.Id, OrganizationId = insurer });
+            await context.SaveChangesAsync();
+            await ConfirmChatAsync(database, OtherChat, insurer, WhatsAppLinkStates.Confirmed);
+            await ConfirmChatAsync(database, OtherChat, await AddContactAsync(database, "Zed Confirmed", "repairer"), WhatsAppLinkStates.Confirmed);
+        }
+
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+        var claimSourceChat = await reads.ReadAsync(["wa-token-c1"], CancellationToken.None);
+        var group = await reads.ReadAsync(["wa-token-g1"], CancellationToken.None);
+
+        Assert.NotNull(claimSourceChat);
+        Assert.Equal("Other garage", claimSourceChat.ChatName);
+        Assert.Equal(["Hallam Claims", "Zed Confirmed"], claimSourceChat.Contacts.Select(contact => contact.Name).ToArray());
+        Assert.Equal(ContactRole.ClaimSource, claimSourceChat.Contacts[0].Role);
+        Assert.Equal(ContactRole.Repairer, claimSourceChat.Contacts[1].Role);
+        Assert.Equal(["QDOS"], claimSourceChat.SuggestedPrincipals.Select(principal => principal.Code).ToArray());
+        Assert.Null(claimSourceChat.PrincipalToRecord);
+
+        Assert.NotNull(group);
+        Assert.Equal("Oakwood group", group.ChatName);
+        Assert.Empty(group.Contacts);
+        Assert.Empty(group.SuggestedPrincipals);
+        Assert.Null(group.PrincipalToRecord);
+        Assert.Equal(["Anonymous"], group.Senders.ToArray());
+    }
+
+    private static Task MarkTokenAsync(LocalDbTestDatabase database, string providerMessageId, string token) =>
+        database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{token}' WHERE ProviderMessageId = N'{providerMessageId}'");
 
     private static async Task<WhatsAppLinkError> ErrorAsync(Func<Task> action) =>
         (await Assert.ThrowsAsync<WhatsAppLinkException>(action)).Error;

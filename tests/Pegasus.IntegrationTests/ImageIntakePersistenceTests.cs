@@ -1926,6 +1926,56 @@ public sealed class ImageIntakePersistenceTests
     }
 
     /// <summary>
+    /// The system worker records the known Principal as the pairing does for a
+    /// chat's Principal: with no edit lease, no lifecycle event, the version
+    /// advanced once and a same-value re-submission leaving it alone. A stale
+    /// expected version still overwrites nothing.
+    /// </summary>
+    [Fact]
+    public async Task TheSystemRecordsTheKnownPrincipalWithoutALeaseAndWithNoLifecycleEvent()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var imageReceiptId = await UploadImageAsync(factory, client);
+        var alpha = await ImageIntakeTestData.SeedPrincipalAsync(factory.Services, "ALPHA");
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, imageReceiptId, "AB12CDE", "system-principal-register");
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var queries = services.GetRequiredService<IImageIntakeQueries>();
+        var detail = await queries.GetByOriginReceiptAsync(imageReceiptId, CancellationToken.None);
+        Assert.NotNull(detail);
+        var historyCount = (await store.ListHistoryAsync(detail.Record.Id, CancellationToken.None)).Count;
+        var system = ActionActor.SystemWorker("image-intake-automation");
+
+        var set = await store.SetPrincipalAsync(
+            new(detail.Record.Id, alpha, system, detail.LifecycleVersion),
+            CancellationToken.None);
+
+        Assert.Equal(alpha, set.PrincipalId);
+        Assert.Equal(detail.LifecycleVersion + 1, set.LifecycleVersion);
+        Assert.Equal(
+            set.LifecycleVersion,
+            (await store.SetPrincipalAsync(
+                new(detail.Record.Id, alpha, system, set.LifecycleVersion),
+                CancellationToken.None)).LifecycleVersion);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => store.SetPrincipalAsync(
+            new(detail.Record.Id, null, system, detail.LifecycleVersion),
+            CancellationToken.None));
+        Assert.Equal(
+            historyCount,
+            (await store.ListHistoryAsync(detail.Record.Id, CancellationToken.None)).Count);
+        Assert.Equal(
+            "ALPHA",
+            Assert.IsType<ImageIntakeDetail>(
+                await queries.GetAsync(detail.Record.Id, CancellationToken.None)).PrincipalCode);
+    }
+
+    /// <summary>
     /// A corrected registration is recorded in the record's history under the
     /// same Image reference, and the registration that was first read still
     /// answers: a replay of the original registration returns the record and

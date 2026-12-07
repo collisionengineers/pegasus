@@ -16,7 +16,9 @@ internal sealed class EfWhatsAppCaseAssociationStore(
 {
     internal const string SystemActorId = "whatsapp-association";
     private const string DefaultManualReason = "staff";
-    private const string PolicyVersion = "whatsapp-case-association/v1";
+    // Bumped with WhatsAppCaseAssociationPolicy.PolicyVersion when the image
+    // signal was added; rows and history written before keep their version.
+    private const string PolicyVersion = "whatsapp-case-association/v2";
     private static readonly ActionActor SystemActor = ActionActor.SystemWorker(SystemActorId);
 
     public async Task<IReadOnlyList<WhatsAppAssociationPosition>> ListUnlinkedAsync(
@@ -93,7 +95,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 item.ParentAlbumMessageKey,
                 item.Body,
                 item.Caption,
-                item.FileName
+                item.FileName,
+                item.IntakeReceiptId
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (message is null)
@@ -167,18 +170,28 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 null)
             : [];
 
+        // The Case the message's own photograph is on: the Vehicle images
+        // record whose completed merge put it there. The receipt association
+        // alone is not evidence: the pairing writes one per member before the
+        // merge, which can still fail or give way.
+        var imageOnCaseCaseIds = message.IntakeReceiptId is { } receiptId
+            && await EfImageIntakeStore.FindMergedCaseAsync(context, receiptId, cancellationToken) is { } mergedCaseId
+                ? new[] { mergedCaseId }
+                : [];
+
         // Every set is cut once to the Cases that can take a link, because the
         // policy cannot tell the difference.
         var linkable = await LinkableCaseIdsAsync(
             context,
-            [.. quoted, .. siblings, .. referenceCaseIds, .. registrationCaseIds],
+            [.. quoted, .. siblings, .. referenceCaseIds, .. registrationCaseIds, .. imageOnCaseCaseIds],
             cancellationToken);
         return new(
             message.Id,
             [.. quoted.Where(linkable.Contains)],
             [.. siblings.Where(linkable.Contains)],
             [.. referenceCaseIds.Where(linkable.Contains)],
-            [.. registrationCaseIds.Where(linkable.Contains)]);
+            [.. registrationCaseIds.Where(linkable.Contains)],
+            [.. imageOnCaseCaseIds.Where(linkable.Contains)]);
     }
 
     public Task<bool> LinkAutomaticallyAsync(

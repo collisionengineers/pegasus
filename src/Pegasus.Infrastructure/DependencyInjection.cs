@@ -206,6 +206,9 @@ public static class DependencyInjection
         services.TryAddSingleton<IVrmRecognitionEngine, OnnxVrmRecognitionEngine>();
         services.AddScoped<IImageIntakeAutomation, ImageIntakeAutomation>();
         services.AddScoped<IImageIntakeCasePairing, ImageIntakeCasePairing>();
+        // The Image Source of a record's photographs, read from the chats its
+        // messages came from: for both hosts, as the WhatsApp reads are.
+        services.AddScoped<IImageIntakeSourceReads, EfImageIntakeSourceReads>();
         services.AddScoped<CorrectImageIntakeRegistration>();
         // Photo links. Registered for both hosts: the Web gates its
         // endpoints and pages, the Worker its settle sweep.

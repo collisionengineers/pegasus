@@ -15,7 +15,15 @@ public enum WhatsAppAssociationSignal
     CaseOrClaimReference,
 
     /// <summary>The message's own text names one vehicle registration that exactly one Case carries.</summary>
-    VehicleRegistration
+    VehicleRegistration,
+
+    /// <summary>
+    /// The message's photograph is on a Case: a Vehicle images record whose
+    /// completed merge put it there was made from this message's image. Only
+    /// the completed merge counts, never a receipt association a pairing wrote
+    /// before a merge that then failed or gave way.
+    /// </summary>
+    ImageOnCase
 }
 
 /// <summary>
@@ -28,7 +36,8 @@ public sealed record WhatsAppAssociationEvidence(
     IReadOnlyList<Guid> QuotedReplyCaseIds,
     IReadOnlyList<Guid> SiblingCaseIds,
     IReadOnlyList<Guid> ReferenceCaseIds,
-    IReadOnlyList<Guid> RegistrationCaseIds);
+    IReadOnlyList<Guid> RegistrationCaseIds,
+    IReadOnlyList<Guid> ImageOnCaseCaseIds);
 
 /// <summary>The one Case every signal that offered anything agrees on.</summary>
 public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsAppAssociationSignal> Signals)
@@ -39,7 +48,8 @@ public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsA
         WhatsAppAssociationSignal.QuotedReply => "quoted_reply",
         WhatsAppAssociationSignal.BurstOrAlbumSibling => "burst_or_album_sibling",
         WhatsAppAssociationSignal.CaseOrClaimReference => "case_or_claim_reference",
-        _ => "vehicle_registration"
+        WhatsAppAssociationSignal.VehicleRegistration => "vehicle_registration",
+        WhatsAppAssociationSignal.ImageOnCase => "image_on_case"
     }));
 }
 
@@ -48,12 +58,13 @@ public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsA
 /// contribute their whole set and the sets are intersected, exactly as mail
 /// is. The message links only when exactly one Case is left; two or none
 /// leave it for staff. No signal outranks another, and the chat's contact
-/// does not narrow a registration two Cases share.
+/// does not narrow a registration two Cases share; the Case the message's own
+/// photograph is on does, as any signal does.
 /// </summary>
 public static class WhatsAppCaseAssociationPolicy
 {
     public const string PolicyKey = "whatsapp_case_association";
-    public const int PolicyVersion = 1;
+    public const int PolicyVersion = 2;
 
     /// <summary>How far apart in time one sender's messages are still one burst.</summary>
     public const int BurstSeconds = 75;
@@ -82,6 +93,7 @@ public static class WhatsAppCaseAssociationPolicy
         Offer(WhatsAppAssociationSignal.BurstOrAlbumSibling, evidence.SiblingCaseIds);
         Offer(WhatsAppAssociationSignal.CaseOrClaimReference, evidence.ReferenceCaseIds);
         Offer(WhatsAppAssociationSignal.VehicleRegistration, evidence.RegistrationCaseIds);
+        Offer(WhatsAppAssociationSignal.ImageOnCase, evidence.ImageOnCaseCaseIds);
         if (offered.Count == 0)
         {
             return null;

@@ -24,7 +24,7 @@ public sealed class WhatsAppPartyFillPersistenceTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, 1);
-        var garage = await AddContactAsync(database, "Oakwood Repairs", "repairer");
+        var garage = await AddContactAsync(database, "Oakwood Repairs", "repairer", address: "12 Oak Lane", postcode: "OL1 3QR");
         var insurer = await AddContactAsync(database, "Hallam Claims", "claim_source", telephone: "01234 567890", email: "claims@hallam.example");
         await ApplyAsync(database, Message("m-garage", GarageChat), Message("m-insurer", InsurerChat));
         await ConfirmChatAsync(database, GarageChat, garage, WhatsAppLinkStates.Confirmed);
@@ -39,6 +39,17 @@ public sealed class WhatsAppPartyFillPersistenceTests
         Assert.Equal(garage.ToString("D"), await FieldAsync(database, caseId, CaseDataFieldNames.RepairerId));
         Assert.Equal("Oakwood Repairs", await FieldAsync(database, caseId, CaseDataFieldNames.RepairerName));
         Assert.Equal("1", await FieldAsync(database, caseId, CaseDataFieldNames.RepairerVersion));
+        // As linking a Repairer by hand does: the contact's address comes too,
+        // its postcode after it, so Repairer location is an Inspect at option.
+        Assert.Equal("12 Oak Lane, OL1 3QR", await FieldAsync(database, caseId, CaseDataFieldNames.RepairerAddress));
+        Assert.Equal(
+            WhatsAppPartyFillPolicy.PolicyKey,
+            await database.ScalarAsync<string>(
+                $"SELECT TOP 1 PolicyKey FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = N'repairer_address'"));
+        Assert.Equal(
+            0,
+            await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = N'claim_source_address'"));
         Assert.Equal(insurer.ToString("D"), await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceId));
         Assert.Equal("Hallam Claims", await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceName));
         Assert.Equal("01234 567890", await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceContactTelephone));
@@ -56,6 +67,22 @@ public sealed class WhatsAppPartyFillPersistenceTests
             2,
             await database.ScalarAsync<int>(
                 $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateId = N'{caseId:D}' AND EventKind = N'whatsapp_party_filled'"));
+    }
+
+    [Fact]
+    public async Task ARepairerWithoutAnAddressIsFilledWithoutOne()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 41);
+        var garage = await AddContactAsync(database, "Oakwood Repairs", "repairer");
+        await ApplyAsync(database, Message("m-garage", GarageChat));
+        await ConfirmChatAsync(database, GarageChat, garage, WhatsAppLinkStates.Confirmed);
+        await LinkAsync(database, "m-garage", caseId);
+
+        Assert.Equal(new WhatsAppPartyFillSummary(1, 1), await SweepOf(database).ExecuteAsync(10, CancellationToken.None));
+
+        Assert.Equal(garage.ToString("D"), await FieldAsync(database, caseId, CaseDataFieldNames.RepairerId));
+        Assert.Null(await FieldAsync(database, caseId, CaseDataFieldNames.RepairerAddress));
     }
 
     [Fact]
@@ -178,13 +205,16 @@ public sealed class WhatsAppPartyFillPersistenceTests
         string role,
         bool active = true,
         string? telephone = null,
-        string? email = null)
+        string? email = null,
+        string? address = null,
+        string? postcode = null)
     {
         await using var context = await database.CreateContextAsync();
         var id = Guid.NewGuid();
         context.Add(new OrganizationEntity
         {
-            Role = role, Id = id, Name = name, Active = active, Version = 1, Telephone = telephone, Email = email
+            Role = role, Id = id, Name = name, Active = active, Version = 1, Telephone = telephone, Email = email,
+            Address = address, Postcode = postcode
         });
         await context.SaveChangesAsync();
         return id;

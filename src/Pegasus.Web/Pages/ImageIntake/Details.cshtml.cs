@@ -31,9 +31,22 @@ public sealed class DetailsModel(
     IGetPreCaseImagePreparations getPreparations,
     Pegasus.Core.Documents.IReadImageTagVocabulary tagVocabulary,
     Pegasus.Core.Intake.GetRetainedMail? getRetainedMail = null,
-    Pegasus.Core.PhotoCapture.IPhotoCaptureQueries? photoCaptureQueries = null) : StaffPageModel
+    Pegasus.Core.PhotoCapture.IPhotoCaptureQueries? photoCaptureQueries = null,
+    IImageIntakeSourceReads? sourceReads = null,
+    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null) : StaffPageModel
 {
     public ImageIntakeDetail Detail { get; private set; } = null!;
+
+    /// <summary>
+    /// The Image Source of a WhatsApp record's photographs (the chat, who
+    /// sent, and the chat's confirmed contacts with the Principals they
+    /// suggest), read from the messages and never stored. Null for every
+    /// other channel, and wherever WhatsApp is not configured.
+    /// </summary>
+    public ImageIntakeSource? Source { get; private set; }
+
+    /// <summary>Whether the chat reads are composed here: the reader's token is configured.</summary>
+    public bool WhatsAppConfigured => whatsAppBridge?.IsConfigured == true && sourceReads is not null;
 
     /// <summary>
     /// The photo links whose photos made this record: read only when
@@ -242,6 +255,11 @@ public sealed class DetailsModel(
             ? reads.Start(token => getRetainedMail.FindIdBySourceAsync(
                 actor!, detail.Record.Origin.SourceIdentity, token))
             : null;
+        // The chat the photographs came from is named by the token the origin
+        // receipt was submitted under, which one message of the burst keeps.
+        var imageSourceRead = WhatsAppConfigured && detail.Record.Origin.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp
+            ? reads.Start(token => sourceReads!.ReadAsync([detail.Record.Origin.SourceIdentity.ExternalReceiptToken], token))
+            : null;
 
         var images = await imagesRead;
         var receiptsRead = hasActor
@@ -304,6 +322,10 @@ public sealed class DetailsModel(
         if (photoCapturesRead is not null)
         {
             PhotoCaptures = await photoCapturesRead;
+        }
+        if (imageSourceRead is not null)
+        {
+            Source = await imageSourceRead;
         }
 
         return Page();

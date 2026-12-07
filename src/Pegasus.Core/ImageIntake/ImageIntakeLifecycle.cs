@@ -62,13 +62,18 @@ public static class ImageIntakeLifecycleRules
     /// Recording, replacing or clearing the known principal is casework, not a
     /// lifecycle transition, so it takes no operation key and no reason. A
     /// null principal is the `Not known` state and is accepted; only an empty
-    /// identifier is rejected.
+    /// identifier is rejected. Staff and the Automation hold the record's edit
+    /// lease; the system worker is the pairing recording the Principal of the
+    /// chat the photographs came from, and holds none.
     /// </summary>
     public static void ValidateSetPrincipal(SetImageIntakePrincipalRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Actor, nameof(request));
-        StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
+        if (request.Actor.Kind != ActorKind.SystemWorker)
+        {
+            StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
+        }
         RequireId(request.ImageIntakeId, nameof(request.ImageIntakeId));
         if (request.PrincipalId == Guid.Empty)
         {
