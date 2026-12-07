@@ -65,6 +65,11 @@ internal static class WorkMileageRejudge
         var history = ledger.Decisions;
         history.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
 
+        // Match the accepted figure before rechecking resets inferred photo units.
+        var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
+        var currentUnit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
+        var retained = ledger.FindStanding(current, string.IsNullOrWhiteSpace(currentUnit)
+            ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(currentUnit));
         var candidates = new List<WorkMileageCandidate>();
         var recordedAfterSent = new List<WorkMileageCandidate>();
         var checks = new Dictionary<Guid, MotMileageRangeCheck>();
@@ -135,10 +140,6 @@ internal static class WorkMileageRejudge
             else candidates.Add(candidate);
         }
 
-        var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
-        var currentUnit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
-        var retained = ledger.FindStanding(current, string.IsNullOrWhiteSpace(currentUnit)
-            ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(currentUnit));
         var standing = retained is null ? null : candidates.Find(item => item.Id == retained.Id);
         // A pre-ladder value has no ledger row to rejudge. Leave it in place
         // until an arriving candidate creates its ledger through OfferAsync.
