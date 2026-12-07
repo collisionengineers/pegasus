@@ -4450,6 +4450,69 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
     }
 
+    /// <summary>
+    /// A page opened before a re-read of the picked document still posts the
+    /// line it showed. Saving another field from it is no mileage change
+    /// whether the re-read kept the figure (the old line resolves to the new
+    /// read the box now stands on) or changed it (the box still stands on the
+    /// old pick): the save proceeds, and nothing about the mileage is written.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASaveFromAPageOpenedBeforeAReReadIsNoMileageChange(bool sameFigure)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var documentId = Guid.NewGuid();
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            AddHeldMileage(seed, harness.CaseId, documentId, MileageCandidateSource.Document, "stale-page-report",
+                "reader:1", CaseDataCodes.IntakeEvidence, "report.pdf", Harness.FixtureMileage, DateTimeOffset.UtcNow.AddMinutes(-1));
+            await seed.SaveChangesAsync();
+        }
+
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "stale-page-lease");
+        var picked = await harness.WorkspaceStore.SaveAsync(
+            PickRequest(harness, initial.Version, lease.Token, "stale-page-pick", documentId), CancellationToken.None);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, sameFigure ? Harness.FixtureMileage : Harness.FixtureMileage + 1000,
+                    VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence, "stale-page-report", "report.pdf", "mileage-test", 1,
+                    DateTimeOffset.UtcNow, "AB12CDE", ReaderVersion: "2", Check: MileageCheckOutcome.Passed), default);
+            await context.SaveChangesAsync();
+        }
+
+        var before = await MileageWritesAsync(harness);
+        var reopened = await harness.GetRequiredDataAsync();
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            PickRequest(harness, reopened.Version, lease.Token, "stale-page-other-field", documentId) with
+            {
+                Vehicle = new("AB12 CDE", "Changed Make", null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            }, CancellationToken.None);
+
+        Assert.False(saved.WasReplay);
+        Assert.True(saved.Version > picked.Version);
+        Assert.Equal(before, await MileageWritesAsync(harness));
+    }
+
+    /// <summary>The work's mileage as written: its fields, and every ledger row and decision.</summary>
+    private static async Task<string> MileageWritesAsync(Harness harness)
+    {
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var fields = await context.CaseDataFields.AsNoTracking()
+            .Where(item => item.WorkId == harness.CaseId && (item.FieldName == CaseDataFieldNames.VehicleMileage
+                || item.FieldName == CaseDataFieldNames.VehicleMileageUnit))
+            .Select(item => item.FieldName + "|" + item.ValueKind + "|" + item.Value + "|" + item.SourceKind + "|" + item.SourceIdentity)
+            .ToListAsync();
+        var candidates = await context.WorkMileageCandidates.AsNoTracking().CountAsync(item => item.WorkId == harness.CaseId);
+        var decisions = await context.WorkMileageDecisions.AsNoTracking()
+            .CountAsync(item => context.WorkMileageCandidates.Any(row => row.Id == item.CandidateId && row.WorkId == harness.CaseId));
+        return string.Join(';', fields.Order(StringComparer.Ordinal)) + $";candidates={candidates};decisions={decisions}";
+    }
+
     [Fact]
     public async Task PickingTheOldRegistrationAndCorrectingItInOneSaveLeavesTheBoxEmpty()
     {
