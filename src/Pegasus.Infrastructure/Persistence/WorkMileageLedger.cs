@@ -103,7 +103,7 @@ internal sealed class WorkMileageLedger(
             || !Enum.TryParse<MileageCandidateQualifier>(row.Qualifier, out var qualifier)
             || !Enum.TryParse<MileageCheckOutcome>(decision.CheckOutcome, out var check)) return null;
         return new(row.Id, source, row.Value, WorkMileageWriter.ParseUnit(row.Unit), row.ObservedAtUtc,
-            row.Registration, qualifier, check, row.ArrivedWithInstruction);
+            row.Registration, qualifier, check, row.ArrivedWithInstruction, row.PickOnly);
     }
 
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
