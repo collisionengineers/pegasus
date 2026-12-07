@@ -44,6 +44,35 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// A guide card's hidden priced-at value says which ask gave its figures, so
+    /// it is cleared by a person's own edit of the retail, the trade or the
+    /// month (a script's fill is never trusted and keeps it), and once a commit
+    /// that sent it has landed, so a section that was not drawn afresh cannot tie
+    /// a hand-edited card to the ask again; a value a fill set after the commit
+    /// was sent is kept for the commit that carries it.
+    /// </summary>
+    [Fact]
+    public void ACardsPricedAtIsForgottenOnAPersonsEditAndOnceACommitLanded()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var forget = FunctionBody(script, "function forgetPricedAtOnEdit(event) {", "    ");
+        Assert.Contains("!event.isTrusted", forget, StringComparison.Ordinal);
+        Assert.Contains("[data-valuation-retail], [data-valuation-trade], [data-valuation-entry-month]", forget, StringComparison.Ordinal);
+        Assert.Contains("pricedAt.value = '';", forget, StringComparison.Ordinal);
+        Assert.Contains("document.addEventListener('input', forgetPricedAtOnEdit);", script, StringComparison.Ordinal);
+        Assert.Contains("document.addEventListener('change', forgetPricedAtOnEdit);", script, StringComparison.Ordinal);
+        var landed = script.IndexOf("if (commitLanded) {", StringComparison.Ordinal);
+        var cleared = script.IndexOf(
+            "box.matches('[data-valuation-priced-at]') && box.value === state.value",
+            StringComparison.Ordinal);
+        Assert.True(
+            landed > 0 && cleared > landed,
+            "A landed commit clears only the priced-at values it sent, not one a later fill set.");
+    }
+
+    /// <summary>
     /// Tasks is the Actions menu's dialog (operator, 13 October 2026): its body is
     /// fetched from the section fragment route as it opens, and a page opened with
     /// <c>?dialog=tasks</c> does not open the dialog again at every catch up.

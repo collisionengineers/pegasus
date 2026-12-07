@@ -35,6 +35,7 @@ using Pegasus.Infrastructure.Vision;
 using Pegasus.Infrastructure.Reports;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -194,6 +195,14 @@ public static class DependencyInjection
         services.AddScoped<IImageIntakeCaseCandidates, EfImageIntakeCaseCandidates>();
         services.AddScoped<IRegisterImageIntake, RegisterImageIntake>();
         services.AddScoped<IVrmSuggestionStore, EfImageVrmSuggestionStore>();
+        services.AddScoped<IDashboardMileageReadingStore, EfDashboardMileageReadingStore>();
+        services.AddScoped<IDashboardMileageCandidateSink, EfDashboardMileageCandidateSink>();
+        services.TryAddSingleton(provider => new DashboardReaderGate(
+            bool.TryParse(provider.GetService<IConfiguration>()?["Features:DashboardReader"], out var enabled) && enabled));
+        services.TryAddSingleton<IDashboardOcrEngine, OnnxDashboardOcrEngine>();
+        services.AddScoped<IDashboardPhotoLabelLookup, EfDashboardPhotoLabelLookup>();
+        services.AddScoped<DashboardPhotoReader>();
+        services.AddScoped<IDashboardPhotoWorkStore, EfDashboardPhotoWorkStore>();
         services.TryAddSingleton<IVrmRecognitionEngine, OnnxVrmRecognitionEngine>();
         services.AddScoped<IImageIntakeAutomation, ImageIntakeAutomation>();
         services.AddScoped<IImageIntakeCasePairing, ImageIntakeCasePairing>();
@@ -663,6 +672,7 @@ public static class DependencyInjection
         services.AddScoped<IPreviewValuationCalculation, PreviewValuationCalculation>();
         services.AddScoped<IListAppliedValuations, ListAppliedValuations>();
         services.AddScoped<IListCaseValuations, ListCaseValuations>();
+        services.AddScoped<ListValuationsToAskAgain>();
         // The Valuation section's market research space (issue 2166): read
         // wherever the Case page is, whoever files the submissions.
         services.AddScoped<IMarketResearchSubmissionQueries, EfMarketResearchSubmissionQueries>();

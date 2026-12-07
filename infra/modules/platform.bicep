@@ -14,6 +14,7 @@ param alertSecondEmailAddress string = ''
 ])
 param webActivation string
 param workerActivation string
+param dashboardReaderEnabled bool = false
 param graphChangeNotificationClientStateSecretUri string
 param boxConfigJsonSecretUri string
 param boxClientSecretSecretUri string
@@ -504,6 +505,7 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         // Guided photo capture: the links it prints use this Web
         // App's own origin, which already ends with a slash.
         { name: 'Features__PhotoCapture', value: 'true' }
+        { name: 'Features__DashboardReader', value: string(dashboardReaderEnabled) }
         { name: 'PhotoCapture__PublicOrigin', value: webPublicOrigin }
         // Photo-link texts: the ACS endpoint and the number they come from;
         // texting is unavailable while From is empty.
@@ -643,6 +645,7 @@ resource workerApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'Box__ConfigJson', value: '@Microsoft.KeyVault(SecretUri=${boxConfigJsonSecretUri})' }
         { name: 'Box__ClientSecret', value: '@Microsoft.KeyVault(SecretUri=${boxClientSecretSecretUri})' }
         { name: 'Features__PhotoCapture', value: 'true' }
+        { name: 'Features__DashboardReader', value: string(dashboardReaderEnabled) }
         { name: 'Dvla__BaseUri', value: 'https://driver-vehicle-licensing.api.gov.uk/vehicle-enquiry/v1/' }
         { name: 'Dvla__ApiKey', value: '@Microsoft.KeyVault(SecretUri=${dvlaApiKeySecretUri})' }
         { name: 'Dvsa__BaseUri', value: 'https://history.mot.api.gov.uk/v1/trade/vehicles/registration/' }

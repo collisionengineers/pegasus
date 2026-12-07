@@ -343,7 +343,8 @@ internal static class CaseDataFieldWriter
         CaseDataSnapshotEntity snapshot,
         CaseEditableData data,
         ActionActor actor,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool mileageTyped = false)
     {
         ArgumentNullException.ThrowIfNull(data);
         void Text(string name, string? value) =>
@@ -400,7 +401,8 @@ internal static class CaseDataFieldWriter
         Text(CaseDataFieldNames.VehicleMake, data.VehicleMake);
         Text(CaseDataFieldNames.VehicleModel, data.VehicleModel);
         Text(CaseDataFieldNames.VehicleYear, data.VehicleYear);
-        Whole(CaseDataFieldNames.VehicleMileage, data.VehicleMileage);
+        SetConfirmed(context, snapshot, CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer,
+            Integer(data.VehicleMileage), actor, now, mileageTyped);
         MileageUnit(data.VehicleMileageUnit);
         Text(CaseDataFieldNames.AccidentCircumstances, data.AccidentCircumstances);
         Day(CaseDataFieldNames.IncidentDate, data.IncidentDate);
@@ -548,26 +550,27 @@ internal static class CaseDataFieldWriter
         string valueType,
         string? value,
         ActionActor actor,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool forceStaff = false)
     {
         var existing = snapshot.Fields.SingleOrDefault(
             item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Confirmed);
         if (value is null)
         {
-            Clear(context, snapshot, fieldName, valueType, existing, actor, now);
+            Clear(context, snapshot, fieldName, valueType, existing, actor, now, forceStaff);
             return;
         }
 
         // A section save also carries unedited accepted values. Keeping one
         // must not manufacture a confirmation or rewrite its attribution.
         var accepted = CaseDataFieldValues.AcceptedField(snapshot.Fields, fieldName);
-        if (accepted is not null && accepted.ValueType == valueType
+        if (!forceStaff && accepted is not null && accepted.ValueType == valueType
             && string.Equals(accepted.Value, value, StringComparison.Ordinal))
         {
             return;
         }
 
-        var underlying = snapshot.Fields.SingleOrDefault(
+        var underlying = forceStaff ? null : snapshot.Fields.SingleOrDefault(
             item => item.FieldName == fieldName
                 && item.ValueKind is CaseDataCodes.Fact or CaseDataCodes.Suggestion
                 && string.Equals(item.Value, value, StringComparison.OrdinalIgnoreCase));
@@ -622,9 +625,11 @@ internal static class CaseDataFieldWriter
         string valueType,
         CaseDataFieldEntity? existing,
         ActionActor actor,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool forceClear = false)
     {
-        if (existing is not null && CaseDataFieldValues.IsCleared(existing))
+        if (existing is not null && CaseDataFieldValues.IsCleared(existing)
+            && (!forceClear || WorkMileageWriter.IsStaffConfirmed(existing)))
         {
             return;
         }
@@ -634,7 +639,7 @@ internal static class CaseDataFieldWriter
                 && (existing is null
                     ? item.ValueKind == CaseDataCodes.Fact
                     : item.ValueKind is CaseDataCodes.Fact or CaseDataCodes.Suggestion));
-        if (!standsBehind)
+        if (!standsBehind && !forceClear)
         {
             if (existing is not null)
             {

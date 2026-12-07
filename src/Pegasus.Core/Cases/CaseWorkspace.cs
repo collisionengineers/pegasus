@@ -95,6 +95,7 @@ public static class CaseOdometer
             case "mile":
             case "miles":
             case "mi":
+            case "mls":
                 unit = CaseOdometerUnit.Miles;
                 return true;
             case "kilometre":
@@ -102,6 +103,7 @@ public static class CaseOdometer
             case "kilometer":
             case "kilometers":
             case "km":
+            case "kms":
                 unit = CaseOdometerUnit.Kilometres;
                 return true;
             default:
@@ -405,6 +407,12 @@ public sealed record SaveCaseWorkspaceRequest(
     /// one-command or Automation write leaves it false.
     /// </summary>
     public bool ContinuesSession { get; init; }
+
+    /// <summary>The person explicitly edited the mileage control.</summary>
+    public bool MileageTyped { get; init; }
+
+    /// <summary>The posted figure and unit still match the pair the page opened.</summary>
+    public bool MileageUnchangedSinceOpen { get; init; }
 
     public CaseWorkspaceOverview? Overview { get; init; }
 

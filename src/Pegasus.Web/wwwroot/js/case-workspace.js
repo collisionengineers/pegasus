@@ -560,6 +560,7 @@
 
     // ---- the edit session: save as you go, heartbeat, catching up ---------
     function caseForm() { return document.getElementById('case-edit-form'); }
+    var mileageRevision = 0;
     function editorFor(control) {
         var form = control.form || (control.closest ? control.closest('form') : null);
         return form && editorLabels[form.getAttribute('id')] ? form : null;
@@ -664,6 +665,11 @@
     document.addEventListener('input', function (event) {
         var control = event.target;
         if (!editorFor(control)) { return; }
+        if (event.isTrusted && control.name === 'vehicleMileage') {
+            mileageRevision += 1;
+            var mileageFlag = caseForm().elements.namedItem('mileageTyped');
+            if (mileageFlag) { mileageFlag.value = 'true'; }
+        }
         // A press on a radio is an input too, and a composite's would wait
         // out the idle and then save.
         if (typedChoice(control)) { return; }
@@ -672,6 +678,22 @@
         // commit after the idle.
         if (!event.isTrusted || control.type === 'hidden' || compositeOf(control)) { scheduleCommit(); }
     });
+    // A guide card's figures stand as the ask that gave them only while they
+    // are those figures: a person's own edit of the retail, the trade or the
+    // month leaves the card tied to no ask. The fill from Get valuation is a
+    // script's event, never trusted, so it keeps the link it has just set.
+    function forgetPricedAtOnEdit(event) {
+        var control = event.target;
+        if (!event.isTrusted || !control || !control.matches
+            || !control.matches('[data-valuation-retail], [data-valuation-trade], [data-valuation-entry-month]')) {
+            return;
+        }
+        var card = control.closest('[data-valuation-entry]');
+        var pricedAt = card ? card.querySelector('[data-valuation-priced-at]') : null;
+        if (pricedAt) { pricedAt.value = ''; }
+    }
+    document.addEventListener('input', forgetPricedAtOnEdit);
+    document.addEventListener('change', forgetPricedAtOnEdit);
     document.addEventListener('focusout', function (event) {
         if (commitTimer === null) { return; }
         var host = compositeOf(event.target);
@@ -1648,6 +1670,19 @@
             });
             carryForward(parsed, command);
             markSent(command.sent);
+            if (command.mileageRevision === mileageRevision) {
+                var mileageForm = caseForm();
+                var savedMileageFlag = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
+                if (savedMileageFlag) { savedMileageFlag.value = 'false'; }
+                if (mileageForm) {
+                    var mileageBox = mileageForm.elements.namedItem('vehicleMileage');
+                    var mileageUnit = mileageForm.elements.namedItem('vehicleMileageUnit');
+                    var openedMileage = mileageForm.elements.namedItem('mileageOpened');
+                    var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
+                    if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
+                    if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
+                }
+            }
             if (command.wording && command.wording.panel.isConnected) {
                 command.wording.panel.pegasusWording.landed(command.wording.state);
             }
@@ -1795,6 +1830,15 @@
         // The whole record drawn afresh leaves no section to follow a save.
         if (!keepSections) { redrawWanted = false; }
         if (commitLanded) {
+            // The commit has carried what it carried: a card of a section that
+            // was not drawn afresh no longer holds the ask it sent. A box a
+            // fill set after the commit was sent still holds its own ask.
+            (command.sent || []).forEach(function (state) {
+                var box = state.control;
+                if (box.matches && box.matches('[data-valuation-priced-at]') && box.value === state.value) {
+                    box.value = '';
+                }
+            });
             setCommitStatus('saved', clockNow());
             // The sections showing what the save changed follow it.
             redrawWanted = true;
@@ -1932,7 +1976,9 @@
         var isCommit = !!command && command.editor === 'case-edit-form'
             && record.getAttribute('data-case-editing') === 'true';
         if (isCommit) {
+            body.set('mileageScriptRan', 'true');
             commitInFlight = true;
+            command.mileageRevision = mileageRevision;
             setCommitStatus('saving');
             // Wording left out of the commit was not sent, so a landed commit
             // does not mark it sent: its section still holds it, and no catch
@@ -4187,6 +4233,10 @@
                         fill(card, '[data-valuation-retail]', answer.retail);
                         fill(card, '[data-valuation-trade]', answer.trade);
                         fill(card, '[data-valuation-entry-month]', answer.guideMonth);
+                        // Which ask gave these figures, so the save can say what
+                        // the card was priced by; the box carries no words.
+                        var pricedAt = card.querySelector('[data-valuation-priced-at]');
+                        if (pricedAt) { pricedAt.value = answer.answerId || ''; }
                         // The section chooses the card while it is the last
                         // decision, and the calculation follows the new
                         // figures. The Engineer's Value box is left as it

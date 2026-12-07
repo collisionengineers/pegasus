@@ -173,6 +173,22 @@ public sealed class RecogniseFiledEstimatesTests
     }
 
     /// <summary>
+    /// A version is never recognised before its reading is recorded: the
+    /// automatic valuation request waits on the version's answer, so an answer
+    /// that came first would let it ask on a mileage the estimate is about to give.
+    /// </summary>
+    [Fact]
+    public async Task AVersionIsRecognisedOnlyAfterItsReadingIsRecorded()
+    {
+        var garage = Filed("Garage estimate.pdf", "GARAGE ESTIMATE");
+        var store = new Store([garage]);
+
+        await Sweep(store).ExecuteAsync(1);
+
+        Assert.Equal<string>(["reading", "recognised"], store.Order);
+    }
+
+    /// <summary>
     /// An estimate recognised before is read again for its format alone,
     /// never for what it states.
     /// </summary>
@@ -326,6 +342,9 @@ public sealed class RecogniseFiledEstimatesTests
 
         public List<ReadLogicalDocumentVersionRequest> Reads { get; } = [];
 
+        /// <summary>The order the Case's reading and the version's answer were recorded in.</summary>
+        public List<string> Order { get; } = [];
+
         public Task<IReadOnlyList<EstimateRecognitionCandidate>> ListAsync(
             int maximumItems,
             CancellationToken cancellationToken) =>
@@ -335,6 +354,7 @@ public sealed class RecogniseFiledEstimatesTests
         public Task RecordAsync(
             Guid versionId, bool isEstimate, string? provider, CancellationToken cancellationToken)
         {
+            Order.Add("recognised");
             Recorded.Add(versionId, (isEstimate, provider));
             return Task.CompletedTask;
         }
@@ -356,6 +376,7 @@ public sealed class RecogniseFiledEstimatesTests
             {
                 throw new IntakeDependencyUnavailableException("Estimate recognition is waiting for the Case editor.");
             }
+            Order.Add("reading");
             Readings.Add((candidate, reading));
             return Task.CompletedTask;
         }

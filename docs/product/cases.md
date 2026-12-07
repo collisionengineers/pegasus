@@ -523,8 +523,9 @@ filed on the Case.", each until met or waived
 garage is not offered on this Case." and "Undo garage authorisation is not
 offered on this Case." The mail classification evidence line for a ULA
 standalone Audit is "The selected ULA instruction is a standalone Audit."
-([mailbox](mailbox.md)). A filed Audatex estimate fills an empty mileage and
-VIN on any Case ([estimates](estimates.md)).
+([mailbox](mailbox.md)). A filed Audatex estimate fills an empty VIN and offers its
+mileage to the [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage) on any Case
+([estimates](estimates.md)).
 
 ## Closing, correcting and returning to work
 

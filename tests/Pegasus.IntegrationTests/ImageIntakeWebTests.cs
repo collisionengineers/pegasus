@@ -483,6 +483,38 @@ public sealed class ImageIntakeWebTests
         Assert.Equal(VehicleCaptureFill.RecorderId, vin.RecordedBy);
     }
 
+    [Theory]
+    [InlineData("AB12 CDE")]
+    [InlineData(null)]
+    public async Task CaptureMileageAlwaysRecordsTheWorkChange(string? printedRegistration)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "AB12 CDE", "CAPTURE-MILEAGE");
+        long version;
+        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            var rows = await context.CaseDataFields.Where(item => item.WorkId == caseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(rows);
+            var old = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId).ToListAsync();
+            var ids = old.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => ids.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(old);
+            version = await context.CaseWorkflows.Where(item => item.CaseId == caseId).Select(item => item.Version).SingleAsync();
+            await context.SaveChangesAsync();
+        }
+        await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IFillCaseFromVehicleCapture>().FillAsync(caseId,
+            new VehicleCaptureReading(Guid.NewGuid(), Guid.NewGuid(), "capture", printedRegistration!, null, null, null, 45000, null), default);
+        await using var after = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.True(await after.CaseWorkflows.Where(item => item.CaseId == caseId).Select(item => item.Version).SingleAsync() > version);
+        var history = await after.CaseWorkflowEvents.SingleAsync(item => item.CaseId == caseId && item.EventType == EfVehicleCaptureFill.EventType);
+        Assert.Contains("\"mileageChange\":\"Filled\"", history.ResultJson, StringComparison.Ordinal);
+        var fields = await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal("45000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+    }
+
     /// <summary>
     /// A capture e-mail whose printed registration no Case holds registers
     /// nothing: no Image intake, no Case and no Unidentified item. It stays

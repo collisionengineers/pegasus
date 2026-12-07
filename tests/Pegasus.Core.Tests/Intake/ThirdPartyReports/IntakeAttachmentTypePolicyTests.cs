@@ -110,6 +110,28 @@ public sealed class IntakeAttachmentTypePolicyTests
     public void AnEngineerReportNamingAudatexIsNotAnEstimate() =>
         Assert.Null(IntakeAttachmentTypePolicy.FilingType(ExclusiveEngineerReport));
 
+    /// <summary>
+    /// Recognising Audaglass reports changes no filed type (operator ruling,
+    /// D31): each shape is filed as before. A report that lists its
+    /// photographs by file name, as a.PCH26057-p's "ENG REPORT 1-25.pdf" and
+    /// the one carrying its totals block do, reads as a photo sheet and is
+    /// Other; the report alone, total loss or not, is an Instruction.
+    /// </summary>
+    [Theory]
+    [InlineData("report", null)]
+    [InlineData("photographs", DocumentSemanticRole.Other)]
+    [InlineData("total-loss", null)]
+    [InlineData("totals", DocumentSemanticRole.Other)]
+    public void AnAudaglassReportIsFiledAsBefore(string shape, DocumentSemanticRole? filed) =>
+        Assert.Equal(filed, IntakeAttachmentTypePolicy.FilingType(ThirdPartyReportExtractionTests.AudaglassShape(shape)));
+
+    [Fact]
+    public void TheSamePhotographListWithoutTheAudaglassReportIsOther() =>
+        Assert.Equal(
+            DocumentSemanticRole.Other,
+            IntakeAttachmentTypePolicy.FilingType(
+                "Images\nName\nDSC09795.JPG\nUploaded On\n27/10/2026 10:56"));
+
     [Fact]
     public void TheInstructionItselfHasNoOtherType() =>
         Assert.Null(IntakeAttachmentTypePolicy.FilingType(AuditInstruction));

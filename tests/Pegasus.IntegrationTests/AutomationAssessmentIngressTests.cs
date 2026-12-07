@@ -2274,6 +2274,10 @@ public sealed class AutomationAssessmentIngressTests
             Assert.True(fetched.GetProperty("caseVersion").GetInt64() > version);
             version = fetched.GetProperty("caseVersion").GetInt64();
         }
+        // The card a connector fetch saves is tied to the ask that priced it, as the
+        // Case page's is, so a later change of mileage can tell it was priced before.
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseValuations cv JOIN GuideValuationFetches g ON g.Id = cv.PricedAtFetchId WHERE g.CaseId = '{caseId:D}' AND cv.Source = N'Glasses' AND g.Mileage = 52000"));
         // The same source and month at the same registration and mileage is
         // not asked again: nothing is fetched, charged or recorded.
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(50, "pegasus_valuation_get", new

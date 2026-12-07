@@ -39,6 +39,12 @@ public sealed record GuideValuationQuote(
     /// (<see cref="GlassVinFillPolicy"/>).
     /// </summary>
     public string? Vin { get; init; }
+
+    /// <summary>
+    /// The ledger's record of the ask that gave these figures, so the card they
+    /// fill can be stored with it (<see cref="ValuationDetails.PricedAtFetchId"/>).
+    /// </summary>
+    public Guid? AnswerId { get; init; }
 }
 
 /// <summary>
@@ -129,8 +135,9 @@ public sealed class GuideValuationNotValuedException(
 
 /// <summary>
 /// The source has already answered for this Case, month, registration and
-/// mileage, or is answering now, so it is not asked again. Nothing is fetched
-/// and nothing is charged.
+/// mileage, and the Case's card has not moved on from that answer, or it is
+/// answering now, so it is not asked again. Nothing is fetched and nothing is
+/// charged.
 /// </summary>
 public sealed class GuideValuationAlreadyFetchedException(ValuationSource source)
     : InvalidOperationException($"{source} has already been asked for this Case.")
@@ -140,8 +147,11 @@ public sealed class GuideValuationAlreadyFetchedException(ValuationSource source
 
 /// <summary>
 /// One paid ask of a guide provider: the Case, the source, the guide month it
-/// values and the registration and mileage it values at. A source is asked
-/// once per key; a corrected registration or mileage is a new key.
+/// values and the registration and mileage it values at. A source is not asked
+/// again for a key already answered; a corrected registration or mileage is a
+/// new key, and asking at an earlier key again is allowed once the Case's card
+/// has moved on to a later answer (D8: "we need to make sure this is allowed on
+/// valuations as well when the mileage changes").
 /// </summary>
 public sealed record GuideValuationFetchKey(
     Guid CaseId,
@@ -152,17 +162,44 @@ public sealed record GuideValuationFetchKey(
     string MileageUnit);
 
 /// <summary>
-/// The record of each guide provider ask, so a source is never asked twice
-/// for one key. A claim is taken before the provider is asked; it is
-/// marked answered when figures come back and released when none do, so only
-/// an answer with figures uses the ask. A claim that is neither (its host
-/// stopped mid-ask) lapses at its expiry.
+/// One answered ask of a guide provider, as the ledger holds it: what was
+/// asked (registration, mileage and unit), the figures that came back, and the
+/// cards of the Case that hold those figures as the answer
+/// (<see cref="CardIds"/>), so a card is tied to the ask that priced it by a
+/// stored link, not by comparing figures afterwards. An ask answered before
+/// the ledger kept the figures has none (they are null) and no card is tied to
+/// it.
+/// </summary>
+public sealed record GuideValuationAnswer(
+    Guid Id,
+    ValuationSource Source,
+    DateOnly GuideMonth,
+    string Registration,
+    long Mileage,
+    string MileageUnit,
+    decimal? RetailValue,
+    decimal? TradeValue,
+    DateTimeOffset AnsweredAtUtc,
+    IReadOnlyList<Guid> CardIds);
+
+/// <summary>
+/// The record of each guide provider ask. A claim is taken before the provider
+/// is asked; it is marked answered, with the figures that came back, when
+/// figures come back and released when none do, so only an answer with figures
+/// uses the ask. A claim that is neither (its host stopped mid-ask) lapses at
+/// its expiry. A key is one row: asking it again takes
+/// the row over, which is allowed once a card of the Case for the source and
+/// month holds a later answer and no card of any work still holds it (a card
+/// holds an answer from the moment its fetched figures are saved), so the cards
+/// have moved on, and never for an
+/// answer from before the ledger kept the figures. An answer nobody saved, or
+/// the one the card holds, is not asked again.
 /// </summary>
 public interface IGuideValuationFetchLedger
 {
     /// <summary>
-    /// The claim's token, or null when the key has been answered or holds a
-    /// live claim.
+    /// The claim's token, or null when the key was answered and the Case's card
+    /// has not moved on from that answer, or the key holds a live claim.
     /// </summary>
     Task<string?> TryClaimAsync(
         GuideValuationFetchKey key,
@@ -171,15 +208,32 @@ public interface IGuideValuationFetchLedger
         DateTimeOffset claimExpiresAtUtc,
         CancellationToken cancellationToken);
 
-    Task MarkAnsweredAsync(
+    /// <summary>
+    /// Keeps the figures that came back and the month the guide quoted them
+    /// for (<paramref name="quotedMonth"/>, which a card must be of to be tied
+    /// to the ask), and answers the ledger's record of the ask (null when the
+    /// claim no longer held), so the card the figures fill can be stored with it.
+    /// </summary>
+    Task<Guid?> MarkAnsweredAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        decimal retailValue,
+        decimal tradeValue,
+        DateOnly quotedMonth,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
     Task ReleaseAsync(
         GuideValuationFetchKey key,
         string claimToken,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The Case's answered asks that kept their figures: what
+    /// <see cref="GuideValuationPricingPolicy"/> ties a card to.
+    /// </summary>
+    Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(
+        Guid caseId,
         CancellationToken cancellationToken);
 }
 
@@ -207,18 +261,61 @@ public static class GuideValuationFetchPolicy
         DateOnly today)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(registration);
-        var month = new DateOnly(guideMonth.Year, guideMonth.Month, 1);
-        var current = new DateOnly(today.Year, today.Month, 1);
-        return new(
+        return Canonical(new(
             caseId,
             source,
-            month > current || ValuationSources.IsValuedTodayOnly(source) ? current : month,
+            LedgerMonth(source, guideMonth, today),
             string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
                 .ToUpperInvariant(),
             mileage,
-            mileageUnit?.Trim() ?? string.Empty);
+            mileageUnit?.Trim() ?? string.Empty));
     }
+
+    /// <summary>
+    /// The month an ask is kept under: a later month is valued today and filled
+    /// as the current month, and a source valued only as it stands today is
+    /// always the current month's. A card of that month is tied to this ask.
+    /// </summary>
+    public static DateOnly LedgerMonth(ValuationSource source, DateOnly guideMonth, DateOnly today)
+    {
+        var month = new DateOnly(guideMonth.Year, guideMonth.Month, 1);
+        var current = new DateOnly(today.Year, today.Month, 1);
+        return month > current || ValuationSources.IsValuedTodayOnly(source) ? current : month;
+    }
+
+    /// <summary>
+    /// The key with its mileage in whole miles, the one definition of the same
+    /// mileage that the ask and the card's pricing share
+    /// (<see cref="CaseOdometer.TryWholeMiles"/>): an empty unit is miles, and
+    /// 50,000 miles and its kilometres are one ask. A unit that is stated and
+    /// unreadable stays as stated.
+    /// </summary>
+    public static GuideValuationFetchKey Canonical(GuideValuationFetchKey key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return CaseOdometer.TryWholeMiles(key.Mileage, key.MileageUnit, out var miles)
+            ? key with { Mileage = miles, MileageUnit = CaseOdometer.Format(CaseOdometerUnit.Miles) }
+            : key with { MileageUnit = key.MileageUnit.Trim() };
+    }
+
+    /// <summary>
+    /// Whether two recorded asks are at the same mileage, in whole miles, so a
+    /// ledger row written before keys were in miles is still recognised.
+    /// </summary>
+    public static bool SameMileage(long mileage, string? unit, long otherMileage, string? otherUnit) =>
+        CaseOdometer.TryWholeMiles(mileage, unit, out var miles)
+            && CaseOdometer.TryWholeMiles(otherMileage, otherUnit, out var otherMiles)
+            ? miles == otherMiles
+            : mileage == otherMileage
+                && string.Equals(unit?.Trim(), otherUnit?.Trim(), StringComparison.OrdinalIgnoreCase);
 }
+
+/// <summary>
+/// The work holds no accepted registration or mileage as the fetch reads it,
+/// before anything is asked of a provider or claimed. Still an
+/// <see cref="InvalidOperationException"/> for every caller that already met it.
+/// </summary>
+public sealed class GuideValuationFactsMissingException(string message) : InvalidOperationException(message);
 
 public sealed record FetchGuideValuationRequest(
     Guid CaseId,
@@ -238,8 +335,8 @@ public sealed record FetchGuideValuationRequest(
 /// Case's registration and mileage in the chosen month and answers with the
 /// figures. The figures fill the source's card, where the Engineer reads,
 /// corrects and saves them; the save is the one route to a record, so a
-/// fetched figure and a typed one are the same record. Each source is asked
-/// once per Case, guide month, registration and mileage.
+/// fetched figure and a typed one are the same record. A source is not asked
+/// again for an ask whose answer a card of the Case holds.
 /// </summary>
 public interface IFetchGuideValuation
 {
@@ -315,18 +412,18 @@ public sealed class FetchGuideValuation(
         var registration = Accepted(data.Vehicle.Registration)?.Value;
         if (string.IsNullOrWhiteSpace(registration))
         {
-            throw new InvalidOperationException(
+            throw new GuideValuationFactsMissingException(
                 "A confirmed vehicle registration is required before a valuation can be fetched.");
         }
 
         var mileage = Accepted(data.Vehicle.Mileage)?.Value
-            ?? throw new InvalidOperationException(
+            ?? throw new GuideValuationFactsMissingException(
                 "A confirmed mileage is required before a valuation can be fetched.");
 
         var mileageUnit = Accepted(data.Vehicle.MileageUnit)?.Value;
 
-        // A paid ask is made once per key: the claim is taken before
-        // the provider is asked, so two presses at once ask it once.
+        // A paid ask is not repeated while a card holds its answer: the claim
+        // is taken before the provider is asked, so two presses at once ask it once.
         var now = _timeProvider.GetUtcNow();
         var key = GuideValuationFetchPolicy.Key(
             request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit,
@@ -351,7 +448,10 @@ public sealed class FetchGuideValuation(
         }
 
         // The figures are the paid answer; whatever follows, the ask is used.
-        await _ledger.MarkAnsweredAsync(key, claim, _timeProvider.GetUtcNow(), CancellationToken.None);
+        var answerId = await _ledger.MarkAnsweredAsync(
+            key, claim, quote.RetailValue, quote.TradeValue, quote.GuideMonth,
+            _timeProvider.GetUtcNow(), CancellationToken.None);
+        quote = quote with { AnswerId = answerId };
 
         // Every valuation's own report is filed on the Case as its evidence
         // (operator, 1 October 2026). The figures are answered first; the
@@ -379,6 +479,20 @@ public sealed class FetchGuideValuation(
         ArgumentNullException.ThrowIfNull(data);
         return !string.IsNullOrWhiteSpace(Accepted(data.Vehicle.Registration)?.Value)
             && Accepted(data.Vehicle.Mileage) is not null;
+    }
+
+    /// <summary>The work's accepted mileage, as a valuation asks it; null when it holds none.</summary>
+    public static long? AcceptedMileage(CaseDataProjection data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return Accepted(data.Vehicle.Mileage)?.Value;
+    }
+
+    /// <summary>The unit of <see cref="AcceptedMileage"/>; null reads as miles.</summary>
+    public static string? AcceptedMileageUnit(CaseDataProjection data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return Accepted(data.Vehicle.MileageUnit)?.Value;
     }
 
     /// <summary>The accepted value of a Case field: confirmed, else the intake fact; never a suggestion.</summary>

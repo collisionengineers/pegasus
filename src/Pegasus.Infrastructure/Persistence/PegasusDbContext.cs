@@ -23,6 +23,9 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseIntakeLinkEntity> CaseIntakeLinks => Set<CaseIntakeLinkEntity>();
     internal DbSet<CaseDataSnapshotEntity> CaseDataSnapshots => Set<CaseDataSnapshotEntity>();
     internal DbSet<CaseDataFieldEntity> CaseDataFields => Set<CaseDataFieldEntity>();
+    internal DbSet<WorkMileageCandidateEntity> WorkMileageCandidates => Set<WorkMileageCandidateEntity>();
+    internal DbSet<WorkMileageDecisionEntity> WorkMileageDecisions => Set<WorkMileageDecisionEntity>();
+    internal DbSet<WorkMileageEmptyStateEntity> WorkMileageEmptyStates => Set<WorkMileageEmptyStateEntity>();
     internal DbSet<IntakeManualAssociationEntity> IntakeManualAssociations =>
         Set<IntakeManualAssociationEntity>();
     internal DbSet<IntakeMutationHistoryEntity> IntakeMutationHistory =>
@@ -38,6 +41,8 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         Set<ImageIntakeSequenceEntity>();
     internal DbSet<ImageIntakeLifecycleEventEntity> ImageIntakeLifecycleEvents =>
         Set<ImageIntakeLifecycleEventEntity>();
+    internal DbSet<DashboardMileageReadingEntity> DashboardMileageReadings => Set<DashboardMileageReadingEntity>();
+
     internal DbSet<ImageVrmSuggestionEntity> ImageVrmSuggestions =>
         Set<ImageVrmSuggestionEntity>();
     internal DbSet<TriageEntity> Triage => Set<TriageEntity>();
@@ -237,6 +242,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         ContactDirectoryModelConfiguration.Configure(builder);
         InspectionLocationModelConfiguration.Configure(builder);
         CaseDataModelConfiguration.Configure(builder);
+        WorkMileageModelConfiguration.Configure(builder);
         CaseMatchModelConfiguration.Configure(builder);
         VehicleModelConfiguration.Configure(builder);
         CaseWorkModelConfiguration.Configure(builder);
@@ -883,6 +889,21 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.NormalizedVehicleRegistration).HasMaxLength(20);
         });
 
+        builder.Entity<DashboardMileageReadingEntity>(entity =>
+        {
+            entity.ToTable("DashboardMileageReadings");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.ContentHash).HasMaxLength(64).IsFixedLength().IsRequired();
+            entity.Property(item => item.Unit).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.DeclineReason).HasMaxLength(40);
+            entity.Property(item => item.EngineVersion).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.OperationKey).HasMaxLength(100).IsRequired();
+            entity.HasIndex(item => item.OperationKey).IsUnique();
+            entity.HasIndex(item => item.IntakeAssetId).IsUnique();
+            entity.HasOne(item => item.IntakeReceipt).WithMany().HasForeignKey(item => item.IntakeReceiptId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.IntakeAsset).WithMany().HasForeignKey(item => item.IntakeAssetId).OnDelete(DeleteBehavior.Restrict);
+        });
+
         builder.Entity<ImageVrmSuggestionEntity>(entity =>
         {
             entity.ToTable("ImageVrmSuggestions");
@@ -1464,6 +1485,14 @@ internal sealed class ExternalWorkItemEntity
     public string? ExternalReceipt { get; set; }
     public string? FailureCode { get; set; }
     public string? FailureReason { get; set; }
+
+    /// <summary>
+    /// The work an automatic request was made for, set when the request
+    /// settles; null for any other kind of work and for a request settled
+    /// before it was kept. With <see cref="FailureReason"/> it holds a guide's
+    /// typed not-valued reason.
+    /// </summary>
+    public Guid? WorkId { get; set; }
     public string? CaseRootCreationToken { get; set; }
     public string? AuditFolderCreationToken { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }

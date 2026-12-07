@@ -19,7 +19,8 @@ namespace Pegasus.Infrastructure.Persistence;
 
 internal sealed class EfIntakeMutationStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    DashboardReaderGate? dashboardReaderGate = null)
     : IIntakeMutationStore, IAutomaticCaseAssociationStore,
       IAutomaticMailCaseAssociationEvidenceQueries,
       IAutomaticCaseEvidencePromotionStore
@@ -225,6 +226,8 @@ internal sealed class EfIntakeMutationStore(
             MatchPolicyKey = null,
             MatchPolicyVersion = null
         };
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+            receipt.Id, operationKey, occurredAtUtc, cancellationToken);
         receipt.Version++;
         context.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
         {
@@ -383,6 +386,9 @@ internal sealed class EfIntakeMutationStore(
             MatchPolicyVersion = request.MatchPolicyVersion
         };
 
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+            receipt.Id, operationKey, occurredAtUtc, cancellationToken);
+
         receipt.Version++;
         // A message whose classification opens a query, joining a Case whose
         // report is sent, opens one. Recorded as the Case's own event. A
@@ -456,8 +462,9 @@ internal sealed class EfIntakeMutationStore(
                     ?? throw new ArgumentException(
                         "A corrected draft is required for a draft correction.",
                         nameof(request));
+                var mileageWasBlank = receipt.InstructionDraft?.VehicleMileage is null;
                 ApplyResolvedDraft(receipt, correctedDraft);
-                ApplyDraftToReviewFields(receipt, correctedDraft);
+                ApplyDraftToReviewFields(receipt, correctedDraft, mileageWasBlank);
                 // A missing registration leaves the material for a person to
                 // resolve; a missing claimant name or claim number and ordinary
                 // thin detail travel with an allocated Case as Not ready.
@@ -633,6 +640,8 @@ internal sealed class EfIntakeMutationStore(
                     association.MatchPolicyKey = null;
                     association.MatchPolicyVersion = null;
                 }
+                await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+                    receipt.Id, request.OperationKey.Trim(), occurredAtUtc, token);
             },
             occurredAtUtc,
             cancellationToken);
@@ -874,6 +883,8 @@ internal sealed class EfIntakeMutationStore(
             Reason = reason,
             LastOperationKey = operationKey
         };
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
+            receipt.Id, operationKey, occurredAtUtc, cancellationToken);
         receipt.Version++;
         caseAuthority.CompleteSystemMutation();
         var afterJson = Snapshot(receipt);
@@ -1328,7 +1339,8 @@ internal sealed class EfIntakeMutationStore(
     /// </remarks>
     private static void ApplyDraftToReviewFields(
         IntakeReceiptEntity receipt,
-        InstructionDraft draft)
+        InstructionDraft draft,
+        bool mileageWasBlank)
     {
         var drafted = InstructionDraftFields.All
             .Where(field => field.StaffKeyed)
@@ -1353,6 +1365,35 @@ internal sealed class EfIntakeMutationStore(
             {
                 fields[index] = field with { SuggestedValue = value };
                 continue;
+            }
+
+            if (name == "Vehicle mileage" && draft.VehicleMileage is { } mileage)
+            {
+                if (mileageWasBlank)
+                {
+                    fields[index] = field with { SuggestedValue = value,
+                        Candidates = [StaffCandidate(value), .. field.Candidates], HasConflict = false };
+                    continue;
+                }
+                var selected = field.Candidates.Count == 1 ? field.Candidates[0]
+                    : field.Candidates.FirstOrDefault(candidate => string.Equals(candidate.Value, field.SuggestedValue,
+                        StringComparison.OrdinalIgnoreCase));
+                if (selected is not null && InstructionDraftFields.MileageValue(selected) is not null)
+                {
+                    if (InstructionDraftFields.MileageMatches(selected, mileage))
+                    {
+                        fields[index] = field with { SuggestedValue = selected.Value, HasConflict = false };
+                        continue;
+                    }
+
+                    // A changed number is staff's even when another old
+                    // candidate happens to have the same printed number.
+                    var sourceUnit = DocumentMileage.UnitOf(selected.Value);
+                    var corrected = sourceUnit is null ? value : $"{value} {sourceUnit}";
+                    fields[index] = field with { SuggestedValue = corrected,
+                        Candidates = [StaffCandidate(corrected), .. field.Candidates], HasConflict = false };
+                    continue;
+                }
             }
 
             var candidates = field.Candidates.Any(candidate =>

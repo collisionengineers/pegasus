@@ -1496,6 +1496,11 @@ public sealed partial class DetailsModel(
         string? vehicleModel,
         string? vehicleYear,
         long? vehicleMileage,
+        bool mileageTyped,
+        bool mileageScriptRan,
+        bool mileageOpenedPresent,
+        long? mileageOpened,
+        string? mileageUnitOpened,
         string? vehicleMileageUnit,
         string? accidentCircumstances,
         DateOnly? incidentDate,
@@ -1793,6 +1798,11 @@ public sealed partial class DetailsModel(
                     // Save as you go: the session's lease is kept and its
                     // next token issued inside the save.
                     ContinuesSession = true,
+                    MileageTyped = Posted(nameof(vehicleMileage))
+                        && (mileageTyped || (!mileageScriptRan && mileageOpenedPresent && vehicleMileage != mileageOpened)),
+                    MileageUnchangedSinceOpen = Posted(nameof(vehicleMileage)) && mileageOpenedPresent && !mileageTyped
+                        && (mileageScriptRan || vehicleMileage == mileageOpened)
+                        && string.Equals(vehicleMileageUnit, mileageUnitOpened, StringComparison.OrdinalIgnoreCase),
                     Valuation = guideValuations.Count == 0 && adoption is null && valuationFields.Count == 0
                         ? null
                         : new(guideValuations, adoption, valuationFields.Count == 0 ? null : valuationFields),

@@ -231,6 +231,7 @@ internal static class AssessmentModelConfiguration
             entity.Property(item => item.RecordedBy).HasMaxLength(200).IsRequired();
             entity.Property(item => item.LastEditedBy).HasMaxLength(200);
             entity.HasIndex(item => new { item.WorkId, item.Date, item.Time });
+            entity.HasIndex(item => item.PricedAtFetchId).HasFilter("[PricedAtFetchId] IS NOT NULL");
             entity.HasOne(item => item.Work)
                 .WithMany()
                 .HasForeignKey(item => item.WorkId)

@@ -5,6 +5,18 @@ namespace Pegasus.Core.Tests.Intake.Qcl;
 [Collection(ParserRegexBudgetSerialTests.Name)]
 public sealed class QclInstructionExtractionPolicyTests
 {
+    [Theory]
+    [InlineData("Mileage: 45,000 km", "45,000 km", 45000L)]
+    [InlineData("Mileage 45 000 kms", "45 000 kms", 45000L)]
+    [InlineData("Mileage: 45000", "45000", 45000L)]
+    public void TheMileageKeepsItsPrintedUnit(string line, string printed, long mileage)
+    {
+        var result = Extract($"Dear Sirs\nRe: Mr Test Person\n{line}\nYours Faithfully\nQC Law\n");
+
+        Assert.Equal(printed, Field(result, "Vehicle mileage").SuggestedValue);
+        Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
     [Fact]
     public void ConcatenatedLabelsKeepClaimantFieldsAndDateRolesBounded()
     {

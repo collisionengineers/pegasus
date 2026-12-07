@@ -1,5 +1,6 @@
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Custody;
 using Pegasus.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -24,6 +25,26 @@ public sealed class OperationsPersistenceTests
         Assert.Contains(result.Items, item => item.Id == ids.RetryableFailureId);
         Assert.DoesNotContain(result.Items, item => item.Id == ids.LeasedFailureId);
         Assert.All(result.Items, item => Assert.True(item.CanRetry));
+    }
+
+    [Fact]
+    public async Task PreviouslyFailedDashboardWorkIsNotListedAsACustodyFailure()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var ids = await SeedRequestOperationsAsync(database);
+        var photoId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var photo = Work(photoId, ids.CaseId, null);
+            photo.Kind = ExternalWorkKinds.DashboardPhoto;
+            context.ExternalWorkItems.Add(photo);
+            await context.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<IRequestOperationsProjectionStore>()
+            .GetAsync(100, FixedUtcNow, CancellationToken.None);
+        Assert.DoesNotContain(result.Items, item => item.Id == photoId);
+        Assert.Contains(result.Items, item => item.Id == ids.RetryableFailureId);
     }
 
     [Fact]

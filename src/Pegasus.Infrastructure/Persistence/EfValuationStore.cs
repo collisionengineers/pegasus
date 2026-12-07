@@ -764,6 +764,17 @@ public sealed class EfValuationStore(
         string? editedBy,
         DateTimeOffset now)
     {
+        // The figures a card holds are the answer it was tied to only while
+        // they are unchanged: changing them unties the card, and a save that
+        // carries the answer its figures were fetched by ties it again
+        // (RecordGuideEntriesAsync).
+        if (entity.RetailValue != details.RetailValue
+            || entity.TradeValue != details.TradeValue
+            || entity.GuideMonth != details.GuideMonth)
+        {
+            entity.PricedAtFetchId = null;
+        }
+
         entity.Source = details.Source.ToString();
         entity.Date = details.Date;
         entity.Time = details.Time;
@@ -831,8 +842,16 @@ public sealed class EfValuationStore(
         {
             var replaced = await FindReplacedAsync(context, workId, details, cancellationToken);
             var before = replaced is null ? null : Map(replaced);
+            var pricedBy = await FetchedByAsync(context, workflow.CaseId, details, cancellationToken);
             if (before is not null && ValuationPolicy.IsUnchanged(details, before.Details))
             {
+                // Nothing new is recorded, but the card's own figures were
+                // fetched again: it is now priced by that ask.
+                if (pricedBy is not null && replaced is not null && replaced.PricedAtFetchId != pricedBy)
+                {
+                    replaced.PricedAtFetchId = pricedBy;
+                }
+
                 continue;
             }
 
@@ -845,6 +864,7 @@ public sealed class EfValuationStore(
                 RecordedAtUtc = now,
             };
             Write(entity, details, replaced is null ? null : actor.SubjectId, now);
+            entity.PricedAtFetchId = pricedBy ?? entity.PricedAtFetchId;
             if (replaced is null)
             {
                 context.CaseValuations.Add(entity);
@@ -876,6 +896,51 @@ public sealed class EfValuationStore(
                 UsesGlassesValuationGuide = beforeDependencies.UsesGlassesValuationGuide
                     || recorded.Any(details => details.Source == ValuationSource.Glasses),
             });
+    }
+
+    /// <summary>
+    /// The answered ask a guide card's figures were fetched by, as the save
+    /// carries it (<see cref="ValuationDetails.PricedAtFetchId"/>): the ask must
+    /// be the Case's own, for the card's source, answered, and have given the
+    /// figures the card holds, quoted for the card's own month (the month the
+    /// ask stored when it was answered). Nothing that can drift is compared: not
+    /// the ledger's key month (the save is later than the ask), and not the vehicle's
+    /// mileage (the card carries none, and the work's may have moved on, which
+    /// is what the link is kept to show). A card whose figures were edited
+    /// after the fetch holds none, and an id that does not agree with the card
+    /// is ignored, so the card stays as it was. Nothing is matched by figures:
+    /// no id, no link.
+    /// </summary>
+    private static async Task<Guid?> FetchedByAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        ValuationDetails details,
+        CancellationToken cancellationToken)
+    {
+        if (details.PricedAtFetchId is not { } answerId
+            || details.GuideMonth is not { } month
+            || details.RetailValue is not { } retail
+            || details.TradeValue is not { } trade)
+        {
+            return null;
+        }
+
+        // The month the guide quoted is stored with the ask, at the ask: the
+        // card must be of that month, so no clock is involved and a month
+        // end between the fetch and the save changes nothing, and an answer
+        // fetched for one month is never tied to another month's card.
+        var quotedMonth = new DateOnly(month.Year, month.Month, 1);
+        var source = details.Source.ToString();
+        return await context.Set<GuideValuationFetchEntity>().AsNoTracking()
+            .Where(row => row.Id == answerId
+                && row.CaseId == caseId
+                && row.Source == source
+                && row.State == GuideValuationFetchModelConfiguration.Answered
+                && row.QuotedMonth == quotedMonth
+                && row.RetailValue == retail
+                && row.TradeValue == trade)
+            .Select(row => (Guid?)row.Id)
+            .SingleOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>The guide cards a Case save wrote, their rows, and the report's valuation dependencies either side of them.</summary>
