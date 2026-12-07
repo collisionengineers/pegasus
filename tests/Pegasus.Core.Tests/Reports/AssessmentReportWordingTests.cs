@@ -575,6 +575,30 @@ public sealed class AssessmentReportWordingTests
         Assert.Equal("Principal", snapshot.ReportFor[0]);
     }
 
+    [Theory]
+    [InlineData("name-default", PrincipalReportAddresseeMode.PrincipalNameAndAddress, true, false)]
+    [InlineData("name-changed", PrincipalReportAddresseeMode.PrincipalNameAndAddress, false, true)]
+    [InlineData("typed-both", PrincipalReportAddresseeMode.TypedLines, true, true)]
+    [InlineData("typed-neither", PrincipalReportAddresseeMode.TypedLines, false, false)]
+    public void PrivateCaseUsesClaimantWithItsPrincipalsFaoChoices(
+        string scenario, PrincipalReportAddresseeMode mode, bool report, bool fee)
+    {
+        _ = scenario;
+        var setting = new PrincipalReportAddressee(mode, "Other addressee", report, fee).ForCase(privateCustomer: true);
+        Assert.Equal(PrincipalReportAddresseeMode.PrincipalNameAndAddress, setting.Mode);
+        Assert.Null(setting.TypedLines);
+        var snapshot = Sample(AssessmentReportOutcome.TotalLoss) with
+        {
+            ReportFor = ["Claimant", "Claimant address"],
+            ReportFaoTheCourt = setting.ReportFaoTheCourt,
+            FeeNoteFaoTheCourt = setting.FeeNoteFaoTheCourt,
+            TypedAddressee = setting.Mode == PrincipalReportAddresseeMode.TypedLines
+        };
+        Assert.Equal(report, AssessmentReportWording.ReportForBlock(snapshot)[0] == "FAO The Court");
+        Assert.Equal(fee, AssessmentReportWording.FeeNoteBillTo(snapshot)[0] == "FAO The Court");
+        Assert.Equal(["Claimant", "Claimant address"], snapshot.ReportFor);
+    }
+
     [Fact]
     public void TypedAddresseeIsTrimmedAndCanBeOnlyTheCourtLine()
     {

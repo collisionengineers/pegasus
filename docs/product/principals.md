@@ -106,8 +106,13 @@ owns the rule.
 
 ### Report addressee
 
-- Report sending sets the Principal's report addressee to its name and address or typed lines. The report's FAO The Court tick starts on; the fee note's separate tick starts off. Typed lines can consist solely of `FAO The Court` and print as typed on the report, fee note and image pack.
-- A generation freezes the addressee it was issued with. A Private customer Case uses its Claimant instead.
+- Report sending sets the Principal's report addressee to its name and
+  address or typed lines. The report's FAO The Court tick starts on; the fee
+  note's separate tick starts off. Typed lines can consist solely of
+  `FAO The Court` and print as typed on the report, fee note and image pack.
+- A generation freezes the addressee it was issued with. A Private customer
+  Case uses its Claimant instead, with the Private customer Principal's FAO
+  ticks.
 
 ### Fee note VAT number
 

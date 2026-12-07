@@ -243,10 +243,12 @@
                         <form method="post" asp-page-handler="SaveAddressee" asp-route-id="@Model.ContactId" asp-route-tab="@EditModel.ReportSendingTab" class="stack">
                             @{ await SendingFormFields(Pegasus.Web.Pages.StaffPageModel.NewOperationKey()); }
                             <label class="choice"><input type="radio" name="AddresseeMode" value="PrincipalNameAndAddress" checked="@(Model.AddresseeMode == PrincipalReportAddresseeMode.PrincipalNameAndAddress)" /> <span>@Sending.PrincipalAddressee</span></label>
-                            <label class="choice"><input type="checkbox" name="AddresseeReportFao" value="true" checked="@Model.AddresseeReportFao" /> <span>@Sending.ReportFao</span></label>
-                            <label class="choice"><input type="checkbox" name="AddresseeFeeFao" value="true" checked="@Model.AddresseeFeeFao" /> <span>@Sending.FeeFao</span></label>
+                            <div class="stack">
+                                <label class="choice"><input type="checkbox" name="AddresseeReportFao" value="true" checked="@Model.AddresseeReportFao" /> <span>@Sending.ReportFao</span></label>
+                                <label class="choice"><input type="checkbox" name="AddresseeFeeFao" value="true" checked="@Model.AddresseeFeeFao" /> <span>@Sending.FeeFao</span></label>
+                            </div>
                             <label class="choice"><input type="radio" name="AddresseeMode" value="TypedLines" checked="@(Model.AddresseeMode == PrincipalReportAddresseeMode.TypedLines)" /> <span>@Sending.TypedAddressee</span></label>
-                            <div class="field"><label for="addressee-lines">@Sending.TypedAddressee</label><textarea id="addressee-lines" name="AddresseeLines" maxlength="@ContactDirectoryPolicy.MaximumAddressLength">@Model.AddresseeLines</textarea><span asp-validation-for="AddresseeLines"></span></div>
+                            <div class="field"><textarea id="addressee-lines" name="AddresseeLines" aria-label="@Sending.TypedAddressee" maxlength="@ContactDirectoryPolicy.MaximumAddressLength">@Model.AddresseeLines</textarea><span asp-validation-for="AddresseeLines"></span></div>
                             <div class="button-row"><button type="submit" class="btn btn--primary" data-busy-label="@OperatorLabels.Busy.Saving">@Sending.Save</button></div>
                         </form>
                     </section>

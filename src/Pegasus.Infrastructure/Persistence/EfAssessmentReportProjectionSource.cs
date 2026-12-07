@@ -229,7 +229,8 @@ internal sealed class EfAssessmentReportProjectionSource(
         // the Current estimate (the workspace's accepted specification) through
         // EstimateTotals, and fails closed when there is none.
         var addressee = new PrincipalReportAddressee(Enum.Parse<PrincipalReportAddresseeMode>(workflow.ReportAddresseeMode),
-            workflow.ReportAddresseeLines, workflow.ReportAddresseeReportFao, workflow.ReportAddresseeFeeFao);
+            workflow.ReportAddresseeLines, workflow.ReportAddresseeReportFao, workflow.ReportAddresseeFeeFao)
+            .ForCase(workspace.Assessment.CaseOwned.PrivateCustomer);
         var projection = new AssessmentReportProjectionInput(
             workspace.Assessment,
             reportReference,
@@ -275,11 +276,9 @@ internal sealed class EfAssessmentReportProjectionSource(
                     workflow.PrincipalInvoicePaymentTerms)
                 : null,
             InitialReport: initialReport,
-            ReportFaoTheCourt: workspace.Assessment.CaseOwned.PrivateCustomer ||
-                (addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.ReportFaoTheCourt),
-            FeeNoteFaoTheCourt: !workspace.Assessment.CaseOwned.PrivateCustomer &&
-                addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.FeeNoteFaoTheCourt,
-            TypedAddressee: !workspace.Assessment.CaseOwned.PrivateCustomer && addressee.Mode == PrincipalReportAddresseeMode.TypedLines);
+            ReportFaoTheCourt: addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.ReportFaoTheCourt,
+            FeeNoteFaoTheCourt: addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.FeeNoteFaoTheCourt,
+            TypedAddressee: addressee.Mode == PrincipalReportAddresseeMode.TypedLines);
 
         var readiness = new CaseReportReadinessInput(
             workspace.Assessment,

@@ -149,7 +149,11 @@ the Contacts list.
 
 ### Report sending
 
-The addressee is the Principal's name and address or typed lines. The Principal mode has separate FAO The Court ticks for the report (on by default) and fee note (off by default). Typed lines print as entered, with blank lines removed. The image pack never adds an FAO line. The setting has its own save above the sending rules.
+The addressee is the Principal's name and address or typed lines. The
+Principal mode has separate FAO The Court ticks for the report (on by
+default) and fee note (off by default). Typed lines print as entered, with
+blank lines removed. The image pack never adds an FAO line. The setting has
+its own save above the sending rules.
 
 The tab edits a Principal's report sending rules; what each fact and action
 means at send is in [reports-and-sending](reports-and-sending.md).

@@ -7,8 +7,6 @@ proves it went. Staff use it from the Case page and the Inbox, the Automation
 Actor through the same commands; Administrators set each Principal's report
 names and sending rules.
 
-The operator's instruction: “move FAO the court out of the report generation screen, into a new setting per principal, called report sending. Must have: Ability to set the addressee freely, including FAO the court, and can set these even just as: "FAO The Court" (therefore no address/name on report)”. The operator also said “fee note also needs to be able to be set to FAO the court”.
-
 ## In short
 
 - Core picks the outcome and computes every figure; the renderer only draws.
@@ -47,10 +45,15 @@ The operator's instruction: “move FAO the court out of the report generation s
   (`reference/rendererref1`) or the old case manager's wording, never a
   placeholder; the one exception is the `TOTAL LOSS` badge without a
   category. Every page carries the template's header, footer and type.
-- **Report For** follows the Principal's Report sending addressee: its name and address, or typed lines. In name-and-address mode the report's FAO tick starts on and adds `FAO The Court`; the fee note's separate tick starts off. The image pack never adds the FAO line. Typed lines print on all three documents without an additional FAO line. A one-off Case
+- **Report For** follows the Principal's Report sending addressee: its name
+  and address, or typed lines. In name-and-address mode the report's FAO tick
+  starts on and adds `FAO The Court`; the fee note's separate tick starts off.
+  The image pack never adds the FAO line. Typed lines print on all three
+  documents without an additional FAO line. A one-off Case
   under the Private customer record is addressed, on the report and the fee
   note's Bill To, to the Claimant's name and address (name alone without
-  one), with no Your Ref when there is no claim number.
+  one), with no Your Ref when there is no claim number. It uses the Private
+  customer Principal's FAO ticks even when that record has typed lines.
 - The statement of truth is Core's accepted wording; no Case edits it. Its
   Glass's guide sentence prints only with **Disclose guide source** on and a
   Glass's guide used. **Include statement of truth** off leaves out its

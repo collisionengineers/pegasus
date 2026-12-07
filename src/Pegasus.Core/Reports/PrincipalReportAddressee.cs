@@ -13,6 +13,11 @@ public sealed record PrincipalReportAddressee(
 {
     public static PrincipalReportAddressee Default { get; } = new();
 
+    /// <summary>Private Cases use the claimant, with their Principal's FAO choices.</summary>
+    public PrincipalReportAddressee ForCase(bool privateCustomer) => privateCustomer
+        ? this with { Mode = PrincipalReportAddresseeMode.PrincipalNameAndAddress, TypedLines = null }
+        : this;
+
     public static PrincipalReportAddressee Normalize(PrincipalReportAddressee value)
     {
         ArgumentNullException.ThrowIfNull(value);
