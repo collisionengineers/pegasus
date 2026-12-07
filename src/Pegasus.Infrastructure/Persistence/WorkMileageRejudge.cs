@@ -90,7 +90,7 @@ internal static class WorkMileageRejudge
             if (source is (MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto)
                 && candidate.Value is > 0 && candidate.Unit is null && !unavailable && !notCheckedYet
                 && (string.IsNullOrWhiteSpace(item.Registration) || string.Equals(
-                    string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(), registration, StringComparison.Ordinal)))
+                    WorkMileagePolicy.NormalizeRegistration(item.Registration), registration, StringComparison.Ordinal)))
             {
                 var inference = MotMileagePackage.InferPhotoUnit(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
                 if (inference.Unit is { } inferred)

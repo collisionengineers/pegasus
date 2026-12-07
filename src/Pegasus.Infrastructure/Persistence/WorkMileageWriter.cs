@@ -477,10 +477,8 @@ internal static class WorkMileageWriter
         CancellationToken cancellationToken)
     {
         var current = CaseDataFieldWriter.Registration(snapshot);
-        static string? Normalize(string? registration) => registration is null ? null
-            : string.Concat(registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
         if (string.IsNullOrWhiteSpace(before)
-            || string.Equals(Normalize(before), Normalize(current), StringComparison.Ordinal))
+            || string.Equals(WorkMileagePolicy.NormalizeRegistration(before), WorkMileagePolicy.NormalizeRegistration(current), StringComparison.Ordinal))
         {
             return;
         }
@@ -506,7 +504,7 @@ internal static class WorkMileageWriter
                     && candidate.Value?.ToString(CultureInfo.InvariantCulture) == acceptedAtCorrection.Value
                     && (candidate.DataSourceKind is null || candidate.DataSourceKind == acceptedAtCorrection.SourceKind))
                 || string.IsNullOrWhiteSpace(candidate.Registration)
-                || !string.Equals(Normalize(candidate.Registration), Normalize(before), StringComparison.Ordinal))
+                || !string.Equals(WorkMileagePolicy.NormalizeRegistration(candidate.Registration), WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal))
             {
                 continue;
             }
@@ -533,7 +531,7 @@ internal static class WorkMileageWriter
         if (wasStaffCleared)
         {
             foreach (var candidate in candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
-                || !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)))
+                || !string.Equals(WorkMileagePolicy.NormalizeRegistration(item.Registration), WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal)))
             {
                 var last = ledger.LatestStoredOrLocal(candidate.Id);
                 if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)) continue;
@@ -567,7 +565,7 @@ internal static class WorkMileageWriter
             if (staffMileage is null && matching.Length > 0 && matching.All(item =>
                 !item.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(item.Registration)
-                && string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)))
+                && string.Equals(WorkMileagePolicy.NormalizeRegistration(item.Registration), WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal)))
             {
                 foreach (var field in oldFields)
                 {
@@ -584,7 +582,7 @@ internal static class WorkMileageWriter
         {
             // D18: a document naming no registration remains eligible.
             var remaining = candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
-                || !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)).ToArray();
+                || !string.Equals(WorkMileagePolicy.NormalizeRegistration(item.Registration), WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal)).ToArray();
             var ids = remaining.Select(item => item.Id).ToArray();
             var decisions = storedDecisions.Where(item => ids.Contains(item.CandidateId)).ToList();
             decisions.AddRange(context.WorkMileageDecisions.Local.Where(item => ids.Contains(item.CandidateId)

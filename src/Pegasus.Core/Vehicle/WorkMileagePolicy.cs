@@ -212,7 +212,8 @@ public static class WorkMileagePolicy
         source is MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto;
 
     // D18: an instruction document without a registration may fill.
-    private static string? NormalizeRegistration(string? value) => value is null
+    /// <summary>Retains ASCII letters and digits and uppercases a registration.</summary>
+    public static string? NormalizeRegistration(string? value) => value is null
         ? null
         : string.Concat(value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
