@@ -169,6 +169,17 @@ public interface IIntakeSubmissionGroupStore
             "Discarding this submission is unavailable."));
 
     /// <summary>
+    /// Whether any of <paramref name="receiptIds"/> already has a persisted
+    /// active manual association, Case link, succeeded allocation attempt, or
+    /// Image intake registration. Used by the upload group page and Automation
+    /// tools to apply the same persisted-destination rule as <see cref="DiscardAsync"/>.
+    /// </summary>
+    Task<bool> HasRecordedReceiptDestinationAsync(
+        IReadOnlyCollection<Guid> receiptIds,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
     /// Records, once, that staff declined the matched Cases of a manual
     /// upload. Idempotent: a group already declined keeps its first decision.
     /// </summary>

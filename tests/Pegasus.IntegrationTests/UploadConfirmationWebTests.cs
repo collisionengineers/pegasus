@@ -2193,6 +2193,145 @@ public sealed class UploadConfirmationWebTests
     }
 
     /// <summary>
+    /// Authorizing Web Attach/Discard on a partial-failure group follows the
+    /// persisted destination tables (never the bare reader Decision or display
+    /// Outcome): a failed sibling with a persisted succeeded allocation or
+    /// Image registration blocks Attach and Discard even when its receipt
+    /// carries <c>needs_sorting</c>, whereas a bare <c>case_created</c> reader
+    /// decision without any persisted destination does not block the completed
+    /// sibling.
+    /// </summary>
+    [Theory]
+    [InlineData("allocation", true)]
+    [InlineData("image", true)]
+    [InlineData("bare-case-created", false)]
+    public async Task FailedSiblingPersistedDestinationRulesGateWebAttachAndDiscard(
+        string scenario,
+        bool expectBlocked)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "FD24 WEB", $"WEB-{scenario.ToUpperInvariant()}");
+        var caseReference = await CaseReferenceAsync(factory, caseId);
+        var png = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
+
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            client,
+            form.AntiforgeryToken,
+            form.ExternalReceiptToken,
+            [("completed.png", "image/png", png), ("failed-sibling.png", "image/png", png)]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
+
+        Guid openReceiptId;
+        long openReceiptVersion;
+        long groupVersion;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+            var group = (await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .GetAsync(groupId, CancellationToken.None))!;
+            groupVersion = group.Version;
+            var statuses = scope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>();
+            var receipts = scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>();
+            openReceiptId = (await statuses.GetAsync(group.Members[0].StagedReceiptId, CancellationToken.None))!
+                .ProcessedReceiptId!.Value;
+            openReceiptVersion = (await receipts.GetAsync(openReceiptId, CancellationToken.None))!.Version;
+            var failedStagedId = group.Members[1].StagedReceiptId;
+            var failedReceiptId = (await statuses.GetAsync(failedStagedId, CancellationToken.None))!
+                .ProcessedReceiptId!.Value;
+
+            await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE IntakeWorkItems SET State = {"failed"}, FailureCode = {"processing_failed"} WHERE StagedReceiptId = {failedStagedId}");
+            if (scenario == "allocation")
+            {
+                db.IntakeAllocationAttempts.Add(new()
+                {
+                    Id = Guid.NewGuid(), IntakeReceiptId = failedReceiptId, AttemptNumber = 1,
+                    Kind = "automatic", Status = "succeeded", ExpectedReceiptVersion = 0,
+                    PrincipalCode = "QDOS", ActorKind = "Staff",
+                    ActorSubjectId = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
+                    ActorRolesJson = "[\"Administrator\"]", OperationKey = $"alloc:{failedReceiptId:N}",
+                    CommandHash = new string('a', 64), Reason = "seed",
+                    StartedAtUtc = IntakeWebApplicationFactory.FixedUtcNow,
+                    CompletedAtUtc = IntakeWebApplicationFactory.FixedUtcNow
+                });
+                await db.SaveChangesAsync();
+            }
+            else if (scenario == "image")
+            {
+                db.ImageIntakes.Add(new()
+                {
+                    Id = Guid.NewGuid(), OriginReceiptId = failedReceiptId, SourceChannel = "manual_upload",
+                    ExternalReceiptToken = $"img-{failedReceiptId:N}", SourceHash = new string('b', 64),
+                    EvaluationRevisionId = Guid.NewGuid(), SubmissionGroupId = null,
+                    NormalizedVehicleRegistration = "FD24IMG", ImageIntakeReference = $"IMG-WEB-{failedReceiptId:N}"[..18],
+                    CreatedAtUtc = IntakeWebApplicationFactory.FixedUtcNow, CreatedByActorKind = "Staff",
+                    CreatedByActorSubjectId = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
+                    Reason = "seed", CreationOperationKey = $"img:{failedReceiptId:N}",
+                    RequestFingerprint = new string('b', 64), LifecycleState = "registered", LifecycleVersion = 1
+                });
+                await db.SaveChangesAsync();
+            }
+            else
+            {
+                // Bare reader Decision = case_created with NO persisted link/allocation/image.
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE IntakeReceipts SET Decision = {"case_created"} WHERE Id = {failedReceiptId}");
+            }
+        }
+
+        var page = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId:D}");
+        var attachFields = new Dictionary<string, string>
+        {
+            ["caseId"] = caseId.ToString("D"),
+            ["reference"] = caseReference,
+            ["operationId"] = Guid.NewGuid().ToString("D"),
+            ["caseVersion"] = (await CaseVersionAsync(factory, caseId)).ToString(CultureInfo.InvariantCulture),
+            [$"receiptVersions[{openReceiptId:D}]"] = openReceiptVersion.ToString(CultureInfo.InvariantCulture)
+        };
+        if (expectBlocked)
+        {
+            Assert.DoesNotContain("data-upload-phase=\"decision\"", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("id=\"upload-discard\"", page, StringComparison.Ordinal);
+            Assert.Equal(
+                HttpStatusCode.OK,
+                await PostGroupHandlerAsync(client, $"/Upload/Group/{groupId:D}?handler=AttachGroup", attachFields));
+            var discardFields = new Dictionary<string, string>
+            {
+                ["groupVersion"] = groupVersion.ToString(CultureInfo.InvariantCulture),
+                ["operationId"] = Guid.NewGuid().ToString("D"),
+                ["consequencesConfirmed"] = "true",
+                [$"receiptVersions[{openReceiptId:D}]"] = openReceiptVersion.ToString(CultureInfo.InvariantCulture)
+            };
+            Assert.Equal(
+                HttpStatusCode.Redirect,
+                await PostGroupHandlerAsync(client, $"/Upload/Group/{groupId:D}?handler=DiscardGroup", discardFields));
+            await using var scope = factory.Services.CreateAsyncScope();
+            Assert.Null((await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(openReceiptId, CancellationToken.None))!.CurrentCaseId);
+            Assert.Null((await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .GetAsync(groupId, CancellationToken.None))!.Discard);
+        }
+        else
+        {
+            Assert.Contains("data-upload-phase=\"decision\"", page, StringComparison.Ordinal);
+            Assert.Contains("id=\"upload-discard\"", page, StringComparison.Ordinal);
+            Assert.Equal(
+                HttpStatusCode.Redirect,
+                await PostGroupHandlerAsync(client, $"/Upload/Group/{groupId:D}?handler=AttachGroup", attachFields));
+            await AssertLinkedAsync(factory, openReceiptId, caseId);
+        }
+    }
+
+    /// <summary>
     /// Case Files (on both ordinary Cases and Triage Cases) and the
     /// <c>?handler=DeclaredUploads</c> status endpoint report pending,
     /// retained-unlinked (e.g. Case archived before worker drain), and failed

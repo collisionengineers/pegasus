@@ -158,12 +158,14 @@ public sealed class UploadGroupStatusModel(
     /// <summary>What the page draws.</summary>
     public UploadReviewView Review { get; private set; } = null!;
 
-    private static SubmissionDecision? DecideSubmission(IReadOnlyList<UploadGroupMemberState> members)
+    private static SubmissionDecision? DecideSubmission(
+        IReadOnlyList<UploadGroupMemberState> members,
+        bool hasFailedMemberWithRecordedDestination)
     {
         if (members.Count == 0
+            || hasFailedMemberWithRecordedDestination
             || members.Any(member => member.Status is not
-                { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed })
-            || members.Any(UploadGroupState.FailedMemberHasRecordedDestination))
+                { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed }))
         {
             return null;
         }
@@ -460,7 +462,7 @@ public sealed class UploadGroupStatusModel(
         Outcomes = state.Members.ToDictionary(member => member.Member.StagedReceiptId, member => member.Outcome);
         Receipts = state.Members.ToDictionary(member => member.Member.StagedReceiptId, member => member.Receipt);
         var outcomes = state.Members.Select(member => member.Outcome).ToArray();
-        Decision = DecideSubmission(state.Members);
+        Decision = DecideSubmission(state.Members, state.HasFailedMemberWithRecordedDestination);
         UnidentifiedItemId = outcomes
             .Select(outcome => outcome?.UnidentifiedItemId)
             .OfType<Guid>()

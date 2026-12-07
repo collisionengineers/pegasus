@@ -423,16 +423,9 @@ public sealed class EfIntakeSubmissionGroupStore(
             .Select(item => item.ProcessedReceiptId!.Value)
             .Distinct()
             .ToArray();
-        if (await context.IntakeManualAssociations.AnyAsync(
-                item => allProcessedReceiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
-                cancellationToken)
-            || await context.CaseIntakeLinks.AnyAsync(
-                item => allProcessedReceiptIds.Contains(item.IntakeReceiptId), cancellationToken)
-            || await context.IntakeAllocationAttempts.AnyAsync(
-                item => allProcessedReceiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
-                cancellationToken)
+        if (await HasRecordedReceiptDestinationCoreAsync(context, allProcessedReceiptIds, cancellationToken)
             || await context.ImageIntakes.AnyAsync(
-                item => item.SubmissionGroupId == group.Id || allProcessedReceiptIds.Contains(item.OriginReceiptId),
+                item => item.SubmissionGroupId == group.Id,
                 cancellationToken))
         {
             return DiscardIntakeSubmissionGroupResult.Conflict(
@@ -464,6 +457,39 @@ public sealed class EfIntakeSubmissionGroupStore(
         await transaction.CommitAsync(cancellationToken);
         return new(true, false, "This submission was discarded. Its retained source and processing record remain available.");
     }
+
+    public async Task<bool> HasRecordedReceiptDestinationAsync(
+        IReadOnlyCollection<Guid> receiptIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(receiptIds);
+        var distinct = receiptIds.Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (distinct.Length == 0)
+        {
+            return false;
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await HasRecordedReceiptDestinationCoreAsync(context, distinct, cancellationToken);
+    }
+
+    private static async Task<bool> HasRecordedReceiptDestinationCoreAsync(
+        PegasusDbContext context,
+        Guid[] receiptIds,
+        CancellationToken cancellationToken) =>
+        receiptIds.Length > 0
+        && (await context.IntakeManualAssociations.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
+                cancellationToken)
+            || await context.CaseIntakeLinks.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId),
+                cancellationToken)
+            || await context.IntakeAllocationAttempts.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
+                cancellationToken)
+            || await context.ImageIntakes.AnyAsync(
+                item => receiptIds.Contains(item.OriginReceiptId),
+                cancellationToken));
 
     public async Task DeclineImageMatchAsync(
         Guid groupId,
