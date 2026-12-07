@@ -50,11 +50,23 @@ internal sealed record ImageIntakeToolPrincipal(Guid PrincipalId, string Code);
 /// the active Principals they suggest. Carried only for a caller that also
 /// holds the WhatsApp scope, because it is read from the chats.
 /// </summary>
+internal sealed record ImageIntakeChatRegistrationMessageToolItem(
+    Guid MessageId,
+    DateTimeOffset TimestampUtc,
+    string Sender,
+    string Text,
+    IReadOnlyList<string> Registrations);
+
 internal sealed record ImageIntakeSourceToolItem(
     string ChatName,
     IReadOnlyList<string> Senders,
     IReadOnlyList<ImageIntakeSourceToolContact> Contacts,
-    IReadOnlyList<ImageIntakeToolPrincipal> SuggestedPrincipals);
+    IReadOnlyList<ImageIntakeToolPrincipal> SuggestedPrincipals)
+{
+    public IReadOnlyList<string> ChatRegistrations { get; init; } = [];
+
+    public IReadOnlyList<ImageIntakeChatRegistrationMessageToolItem> RegistrationMessages { get; init; } = [];
+}
 
 internal sealed record ImageIntakeSourceToolContact(Guid OrganizationId, string Name, string Role);
 
@@ -361,5 +373,15 @@ internal static class ImageSourceToolItem
                     contact.OrganizationId,
                     contact.Name,
                     OperatorLabels.Contacts.Type(contact.Role)))],
-                [.. source.SuggestedPrincipals.Select(principal => new ImageIntakeToolPrincipal(principal.Id, principal.Code))]);
+                [.. source.SuggestedPrincipals.Select(principal => new ImageIntakeToolPrincipal(principal.Id, principal.Code))])
+            {
+                ChatRegistrations = source.ChatRegistrations,
+                RegistrationMessages = [.. source.RegistrationMessages.Select(message =>
+                    new ImageIntakeChatRegistrationMessageToolItem(
+                        message.MessageId,
+                        message.TimestampUtc,
+                        message.Sender,
+                        message.Text,
+                        message.Registrations))]
+            };
 }

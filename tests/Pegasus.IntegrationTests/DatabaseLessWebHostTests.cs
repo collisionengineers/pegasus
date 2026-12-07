@@ -119,6 +119,8 @@ public sealed class DatabaseLessWebHostTests
                 .GetRequiredService<IInspectionAddressChoicesQueries>().GetPreviousAddressesAsync(caseId, none)),
             ("reviewed inspection locations", async services => await services
                 .GetRequiredService<IInspectionAddressChoicesQueries>().GetDirectoryLocationsAsync(caseId, none)),
+            ("merged image source addresses", async services => await services
+                .GetRequiredService<IInspectionAddressChoicesQueries>().GetImageSourceAddressesAsync(caseId, none)),
             ("AI jobs", async services =>
                 await services.GetRequiredService<IAiJobQueries>().ListOpenForSubjectAsync(caseId, none)),
             ("pending market research", async services =>

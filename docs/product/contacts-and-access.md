@@ -205,6 +205,10 @@ Its Repairer is, in order:
 - The Case may override the chosen source's telephone and e-mail for that
   Case alone; the override wins per field, and changing or clearing the
   chosen source clears it.
+- A Claim Source's directory address is offered under a Case's Inspect at only
+  when that contact's confirmed WhatsApp chat supplied Vehicle images that
+  completed a merge into the Case ([case-workspace](case-workspace.md#inspection-details));
+  setting a Claim Source on a Case does not add its address to Inspect at.
 
 ### Repairer on a Case
 

@@ -173,6 +173,14 @@ public static partial class OperatorLabels
         public const string ClaimantAddress = "Claimant address";
         public const string RepairerLocation = "Repairer location";
         public const string StorageLocation = "Storage location";
+        public const string ImageSourceLocation = "Image Source";
+        /// <summary>
+        /// Draft one-line notice shown under Inspection details when a confirmed
+        /// contact behind merged WhatsApp images holds a different address from
+        /// the Case's recorded inspection address. Waiting for operator approval.
+        /// </summary>
+        public const string ImageSourceAddressDiffersNotice =
+            "Merged images came from {0}, whose address differs from the recorded inspection address.";
         public const string PreviousAddress = "Previous";
         public const string ManualEntry = "Manual entry";
         public const string NotRecorded = "Not recorded";

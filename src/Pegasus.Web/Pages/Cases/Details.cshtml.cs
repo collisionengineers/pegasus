@@ -1301,6 +1301,9 @@ public sealed partial class DetailsModel(
         var directoryLocations = inspectionRendered
             ? reads.Start(token => inspectionAddressChoicesQueries.GetDirectoryLocationsAsync(id, token))
             : null;
+        var imageSourceAddresses = inspectionRendered && WhatsAppConfigured
+            ? reads.Start(token => inspectionAddressChoicesQueries.GetImageSourceAddressesAsync(id, token))
+            : null;
         var repairers = inspectionRendered && canEditCaseFields
             ? reads.Start(token => contactDirectory.ListByRoleAsync(actor, ContactRole.Repairer, token))
             : null;
@@ -1332,7 +1335,11 @@ public sealed partial class DetailsModel(
         if (previousAddresses is not null && directoryLocations is not null)
         {
             InspectionAddressChoices = Pegasus.Core.Address.InspectionAddressChoices.Resolve(
-                InspectionAddressChoicesData.Of(details.Data, await previousAddresses, await directoryLocations));
+                InspectionAddressChoicesData.Of(
+                    details.Data,
+                    await previousAddresses,
+                    await directoryLocations,
+                    imageSourceAddresses is null ? null : await imageSourceAddresses));
         }
         if (repairers is not null)
         {

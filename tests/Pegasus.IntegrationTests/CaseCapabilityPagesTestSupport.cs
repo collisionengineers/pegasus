@@ -1230,6 +1230,11 @@ internal static partial class CaseWebTestSupport
             Task.FromResult<IReadOnlyList<DirectoryInspectionLocation>>(
                 caseId == CaseId ? DirectoryInspectionLocations : []);
 
+        Task<IReadOnlyList<ImageSourceInspectionAddress>> IInspectionAddressChoicesQueries.GetImageSourceAddressesAsync(
+            Guid caseId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ImageSourceInspectionAddress>>([]);
+
         /// <summary>
         /// The case as it currently stands, so a refused editor's proposed values have something to
         /// be compared against rather than an empty "the case now holds" column.

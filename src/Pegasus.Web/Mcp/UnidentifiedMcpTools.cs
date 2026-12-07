@@ -226,11 +226,16 @@ internal sealed class UnidentifiedMcpTools(
                     ?? throw new McpException("The Unidentified reference was not found.");
                 // A WhatsApp burst's chat is named by the member tokens its
                 // receipts were submitted under, which its messages keep.
-                var source = MayReadChats(context) && itemContext.SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
-                    ? ImageSourceToolItem.From(await sourceReads!.ReadAsync(
-                        itemContext.MemberReceipts.Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(),
-                        cancellationToken))
+                var rawSource = MayReadChats(context)
+                    && (itemContext.SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
+                        || itemContext.Receipt?.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp)
+                    ? await sourceReads!.ReadAsync(
+                        (itemContext.Receipt is { } singleReceipt
+                            ? new[] { singleReceipt.SourceIdentity.ExternalReceiptToken }
+                            : itemContext.MemberReceipts.Select(receipt => receipt.SourceIdentity.ExternalReceiptToken)).ToArray(),
+                        cancellationToken)
                     : null;
+                var source = ImageSourceToolItem.From(rawSource);
                 return new UnidentifiedToolDetail(
                     Map(item),
                     await GetSourcesAsync(item, context.Actor, cancellationToken),
@@ -239,7 +244,7 @@ internal sealed class UnidentifiedMcpTools(
                         .Select(reading => UnidentifiedReadingToolItem.From(reading, itemContext))
                         .ToArray(),
                     itemContext.CanRegisterImages,
-                    itemContext.SuggestedRegistration,
+                    itemContext.SuggestedRegistrationWithChat(rawSource?.ChatRegistrations),
                     context.TraceIdentifier,
                     source);
             },

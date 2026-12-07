@@ -9,26 +9,69 @@ public sealed record ImageIntakePrincipal(Guid Id, string Code);
 /// A contact the chat behind a record's photographs is confirmed to: the
 /// directory contact, its role, and the active Principals that stand behind
 /// it (a Principal's own, or the Principals a Claim Source or Repairer is
-/// linked to).
+/// linked to), plus its formatted directory address when held.
 /// </summary>
 public sealed record ImageIntakeSourceContact(
     Guid OrganizationId,
     string Name,
     ContactRole Role,
-    IReadOnlyList<ImageIntakePrincipal> Principals);
+    IReadOnlyList<ImageIntakePrincipal> Principals,
+    string? Address = null);
+
+/// <summary>
+/// A WhatsApp message in the burst's chat within the ±15-minute correspondence
+/// window that names one or more UK vehicle registrations in its text.
+/// </summary>
+public sealed record ImageIntakeChatRegistrationMessage(
+    Guid MessageId,
+    DateTimeOffset TimestampUtc,
+    string Sender,
+    string Text,
+    IReadOnlyList<string> Registrations);
 
 /// <summary>
 /// What the chat behind a record's photographs tells Pegasus, read and never
 /// stored (operator, 7 December 2026: the Image Source is shown from
-/// evidence): the chat, who sent in it, and the chat's confirmed contacts, at
-/// most one per role. A chat with no confirmed contact gives an empty list,
-/// and a chat linked again later changes what an old record shows.
+/// evidence): the chat, who sent in it, the chat's confirmed contacts (at
+/// most one per role), and any chat messages within the burst's ±15-minute
+/// window that name a vehicle registration. A chat with no confirmed contact
+/// gives an empty list, and a chat linked again later changes what an old
+/// record shows.
 /// </summary>
 public sealed record ImageIntakeSource(
     string ChatName,
     IReadOnlyList<string> Senders,
     IReadOnlyList<ImageIntakeSourceContact> Contacts)
 {
+    /// <summary>
+    /// The correspondence window around a WhatsApp burst (operator, 7 December
+    /// 2026: burst + 15 min): 15 minutes before the burst's first message
+    /// through 15 minutes after its last message.
+    /// </summary>
+    public static readonly TimeSpan CorrespondenceWindow = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Messages in the burst's chat within <see cref="CorrespondenceWindow"/>
+    /// of the burst's first and last message that name one or more UK vehicle
+    /// registrations.
+    /// </summary>
+    public IReadOnlyList<ImageIntakeChatRegistrationMessage> RegistrationMessages { get; init; } = [];
+
+    /// <summary>
+    /// The distinct UK registrations named by <see cref="RegistrationMessages"/>,
+    /// in order of first appearance.
+    /// </summary>
+    public IReadOnlyList<string> ChatRegistrations =>
+        [.. RegistrationMessages
+            .SelectMany(message => message.Registrations)
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>
+    /// The single UK registration named by the chat within the burst window,
+    /// or null when the chat named none or more than one.
+    /// </summary>
+    public string? SingleChatRegistration => ChatRegistrations is [var only] ? only : null;
+
     /// <summary>
     /// The Principals suggested for the record: the active Principals behind
     /// the confirmed contacts, each once, in code order.

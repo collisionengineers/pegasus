@@ -373,6 +373,87 @@ public sealed class UnidentifiedRecordWebTests
         Assert.Contains("Hallam chat · Pat", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AWhatsAppGroupItemShowsChatRegistrationsAndPrefillsRegisterImagesPlateFirst()
+    {
+        const string chatJid = "447700900129@s.whatsapp.net";
+        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        using var baseFactory = new IntakeWebApplicationFactory("Development", true, useIntegrationTestAuthentication: false);
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:BridgeToken", "test-unidentified-chat-reg-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (itemId, first, second) = await SeedGroupedPdfItemAsync(baseFactory);
+        var firstToken = $"wa-{first.ReceiptId:N}";
+        var secondToken = $"wa-{second.ReceiptId:N}";
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
+        Assert.NotNull(item);
+        var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {item.Origin.Id}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {firstToken} WHERE Id = {first.ReceiptId}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {secondToken} WHERE Id = {second.ReceiptId}");
+        }
+
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, at,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 4, 0, 0, 0, null, false, at, 1),
+                null,
+                [new WhatsAppChatInput(chatJid, "Yard chat", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
+                null,
+                [
+                    Message(firstToken, chatJid, at, "Pat"),
+                    Message(secondToken, chatJid, at.AddMinutes(1), "Pat"),
+                    Message("chat-reg-in", chatJid, at.AddMinutes(10), "Pat") with { Body = "Photos are for AB12 CDE" },
+                    Message("chat-reg-out", chatJid, at.AddMinutes(20), "Pat") with { Body = "Different job ZZ99 ZZZ" }
+                ],
+                null, null, null),
+            WhatsAppOwnNumbers.None,
+            at,
+            CancellationToken.None);
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId IN ({firstToken}, {secondToken})");
+        }
+
+        // 1. No plate reading yet -> shows AB12CDE + message within ±15 min, excludes 20-min message, prefills AB12CDE, stays Open.
+        var noPlateHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.Contains("data-unidentified-state=\"open\"", noPlateHtml, StringComparison.Ordinal);
+        Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", noPlateHtml, StringComparison.Ordinal);
+        Assert.Contains("data-unidentified-chat-messages", noPlateHtml, StringComparison.Ordinal);
+        Assert.Contains("Photos are for AB12 CDE", noPlateHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ZZ99 ZZZ", noPlateHtml, StringComparison.Ordinal);
+        Assert.Contains(
+            "id=\"unidentified-register-vrm\" class=\"mono\" name=\"vehicleRegistration\" value=\"AB12CDE\"",
+            noPlateHtml,
+            StringComparison.Ordinal);
+
+        // 2. One pending plate reading -> plate wins (plate first), while chat registration remains visible.
+        await RecordReadingAsync(baseFactory, first, "XY34ZZZ", at.AddMinutes(2));
+        var onePlateHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", onePlateHtml, StringComparison.Ordinal);
+        Assert.Contains(
+            "id=\"unidentified-register-vrm\" class=\"mono\" name=\"vehicleRegistration\" value=\"XY34ZZZ\"",
+            onePlateHtml,
+            StringComparison.Ordinal);
+
+        // 3. Conflicting second pending plate reading -> prefill stays blank (never falls back to chat AB12CDE).
+        await RecordReadingAsync(baseFactory, second, "MN78PQR", at.AddMinutes(3));
+        var conflictingHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", conflictingHtml, StringComparison.Ordinal);
+        Assert.Contains(
+            "id=\"unidentified-register-vrm\" class=\"mono\" name=\"vehicleRegistration\" value=\"\"",
+            conflictingHtml,
+            StringComparison.Ordinal);
+    }
+
     private static WhatsAppMessageInput Message(string id, string chatJid, DateTimeOffset at, string sender) =>
         new(
             id, null, chatJid, false, null, sender, null, at, "chat", null, null, false, "photos of the car", null, null,

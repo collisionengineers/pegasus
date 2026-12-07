@@ -192,6 +192,54 @@ public sealed class CaseDataOperationsTests
     }
 
     [Fact]
+    public void MergedImageSourceLocationsFollowStorageNamedByContactAndRoleAndDifferingNoticeFollowsTheHeldAddress()
+    {
+        var choices = InspectionAddressChoices.Resolve(new(
+            "1 Claimant Road",
+            RepairerAddress: null,
+            "3 Storage Way",
+            ["2 Previous Street"],
+            DirectoryLocations:
+            [
+                new(Guid.NewGuid(), "Alpha Body Centre", "1 Test Street, Testtown TE1 1ST")
+            ],
+            ImageSourceLocations:
+            [
+                new(Guid.NewGuid(), "Hallam Claims", ContactRole.ClaimSource, "10 Yard Lane, Sheffield S1 2AB"),
+                new(Guid.NewGuid(), "Oakwood Repairs", ContactRole.Repairer, "12 Oak Lane, OL1 3QR")
+            ]));
+
+        Assert.Equal(
+            [
+                InspectionAddressChoiceKind.ImageBasedAssessment,
+                InspectionAddressChoiceKind.ClaimantAddress,
+                InspectionAddressChoiceKind.RepairerLocation,
+                InspectionAddressChoiceKind.StorageLocation,
+                InspectionAddressChoiceKind.ImageSourceLocation,
+                InspectionAddressChoiceKind.ImageSourceLocation,
+                InspectionAddressChoiceKind.DirectoryLocation,
+                InspectionAddressChoiceKind.PreviousAddress,
+                InspectionAddressChoiceKind.ManualEntry
+            ],
+            choices.Select(choice => choice.Kind));
+
+        var sources = choices.Where(choice => choice.Kind == InspectionAddressChoiceKind.ImageSourceLocation).ToArray();
+        Assert.Equal(["Hallam Claims", "Oakwood Repairs"], sources.Select(choice => choice.SourceLabel));
+        Assert.Equal([ContactRole.ClaimSource, ContactRole.Repairer], sources.Select(choice => choice.SourceRole));
+        Assert.Equal(["10 Yard Lane, Sheffield S1 2AB", "12 Oak Lane, OL1 3QR"], sources.Select(choice => choice.Address));
+
+        // Different physical address shows both differing sources; matching either, blank or IBA shows none.
+        var differing = InspectionAddressChoices.DifferingImageSourceLocations("1 Claimant Road", choices);
+        Assert.Equal(2, differing.Count);
+        Assert.Empty(InspectionAddressChoices.DifferingImageSourceLocations(" 10 yard lane, sheffield s1 2ab ", choices));
+        Assert.Empty(InspectionAddressChoices.DifferingImageSourceLocations(null, choices));
+        Assert.Empty(InspectionAddressChoices.DifferingImageSourceLocations(Ext18InspectionAddressPolicy.ImageBasedAssessment, choices));
+
+        var withoutSources = InspectionAddressChoices.Resolve(new("1 Claimant Road", null, null, []));
+        Assert.Empty(InspectionAddressChoices.DifferingImageSourceLocations("1 Claimant Road", withoutSources));
+    }
+
+    [Fact]
     public void NormalizeRequiresMileageAndUnitTogether()
     {
         Assert.Throws<InvalidOperationException>(() => CaseDataPolicy.Normalize(

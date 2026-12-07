@@ -319,10 +319,18 @@ from the contact of the chats its messages stand linked from.
   Source** (the chat's confirmed contacts by type, who sent and the chat, or
   *No confirmed contact*) and a **Suggested Principal** (the active Principals
   behind those contacts), read from the chat's messages and never stored, so
-  linking the chat again later changes what an old record shows. The intake
-  tools the Automation reads carry the same only for a client that also holds
-  the WhatsApp scope. The record's own rules are
-  [image-intake](image-intake.md#image-intake-records)'s.
+  linking the chat again later changes what an old record shows. On an
+  Unidentified item, the record also shows any UK registrations named in chat
+  messages within fifteen minutes before the burst's first message through
+  fifteen minutes after its last message, and the messages naming them, to
+  offer a plate-first prefill for **Register images**. The intake tools the
+  Automation reads carry the same only for a client that also holds the
+  WhatsApp scope. When a Vehicle images record made from a chat completes a
+  merge into a Case, its confirmed Repairer or Claim Source contact's address
+  is also offered under the Case's **Inspect at** with a one-line notice when
+  it differs from the Case's recorded physical address
+  ([case-workspace](case-workspace.md#inspection-details)). The record's own
+  rules are [image-intake](image-intake.md#image-intake-records)'s.
 - **Administration › Integrations and the WhatsApp page.** WhatsApp is not in
   the left rail or command palette. Where `WhatsApp:BridgeToken` is
   configured, **Administration › Integrations** (Administrators only) shows a

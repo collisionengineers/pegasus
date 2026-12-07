@@ -1085,6 +1085,39 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal(["Anonymous"], group.Senders.ToArray());
     }
 
+    [Fact]
+    public async Task ReadImageOriginFindsChatRegistrationsWithinBurstPlusFifteenMinutesOnly()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var burstStart = At;
+        var burstEnd = At.AddMinutes(4);
+        await ApplyAsync(
+            database,
+            Message("before-out", ContactChat, burstStart.AddMinutes(-16), "Too early EF56 GHJ") with { SenderDisplayName = "Sam" },
+            Message("before-in", ContactChat, burstStart.AddMinutes(-15), "Vehicle is AB12 CDE") with { SenderDisplayName = "Sam" },
+            Message("b1", ContactChat, burstStart, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("revoked-in", ContactChat, burstStart.AddMinutes(2), "Deleted ZZ99 ZZZ") with { SenderDisplayName = "Sam", RevokedAtUtc = burstStart.AddMinutes(3) },
+            Message("b2", ContactChat, burstEnd, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("after-in", ContactChat, burstEnd.AddMinutes(15), "Confirming XY34 ZZZ") with { SenderDisplayName = "Alex" },
+            Message("after-out", ContactChat, burstEnd.AddMinutes(16), "Too late MN78 PQR") with { SenderDisplayName = "Alex" });
+        await MarkTokenAsync(database, "b1", "wa-burst-1");
+        await MarkTokenAsync(database, "b2", "wa-burst-2");
+
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+        var source = await reads.ReadAsync(["wa-burst-1", "wa-burst-2"], CancellationToken.None);
+
+        Assert.NotNull(source);
+        Assert.Equal(["AB12CDE", "XY34ZZZ"], source.ChatRegistrations.ToArray());
+        Assert.Null(source.SingleChatRegistration);
+        Assert.Equal(2, source.RegistrationMessages.Count);
+        Assert.Equal("Sam", source.RegistrationMessages[0].Sender);
+        Assert.Equal("Vehicle is AB12 CDE", source.RegistrationMessages[0].Text);
+        Assert.Equal(["AB12CDE"], source.RegistrationMessages[0].Registrations.ToArray());
+        Assert.Equal("Alex", source.RegistrationMessages[1].Sender);
+        Assert.Equal("Confirming XY34 ZZZ", source.RegistrationMessages[1].Text);
+        Assert.Equal(["XY34ZZZ"], source.RegistrationMessages[1].Registrations.ToArray());
+    }
+
     private static Task MarkTokenAsync(LocalDbTestDatabase database, string providerMessageId, string token) =>
         database.ExecuteAsync(
             $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{token}' WHERE ProviderMessageId = N'{providerMessageId}'");
