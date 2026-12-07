@@ -2635,6 +2635,7 @@ public sealed class VehicleLookupGapFillTests
         Assert.Null(candidate.Registration);
         var decision = await after.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
             .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal(1, decision.Sequence);
         Assert.Equal("Held", decision.Decision);
         Assert.Equal(reason, decision.DecisionReason);
         Assert.Equal(outcome, decision.CheckOutcome);
@@ -2646,6 +2647,26 @@ public sealed class VehicleLookupGapFillTests
         Assert.Equal(observation.Id, decision.ObservationId);
         var fields = await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
         Assert.Equal(caseMileage, CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+
+        await RecordLookupAsync(database, caseId, motHistory: history, recordedAtUtc: FixedUtcNow.AddMinutes(1));
+        await using var rechecked = await database.CreateContextAsync();
+        var retainedCandidate = await rechecked.WorkMileageCandidates.SingleAsync(item => item.Id == candidate.Id);
+        Assert.Null(retainedCandidate.Unit);
+        var recheck = await rechecked.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal(2, recheck.Sequence);
+        Assert.Equal("Held", recheck.Decision);
+        Assert.Equal(reason, recheck.DecisionReason);
+        Assert.Equal(outcome, recheck.CheckOutcome);
+        Assert.Equal(verdict, recheck.CheckVerdict);
+        Assert.Equal("AmbiguousUnit", recheck.CheckReason);
+        Assert.Equal(floor, recheck.FloorMiles);
+        Assert.Equal(ceiling, recheck.CeilingMiles);
+        var recheckObservation = await rechecked.VehicleLookupObservations.Where(item => item.Registration == FixtureRegistration)
+            .OrderByDescending(item => item.RecordedAtUtc).FirstAsync();
+        Assert.Equal(recheckObservation.Id, recheck.ObservationId);
+        var recheckedFields = await rechecked.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal(caseMileage, CaseDataFieldValues.Accepted(recheckedFields, CaseDataFieldNames.VehicleMileage));
     }
 
     [Theory]
