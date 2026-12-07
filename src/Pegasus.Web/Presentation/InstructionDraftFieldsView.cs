@@ -65,17 +65,17 @@ public sealed record InstructionDraftFieldsView(
     {
         get
         {
-            var field = MileageField;
-            if (!OffersMileageReadings || field is null)
+            var mileage = MileageField;
+            if (!OffersMileageReadings || mileage is null)
             {
                 return [];
             }
 
             List<MileageReading> readings = [];
             HashSet<(IntakeEvidenceSource, string?, long)> seen = [];
-            for (var position = 0; position < field.Candidates.Count; position++)
+            for (var position = 0; position < mileage.Candidates.Count; position++)
             {
-                var candidate = field.Candidates[position];
+                var candidate = mileage.Candidates[position];
                 if (candidate.Source is IntakeEvidenceSource.StaffCorrection or IntakeEvidenceSource.SystemDefault
                     || InstructionDraftFields.MileageValue(candidate) is not { } value
                     || value <= 0)
@@ -113,9 +113,9 @@ public sealed record InstructionDraftFieldsView(
         {
             // The suggestion is one of the field's readings, as the draft
             // correction finds it (EfIntakeMutationStore.ApplyDraftToReviewFields).
-            var field = MileageField;
-            var opened = field?.SuggestedValue is { } text
-                ? field.Candidates.FirstOrDefault(candidate =>
+            var mileage = MileageField;
+            var opened = mileage?.SuggestedValue is { } text
+                ? mileage.Candidates.FirstOrDefault(candidate =>
                     string.Equals(candidate.Value, text, StringComparison.OrdinalIgnoreCase))
                 : null;
             var suggested = opened is null ? null : InstructionDraftFields.MileageValue(opened);
@@ -126,7 +126,7 @@ public sealed record InstructionDraftFieldsView(
     }
 
     private InstructionReviewField? MileageField =>
-        ExtractedFields.FirstOrDefault(field => string.Equals(field.Name, MileageFieldName, StringComparison.Ordinal));
+        ExtractedFields.FirstOrDefault(item => string.Equals(item.Name, MileageFieldName, StringComparison.Ordinal));
 
     /// <summary>
     /// Whether extraction offered a value for a named field, in the operator's
