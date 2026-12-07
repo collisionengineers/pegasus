@@ -302,7 +302,7 @@ public sealed class EfCaseAcceptanceStore(
                     EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson), mileageSource.SourceLabel,
                     CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleRegistration)?.SourceLabel)
                 : null;
-        WorkMileageWriter.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration);
+        WorkMileageLedger.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration);
         // The mileage the original report states fills the accepted data's
         // empty mileage before the gate reads it, and the report's date is the
         // Audit's Inspection date.

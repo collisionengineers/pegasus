@@ -91,21 +91,13 @@ public sealed class EfDashboardMileageCandidateSink(
             CheckReason = MileageDecisionReason.LookupUnavailable.ToString(), CheckVerdict = MotMileageRangeOutcome.CannotCheck.ToString() };
         var history = EfVehicleLookupWorkStore.DeserializeMotTests(lookup.MotTestsJson);
         var firstRegistered = EfVehicleLookupWorkStore.FirstRegisteredOn(lookup);
-        MotMileageRangeCheck Check(VehicleMileageUnit unit) => MotMileagePackage.Check(history,
-            new WorkMileageCandidate(Guid.Empty, offer.Source, offer.Value, unit, offer.ObservedAtUtc,
-                offer.Registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet), firstRegistered);
-        var miles = Check(VehicleMileageUnit.Miles);
-        var kilometres = Check(VehicleMileageUnit.Kilometres);
-        var milesPass = miles.Outcome == MotMileageRangeOutcome.Passed;
-        var kilometresPass = kilometres.Outcome == MotMileageRangeOutcome.Passed;
-        var milesFailed = miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
-        var kilometresFailed = kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
-        if ((milesPass && kilometresFailed) || (kilometresPass && milesFailed))
-            return offer with { Unit = milesPass ? VehicleMileageUnit.Miles : VehicleMileageUnit.Kilometres };
-        var bothFailed = milesFailed && kilometresFailed;
-        return offer with { Check = bothFailed ? MileageCheckOutcome.Failed : MileageCheckOutcome.CannotCheck,
+        var candidate = new WorkMileageCandidate(Guid.Empty, offer.Source, offer.Value, null, offer.ObservedAtUtc,
+            offer.Registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet);
+        var inference = MotMileagePackage.InferPhotoUnit(history, candidate, firstRegistered);
+        if (inference.Unit is { } unit) return offer with { Unit = unit };
+        return offer with { Check = inference.BothFailed ? MileageCheckOutcome.Failed : MileageCheckOutcome.CannotCheck,
             CheckReason = DashboardDeclineReason.AmbiguousUnit.ToString(),
-            CheckVerdict = bothFailed ? "Failed" : MotMileageRangeOutcome.CannotCheck.ToString(),
-            FloorMiles = miles.FloorMiles, CeilingMiles = miles.CeilingMiles, ObservationId = lookup.Id };
+            CheckVerdict = inference.BothFailed ? nameof(MileageCheckOutcome.Failed) : MotMileageRangeOutcome.CannotCheck.ToString(),
+            FloorMiles = inference.MilesCheck.FloorMiles, CeilingMiles = inference.MilesCheck.CeilingMiles, ObservationId = lookup.Id };
     }
 }
