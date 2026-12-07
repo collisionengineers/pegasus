@@ -28,6 +28,12 @@ public sealed record InstructionDocumentSignature(
     /// </summary>
     public const string InstructionRole = "instruction";
 
+    /// <summary>
+    /// Titles the document must print on a line of their own. A mention of a
+    /// title inside a sentence is not the document's heading.
+    /// </summary>
+    public IReadOnlyList<string> RequiredHeadings { get; init; } = [];
+
     public static void Validate(InstructionDocumentSignature signature)
     {
         ArgumentNullException.ThrowIfNull(signature);
@@ -40,7 +46,7 @@ public sealed record InstructionDocumentSignature(
                 "A document signature with no required signal would match every document.",
                 nameof(signature));
         }
-        if (signature.RequiredSignals.Concat(signature.NegativeSignals)
+        if (signature.RequiredSignals.Concat(signature.NegativeSignals).Concat(signature.RequiredHeadings)
             .Any(string.IsNullOrWhiteSpace))
         {
             throw new ArgumentException(
@@ -164,6 +170,8 @@ public sealed record InstructionPolicySelection(
 public sealed class InstructionExtractionPolicySelector(
     IEnumerable<IInstructionExtractionPolicy> policies)
 {
+    private static readonly char[] LineBreaks = ['\n', '\f'];
+
     private readonly IEnumerable<IInstructionExtractionPolicy> policies =
         policies ?? throw new ArgumentNullException(nameof(policies));
 
@@ -270,6 +278,7 @@ public sealed class InstructionExtractionPolicySelector(
         InstructionDocumentSignature.Validate(signature);
         var folded = InstructionFieldEngine.FoldApostrophes(text);
         return signature.RequiredSignals.All(signal => ContainsSignal(folded, signal))
+            && signature.RequiredHeadings.All(heading => HasHeading(folded, heading))
             && !signature.NegativeSignals.Any(signal => ContainsSignal(folded, signal));
     }
 
@@ -277,6 +286,12 @@ public sealed class InstructionExtractionPolicySelector(
         foldedText.Contains(
             InstructionFieldEngine.FoldApostrophes(signal),
             StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasHeading(string foldedText, string heading) =>
+        foldedText.Split(LineBreaks).Any(line => string.Equals(
+            line.Trim(),
+            InstructionFieldEngine.FoldApostrophes(heading),
+            StringComparison.OrdinalIgnoreCase));
 
     public IInstructionExtractionPolicy? ForPrincipal(string principalCode) =>
         this.policies.SingleOrDefault(policy => string.Equals(
