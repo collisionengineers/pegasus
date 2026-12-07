@@ -301,6 +301,7 @@ public static partial class OperatorLabels
         public static string Outcome(IntakeLogOutcome outcome) => outcome switch
         {
             IntakeLogOutcome.CaseCreated => "Case created",
+            IntakeLogOutcome.AddedToCase => Upload.StateAdded,
             IntakeLogOutcome.Unidentified => "Unidentified",
             IntakeLogOutcome.NoCaseFound => Inbox.NoCaseFound,
             IntakeLogOutcome.Triage => "Triage",

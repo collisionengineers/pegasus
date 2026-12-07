@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
 
@@ -667,7 +668,14 @@ internal sealed class EfRetainedMailboxMessageStore(
                 BodySearchText = item.SearchDocuments
                     .Where(document => document.AttachmentFileName == null)
                     .Select(document => document.Text)
-                    .SingleOrDefault()
+                    .SingleOrDefault(),
+                ImageIntake = context.ImageIntakes
+                    .Where(intake => intake.OriginReceiptId == item.Id)
+                    .Select(intake => new ImageIntakeRow(
+                        intake.Id,
+                        intake.ImageIntakeReference,
+                        intake.LifecycleState))
+                    .FirstOrDefault()
             })
             .SingleOrDefaultAsync(cancellationToken);
         var summaryRows = new List<SummaryRow>
@@ -717,7 +725,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         ? bodyText[..Math.Min(bodyText.Length, BodyHeadLength)]
                         : null,
                     receipt.RoutePrincipalCode,
-                    receipt.DraftRegistration)]))[0];
+                    receipt.DraftRegistration,
+                    receipt.ImageIntake)]))[0];
 
         // A staff forward is de-cluttered on read so existing (write-once) rows
         // are corrected too: the effective sender differs from the transport
@@ -1710,7 +1719,14 @@ internal sealed class EfRetainedMailboxMessageStore(
                     .Select(document => document.Text!.Substring(0, BodyHeadLength))
                     .FirstOrDefault(),
                 item.MailRouteDecision == null ? null : item.MailRouteDecision.PrincipalCode,
-                item.InstructionDraft == null ? null : item.InstructionDraft.VehicleRegistration))
+                item.InstructionDraft == null ? null : item.InstructionDraft.VehicleRegistration,
+                context.ImageIntakes
+                    .Where(intake => intake.OriginReceiptId == item.Id)
+                    .Select(intake => new ImageIntakeRow(
+                        intake.Id,
+                        intake.ImageIntakeReference,
+                        intake.LifecycleState))
+                    .FirstOrDefault()))
             .ToListAsync(cancellationToken);
         var receiptsByToken = receipts.ToDictionary(
             item => item.ExternalReceiptToken,
@@ -1838,6 +1854,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 var triageCase = receipt is null
                     ? null
                     : triageCases.GetValueOrDefault(receipt.Id);
+                var imageIntake = receipt?.ImageIntake;
                 // The manual acceptance route writes a CaseIntakeLinks row; the
                 // automatic allocation route records its created case on the
                 // succeeded attempt; a Triage request records the Triage Case it
@@ -1921,7 +1938,12 @@ internal sealed class EfRetainedMailboxMessageStore(
                         ? receipt?.DraftRegistration
                         : caseFact.Registration,
                     CaseType = caseFact is null ? null : CaseTypeCodes.Parse(caseFact.Type),
-                    Query = messageQuery
+                    Query = messageQuery,
+                    ImageIntakeId = imageIntake?.Id,
+                    ImageIntakeReference = imageIntake?.Reference,
+                    ImageIntakeState = imageIntake is null
+                        ? null
+                        : EfImageIntakeStore.ParseState(imageIntake.LifecycleState)
                 };
             })
             .ToArray();
@@ -2070,8 +2092,9 @@ internal sealed class EfRetainedMailboxMessageStore(
 
     /// <summary>
     /// The one definition of No Case Found mailbox receipts: holding no Case
-    /// (<see cref="CurrentIntakeAssociations.ReceiptsHoldingNoCase"/>) and not
-    /// classified as a Pre-Pegasus case.
+    /// (<see cref="CurrentIntakeAssociations.ReceiptsHoldingNoCase"/>), having
+    /// registered no Vehicle images record, and not classified as a Pre-Pegasus
+    /// case.
     /// </summary>
     private static string NoCaseFoundReceiptTokensSql(string prePegasusCaseParameter, bool hashJoins)
     {
@@ -2081,7 +2104,10 @@ internal sealed class EfRetainedMailboxMessageStore(
             FROM ({CurrentIntakeAssociations.ReceiptsHoldingNoCaseSql(hashJoins)}) AS [r]
             {left} [dbo].[IntakeMailClassificationDecisions] AS [mcd]
                 ON [mcd].[IntakeReceiptId] = [r].[Id]
+            {left} [dbo].[ImageIntakes] AS [ii]
+                ON [ii].[OriginReceiptId] = [r].[Id]
             WHERE [r].[SourceChannel] = N'mailbox'
+                AND [ii].[OriginReceiptId] IS NULL
                 AND ([mcd].[IntakeReceiptId] IS NULL
                     OR [mcd].[Outcome] <> N'classified'
                     OR [mcd].[Category] IS NULL
@@ -2248,7 +2274,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? EffectiveSenderAddress,
         string? BodyHead,
         string? RoutePrincipalCode = null,
-        string? DraftRegistration = null);
+        string? DraftRegistration = null,
+        ImageIntakeRow? ImageIntake = null);
 
     /// <summary>
     /// The one list-row projection, shared by the page and cursor lists so the
@@ -2298,6 +2325,8 @@ internal sealed class EfRetainedMailboxMessageStore(
     private sealed record PrincipalMessageRow(Guid ReceiptId, Guid MessageId, bool IsSent);
 
     private sealed record InboxScopeCountsRow(int AllCount, int NoCaseFoundCount, int DismissedCount);
+
+    private sealed record ImageIntakeRow(Guid Id, string Reference, string LifecycleState);
 
     private static List<SummaryRow> AddSearchMatches(
         List<SummaryRow> rows,
