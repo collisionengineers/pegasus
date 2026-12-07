@@ -1503,6 +1503,7 @@ public sealed partial class DetailsModel(
         bool mileageOpenedPresent,
         long? mileageOpened,
         string? mileageUnitOpened,
+        Guid? mileageSourceId,
         string? vehicleMileageUnit,
         string? accidentCircumstances,
         DateOnly? incidentDate,
@@ -1810,6 +1811,10 @@ public sealed partial class DetailsModel(
                     MileageUnchangedSinceOpen = Posted(nameof(vehicleMileage)) && mileageOpenedPresent && !mileageTyped
                         && (mileageScriptRan || vehicleMileage == mileageOpened)
                         && string.Equals(vehicleMileageUnit, mileageUnitOpened, StringComparison.OrdinalIgnoreCase),
+                    // The source the Mileage source list stands on, always: the
+                    // store decides against the work's own figures whether it
+                    // is a pick or the source the figure already stands on.
+                    MileageSourceId = mileageSourceId,
                     Valuation = guideValuations.Count == 0 && adoption is null && valuationFields.Count == 0
                         ? null
                         : new(guideValuations, adoption, valuationFields.Count == 0 ? null : valuationFields),

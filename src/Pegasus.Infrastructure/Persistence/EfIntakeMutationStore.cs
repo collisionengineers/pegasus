@@ -456,15 +456,32 @@ internal sealed class EfIntakeMutationStore(
             expectedCaseId: null,
             expectedCaseVersion: null,
             editLeaseToken: null,
-            (context, receipt, _, _, _) =>
+            async (context, receipt, _, _, token) =>
             {
                 var correctedDraft = request.CorrectedDraft
                     ?? throw new ArgumentException(
                         "A corrected draft is required for a draft correction.",
                         nameof(request));
                 var mileageWasBlank = receipt.InstructionDraft?.VehicleMileage is null;
+                // The Mileage source list's reading, judged against the receipt
+                // as it stands before this correction applies.
+                var pickedMileage = request.MileageReading is null ? null
+                    : PickedMileage(
+                        receipt,
+                        request.MileageReading.Value,
+                        correctedDraft,
+                        (await context.IntakeAssets.AsNoTracking()
+                            .Where(item => item.IntakeReceiptId == receipt.Id)
+                            .ToListAsync(token))
+                            .Select(EfIntakeReceiptStore.MapAsset)
+                            .ToList());
+                if (pickedMileage is not null)
+                {
+                    correctedDraft = correctedDraft with { VehicleMileage = pickedMileage.Value };
+                }
+
                 ApplyResolvedDraft(receipt, correctedDraft);
-                ApplyDraftToReviewFields(receipt, correctedDraft, mileageWasBlank);
+                ApplyDraftToReviewFields(receipt, correctedDraft, mileageWasBlank, pickedMileage);
                 // A missing registration leaves the material for a person to
                 // resolve; a missing claimant name or claim number and ordinary
                 // thin detail travel with an allocated Case as Not ready.
@@ -480,7 +497,6 @@ internal sealed class EfIntakeMutationStore(
                 receipt.FailureReason = canBecomeCase
                     ? null
                     : $"{string.Join(", ", missing)} remains unresolved.";
-                return Task.CompletedTask;
             },
             occurredAtUtc,
             cancellationToken);
@@ -1337,10 +1353,42 @@ internal sealed class EfIntakeMutationStore(
     /// an address fingerprint rendered on a screen does not move underneath the
     /// person looking at it.
     /// </remarks>
+    /// <summary>
+    /// The reading staff picked from Create Case's Mileage source list, or null
+    /// when the post is no pick. The position is a place in the receipt's
+    /// stored "Vehicle mileage" readings; a position the list does not offer
+    /// is refused as a changed item. The reading the receipt's own suggestion
+    /// stands on is no pick: the figure stays the document's. A box that holds
+    /// neither the figure the screen opened with nor the reading's is typed,
+    /// and the typed figure is staff's as before.
+    /// </summary>
+    private static IntakeMileageReading? PickedMileage(
+        IntakeReceiptEntity receipt,
+        int position,
+        InstructionDraft posted,
+        List<IntakeAssetRecord> assets)
+    {
+        var field = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)
+            .FirstOrDefault(item => string.Equals(item.Name, "Vehicle mileage", StringComparison.Ordinal))
+            ?? throw new IntakeVersionConflictException();
+        var offered = IntakeMileageReadings.Offered(field.Candidates, assets);
+        var line = offered.LineOf(position) ?? throw new IntakeVersionConflictException();
+        if (IntakeMileageReadings.SuggestedPosition(field) is { } suggested
+            && offered.LineOf(suggested)?.Position == line.Position)
+        {
+            return null;
+        }
+
+        return posted.VehicleMileage == receipt.InstructionDraft?.VehicleMileage || posted.VehicleMileage == line.Value
+            ? line
+            : null;
+    }
+
     private static void ApplyDraftToReviewFields(
         IntakeReceiptEntity receipt,
         InstructionDraft draft,
-        bool mileageWasBlank)
+        bool mileageWasBlank,
+        IntakeMileageReading? pickedMileage = null)
     {
         var drafted = InstructionDraftFields.All
             .Where(field => field.StaffKeyed)
@@ -1360,10 +1408,24 @@ internal sealed class EfIntakeMutationStore(
                 continue;
             }
 
-            var field = fields[index];
+            // Each correction decides the pick afresh: only a pick sets it.
+            var field = fields[index] with { PickedCandidate = null };
             if (string.IsNullOrWhiteSpace(value))
             {
                 fields[index] = field with { SuggestedValue = value };
+                continue;
+            }
+
+            if (name == "Vehicle mileage" && pickedMileage is not null)
+            {
+                // A pick: the suggestion is the picked reading, never a staff
+                // candidate, so the figure keeps the reading's provenance.
+                fields[index] = field with
+                {
+                    SuggestedValue = pickedMileage.Candidate.Value,
+                    HasConflict = false,
+                    PickedCandidate = pickedMileage.Position
+                };
                 continue;
             }
 
@@ -1828,18 +1890,33 @@ internal sealed class EfIntakeMutationStore(
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
+    // The Mileage source reading joins the hash only when one was posted, so a
+    // correction recorded before the list existed replays as the same request.
     private static string RequestHash(string eventType, ResolveIntakeRequest request) =>
-        Hash(JsonSerializer.Serialize(new
-        {
-            EventType = eventType,
-            request.ReceiptId,
-            request.ExpectedVersion,
-            request.Kind,
-            request.CorrectedDraft,
-            Actor = ActorMaterial(request.Actor),
-            request.OperationKey,
-            request.Reason
-        }));
+        Hash(request.MileageReading is null
+            ? JsonSerializer.Serialize(new
+            {
+                EventType = eventType,
+                request.ReceiptId,
+                request.ExpectedVersion,
+                request.Kind,
+                request.CorrectedDraft,
+                Actor = ActorMaterial(request.Actor),
+                request.OperationKey,
+                request.Reason
+            })
+            : JsonSerializer.Serialize(new
+            {
+                EventType = eventType,
+                request.ReceiptId,
+                request.ExpectedVersion,
+                request.Kind,
+                request.CorrectedDraft,
+                Actor = ActorMaterial(request.Actor),
+                request.OperationKey,
+                request.Reason,
+                request.MileageReading
+            }));
 
     private static string RequestHash(string eventType, ReevaluateIntakeRequest request) =>
         Hash(JsonSerializer.Serialize(new

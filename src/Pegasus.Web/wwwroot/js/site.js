@@ -1867,6 +1867,31 @@
         sync();
     });
 
+    // Create case: the Mileage source list offers each reading found, Custom
+    // first (operator, 7 December 2026). Picking one puts its figure in the
+    // mileage box; typing in the box makes it Custom. Without script the
+    // picked reading is posted and the server takes its figure.
+    document.querySelectorAll('select[data-mileage-reading-list]').forEach(function (select) {
+        var box = document.getElementById(select.getAttribute('data-mileage-box') || '');
+        if (!box) {
+            return;
+        }
+        select.addEventListener('change', function () {
+            var option = select.options[select.selectedIndex];
+            var figure = option ? option.getAttribute('data-value') : null;
+            if (figure === null) {
+                box.focus();
+                return;
+            }
+            box.value = figure;
+        });
+        box.addEventListener('input', function (event) {
+            if (event.isTrusted) {
+                select.value = '';
+            }
+        });
+    });
+
     // Create case: the Claim Source list follows the typed Principal. The
     // Claim Sources linked to it come first under its code and the others
     // under their own heading, each in name order, as the Case record draws

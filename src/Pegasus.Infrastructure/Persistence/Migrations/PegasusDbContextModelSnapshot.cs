@@ -11370,6 +11370,12 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<int>("PolicyVersion")
                         .HasColumnType("int");
 
+                    b.Property<bool>("PickOnly")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid?>("PickedCandidateId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("WorkId", "SourceKind", "SourceIdentity", "Occurrence").IsUnique();

@@ -19,6 +19,46 @@ public sealed class EfCaseDataStore(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>
+    /// The figures staff may pick for the work's mileage, from its mileage
+    /// ledger (<see cref="WorkMileageSources"/>). None for a missing Case.
+    /// </summary>
+    public async Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+        Guid caseId,
+        CaseWorkSelector work,
+        CancellationToken cancellationToken)
+    {
+        if (caseId == Guid.Empty)
+        {
+            throw new ArgumentException("A case identifier is required.", nameof(caseId));
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // The ledger's rows are read first, through the selected work, so a
+        // work without any (most Cases' pages) costs the page one statement.
+        var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
+        var candidates = await context.WorkMileageCandidates.AsNoTracking()
+            .Where(item => selectedWorkIds.Contains(item.WorkId))
+            .ToListAsync(cancellationToken);
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        var workId = candidates[0].WorkId;
+        var registrationFields = await context.CaseDataFields.AsNoTracking()
+            .Where(item => item.WorkId == workId && item.FieldName == CaseDataFieldNames.VehicleRegistration)
+            .Select(item => new { item.ValueKind, item.Value })
+            .ToListAsync(cancellationToken);
+        var registration = EfVehicleWorkflowStore.CurrentRegistration(
+            registrationFields.Select(item => (item.ValueKind, item.Value)));
+        return await WorkMileageSources.ReadAsync(
+            context,
+            await WorkMileageLedger.LoadAsync(context, workId, candidates, cancellationToken),
+            registration,
+            cancellationToken);
+    }
+
     public async Task<CaseDataProjection?> GetAsync(
         Guid caseId,
         CaseWorkSelector work,
@@ -344,7 +384,8 @@ internal static class CaseDataFieldWriter
         CaseEditableData data,
         ActionActor actor,
         DateTimeOffset now,
-        bool mileageTyped = false)
+        bool mileageTyped = false,
+        WorkMileageCandidateEntity? mileagePick = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         void Text(string name, string? value) =>
@@ -402,8 +443,15 @@ internal static class CaseDataFieldWriter
         Text(CaseDataFieldNames.VehicleModel, data.VehicleModel);
         Text(CaseDataFieldNames.VehicleYear, data.VehicleYear);
         SetConfirmed(context, snapshot, CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer,
-            Integer(data.VehicleMileage), actor, now, mileageTyped);
+            Integer(data.VehicleMileage), actor, now, mileageTyped, mileagePick);
         MileageUnit(data.VehicleMileageUnit);
+        // A picked figure's unit row, where one stands, names the same source.
+        if (mileagePick is not null
+            && snapshot.Fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
+                && item.ValueKind == CaseDataCodes.Confirmed) is { } unitRow)
+        {
+            Provenance(unitRow, mileagePick);
+        }
         Text(CaseDataFieldNames.AccidentCircumstances, data.AccidentCircumstances);
         Day(CaseDataFieldNames.IncidentDate, data.IncidentDate);
         Text(CaseDataFieldNames.VatStatus, data.VatStatus);
@@ -551,7 +599,8 @@ internal static class CaseDataFieldWriter
         string? value,
         ActionActor actor,
         DateTimeOffset now,
-        bool forceStaff = false)
+        bool forceStaff = false,
+        WorkMileageCandidateEntity? picked = null)
     {
         var existing = snapshot.Fields.SingleOrDefault(
             item => item.FieldName == fieldName && item.ValueKind == CaseDataCodes.Confirmed);
@@ -564,7 +613,7 @@ internal static class CaseDataFieldWriter
         // A section save also carries unedited accepted values. Keeping one
         // must not manufacture a confirmation or rewrite its attribution.
         var accepted = CaseDataFieldValues.AcceptedField(snapshot.Fields, fieldName);
-        if (!forceStaff && accepted is not null && accepted.ValueType == valueType
+        if (!forceStaff && picked is null && accepted is not null && accepted.ValueType == valueType
             && string.Equals(accepted.Value, value, StringComparison.Ordinal))
         {
             return;
@@ -607,6 +656,24 @@ internal static class CaseDataFieldWriter
         existing.SourceLabel = underlying?.SourceLabel ?? "staff case-data correction";
         existing.PolicyKey = underlying?.PolicyKey ?? CaseDataPolicy.EditPolicyKey;
         existing.PolicyVersion = underlying?.PolicyVersion ?? CaseDataPolicy.EditPolicyVersion;
+        if (picked is not null)
+        {
+            Provenance(existing, picked);
+        }
+    }
+
+    /// <summary>
+    /// A figure staff picked from the Mileage source list is staff's, under
+    /// the picked source's own provenance (operator, 7 December 2026: the
+    /// Mileage source names the source picked, and the report sentence follows it).
+    /// </summary>
+    private static void Provenance(CaseDataFieldEntity row, WorkMileageCandidateEntity picked)
+    {
+        row.SourceKind = picked.DataSourceKind ?? CaseDataCodes.IntakeEvidence;
+        row.SourceIdentity = picked.SourceIdentity;
+        row.SourceLabel = picked.DataSourceLabel ?? row.SourceLabel;
+        row.PolicyKey = picked.PolicyKey;
+        row.PolicyVersion = picked.PolicyVersion;
     }
 
     /// <summary>

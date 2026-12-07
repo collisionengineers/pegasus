@@ -21,6 +21,12 @@ internal sealed class WorkMileageCandidateEntity
     public bool ArrivedWithInstruction { get; set; }
     public required string PolicyKey { get; set; }
     public int PolicyVersion { get; set; }
+
+    /// <summary>A reading kept only to be picked from the Mileage source list; it never fills.</summary>
+    public bool PickOnly { get; set; }
+
+    /// <summary>On a staff row: the candidate staff picked from the Mileage source list.</summary>
+    public Guid? PickedCandidateId { get; set; }
 }
 
 /// <summary>One assessment of a candidate; rechecks append rather than change the source.</summary>

@@ -237,9 +237,12 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// has none (issue 2166, 27 November 2026): 31 + 1 = 32. The frame also
     /// reads the open task that takes over the Next action, one statement,
     /// which fitted within that ceiling. The Case's alerts and pinned notes
-    /// are one more statement: 32 + 1 = 33. Matching unassigned Vehicle images
-    /// on the Case's registration adds one indexed read on [ImageIntakes]:
-    /// 33 + 1 = 34. It is a ceiling;
+    /// are one more statement: 32 + 1 = 33. The Vehicle section's Mileage
+    /// source list, drawn in an edit session, is one statement for a work with
+    /// no mileage ledger rows (this fixture's), which fits within that
+    /// ceiling (32 measured). Matching unassigned Vehicle images on the Case's
+    /// registration adds one indexed read on [ImageIntakes]: 33 + 1 = 34. It
+    /// is a ceiling;
     /// if a reference read still runs, the failure's
     /// <see cref="SqlStatementCounter.Describe"/> output in CI names it and
     /// corrects this figure.

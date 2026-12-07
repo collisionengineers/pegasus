@@ -487,11 +487,16 @@ public static class CaseCancellationNotice
     }
 }
 
+/// <param name="MileageSources">
+/// The figures staff may pick for the mileage (<see cref="ICaseDataQueries.GetMileageSourcesAsync"/>);
+/// null reads as none.
+/// </param>
 public sealed record CaseVehicleSection(
     CaseSectionFrame Frame,
     CaseDataProjection Data,
     VehicleLookupObservation? LatestVehicleObservation,
-    CaseAssessmentProjection? Assessment);
+    CaseAssessmentProjection? Assessment,
+    IReadOnlyList<MileageSourceLine>? MileageSources = null);
 
 public sealed record CaseValuationSection(
     CaseSectionFrame Frame,
@@ -991,15 +996,30 @@ public sealed class GetCaseVehicleSection(
             return null;
         }
 
-        var data = workspace?.Data ?? query.Data ?? await caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken)
-            ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
+        // The figures staff may pick are listed only in the edit session of
+        // the member of staff holding the Case's lease, so no other page reads
+        // them. They are read beside the data and evidence, and every read
+        // ends before this method does.
+        var sourcesRead = frame.ActiveEditLease is { } lease
+            && CaseEditAuthority.IsHolder(lease.HolderKind, lease.Holder, query.Actor)
+                ? caseDataQueries.GetMileageSourcesAsync(query.CaseId, query.Work, cancellationToken)
+                : Task.FromResult<IReadOnlyList<MileageSourceLine>>([]);
+        var dataRead = workspace?.Data is { } known ? Task.FromResult<CaseDataProjection?>(known)
+            : query.Data is { } supplied ? Task.FromResult<CaseDataProjection?>(supplied)
+            : caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
         // The workspace reads the Case's latest observation, so a workspace
         // without one means the Case has none; the evidence is not read again.
-        var evidence = workspace is not null
-            ? workspace.LatestVehicleObservation
-            : (await vehicleEvidenceQueries.GetAsync(query.CaseId, cancellationToken))?.LatestObservation;
-        return new(frame, data, evidence, workspace?.Assessment);
+        var evidenceRead = workspace is not null
+            ? Task.FromResult(workspace.LatestVehicleObservation)
+            : LatestObservationAsync(query.CaseId, cancellationToken);
+        await Task.WhenAll(sourcesRead, dataRead, evidenceRead);
+        var data = dataRead.Result
+            ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
+        return new(frame, data, evidenceRead.Result, workspace?.Assessment, sourcesRead.Result);
     }
+
+    private async Task<VehicleLookupObservation?> LatestObservationAsync(Guid caseId, CancellationToken cancellationToken) =>
+        (await vehicleEvidenceQueries.GetAsync(caseId, cancellationToken))?.LatestObservation;
 }
 
 public sealed class GetCaseValuationSection(
