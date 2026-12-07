@@ -252,7 +252,8 @@ public sealed partial class DetailsModel
     {
         "WhatsAppTab",
         "LinkWhatsApp",
-        "UnlinkWhatsApp"
+        "UnlinkWhatsApp",
+        "DeclaredUploads"
     };
 
     /// <summary>The Triage Case being rendered, when the Case is one.</summary>
@@ -260,8 +261,8 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// A <c>Triage*</c> handler answers only on a Triage Case, the shared
-    /// WhatsApp handlers (<c>WhatsAppTab</c>, <c>LinkWhatsApp</c>,
-    /// <c>UnlinkWhatsApp</c>) answer on either kind, and every other handler
+    /// handlers (<c>WhatsAppTab</c>, <c>LinkWhatsApp</c>, <c>UnlinkWhatsApp</c>,
+    /// <c>DeclaredUploads</c>) answer on either kind, and every other handler
     /// (the section fragment included) answers only on a Case that is not a
     /// Triage Case; the wrong kind is not found. The record's own read
     /// dispatches in <see cref="OnGetAsync"/>.
@@ -913,7 +914,7 @@ public sealed partial class DetailsModel
 
         var view = new TriageCaseView(triage);
         TriageCase = view;
-        DeclaredUploads = await ReadDeclaredUploadsAsync(id, cancellationToken);
+        _triageDeclaredUploads = await ReadDeclaredUploadsAsync(id, cancellationToken);
         if (WhatsAppConfigured)
         {
             WhatsAppLinkedCount = await readCaseWhatsApp!.CountAsync(actor, id, cancellationToken);

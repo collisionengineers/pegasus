@@ -379,8 +379,11 @@ public sealed partial class DetailsModel(
     public CaseTasksSection? TasksSection { get; private set; }
     public CaseFilesSection? FilesSection { get; private set; }
 
-    public Pegasus.Core.Intake.DeclaredCaseUploadStatus DeclaredUploads { get; private set; } =
+    private Pegasus.Core.Intake.DeclaredCaseUploadStatus _triageDeclaredUploads =
         Pegasus.Core.Intake.DeclaredCaseUploadStatus.None;
+
+    public Pegasus.Core.Intake.DeclaredCaseUploadStatus DeclaredUploads =>
+        FilesSection?.DeclaredUploads ?? _triageDeclaredUploads;
     public CaseQueriesSection? QueriesSection { get; private set; }
 
     /// <summary>
@@ -1146,7 +1149,8 @@ public sealed partial class DetailsModel(
                     }
                     break;
                 case "files":
-                    FilesSection = await getCaseFilesSection.ExecuteAsync(new(id, actor), cancellationToken);
+                    FilesSection = await getCaseFilesSection.ExecuteAsync(
+                        new(id, actor, IncludeDeclaredUploads: true), cancellationToken);
                     if (FilesSection is null)
                     {
                         return FragmentNotFound();
@@ -1226,7 +1230,8 @@ public sealed partial class DetailsModel(
             ? reads.Start(token => getCaseValuationSection.ExecuteAsync(query, token))
             : null;
         var files = rendered.Contains("files")
-            ? reads.Start(token => getCaseFilesSection.ExecuteAsync(query, token))
+            ? reads.Start(token => getCaseFilesSection.ExecuteAsync(
+                query with { IncludeDeclaredUploads = true }, token))
             : null;
         // One COUNT read on Case GET only when WhatsApp is configured; everything
         // else on the Files -> WhatsApp tab loads lazily when the tab opens.

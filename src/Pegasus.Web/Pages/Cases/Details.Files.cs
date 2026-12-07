@@ -195,8 +195,7 @@ public sealed partial class DetailsModel
         IReadOnlyList<ImageIntakeSummary> ImageIntakes,
         IReadOnlyList<ImageTag> TagVocabulary,
         IReadOnlyDictionary<Guid, IReadOnlyList<ImageIntakeImage>> ImagesByIntake,
-        IReadOnlyList<Pegasus.Core.PhotoCapture.CasePhotoCaptureStory> PhotoCaptures,
-        Pegasus.Core.Intake.DeclaredCaseUploadStatus DeclaredUploads);
+        IReadOnlyList<Pegasus.Core.PhotoCapture.CasePhotoCaptureStory> PhotoCaptures);
 
     /// <summary>
     /// The Files body alone needs its image-intake and instruction-photo lists.
@@ -222,14 +221,12 @@ public sealed partial class DetailsModel
             && Pegasus.Web.Presentation.ShellRail.PhotoCaptureEnabled(configuration)
                 ? photoCaptureQueries.ListForCaseAsync(caseId, cancellationToken)
                 : Task.FromResult<IReadOnlyList<Pegasus.Core.PhotoCapture.CasePhotoCaptureStory>>([]);
-        var declaredUploads = ReadDeclaredUploadsAsync(caseId, cancellationToken);
-        await Task.WhenAll(vocabulary, intakesAndImages, photoCaptures, declaredUploads);
+        await Task.WhenAll(vocabulary, intakesAndImages, photoCaptures);
         return new(
             intakesAndImages.Result.Intakes,
             vocabulary.Result,
             intakesAndImages.Result.Images,
-            photoCaptures.Result,
-            declaredUploads.Result);
+            photoCaptures.Result);
     }
 
     private async Task<(
@@ -254,6 +251,5 @@ public sealed partial class DetailsModel
         TagVocabulary = files.TagVocabulary;
         ImagesByIntake = files.ImagesByIntake;
         PhotoCaptureStories = files.PhotoCaptures;
-        DeclaredUploads = files.DeclaredUploads;
     }
 }

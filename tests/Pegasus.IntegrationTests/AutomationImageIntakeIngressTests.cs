@@ -691,6 +691,8 @@ public sealed class AutomationImageIntakeIngressTests
         }
 
         // Negative control: a failed sibling that already has a linked receipt blocks both canAttach and canDiscard.
+        var caseId2 = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            mcpFactory, staff, "PF24 MCP", "PARTIAL-MCP-002");
         var form2 = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
         var upload2 = await IntakeWebDriver.PostUploadManyAsync(
             staff,
@@ -711,12 +713,12 @@ public sealed class AutomationImageIntakeIngressTests
                 .GetAsync(linkedReceiptId, CancellationToken.None))!;
             var actor = ActionActor.Staff(Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
             var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>()
-                .GetAsync(caseId, CancellationToken.None);
+                .GetAsync(caseId2, CancellationToken.None);
             var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
-                new(caseId, workflow!.Version, actor, "mcp-failed-linked-lease"),
+                new(caseId2, workflow!.Version, actor, "mcp-failed-linked-lease"),
                 CancellationToken.None);
             await scope.ServiceProvider.GetRequiredService<ILinkIntake>().ExecuteAsync(
-                new(linkedReceiptId, caseId, linkedReceipt.Version, lease.Version, lease.Token, actor,
+                new(linkedReceiptId, caseId2, linkedReceipt.Version, lease.Version, lease.Token, actor,
                     "mcp-failed-linked-link", "Linked before post-association failure."));
             var failedStagedId = storedGroup.Members[1].StagedReceiptId;
             await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
@@ -798,9 +800,9 @@ public sealed class AutomationImageIntakeIngressTests
                 {
                     Id = Guid.NewGuid(), IntakeReceiptId = failedReceiptId, AttemptNumber = 1,
                     Kind = "automatic", Status = "succeeded", ExpectedReceiptVersion = 0,
-                    PrincipalCode = "QDOS", ActorKind = "Staff",
-                    ActorSubjectId = Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
-                    ActorRolesJson = "[\"Administrator\"]", OperationKey = $"mcp-alloc:{failedReceiptId:N}",
+                    PrincipalCode = "QDOS", ActorKind = nameof(ActorKind.SystemWorker),
+                    ActorSubjectId = "test-worker",
+                    ActorRolesJson = "[]", OperationKey = $"mcp-alloc:{failedReceiptId:N}",
                     CommandHash = new string('a', 64), Reason = "seed",
                     StartedAtUtc = IntakeWebApplicationFactory.FixedUtcNow,
                     CompletedAtUtc = IntakeWebApplicationFactory.FixedUtcNow
@@ -818,7 +820,8 @@ public sealed class AutomationImageIntakeIngressTests
                     CreatedAtUtc = IntakeWebApplicationFactory.FixedUtcNow, CreatedByActorKind = "Staff",
                     CreatedByActorSubjectId = Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
                     Reason = "seed", CreationOperationKey = $"mcp-img:{failedReceiptId:N}",
-                    RequestFingerprint = new string('b', 64), LifecycleState = "registered", LifecycleVersion = 1
+                    RequestFingerprint = new string('b', 64), LifecycleState = "awaiting_instruction",
+                    LifecycleVersion = 1, CustodyState = "pending"
                 });
                 await db.SaveChangesAsync();
             }

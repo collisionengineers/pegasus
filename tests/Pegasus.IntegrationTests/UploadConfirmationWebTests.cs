@@ -2259,9 +2259,9 @@ public sealed class UploadConfirmationWebTests
                 {
                     Id = Guid.NewGuid(), IntakeReceiptId = failedReceiptId, AttemptNumber = 1,
                     Kind = "automatic", Status = "succeeded", ExpectedReceiptVersion = 0,
-                    PrincipalCode = "QDOS", ActorKind = "Staff",
-                    ActorSubjectId = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
-                    ActorRolesJson = "[\"Administrator\"]", OperationKey = $"alloc:{failedReceiptId:N}",
+                    PrincipalCode = "QDOS", ActorKind = nameof(ActorKind.SystemWorker),
+                    ActorSubjectId = "test-worker",
+                    ActorRolesJson = "[]", OperationKey = $"alloc:{failedReceiptId:N}",
                     CommandHash = new string('a', 64), Reason = "seed",
                     StartedAtUtc = IntakeWebApplicationFactory.FixedUtcNow,
                     CompletedAtUtc = IntakeWebApplicationFactory.FixedUtcNow
@@ -2279,7 +2279,8 @@ public sealed class UploadConfirmationWebTests
                     CreatedAtUtc = IntakeWebApplicationFactory.FixedUtcNow, CreatedByActorKind = "Staff",
                     CreatedByActorSubjectId = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
                     Reason = "seed", CreationOperationKey = $"img:{failedReceiptId:N}",
-                    RequestFingerprint = new string('b', 64), LifecycleState = "registered", LifecycleVersion = 1
+                    RequestFingerprint = new string('b', 64), LifecycleState = "awaiting_instruction",
+                    LifecycleVersion = 1, CustodyState = "pending"
                 });
                 await db.SaveChangesAsync();
             }
