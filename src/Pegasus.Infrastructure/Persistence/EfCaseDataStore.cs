@@ -628,7 +628,8 @@ internal static class CaseDataFieldWriter
         DateTimeOffset now,
         bool forceClear = false)
     {
-        if (existing is not null && CaseDataFieldValues.IsCleared(existing))
+        if (existing is not null && CaseDataFieldValues.IsCleared(existing)
+            && (!forceClear || WorkMileageWriter.IsStaffConfirmed(existing)))
         {
             return;
         }

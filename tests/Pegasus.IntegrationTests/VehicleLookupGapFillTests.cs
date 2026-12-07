@@ -29,6 +29,45 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class VehicleLookupGapFillTests
 {
+    [Fact]
+    public async Task UncheckedArrivalAndReconsiderationUseTheLookupAgreementRate()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        MotTestObservation[] history =
+        [
+            new(new DateOnly(2024, 8, 1), "PASSED", null, 30000, VehicleMileageUnit.Miles),
+            new(new DateOnly(2025, 8, 1), "PASSED", null, 39125, VehicleMileageUnit.Miles)
+        ];
+        await RecordLookupAsync(database, caseId, motHistory: history);
+        await using var context = await database.CreateContextAsync();
+        var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        var earlier = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+        await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 51300, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "rate-document-a", "instruction", "reader-a", 1,
+                earlier, null, Check: MileageCheckOutcome.Passed), default);
+        await context.SaveChangesAsync();
+        await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 50000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "rate-document-b", "report", "reader-b", 1,
+                earlier.AddDays(4), null, Check: MileageCheckOutcome.Passed), default);
+        await context.SaveChangesAsync();
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        var documentIds = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId
+            && (item.SourceIdentity == "rate-document-a" || item.SourceIdentity == "rate-document-b"))
+            .Select(item => item.Id).ToArrayAsync();
+        await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 52000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "rate-unread", "not viewed", "reader-c", 1,
+                earlier.AddDays(5), null, Qualifier: MileageCandidateQualifier.NotReading), default);
+        await context.SaveChangesAsync();
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        await WorkMileageWriter.ReconsiderAsync(context, caseId, caseId, fields, documentIds, FixedUtcNow, default);
+        await context.SaveChangesAsync();
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+    }
+
     private static readonly DateTimeOffset FixedUtcNow =
         new(2026, 8, 22, 18, 47, 0, TimeSpan.Zero);
 

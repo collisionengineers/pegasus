@@ -201,6 +201,17 @@ internal static class WorkMileageWriter
                 ? MileageCandidateQualifier.Zero : offer.Qualifier,
             offer.Check, offer.ArrivedWithInstruction);
         decimal? ownMilesPerDay = null;
+        var (latestLookup, anyLookup) = registration is null
+            ? (null, false)
+            : await WorkMileageHistory.FindAsync(context, caseId, registration, cancellationToken);
+        if (latestLookup is not null)
+        {
+            var history = EfVehicleLookupWorkStore.DeserializeMotTests(latestLookup.MotTestsJson);
+            var estimate = MotMileagePackage.Estimate(history,
+                DateOnly.FromDateTime(latestLookup.RetrievedAtUtc.UtcDateTime),
+                EfVehicleLookupWorkStore.FirstRegisteredOn(latestLookup));
+            ownMilesPerDay = MotMileagePlausibilityPolicy.OwnMilesPerDay(estimate);
+        }
         if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink
             && candidate.Value is > 0 && candidate.Unit is not null && candidate.Qualifier == MileageCandidateQualifier.Reading
             && offer.Check == MileageCheckOutcome.NotCheckedYet && registration is not null
@@ -208,7 +219,6 @@ internal static class WorkMileageWriter
                 || string.Equals(string.Concat(candidate.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
                     registration, StringComparison.Ordinal)))
         {
-            var (latestLookup, anyLookup) = await WorkMileageHistory.FindAsync(context, caseId, registration, cancellationToken);
             if (latestLookup is null && anyLookup)
             {
                 candidate = candidate with { Check = MileageCheckOutcome.CannotCheck };
@@ -231,9 +241,6 @@ internal static class WorkMileageWriter
                 offer = offer with { Check = check, CheckReason = result.Reason.ToString(),
                     CheckVerdict = result.Outcome.ToString(), FloorMiles = result.FloorMiles,
                     CeilingMiles = result.CeilingMiles, ObservationId = latestLookup.Id };
-                var latestEstimate = MotMileagePackage.Estimate(history,
-                    DateOnly.FromDateTime(latestLookup.RetrievedAtUtc.UtcDateTime), firstRegistered);
-                ownMilesPerDay = MotMileagePlausibilityPolicy.OwnMilesPerDay(latestEstimate);
             }
         }
         var field = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
@@ -636,8 +643,7 @@ internal static class WorkMileageWriter
             {
                 continue;
             }
-            var last = await context.WorkMileageDecisions.AsNoTracking().Where(item => item.CandidateId == candidate.Id)
-                .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
+            var last = await LatestDecisionAsync(candidate.Id);
             if (last?.Decision == "Withdrawn") continue;
             context.WorkMileageDecisions.Add(new()
             {
@@ -662,8 +668,7 @@ internal static class WorkMileageWriter
             foreach (var candidate in candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
                 || !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)))
             {
-                var last = await context.WorkMileageDecisions.AsNoTracking().Where(item => item.CandidateId == candidate.Id)
-                    .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
+                var last = await LatestDecisionAsync(candidate.Id);
                 if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)) continue;
                 context.WorkMileageDecisions.Add(new()
                 {
@@ -685,8 +690,10 @@ internal static class WorkMileageWriter
         }
         WorkMileageCandidateEntity? selected = null;
         WorkMileageDecisionEntity? selectedLast = null;
-        if (!wasStaffCleared && staffMileage is null && !await WorkMileageSentBoundary.HasSentReportAsync(
-            context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken))
+        var sent = await WorkMileageSentBoundary.HasSentReportAsync(
+            context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken);
+        if (sent && !wasStaffCleared) return;
+        if (!wasStaffCleared && staffMileage is null && !sent)
         {
             // D18: a document naming no registration remains eligible.
             var remaining = candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
@@ -695,6 +702,9 @@ internal static class WorkMileageWriter
             var decisions = await context.WorkMileageDecisions.AsNoTracking()
                 .Where(item => ids.Contains(item.CandidateId)).OrderByDescending(item => item.Sequence)
                 .ToListAsync(cancellationToken);
+            decisions.AddRange(context.WorkMileageDecisions.Local.Where(item => ids.Contains(item.CandidateId)
+                && !decisions.Exists(existing => existing.Id == item.Id)));
+            decisions.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
             var eligible = new List<WorkMileageCandidate>();
             foreach (var item in remaining)
             {
@@ -747,6 +757,16 @@ internal static class WorkMileageWriter
         if (staffUnit is null)
         {
             ApplySelected(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, chosen.Unit!);
+        }
+
+        async Task<WorkMileageDecisionEntity?> LatestDecisionAsync(Guid candidateId)
+        {
+            var stored = await context.WorkMileageDecisions.AsNoTracking()
+                .Where(item => item.CandidateId == candidateId)
+                .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
+            var local = context.WorkMileageDecisions.Local.Where(item => item.CandidateId == candidateId)
+                .OrderByDescending(item => item.Sequence).FirstOrDefault();
+            return local is not null && (stored is null || local.Sequence > stored.Sequence) ? local : stored;
         }
 
         void ApplySelected(string name, string type, string value)
