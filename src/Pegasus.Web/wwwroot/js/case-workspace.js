@@ -4124,8 +4124,11 @@
                     paintSaved(false);
                     if (event.isTrusted) {
                         // Typed over by the Engineer: that figure is their own,
-                        // so the decision to use the calculated one is withdrawn.
+                        // so the decision to use the calculated one is withdrawn,
+                        // and clearing an earlier typed Manual figure no longer
+                        // puts anything back.
                         lastProposal = null;
+                        manualTyped = null;
                         clearUse();
                     }
                     return;
