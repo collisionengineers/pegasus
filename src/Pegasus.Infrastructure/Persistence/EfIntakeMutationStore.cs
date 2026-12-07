@@ -1367,6 +1367,12 @@ internal sealed class EfIntakeMutationStore(
 
             if (name == "Vehicle mileage" && draft.VehicleMileage is { } mileage)
             {
+                if (string.IsNullOrWhiteSpace(field.SuggestedValue))
+                {
+                    fields[index] = field with { SuggestedValue = value,
+                        Candidates = [StaffCandidate(value), .. field.Candidates], HasConflict = false };
+                    continue;
+                }
                 var selected = field.Candidates.Count == 1 ? field.Candidates[0]
                     : field.Candidates.FirstOrDefault(candidate => string.Equals(candidate.Value, field.SuggestedValue,
                         StringComparison.OrdinalIgnoreCase));

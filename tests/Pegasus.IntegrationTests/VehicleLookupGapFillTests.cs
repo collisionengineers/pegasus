@@ -29,6 +29,178 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class VehicleLookupGapFillTests
 {
+    [Theory]
+    [InlineData("old-mot", true)]
+    [InlineData("old-document", true)]
+    [InlineData("new-document", false)]
+    [InlineData("no-plate", false)]
+    [InlineData("staff", false)]
+    [InlineData("pre-ladder", false)]
+    public async Task SentWorkCorrectionRemovesOnlyAnOldPlateFigure(string scenario, bool removed)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var candidateId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var staff = scenario == "staff";
+            var sourceKind = staff ? CaseDataCodes.StaffCorrection
+                : scenario == "old-mot" ? CaseDataCodes.VehicleLookup : CaseDataCodes.IntakeEvidence;
+            foreach (var (name, type, value) in new[]
+            {
+                (CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, "50000"),
+                (CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, "miles")
+            })
+            {
+                context.CaseDataFields.Add(new CaseDataFieldEntity
+                {
+                    WorkId = caseId, FieldName = name, ValueKind = staff ? CaseDataCodes.Confirmed : CaseDataCodes.Fact,
+                    ValueType = type, Value = value, SourceKind = sourceKind, SourceIdentity = "reading",
+                    SourceLabel = "fixture", PolicyKey = "reader", PolicyVersion = 1,
+                    ConfirmedByActor = staff ? "staff" : null, ConfirmedAtUtc = staff ? FixedUtcNow : null
+                });
+            }
+            if (scenario != "pre-ladder")
+            {
+                context.WorkMileageCandidates.Add(new WorkMileageCandidateEntity
+                {
+                    Id = candidateId, WorkId = caseId, SourceKind = staff ? "Staff" : scenario == "old-mot" ? "MotEstimate" : "Document",
+                    Rank = staff ? 1 : scenario == "old-mot" ? 5 : 2, SourceIdentity = "reading",
+                    DataSourceKind = sourceKind, DataSourceLabel = "fixture", Occurrence = "reader", Value = 50000,
+                    Unit = "Miles", ObservedAtUtc = FixedUtcNow, Qualifier = "Reading", PolicyKey = "reader", PolicyVersion = 1,
+                    Registration = scenario is "old-mot" or "old-document" ? FixtureRegistration
+                        : scenario == "new-document" ? CorrectedRegistration : null
+                });
+                context.WorkMileageDecisions.Add(new WorkMileageDecisionEntity
+                {
+                    Id = Guid.NewGuid(), CandidateId = candidateId, Sequence = 1, CheckOutcome = "Passed",
+                    Decision = "Standing", DecidedAtUtc = FixedUtcNow
+                });
+            }
+            var evidence = new CaseReportSentEvidenceEntity
+            {
+                Id = Guid.NewGuid(), MailboxIdentity = "fixture", SentFolderIdentity = "sent",
+                ImmutableItemIdentity = "sent-correction", InternetMessageIdentity = "sent-correction@test.invalid",
+                ConversationIdentity = "conversation", ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "sent-correction",
+                SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64), SentAtUtc = FixedUtcNow,
+                DiscoveredAtUtc = FixedUtcNow, DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
+                RetentionOperationKey = "sent-correction", RetentionRequestHash = new string('C', 64)
+            };
+            context.Add(evidence);
+            var work = await context.CaseWorks.SingleAsync(item => item.Id == caseId);
+            work.ReportSentEvidenceId = evidence.Id;
+            await context.SaveChangesAsync();
+        }
+        var (generationId, _) = await SeedGenerationsAsync(database, caseId);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == caseId);
+            snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+                && item.ValueKind == CaseDataCodes.Fact).Value = CorrectedRegistration;
+            await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, FixtureRegistration, FixedUtcNow, default);
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, FixtureRegistration, FixedUtcNow, default);
+            await context.SaveChangesAsync();
+            Assert.Equal(removed ? null : "50000", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+            Assert.Equal(removed ? null : "miles", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit));
+            if (scenario != "pre-ladder")
+            {
+                var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidateId)
+                    .OrderByDescending(item => item.Sequence).FirstAsync();
+                Assert.Equal(removed ? "Withdrawn" : "Standing", latest.Decision);
+            }
+            if (removed)
+            {
+                await WorkMileageWriter.OfferAsync(context, caseId, caseId, snapshot.Fields,
+                    new WorkMileageOffer(MileageCandidateSource.Document, 60000, VehicleMileageUnit.Miles,
+                        CaseDataCodes.IntakeEvidence, "new-car-document", "report", "reader-new", 1,
+                        FixedUtcNow.AddMinutes(1), CorrectedRegistration, Check: MileageCheckOutcome.Passed), default);
+                await context.SaveChangesAsync();
+                Assert.Null(CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+                var later = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+                    && item.SourceIdentity == "new-car-document");
+                var decision = await context.WorkMileageDecisions.SingleAsync(item => item.CandidateId == later.Id);
+                Assert.Equal("RecordedAfterReportSent", decision.Decision);
+            }
+        }
+        Assert.Equal(removed ? "Stale" : "Confirmed", await database.ScalarAsync<string>(
+            $"SELECT State FROM CaseReportGenerations WHERE Id = '{generationId:D}'"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UncheckedArrivalAndReconsiderationUseTheLookupAgreementRate(bool differentPlate)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        MotTestObservation[] history =
+        [
+            new(new DateOnly(2024, 8, 1), "PASSED", null, 30000, VehicleMileageUnit.Miles),
+            new(new DateOnly(2025, 8, 1), "PASSED", null, 39125, VehicleMileageUnit.Miles)
+        ];
+        await RecordLookupAsync(database, caseId, motHistory: history);
+        await using var context = await database.CreateContextAsync();
+        var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        var earlier = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero);
+        await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 51300, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "rate-document-a", "instruction", "reader-a", 1,
+                earlier, null), default);
+        await context.SaveChangesAsync();
+        await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 50000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "rate-document-b", "report", "reader-b", 1,
+                earlier.AddDays(4), null), default);
+        await context.SaveChangesAsync();
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        var documentIds = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId
+            && (item.SourceIdentity == "rate-document-a" || item.SourceIdentity == "rate-document-b"))
+            .Select(item => item.Id).ToArrayAsync();
+        await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 52000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "rate-unread", "not viewed", "reader-c", 1,
+                earlier.AddDays(5), differentPlate ? "XX11XXX" : null,
+                Qualifier: differentPlate ? MileageCandidateQualifier.Reading : MileageCandidateQualifier.NotReading), default);
+        await context.SaveChangesAsync();
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        await WorkMileageWriter.ReconsiderAsync(context, caseId, caseId, fields, documentIds, FixedUtcNow, default);
+        await context.SaveChangesAsync();
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+
+        if (!differentPlate)
+        {
+            var late = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+                && item.SourceIdentity == "rate-document-b");
+            var last = await context.WorkMileageDecisions.Where(item => item.CandidateId == late.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            context.WorkMileageDecisions.Add(new WorkMileageDecisionEntity
+            {
+                Id = Guid.NewGuid(), CandidateId = late.Id, Sequence = last.Sequence + 1,
+                CheckOutcome = last.CheckOutcome, Decision = "RecordedAfterReportSent", DecidedAtUtc = FixedUtcNow
+            });
+            var auditId = Guid.NewGuid();
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = auditId, CaseId = caseId, Kind = CaseWorkKinds.Audit, CreatedAtUtc = FixedUtcNow
+            });
+            await context.SaveChangesAsync();
+            var auditFields = fields.Select(item => new CaseDataFieldEntity
+            {
+                WorkId = auditId, FieldName = item.FieldName, ValueKind = item.ValueKind,
+                ValueType = item.ValueType, Value = item.Value, SourceKind = item.SourceKind,
+                SourceIdentity = item.SourceIdentity, SourceLabel = item.SourceLabel,
+                PolicyKey = item.PolicyKey, PolicyVersion = item.PolicyVersion,
+                ConfirmedByActor = item.ConfirmedByActor, ConfirmedAtUtc = item.ConfirmedAtUtc
+            }).ToList();
+            var auditMileage = CaseDataFieldValues.AcceptedField(auditFields, CaseDataFieldNames.VehicleMileage)!;
+            auditMileage.Value = "51300";
+            auditMileage.SourceIdentity = "rate-document-a";
+            var copied = await WorkMileageCandidateCopier.CopyAsync(context, caseId, auditId, default);
+            await WorkMileageWriter.ReconsiderAsync(context, caseId, auditId, auditFields, copied, FixedUtcNow, default);
+            Assert.Equal("50000", CaseDataFieldValues.Accepted(auditFields, CaseDataFieldNames.VehicleMileage));
+        }
+    }
+
     private static readonly DateTimeOffset FixedUtcNow =
         new(2026, 8, 22, 18, 47, 0, TimeSpan.Zero);
 

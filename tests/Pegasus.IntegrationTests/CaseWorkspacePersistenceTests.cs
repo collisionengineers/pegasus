@@ -3624,6 +3624,164 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task StaffClearOverLadderEmptyRemainsClearWhenAnotherDocumentArrives()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseDataFields.Add(new CaseDataFieldEntity
+            {
+                WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VehicleMileage,
+                ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Integer, Value = string.Empty,
+                SourceKind = CaseDataCodes.VehicleLookup, SourceIdentity = "system:mileage-ladder",
+                SourceLabel = "ladder", PolicyKey = "mileage-check", PolicyVersion = 1,
+                ConfirmedByActor = "system:mileage-ladder", ConfirmedAtUtc = DateTimeOffset.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "clear-ladder-lease");
+        await harness.WorkspaceStore.SaveAsync(Request(harness, initial.Version, lease.Token, "clear-ladder") with
+        {
+            MileageTyped = true,
+            Vehicle = new("AB12 CDE", null, null, null, null)
+        }, CancellationToken.None);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var fields = await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        var clear = fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage
+            && item.ValueKind == CaseDataCodes.Confirmed);
+        Assert.Equal(harness.StaffActor.SubjectId, clear.ConfirmedByActor);
+        await WorkMileageWriter.OfferAsync(after, harness.CaseId, harness.CaseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 60000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "later", "report", "reader", 1,
+                DateTimeOffset.UtcNow, null, Check: MileageCheckOutcome.Passed), default);
+        await after.SaveChangesAsync();
+        Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Fact]
+    public async Task UntouchedLadderEmptyRemainsSystemOwnedOnAnotherVehicleEdit()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseDataFields.Add(new CaseDataFieldEntity
+            {
+                WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VehicleMileage,
+                ValueKind = CaseDataCodes.Confirmed, ValueType = CaseDataCodes.Integer, Value = string.Empty,
+                SourceKind = CaseDataCodes.VehicleLookup, SourceIdentity = "system:mileage-ladder",
+                SourceLabel = "ladder", PolicyKey = "mileage-check", PolicyVersion = 1,
+                ConfirmedByActor = "system:mileage-ladder", ConfirmedAtUtc = DateTimeOffset.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "untouched-ladder-lease");
+        await harness.WorkspaceStore.SaveAsync(Request(harness, initial.Version, lease.Token, "untouched-ladder") with
+        {
+            MileageUnchangedSinceOpen = true,
+            Vehicle = new("AB12 CDE", "RENAULT", null, null, null)
+        }, CancellationToken.None);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var clear = await after.CaseDataFields.SingleAsync(item => item.WorkId == harness.CaseId
+            && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Confirmed);
+        Assert.Equal("system:mileage-ladder", clear.ConfirmedByActor);
+        Assert.False(await after.WorkMileageEmptyStates.AnyAsync(item => item.WorkId == harness.CaseId
+            && item.Reason == "StaffCleared"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RegistrationCorrectionWithStaffMileageEditUsesDistinctDecisionSequences(bool clear)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId);
+            candidate.Registration = "AB12CDE";
+            await context.SaveChangesAsync();
+        }
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "plate-and-mileage-lease");
+        await harness.WorkspaceStore.SaveAsync(Request(harness, initial.Version, lease.Token, "plate-and-mileage") with
+        {
+            MileageTyped = true,
+            Vehicle = new("BB22BBB", null, null,
+                clear ? null : new CaseWorkspaceOdometer(52000, CaseOdometerUnit.Miles, null), null)
+        }, CancellationToken.None);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var old = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind != "Staff");
+        var decisions = await after.WorkMileageDecisions.Where(item => item.CandidateId == old.Id)
+            .OrderBy(item => item.Sequence).ToListAsync();
+        Assert.Equal(decisions.Count, decisions.Select(item => item.Sequence).Distinct().Count());
+        Assert.Equal("Withdrawn", decisions[^1].Decision);
+    }
+
+    [Fact]
+    public async Task RegistrationCorrectionKeepsSentWorkMileageFromRegistrationlessDocument()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = DateTimeOffset.UtcNow;
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var evidence = new CaseReportSentEvidenceEntity
+        {
+            Id = Guid.NewGuid(), CaseId = null, MailboxIdentity = "fixture", SentFolderIdentity = "sent",
+            ImmutableItemIdentity = "sent-correction", InternetMessageIdentity = "sent-correction@test.invalid",
+            ConversationIdentity = "conversation", ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "sent-correction",
+            SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64), SentAtUtc = now, DiscoveredAtUtc = now,
+            DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
+            RetentionOperationKey = "sent-correction", RetentionRequestHash = new string('C', 64)
+        };
+        context.Add(evidence);
+        var work = await context.CaseWorks.SingleAsync(item => item.Id == harness.CaseId);
+        work.ReportSentEvidenceId = evidence.Id;
+        await context.SaveChangesAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+            .SingleAsync(item => item.WorkId == harness.CaseId);
+        var mileage = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var unit = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        Assert.NotNull(mileage);
+        Assert.NotNull(unit);
+        snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+            && item.ValueKind == CaseDataCodes.Fact).Value = "BB22BBB";
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
+        await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, "AB12CDE", now, default);
+        await context.SaveChangesAsync();
+        Assert.Equal(mileage, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal(unit, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit));
+    }
+
+    [Fact]
+    public async Task AfterReportEvidenceUnlinkWithdrawnOldPlateFieldCannotStandAgain()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+            .SingleAsync(item => item.WorkId == harness.CaseId);
+        var old = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId);
+        old.Registration = "AB12CDE";
+        var last = await context.WorkMileageDecisions.Where(item => item.CandidateId == old.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        context.WorkMileageDecisions.Add(new WorkMileageDecisionEntity
+        {
+            Id = Guid.NewGuid(), CandidateId = old.Id, Sequence = last.Sequence + 1,
+            CheckOutcome = last.CheckOutcome, Decision = "Withdrawn", DecisionReason = "DifferentRegistration",
+            DecidedAtUtc = DateTimeOffset.UtcNow
+        });
+        snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+            && item.ValueKind == CaseDataCodes.Fact).Value = "BB22BBB";
+        await context.SaveChangesAsync();
+        await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, snapshot.Fields,
+            new WorkMileageOffer(MileageCandidateSource.PhotoLink, 60000, VehicleMileageUnit.Miles,
+                CaseDataCodes.PhotoLink, "new-photo", "photo", "photo", 1,
+                DateTimeOffset.UtcNow, "BB22BBB", Check: MileageCheckOutcome.Passed), default);
+        await context.SaveChangesAsync();
+        Assert.Equal("60000", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Fact]
     public async Task ChangingOnlyTheUnitMakesTheStandingPairStaffMileage()
     {
         await using var harness = await Harness.CreateAsync(database);
