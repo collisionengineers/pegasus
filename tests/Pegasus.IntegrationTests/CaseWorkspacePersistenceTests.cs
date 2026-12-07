@@ -3340,6 +3340,33 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task PickOnlyReadingDoesNotFillWhenReconsidered()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var before = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var reading = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+            SourceIdentity = "document", DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "document",
+            Occurrence = "reader", Value = 90000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = "reader", PickOnly = true
+        };
+        context.WorkMileageCandidates.Add(reading);
+        context.WorkMileageDecisions.Add(new()
+        {
+            Id = Guid.NewGuid(), CandidateId = reading.Id, Sequence = 1,
+            CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held"
+        });
+        var changed = await WorkMileageWriter.ReconsiderAsync(context, harness.CaseId, harness.CaseId, snapshot.Fields,
+            [reading.Id], DateTimeOffset.UtcNow, default);
+        Assert.False(changed);
+        Assert.Equal(before, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Single(context.WorkMileageDecisions.Local, item => item.CandidateId == reading.Id);
+    }
+
+    [Fact]
     public void InstructionMileageDoesNotTreatTheInstructionPlateAsACompanionPlate()
     {
         InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE",
