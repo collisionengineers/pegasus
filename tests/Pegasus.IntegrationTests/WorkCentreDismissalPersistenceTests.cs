@@ -142,6 +142,49 @@ public sealed class WorkCentreDismissalPersistenceTests
         Assert.Equal(staff.SubjectId, row.DismissedBySubjectId);
     }
 
+    /// <summary>
+    /// A bulk dismissal in several tabs at once: first dismissals of many
+    /// different records, two callers each, on an empty table. None waits on
+    /// another record's lock, none is chosen as a deadlock victim and none
+    /// logs a database error; each record keeps its latest instant and actor.
+    /// </summary>
+    [Fact]
+    public async Task ConcurrentFirstDismissalsOfManyDifferentRecordsLogNoErrorAndKeepEachLatest()
+    {
+        var logs = new DatabaseErrorLogProvider();
+        await using var database = await LocalDbTestDatabase.CreateAsync(configureServices: logs.AddTo);
+        var records = Enumerable.Range(0, 40).Select(_ => Guid.NewGuid()).ToArray();
+        var early = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var late = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Task.WhenAll(records.SelectMany((recordId, index) => new[]
+        {
+            DismissInOwnScopeAsync(database, recordId, At.AddSeconds(index), early),
+            DismissInOwnScopeAsync(database, recordId, At.AddSeconds(index + 100), late),
+        }));
+
+        Assert.Empty(logs.Errors);
+        await using var context = await database.CreateContextAsync();
+        var rows = context.Set<WorkCentreDismissalEntity>().ToDictionary(item => item.RecordId);
+        Assert.Equal(records.Length, rows.Count);
+        for (var index = 0; index < records.Length; index++)
+        {
+            Assert.Equal(At.AddSeconds(index + 100), rows[records[index]].DismissedAtUtc);
+            Assert.Equal(late.SubjectId, rows[records[index]].DismissedBySubjectId);
+        }
+    }
+
+    private static async Task DismissInOwnScopeAsync(
+        LocalDbTestDatabase database,
+        Guid recordId,
+        DateTimeOffset at,
+        ActionActor actor)
+    {
+        await using var scope = database.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IWorkCentreDismissalStore>()
+            .DismissAsync(recordId, at, actor, CancellationToken.None);
+    }
+
     /// <summary>The Work Centre asks about every row at once: more records than SQL Server's parameter limit.</summary>
     [Fact]
     public async Task ListingReadsOnlyTheDismissedOfManyRecords()
