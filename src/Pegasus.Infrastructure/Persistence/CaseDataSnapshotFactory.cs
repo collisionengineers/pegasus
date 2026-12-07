@@ -525,9 +525,13 @@ internal static class CaseDataSnapshotFactory
         AddExtractedRepairerFact(snapshot, receipt, fields, CaseDataFieldNames.RepairerAddress);
         AddThirdPartyInsurer(snapshot, receipt, fields);
 
+        // A picked reading is read by the report mileage-line rule, so a unit
+        // followed by the document's word ("47,000 km estimated") still counts.
         if ((draft.VehicleMileageUnit is null || mileagePicked)
             && mileageField?.SuggestedValue is { } suggestedMileage
-            && DocumentMileage.UnitOf(suggestedMileage) is { } printedUnit)
+            && (mileagePicked
+                ? DocumentMileage.ReadPrinted(suggestedMileage)?.Unit
+                : DocumentMileage.UnitOf(suggestedMileage)) is { } printedUnit)
         {
             AddExtractedValue(
                 snapshot,
