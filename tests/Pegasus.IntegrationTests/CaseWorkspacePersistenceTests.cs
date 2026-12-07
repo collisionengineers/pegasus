@@ -4230,6 +4230,37 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     /// <summary>
+    /// A work from before the mileage ledger has no rows: the list is empty,
+    /// so a posted line (even one the work once kept) is refused, and a save
+    /// that posts none keeps the figure as it was.
+    /// </summary>
+    [Fact]
+    public async Task AWorkFromBeforeTheLedgerListsNothingAndRefusesAPostedLine()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        Guid once;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var ids = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId)
+                .Select(item => item.Id).ToListAsync();
+            Assert.NotEmpty(ids);
+            once = ids[0];
+            await context.WorkMileageDecisions.Where(item => ids.Contains(item.CandidateId)).ExecuteDeleteAsync();
+            await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ExecuteDeleteAsync();
+            await context.WorkMileageEmptyStates.Where(item => item.WorkId == harness.CaseId).ExecuteDeleteAsync();
+        }
+
+        Assert.Empty(await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default));
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "pre-ledger-lease");
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            PickRequest(harness, initial.Version, lease.Token, "pre-ledger-pick", once), CancellationToken.None));
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            PickRequest(harness, initial.Version, lease.Token, "pre-ledger-save", null), CancellationToken.None);
+        Assert.Equal(initial.Vehicle.Mileage.Current, saved.Data.Vehicle.Mileage.Current);
+    }
+
+    /// <summary>
     /// Correct the registration, then pick a figure kept for the old plate:
     /// the line is no longer the car's, so the pick is refused as a changed
     /// Case and nothing is written.
