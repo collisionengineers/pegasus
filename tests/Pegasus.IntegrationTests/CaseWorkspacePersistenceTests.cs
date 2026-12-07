@@ -3865,6 +3865,95 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             && item.SourceKind == "Staff" && item.Value == Harness.FixtureMileage && item.Unit == "Kilometres"));
     }
 
+    /// <summary>
+    /// A line picked from the Mileage source list whose figure equals the box's
+    /// but comes from another source is a pick: the figure becomes staff's
+    /// under the picked source, and the list stands on that line.
+    /// </summary>
+    [Fact]
+    public async Task PickingTheSameFigureFromAnotherSourceChangesTheSource()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var lookupId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.WorkMileageCandidates.Add(new()
+            {
+                Id = lookupId, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.ExactMot),
+                Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.ExactMot), SourceIdentity = Guid.NewGuid().ToString("D"),
+                DataSourceKind = CaseDataCodes.VehicleLookup, DataSourceLabel = "dvsa", Occurrence = "mot-test",
+                Value = Harness.FixtureMileage, Unit = nameof(VehicleMileageUnit.Miles), ObservedAtUtc = DateTimeOffset.UtcNow,
+                Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = "AB12CDE",
+                PolicyKey = "dvsa-mot-reading", PolicyVersion = 1
+            });
+            context.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(), CandidateId = lookupId, Sequence = 1, CheckOutcome = "Passed",
+                Decision = "Held", DecisionReason = "LowerRank", DecidedAtUtc = DateTimeOffset.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "pick-same-figure-lease");
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "pick-same-figure") with
+            {
+                MileageSourceId = lookupId,
+                MileageUnchangedSinceOpen = true,
+                Vehicle = new("AB12 CDE", null, null,
+                    new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            }, CancellationToken.None);
+
+        Assert.Equal(CaseDataSourceKind.VehicleLookup, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
+        Assert.Equal(Harness.FixtureMileage, saved.Data.Vehicle.Mileage.Confirmed?.Value);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        Assert.True(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff"));
+    }
+
+    [Fact]
+    public async Task PostingTheLineTheFigureStandsOnIsNoPick()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var initial = await harness.GetRequiredDataAsync();
+        var standing = Assert.Single(
+            await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default),
+            line => line.Current);
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "standing-line-lease");
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "standing-line") with
+            {
+                MileageSourceId = standing.CandidateId,
+                MileageUnchangedSinceOpen = true,
+                Vehicle = new("AB12 CDE", null, null,
+                    new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            }, CancellationToken.None);
+
+        Assert.Equal(initial.Vehicle.Mileage.Confirmed, saved.Data.Vehicle.Mileage.Confirmed);
+        Assert.Equal(initial.Vehicle.Mileage.Fact, saved.Data.Vehicle.Mileage.Fact);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        Assert.False(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff"));
+    }
+
+    [Fact]
+    public async Task ASourceTheListDoesNotHoldRefusesTheSave()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "unlisted-source-lease");
+
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "unlisted-source") with
+            {
+                MileageSourceId = Guid.NewGuid(),
+                MileageUnchangedSinceOpen = true,
+                Vehicle = new("AB12 CDE", null, null,
+                    new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            }, CancellationToken.None));
+    }
+
     [Fact]
     public async Task ExplicitlyTypingTheExistingMileageMakesItAStaffValue()
     {

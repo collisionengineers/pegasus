@@ -9,6 +9,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -31,6 +32,45 @@ public sealed class EfCaseWorkspaceStore(
     IEnumerable<IPrincipalCaseMatchPolicy>? caseMatchPolicies = null) : ICaseWorkspaceStore
 {
     internal const string EventType = "case_workspace_saved";
+
+    /// <summary>
+    /// The row staff picked from the Mileage source list, or null when the
+    /// save is no pick: no line posted (Custom, or no list), or the line the
+    /// work's figure already stands on. A line that is not this work's, or no
+    /// longer listed (withdrawn, re-read, a newer estimate), refuses the save
+    /// as a changed Case; it is never saved as Custom.
+    /// </summary>
+    private static async Task<WorkMileageCandidateEntity?> MileagePickAsync(
+        PegasusDbContext context,
+        SaveCaseWorkspaceRequest request,
+        long currentVersion,
+        Guid workId,
+        string? registration,
+        CancellationToken cancellationToken)
+    {
+        if (request.MileageSourceId is not { } sourceId)
+        {
+            return null;
+        }
+
+        var ledger = await WorkMileageLedger.LoadAsync(context, workId, cancellationToken);
+        if (sourceId == WorkMileageSources.Standing(ledger))
+        {
+            return null;
+        }
+
+        var row = ledger.Candidates.Find(item => item.Id == sourceId);
+        return row is not null && WorkMileageSources.Listable(row, ledger.Latest(row.Id), registration)
+            ? row
+            : throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, currentVersion);
+    }
+
+    /// <summary>A picked row's figure and unit as the Case's boxes hold them; unitless is miles.</summary>
+    private static (long Value, string Unit) PickedFigure(WorkMileageCandidateEntity row) =>
+        (row.Value!.Value,
+            Enum.TryParse<VehicleMileageUnit>(row.Unit, out var unit) && unit == VehicleMileageUnit.Kilometres
+                ? "kilometres"
+                : "miles");
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -147,6 +187,9 @@ public sealed class EfCaseWorkspaceStore(
             ? null
             : EfCaseDataStore.Source(beforeMileageField);
         var beforeCompleteness = Completeness(snapshot);
+        // The Mileage source list's line, judged against the work's ledger as
+        // it stands before this save (the list the page showed).
+        var mileagePick = await MileagePickAsync(context, request, workflow.Version, workId, registrationBefore, cancellationToken);
         var data = CaseDataPolicy.Normalize(
             CaseWorkspacePolicy.Overlay(beforeData, request));
         if (request.ExpectedVersion < workflow.Version && workId == currentWorkId)
@@ -180,6 +223,24 @@ public sealed class EfCaseWorkspaceStore(
         {
             data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };
         }
+        // A pick takes the figure and unit from the picked row, never from the
+        // posted box, unless the box was typed to another figure (Custom).
+        if (mileagePick is not null)
+        {
+            var (pickedValue, pickedUnit) = PickedFigure(mileagePick);
+            if (request.MileageTyped
+                && (data.VehicleMileage != pickedValue
+                    || !CaseOdometer.TryParseUnit(data.VehicleMileageUnit, out var typedUnit)
+                    || !CaseOdometer.TryParseUnit(pickedUnit, out var rowUnit)
+                    || typedUnit != rowUnit))
+            {
+                mileagePick = null;
+            }
+            else
+            {
+                data = data with { VehicleMileage = pickedValue, VehicleMileageUnit = pickedUnit };
+            }
+        }
         // The Received date is the Case's, not a work's: either work's own save
         // sets it, except the Inspection's once the Audit exists, whose view
         // only reads it.
@@ -196,14 +257,17 @@ public sealed class EfCaseWorkspaceStore(
         {
             await ClaimSourceChoice.RequireActiveAsync(context, data.ClaimSourceId, cancellationToken);
         }
-        var staffMileageEdited = request.MileageTyped || data.VehicleMileage != beforeData.VehicleMileage
+        var staffMileageEdited = request.MileageTyped || mileagePick is not null
+            || data.VehicleMileage != beforeData.VehicleMileage
             || (data.VehicleMileage is not null && data.VehicleMileageUnit != beforeData.VehicleMileageUnit);
         if (data != beforeData || staffMileageEdited)
         {
-            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now, staffMileageEdited);
+            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now,
+                staffMileageEdited && mileagePick is null, mileagePick);
             if (staffMileageEdited)
             {
-                await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now, cancellationToken);
+                await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now,
+                    cancellationToken, pickedCandidateId: mileagePick?.Id);
             }
             if (movesCase)
             {
