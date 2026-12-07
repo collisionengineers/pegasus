@@ -61,7 +61,14 @@ public sealed class EfImageIntakeStore(
         var requestFingerprint = RegisterFingerprint(request, vrm);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // Serializable when checking manual duplicate coverage: Case-side
+        // evidence (matching receipts by SourceHash, their current
+        // associations, Case archive status, and DocumentVersions removal
+        // status) is held consistent through commit for both discard and
+        // negative-lookup registration decisions.
+        await using var transaction = request.AllowManualDuplicateSettlement
+            ? await context.Database.BeginSerializableAsync(cancellationToken)
+            : await context.Database.BeginReadCommittedAsync(cancellationToken);
         // The submission group (for both multi-member and single-member manual
         // uploads), then the originating receipt, are the first locks, so a
         // concurrent registration, Leave, or discard serializes cleanly.
@@ -367,17 +374,84 @@ public sealed class EfImageIntakeStore(
         return new(Map(entity) with { PendingExternalWorkId = custodyWorkId });
     }
 
+    public async Task<bool> TrySettleManualUploadAsync(
+        IntakeSourceIdentity sourceIdentity,
+        ActionActor actor,
+        bool requireFullGroupCoverage = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sourceIdentity);
+        ArgumentNullException.ThrowIfNull(actor);
+        if (sourceIdentity.Channel != IntakeSourceChannel.ManualUpload
+            || actor.Kind != ActorKind.SystemWorker)
+        {
+            return false;
+        }
+
+        var manualChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.ManualUpload);
+        var parentTokens = GroupedIntakeMemberToken.ParentTokenCandidates(sourceIdentity.ExternalReceiptToken.Trim())
+            .ToArray();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Serializable: Case-side coverage evidence is held consistent through
+        // commit so a competing unlink, archive, or document removal cannot
+        // commit between the coverage read and the group discard.
+        await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
+        var groupId = await context.IntakeSubmissionGroups.AsNoTracking()
+            .Where(item => item.SourceChannel == manualChannel && parentTokens.Contains(item.SubmissionToken))
+            .Select(item => (Guid?)item.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (groupId is null)
+        {
+            return false;
+        }
+
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [IntakeSubmissionGroups] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {groupId.Value}",
+            cancellationToken);
+        var lockedGroup = await context.IntakeSubmissionGroups
+            .Include(item => item.Members)
+            .SingleOrDefaultAsync(item => item.Id == groupId.Value, cancellationToken);
+        if (lockedGroup is null)
+        {
+            return false;
+        }
+
+        var now = timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow();
+        var outcome = await EvaluateAndSettleLockedGroupAsync(
+            context,
+            lockedGroup,
+            originReceiptId: null,
+            actor,
+            now,
+            requireFullGroupCoverage,
+            cancellationToken);
+        if (outcome == ManualGroupSettlementOutcome.NotSettled)
+        {
+            return false;
+        }
+
+        if (outcome == ManualGroupSettlementOutcome.Discarded)
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return true;
+    }
+
+    internal enum ManualGroupSettlementOutcome
+    {
+        NotSettled,
+        Suppressed,
+        Discarded
+    }
+
     internal sealed record CaseHashCoverage(Guid CaseId, bool CoversAllMembers);
 
     /// <summary>
     /// Under the submission group's lock, enforces sibling-association rules
-    /// and (for automatic manual-upload registration) settles a duplicate
-    /// upload whose image members' bytes are all already held by currently
-    /// associated receipts on one common non-archived Case. When every member
-    /// of the group (image and non-image alike) is accounted for on that Case,
-    /// the group is discarded atomically; when an unmatched non-image sibling
-    /// remains, the group stays open for staff and only image registration is
-    /// suppressed.
+    /// and (for automatic manual-upload registration) delegates to
+    /// <see cref="EvaluateAndSettleLockedGroupAsync"/>.
     /// </summary>
     private static async Task<bool> EvaluateLockedGroupBeforeRegistrationAsync(
         PegasusDbContext context,
@@ -387,93 +461,163 @@ public sealed class EfImageIntakeStore(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var memberReceiptIds =
-            (await ResolveGroupMemberReceiptsAsync(context, group.Id, cancellationToken))
-            .Select(pair => pair.ProcessedReceiptId)
-            .Append(originReceipt.Id)
-            .Distinct()
-            .ToArray();
-        var linkedInGroup = await CurrentIntakeAssociations.LinkedReceiptIds(context)
-            .Where(receiptId => memberReceiptIds.Contains(receiptId))
-            .AnyAsync(cancellationToken);
         var manualChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.ManualUpload);
         var isAutomaticManual = request.AllowManualDuplicateSettlement
             && request.Actor.Kind == ActorKind.SystemWorker
             && group.SourceChannel == manualChannel;
-        if (linkedInGroup)
-        {
-            if (isAutomaticManual)
-            {
-                return true;
-            }
-
-            throw new InvalidOperationException(
-                "A submission group with a Case-associated member cannot register an Image intake.");
-        }
-
         if (!isAutomaticManual)
         {
+            var memberReceiptIds =
+                (await ResolveGroupMemberReceiptsAsync(context, group.Id, cancellationToken))
+                .Select(pair => pair.ProcessedReceiptId)
+                .Append(originReceipt.Id)
+                .Distinct()
+                .ToArray();
+            var linkedInGroup = await CurrentIntakeAssociations.LinkedReceiptIds(context)
+                .Where(receiptId => memberReceiptIds.Contains(receiptId))
+                .AnyAsync(cancellationToken);
+            if (linkedInGroup)
+            {
+                throw new InvalidOperationException(
+                    "A submission group with a Case-associated member cannot register an Image intake.");
+            }
+
             return false;
         }
 
-        var staffTouched = await context.IntakeManualAssociations.AsNoTracking()
-            .AnyAsync(
-                item => memberReceiptIds.Contains(item.IntakeReceiptId)
-                    && item.ActorKind == nameof(ActorKind.Staff),
-                cancellationToken);
-        if (staffTouched)
+        var outcome = await EvaluateAndSettleLockedGroupAsync(
+            context,
+            group,
+            originReceipt.Id,
+            request.Actor,
+            now,
+            requireFullGroupCoverage: false,
+            cancellationToken);
+        return outcome != ManualGroupSettlementOutcome.NotSettled;
+    }
+
+    /// <summary>
+    /// Single owner for deciding, under the submission group's lock inside a
+    /// serializable transaction, whether an automatic manual-upload group is
+    /// already discarded, staff-touched, or superseded by an existing
+    /// non-archived Case. Discards the whole group only when its full
+    /// immutable roster is accounted for on one common Case; suppresses without
+    /// discarding when an unmatched non-image sibling remains (unless
+    /// <paramref name="requireFullGroupCoverage"/> is true).
+    /// </summary>
+    internal static async Task<ManualGroupSettlementOutcome> EvaluateAndSettleLockedGroupAsync(
+        PegasusDbContext context,
+        IntakeSubmissionGroupEntity group,
+        Guid? originReceiptId,
+        ActionActor actor,
+        DateTimeOffset now,
+        bool requireFullGroupCoverage,
+        CancellationToken cancellationToken)
+    {
+        var manualChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.ManualUpload);
+        if (group.SourceChannel != manualChannel || actor.Kind != ActorKind.SystemWorker)
         {
-            return true;
+            return ManualGroupSettlementOutcome.NotSettled;
+        }
+
+        if (group.DiscardedAtUtc is not null)
+        {
+            return ManualGroupSettlementOutcome.Suppressed;
+        }
+
+        var resolvedIds = (await ResolveGroupMemberReceiptsAsync(context, group.Id, cancellationToken))
+            .Select(pair => pair.ProcessedReceiptId);
+        var memberReceiptIds = (originReceiptId.HasValue
+                ? resolvedIds.Append(originReceiptId.Value)
+                : resolvedIds)
+            .Distinct()
+            .ToArray();
+        if (memberReceiptIds.Length > 0)
+        {
+            var linkedInGroup = await CurrentIntakeAssociations.LinkedReceiptIds(context)
+                .Where(receiptId => memberReceiptIds.Contains(receiptId))
+                .AnyAsync(cancellationToken);
+            if (linkedInGroup)
+            {
+                return ManualGroupSettlementOutcome.Suppressed;
+            }
+
+            var staffTouched = await context.IntakeManualAssociations.AsNoTracking()
+                .AnyAsync(
+                    item => memberReceiptIds.Contains(item.IntakeReceiptId)
+                        && item.ActorKind == nameof(ActorKind.Staff),
+                    cancellationToken);
+            if (staffTouched)
+            {
+                return ManualGroupSettlementOutcome.Suppressed;
+            }
         }
 
         if (group.ImageMatchDeclinedAtUtc is not null)
         {
-            return false;
+            return ManualGroupSettlementOutcome.NotSettled;
         }
 
-        var memberReceipts = await context.IntakeReceipts.AsNoTracking()
-            .Include(item => item.InstructionDraft)
-            .Include(item => item.Assets)
-            .Include(item => item.MailRouteDecision)
-            .Include(item => item.MailClassificationDecision)
-            .Include(item => item.ManualAssociation)
-            .AsSplitQuery()
-            .Where(item => memberReceiptIds.Contains(item.Id))
-            .ToArrayAsync(cancellationToken);
-        var imageHashes = memberReceipts
-            .Where(item => item.Id == originReceipt.Id || IsImageAutomationEligible(item, acceptedCaseId: null))
-            .Select(item => item.SourceHash)
-            .Where(hash => !string.IsNullOrWhiteSpace(hash))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var memberReceipts = memberReceiptIds.Length == 0
+            ? []
+            : await context.IntakeReceipts.AsNoTracking()
+                .Include(item => item.InstructionDraft)
+                .Include(item => item.Assets)
+                .Include(item => item.MailRouteDecision)
+                .Include(item => item.MailClassificationDecision)
+                .Include(item => item.ManualAssociation)
+                .AsSplitQuery()
+                .Where(item => memberReceiptIds.Contains(item.Id))
+                .ToArrayAsync(cancellationToken);
+        var hasCompleteRoster = group.Members.Count >= group.ExpectedMemberCount
+            && group.Members.Count > 0
+            && group.Members.All(member => !string.IsNullOrWhiteSpace(member.SourceHash));
         var allMemberHashes = group.Members
             .Select(member => member.SourceHash)
             .Concat(memberReceipts.Select(item => item.SourceHash))
             .Where(hash => !string.IsNullOrWhiteSpace(hash))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        if (requireFullGroupCoverage && (!hasCompleteRoster || allMemberHashes.Length == 0))
+        {
+            return ManualGroupSettlementOutcome.NotSettled;
+        }
+
+        var imageHashes = requireFullGroupCoverage
+            ? allMemberHashes
+            : memberReceipts
+                .Where(item => (originReceiptId.HasValue && item.Id == originReceiptId.Value)
+                    || IsImageAutomationEligible(item, acceptedCaseId: null))
+                .Select(item => item.SourceHash)
+                .Where(hash => !string.IsNullOrWhiteSpace(hash))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
         var coverage = await FindCommonCaseCoverageAsync(
             context,
             imageHashes,
             allMemberHashes,
             memberReceiptIds,
             cancellationToken);
-        if (coverage is null)
+        if (coverage is null || (requireFullGroupCoverage && !coverage.CoversAllMembers))
         {
-            return false;
+            return ManualGroupSettlementOutcome.NotSettled;
         }
 
-        // Discard the group only when EVERY member (image and non-image alike)
-        // is already held on that one common Case, and no member has an
-        // existing allocation or registration. An unmatched non-image sibling
-        // (such as an estimate) stays open for staff while image registration
-        // is suppressed.
-        if (coverage.CoversAllMembers
-            && !await context.IntakeAllocationAttempts.AsNoTracking().AnyAsync(
-                item => memberReceiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
-                cancellationToken)
+        // Discard the group only when EVERY member in the complete immutable
+        // roster (image and non-image alike) is already held on that one
+        // common Case, and no member has an existing allocation or
+        // registration. An unmatched non-image sibling (such as an estimate)
+        // stays open for staff while image registration/Unidentified is
+        // suppressed.
+        if (hasCompleteRoster
+            && coverage.CoversAllMembers
+            && (memberReceiptIds.Length == 0
+                || !await context.IntakeAllocationAttempts.AsNoTracking().AnyAsync(
+                    item => memberReceiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
+                    cancellationToken))
             && !await context.ImageIntakes.AsNoTracking().AnyAsync(
-                item => item.SubmissionGroupId == group.Id || memberReceiptIds.Contains(item.OriginReceiptId),
+                item => item.SubmissionGroupId == group.Id
+                    || (memberReceiptIds.Length > 0 && memberReceiptIds.Contains(item.OriginReceiptId)),
                 cancellationToken))
         {
             var discardOperationKey = $"upload-superseded:{group.Id:N}";
@@ -481,15 +625,15 @@ public sealed class EfImageIntakeStore(
                 '|',
                 "submission_discarded",
                 group.Id.ToString("N"),
-                request.Actor.Kind.ToString(),
-                request.Actor.SubjectId,
+                actor.Kind.ToString(),
+                actor.SubjectId,
                 coverage.CaseId.ToString("N"),
                 string.Join(',', allMemberHashes.OrderBy(hash => hash, StringComparer.OrdinalIgnoreCase))));
             var beforeVersion = group.Version;
             group.Version++;
             group.DiscardedAtUtc = now;
-            group.DiscardedByActorKind = request.Actor.Kind.ToString();
-            group.DiscardedByActorSubjectId = request.Actor.SubjectId;
+            group.DiscardedByActorKind = actor.Kind.ToString();
+            group.DiscardedByActorSubjectId = actor.SubjectId;
             group.DiscardOperationKey = discardOperationKey;
             group.DiscardRequestFingerprint = discardFingerprint;
             context.IntakeSubmissionGroupHistory.Add(new IntakeSubmissionGroupHistoryEntity
@@ -497,18 +641,19 @@ public sealed class EfImageIntakeStore(
                 Id = Guid.NewGuid(),
                 Group = group,
                 EventType = "submission_discarded",
-                ActorKind = request.Actor.Kind.ToString(),
-                ActorSubjectId = request.Actor.SubjectId,
-                ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),
+                ActorKind = actor.Kind.ToString(),
+                ActorSubjectId = actor.SubjectId,
+                ActorRolesJson = JsonSerializer.Serialize(actor.Roles.OrderBy(role => role)),
                 OperationKey = discardOperationKey,
                 RequestFingerprint = discardFingerprint,
                 OccurredAtUtc = now,
                 BeforeVersion = beforeVersion,
                 AfterVersion = group.Version
             });
+            return ManualGroupSettlementOutcome.Discarded;
         }
 
-        return true;
+        return ManualGroupSettlementOutcome.Suppressed;
     }
 
     /// <summary>

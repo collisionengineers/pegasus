@@ -45,7 +45,6 @@ public sealed class RegisterUnidentifiedSubmissionGroup(
             }
         }
 
-        await registerUnidentified.ExecuteAsync(request, cancellationToken);
-        return true;
+        return await registerUnidentified.ExecuteIfEligibleAsync(request, cancellationToken) is not null;
     }
 }

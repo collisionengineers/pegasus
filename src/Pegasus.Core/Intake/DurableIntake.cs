@@ -1294,7 +1294,7 @@ public sealed class ProcessQueuedIntake(
             && !(ProcessIntake.IsTriageRequest(receipt)
                 && triage is not TriageCreationOutcome.NotQualifying))
         {
-            await registerUnidentified.ExecuteAsync(
+            await registerUnidentified.ExecuteIfEligibleAsync(
                 ProcessIntake.BuildUnidentifiedRegistrationRequest(receipt),
                 cancellationToken);
 

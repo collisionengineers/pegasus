@@ -494,6 +494,22 @@ public interface IImageIntakeStore : IImageIntakeQueries
         new(await RegisterAsync(request, cancellationToken));
 
     /// <summary>
+    /// Checks a manual upload's submission group under its lock in a
+    /// serializable transaction and settles it without holding, Unidentified
+    /// routing, or Image intake registration when it is already discarded,
+    /// staff-touched, or superseded by an existing non-archived Case. When
+    /// <paramref name="requireFullGroupCoverage"/> is true, settles only when
+    /// already discarded, staff-touched, or every immutable member hash in the
+    /// group roster is covered on one common Case (discarding the group).
+    /// </summary>
+    Task<bool> TrySettleManualUploadAsync(
+        IntakeSourceIdentity sourceIdentity,
+        ActionActor actor,
+        bool requireFullGroupCoverage = false,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
     /// Re-asserts `ImageIntakeRegistered` on a receipt that carries a
     /// registered Image intake but has fallen back to `Needs sorting` (a
     /// policy re-evaluation recomputes the decision without knowledge of the

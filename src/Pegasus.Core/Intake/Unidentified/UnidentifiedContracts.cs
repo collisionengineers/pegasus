@@ -310,6 +310,17 @@ public interface IUnidentifiedStore
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Registers the Unidentified item unless its origin is a manual upload
+    /// submission group that is already discarded, staff-touched, or superseded
+    /// by an existing non-archived Case (discarding the group when fully
+    /// covered and returning null without allocating a U-reference).
+    /// </summary>
+    async Task<UnidentifiedRegisterResult?> RegisterIfEligibleAsync(
+        RegisterUnidentifiedRequest request,
+        CancellationToken cancellationToken = default) =>
+        await RegisterAsync(request, cancellationToken);
+
     Task<UnidentifiedResolveResult> ResolveAsync(
         ResolveUnidentifiedRequest request,
         CancellationToken cancellationToken = default);
@@ -499,6 +510,11 @@ public interface IRegisterUnidentified
     Task<UnidentifiedRegisterResult> ExecuteAsync(
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default);
+
+    async Task<UnidentifiedRegisterResult?> ExecuteIfEligibleAsync(
+        RegisterUnidentifiedRequest request,
+        CancellationToken cancellationToken = default) =>
+        await ExecuteAsync(request, cancellationToken);
 }
 
 public interface IResolveUnidentified
@@ -516,6 +532,14 @@ public sealed class RegisterUnidentified(IUnidentifiedStore store) : IRegisterUn
     {
         UnidentifiedValidation.ValidateRegister(request);
         return await store.RegisterAsync(request, cancellationToken);
+    }
+
+    public async Task<UnidentifiedRegisterResult?> ExecuteIfEligibleAsync(
+        RegisterUnidentifiedRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        UnidentifiedValidation.ValidateRegister(request);
+        return await store.RegisterIfEligibleAsync(request, cancellationToken);
     }
 }
 
