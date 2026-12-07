@@ -306,7 +306,7 @@ public sealed class EfCaseAcceptanceStore(
         // later; the one picked there names the staff choice.
         var mileageField = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)
             .FirstOrDefault(field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
-        IReadOnlyList<CreationMileageReading> mileageReadings = mileageField is null
+        List<CreationMileageReading> mileageReadings = mileageField is null
             ? []
             : CaseDataSnapshotFactory.CreationMileageReadings(
                 receipt,
