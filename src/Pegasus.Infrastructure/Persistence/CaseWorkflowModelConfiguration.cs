@@ -226,7 +226,7 @@ internal static class CaseWorkflowModelConfiguration
             entity.Property(item => item.ImmutableItemIdentity)
                 .HasMaxLength(500)
                 .IsRequired()
-                .UseCollation("Latin1_General_100_BIN2");
+                .UseCollation(PegasusDbContext.BinaryCollation);
             entity.Property(item => item.InternetMessageIdentity).HasMaxLength(500).IsRequired();
             entity.Property(item => item.ConversationIdentity).HasMaxLength(500).IsRequired();
             entity.Property(item => item.ReplyChainIdentity).HasMaxLength(500).IsRequired();
