@@ -159,8 +159,7 @@ public sealed record GuideValuationFetchKey(
     DateOnly GuideMonth,
     string Registration,
     long Mileage,
-    string MileageUnit,
-    CaseWorkSelector Work = CaseWorkSelector.Current);
+    string MileageUnit);
 
 /// <summary>
 /// One answered ask of a guide provider, as the ledger holds it: what was
@@ -259,8 +258,7 @@ public static class GuideValuationFetchPolicy
         string registration,
         long mileage,
         string? mileageUnit,
-        DateOnly today,
-        CaseWorkSelector work = CaseWorkSelector.Current)
+        DateOnly today)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(registration);
         return Canonical(new(
@@ -270,8 +268,7 @@ public static class GuideValuationFetchPolicy
             string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
                 .ToUpperInvariant(),
             mileage,
-            mileageUnit?.Trim() ?? string.Empty,
-            work));
+            mileageUnit?.Trim() ?? string.Empty));
     }
 
     /// <summary>
@@ -430,7 +427,7 @@ public sealed class FetchGuideValuation(
         var now = _timeProvider.GetUtcNow();
         var key = GuideValuationFetchPolicy.Key(
             request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit,
-            LondonCalendar.DateAt(now), request.Work);
+            LondonCalendar.DateAt(now));
         var claim = await _ledger.TryClaimAsync(
             key, request.Actor, now, now.Add(GuideValuationFetchPolicy.ClaimDuration), cancellationToken)
             ?? throw new GuideValuationAlreadyFetchedException(request.Source);
