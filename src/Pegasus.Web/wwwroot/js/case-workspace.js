@@ -1687,6 +1687,16 @@
                     var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
                     if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
                     if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
+                    // The Mileage source cell describes what was saved: the
+                    // figure it opened on and the word it read, so editing
+                    // back to an earlier figure reads Custom.
+                    var sourceCell = mileageBox && mileageBox.closest('[data-section="vehicle"]')
+                        ? mileageBox.closest('[data-section="vehicle"]').querySelector('[data-mileage-source]') : null;
+                    var sourceRead = sourceCell ? sourceCell.querySelector('.fv') : null;
+                    if (sourceCell && sourceRead) {
+                        sourceCell.setAttribute('data-mileage-opened', mileageBox.value);
+                        sourceCell.setAttribute('data-source-word', sourceRead.classList.contains('empty') ? '' : sourceRead.textContent);
+                    }
                 }
             }
             if (command.wording && command.wording.panel.isConnected) {
@@ -3134,9 +3144,10 @@
 // While the record edits, the Mileage source is a list of the figures kept for
 // this car, Custom first (operator, 7 December 2026). Picking one puts its
 // figure and unit in the boxes and the change commits as any choice does; the
-// server takes the figure from the picked source, so a post without this
-// script still picks it. Typing in the box, or changing the unit, makes it
-// Custom.
+// server takes the figure from the posted line, so a post without this script
+// still picks it. A pick is not typing (mileageTyped stays as it was). Typing
+// in the box, or changing the unit, makes it Custom. Once a save lands, the
+// cell's opened figure and word are what was saved.
 (function () {
     'use strict';
 
@@ -3165,15 +3176,19 @@
                     if (unit && option.getAttribute('data-unit')) {
                         unit.value = option.getAttribute('data-unit');
                     }
-                    var typed = box.form ? box.form.elements.namedItem('mileageTyped') : null;
-                    if (typed) { typed.value = 'true'; }
+                    // A pick is not typing: the posted line says it is a pick,
+                    // and the server takes the figure from that line.
                     var word = option.getAttribute('data-word') || '';
                     read.textContent = word || cell.getAttribute('data-absent-word');
                     read.classList.toggle('empty', !word);
                 });
                 if (unit) {
                     unit.addEventListener('change', function (event) {
-                        if (event.isTrusted && custom) { custom.selected = true; }
+                        if (!event.isTrusted || !custom) { return; }
+                        custom.selected = true;
+                        var word = box.value === '' ? '' : cell.getAttribute('data-custom-word');
+                        read.textContent = word || cell.getAttribute('data-absent-word');
+                        read.classList.toggle('empty', !word);
                     });
                 }
             }

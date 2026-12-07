@@ -910,9 +910,12 @@ try {
         await evaluate("pick('c-b'); release('save')");
         await waitFor('saved().length === 2'); await delay(600);
         const second = await evaluate(mileageSent);
-        assert.deepEqual(second[0], { typed: 'true', source: 'c-a', value: '50921', unit: 'miles' });
-        assert.deepEqual(second[1], { typed: 'true', source: 'c-b', value: '80467', unit: 'kilometres' },
-            'The landed first pick does not take the second as already sent');
+        assert.deepEqual(second[0], { typed: 'false', source: 'c-a', value: '50921', unit: 'miles' });
+        assert.deepEqual(second[1], { typed: 'false', source: 'c-b', value: '80467', unit: 'kilometres' },
+            'The second save carries the second pick, its figure and unit');
+        const cell = await evaluate("(function (c) { return { opened: c.getAttribute('data-mileage-opened'), word: c.getAttribute('data-source-word'), opened2: document.querySelector('[name=\"mileageOpened\"]').value, unit2: document.querySelector('[name=\"mileageUnitOpened\"]').value }; })(document.querySelector('[data-mileage-source]'))");
+        assert.deepEqual(cell, { opened: '80467', word: 'Extracted', opened2: '80467', unit2: 'kilometres' },
+            'Once the second save lands, the cell and the opened pair describe what was saved');
         // A pick while an unrelated save is in flight.
         await open('editing=1');
         await evaluate("holding.save = true; holding.page = true; edit('CL-2')");
@@ -921,8 +924,8 @@ try {
         await waitFor('saved().length === 2'); await delay(600);
         const unrelated = await evaluate(mileageSent);
         assert.deepEqual(unrelated[0], { typed: 'false', source: 'c-lookup', value: '49089', unit: 'miles' });
-        assert.deepEqual(unrelated[1], { typed: 'true', source: 'c-a', value: '50921', unit: 'miles' },
-            'The landed unrelated save does not take the pick as already sent');
+        assert.deepEqual(unrelated[1], { typed: 'false', source: 'c-a', value: '50921', unit: 'miles' },
+            'The pick made during another save is sent with its figure');
         return { second, unrelated };
     });
 
