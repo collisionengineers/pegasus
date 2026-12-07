@@ -282,8 +282,7 @@ When the latest lookup for the current registration finds no MOT test at
 all (a vehicle before its first MOT), the Mileage box reads "No MOT history"
 with the Lookup tag until a mileage is entered. When it gives no estimate
 because the newest usable MOT reading is more than 18 months old, the empty
-box reads "No recent MOT" the same way (operator, 7 December 2026: 'just "no
-recent mot" seems fine?', for "Only the over-18-months case"). Every other
+box reads "No recent MOT" the same way. Every other
 reason the history gives no estimate leaves the box reading "Not recorded".
 
 ### The MOT estimate
@@ -360,8 +359,8 @@ including a figure staff picked from the Mileage source list.
 The other sentences are in [reports-and-sending](reports-and-sending.md).
 
 **The Mileage source list.** While the Case record edits, the Mileage source
-is a list of the figures kept for this car, and picking one is "Staff's
-choice, keeps its source" (operator, 7 December 2026): the figure and its
+is a list of the figures kept for this car, and picking one is staff's
+choice and keeps its source: the figure and its
 unit go into the box and stay there like a typed figure, and nothing replaces
 it automatically afterwards. The Mileage source still names the source
 picked, and the report sentence follows that source (a document's figure

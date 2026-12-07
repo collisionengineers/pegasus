@@ -287,8 +287,8 @@ report's own, a Held Case included; otherwise the first that applies:
   page does not undo a system fill; an explicitly typed value is staff's,
   even when it matches an existing number.
 - In edit, the Mileage source is a list of the figures kept for the car,
-  Custom first; a picked figure is "Staff's choice, keeps its source"
-  (operator, 7 December 2026), and the Create Case screen offers the readings
+  Custom first; a picked figure is staff's choice and keeps its source, and
+  the Create Case screen offers the readings
   found the same way
   ([Mileage source list](vehicle-checks-and-valuations.md#mileage-source-and-the-report-sentence)).
 

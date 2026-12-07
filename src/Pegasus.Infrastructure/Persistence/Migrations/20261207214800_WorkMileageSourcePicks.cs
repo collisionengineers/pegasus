@@ -10,7 +10,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations;
 /// and the source a staff pick names.
 /// </summary>
 [DbContext(typeof(PegasusDbContext))]
-[Migration("20261207120000_WorkMileageSourcePicks")]
+[Migration("20261207214800_WorkMileageSourcePicks")]
 public partial class WorkMileageSourcePicks : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
