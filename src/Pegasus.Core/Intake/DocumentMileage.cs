@@ -32,6 +32,10 @@ public static partial class DocumentMileage
     internal const string NumberPattern =
         @"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d{1,3}(?: \d{3})+|\d+)(?:\.0)?(?![\d]|[.,]\d)";
 
+    private const string ExtrapolatedStem = "extrapolat";
+    private const string ResearchedStem = "research";
+    private const string EstimatedStem = "estimat";
+
     /// <summary>A printed distance unit.</summary>
     internal const string UnitPattern = @"(?:kilomet(?:re|er)s?|kms?|miles?|mls|mi)\b";
 
@@ -95,6 +99,42 @@ public static partial class DocumentMileage
             Qualifier(value, text, notReading));
     }
 
+    private static readonly char[] ClosingPunctuation = [')', ']', '.', ',', ';', '!', ' '];
+
+    /// <summary>
+    /// The text an instruction reader stores for a mileage line, from the
+    /// figure it matched (<paramref name="value"/>, with its unit) and the rest
+    /// of that line. After any spaces, tabs, pipes, colons and opening
+    /// brackets, a qualifier the shared rule names (estimated, extrapolated,
+    /// researched, or "Not Viewed") that starts the rest is stored with the
+    /// figure, with the words that follow it up to the end of the line or the
+    /// next column (a tab, a pipe or two spaces), so the figure does not parse
+    /// and fills nothing, and the Create Case list judges it by
+    /// <see cref="ReadPrinted"/>. A colon before that end makes the words a
+    /// label ("Estimated Repair Cost: 1,200", "Research: 3 hours"), and
+    /// anything else after the figure (nothing, "Viewed", "Provided by",
+    /// another column, a date, any other wording) is not read here: the
+    /// figure is stored alone, as it always was.
+    /// </summary>
+    internal static string LineText(string value, string? restOfLine)
+    {
+        var rest = restOfLine ?? string.Empty;
+        var start = 0;
+        while (start < rest.Length && (char.IsWhiteSpace(rest[start]) || rest[start] is '|' or ':' or '(' or '['))
+        {
+            start++;
+        }
+
+        var qualifier = LeadingQualifierRegex().Match(rest, start);
+        if (!qualifier.Success)
+        {
+            return value;
+        }
+
+        var phrase = qualifier.Groups["phrase"].Value.TrimEnd(ClosingPunctuation);
+        return $"{value} {string.Join(' ', phrase.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))}";
+    }
+
     /// <summary>
     /// The qualifier the work's mileage records for a document figure: a zero
     /// or no figure, a reading, or for a figure that is not a reading the
@@ -106,9 +146,9 @@ public static partial class DocumentMileage
         if (value == 0) return MileageCandidateQualifier.Zero;
         if (value is null) return MileageCandidateQualifier.Blank;
         if (!notReading) return MileageCandidateQualifier.Reading;
-        if (raw?.Contains("extrapolat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
-        if (raw?.Contains("research", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
-        if (raw?.Contains("estimat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
+        if (raw?.Contains(ExtrapolatedStem, StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
+        if (raw?.Contains(ResearchedStem, StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
+        if (raw?.Contains(EstimatedStem, StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
         return MileageCandidateQualifier.NotReading;
     }
 
@@ -161,6 +201,12 @@ public static partial class DocumentMileage
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         100)]
     private static partial Regex TrailingUnitRegex();
+
+    [GeneratedRegex(
+        @"\G(?<phrase>(?:not\s+viewed\b|(?:" + ExtrapolatedStem + "|" + ResearchedStem + "|" + EstimatedStem + @")[a-z]*)"
+            + @"(?:(?!\t|\||\s{2})[^:\r\n])*)(?=\s*$|[\t|]|\s{2,})",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex LeadingQualifierRegex();
 
     [GeneratedRegex(@"^\s*(?<value>" + PrintedValuePattern + @")(?<words>.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline, 100)]

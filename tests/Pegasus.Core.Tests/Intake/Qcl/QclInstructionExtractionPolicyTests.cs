@@ -1,4 +1,5 @@
 using Pegasus.Core.Intake;
+using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Tests.Intake.Qcl;
 
@@ -16,6 +17,77 @@ public sealed class QclInstructionExtractionPolicyTests
         Assert.Equal(printed, Field(result, "Vehicle mileage").SuggestedValue);
         Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
     }
+
+    /// <summary>
+    /// A figure immediately followed by a qualifier the shared rule names is
+    /// kept with that word and fills nothing (issue 2462). The word follows
+    /// after one space, two spaces, a tab or a colon.
+    /// </summary>
+    [Theory]
+    [InlineData(" ", "estimated", "estimated")]
+    [InlineData("  ", "estimated", "estimated")]
+    [InlineData("\t", "estimated", "estimated")]
+    [InlineData(" : ", "estimated", "estimated")]
+    [InlineData(" ", "Extrapolated", "Extrapolated")]
+    [InlineData("  ", "Extrapolated", "Extrapolated")]
+    [InlineData("\t", "Extrapolated", "Extrapolated")]
+    [InlineData(" : ", "Extrapolated", "Extrapolated")]
+    [InlineData(" ", "researched on the MOT website", "researched on the MOT website")]
+    [InlineData("  ", "researched on the MOT website", "researched on the MOT website")]
+    [InlineData("\t", "researched on the MOT website", "researched on the MOT website")]
+    [InlineData(" : ", "researched on the MOT website", "researched on the MOT website")]
+    [InlineData(" ", "Not Viewed", "Not Viewed")]
+    [InlineData("  ", "Not Viewed", "Not Viewed")]
+    [InlineData(" (", "estimated)", "estimated")]
+    [InlineData(" [", "Extrapolated]", "Extrapolated")]
+    [InlineData("\t", "estimated\tRepair cost: 1,200", "estimated")]
+    [InlineData(" ", "estimated.", "estimated")]
+    [InlineData(" ", "estimated by the claimant", "estimated by the claimant")]
+    public void AQualifierRightAfterAPrintedMileageIsKeptAndNeverFills(
+        string separator, string wording, string kept)
+    {
+        var line = $"Mileage: 48,000 miles{separator}{wording}";
+        var result = Extract($"Dear Sirs\nRe: Mr Test Person\n{line}\nYours Faithfully\nQC Law\n");
+
+        var stored = $"48,000 miles {kept}";
+        var field = Field(result, "Vehicle mileage");
+        Assert.Contains(field.Candidates, candidate => candidate.Value == stored);
+        Assert.Null(Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+        Assert.Equal(
+            kept == "Not Viewed" ? MileageCandidateQualifier.NotReading : QualifierOf(kept),
+            DocumentMileage.ReadPrinted(stored)?.Qualifier);
+    }
+
+    /// <summary>
+    /// Every other shape stores exactly what it stored before: nothing,
+    /// "Viewed", "Provided by", punctuation, other wording, another column or a
+    /// date after the figure fills the draft with the figure alone.
+    /// </summary>
+    [Theory]
+    [InlineData("Mileage: 48,000 miles Viewed", "48,000 miles")]
+    [InlineData("Mileage: 48,000 miles Provided by the repairing garage", "48,000 miles")]
+    [InlineData("Mileage: 48,000 miles.", "48,000 miles")]
+    [InlineData("Mileage: 48,000 miles approx", "48,000 miles")]
+    [InlineData("Mileage: 45000 Colour: Red", "45000")]
+    [InlineData("Mileage: 45000    Colour: Red", "45000")]
+    [InlineData("Mileage: 45000 12/05/2026", "45000")]
+    [InlineData("Mileage: 45000 Estimated Repair Cost: 1,200", "45000")]
+    [InlineData("Mileage: 45000 Estimate No: 123", "45000")]
+    [InlineData("Mileage: 45000 Research: 3 hours", "45000")]
+    [InlineData("Mileage: 45000 | Date: 12 May 2026", "45000")]
+    public void AnythingElseAfterAPrintedMileageStaysThePlainFigureItAlwaysWas(string line, string stored)
+    {
+        var result = Extract($"Dear Sirs\nRe: Mr Test Person\n{line}\nYours Faithfully\nQC Law\n");
+
+        var field = Field(result, "Vehicle mileage");
+        Assert.Equal(stored, field.SuggestedValue);
+        Assert.Equal(
+            DocumentMileage.ReadPrinted(stored)!.Value,
+            Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    private static MileageCandidateQualifier QualifierOf(string word) =>
+        DocumentMileage.ReadPrinted($"1 {word}")!.Qualifier;
 
     [Fact]
     public void ConcatenatedLabelsKeepClaimantFieldsAndDateRolesBounded()
