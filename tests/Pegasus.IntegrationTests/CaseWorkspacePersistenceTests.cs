@@ -4170,6 +4170,31 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
         await AssertPickAsync();
 
+        var beforeCorrection = await harness.GetRequiredDataAsync();
+        var correctionLease = await harness.AcquireLeaseAsync(beforeCorrection.Version, harness.StaffActor, "pick-after-lookup-correct-lease");
+        var corrected = await harness.WorkspaceStore.SaveAsync(Request(harness, beforeCorrection.Version, correctionLease.Token, "pick-after-lookup-correct") with
+        {
+            MileageUnchangedSinceOpen = true,
+            Vehicle = new("BB22 BBB", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+        }, default);
+        await AssertEmptyAsync();
+        var backLease = await harness.AcquireLeaseAsync(corrected.Version, harness.StaffActor, "pick-correct-back-lease");
+        await harness.WorkspaceStore.SaveAsync(Request(harness, corrected.Version, backLease.Token, "pick-correct-back") with
+        {
+            MileageUnchangedSinceOpen = true, Vehicle = new("AB12 CDE", null, null, null, null)
+        }, default);
+        await AssertEmptyAsync();
+
+        async Task AssertEmptyAsync()
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            Assert.Null(CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage));
+            var staff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.PickedCandidateId == lookupId);
+            var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == staff.Id).OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Withdrawn", latest.Decision);
+        }
+
         async Task AssertPickAsync()
         {
             await using var context = await harness.Factory.CreateDbContextAsync();
