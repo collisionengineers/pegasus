@@ -543,7 +543,7 @@ internal static class WorkMileageWriter
                 var last = pickLedger.Latest(staffPick!.Id)!;
                 pickLedger.StageDecision(new()
                 {
-                    Id = Guid.NewGuid(), CandidateId = staffPick.Id, Sequence = last.Sequence + 1,
+                    Id = Guid.NewGuid(), CandidateId = staffPick!.Id, Sequence = last.Sequence + 1,
                     CheckOutcome = last.CheckOutcome, Decision = "Withdrawn",
                     DecisionReason = MileageDecisionReason.DifferentRegistration.ToString(), DecidedAtUtc = now
                 });
