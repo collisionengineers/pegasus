@@ -4,6 +4,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Tasks;
@@ -428,6 +429,13 @@ public sealed record CasePageFrame(
 
     /// <summary>The Case's pinned notes, the latest pinned first.</summary>
     public IReadOnlyList<CasePinnedNote> PinnedNotes { get; init; } = [];
+
+    /// <summary>
+    /// Unassigned Vehicle images records (<see cref="ImageInitiatedCaseState.AwaitingInstruction"/>,
+    /// not yet associated with any Case) whose registration matches this Case's
+    /// registration, read only on a non-archived Case that holds a registration.
+    /// </summary>
+    public IReadOnlyList<ImageIntakeSummary> MatchingUnassignedImageIntakes { get; init; } = [];
 }
 
 /// <summary>
@@ -901,7 +909,8 @@ public interface IValidateCaseRenderLease
 public sealed class GetCasePageFrame(
     ICaseQueryStore store,
     ICaseDataQueries caseDataQueries,
-    IStaffAccountQueries staffAccounts) : IGetCasePageFrame
+    IStaffAccountQueries staffAccounts,
+    IImageIntakeQueries? imageIntakeQueries = null) : IGetCasePageFrame
 {
     public async Task<CasePageFrame?> ExecuteAsync(GetCaseSectionQuery query, CancellationToken cancellationToken)
     {
@@ -945,15 +954,18 @@ public sealed class GetCasePageFrame(
         var data = read
             ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
         // The names are read only for a Case with an alert or a pinned note.
-        IReadOnlyDictionary<Guid, string> names = frame.Alerts.Count == 0 && frame.PinnedNotes.Count == 0
-            ? new Dictionary<Guid, string>()
-            : await ActorDisplayNames.ResolveStaffNamesAsync(
+        var namesTask = frame.Alerts.Count == 0 && frame.PinnedNotes.Count == 0
+            ? Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>())
+            : ActorDisplayNames.ResolveStaffNamesAsync(
                 staffAccounts,
                 frame.Alerts.Select(alert => alert.RaisedByStaffId)
                     .Concat(frame.PinnedNotes
                         .Where(note => note.ActorKind == nameof(ActorKind.Staff) && Guid.TryParse(note.Actor, out _))
                         .Select(note => Guid.Parse(note.Actor))),
                 cancellationToken);
+        var matchingImagesTask = ReadMatchingUnassignedImageIntakesAsync(frame.Frame, cancellationToken);
+        await Task.WhenAll(namesTask, matchingImagesTask);
+        var names = namesTask.Result;
         return new(
             frame.Frame,
             frame.Documents,
@@ -975,8 +987,31 @@ public sealed class GetCasePageFrame(
                     : ActorDisplayNames.UnknownStaff
             })],
             TakeoverTask = frame.TakeoverTask,
-            OldestOpenQuery = frame.OldestOpenQuery
+            OldestOpenQuery = frame.OldestOpenQuery,
+            MatchingUnassignedImageIntakes = matchingImagesTask.Result
         };
+    }
+
+    private async Task<ImageIntakeSummary[]> ReadMatchingUnassignedImageIntakesAsync(
+        CaseSectionFrame frame,
+        CancellationToken cancellationToken)
+    {
+        if (imageIntakeQueries is null || frame.Workflow.Archive is not null)
+        {
+            return [];
+        }
+
+        var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(frame.Summary.Registration);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return [];
+        }
+
+        var matches = await imageIntakeQueries.SearchByRegistrationAsync(normalized, cancellationToken);
+        return matches
+            .Where(item => item.State == ImageInitiatedCaseState.AwaitingInstruction
+                && item.AssociatedCaseId is null)
+            .ToArray();
     }
 }
 

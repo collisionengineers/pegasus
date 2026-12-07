@@ -29,29 +29,8 @@ public sealed partial class DetailsModel
     /// not yet associated with any Case) whose registration matches this Case's
     /// registration, offered on the Case's notice bar for staff to review and link.
     /// </summary>
-    public IReadOnlyList<ImageIntakeSummary> MatchingUnassignedImageIntakes { get; private set; } = [];
-
-    private async Task<IReadOnlyList<ImageIntakeSummary>> ReadMatchingUnassignedImageIntakesAsync(
-        CasePageFrame details,
-        CancellationToken cancellationToken)
-    {
-        if (details.Workflow.Archive is not null)
-        {
-            return [];
-        }
-
-        var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(details.Summary.Registration);
-        if (string.IsNullOrWhiteSpace(normalized))
-        {
-            return [];
-        }
-
-        var matches = await imageIntakeQueries.SearchByRegistrationAsync(normalized, cancellationToken);
-        return matches
-            .Where(item => item.State == ImageInitiatedCaseState.AwaitingInstruction
-                && item.AssociatedCaseId is null)
-            .ToArray();
-    }
+    public IReadOnlyList<ImageIntakeSummary> MatchingUnassignedImageIntakes =>
+        Case?.MatchingUnassignedImageIntakes ?? [];
 
     /// <summary>
     /// The lease is this browser's and the Case is not archived: the page-wide

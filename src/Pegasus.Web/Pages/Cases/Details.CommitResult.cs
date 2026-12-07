@@ -214,7 +214,6 @@ public sealed partial class DetailsModel
                 null,
                 LeaseToken);
             var extras = reads.Start(token => ReadWorkspaceExtrasAsync(extrasInputs, token));
-            var matchingImages = reads.Start(token => ReadMatchingUnassignedImageIntakesAsync(Case, token));
             await reads.WhenAllAsync();
 
             var workspaceExtras = await extras;
@@ -222,7 +221,6 @@ public sealed partial class DetailsModel
             SignOffEngineerDisplayName = workspaceExtras.SignOffEngineerDisplayName;
             AssignEngineerChoices = workspaceExtras.AssignEngineerChoices;
             AvailableClosureOutcomes = DescribeClosureOutcomes(Case.Workflow, actor);
-            MatchingUnassignedImageIntakes = await matchingImages;
         }
 
         return true;

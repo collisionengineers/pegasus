@@ -76,7 +76,6 @@ public sealed partial class DetailsModel(
     IHostApplicationLifetime hostLifetime,
     IInspectionAddressChoicesQueries inspectionAddressChoicesQueries,
     IContactDirectoryQueries contactDirectory,
-    IImageIntakeQueries imageIntakeQueries,
     IReadImageTagVocabulary readImageTagVocabulary,
     IListCaseValuations listCaseValuations,
     IDescribeCaseEditAuthorityHolder describeEditAuthorityHolder,
@@ -1323,7 +1322,6 @@ public sealed partial class DetailsModel(
                 token))
             : null;
         var caseAiJobs = reads.Start(token => aiJobs.ListOpenForSubjectAsync(id, token));
-        var matchingImages = reads.Start(token => ReadMatchingUnassignedImageIntakesAsync(details, token));
         await reads.WhenAllAsync();
 
         if (claimSources is not null)
@@ -1360,7 +1358,6 @@ public sealed partial class DetailsModel(
         var jobs = await caseAiJobs;
         AiDrafts = AiDraftPolicy.Drafts(jobs, details.Data.RequiredAiDraftTargetDays);
         PendingMarketResearch = MarketResearchPolicy.PendingOf(jobs);
-        MatchingUnassignedImageIntakes = await matchingImages;
     }
 
     public Task<IActionResult> OnPostClaimLeaseAsync(

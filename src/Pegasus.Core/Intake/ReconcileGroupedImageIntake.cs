@@ -90,7 +90,7 @@ public sealed class ReconcileGroupedImageIntake(
                     && PhotoCapture.PhotoCaptureIntakeRules.BecomesUnidentified(reading.Group.Channel))
                 {
                     var members = await ReadMembersAsync(reading, pending.Receipt, cancellationToken);
-                    if (await CanEscapeToUnidentifiedAsync(reading.Group, members, cancellationToken)
+                    if (CanEscapeToUnidentified(reading.Group, members)
                         && await unidentifiedGroups.ExecuteAsync(
                             reading.Group.Channel,
                             ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
@@ -111,22 +111,14 @@ public sealed class ReconcileGroupedImageIntake(
         return new(candidates, retried, escaped, failures);
     }
 
-    private async Task<bool> CanEscapeToUnidentifiedAsync(
+    private static bool CanEscapeToUnidentified(
         IntakeSubmissionGroup group,
-        IReadOnlyList<IntakeReceipt> members,
-        CancellationToken cancellationToken)
-    {
-        var fresh = await groupStore.GetAsync(group.Id, cancellationToken);
-        if (fresh?.Discard is not null)
-        {
-            return false;
-        }
-
-        return group.Channel != IntakeSourceChannel.ManualUpload
+        IReadOnlyList<IntakeReceipt> members) =>
+        group.Discard is null
+        && (group.Channel != IntakeSourceChannel.ManualUpload
             || !members.Any(member =>
                 member.CurrentCaseId is not null
-                || member.ManualAssociationActorKind == Identity.ActorKind.Staff);
-    }
+                || member.ManualAssociationActorKind == Identity.ActorKind.Staff));
 
     /// <summary>
     /// The escaping group's member receipts, each read at most once in the
