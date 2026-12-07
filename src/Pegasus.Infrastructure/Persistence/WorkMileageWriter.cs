@@ -132,12 +132,10 @@ internal static class WorkMileageWriter
         // Preserve an unmatched current row when another source arrives. Only a
         // work with no candidate records is a pre-ladder work under D14.
         if (field is not null && standing is not null
-            && !savedCandidates.Any(item => item.SourceIdentity == field.SourceIdentity
-                && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind)))
+            && !savedCandidates.Any(item => WorkMileageLedger.MatchesAccepted(field, standing.Unit, item)))
         {
             var local = context.WorkMileageCandidates.Local.FirstOrDefault(item => item.WorkId == workId
-                && item.SourceIdentity == field.SourceIdentity && item.Value == standing.Value
-                && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
+                && WorkMileageLedger.MatchesAccepted(field, standing.Unit, item));
             if (local is null)
             {
                 var sourceTime = await ExistingSourceTimeAsync(context, workId, field, offer.RecordedAtUtc ?? offer.ObservedAtUtc, cancellationToken);
@@ -176,14 +174,8 @@ internal static class WorkMileageWriter
         }
         if (field is not null && standing is not null)
         {
-            var matches = savedCandidates.FindAll(item => item.SourceIdentity == field.SourceIdentity
-                && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
-            var retained = matches.FindLast(item => all.Exists(eligible => eligible.Id == item.Id))
-                ?? matches.FindLast(static _ => true);
-            if (retained is not null)
-            {
-                standing = all.Find(item => item.Id == retained.Id);
-            }
+            var retained = ledger.FindStanding(field, standing.Unit);
+            if (retained is not null) standing = all.Find(item => item.Id == retained.Id);
         }
         var staffUnitField = fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && IsStaffConfirmed(item));
@@ -532,8 +524,9 @@ internal static class WorkMileageWriter
         if (staffMileage is not null && !CaseDataFieldValues.IsCleared(staffMileage))
         {
             var pickLedger = await WorkMileageLedger.LoadAsync(context, snapshot.WorkId, allCandidates, cancellationToken);
-            var staffPick = allCandidates.Find(item => item.SourceKind == nameof(MileageCandidateSource.Staff)
-                && item.PickedCandidateId is not null && pickLedger.Latest(item.Id)?.Decision == "Standing");
+            var staffPick = pickLedger.FindStanding(staffMileage,
+                ParseUnit(CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit))
+                    ?? VehicleMileageUnit.Miles);
             var picked = staffPick?.PickedCandidateId is { } pickedId
                 ? allCandidates.Find(item => item.Id == pickedId) : null;
             if (picked is not null && !string.IsNullOrWhiteSpace(picked.Registration)

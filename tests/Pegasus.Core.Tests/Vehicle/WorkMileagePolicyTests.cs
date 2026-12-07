@@ -500,6 +500,16 @@ public sealed class WorkMileagePolicyTests
         Assert.Null(result.Standing);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APickOnlyStandingIsNeverAccepted(bool reportSent)
+    {
+        var kept = Candidate(MileageCandidateSource.Document, 48000) with { PickOnly = true };
+        var result = WorkMileagePolicy.Decide(new(kept, false, reportSent, "AA11AAA"), [kept], Agree);
+        Assert.Null(result.Standing);
+    }
+
     [Fact]
     public void APickOnlyReadingDoesNotOutrankTheEstimate()
     {

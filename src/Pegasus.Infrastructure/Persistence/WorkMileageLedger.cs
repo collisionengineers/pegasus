@@ -107,6 +107,28 @@ internal sealed class WorkMileageLedger(
             row.Registration, qualifier, check, row.ArrivedWithInstruction, row.PickOnly);
     }
 
+    internal static bool MatchesAccepted(CaseDataFieldEntity field, VehicleMileageUnit? unit, WorkMileageCandidateEntity row)
+    {
+        if (row.PickOnly || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+            || row.Value != value || WorkMileageWriter.ParseUnit(row.Unit) != unit) return false;
+        if (WorkMileageWriter.IsStaffConfirmed(field)) return row.SourceKind == nameof(MileageCandidateSource.Staff);
+        return row.SourceIdentity == field.SourceIdentity
+            && (row.DataSourceKind is null || row.DataSourceKind == field.SourceKind);
+    }
+
+    internal WorkMileageCandidateEntity? FindStanding(CaseDataFieldEntity? field, VehicleMileageUnit? unit)
+    {
+        if (field is null) return null;
+        var matches = Candidates.FindAll(row => MatchesAccepted(field, unit, row));
+        if (WorkMileageWriter.IsStaffConfirmed(field))
+        {
+            return matches.Where(row => Latest(row.Id)?.Decision == "Standing")
+                .OrderByDescending(row => Latest(row.Id)!.DecidedAtUtc).FirstOrDefault();
+        }
+        return matches.FindLast(row => Latest(row.Id) is { } latest && WorkMileageWriter.EligibleForSelection(latest))
+            ?? matches.FindLast(static _ => true);
+    }
+
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
         .Where(item => item.CandidateId == candidateId)
         .OrderByDescending(item => item.Sequence).FirstOrDefault();
@@ -250,7 +272,8 @@ internal sealed class WorkMileageLedger(
         {
             var id = existing.Id;
             var last = ledger.Latest(id);
-            if (last?.Decision != "Standing") continue;
+            if (last?.Decision != "Standing"
+                && !(existing.SourceKind == nameof(MileageCandidateSource.Staff) && last?.Decision == "Held")) continue;
             ledger.AppendNext(id, new()
             {
                 CheckOutcome = last.CheckOutcome,

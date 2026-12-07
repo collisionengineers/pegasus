@@ -129,7 +129,7 @@ public sealed partial class CaseCreateWebTests
         var caseId = AssertCaseRedirect(response);
         await using var scope = factory.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
-        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
         Assert.Equal(expectedSource, candidate.SourceKind);
         Assert.Equal(expectedRank, candidate.Rank);
         Assert.Equal(expectedUnit, candidate.Unit);
@@ -327,7 +327,7 @@ public sealed partial class CaseCreateWebTests
         var caseId = AssertCaseRedirect(response);
         await using var scope = factory.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
-        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
         Assert.Equal("Staff", candidate.SourceKind);
         Assert.Equal(1, candidate.Rank);
         Assert.Equal(typed, candidate.Value);
@@ -493,7 +493,7 @@ public sealed partial class CaseCreateWebTests
         var caseId = AssertCaseRedirect(response);
         await using var scope = factory.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
-        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
         Assert.Equal("Staff", candidate.SourceKind);
         Assert.Equal(1, candidate.Rank);
         Assert.Equal(typed, candidate.Value);
@@ -556,7 +556,7 @@ public sealed partial class CaseCreateWebTests
         var caseId = accepted.GetProperty("caseId").GetGuid();
         await using var scope = mcpFactory.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
-        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
         Assert.Equal("Document", candidate.SourceKind);
         Assert.Equal(2, candidate.Rank);
         Assert.Equal("Kilometres", candidate.Unit);
