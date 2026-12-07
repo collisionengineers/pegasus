@@ -804,6 +804,7 @@ pegasus_worker_runtime_role,G,SELECT,TriageResponseEvidenceLinks
 pegasus_worker_runtime_role,G,SELECT,UnidentifiedHistory
 pegasus_worker_runtime_role,G,SELECT,UnidentifiedItems
 pegasus_worker_runtime_role,G,SELECT,UnidentifiedSequences
+pegasus_worker_runtime_role,G,SELECT,VehicleLookupObservations
 pegasus_worker_runtime_role,G,SELECT,VehicleLookupRequests
 pegasus_worker_runtime_role,G,SELECT,WhatsAppBridgeStates
 pegasus_worker_runtime_role,G,SELECT,WhatsAppChatContactLinks

@@ -727,6 +727,46 @@ public sealed class DocumentCustodyDurabilityTests
     /// Read again, it records nothing more.
     /// </summary>
     [Fact]
+    public async Task WorkerCanCheckFiledEstimateAgainstRetainedLookupHistory()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, "audit");
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: null);
+        var occurrenceId = await SeedCurrentDocumentAsync(database, caseId, 0, "worker-estimate.pdf",
+            role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+        var candidate = await EstimateCandidateAsync(database, occurrenceId);
+        var workId = Guid.NewGuid();
+        var observationId = Guid.NewGuid();
+        var now = new DateTimeOffset(2026, 8, 22, 18, 47, 0, TimeSpan.Zero);
+        const string history = """{"version":1,"observations":[{"testDate":"2026-08-01","testStatus":"PASSED","mileage":20000,"mileageUnit":"miles"}]}""";
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO ExternalWorkItems (Id, CaseId, Kind, OperationKey, State, AttemptCount, DueAtUtc) VALUES ({workId}, {caseId}, {ExternalWorkKinds.VehicleLookup}, {"worker-estimate-lookup"}, {"pending"}, {0}, {now})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO VehicleLookupRequests (WorkItemId, CaseId, Registration, OperationKey, RequestFingerprint, RequestedByKind, RequestedBySubjectId, RequestedByRolesJson, RequestedAtUtc, ResultingCaseVersion) VALUES ({workId}, {caseId}, {"AB12CDE"}, {"worker-estimate-lookup"}, {new string('0', 64)}, {"SystemWorker"}, {"test"}, {"[]"}, {now}, {0L})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO VehicleLookupObservations (Id, WorkItemId, AttemptNumber, Outcome, Registration, Provider, ProviderVersion, ResponseIdentity, RetrievedAtUtc, MotTestsJson, RecordedAtUtc) VALUES ({observationId}, {workId}, {1}, {"current"}, {"AB12CDE"}, {"fixture"}, {"1"}, {"worker-estimate-response"}, {now}, {history}, {now})");
+        }
+        await database.ExecuteAsync("""
+            CREATE USER [pegasus_test_estimate_worker] WITHOUT LOGIN;
+            ALTER ROLE [pegasus_worker_runtime_role] ADD MEMBER [pegasus_test_estimate_worker];
+            """);
+        await database.AsDatabaseUserAsync("pegasus_test_estimate_worker", async connection =>
+        {
+            var store = new EfEstimateRecognitionCandidates(new ConnectedContextFactory(connection), TimeProvider.System);
+            await store.RecordReadingAsync(candidate,
+                new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 24534, "miles"), default);
+        });
+        await using var after = await database.CreateContextAsync();
+        var document = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceIdentity == candidate.VersionId.ToString("D"));
+        var latest = await after.WorkMileageDecisions.Where(item => item.CandidateId == document.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal(observationId, latest.ObservationId);
+    }
+
+    [Fact]
     public async Task ARecognisedEstimateTypesItsMailedFileAndFillsTheCasesEmptyMileageAndVin()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

@@ -217,7 +217,7 @@ public static class WorkMileagePolicy
         : string.Concat(value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
     private static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
-        ((candidate.Source == MileageCandidateSource.Document || IsPhoto(candidate.Source))
+        ((candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.PhotoLink || IsPhoto(candidate.Source))
             && string.IsNullOrWhiteSpace(candidate.Registration))
         || string.Equals(NormalizeRegistration(candidate.Registration), NormalizeRegistration(registration), StringComparison.Ordinal);
 
