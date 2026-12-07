@@ -36,6 +36,27 @@ internal sealed record WorkMileageOffer(
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
 {
+    private const int ReaderVersionHashLength = 16;
+
+    // WorkMileageCandidates.Occurrence is nvarchar(100) in a composite unique
+    // index; hashing ReaderVersion keeps the key bounded as library version
+    // strings grow while still distinguishing every reader change.
+    internal static string OccurrenceFor(WorkMileageOffer offer)
+    {
+        if (offer.Source == MileageCandidateSource.PhotoLink)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{offer.PolicyKey}:{offer.Value}:{offer.Unit}");
+        }
+        if (offer.ReaderVersion is null)
+        {
+            return offer.PolicyKey;
+        }
+        var suffix = $":rv-{CaseOperationReplay.Hash(offer.ReaderVersion)[..ReaderVersionHashLength]}";
+        return offer.PolicyKey.Length + suffix.Length <= WorkMileageModelConfiguration.OccurrenceMaxLength
+            ? $"{offer.PolicyKey}{suffix}"
+            : $"rv-{CaseOperationReplay.Hash($"{offer.PolicyKey}\0{offer.ReaderVersion}")[..32]}";
+    }
+
     public static async Task<bool> OfferAsync(
         PegasusDbContext context,
         Guid caseId,
@@ -48,9 +69,7 @@ internal static class WorkMileageWriter
         VehicleLookupResult? offeredLookup = null,
         Guid? offeredObservationId = null)
     {
-        var occurrence = offer.Source == MileageCandidateSource.PhotoLink
-            ? string.Create(CultureInfo.InvariantCulture, $"{offer.PolicyKey}:{offer.Value}:{offer.Unit}")
-            : offer.ReaderVersion is not null ? $"{offer.PolicyKey}:{offer.ReaderVersion}" : offer.PolicyKey;
+        var occurrence = OccurrenceFor(offer);
         var existing = reconsiderCandidateId is null &&
             (context.WorkMileageCandidates.Local.Any(item => item.WorkId == workId && item.SourceKind == offer.Source.ToString()
                 && item.SourceIdentity == offer.SourceIdentity && item.Occurrence == occurrence)
