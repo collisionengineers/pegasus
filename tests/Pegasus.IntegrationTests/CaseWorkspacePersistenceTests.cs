@@ -3295,6 +3295,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var registration = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration && item.ValueKind == CaseDataCodes.Fact);
         registration.Value = "BB22BBB";
         var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        mileage.Value = "50000";
         mileage.ValueKind = CaseDataCodes.Confirmed;
         mileage.ConfirmedByActor = "staff";
         var picked = new WorkMileageCandidateEntity
