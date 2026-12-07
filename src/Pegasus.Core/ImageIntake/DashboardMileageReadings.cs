@@ -26,10 +26,3 @@ public interface IDashboardMileageCandidateSink
 {
     Task OfferAsync(IntakeReceipt receipt, DashboardMileageReading reading, CancellationToken cancellationToken);
 }
-
-/// <summary>The ladder can read a stored per-picture result without initiating recognition.</summary>
-public sealed class GetDashboardMileageReading(IDashboardMileageReadingStore store)
-{
-    public Task<DashboardMileageReading?> ExecuteAsync(Guid intakeAssetId, CancellationToken cancellationToken) =>
-        store.FindByAssetAsync(intakeAssetId, cancellationToken);
-}

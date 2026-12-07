@@ -34,8 +34,6 @@ public sealed class DashboardPhotoReader(
     IIntakeArtifactStore artifacts,
     IDashboardMileageCandidateSink? candidateSink = null)
 {
-    public bool Enabled => gate.Enabled;
-
     public async Task ReadAsync(IntakeReceipt receipt, IntakeAssetRecord asset, CancellationToken cancellationToken)
     {
         if (!gate.Enabled) return;

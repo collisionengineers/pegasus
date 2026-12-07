@@ -197,7 +197,6 @@ public static class DependencyInjection
         services.AddScoped<IVrmSuggestionStore, EfImageVrmSuggestionStore>();
         services.AddScoped<IDashboardMileageReadingStore, EfDashboardMileageReadingStore>();
         services.AddScoped<IDashboardMileageCandidateSink, EfDashboardMileageCandidateSink>();
-        services.AddScoped<GetDashboardMileageReading>();
         services.TryAddSingleton(provider => new DashboardReaderGate(
             bool.TryParse(provider.GetService<IConfiguration>()?["Features:DashboardReader"], out var enabled) && enabled));
         services.TryAddSingleton<IDashboardOcrEngine, OnnxDashboardOcrEngine>();
