@@ -379,6 +379,26 @@ public sealed partial class AssessmentReportRendererTests
         Assert.DoesNotContain("Statement of Truth", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SecondAuditReportAndFeeNoteUseApReferenceAndSlug()
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var snapshot = ReadySnapshot() with { OurReference = "ap.PCH26012-p" };
+
+        var feeNote = await new GenerateAssessmentReportDraft(renderer)
+            .ExecuteAsync(snapshot, CaseReportArtifactKind.FeeNote);
+        var report = await new GenerateAssessmentReportDraft(renderer)
+            .ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport);
+
+        Assert.Equal("AP_PCH26012_P_fee_note.pdf", feeNote.SuggestedFileName);
+        Assert.Equal("AP_PCH26012_P_report.pdf", report.SuggestedFileName);
+        Assert.Contains("ap.PCH26012-p", string.Join(" ", PageTexts(feeNote.Pdf)), StringComparison.Ordinal);
+        var reportText = string.Join(" ", PageTexts(report.Pdf));
+        Assert.Contains("ap.PCH26012-p", reportText, StringComparison.Ordinal);
+        Assert.Contains(Squeeze(AssessmentReportWording.FeeNoteTitle), Squeeze(reportText), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// A Principal's own fee note VAT number, at its longest, replaces the
     /// standard one on every fee note page, in the company block and in the
