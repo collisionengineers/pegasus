@@ -37,8 +37,10 @@ public sealed class EfCaseWorkspaceStore(
     /// The row staff picked from the Mileage source list, or null when the
     /// save is no pick: no line posted (Custom, or no list), or the line the
     /// work's figure already stands on. A line that is not this work's, or no
-    /// longer listed (withdrawn, re-read, a newer estimate), refuses the save
-    /// as a changed Case; it is never saved as Custom.
+    /// longer listed (withdrawn, re-read, an older estimate, a read folded
+    /// into its document's line), refuses the save as a changed Case; it is
+    /// never saved as Custom. Judged against the very lines the list shows,
+    /// read inside the save's transaction.
     /// </summary>
     private static async Task<WorkMileageCandidateEntity?> MileagePickAsync(
         PegasusDbContext context,
@@ -59,8 +61,9 @@ public sealed class EfCaseWorkspaceStore(
             return null;
         }
 
-        var row = ledger.Candidates.Find(item => item.Id == sourceId);
-        return row is not null && WorkMileageSources.Listable(row, ledger.Latest(row.Id), registration)
+        var lines = await WorkMileageSources.ReadAsync(context, ledger, registration, cancellationToken);
+        return lines.Exists(line => line.CandidateId == sourceId)
+            && ledger.Candidates.Find(item => item.Id == sourceId) is { } row
             ? row
             : throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, currentVersion);
     }
@@ -1066,7 +1069,12 @@ public sealed class EfCaseWorkspaceStore(
                 request.Completeness
             },
             JsonOptions);
-        return CaseOperationReplay.Hash(material);
+        // A posted Mileage source line is part of the request: the same key
+        // with another line is not a replay. Without one the material is as
+        // it always was, so replays recorded before the list still match.
+        return CaseOperationReplay.Hash(request.MileageSourceId is { } sourceId
+            ? $"{material}|mileageSourceId:{sourceId:D}"
+            : material);
     }
 
     private static bool IsWorkflowEventVersionCollision(DbUpdateException exception) =>

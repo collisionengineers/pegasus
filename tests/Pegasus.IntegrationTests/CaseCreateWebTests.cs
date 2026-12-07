@@ -165,7 +165,9 @@ public sealed partial class CaseCreateWebTests
     /// The Mileage source list's line reaches the server with every post; the
     /// server decides: the line the suggestion stands on keeps the document's
     /// figure, another line is a pick whose figure and unit are the reading's
-    /// whatever the box holds untouched, and a typed box is staff's.
+    /// whatever the box holds untouched, and a typed box is staff's. Every
+    /// offered reading the figure does not stand on is saved with the new
+    /// Case as pick-only, and a pick names its reading.
     /// </summary>
     [Theory]
     [InlineData("kept", 0, null, "Document", 50921L, "Miles", "PdfContent:instruction.pdf")]
@@ -203,6 +205,18 @@ public sealed partial class CaseCreateWebTests
             Assert.Equal(expectedLabel, candidate.DataSourceLabel);
             Assert.Equal(expectedUnit, candidate.Unit);
         }
+
+        var pickOnly = await context.WorkMileageCandidates
+            .Where(item => item.WorkId == caseId && item.PickOnly)
+            .ToListAsync();
+        Assert.Equal(
+            reading == 0 ? "PdfContent:report.pdf" : "PdfContent:instruction.pdf;PdfContent:report.pdf",
+            string.Join(';', pickOnly.Select(item => item.DataSourceLabel).Order(StringComparer.Ordinal)));
+        Assert.Equal(
+            expectedSource == "Staff" && expectedLabel is not null
+                ? (Guid?)pickOnly.Single(item => item.DataSourceLabel == "PdfContent:report.pdf").Id
+                : null,
+            candidate.PickedCandidateId);
 
         // A pick is staff's choice over the reading's own provenance.
         var accepted = CaseDataFieldValues.AcceptedField(saved, CaseDataFieldNames.VehicleMileage);

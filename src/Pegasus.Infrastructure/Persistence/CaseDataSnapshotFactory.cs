@@ -1012,14 +1012,20 @@ internal static class CaseDataSnapshotFactory
     /// The readings a new Case keeps from its intake's Mileage source list
     /// (<see cref="IntakeMileageReadings.Offered"/>): every line offered but
     /// the one the accepted figure stands on unpicked. A picked line is kept
-    /// and marked, so the staff choice can name it.
+    /// and marked, so the staff choice can name it. Each reading carries the
+    /// registration its own source prints, by the rule the accepted figure's
+    /// registration follows (<see cref="PrintedRegistrationForMileage"/>):
+    /// QDOS instructions only, null for a source naming none or several, or
+    /// for the source the Case's registration came from.
     /// </summary>
     internal static List<CreationMileageReading> CreationMileageReadings(
         IntakeReceiptEntity receipt,
         List<IntakeAssetRecord> assets,
-        int? pickedPosition)
+        int? pickedPosition,
+        string? caseRegistrationSourceLabel)
     {
-        var field = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)
+        var fields = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
+        var field = fields
             .FirstOrDefault(item => string.Equals(item.Name, "Vehicle mileage", StringComparison.Ordinal));
         if (field is null)
         {
@@ -1033,15 +1039,24 @@ internal static class CaseDataSnapshotFactory
             && offered.LineOf(suggested) is { } line && line.Value == figure
                 ? line.Position
                 : (int?)null;
+        var printsRegistrations = receipt.ExtractionPolicyKey == QdosInstructionExtractionPolicy.Key;
         return offered.Readings
             .Where(reading => reading.Position != standing)
-            .Select(reading => new CreationMileageReading(
-                SourceKindOf(reading.Candidate.Source),
-                $"{reading.Candidate.Source}:{reading.Candidate.SourceLabel}",
-                reading.Value,
-                reading.Unit,
-                reading.Qualifier,
-                reading.Position == picked))
+            .Select(reading =>
+            {
+                var kind = SourceKindOf(reading.Candidate.Source);
+                var label = $"{reading.Candidate.Source}:{reading.Candidate.SourceLabel}";
+                return new CreationMileageReading(
+                    kind,
+                    label,
+                    reading.Value,
+                    reading.Unit,
+                    reading.Qualifier,
+                    reading.Position == picked,
+                    printsRegistrations && kind == CaseDataCodes.IntakeEvidence
+                        ? PrintedRegistrationForMileage(fields, label, caseRegistrationSourceLabel)
+                        : null);
+            })
             .ToList();
     }
 
