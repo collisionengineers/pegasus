@@ -4563,14 +4563,15 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         {
             var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
             var now = DateTimeOffset.UtcNow;
-            await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
-                new WorkMileageOffer(MileageCandidateSource.Document, sameFigure ? Harness.FixtureMileage : Harness.FixtureMileage + 1000,
-                    newUnitless ? null : VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence, "reread-report", "report.pdf", "reader", 1,
-                    now, "AB12CDE", RawText: sameFigure ? "41200 miles" : "42200 miles",
-                    ReaderVersion: "2", Check: MileageCheckOutcome.Passed), default);
+            var reread = new WorkMileageOffer(MileageCandidateSource.Document, sameFigure ? Harness.FixtureMileage : Harness.FixtureMileage + 1000,
+                newUnitless ? null : VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence, "reread-report", "report.pdf", "reader", 1,
+                now, "AB12CDE", RawText: sameFigure ? "41200 miles" : "42200 miles",
+                ReaderVersion: "2", Check: MileageCheckOutcome.Passed);
+            await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields, reread, default);
             await context.SaveChangesAsync();
+            var rereadOccurrence = WorkMileageWriter.OccurrenceFor(reread);
             rereadId = (await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
-                && item.SourceIdentity == "reread-report" && item.Occurrence == "reader:2")).Id;
+                && item.SourceIdentity == "reread-report" && item.Occurrence == rereadOccurrence)).Id;
         }
         var lines = await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default);
         var rereadLine = Assert.Single(lines, item => item.CandidateId == rereadId);
