@@ -284,7 +284,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             SELECT [r].[Id] AS [ReceiptId],
                 [m].[Id] AS [MessageId],
                 CASE WHEN [m].[FolderScope] = {1} THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS [IsSent]
-            FROM ({{PrincipalReceiptIdsSql("{0}", hashJoins: false)}}) AS [pr]
+            FROM ({{CurrentIntakeAssociations.PrincipalReceiptIdsSql("{0}", hashJoins: false)}}) AS [pr]
             INNER JOIN [dbo].[IntakeReceipts] AS [r]
                 ON [r].[Id] = [pr].[IntakeReceiptId] AND [r].[SourceChannel] = N'mailbox'
             INNER JOIN [dbo].[RetainedMailboxMessages] AS [m]
@@ -385,17 +385,9 @@ internal sealed class EfRetainedMailboxMessageStore(
         }
 
         var parameters = new List<object>();
-        string AddParameter(object value)
-        {
-            var placeholder = FormattableString.Invariant($"{{{parameters.Count}}}");
-            parameters.Add(value);
-            return placeholder;
-        }
+        string AddParameter(object value) => AddSqlParameter(parameters, value);
 
-        var principalCode = first.PrincipalCode is { } code
-            && !string.Equals(first.SearchMatches?.PrincipalCode, code, StringComparison.Ordinal)
-            ? code
-            : null;
+        var principalCode = EffectivePrincipalCode(first);
         var sql = new StringBuilder();
         sql.Append("SELECT\n")
             .Append("    ISNULL(SUM(CASE WHEN [m].[DismissedAtUtc] IS NULL THEN 1 ELSE 0 END), 0) AS [AllCount],\n")
@@ -419,7 +411,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             {
                 var principalParam = AddParameter(principalCode);
                 sql.Append("\nINNER JOIN (\n    SELECT [r].[ExternalReceiptToken]\n    FROM (")
-                    .Append(PrincipalReceiptIdsSql(principalParam, hashJoins: false))
+                    .Append(CurrentIntakeAssociations.PrincipalReceiptIdsSql(principalParam, hashJoins: false))
                     .Append(") AS [pr]\n    INNER JOIN [dbo].[IntakeReceipts] AS [r]\n        ON [r].[Id] = [pr].[IntakeReceiptId] AND [r].[SourceChannel] = N'mailbox'\n) AS [pt] ON [pt].[ExternalReceiptToken] = [m].[ExternalReceiptToken]");
             }
         }
@@ -427,7 +419,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         {
             var principalParam = AddParameter(principalCode);
             sql.Append("FROM (")
-                .Append(PrincipalReceiptIdsSql(principalParam, hashJoins: false))
+                .Append(CurrentIntakeAssociations.PrincipalReceiptIdsSql(principalParam, hashJoins: false))
                 .Append(") AS [pr]\nINNER JOIN [dbo].[IntakeReceipts] AS [r]\n    ON [r].[Id] = [pr].[IntakeReceiptId] AND [r].[SourceChannel] = N'mailbox'\nINNER JOIN [dbo].[RetainedMailboxMessages] AS [m]\n    ON [m].[ExternalReceiptToken] = [r].[ExternalReceiptToken]");
         }
         else
@@ -2009,6 +2001,28 @@ internal sealed class EfRetainedMailboxMessageStore(
     }
 
     /// <summary>
+    /// The Principal a scope's SQL must still filter by: none when the search
+    /// already matched for that Principal, because such a search holds no
+    /// other's messages.
+    /// </summary>
+    private static string? EffectivePrincipalCode(MailWorkspaceScope scope) =>
+        scope.PrincipalCode is { } code
+            && !string.Equals(scope.SearchMatches?.PrincipalCode, code, StringComparison.Ordinal)
+            ? code
+            : null;
+
+    /// <summary>
+    /// Adds <paramref name="value"/> to <paramref name="parameters"/> and
+    /// returns its composite-format placeholder, <c>{n}</c>.
+    /// </summary>
+    private static string AddSqlParameter(List<object> parameters, object value)
+    {
+        var placeholder = FormattableString.Invariant($"{{{parameters.Count}}}");
+        parameters.Add(value);
+        return placeholder;
+    }
+
+    /// <summary>
     /// Composes search hits, Principal attribution and No Case Found directly
     /// into one SQL source over <c>RetainedMailboxMessages</c>, so no-search
     /// lists never carry a Principal's or queue's message ids to the
@@ -2019,23 +2033,14 @@ internal sealed class EfRetainedMailboxMessageStore(
         MailWorkspaceScope scope)
     {
         var hasSearch = scope.SearchMatches is not null;
-        // A search matched for this Principal holds no other's messages.
-        var principalCode = scope.PrincipalCode is { } code
-            && !string.Equals(scope.SearchMatches?.PrincipalCode, code, StringComparison.Ordinal)
-            ? code
-            : null;
+        var principalCode = EffectivePrincipalCode(scope);
         if (!hasSearch && principalCode is null && !scope.NoCaseFound)
         {
             return context.RetainedMailboxMessages;
         }
 
         var parameters = new List<object>();
-        string AddParameter(object value)
-        {
-            var placeholder = FormattableString.Invariant($"{{{parameters.Count}}}");
-            parameters.Add(value);
-            return placeholder;
-        }
+        string AddParameter(object value) => AddSqlParameter(parameters, value);
 
         // EF Core wraps FromSqlInterpolated in a derived table where OPTION (HASH JOIN) is invalid;
         // local HASH JOIN hints prevent stale nested-loop scans (No Case Found: 2.4 s / 449k reads).
@@ -2051,7 +2056,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             {
                 var principal = AddParameter(principalCode);
                 sql.Append("\nINNER HASH JOIN (\n    SELECT [r].[ExternalReceiptToken]\n    FROM (")
-                    .Append(PrincipalReceiptIdsSql(principal, hashJoins: true))
+                    .Append(CurrentIntakeAssociations.PrincipalReceiptIdsSql(principal, hashJoins: true))
                     .Append(") AS [pr]\n    INNER HASH JOIN [dbo].[IntakeReceipts] AS [r]\n        ON [r].[Id] = [pr].[IntakeReceiptId] AND [r].[SourceChannel] = N'mailbox'\n) AS [pt] ON [pt].[ExternalReceiptToken] = ")
                     .Append(scope.NoCaseFound ? "[k].[ExternalReceiptToken]" : "[m].[ExternalReceiptToken]");
             }
@@ -2069,7 +2074,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         {
             var principal = AddParameter(principalCode);
             sql.Append("FROM (")
-                .Append(PrincipalReceiptIdsSql(principal, hashJoins: true))
+                .Append(CurrentIntakeAssociations.PrincipalReceiptIdsSql(principal, hashJoins: true))
                 .Append(") AS [pr]\nINNER HASH JOIN [dbo].[IntakeReceipts] AS [r]\n    ON [r].[Id] = [pr].[IntakeReceiptId] AND [r].[SourceChannel] = N'mailbox'");
             if (scope.NoCaseFound)
             {
@@ -2090,58 +2095,6 @@ internal sealed class EfRetainedMailboxMessageStore(
 
         return context.RetainedMailboxMessages.FromSqlInterpolated(
             FormattableStringFactory.Create(sql.ToString(), parameters.ToArray()));
-    }
-
-    /// <summary>
-    /// The one definition of a Principal's receipts: routed to it, or standing
-    /// with one of its Cases (active manual association, accepted link with no
-    /// manual row, latest allocation attempt with no reversed manual row, or
-    /// Triage origin).
-    /// </summary>
-    private static string PrincipalReceiptIdsSql(string principalParameter, bool hashJoins)
-    {
-        var inner = hashJoins ? "INNER HASH JOIN" : "INNER JOIN";
-        var left = hashJoins ? "LEFT OUTER HASH JOIN" : "LEFT OUTER JOIN";
-        return $"""
-            SELECT [rd].[IntakeReceiptId]
-            FROM [dbo].[IntakeMailRouteDecisions] AS [rd]
-            WHERE [rd].[PrincipalCode] = {principalParameter}
-            UNION
-            SELECT [ma].[IntakeReceiptId]
-            FROM [dbo].[Principals] AS [p]
-            {inner} [dbo].[Cases] AS [c] ON [c].[PrincipalId] = [p].[Id]
-            {inner} [dbo].[IntakeManualAssociations] AS [ma] ON [ma].[CaseId] = [c].[Id]
-            WHERE [p].[Code] = {principalParameter} AND [ma].[IsActive] = 1
-            UNION
-            SELECT [cil].[IntakeReceiptId]
-            FROM [dbo].[Principals] AS [p]
-            {inner} [dbo].[Cases] AS [c] ON [c].[PrincipalId] = [p].[Id]
-            {inner} [dbo].[CaseIntakeLinks] AS [cil] ON [cil].[CaseId] = [c].[Id]
-            {left} [dbo].[IntakeManualAssociations] AS [ma] ON [ma].[IntakeReceiptId] = [cil].[IntakeReceiptId]
-            WHERE [p].[Code] = {principalParameter} AND [ma].[IntakeReceiptId] IS NULL
-            UNION
-            SELECT [la].[IntakeReceiptId]
-            FROM [dbo].[Principals] AS [p]
-            {inner} [dbo].[Cases] AS [c] ON [c].[PrincipalId] = [p].[Id]
-            {inner} (
-                SELECT [IntakeReceiptId], [CaseId]
-                FROM (
-                    SELECT [IntakeReceiptId], [CaseId],
-                        ROW_NUMBER() OVER (PARTITION BY [IntakeReceiptId] ORDER BY [AttemptNumber] DESC) AS [rn]
-                    FROM [dbo].[IntakeAllocationAttempts]
-                ) AS [aa]
-                WHERE [aa].[rn] = 1
-            ) AS [la] ON [la].[CaseId] = [c].[Id]
-            {left} [dbo].[IntakeManualAssociations] AS [ma]
-                ON [ma].[IntakeReceiptId] = [la].[IntakeReceiptId] AND [ma].[IsActive] = 0
-            WHERE [p].[Code] = {principalParameter} AND [ma].[IntakeReceiptId] IS NULL
-            UNION
-            SELECT [t].[OriginReceiptId]
-            FROM [dbo].[Principals] AS [p]
-            {inner} [dbo].[Cases] AS [c] ON [c].[PrincipalId] = [p].[Id]
-            {inner} [dbo].[Triage] AS [t] ON [t].[CaseId] = [c].[Id]
-            WHERE [p].[Code] = {principalParameter}
-            """;
     }
 
     /// <summary>
