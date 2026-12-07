@@ -45,9 +45,9 @@ internal sealed class EfWorkCentreDismissalStore(
         // application lock, so the second always finds the first's committed
         // row: no insert can collide, no primary-key violation is raised, and
         // so none is logged as an error. The lock is on the record, not on a
-        // key range, so dismissals of different records never wait on each
-        // other (a serializable MERGE took range locks that can deadlock
-        // them). Read committed, as the other stores that take an
+        // key range: different records take different lock resources, and
+        // the range locks a serializable MERGE takes on missing keys are not
+        // used. Read committed, as the other stores that take an
         // application lock.
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var lockResource = $"work-centre-dismissal:{recordId:N}";
