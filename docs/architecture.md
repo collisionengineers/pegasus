@@ -287,8 +287,10 @@ off and seven-day blob soft delete; none has a lifecycle rule.
   against the whole file's hash.
 - **Decision.** MimeKit, PdfPig, the Open XML SDK and an in-house
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds
-  (8 nested e-mails, 128 MIME parts, 25 MB decoded, DOCX and PDF budgets, a
-  30-second PDF deadline) and record their versions; PDFium renders a page
+  (8 nested e-mails, 128 MIME parts, 25 MB decoded, with a video attached
+  directly to an e-mail bounded by one uploaded file's size instead
+  ([documents](product/documents.md#readable-files-and-extraction)), DOCX and
+  PDF budgets, a 30-second PDF deadline) and record their versions; PDFium renders a page
   only when PdfPig cannot decode a possible photograph's raster. **Why.**
   Proven parsers, hostile inputs cannot exhaust the host, and JPEG 2000,
   JBIG2 and CCITT photos are not lost.
