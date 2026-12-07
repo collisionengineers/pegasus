@@ -1913,7 +1913,11 @@ Both tabs must show nothing during the lead-in, then show the one-minute notice
 at the start, and nothing at or after the end. Repeat with a 15-minute duration:
 check the 15, 10, 5, 4, 3, 2 and 1 minute notices, the changing time left, and
 that dismissing one leaves it closed until the next mark independently in each
-tab. Hide a tab, cancel the row, and return to it: no old warning should appear.
+tab, including after navigating to another page in that tab. Hide a tab,
+cancel the row, and return to it: no old warning should appear.
 Repeat with a tab hidden through the deadline and check that it returns with no
-warning. A short duration such as seven minutes must first warn at five. Remove
+warning. Also leave a warning in a foreground tab, suspend the machine past the
+deadline, then resume it: the old warning must disappear before any fresh result
+is shown, including while offline. A short duration such as seven minutes must
+first warn at five. Remove
 any remaining preview row by its `ReleaseId` afterwards.

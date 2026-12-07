@@ -1016,6 +1016,18 @@ try {
     Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Choose exactly one')) 'Countdown choices conflict' 'did not refuse both choices.' $result.Diagnostic
     Assert-NoCall -Result $result -Case 'Countdown choices conflict' -Patterns $writes
 
+    foreach ($invalid in '0', '16') {
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', $invalid)) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+        Assert-True ($result.ExitCode -ne 0) "Invalid countdown $invalid" 'did not reject the duration.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case "Invalid countdown $invalid" -Patterns $writes
+    }
+    foreach ($choice in 'skip', 'minutes') {
+        $option = if ($choice -eq 'skip') { @('-SkipCountdown') } else { @('-CountdownMinutes', '1') }
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments (@('-PromoteOnly', '-ApprovedReleaseSha', $releaseSha) + $option) -Estate (New-Estate -NewSha $releaseSha)
+        Assert-True ($result.ExitCode -ne 0) 'Promotion-only rejects countdown options' 'did not reject the option.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case 'Promotion-only rejects countdown options' -Patterns $writes
+    }
+
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -Estate (New-Estate -NewSha $releaseSha -WebVersion '0.1.0-alpha.1') -MigrationHead $identity
     $case = 'Preflight only'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
@@ -1064,9 +1076,12 @@ try {
     Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'az webapp deploy*') -ge 0) 'Skip touches no schedule' 'did not reach deployment.' $result.Diagnostic
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'fail-acquire'
     Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Fixture acquisition failed')) 'Failed acquisition' 'did not fail.' $result.Diagnostic
-    Assert-NoCall -Result $result -Case 'Failed acquisition' -Patterns $writes
+    Assert-NoCall -Result $result -Case 'Failed acquisition' -Patterns ($writes + @('sql countdown-clear'))
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'fail-clear'
     Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Unable to clear the shutdown notice') -and $result.Output.Contains('Fixture clear failed') -and $result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) 'Failed clear' 'did not warn about cleanup.' $result.Diagnostic
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha -WebSourceSha $releaseSha) -MigrationHead $identity -SqlMode 'forbid'
+    Assert-NoCall -Result $result -Case 'Already activated release does not wait again' -Patterns @('sql countdown-*')
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeDestructive + @('-ApprovedOldWebSourceSha', $oldWebSha, '-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha -WebState 'Stopped' -WebServing $false) -MigrationHead $identity
     Assert-NoCall -Result $result -Case 'Resumed stopped release does not wait again' -Patterns @('sql countdown-acquire', 'sql countdown-wait')

@@ -460,13 +460,30 @@ function Read-MigrationHead {
     return $head.Trim()
 }
 
+# The SQL token is reused for the countdown and refreshed after ten minutes
+# or a failed SQL read. A retry never repeats the atomic acquisition.
+$script:shutdownSqlToken = ''
+$script:shutdownSqlTokenAt = [DateTimeOffset]::MinValue
 function Invoke-ShutdownSql {
     param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Query)
-    $token = (Invoke-Az -Failure 'Unable to obtain an Azure SQL access token.' -Arguments @(
-        'account', 'get-access-token', '--resource', 'https://database.windows.net/', '--query', 'accessToken', '--output', 'tsv')).Trim()
-    if ([string]::IsNullOrWhiteSpace($token)) { throw 'Unable to obtain an Azure SQL access token.' }
-    return @(Invoke-Sqlcmd -ServerInstance "tcp:$($Values['AZURE_SQL_SERVER_FQDN']),1433" `
-        -Database $Values['AZURE_SQL_DATABASE_NAME'] -AccessToken $token -AbortOnError -ErrorAction Stop -Query $Query)
+    if (-not (Get-Command Invoke-Sqlcmd -ErrorAction SilentlyContinue)) {
+        throw 'The SqlServer PowerShell module is required for the shutdown countdown.'
+    }
+    if ([string]::IsNullOrWhiteSpace($script:shutdownSqlToken) -or
+        ([DateTimeOffset]::UtcNow - $script:shutdownSqlTokenAt).TotalMinutes -ge 10) {
+        $script:shutdownSqlToken = (Invoke-Az -Failure 'Unable to obtain an Azure SQL access token.' -Arguments @(
+            'account', 'get-access-token', '--resource', 'https://database.windows.net/', '--query', 'accessToken', '--output', 'tsv')).Trim()
+        if ([string]::IsNullOrWhiteSpace($script:shutdownSqlToken)) { throw 'Unable to obtain an Azure SQL access token.' }
+        $script:shutdownSqlTokenAt = [DateTimeOffset]::UtcNow
+    }
+    try {
+        return @(Invoke-Sqlcmd -ServerInstance "tcp:$($Values['AZURE_SQL_SERVER_FQDN']),1433" `
+            -Database $Values['AZURE_SQL_DATABASE_NAME'] -AccessToken $script:shutdownSqlToken -AbortOnError -ErrorAction Stop -Query $Query)
+    }
+    catch {
+        $script:shutdownSqlToken = ''
+        throw
+    }
 }
 
 function Wait-ShutdownCountdown {
@@ -486,11 +503,31 @@ VALUES (1, '$ReleaseId', @starts, DATEADD(minute, $CountdownMinutes, @starts));
 COMMIT;
 "@
     Invoke-ShutdownSql -Values $Values -Query $query | Out-Null
+    $script:countdownAcquired = $true
+    $previousMinutes = -1
     do {
-        $row = @(Invoke-ShutdownSql -Values $Values -Query "SELECT DATEDIFF_BIG(millisecond, SYSUTCDATETIME(), EndsAt) AS Remaining FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'")
+        # Poll SQL's authoritative clock and ensure our schedule still exists;
+        # neither the release machine's clock nor a sleep duration decides T.
+        $row = @()
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+                $row = @(Invoke-ShutdownSql -Values $Values -Query "SELECT DATEDIFF_BIG(millisecond, SYSUTCDATETIME(), EndsAt) AS Remaining FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'")
+                break
+            }
+            catch {
+                if ($attempt -eq 3) { throw }
+                Write-Warning 'Unable to read the shutdown countdown; retrying.'
+                Start-Sleep -Seconds 2
+            }
+        }
         if ($row.Count -ne 1) { throw 'The shutdown countdown no longer exists.' }
         $remaining = [long]$row[0].Remaining
-        if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Min($remaining, 5000)) }
+        $minutes = [int][Math]::Ceiling([Math]::Max(0, $remaining) / 60000.0)
+        if ($minutes -ne $previousMinutes) {
+            Write-Host "Shutdown countdown: approximately $minutes minute(s) until the scheduled shutdown."
+            $previousMinutes = $minutes
+        }
+        if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Min($remaining, 30000)) }
     } while ($remaining -gt 0)
 }
 
@@ -1863,6 +1900,7 @@ switch ($PSCmdlet.ParameterSetName) {
         }
         $countdownId = [guid]::NewGuid()
         $countdownValues = $null
+        $script:countdownAcquired = $false
         try {
             # An interrupted deployment already stopped or activated needs recovery,
             # not another countdown against an unavailable or replaced Web.
@@ -1870,15 +1908,15 @@ switch ($PSCmdlet.ParameterSetName) {
             $servingBeforeRoute = if ([string]$siteBeforeRoute.state -ceq 'Running') { Get-WebVersion } else { $null }
             $alreadyActivated = $null -ne $servingBeforeRoute -and [string]$servingBeforeRoute.sourceSha -ceq $ApprovedReleaseSha
             if ($SkipCountdown) {
-                Set-RecordValue 'Shutdown notice' 'explicitly skipped'
+                if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'explicitly skipped' }
             }
             elseif ([string]$siteBeforeRoute.state -ceq 'Running' -and -not $alreadyActivated) {
-                $countdownValues = Get-AzdValues -Root $root
+                $countdownValues = $executeValues
                 Wait-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId
                 Set-RecordValue 'Shutdown notice' "$CountdownMinutes minute countdown completed"
             }
             else {
-                Set-RecordValue 'Shutdown notice' 'resumed after shutdown or activation; no second countdown'
+                if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'resumed after shutdown or activation; no second countdown' }
             }
             if ($Route -eq 'Normal') {
                 Invoke-NormalRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
@@ -1888,7 +1926,7 @@ switch ($PSCmdlet.ParameterSetName) {
             }
         }
         finally {
-            if ($null -ne $countdownValues) {
+            if ($script:countdownAcquired) {
                 try { Clear-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId }
                 catch { Write-Warning "Unable to clear the shutdown notice; it expires at its deadline. $($_.Exception.Message)" }
             }

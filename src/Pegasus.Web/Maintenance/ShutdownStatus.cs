@@ -20,11 +20,12 @@ internal static class ShutdownStatus
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT ReleaseId, DATEDIFF_BIG(millisecond, SYSUTCDATETIME(), EndsAt),
+            DECLARE @now datetime2 = SYSUTCDATETIME();
+            SELECT ReleaseId, DATEDIFF_BIG(millisecond, @now, EndsAt),
                    DATEDIFF_BIG(millisecond, StartsAt, EndsAt),
-                   DATEDIFF_BIG(millisecond, SYSUTCDATETIME(), StartsAt)
+                   DATEDIFF_BIG(millisecond, @now, StartsAt)
             FROM dbo.ShutdownSchedule
-            WHERE Slot = 1 AND EndsAt > SYSUTCDATETIME()
+            WHERE Slot = 1 AND DATEDIFF_BIG(millisecond, @now, EndsAt) > 0
             """;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
