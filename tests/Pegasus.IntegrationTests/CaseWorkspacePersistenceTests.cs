@@ -4468,6 +4468,26 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal("Withdrawn", latest.Decision);
         Assert.DoesNotContain(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage
             && item.ValueKind == CaseDataCodes.Confirmed && CaseDataFieldValues.IsCleared(item));
+
+        var now = DateTimeOffset.UtcNow;
+        await WorkMileageWriter.OfferAsync(after, harness.CaseId, harness.CaseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 60000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "second-car-report", "report", "reader", 1, now, "BB22BBB",
+                Check: MileageCheckOutcome.Passed), default);
+        await after.SaveChangesAsync();
+        Assert.Equal("60000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        var beforeSecond = await harness.GetRequiredDataAsync();
+        var secondLease = await harness.AcquireLeaseAsync(beforeSecond.Version, harness.StaffActor, "pick-second-correction-lease");
+        await harness.WorkspaceStore.SaveAsync(Request(harness, beforeSecond.Version, secondLease.Token, "pick-second-correction") with
+        {
+            MileageUnchangedSinceOpen = true, Vehicle = new("CC33 CCC", null, null, new(60000, CaseOdometerUnit.Miles, null), null)
+        }, default);
+        await using var final = await harness.Factory.CreateDbContextAsync();
+        var finalFields = await final.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        Assert.Null(CaseDataFieldValues.AcceptedField(finalFields, CaseDataFieldNames.VehicleMileage));
+        var second = await final.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.SourceIdentity == "second-car-report");
+        var secondLast = await final.WorkMileageDecisions.Where(item => item.CandidateId == second.Id).OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Withdrawn", secondLast.Decision);
     }
 
     [Fact]
