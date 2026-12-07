@@ -35,6 +35,7 @@ public sealed class IntakeLogTests
     [InlineData(IntakeDecision.Unsupported, false, false, false, true, true, IntakeLogOutcome.Closed)]
     [InlineData(IntakeDecision.OcrRequired, false, false, false, true, true, IntakeLogOutcome.Closed)]
     [InlineData(IntakeDecision.TechnicalFailure, false, false, false, true, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.TechnicalFailure, false, false, true, true, true, IntakeLogOutcome.Closed)]
     public void CurrentCaseDestinationWinsOverReaderAndProcessingFailuresAndImageIntakeCloseReadsClosed(
         IntakeDecision decision,
         bool createdCase,

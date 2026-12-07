@@ -143,12 +143,14 @@ public static class IntakeLogPolicy
     /// Case reads Case created when it created that Case and Added to Case when
     /// it ended up on an existing Case, ahead of reader or processing failures
     /// (for example, an unreadable file whose original still filed on its
-    /// declared Case). Without a current Case, actionable failures read as
-    /// themselves (Processing failed, Allocation failed, OCR failed), an
-    /// unreadable file reads Could not be read, a Triage reads Triage, a
-    /// closed Unidentified item or staff-closed Image intake reads Closed, a
-    /// registered Image intake reads Vehicle images, an open Unidentified item
-    /// reads Unidentified, and anything else reads No Case Found.
+    /// declared Case). Without a current Case, a staff-closed Image intake
+    /// reads Closed, ahead of stale processing, allocation or OCR failures;
+    /// otherwise actionable failures read as themselves (Processing failed,
+    /// Allocation failed, OCR failed), an unreadable file reads Could not be
+    /// read (or Closed when its Unidentified item was closed), a Triage reads
+    /// Triage, a closed Unidentified item reads Closed, a registered Image
+    /// intake reads Vehicle images, an open Unidentified item reads
+    /// Unidentified, and anything else reads No Case Found.
     /// </summary>
     public static IntakeLogOutcome Outcome(
         IntakeDecision decision,
@@ -166,6 +168,8 @@ public static class IntakeLogPolicy
             ? IntakeLogOutcome.CaseCreated
             : addedToCase
             ? IntakeLogOutcome.AddedToCase
+            : imageIntakeClosed
+            ? IntakeLogOutcome.Closed
             : processingFailed && decision == IntakeDecision.TechnicalFailure
             ? IntakeLogOutcome.ProcessingFailed
             : allocationFailed
@@ -175,9 +179,9 @@ public static class IntakeLogPolicy
             : decision switch
             {
                 IntakeDecision.Unsupported or IntakeDecision.OcrRequired or IntakeDecision.TechnicalFailure =>
-                    unidentifiedClosed || imageIntakeClosed ? IntakeLogOutcome.Closed : IntakeLogOutcome.CouldNotBeRead,
+                    unidentifiedClosed ? IntakeLogOutcome.Closed : IntakeLogOutcome.CouldNotBeRead,
                 _ when triageOpened => IntakeLogOutcome.Triage,
-                _ when unidentifiedClosed || imageIntakeClosed => IntakeLogOutcome.Closed,
+                _ when unidentifiedClosed => IntakeLogOutcome.Closed,
                 _ when decision == IntakeDecision.ImageIntakeRegistered || imageIntakeRegistered => IntakeLogOutcome.VehicleImages,
                 _ when unidentifiedRegistered => IntakeLogOutcome.Unidentified,
                 _ => IntakeLogOutcome.NoCaseFound

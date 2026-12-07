@@ -2651,13 +2651,13 @@ public sealed class MailWorkspaceWebTests
         var registeredReceiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
             factory.Services, "vehicle.png", "image/png", pngBytes);
         var registeredMessageId = await TriageFromIntakeIntegrationTests.RetainAsThePollWouldAsync(
-            factory, registeredReceiptId, "img-awaiting", "MX64RKN");
+            factory, registeredReceiptId, "img-inbox", "MX64RKN");
 
         // 2. Second registered photo mail that will be linked to a Case (still awaiting merge).
         var linkedReceiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
             factory.Services, "vehicle-2.png", "image/png", pngBytes);
         var linkedMessageId = await TriageFromIntakeIntegrationTests.RetainAsThePollWouldAsync(
-            factory, linkedReceiptId, "img-linked", "P12GWB");
+            factory, linkedReceiptId, "img-inbox", "P12GWB");
 
         // 3. Control: unlinked mail with no Image intake stays in No Case Found.
         var controlMessageId = Assert.Single(await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1));

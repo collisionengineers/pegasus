@@ -703,7 +703,7 @@ public sealed class LogsWebTests
             Assert.Contains($"href=\"/VehicleImages/{groupImageRecord.Id:D}\">{groupImageRecord.ImageIntakeReference}</a>", memberRow, StringComparison.OrdinalIgnoreCase);
         }
 
-        // Close the two-photo group and recompute origin Decision to Unsupported: BOTH members stay Closed with closure reason and Became link.
+        // Close the two-photo group and recompute origin Decision to Unsupported and member #2 to TechnicalFailure with failed work: BOTH stay Closed with closure reason and Became link.
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<IImageIntakeStore>().CloseAsync(
@@ -719,6 +719,10 @@ public sealed class LogsWebTests
                 .CreateDbContextAsync();
             var originEntity = await context.IntakeReceipts.SingleAsync(item => item.Id == groupMemberIds[0]);
             originEntity.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.Unsupported);
+            var secondMemberEntity = await context.IntakeReceipts.SingleAsync(item => item.Id == groupMemberIds[1]);
+            secondMemberEntity.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.TechnicalFailure);
+            var secondMemberWork = await context.IntakeWorkItems.SingleAsync(work => work.ProcessedReceiptId == groupMemberIds[1]);
+            secondMemberWork.State = "failed";
             await context.SaveChangesAsync();
         }
 
@@ -731,6 +735,8 @@ public sealed class LogsWebTests
         }
         var couldNotBeReadHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=CouldNotBeRead");
         Assert.DoesNotContain($"data-intake-row=\"{groupMemberIds[0]:D}\"", couldNotBeReadHtml, StringComparison.OrdinalIgnoreCase);
+        var processingFailedHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=ProcessingFailed");
+        Assert.DoesNotContain($"data-intake-row=\"{groupMemberIds[1]:D}\"", processingFailedHtml, StringComparison.OrdinalIgnoreCase);
         var vehicleImagesAfterClose = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=VehicleImages");
         foreach (var memberId in groupMemberIds)
         {

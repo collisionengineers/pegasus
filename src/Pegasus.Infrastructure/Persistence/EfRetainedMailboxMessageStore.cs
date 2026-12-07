@@ -668,7 +668,14 @@ internal sealed class EfRetainedMailboxMessageStore(
                 BodySearchText = item.SearchDocuments
                     .Where(document => document.AttachmentFileName == null)
                     .Select(document => document.Text)
-                    .SingleOrDefault()
+                    .SingleOrDefault(),
+                ImageIntake = context.ImageIntakes
+                    .Where(intake => intake.OriginReceiptId == item.Id)
+                    .Select(intake => new ImageIntakeRow(
+                        intake.Id,
+                        intake.ImageIntakeReference,
+                        intake.LifecycleState))
+                    .FirstOrDefault()
             })
             .SingleOrDefaultAsync(cancellationToken);
         var summaryRows = new List<SummaryRow>
@@ -718,7 +725,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                         ? bodyText[..Math.Min(bodyText.Length, BodyHeadLength)]
                         : null,
                     receipt.RoutePrincipalCode,
-                    receipt.DraftRegistration)]))[0];
+                    receipt.DraftRegistration,
+                    receipt.ImageIntake)]))[0];
 
         // A staff forward is de-cluttered on read so existing (write-once) rows
         // are corrected too: the effective sender differs from the transport
@@ -1711,7 +1719,14 @@ internal sealed class EfRetainedMailboxMessageStore(
                     .Select(document => document.Text!.Substring(0, BodyHeadLength))
                     .FirstOrDefault(),
                 item.MailRouteDecision == null ? null : item.MailRouteDecision.PrincipalCode,
-                item.InstructionDraft == null ? null : item.InstructionDraft.VehicleRegistration))
+                item.InstructionDraft == null ? null : item.InstructionDraft.VehicleRegistration,
+                context.ImageIntakes
+                    .Where(intake => intake.OriginReceiptId == item.Id)
+                    .Select(intake => new ImageIntakeRow(
+                        intake.Id,
+                        intake.ImageIntakeReference,
+                        intake.LifecycleState))
+                    .FirstOrDefault()))
             .ToListAsync(cancellationToken);
         var receiptsByToken = receipts.ToDictionary(
             item => item.ExternalReceiptToken,
@@ -1754,28 +1769,6 @@ internal sealed class EfRetainedMailboxMessageStore(
                     item => item.ReceiptId,
                     item => new CurrentIntakeAssociation(item.CaseId, item.Reference, item.IsTriage),
                     cancellationToken);
-        // One batched lookup for the page, keyed on the unique OriginReceiptId
-        // index, so mail that registered a Vehicle images record carries its
-        // reference and current lifecycle state without per-row queries.
-        Dictionary<Guid, ImageIntakeRow> imageIntakes = receiptIds.Length == 0
-            ? []
-            : (await context.ImageIntakes
-                .AsNoTracking()
-                .Where(item => receiptIds.Contains(item.OriginReceiptId))
-                .Select(item => new
-                {
-                    item.OriginReceiptId,
-                    item.Id,
-                    item.ImageIntakeReference,
-                    item.LifecycleState
-                })
-                .ToListAsync(cancellationToken))
-                .ToDictionary(
-                    item => item.OriginReceiptId,
-                    item => new ImageIntakeRow(
-                        item.Id,
-                        item.ImageIntakeReference,
-                        EfImageIntakeStore.ParseState(item.LifecycleState)));
         // One Cases read and one CaseQueries read for the page, never one per row.
         var pageCaseIds = associations.Current.Values.Select(item => item.CaseId)
             .Concat(allocationStates.Values.Where(item => item.CaseId is not null).Select(item => item.CaseId!.Value))
@@ -1861,9 +1854,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 var triageCase = receipt is null
                     ? null
                     : triageCases.GetValueOrDefault(receipt.Id);
-                var imageIntake = receipt is null
-                    ? null
-                    : imageIntakes.GetValueOrDefault(receipt.Id);
+                var imageIntake = receipt?.ImageIntake;
                 // The manual acceptance route writes a CaseIntakeLinks row; the
                 // automatic allocation route records its created case on the
                 // succeeded attempt; a Triage request records the Triage Case it
@@ -1950,7 +1941,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                     Query = messageQuery,
                     ImageIntakeId = imageIntake?.Id,
                     ImageIntakeReference = imageIntake?.Reference,
-                    ImageIntakeState = imageIntake?.State
+                    ImageIntakeState = imageIntake is null
+                        ? null
+                        : EfImageIntakeStore.ParseState(imageIntake.LifecycleState)
                 };
             })
             .ToArray();
@@ -2281,7 +2274,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? EffectiveSenderAddress,
         string? BodyHead,
         string? RoutePrincipalCode = null,
-        string? DraftRegistration = null);
+        string? DraftRegistration = null,
+        ImageIntakeRow? ImageIntake = null);
 
     /// <summary>
     /// The one list-row projection, shared by the page and cursor lists so the
@@ -2332,7 +2326,7 @@ internal sealed class EfRetainedMailboxMessageStore(
 
     private sealed record InboxScopeCountsRow(int AllCount, int NoCaseFoundCount, int DismissedCount);
 
-    private sealed record ImageIntakeRow(Guid Id, string Reference, ImageInitiatedCaseState State);
+    private sealed record ImageIntakeRow(Guid Id, string Reference, string LifecycleState);
 
     private static List<SummaryRow> AddSearchMatches(
         List<SummaryRow> rows,
