@@ -2,6 +2,7 @@ using System.Globalization;
 using CollisionEngineers.MotMileage;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -103,7 +104,7 @@ internal sealed class WorkMileageLedger(
             || !Enum.TryParse<MileageCandidateQualifier>(row.Qualifier, out var qualifier)
             || !Enum.TryParse<MileageCheckOutcome>(decision.CheckOutcome, out var check)) return null;
         return new(row.Id, source, row.Value, WorkMileageWriter.ParseUnit(row.Unit), row.ObservedAtUtc,
-            row.Registration, qualifier, check, row.ArrivedWithInstruction);
+            row.Registration, qualifier, check, row.ArrivedWithInstruction, row.PickOnly);
     }
 
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
@@ -129,9 +130,35 @@ internal sealed class WorkMileageLedger(
         context.WorkMileageEmptyStates.Add(new() { Id = Guid.NewGuid(), WorkId = workId, Reason = reason.ToString(), RecordedAtUtc = now });
 
     internal static void RecordAtCreation(PegasusDbContext context, CaseDataSnapshotEntity snapshot, DateTimeOffset now,
-        string? printedRegistration = null)
+        string? printedRegistration = null, IReadOnlyList<CreationMileageReading>? readings = null)
     {
         var ledger = new WorkMileageLedger(context, snapshot.WorkId, [], []);
+        Guid? pickedId = null;
+        foreach (var reading in readings ?? [])
+        {
+            var id = Guid.NewGuid();
+            if (reading.Picked) pickedId = id;
+            var hasExtractionPolicy = !string.IsNullOrWhiteSpace(snapshot.ExtractionPolicyKey)
+                && snapshot.ExtractionPolicyVersion is not null;
+            var policyKey = hasExtractionPolicy ? snapshot.ExtractionPolicyKey! : snapshot.CompletenessPolicyKey;
+            var policyVersion = hasExtractionPolicy ? snapshot.ExtractionPolicyVersion!.Value : snapshot.CompletenessPolicyVersion;
+            ledger.AddCandidate(new()
+            {
+                Id = id, WorkId = snapshot.WorkId, SourceKind = MileageCandidateSource.Document.ToString(),
+                Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.Document),
+                SourceIdentity = snapshot.OriginIntakeReceiptId!.Value.ToString("D"),
+                DataSourceKind = reading.DataSourceKind, DataSourceLabel = reading.DataSourceLabel,
+                Occurrence = policyKey, Value = reading.Value, Unit = reading.Unit.ToString(),
+                ObservedAtUtc = snapshot.OriginReceivedAtUtc ?? now, Qualifier = reading.Qualifier.ToString(),
+                Registration = printedRegistration, ArrivedWithInstruction = true, PickOnly = true,
+                PolicyKey = policyKey, PolicyVersion = policyVersion
+            });
+            ledger.AppendNext(id, new()
+            {
+                CheckOutcome = MileageCheckOutcome.NotCheckedYet.ToString(), Decision = "Held",
+                DecisionReason = MileageDecisionReason.None.ToString(), DecidedAtUtc = now
+            });
+        }
         var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         if (field is null || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
         {
@@ -157,12 +184,15 @@ internal sealed class WorkMileageLedger(
             SourceIdentity = field.SourceIdentity, DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
             Occurrence = field.PolicyKey, Value = value, Unit = unit.ToString(),
             ObservedAtUtc = observedAt, Qualifier = candidate.Qualifier.ToString(), Registration = candidate.Registration,
-            ArrivedWithInstruction = true, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
+            ArrivedWithInstruction = true, PickedCandidateId = source == MileageCandidateSource.Staff ? pickedId : null,
+            PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
         });
         ledger.AppendNext(candidate.Id, new()
         {
             CheckOutcome = candidate.Check.ToString(),
-            Decision = selected ? "Standing" : "Held", DecisionReason = decision.Reason.ToString(), DecidedAtUtc = now
+            Decision = selected ? "Standing" : "Held",
+            DecisionReason = pickedId is not null && source == MileageCandidateSource.Staff
+                ? MileageDecisionReason.StaffPicked.ToString() : decision.Reason.ToString(), DecidedAtUtc = now
         });
         if (!selected && (unit is not null || value == 0))
         {
@@ -237,6 +267,7 @@ internal sealed class WorkMileageLedger(
             Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = candidate.Source.ToString(), Rank = 1,
             SourceIdentity = actor.SubjectId, Occurrence = operationKey, Value = value, Unit = unit?.ToString(),
             ObservedAtUtc = now, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
+            PickedCandidateId = pickedCandidateId,
             PolicyKey = CaseDataPolicy.EditPolicyKey, PolicyVersion = CaseDataPolicy.EditPolicyVersion
         });
         ledger.AppendNext(candidate.Id, new()
@@ -246,7 +277,8 @@ internal sealed class WorkMileageLedger(
             CheckReason = unavailable ? MileageDecisionReason.LookupUnavailable.ToString() : staffCheck?.Reason.ToString(),
             FloorMiles = staffCheck?.FloorMiles, CeilingMiles = staffCheck?.CeilingMiles, ObservationId = checkedObservationId,
             Decision = value is null ? "Held" : "Standing",
-            DecisionReason = value is null ? MileageDecisionReason.StaffCleared.ToString() : result.Reason.ToString(),
+            DecisionReason = value is null ? MileageDecisionReason.StaffCleared.ToString()
+                : pickedCandidateId is not null ? MileageDecisionReason.StaffPicked.ToString() : result.Reason.ToString(),
             DecidedAtUtc = now
         });
     }

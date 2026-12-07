@@ -434,7 +434,7 @@ internal static class WorkMileageWriter
         foreach (var item in candidates.OrderBy(item => item.ObservedAtUtc))
         {
             var last = decisions.Where(entry => entry.CandidateId == item.Id).OrderByDescending(entry => entry.Sequence).FirstOrDefault();
-            if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)
+            if (item.PickOnly || last is null || !EligibleForSelection(last, includeAfterReportSent: true)
                 || item.DataSourceKind is null || item.DataSourceLabel is null
                 || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
@@ -527,6 +527,40 @@ internal static class WorkMileageWriter
             && IsStaffConfirmed(item));
         var staffUnit = snapshot.Fields.FirstOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && IsStaffConfirmed(item));
+        // A staff pick inherits the selected source's registration on correction.
+        // The staff row must not protect a pick for the old car.
+        if (staffMileage is not null && !CaseDataFieldValues.IsCleared(staffMileage))
+        {
+            var pickLedger = await WorkMileageLedger.LoadAsync(context, snapshot.WorkId, allCandidates, cancellationToken);
+            var staffPick = allCandidates.Find(item => item.SourceKind == nameof(MileageCandidateSource.Staff)
+                && item.PickedCandidateId is not null && pickLedger.Latest(item.Id)?.Decision == "Standing");
+            var picked = staffPick?.PickedCandidateId is { } pickedId
+                ? allCandidates.Find(item => item.Id == pickedId) : null;
+            if (picked is not null && !string.IsNullOrWhiteSpace(picked.Registration)
+                && string.Equals(WorkMileagePolicy.NormalizeRegistration(picked.Registration),
+                    WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal))
+            {
+                var last = pickLedger.Latest(staffPick!.Id)!;
+                pickLedger.StageDecision(new()
+                {
+                    Id = Guid.NewGuid(), CandidateId = staffPick!.Id, Sequence = last.Sequence + 1,
+                    CheckOutcome = last.CheckOutcome, Decision = "Withdrawn",
+                    DecisionReason = MileageDecisionReason.DifferentRegistration.ToString(), DecidedAtUtc = now
+                });
+                var mileageFields = snapshot.Fields.Where(item => item.FieldName is
+                    CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit).ToArray();
+                foreach (var field in mileageFields)
+                {
+                    context.CaseDataFields.Remove(field);
+                    snapshot.Fields.Remove(field);
+                }
+                pickLedger.RecordEmpty(MileageDecisionReason.DifferentRegistration, now);
+                if (sent)
+                    await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, snapshot.Work.CaseId, snapshot.WorkId,
+                        CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+                return;
+            }
+        }
         var wasStaffCleared = staffMileage is not null && CaseDataFieldValues.IsCleared(staffMileage);
         if (wasStaffCleared)
         {
@@ -705,17 +739,6 @@ internal static class WorkMileageWriter
         CaseOdometer.TryParseUnit(value, out var parsed)
             ? parsed == CaseOdometerUnit.Kilometres ? VehicleMileageUnit.Kilometres : VehicleMileageUnit.Miles
             : null;
-
-    public static MileageCandidateQualifier ReportQualifier(long? value, string? raw, bool notReading)
-    {
-        if (value == 0) return MileageCandidateQualifier.Zero;
-        if (value is null) return MileageCandidateQualifier.Blank;
-        if (!notReading) return MileageCandidateQualifier.Reading;
-        if (raw?.Contains("extrapolat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
-        if (raw?.Contains("research", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
-        if (raw?.Contains("estimat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
-        return MileageCandidateQualifier.NotReading;
-    }
 
     // Retired evidence is never selected again, including after later plate
     // corrections. Report-sent evidence may be rechecked but not selected.

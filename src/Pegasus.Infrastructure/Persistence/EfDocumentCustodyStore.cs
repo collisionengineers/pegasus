@@ -1454,7 +1454,7 @@ internal sealed class EfDocumentCustodyStore(
         var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
             new WorkMileageOffer(MileageCandidateSource.Document, reading, unit, CaseDataCodes.IntakeEvidence,
                 version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
-                cameWithInstruction, readingUnit, now, Qualifier: WorkMileageWriter.ReportQualifier(reading, rawText, notReading),
+                cameWithInstruction, readingUnit, now, Qualifier: DocumentMileage.Qualifier(reading, rawText, notReading),
                 RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
         var filled = applied
             ? new Dictionary<string, (string? Before, string? After)>(StringComparer.Ordinal)

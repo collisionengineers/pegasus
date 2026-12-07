@@ -3257,6 +3257,72 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task CreationRetainsOfferedReadingsAndLinksTheStaffPick()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        snapshot.OriginIntakeReceiptId = Guid.NewGuid();
+        var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        mileage.ValueKind = CaseDataCodes.Confirmed;
+        mileage.ConfirmedByActor = "staff";
+        CreationMileageReading[] readings =
+        [
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:first", 50000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, true),
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:second", 70000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, false)
+        ];
+        WorkMileageLedger.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, readings: readings);
+        var candidates = context.WorkMileageCandidates.Local.Where(item => item.WorkId == harness.CaseId).ToArray();
+        var pickOnly = candidates.Where(item => item.PickOnly).ToArray();
+        Assert.Equal(2, pickOnly.Length);
+        var selected = Assert.Single(candidates, item => item.SourceKind == nameof(MileageCandidateSource.Staff));
+        Assert.Equal(Assert.Single(pickOnly, item => item.Value == 50000).Id, selected.PickedCandidateId);
+        var last = Assert.Single(context.WorkMileageDecisions.Local, item => item.CandidateId == selected.Id);
+        Assert.Equal(nameof(MileageDecisionReason.StaffPicked), last.DecisionReason);
+        Assert.All(pickOnly, item => Assert.Contains(context.WorkMileageDecisions.Local,
+            decision => decision.CandidateId == item.Id && decision.Decision == "Held"));
+    }
+
+    [Theory]
+    [InlineData("AB12CDE", true)]
+    [InlineData("BB22BBB", false)]
+    [InlineData(null, false)]
+    public async Task CorrectionWithdrawsOnlyAPickForTheOldRegistration(string? pickedRegistration, bool withdrawn)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var registration = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration && item.ValueKind == CaseDataCodes.Fact);
+        registration.Value = "BB22BBB";
+        var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        mileage.Value = "50000";
+        mileage.ValueKind = CaseDataCodes.Confirmed;
+        mileage.ConfirmedByActor = "staff";
+        var picked = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+            SourceIdentity = "document", Occurrence = "reader", Value = 50000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = pickedRegistration, PolicyKey = "reader"
+        };
+        var staff = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Staff),
+            SourceIdentity = "staff", Occurrence = "pick", Value = 50000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = "staff", PickedCandidateId = picked.Id
+        };
+        context.WorkMileageCandidates.AddRange(picked, staff);
+        context.WorkMileageDecisions.AddRange(
+            new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = picked.Id, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" },
+            new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = staff.Id, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Standing", DecisionReason = nameof(MileageDecisionReason.StaffPicked) });
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", DateTimeOffset.UtcNow, default);
+        Assert.Equal(withdrawn, CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null);
+        Assert.Equal(withdrawn, context.WorkMileageDecisions.Local.Any(item => item.CandidateId == staff.Id && item.Decision == "Withdrawn"));
+        Assert.DoesNotContain(context.WorkMileageEmptyStates.Local, item => item.Reason == nameof(MileageDecisionReason.StaffCleared));
+    }
+
+    [Fact]
     public void InstructionMileageDoesNotTreatTheInstructionPlateAsACompanionPlate()
     {
         InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE",
@@ -3842,8 +3908,11 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(CaseDataSourceKind.VehicleLookup, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
         Assert.Equal(Harness.FixtureMileage, saved.Data.Vehicle.Mileage.Confirmed?.Value);
         await using var context = await harness.Factory.CreateDbContextAsync();
-        Assert.True(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
-            && item.SourceKind == "Staff"));
+        var staff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff");
+        Assert.Equal(lookupId, staff.PickedCandidateId);
+        var lines = await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        Assert.Equal(lookupId, Assert.Single(lines, line => line.Current).CandidateId);
     }
 
     [Fact]
