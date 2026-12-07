@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Encodings.Web;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.AiWork;
@@ -448,10 +449,12 @@ public sealed class UnidentifiedRecordWebTests
         await RecordReadingAsync(baseFactory, second, "MN78PQR", at.AddMinutes(3));
         var conflictingHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", conflictingHtml, StringComparison.Ordinal);
-        Assert.Contains(
-            "id=\"unidentified-register-vrm\" class=\"mono\" name=\"vehicleRegistration\" value=\"\"",
+        var conflictingInput = Regex.Match(
             conflictingHtml,
-            StringComparison.Ordinal);
+            "<input[^>]*id=\"unidentified-register-vrm\"[^>]*>",
+            RegexOptions.CultureInvariant);
+        Assert.True(conflictingInput.Success);
+        Assert.DoesNotContain("value=\"", conflictingInput.Value, StringComparison.Ordinal);
     }
 
     private static WhatsAppMessageInput Message(string id, string chatJid, DateTimeOffset at, string sender) =>

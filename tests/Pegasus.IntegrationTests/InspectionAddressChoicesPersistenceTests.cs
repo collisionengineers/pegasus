@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -369,18 +371,24 @@ public sealed class InspectionAddressChoicesPersistenceTests
             .ClaimAsync(new(caseId, version, admin, $"src-addr-lease:{caseId:N}"), CancellationToken.None);
         using var client = IntakeWebDriver.CreateClient(factory);
         var htmlWithNotice = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var decodedWithNotice = WebUtility.HtmlDecode(htmlWithNotice);
         Assert.Contains(
             "value=\"ImageSourceLocation\" data-address=\"42 Yard Way, S1 2AB\"",
             htmlWithNotice,
             StringComparison.Ordinal);
-        Assert.Contains("Image Source · Hallam Claims (Claim Source)", htmlWithNotice, StringComparison.Ordinal);
+        Assert.Contains("Image Source · Hallam Claims (Claim Source)", decodedWithNotice, StringComparison.Ordinal);
         Assert.Contains(
             "value=\"ImageSourceLocation\" data-address=\"12 Oak Lane, OL1 3QR\"",
             htmlWithNotice,
             StringComparison.Ordinal);
-        Assert.Contains("Image Source · Oakwood Repairs (Repairer)", htmlWithNotice, StringComparison.Ordinal);
+        Assert.Contains("Image Source · Oakwood Repairs (Repairer)", decodedWithNotice, StringComparison.Ordinal);
         Assert.Contains("data-inspection-image-source-notice", htmlWithNotice, StringComparison.Ordinal);
-        Assert.DoesNotContain("Mail Insurer Ltd", htmlWithNotice[htmlWithNotice.IndexOf("id=\"section-inspection\"", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        var inspectionSection = Regex.Match(
+            decodedWithNotice,
+            "<section[^>]*id=\"section-inspection\"[^>]*>.*?</section>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(inspectionSection.Success);
+        Assert.DoesNotContain("Mail Insurer Ltd", inspectionSection.Value, StringComparison.Ordinal);
 
         // Once staff save one of the Image Source addresses onto the Case, the differing notice disappears.
         await services.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
@@ -408,7 +416,7 @@ public sealed class InspectionAddressChoicesPersistenceTests
             CancellationToken.None);
         var htmlAfterChoosing = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
         Assert.DoesNotContain("data-inspection-image-source-notice", htmlAfterChoosing, StringComparison.Ordinal);
-        Assert.Contains("Image Source · Hallam Claims (Claim Source)", htmlAfterChoosing, StringComparison.Ordinal);
+        Assert.Contains("Image Source · Hallam Claims (Claim Source)", WebUtility.HtmlDecode(htmlAfterChoosing), StringComparison.Ordinal);
     }
 
     private static WhatsAppMessageInput WhatsAppPhoto(string id, string chatJid, DateTimeOffset at) =>
