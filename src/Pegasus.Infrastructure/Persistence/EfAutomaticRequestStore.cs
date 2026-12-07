@@ -310,9 +310,12 @@ internal sealed class EfAutomaticRequestStore(
             .Where(item => item.OperationKey == operationKey)
             .Select(item => item.AttemptCount)
             .SingleOrDefaultAsync(cancellationToken);
+        // The files are read only while the wait still counts them: once the
+        // ten checks are spent the policy ignores the answer, so it is not asked.
         return target with
         {
-            DocumentsUnread = await HasUnreadDocumentsAsync(context, workflow, cancellationToken),
+            DocumentsUnread = attempts < AutomaticRequestPolicy.ReadingWaitLimit
+                && await HasUnreadDocumentsAsync(context, workflow, cancellationToken),
             ReadingWaits = attempts,
         };
     }
@@ -372,13 +375,14 @@ internal sealed class EfAutomaticRequestStore(
                 .ToListAsync(cancellationToken);
         }
 
+        // The receipt's files, read once for the photograph check and the hashes.
+        var receiptAssets = await context.Set<IntakeAssetEntity>().AsNoTracking()
+            .Where(asset => asset.IntakeReceiptId == receiptId)
+            .Select(asset => new { asset.Id, asset.ContentHash })
+            .ToListAsync(cancellationToken);
         if (unfinishedPhotos.Count > 0)
         {
-            var originAssets = (await context.IntakeAssets.AsNoTracking()
-                    .Where(asset => asset.IntakeReceiptId == receiptId)
-                    .Select(asset => asset.Id)
-                    .ToListAsync(cancellationToken))
-                .ToHashSet();
+            var originAssets = receiptAssets.Select(asset => asset.Id).ToHashSet();
             foreach (var key in unfinishedPhotos)
             {
                 if (EfDashboardPhotoWorkStore.TryParseKey(key, out var keyCaseId, out var assetId)
@@ -390,11 +394,8 @@ internal sealed class EfAutomaticRequestStore(
             }
         }
 
-        var hashes = (await context.Set<IntakeAssetEntity>().AsNoTracking()
-                .Where(asset => asset.IntakeReceiptId == receiptId)
-                .Select(asset => asset.ContentHash)
-                .ToListAsync(cancellationToken))
-            .Select(hash => hash.Trim().ToLowerInvariant())
+        var hashes = receiptAssets
+            .Select(asset => asset.ContentHash.Trim().ToLowerInvariant())
             .Distinct(StringComparer.Ordinal)
             .ToList();
         if (hashes.Count == 0)
