@@ -594,15 +594,9 @@ internal static class WorkMileageWriter
             foreach (var item in remaining)
             {
                 var last = decisions.Find(decision => decision.CandidateId == item.Id);
-                if (last is null || !EligibleForSelection(last)
-                    || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
-                    || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
-                    || !Enum.TryParse<MileageCheckOutcome>(last.CheckOutcome, out var check))
-                {
-                    continue;
-                }
-                eligible.Add(new(item.Id, source, item.Value, ParseUnit(item.Unit), item.ObservedAtUtc,
-                    item.Registration, qualifier, check, item.ArrivedWithInstruction));
+                if (last is null || !EligibleForSelection(last)) continue;
+                var rebuilt = WorkMileageLedger.Rebuild(item, last);
+                if (rebuilt is not null) eligible.Add(rebuilt);
             }
             var decision = WorkMileagePolicy.Decide(new(null, false, false, current, StaffUnit: ParseUnit(staffUnit?.Value)),
                 eligible, static (left, right) => MotMileagePackage.Agrees(left, right, null));
