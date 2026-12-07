@@ -397,14 +397,15 @@ public sealed class PchInstructionExtractionPolicyTests
             policy.Variants.Select(variant => variant.Key));
         Assert.Equal(4, policy.DocumentProfileVersion);
         Assert.Equal(
-            [
-                "URGENT NEW INSTRUCTION (Connexus Audit Report)",
-                "URGENT NEW INSTRUCTION (Total Claims Solutions)"
-            ],
-            policy.AlternativeSignatures.Select(signature => signature.RequiredSignals[0]));
+            ["URGENT NEW INSTRUCTION (Connexus Audit Report)", "Registration No:", "Vehicle Make:"],
+            policy.AlternativeSignatures[0].RequiredSignals);
+        Assert.Equal(["Registration No:", "Vehicle Make:"], policy.AlternativeSignatures[1].RequiredSignals);
+        Assert.Equal(
+            ["URGENT NEW INSTRUCTION (Total Claims Solutions)"],
+            policy.AlternativeSignatures[1].RequiredHeadings);
+        Assert.Equal(2, policy.AlternativeSignatures.Count);
         Assert.All(policy.AlternativeSignatures, signature =>
         {
-            Assert.Equal(["Registration No:", "Vehicle Make:"], signature.RequiredSignals.Skip(1));
             Assert.Equal(
                 ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"],
                 signature.NegativeSignals);

@@ -24,8 +24,7 @@ public sealed class PchMailClassificationTests
     public void TheTotalClaimsInspectionRequestIsAnInspectionAndAudit()
     {
         var read = Read(PchInstructionExtractionPolicyTests.TotalClaimsInstruction);
-        var selection = new InstructionExtractionPolicySelector([new PchInstructionExtractionPolicy()])
-            .Select(read, InstructionDocumentSignature.InstructionRole);
+        var selection = Select(read);
         Assert.Equal(InstructionPolicySelectionOutcome.Selected, selection.Outcome);
 
         var result = Classify(read, selection.InstructionContent);
@@ -77,6 +76,55 @@ public sealed class PchMailClassificationTests
         Assert.Equal(CaseType.Audit, result.CaseType);
         Assert.NotNull(result.StandaloneAuditReport);
     }
+
+    [Fact]
+    public void ATitleMentionedInASentenceDoesNotSelectTheTotalClaimsForm()
+    {
+        var read = Read(
+            "Please do not inspect; the old form was headed URGENT NEW INSTRUCTION (Total Claims Solutions)\n"
+            + "Vehicle Make: BMW X6\n"
+            + "Registration No: F11RWC");
+
+        Assert.Equal(InstructionPolicySelectionOutcome.NotApplicable, Select(read).Outcome);
+    }
+
+    [Fact]
+    public void AnAuditFormsOwnInspectionWordingDoesNotCompeteWithIt()
+    {
+        var read = Read(AuditRequest);
+
+        var result = Classify(read, Select(read).InstructionContent);
+
+        Assert.Equal(CaseType.Audit, result.CaseType);
+    }
+
+    [Fact]
+    public void ASeparateInspectionRequestBesideAnAuditRequestSelectsNoType()
+    {
+        var audit = Read(AuditRequest);
+        var read = audit with
+        {
+            Content =
+            [
+                .. audit.Content,
+                new(
+                    IntakeEvidenceSource.DocumentContent,
+                    "pch.eml, attachment Second Inspection Request.DOC",
+                    PchInstructionExtractionPolicyTests.TotalClaimsInstruction)
+            ]
+        };
+        var selection = Select(read);
+        Assert.Equal(2, selection.InstructionContent.Count);
+
+        var result = Classify(read, selection.InstructionContent);
+
+        Assert.Equal(MailClassificationOutcome.Unclassified, result.Outcome);
+        Assert.Null(result.CaseType);
+    }
+
+    private static InstructionPolicySelection Select(IntakeSourceReadResult read) =>
+        new InstructionExtractionPolicySelector([new PchInstructionExtractionPolicy()])
+            .Select(read, InstructionDocumentSignature.InstructionRole);
 
     private static MailClassificationResult Classify(
         IntakeSourceReadResult read, IReadOnlyList<IntakeContentFragment> instructionContent) =>

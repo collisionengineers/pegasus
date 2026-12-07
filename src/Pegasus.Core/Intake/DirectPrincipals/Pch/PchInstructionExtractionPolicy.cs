@@ -126,11 +126,15 @@ public sealed partial class PchInstructionExtractionPolicy
             ["URGENT NEW INSTRUCTION (Connexus Audit Report)", "Registration No:", "Vehicle Make:"],
             ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"]),
         // The inspection request of the same form (#2480). "Performance Car
-        // Hire" is in its footer, which is a story of its own.
+        // Hire" is in its footer, which is a story of its own. Its title must
+        // stand as a heading: a note that mentions the title is not the form.
         new(
             InstructionDocumentSignature.InstructionRole,
-            ["URGENT NEW INSTRUCTION (Total Claims Solutions)", "Registration No:", "Vehicle Make:"],
+            ["Registration No:", "Vehicle Make:"],
             ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"])
+        {
+            RequiredHeadings = ["URGENT NEW INSTRUCTION (Total Claims Solutions)"]
+        }
     ];
 
     public IReadOnlyList<InstructionTemplateVariant> Variants => TemplateVariants;

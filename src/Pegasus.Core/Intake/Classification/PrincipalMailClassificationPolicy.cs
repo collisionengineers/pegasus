@@ -298,9 +298,19 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var standaloneUlaAudit = PrincipalCode == UlaInstructionExtractionPolicy.SupportedPrincipalCode
             && texts.Length > 0;
         var isPch = PrincipalCode == PchInstructionExtractionPolicy.SupportedPrincipalCode;
-        var audit = standaloneUlaAudit
-            || (isPch
-                && texts.Any(text => text.Contains("NEW INSTRUCTION (Connexus Audit Report)", StringComparison.OrdinalIgnoreCase)));
+        // Each selected document is its own request. A Connexus Audit form's
+        // footer asks to inspect the vehicle it audits; it says nothing about
+        // another document's request in the same mail.
+        var requests = instructionContent
+            .GroupBy(fragment => InstructionExtractionPolicySelector.DocumentIdentity(fragment.SourceLabel), StringComparer.Ordinal)
+            .Select(document => document
+                .Select(fragment => StaffForwardBodyCleaner.SplitForwardedHeader(fragment.Text).Body)
+                .ToArray())
+            .Select(document => (Texts: document, IsAudit: standaloneUlaAudit
+                || (isPch && document.Any(text =>
+                    text.Contains("NEW INSTRUCTION (Connexus Audit Report)", StringComparison.OrdinalIgnoreCase)))))
+            .ToArray();
+        var audit = requests.Any(request => request.IsAudit);
         var creditRepair = isPch
             && texts.Any(text => text.Contains("CREDIT REPAIR", StringComparison.OrdinalIgnoreCase)
                 && text.Contains("Inspection Request", StringComparison.OrdinalIgnoreCase));
@@ -310,7 +320,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         // desktop inspection; Countrywide's is the request its e-mail opens
         // with; Parkers Solicitors' is its letter's instructing sentence to
         // prepare a Desktop Report.
-        var inspection = creditRepair || (!audit && texts.Any(text =>
+        var inspection = creditRepair || requests.Where(request => !request.IsAudit).SelectMany(request => request.Texts).Any(text =>
             ExplicitInspectionRequestRegex().IsMatch(text)
             || (PrincipalCode == "DFD" && text.Contains("Engineer instruction request", StringComparison.OrdinalIgnoreCase))
             || (PrincipalCode == "FW" && text.Contains("New INSTRUCTIONS:", StringComparison.OrdinalIgnoreCase))
@@ -321,7 +331,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             || (PrincipalCode == ParkersInstructionExtractionPolicy.SupportedPrincipalCode
                 && ParkersDesktopReportRegex().IsMatch(text))
             || (PrincipalCode == PhouseInstructionExtractionPolicy.SupportedPrincipalCode
-                && text.Contains("will be doing a DESKTOP INSPECTION", StringComparison.OrdinalIgnoreCase))));
+                && text.Contains("will be doing a DESKTOP INSPECTION", StringComparison.OrdinalIgnoreCase)));
         // In-Reply-To and References establish reply context and a RE: subject
         // is only the fallback. A RE: subject on a message that carries
         // neither header does not stop an instruction that proves its work:
@@ -348,7 +358,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         if (audit && inspection)
         {
             return MailClassificationResult.Unclassified(predicates,
-                "Separate Audit and credit-repair requests compete; no work type is selected. Candidates: audit, inspection.", Key, Version);
+                "Separate Audit and inspection requests compete; no work type is selected. Candidates: audit, inspection_and_audit.", Key, Version);
         }
         return MailClassificationResult.Classified(
             MailCategory.NewInstruction,

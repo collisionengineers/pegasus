@@ -268,8 +268,8 @@ the first evaluation and reused on every replay.
 | CW | E-mail saying "arrange a physical inspection", "arrange a desktop inspection" or "prepare a desktop report" (any case) | Inspection |
 | PHOUSE | Letter saying the engineers "will be doing a DESKTOP INSPECTION"; without it the letter waits for staff | Inspection |
 | PARKERS | Letter instructing to prepare a Desktop Report ("we write to instruct you to prepare a Desktop Report…") (any case) | Inspection |
-| PCH | "NEW INSTRUCTION (Connexus Audit Report)" beats the generic inspection footer | standalone Audit |
-| PCH | Every other inspection request: an explicit request to inspect or examine, or "CREDIT REPAIR" with "Inspection Request". "CREDIT REPAIR" with an Audit request as well competes with it and nothing is chosen | Inspection + Audit |
+| PCH | "NEW INSTRUCTION (Connexus Audit Report)" beats the generic inspection footer of the same document | standalone Audit |
+| PCH | Every other inspection request: an explicit request to inspect or examine, or "CREDIT REPAIR" with "Inspection Request". An Audit request beside "CREDIT REPAIR", or beside a separate document's inspection request, competes with it and nothing is chosen | Inspection + Audit |
 | ULA | Every selected letter, by its signature alone; it has no original report | standalone Audit |
 | BLACK | "Please accept this correspondence as formal instructions to inspect our clients vehicle…" | Inspection |
 | OAK | "Please arrange an inspection of my client's vehicle as soon as possible" | Inspection |
@@ -354,8 +354,9 @@ in each policy.
   the template. Where the firm's name is only in the footer, which is read
   apart from the body, the body is known by its heading: "URGENT NEW
   INSTRUCTION (Connexus Audit Report)" or "URGENT NEW INSTRUCTION (Total
-  Claims Solutions)". A body with neither a firm name nor one of those
-  headings matches no profile.
+  Claims Solutions)". The Total Claims Solutions heading counts only on a line
+  of its own. A body with neither a firm name nor one of those headings
+  matches no profile.
 - **Porter Wood Law (PW).** The attached letter, Word or PDF, is known by the
   firm's name with its "Our Client:", "Vehicle Details" and "Reg. No" rows. Its
   rows are read with or without their colon. It gives no inspection address.
