@@ -317,8 +317,10 @@ internal static class WorkMileageWriter
         }
         if (field is not null && standing is not null)
         {
-            var retained = savedCandidates.FindLast(item => item.SourceIdentity == field.SourceIdentity
+            var matches = savedCandidates.FindAll(item => item.SourceIdentity == field.SourceIdentity
                 && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
+            var retained = matches.FindLast(item => all.Exists(eligible => eligible.Id == item.Id))
+                ?? matches.FindLast(static _ => true);
             if (retained is not null)
             {
                 standing = all.Find(item => item.Id == retained.Id);
@@ -642,9 +644,17 @@ internal static class WorkMileageWriter
             : await context.WorkMileageDecisions.AsNoTracking()
                 .Where(item => candidateIds.Contains(item.CandidateId))
                 .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
+        var sent = await WorkMileageSentBoundary.HasSentReportAsync(
+            context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken);
+        var acceptedAtCorrection = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         foreach (var candidate in candidates)
         {
-            if (string.IsNullOrWhiteSpace(candidate.Registration)
+            if ((sent && acceptedAtCorrection is not null
+                    && candidate.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
+                    && candidate.SourceIdentity == acceptedAtCorrection.SourceIdentity
+                    && candidate.Value?.ToString(CultureInfo.InvariantCulture) == acceptedAtCorrection.Value
+                    && (candidate.DataSourceKind is null || candidate.DataSourceKind == acceptedAtCorrection.SourceKind))
+                || string.IsNullOrWhiteSpace(candidate.Registration)
                 || !string.Equals(Normalize(candidate.Registration), Normalize(before), StringComparison.Ordinal))
             {
                 continue;
@@ -696,8 +706,6 @@ internal static class WorkMileageWriter
         }
         WorkMileageCandidateEntity? selected = null;
         WorkMileageDecisionEntity? selectedLast = null;
-        var sent = await WorkMileageSentBoundary.HasSentReportAsync(
-            context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken);
         if (sent && !wasStaffCleared)
         {
             var accepted = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
