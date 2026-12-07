@@ -726,7 +726,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     private static readonly string[] ConnexusSupplementaryReport =
     [
         "Engineer Repairable Report - Supplementary Report",
-        "Our Ref: 48450/2 Roadworthy: No Connexus Vehicle Assessors"
+        "Our Ref: 48450/1 Roadworthy: No Connexus Vehicle Assessors"
     ];
 
     private static TestEmail ReportFollowUp(params (string FileName, string[] Lines)[] reports) =>
