@@ -267,6 +267,7 @@ internal sealed class WorkMileageLedger(
             Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = candidate.Source.ToString(), Rank = 1,
             SourceIdentity = actor.SubjectId, Occurrence = operationKey, Value = value, Unit = unit?.ToString(),
             ObservedAtUtc = now, Qualifier = candidate.Qualifier.ToString(), Registration = registration,
+            PickedCandidateId = pickedCandidateId,
             PolicyKey = CaseDataPolicy.EditPolicyKey, PolicyVersion = CaseDataPolicy.EditPolicyVersion
         });
         ledger.AppendNext(candidate.Id, new()
@@ -276,7 +277,8 @@ internal sealed class WorkMileageLedger(
             CheckReason = unavailable ? MileageDecisionReason.LookupUnavailable.ToString() : staffCheck?.Reason.ToString(),
             FloorMiles = staffCheck?.FloorMiles, CeilingMiles = staffCheck?.CeilingMiles, ObservationId = checkedObservationId,
             Decision = value is null ? "Held" : "Standing",
-            DecisionReason = value is null ? MileageDecisionReason.StaffCleared.ToString() : result.Reason.ToString(),
+            DecisionReason = value is null ? MileageDecisionReason.StaffCleared.ToString()
+                : pickedCandidateId is not null ? MileageDecisionReason.StaffPicked.ToString() : result.Reason.ToString(),
             DecidedAtUtc = now
         });
     }
