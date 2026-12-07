@@ -16,9 +16,7 @@
     var listedOpenTasks = next?.TakeoverTask is { } activeTakeover
         ? openTasks.Where(task => task.Id != activeTakeover.Id).ToArray()
         : openTasks;
-    var suggestsAuditBeside = CaseNextAction.SuggestsBeside(next, Model.SuggestsCreateAudit);
     var drawsNextAction = next is not null
-        || suggestsAuditBeside
         || Model.AiDrafts.Count > 0
         || Model.Case!.CancellationMessageId is not null
         || staleGeneration
@@ -523,14 +521,6 @@
                             }
                         </div>
                     }
-                }
-                @if (suggestsAuditBeside)
-                {
-                    @* Core's suggestion (operator, 7 December 2026): Create audit
-                       beside whatever the step is, which stays as it is. *@
-                    <div class="next-step" data-next-audit-suggestion>
-                        @{ CreateAuditControl(); }
-                    </div>
                 }
                 @if (listedOpenTasks.Count > 0)
                 {
