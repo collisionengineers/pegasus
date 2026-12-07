@@ -3275,13 +3275,17 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         if (!snapshot.Fields.Contains(confirmation)) snapshot.Fields.Add(confirmation);
         CreationMileageReading[] readings =
         [
-            new(CaseDataCodes.IntakeEvidence, "PdfContent:first", 50000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, true, null),
-            new(CaseDataCodes.IntakeEvidence, "PdfContent:second", 70000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, false, null)
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:first", 50000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, true, "AB12CDE"),
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:second", 70000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, false, "BB22BBB"),
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:third", 80000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, false, null)
         ];
         WorkMileageLedger.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, readings: readings);
         var candidates = context.WorkMileageCandidates.Local.Where(item => item.WorkId == harness.CaseId).ToArray();
         var pickOnly = candidates.Where(item => item.PickOnly).ToArray();
-        Assert.Equal(2, pickOnly.Length);
+        Assert.Equal(3, pickOnly.Length);
+        Assert.Equal("AB12CDE", Assert.Single(pickOnly, item => item.Value == 50000).Registration);
+        Assert.Equal("BB22BBB", Assert.Single(pickOnly, item => item.Value == 70000).Registration);
+        Assert.Null(Assert.Single(pickOnly, item => item.Value == 80000).Registration);
         var selected = Assert.Single(candidates, item => item.SourceKind == nameof(MileageCandidateSource.Staff));
         Assert.Equal(Assert.Single(pickOnly, item => item.Value == 50000).Id, selected.PickedCandidateId);
         var last = Assert.Single(context.WorkMileageDecisions.Local, item => item.CandidateId == selected.Id);

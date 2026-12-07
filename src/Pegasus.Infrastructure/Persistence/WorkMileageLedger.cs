@@ -176,7 +176,7 @@ internal sealed class WorkMileageLedger(
                 DataSourceKind = reading.DataSourceKind, DataSourceLabel = reading.DataSourceLabel,
                 Occurrence = occurrence, Value = reading.Value, Unit = reading.Unit.ToString(),
                 ObservedAtUtc = snapshot.OriginReceivedAtUtc ?? now, Qualifier = reading.Qualifier.ToString(),
-                Registration = printedRegistration, ArrivedWithInstruction = true, PickOnly = true,
+                Registration = reading.Registration, ArrivedWithInstruction = true, PickOnly = true,
                 PolicyKey = policyKey, PolicyVersion = policyVersion
             });
             ledger.AppendNext(id, new()
