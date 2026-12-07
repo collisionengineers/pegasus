@@ -122,6 +122,18 @@ public sealed class EstablishedIntakeRepairerTests
     }
 
     [Fact]
+    public void TheWordsEitherSideOfAnAddressDoNotJoinIntoARepairersName()
+    {
+        var alphaBeta = Repairer("Alpha Beta", "AX");
+        var gamma = Repairer("Gamma", "AX");
+
+        var established = EstablishedIntakeRepairer.For(
+            [], [alphaBeta, gamma], "AX", "Alpha desk@example.com Beta; Gamma");
+
+        Assert.Same(gamma, established?.Repairer);
+    }
+
+    [Fact]
     public void TwoLinkedRepairersTheTextNamesGiveNone()
     {
         Assert.Null(EstablishedIntakeRepairer.For(

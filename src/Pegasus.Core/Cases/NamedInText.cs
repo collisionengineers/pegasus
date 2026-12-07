@@ -10,7 +10,7 @@ namespace Pegasus.Core.Cases;
 /// Claims" names the contact "CarClaims"; the Claim Source fill in
 /// <see cref="NameKey"/>, which also ignores punctuation, "&amp;"/"and" and
 /// Ltd/Limited. Neither reads an e-mail address or a web address in the text
-/// (<see cref="WithoutAddresses"/>). Report sending rules do not read the
+/// (<see cref="SplitAtAddresses"/>). Report sending rules do not read the
 /// instruction's text.
 /// </summary>
 public static partial class NamedInText
@@ -39,20 +39,25 @@ public static partial class NamedInText
     }
 
     /// <summary>
-    /// <paramref name="text"/> with its e-mail addresses and web addresses
-    /// replaced by a space: "desk@ensurance-claims.co.uk",
-    /// "https://www.ensurance-claims.co.uk/x", "www.ensurance-claims.co.uk"
-    /// and "ensurance-claims.co.uk" are where a business is reached, not a
-    /// contact the instruction names, but their letters read as one once
-    /// punctuation is ignored. A bare address is one ending in a common
-    /// domain suffix (co.uk, org.uk, uk, com, net, org, eu, ie, info), so a
-    /// name with a stop in it ("M.a Bodyshop", "St.Albans Garage") stays a
-    /// name.
+    /// <paramref name="text"/> cut at each e-mail address and web address it
+    /// holds, which are where a business is reached and not a contact the
+    /// instruction names: "ensurance-claims.co.uk" reads as the name
+    /// "Ensurance Claims" once punctuation is ignored. A name is looked for in
+    /// each piece alone, so the words either side of an address never join
+    /// into a name. These count as an address, and nothing else does:
+    /// an e-mail address (text, "@", a domain ending in 2 or more letters);
+    /// a web address starting "http://", "https://" or "www."; and a bare
+    /// domain, an unspaced token of dot-separated labels of letters, digits
+    /// and hyphens whose last label is 2 or more letters and which is written
+    /// either wholly in lower case ("quaysidemotors.com", "ensurance.ltd") or
+    /// with a hyphen in it ("ENSURANCE-CLAIMS.CO.UK"). A capitalised name
+    /// with a stop in it ("St.Albans Garage", "M.a Bodyshop", "A.EU", "X.COM")
+    /// has neither mark, so it stays a name.
     /// </summary>
-    public static string WithoutAddresses(string text)
+    public static IReadOnlyList<string> SplitAtAddresses(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return AddressRegex().Replace(text, " ");
+        return AddressRegex().Split(text);
     }
 
     /// <summary>
@@ -107,9 +112,10 @@ public static partial class NamedInText
             return null;
         }
 
-        var keyedText = key(WithoutAddresses(text));
+        var keyedPieces = SplitAtAddresses(text).Select(key).ToArray();
         var named = activeContacts
-            .Where(contact => contact.IsLinkedTo(principalCode) && Names(keyedText, contact.Name, key))
+            .Where(contact => contact.IsLinkedTo(principalCode)
+                && keyedPieces.Any(piece => Names(piece, contact.Name, key)))
             .Take(2)
             .ToArray();
         return named.Length == 1 ? named[0] : null;
@@ -117,9 +123,10 @@ public static partial class NamedInText
 
     [GeneratedRegex(
         @"[^\s@<>()\[\]""',;:]+@[^\s@<>()\[\]""',;]+\.[A-Za-z]{2,}"
-            + @"|(?:https?://|www\.)[^\s<>()\[\]""',;]+"
-            + @"|(?<![\p{L}\p{N}@.\-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}\-]*[\p{L}\p{N}])?\.)+(?:co\.uk|org\.uk|uk|com|net|org|eu|ie|info)(?![\p{L}\p{N}\-])(?:/[^\s<>()\[\]""',;]*)?",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            + @"|(?i:https?://|www\.)[^\s<>()\[\]""',;]+"
+            + @"|(?<![\p{L}\p{N}@.\-])(?:[\p{Ll}\p{N}\-]+\.)+\p{Ll}{2,}(?![\p{L}\p{N}\-])"
+            + @"|(?<![\p{L}\p{N}@.\-])(?=[\p{L}\p{N}.]*-)(?:[\p{L}\p{N}\-]+\.)+\p{L}{2,}(?![\p{L}\p{N}\-])",
+        RegexOptions.CultureInvariant,
         100)]
     private static partial Regex AddressRegex();
 }

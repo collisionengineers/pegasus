@@ -23,6 +23,8 @@ public sealed class EstablishedIntakeClaimSourceTests
     private static readonly ContactChoice Recovery = Source("RTA Recovery & Storage", null, "OAK");
     private static readonly ContactChoice Connexus = Source("Connexus", null, "PCH");
     private static readonly ContactChoice EnsuranceClaims = Source("Ensurance Claims", "desk@ensurance-claims.example", "PCH");
+    private static readonly ContactChoice AlphaBeta = Source("Alpha Beta", null, "PCH");
+    private static readonly ContactChoice Gamma = Source("Gamma", null, "PCH");
     private static readonly ContactChoice Albans = Source("St.Albans Garage", null, "PCH");
     private static readonly ContactChoice Sons = Source("Smith and Sons Limited", null, "OAK");
 
@@ -191,6 +193,9 @@ public sealed class EstablishedIntakeClaimSourceTests
     [InlineData("www", "Introduced by Connexus (www.ensurance-claims.co.uk).")]
     [InlineData("bare-domain", "Introduced by Connexus, ensurance-claims.co.uk")]
     [InlineData("capitals", "INTRODUCED BY CONNEXUS. DESK@ENSURANCE-CLAIMS.CO.UK")]
+    [InlineData("bare-ltd", "Introduced by Connexus, ensurance-claims.ltd")]
+    [InlineData("bare-co", "Introduced by Connexus, ensurance-claims.co")]
+    [InlineData("bare-capitals", "INTRODUCED BY CONNEXUS, ENSURANCE-CLAIMS.CO.UK")]
     public void AnAddressInTheTextNamesNoClaimSourceBesideTheOneItNames(string row, string text)
     {
         Assert.NotEmpty(row);
@@ -221,6 +226,34 @@ public sealed class EstablishedIntakeClaimSourceTests
             [], null, null, [Connexus, EnsuranceClaims], "PCH", "Ensurance Claims, desk@ensurance-claims.co.uk");
 
         Assert.Same(EnsuranceClaims, established?.ClaimSource);
+    }
+
+    /// <summary>
+    /// The words either side of an address do not join into a name: "Alpha"
+    /// and "Beta" are not the contact "Alpha Beta" for being on either side
+    /// of an address.
+    /// </summary>
+    [Fact]
+    public void TheWordsEitherSideOfAnAddressDoNotJoinIntoAName()
+    {
+        var established = EstablishedIntakeClaimSource.For(
+            [], null, null, [AlphaBeta, Gamma], "PCH", "Alpha desk@example.com Beta; Gamma");
+
+        Assert.Same(Gamma, established?.ClaimSource);
+    }
+
+    [Theory]
+    [InlineData("initials", "M A Bodyshop", "Introduced by M.a Bodyshop Ltd., ensurance-claims.co.uk")]
+    [InlineData("capitalised-suffix-word", "A.EU Garage", "Introduced by A.EU Garage, ensurance-claims.co.uk")]
+    [InlineData("capitalised-com", "X.COM Ltd", "Introduced by X.COM Ltd, ensurance-claims.co.uk")]
+    public void ANameWithACapitalisedStopInItIsNotTakenForAnAddress(string row, string name, string text)
+    {
+        Assert.NotEmpty(row);
+        var contact = Source(name, null, "PCH");
+
+        var established = EstablishedIntakeClaimSource.For([], null, null, [contact, EnsuranceClaims], "PCH", text);
+
+        Assert.Same(contact, established?.ClaimSource);
     }
 
     [Fact]

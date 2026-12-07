@@ -175,11 +175,18 @@ Bodyshop" and "MA BODYSHOP LIMITED" share one key, as do "Smith & Sons" and
 "Smith and Sons".
 
 An e-mail address or web address in the text names no contact, in either
-fill: "desk@ensurance-claims.co.uk", "www.ensurance-claims.co.uk" and
-"ensurance-claims.co.uk" are where a business is reached, so they are read
-out of the text before it is compared. A bare address is one ending in
-co.uk, org.uk, uk, com, net, org, eu, ie or info; a name with a stop in it
-("M.a Bodyshop", "St.Albans Garage") is still a name.
+fill: "desk@ensurance-claims.co.uk" and "ensurance-claims.co.uk" are where a
+business is reached, though their letters read as the name "Ensurance
+Claims" once punctuation is ignored. The text is cut at each address and a
+name is looked for in each piece alone, so the words either side of an
+address never join into a name. An address is an e-mail address (an "@" and
+a domain ending in 2 or more letters); a web address starting "http://",
+"https://" or "www."; or a bare domain, an unspaced token of dot-separated
+labels of letters, digits and hyphens whose last label is 2 or more letters
+and which is written wholly in lower case ("quaysidemotors.com") or with a
+hyphen in it ("ENSURANCE-CLAIMS.CO.UK"). A capitalised name with a stop in it
+("M.a Bodyshop", "St.Albans Garage", "A.EU") has neither mark and stays a
+name.
 
 Its Repairer is, in order:
 
