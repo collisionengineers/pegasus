@@ -93,6 +93,36 @@ public sealed class CaseSectionQueryValidationTests
     }
 
     /// <summary>
+    /// The mileage list is drawn only in the edit session of the member of
+    /// staff holding the Case's lease, so only that page reads it: a read-only
+    /// page, or one whose Case another holds, sends no statement for it.
+    /// </summary>
+    [Theory]
+    [InlineData("no lease", 0)]
+    [InlineData("own lease", 1)]
+    [InlineData("other's lease", 0)]
+    public async Task OnlyTheLeaseHoldersVehicleSectionReadsTheMileageList(string lease, int reads)
+    {
+        var caseId = Guid.NewGuid();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var holder = lease == "own lease" ? actor.SubjectId : Guid.NewGuid().ToString("D");
+        var frame = Frame(caseId) with
+        {
+            ActiveEditLease = lease == "no lease"
+                ? null
+                : new CaseEditLeaseSnapshot(holder, actor.Kind, DateTimeOffset.UnixEpoch.AddYears(80), "lease-key")
+        };
+        var data = new CountingMileageSources();
+
+        var section = await new GetCaseVehicleSection(
+                new RecordingStore(), new EmptyWorkspace(), data, new EmptyVehicleEvidence())
+            .ExecuteAsync(new(caseId, actor, Data: Data(caseId), Frame: frame), CancellationToken.None);
+
+        Assert.NotNull(section);
+        Assert.Equal(reads, data.SourceReads);
+    }
+
+    /// <summary>
     /// A lazy vehicle or valuation body needs the section frame and the
     /// workspace, and neither needs the other, so the workspace read starts
     /// while the frame read is still outstanding (B3-03).
@@ -518,6 +548,22 @@ public sealed class CaseSectionQueryValidationTests
         public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
             Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>>([]);
+    }
+
+    /// <summary>A Case data read that counts its mileage list reads.</summary>
+    private sealed class CountingMileageSources : ICaseDataQueries
+    {
+        public int SourceReads { get; private set; }
+
+        public Task<CaseDataProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<CaseDataProjection?>(null);
+
+        public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
+        {
+            SourceReads++;
+            return Task.FromResult<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>>([]);
+        }
     }
 
     /// <summary>A Case data read that counts its starts and answers with what it was given.</summary>

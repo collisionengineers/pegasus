@@ -68,18 +68,10 @@ internal static class WorkMileageSources
             : standing.Id;
     }
 
-    /// <summary>The work's Mileage source lines, filtered, one per document and figure, in ladder order.</summary>
-    internal static async Task<List<MileageSourceLine>> ReadAsync(
-        PegasusDbContext context,
-        Guid workId,
-        string? registration,
-        CancellationToken cancellationToken)
-        => await ReadAsync(
-            context, await WorkMileageLedger.LoadAsync(context, workId, cancellationToken), registration, cancellationToken);
-
     /// <summary>
-    /// The lines over a loaded ledger: the list the page shows and the only
-    /// lines a posted pick may name.
+    /// The work's Mileage source lines over its loaded ledger, filtered, one
+    /// per document and figure, in ladder order: the list the page shows and
+    /// the only lines a posted pick may name.
     /// </summary>
     internal static async Task<List<MileageSourceLine>> ReadAsync(
         PegasusDbContext context,

@@ -34,19 +34,29 @@ public sealed class EfCaseDataStore(
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var workId = await CaseWorkScope.SelectedIds(context, caseId, work).SingleOrDefaultAsync(cancellationToken);
-        if (workId == Guid.Empty)
+        // The ledger's rows are read first, through the selected work, so a
+        // work without any (most Cases' pages) costs the page one statement.
+        var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
+        var candidates = await context.WorkMileageCandidates.AsNoTracking()
+            .Where(item => selectedWorkIds.Contains(item.WorkId))
+            .ToListAsync(cancellationToken);
+        if (candidates.Count == 0)
         {
             return [];
         }
 
+        var workId = candidates[0].WorkId;
         var registrationFields = await context.CaseDataFields.AsNoTracking()
             .Where(item => item.WorkId == workId && item.FieldName == CaseDataFieldNames.VehicleRegistration)
             .Select(item => new { item.ValueKind, item.Value })
             .ToListAsync(cancellationToken);
         var registration = EfVehicleWorkflowStore.CurrentRegistration(
             registrationFields.Select(item => (item.ValueKind, item.Value)));
-        return await WorkMileageSources.ReadAsync(context, workId, registration, cancellationToken);
+        return await WorkMileageSources.ReadAsync(
+            context,
+            await WorkMileageLedger.LoadAsync(context, workId, candidates, cancellationToken),
+            registration,
+            cancellationToken);
     }
 
     public async Task<CaseDataProjection?> GetAsync(

@@ -295,16 +295,21 @@ public sealed class EfCaseAcceptanceStore(
                 context, receipt, principal.Code, instructionText, cancellationToken),
             await CaseDataSnapshotFactory.EstablishRepairerAsync(
                 context, receipt, principal.Code, instructionText, cancellationToken));
+        // The review fields are read only for an item with an instruction
+        // draft, as the snapshot reads them.
+        InstructionReviewField[] reviewFields = receipt.InstructionDraft is null
+            ? []
+            : EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
         var mileageSource = CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var printedMileageRegistration = receipt.ExtractionPolicyKey == QdosInstructionExtractionPolicy.Key
             && mileageSource is { SourceKind: CaseDataCodes.IntakeEvidence }
                 ? CaseDataSnapshotFactory.PrintedRegistrationForMileage(
-                    EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson), mileageSource.SourceLabel,
+                    reviewFields, mileageSource.SourceLabel,
                     CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleRegistration)?.SourceLabel)
                 : null;
         // The readings Create Case offered are kept on the Case to be picked
         // later; the one picked there names the staff choice.
-        var mileageField = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)
+        var mileageField = reviewFields
             .FirstOrDefault(field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
         List<CreationMileageReading> mileageReadings = mileageField is null
             ? []

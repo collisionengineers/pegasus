@@ -976,9 +976,14 @@ public sealed class GetCaseVehicleSection(
             return null;
         }
 
-        // The figures staff may pick are read beside the data and evidence,
-        // and every read ends before this method does.
-        var sourcesRead = caseDataQueries.GetMileageSourcesAsync(query.CaseId, query.Work, cancellationToken);
+        // The figures staff may pick are listed only in the edit session of
+        // the member of staff holding the Case's lease, so no other page reads
+        // them. They are read beside the data and evidence, and every read
+        // ends before this method does.
+        var sourcesRead = frame.ActiveEditLease is { } lease
+            && CaseEditAuthority.IsHolder(lease.HolderKind, lease.Holder, query.Actor)
+                ? caseDataQueries.GetMileageSourcesAsync(query.CaseId, query.Work, cancellationToken)
+                : Task.FromResult<IReadOnlyList<MileageSourceLine>>([]);
         var dataRead = workspace?.Data is { } known ? Task.FromResult<CaseDataProjection?>(known)
             : query.Data is { } supplied ? Task.FromResult<CaseDataProjection?>(supplied)
             : caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);

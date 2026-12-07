@@ -284,8 +284,16 @@ public sealed partial class CaseCreateWebTests
         posted["VehicleMileageReading"] = "1";
         using var response = await PostCreateAsync(client, form, posted);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        // The acceptance refuses the changed item: the allocation records a
+        // conflict and returns to the Create screen, and no Case is made.
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal($"/Cases/Create?receiptId={receipt.Id:D}", response.Headers.Location?.OriginalString);
         Assert.Equal(0, await CountAsync(factory.Services, "Cases"));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var updated = Assert.IsType<IntakeReceipt>(
+            await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(receipt.Id, CancellationToken.None));
+        Assert.Equal(IntakeAllocationFailureKind.ConcurrencyConflict, updated.AllocationState?.FailureKind);
     }
 
     /// <summary>
@@ -426,8 +434,10 @@ public sealed partial class CaseCreateWebTests
             text);
         Assert.DoesNotContain("name=\"VehicleMileageReadingOpened\"", text, StringComparison.Ordinal);
 
+        // Each receipt stores assets of its own, named as the first's.
         var disagreed = await StoreReceiptAsync(factory.Services,
-            [new("Vehicle mileage", null, readings, false, true)], draft with { VehicleMileage = null }, assets);
+            [new("Vehicle mileage", null, readings, false, true)], draft with { VehicleMileage = null },
+            MileageReadingsFound().Assets);
         var blank = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, disagreed.Id)).Html);
 
         Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", blank, StringComparison.Ordinal);
@@ -436,7 +446,8 @@ public sealed partial class CaseCreateWebTests
         // A draft whose mileage was cleared opens on Custom, though the
         // receipt's suggestion still names a reading.
         var cleared = await StoreReceiptAsync(factory.Services,
-            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft with { VehicleMileage = null }, assets);
+            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft with { VehicleMileage = null },
+            MileageReadingsFound().Assets);
         var clearedHtml = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, cleared.Id)).Html);
 
         Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", clearedHtml, StringComparison.Ordinal);
@@ -571,7 +582,9 @@ public sealed partial class CaseCreateWebTests
         var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
         var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
         Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
-        Assert.Empty(await context.WorkMileageCandidates.Where(item => item.WorkId == caseId).ToListAsync());
+        // The reading the screen listed is kept to be picked later; nothing
+        // else is recorded for the cleared box.
+        Assert.Empty(await context.WorkMileageCandidates.Where(item => item.WorkId == caseId && !item.PickOnly).ToListAsync());
         var empty = await context.WorkMileageEmptyStates.SingleAsync(item => item.WorkId == caseId);
         Assert.Equal("NoCandidate", empty.Reason);
         Assert.True(await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,

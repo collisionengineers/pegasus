@@ -4493,8 +4493,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
 
         var before = await MileageWritesAsync(harness);
         var reopened = await harness.GetRequiredDataAsync();
+        // The pick's save ended its lease; the same session claims again.
+        var again = await harness.AcquireLeaseAsync(reopened.Version, harness.StaffActor, "stale-page-lease-again");
         var saved = await harness.WorkspaceStore.SaveAsync(
-            PickRequest(harness, reopened.Version, lease.Token, "stale-page-other-field", documentId) with
+            PickRequest(harness, reopened.Version, again.Token, "stale-page-other-field", documentId) with
             {
                 Vehicle = new("AB12 CDE", "Changed Make", null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
             }, CancellationToken.None);
@@ -4744,8 +4746,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default),
             line => line.CandidateId == oldPlate);
 
+        // The correction's save ended its lease; the same session claims again.
+        var again = await harness.AcquireLeaseAsync(corrected.Version, harness.StaffActor, "correct-then-pick-again");
         await Assert.ThrowsAsync<CaseVersionConflictException>(() => harness.WorkspaceStore.SaveAsync(
-            Request(harness, corrected.Version, lease.Token, "pick-old-plate") with
+            Request(harness, corrected.Version, again.Token, "pick-old-plate") with
             {
                 MileageSourceId = oldPlate,
                 MileageUnchangedSinceOpen = true,
