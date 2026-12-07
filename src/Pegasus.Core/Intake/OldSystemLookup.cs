@@ -174,10 +174,12 @@ public static partial class OldSystemFolderNameMatch
     }
 
     internal static string StripTypePrefix(string value) =>
-        value.StartsWith(CaseReferenceFormat.AuditPrefix, StringComparison.OrdinalIgnoreCase)
-        || value.StartsWith(CaseReferenceFormat.TriagePrefix, StringComparison.OrdinalIgnoreCase)
-            ? value[CaseReferenceFormat.AuditPrefix.Length..]
-            : value;
+        value.StartsWith(CaseReferenceFormat.SecondAuditPrefix, StringComparison.OrdinalIgnoreCase)
+            ? value[CaseReferenceFormat.SecondAuditPrefix.Length..]
+            : value.StartsWith(CaseReferenceFormat.AuditPrefix, StringComparison.OrdinalIgnoreCase)
+              || value.StartsWith(CaseReferenceFormat.TriagePrefix, StringComparison.OrdinalIgnoreCase)
+                ? value[CaseReferenceFormat.AuditPrefix.Length..]
+                : value;
 
     // The Case/PO shape CaseReferenceFormat.Base writes: principal code,
     // two-digit year, at least three digits of sequence.

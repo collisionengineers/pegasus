@@ -3,6 +3,8 @@ using Pegasus.Core.Workflow;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -17,6 +19,60 @@ public sealed partial class StaffSignInSecurityTests
 {
     private const string UserName = "sign-in-audit-user";
     private const string Password = "correct horse battery staple";
+
+    [Fact]
+    public async Task ShutdownPollDoesNotExtendAnActualIdleCookie()
+    {
+        await using var testDatabase = await LocalDbTestDatabase.CreateAsync(migrate: false);
+        var clock = new CookieClock();
+        using var baseFactory = new ConfiguredWebApplicationFactory(
+            "Production",
+            new Dictionary<string, string?>
+            {
+                ["Runtime:Profile"] = "Production",
+                ["ConnectionStrings:Pegasus"] = testDatabase.ConnectionString,
+                ["Features:LocalIntake"] = "false",
+                ["Features:LocalDocumentCustody"] = "false"
+            });
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.PostConfigure<CookieAuthenticationOptions>(IdentityConstants.ApplicationScheme, options => options.TimeProvider = clock)));
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            await db.Database.MigrateAsync();
+            var manager = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
+            var user = new PegasusIdentityUser
+            {
+                Id = Guid.NewGuid(), UserName = UserName, IsEnabled = true,
+                SecurityStamp = Guid.NewGuid().ToString("N"), ConcurrencyStamp = Guid.NewGuid().ToString("N")
+            };
+            var created = await manager.CreateAsync(user, Password);
+            Assert.True(created.Succeeded, string.Join(", ", created.Errors.Select(error => error.Description)));
+            Assert.True((await manager.AddToRoleAsync(user, StaffRoleNames.User)).Succeeded);
+        }
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost:7139")
+        });
+        using var page = await client.GetAsync("/Account/SignIn");
+        var html = await page.Content.ReadAsStringAsync();
+        using var signedIn = await client.PostAsync("/Account/SignIn", CreateSignInForm(ReadAntiforgeryToken(html), Password));
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        clock.Now += TimeSpan.FromMinutes(70);
+        using var poll = await client.GetAsync("/maintenance/shutdown-status");
+        Assert.Equal(HttpStatusCode.NoContent, poll.StatusCode);
+        Assert.False(poll.Headers.Contains("Set-Cookie"));
+        clock.Now += TimeSpan.FromMinutes(51);
+        using var expired = await client.GetAsync("/maintenance/shutdown-status");
+        Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
+        Assert.Null(expired.Headers.Location);
+    }
+
+    private sealed class CookieClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 
     [Fact]
     public async Task DeniedAttemptIsRetainedAndSuccessfulCookieSignInWritesOneSuccessEvent()

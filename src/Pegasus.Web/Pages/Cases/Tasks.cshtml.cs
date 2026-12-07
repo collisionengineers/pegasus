@@ -148,17 +148,19 @@ public sealed class TasksModel(
                     reason,
                     lease,
                     evidenceId,
-                    // The Inspection view marks the Inspection report sent on
+                    // The primary view marks the primary work's report sent on
                     // its own work once the Audit exists (operator, 1 October 2026).
                     DetailsModel.WorkOf(view)),
                 cancellationToken),
             "The exact retained report-Sent evidence was linked.",
             // ...and reads the outcome back where it was marked.
-            DetailsModel.IsInspectionViewRoute(view) ? RedirectToInspectionReport : null);
+            DetailsModel.ViewRouteOf(view) is { } primaryView
+                ? caseId => RedirectToPrimaryReport(caseId, primaryView)
+                : null);
 
-    /// <summary>The Inspection view's Report section, where Mark report sent posted from it is read back.</summary>
-    private RedirectToPageResult RedirectToInspectionReport(Guid id) =>
-        RedirectToPage("/Cases/Details", new { id, section = "report", view = DetailsModel.InspectionViewKey });
+    /// <summary>The primary view's Report section, where Mark report sent posted from it is read back.</summary>
+    private RedirectToPageResult RedirectToPrimaryReport(Guid id, string view) =>
+        RedirectToPage("/Cases/Details", new { id, section = "report", view });
 
     public Task<IActionResult> OnPostUnlinkReportEvidenceAsync(
         Guid id,

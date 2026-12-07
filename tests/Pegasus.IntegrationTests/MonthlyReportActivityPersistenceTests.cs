@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Operations;
@@ -279,6 +280,94 @@ public sealed class MonthlyReportActivityPersistenceTests
             ],
             facts.OrderBy(fact => fact.IsAudit));
         Assert.Equal(new MonthlyReportActivity(principalId, "QDOS", 2031, 6, 2, 1, 140m, 1, 0, 40m), month);
+    }
+
+    /// <summary>
+    /// A paired standalone Audit Case counts each Audit work's first send and
+    /// frozen fee (and re-sends per work); Outcomes compares the primary
+    /// <c>a.</c> report against the third-party original outcome and the second
+    /// <c>ap.</c> report against Collision Engineers' first Audit outcome.
+    /// </summary>
+    [Fact]
+    public async Task PairedStandaloneAuditCountsBothWorksAndReviewsEachAgainstItsOwnOriginal()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var pchId = Guid.Empty;
+        var sentAt = new DateTimeOffset(2031, 6, 21, 12, 0, 0, TimeSpan.Zero);
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            var pch = await context.Principals.AsNoTracking().SingleAsync(item => item.Code == "PCH");
+            pchId = pch.Id;
+            var caseId = Guid.NewGuid();
+            var secondAuditWorkId = Guid.NewGuid();
+            var primaryGenerationId = Guid.NewGuid();
+            var secondGenerationId = Guid.NewGuid();
+            var resentSecondGenerationId = Guid.NewGuid();
+
+            context.Cases.Add(new CaseEntity
+            {
+                Id = caseId,
+                PrincipalId = pch.Id,
+                SequenceLineageId = pch.SequenceLineageId,
+                Year = 2031,
+                Sequence = 12,
+                Reference = "a.PCH31012-p",
+                AuditReference = "ap.PCH31012-p",
+                Type = CaseTypeCodes.Audit,
+                InitialState = "Review",
+                CustodyState = "Confirmed",
+                InstructionComplete = true,
+                ImagesComplete = true,
+                CreatedAtUtc = From,
+                Version = 1,
+                ConcurrencyToken = Guid.NewGuid()
+            });
+            context.CaseWorks.Add(AuditWork(secondAuditWorkId, caseId, sentAt.AddDays(-2)));
+            context.CaseAssessmentFields.AddRange(
+                new CaseAssessmentFieldEntity
+                {
+                    WorkId = caseId,
+                    FieldPath = AssessmentVocabulary.OriginalReportOutcome,
+                    Value = "total_loss",
+                    RecordedByKind = "Staff",
+                    RecordedBy = Guid.NewGuid().ToString("D"),
+                    RecordedAtUtc = sentAt.AddDays(-10)
+                },
+                new CaseAssessmentFieldEntity
+                {
+                    WorkId = caseId,
+                    FieldPath = AssessmentVocabulary.Outcome,
+                    Value = "repairable",
+                    RecordedByKind = "Staff",
+                    RecordedBy = Guid.NewGuid().ToString("D"),
+                    RecordedAtUtc = sentAt.AddDays(-5)
+                });
+            context.Set<CaseReportGenerationEntity>().AddRange(
+                Generation(primaryGenerationId, caseId, sentAt.AddDays(-5), "{\"agreedFee\":150.00,\"report\":{\"outcome\":1}}"),
+                Generation(secondGenerationId, caseId, sentAt.AddDays(-1), "{\"agreedFee\":90.00,\"report\":{\"outcome\":0}}", secondAuditWorkId),
+                Generation(resentSecondGenerationId, caseId, sentAt.AddDays(1), "{\"agreedFee\":90.00,\"report\":{\"outcome\":0}}", secondAuditWorkId));
+            // One combined e-mail sends both reports first; a later e-mail re-sends the second Audit.
+            context.Set<StaffMailSendOperationEntity>().AddRange(
+                SentOperation(secondGenerationId, sentAt, primaryGenerationId),
+                SentOperation(resentSecondGenerationId, sentAt.AddDays(2)));
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var facts = await scope.ServiceProvider.GetRequiredService<IReportOutcomeQueries>()
+            .GetAsync(From, To, CancellationToken.None);
+        var month = Assert.Single(await scope.ServiceProvider.GetRequiredService<IMonthlyReportActivityQueries>()
+            .GetAsync(From, To, CancellationToken.None));
+        var principalRow = Assert.Single(await scope.ServiceProvider.GetRequiredService<IV1ActivityReportQueries>()
+            .GetAsync(From, To, CancellationToken.None));
+
+        Assert.Collection(
+            facts.OrderBy(fact => fact.Outcome),
+            second => Assert.Equal(new ReportOutcomeFact(pchId, "PCH", AssessmentReportOutcome.TotalLoss, IsAudit: true, "repairable"), second),
+            primary => Assert.Equal(new ReportOutcomeFact(pchId, "PCH", AssessmentReportOutcome.Repairable, IsAudit: true, "total_loss"), primary));
+        Assert.Equal(new MonthlyReportActivity(pchId, "PCH", 2031, 6, 2, 1, 240m, 2, 1, 240m), month);
+        Assert.Equal((2, 1, 240m), (principalRow.Sent, principalRow.Resends, principalRow.AgreedFeeTotal));
     }
 
     /// <summary>#1158: the outcome is read from the snapshot in SQL; a report first sent frozen without one is unreadable, never a zero.</summary>

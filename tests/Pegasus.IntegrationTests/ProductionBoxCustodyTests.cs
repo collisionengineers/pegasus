@@ -1451,6 +1451,40 @@ public sealed class ProductionBoxCustodyTests
         Assert.Equal(sourceBytes, lostSourceResponse.ContentAt("QDOS31001/001 instruction.eml"));
     }
 
+    [Fact]
+    public async Task StandaloneAuditApChildFolderCreatesUnderParentAuditFolderAndRecoversOnRetry()
+    {
+        var box = new StatefulBox();
+        var sourceBytes = Encoding.UTF8.GetBytes("shared image bytes");
+        var custody = new BoxCaseCustody(new MemoryArtifactStore(sourceBytes), CreateClient(box));
+        var caseId = Guid.Parse("20213243-5465-7687-98a9-bacbdcedfe0f");
+        var root = await custody.CreateCaseRootAsync(
+            caseId, "a.PCH26012-p", "0123456789ABCDEFGHJKMNPQRT", "standalone-root", default);
+
+        // Simulate a lost response during ap. folder creation; the retry reconciles to the same child folder.
+        box.LoseNextFolderCreateResponse = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => custody.CreateAuditReferenceFolderAsync(
+            root, "ap.PCH26012-p", "123456789ABCDEFGHJKMNPQRT0", "standalone-ap-create", default));
+        var auditFolderId = await custody.CreateAuditReferenceFolderAsync(
+            root, "ap.PCH26012-p", "123456789ABCDEFGHJKMNPQRT0", "standalone-ap-create", default);
+        var repeatedFolderId = await custody.CreateAuditReferenceFolderAsync(
+            root, "ap.PCH26012-p", "123456789ABCDEFGHJKMNPQRT0", "standalone-ap-create", default);
+
+        Assert.Equal(auditFolderId, repeatedFolderId);
+        Assert.True(box.PathExists("a.PCH26012-p/ap.PCH26012-p"));
+        Assert.False(box.PathExists("a.PCH26012-p/ap.PCH26012-p/pegasus-audit-binding.json"));
+        Assert.DoesNotContain(box.FinalPathSegments, segment =>
+            segment.StartsWith(".pegasus-create-", StringComparison.Ordinal));
+
+        // Shared Case images stay in the parent a. folder while the second Audit's report files in ap.
+        var documents = new BoxDocumentContentStore(CreateClient(box));
+        var reportBytes = Encoding.UTF8.GetBytes("second audit report");
+        await documents.StoreVersionAsync(Address(caseId, root.RemoteId, 1, 1, "damage.jpg"), sourceBytes, Sha256(sourceBytes), default);
+        await documents.StoreVersionAsync(Address(caseId, auditFolderId, 2, 1, "ap.PCH26012-p SL16UPK Total loss report.pdf"), reportBytes, Sha256(reportBytes), default);
+        Assert.True(box.PathExists("a.PCH26012-p/001 damage.jpg"));
+        Assert.True(box.PathExists("a.PCH26012-p/ap.PCH26012-p/002 ap.PCH26012-p SL16UPK Total loss report.pdf"));
+    }
+
     /// <summary>
     /// A Case's folder has one subfolder, <c>market-research</c>. It is
     /// made once and found again by the next call, and what is addressed to

@@ -666,6 +666,50 @@ public sealed class ReportDispatchPolicyTests
         }
     }
 
+    /// <summary>
+    /// PCH's migrated iRevolution counter-rule covers both <c>a</c> and <c>ap</c>:
+    /// on a repairable iRevolution job with no previous job, the ordinary
+    /// repairable report copies iRevolution while both the <c>a.</c> primary
+    /// Audit and the <c>ap.</c> second Audit omit it.
+    /// </summary>
+    [Theory]
+    [InlineData("ordinary-repairable", "PCH26012-p", true)]
+    [InlineData("primary-audit", "a.PCH26012-p", false)]
+    [InlineData("second-audit-ap", "ap.PCH26012-p", false)]
+    public void PchApSecondAuditOmitsIRevolutionWhileOrdinaryRepairableIncludesIt(
+        string scenario, string reference, bool copied)
+    {
+        Assert.NotEmpty(scenario);
+        var rules = Only(
+            [SendTo(["SBL@connexus.co.uk"])],
+            [
+                new ReportSendingRule(
+                    [[Repairer(CarId), new ReportSendingCondition(ReportSendingFact.Outcome, ["repairable"])]],
+                    [Cc(["repairs@irevolutionrepairnetwork.co.uk"]), AddTask("Authorise the garage"), AddTask(ReportDispatchPolicy.RateCardTask)]),
+                new ReportSendingRule(
+                    [[new ReportSendingCondition(ReportSendingFact.RefPrefix, ["a", "ap"])], [new ReportSendingCondition(ReportSendingFact.PreviousJob, [])]],
+                    [NeverCc(["repairs@irevolutionrepairnetwork.co.uk"])])
+            ]);
+        var facts = Facts(rules, instruction: Instruction(cc: ["handler@pch.example"])) with
+        {
+            CaseReference = reference,
+            RepairerId = CarId,
+            RepairerName = "iRevolution Repair Network",
+            Outcome = "repairable",
+            PreviousJob = false
+        };
+
+        var plan = ReportDispatchPolicy.Plan(facts, Now);
+
+        Assert.Equal(copied, plan.Cc.Any(copy => copy.Address == "repairs@irevolutionrepairnetwork.co.uk"));
+        if (!copied)
+        {
+            var removal = Assert.Single(plan.Removed);
+            Assert.Equal("repairs@irevolutionrepairnetwork.co.uk", removal.Address);
+            Assert.Equal("Rule 2: Reference prefix a or ap or Previous job", removal.Reason);
+        }
+    }
+
     // ---- rule labels ---------------------------------------------------------
 
     /// <summary>

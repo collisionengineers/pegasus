@@ -92,11 +92,13 @@ public sealed class OldSystemLookupTests
     [Theory]
     [InlineData("QDOS26112", "QDOS26112|a.QDOS26112 Smith|Smith (QDOS26112)")]
     [InlineData("a.QDOS26112", "QDOS26112|a.QDOS26112 Smith|Smith (QDOS26112)")]
+    [InlineData("ap.QDOS26112", "QDOS26112|a.QDOS26112 Smith|Smith (QDOS26112)")]
     [InlineData("t.QDOS26112", "QDOS26112|a.QDOS26112 Smith|Smith (QDOS26112)")]
     [InlineData("qdos26112", "QDOS26112|a.QDOS26112 Smith|Smith (QDOS26112)")]
     [InlineData("AB12CDE", "AB12CDE Jones")]
     [InlineData("AB12CDE.2", "AB12CDE.2 Jones")]
     [InlineData("a.AB12CDE", "AB12CDE Jones")]
+    [InlineData("ap.AB12CDE", "AB12CDE Jones")]
     public async Task AReferenceShapedTermKeepsOnlyTheFoldersThatNameIt(string term, string expectedNames)
     {
         var folders = new RecordingFolderSearch

@@ -966,7 +966,7 @@ public sealed partial class DetailsModel(
         {
             SendToClaudeCondition = Labels.CaseWorkspace.EngineerSections.NotAvailableForCase;
         }
-        else if (IsInspectionView)
+        else if (IsPrimaryView)
         {
             // The AI draft lands on the current work: the Inspection view
             // offers it once the job names the work it was asked from.
@@ -1689,7 +1689,8 @@ public sealed partial class DetailsModel(
                 AssessmentPolicy.RequireOriginalReportScope(
                     settlementFields.Keys,
                     current.Summary.CaseType,
-                    current.Summary.AuditWorkflow);
+                    current.Summary.AuditWorkflow,
+                    current.Frame.Works?.Select(work).Kind ?? CaseWorkKind.Primary);
                 // The report's three values are Valuation's own boxes (operator,
                 // 26 September 2026), saved like any field.
                 var valuationFields = assessmentFields.Where(field => EditorLabels.Valuation.ContainsKey(field.Key))

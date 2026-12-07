@@ -387,6 +387,7 @@ pegasus_web_runtime_role,G,SELECT,RetainedWhatsAppMessages
 pegasus_web_runtime_role,G,SELECT,SecurityEvents
 pegasus_web_runtime_role,G,SELECT,SendToAiControl
 pegasus_web_runtime_role,G,SELECT,SentEmailEvidence
+pegasus_web_runtime_role,G,SELECT,ShutdownSchedule
 pegasus_web_runtime_role,G,SELECT,StaffMailSendOperations
 pegasus_web_runtime_role,G,SELECT,StaffNotifications
 pegasus_web_runtime_role,G,SELECT,StandaloneAuditEvidence

@@ -43,7 +43,7 @@ public static class IntakeAttachmentTypePolicy
         }
 
         var document = ThirdPartySourcePage.Flatten(documentText);
-        var signatures = ThirdPartyReportProfiles.FilingSignatures(document);
+        var signatures = ThirdPartyReportProfiles.FilingSignatures(documentText);
         if (signatures.Any(signature => signature.Role is ThirdPartyDocumentRole.EngineerReport
                 or ThirdPartyDocumentRole.VehicleCapture))
         {

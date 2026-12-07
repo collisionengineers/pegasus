@@ -955,6 +955,7 @@ public sealed class IndexModel(
             reportSent = historyTask?.Result.Accepted ?? false;
             hasOpenTasks = openTasksTask?.Result ?? false;
         }
+        var takesAuditStep = Pegasus.Core.Lifecycle.AuditPolicy.TakesAuditStep(frame);
         var next = CaseNextAction.Of(
             workflow,
             summary.CaseType,
@@ -967,7 +968,8 @@ public sealed class IndexModel(
             hasOpenTasks,
             frame.AuditLimit,
             nextReportIsInitial: nextReportIsInitial,
-            takeoverTask: takeoverTask);
+            takeoverTask: takeoverTask,
+            takesAuditStep: takesAuditStep);
 
         // With no step remaining the row is omitted. A Held Case's reads
         // the reason its hold was placed with, else the state's own words.

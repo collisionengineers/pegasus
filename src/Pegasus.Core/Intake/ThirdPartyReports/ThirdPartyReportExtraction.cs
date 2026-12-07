@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/8";
+    public const string ProfileVersion = "third-party-report-extraction/17";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -317,6 +317,30 @@ public static class ThirdPartyReportExtraction
     // document's own words have one owner rather than two spellings.
     private const string SupplementaryHeading =
         ThirdPartyReportProfiles.SupplementaryReportTitle;
+
+    /// <summary>
+    /// Where the SALVAGE paragraph ends, the boundary
+    /// <see cref="ThirdPartySections.Read"/> draws: a blank line, a footer
+    /// line, or a section heading printed in capitals. The heading is matched
+    /// case-sensitively, so an ordinary wrapped continuation line ("Under the
+    /// current") is not a heading and the paragraph keeps it. The line's own
+    /// indentation is consumed once, before the alternatives; the blank
+    /// alternative is the bare end of the line, so an indented line's padding
+    /// is never split between two scans.
+    /// </summary>
+    private const string SalvageParagraphStop =
+        @"[ \t]*(?:(?-i:[A-Z][A-Z0-9 '/&()-]{4,39})[ \t]*$|$|(?:Email|Tel|Telephone|VAT|Web|Page)\b\s*:)";
+
+    /// <summary>
+    /// One wrap inside the salvage paragraph's matched phrase: one space or
+    /// tab, or a line break whose next line is still inside the paragraph —
+    /// not the blank, footer or heading line that ends it. One character per
+    /// repetition, so a failed match backtracks linearly however the text is
+    /// padded. Every wrap the phrase matches is bounded this way, so a
+    /// paragraph break inside the phrase is not crossed.
+    /// </summary>
+    private const string SalvageParagraphWrap =
+        @"(?:[ \t]|\n(?!" + SalvageParagraphStop + @"))";
 
     /// <summary>
     /// The Connexus, Exclusive EREHR and EVA bodyshop reports share one printed
@@ -348,18 +372,48 @@ public static class ThirdPartyReportExtraction
 
         new(F.Registration, K.Registration, @"Reg\s+No:[ \t]*(?<v>[A-Z0-9]{1,4} ?[A-Z0-9]{1,4})"),
         new(F.Vin, K.Text, @"Vin\s+No:[ \t]*(?<v>[A-HJ-NPR-Z0-9]{11,17})"),
-        new(F.Mileage, K.Mileage, @"Speedo:[ \t]*(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
+        // The odometer cell prints with or without its colon: the narrative
+        // table prints "Speedo: 105000      Miles", the Exclusive label rows
+        // print "Speedo                         117,467 miles" (report ET588259).
+        new(F.Mileage, K.Mileage, @"Speedo:?[ \t]*(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
             + @")?" + MileageTail(NarrativeLabels), Unit: "miles", RawWholeMatch: true),
-        new(F.MileageUnit, K.Text, @"Speedo:[ \t]*(?:" + Odometer + @")?[ \t]*(?<v>" + DistanceUnit + ")"),
+        new(F.MileageUnit, K.Text, @"Speedo:?[ \t]*(?:" + Odometer + @")?[ \t]*(?<v>" + DistanceUnit + ")"),
         new(F.AccidentDate, K.Date, @"Incident:[ \t]*(?<v>\d{1,2}/\d{1,2}/\d{4})"),
         new(F.Severity, K.Text, @"Damage:[ \t]*(?<v>Light|Moderate|Heavy|Medium|Severe)\b"),
         new(F.DamageZone, K.Text,
             @"Damage:[ \t]*(?:Light|Moderate|Heavy|Medium|Severe)[ \t]+(?<v>[A-Za-z/ ]{3,40}?)#END#",
             Until: "Incident", Multiple: true),
         new(F.Roadworthiness, K.Text, @"Roadworthy:[ \t]*(?<v>Yes|No)\b"),
-        // The title every narrative signature requires is the report's own
-        // outcome: "Engineer Repairable Report" or "REPAIRABLE REPORT".
-        new(F.Outcome, K.Text, @"\b(?<v>Repairable)\s+Report\b", RawWholeMatch: true),
+        // The title line every narrative signature requires is the report's
+        // own outcome: "Engineer Repairable Report", "REPAIRABLE REPORT" or a
+        // total-loss title with its category ("Total Loss Report - Cat S").
+        // The rule is anchored on the title line, dash annotations and all, so
+        // a repair cost, a percentage of pre-accident value, or a body that
+        // cites an earlier total-loss report is never read as the report's
+        // own outcome.
+        new(F.Outcome, K.Text,
+            @"^[ \t]*(?:(?:Engineer\s+)?(?<v>Repairable|Total\s+Loss))\s+Report\b(?:[ \t]*-[ \t]*[^\n]*)?[ \t]*$",
+            RawWholeMatch: true),
+        // The salvage category a narrative total-loss report prints, read
+        // where the report states it: the total-loss title's own category —
+        // with the revision annotation a re-issued title carries after it
+        // ("TOTAL LOSS REPORT - Cat N - Supplementary Report") — and the
+        // salvage paragraph's categorisation-matrix sentence. The sentence
+        // is bounded to the SALVAGE section — the same boundary
+        // <see cref="ThirdPartySections.Read"/> draws, a section heading or a
+        // footer line ends it — so a section that quotes the sentence for an
+        // earlier loss, even one printed straight after the SALVAGE heading,
+        // is not the salvage paragraph; two anchored readings that disagree
+        // are Conflicting, as any other field's are.
+        new(F.SalvageCategory, K.Text,
+            @"^[ \t]*Total\s+Loss\s+Report[ \t]*-[ \t]*Cat\.?[ \t]*(?<v>[A-Z])(?![\w/])(?:[ \t]*-[ \t]*(?:Amended\s+Report|Supplementary\s+Report))?[ \t]*$",
+            RawWholeMatch: true),
+        new(F.SalvageCategory, K.Text,
+            @"^[ \t]*SALVAGE[ \t]*\n(?:[ \t]*\n)*(?:(?!" + SalvageParagraphStop + @")[^\n]*\n){0,6}?[^\n]*?salvage"
+            + SalvageParagraphWrap + @"+categorisation" + SalvageParagraphWrap
+            + @"+matrix(?:[^.\n]|\n(?!" + SalvageParagraphStop + @")){0,240}?\bCategory"
+            + SalvageParagraphWrap + @"*'?(?<v>[A-Z])(?![\w/])",
+            RawWholeMatch: true),
         new(F.OutcomeReason, K.Text,
             @"not\s+roadworthy\s+at\s+the\s+time\s+of\s+(?:our|my)\s+inspection\s+as\s+a\s+result\s+of\s+the\s+damage\s+sustained\s+due\s+to\s+(?<v>[^\n.]{2,120})\."),
         new(F.Narrative, K.Text, @"^\s*NATURE\s+OF\s+(?:INCIDENT|DAMAGE)\s*$", Section: true),

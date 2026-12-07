@@ -1278,10 +1278,11 @@ internal sealed class EfDocumentCustodyStore(
         var beforeVersion = workflow.Version;
         var beforeRole = occurrence.SemanticRole;
         occurrence.SemanticRole = DocumentSemanticRole.AuditReport;
-        // The marked document fills the Original report cells staff have not
-        // confirmed (v28 P51). A reading of any other bytes fills nothing from
-        // the report.
-        var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+        // Third-party original-report facts, mileage and inspection date belong
+        // exclusively to the standalone Audit Case's primary work (whose id is
+        // the Case id), even after Create audit adds a second Audit work. A
+        // reading of any other bytes fills nothing from the report.
+        var workId = workflow.CaseId;
         var markedReading = reading is not null
             && string.Equals(reading.Sha256, version.Sha256, StringComparison.OrdinalIgnoreCase)
                 ? reading
