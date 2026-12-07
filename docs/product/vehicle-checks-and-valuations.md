@@ -163,6 +163,13 @@ Changing only the unit while a mileage is present makes that figure, in the
 chosen unit, the staff figure. An explicit staff clear stays empty: the system
 does not refill it, and the candidates stay recorded.
 
+At intake review (“Unchanged = the document's”), a figure the reviewer left
+alone on the Create Case screen stays the document's figure, checked and
+replaceable; one the reviewer changes becomes the staff figure. The comparison
+is on the number, not the text, so a printed unit is kept. A figure deleted
+there is not a staff clear (“As today: the next source fills”): the lookup's
+MOT estimate or a later document can fill, checked as usual.
+
 **A corrected registration.**
 
 - After a staff clear, every candidate already on the work stays set aside;
@@ -177,8 +184,11 @@ does not refill it, and the candidates stay recorded.
 
 **A document's registration.** A document that prints a different
 registration from the Case's is kept as evidence and never fills; one without
-a printed registration can fill (“Yes, unless it names another car”). The
-filed-estimate reader does not supply its printed registration. A candidate
+a printed registration can fill (“Yes, unless it names another car”). Where
+the car cannot be told, because a document prints more than one registration
+or its reader supplies none, “It can fill, subject to the MOT check”. The
+filed Audatex estimate reader and the Principal API declaration supply no
+printed registration. A candidate
 identified as estimated, extrapolated, researched, zero or blank is not a
 document reading.
 

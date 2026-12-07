@@ -12,6 +12,8 @@ using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.PrincipalApi;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
@@ -79,6 +81,147 @@ public sealed partial class CaseCreateWebTests
         Assert.Contains($"<option value=\"{PrincipalCode}\"></option>", form.Html, StringComparison.Ordinal);
         // The Private customer record is reached by its tick, not offered as a code.
         Assert.DoesNotContain("<option value=\"PRIVATE\"></option>", form.Html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("miles", "50921 Miles", 50921L, 50921L, false, "Document", 2, "Miles", "intake_evidence")]
+    [InlineData("comma", "12,345", 12345L, 12345L, false, "Document", 2, "Miles", "intake_evidence")]
+    [InlineData("kilometres", "80467 km", 80467L, 80467L, false, "Document", 2, "Kilometres", "intake_evidence")]
+    [InlineData("space-decimal", "50 921.0 Miles", 50921L, 50921L, false, "Document", 2, "Miles", "intake_evidence")]
+    [InlineData("leading-zero", "00050921 km", 50921L, 50921L, false, "Document", 2, "Kilometres", "intake_evidence")]
+    [InlineData("unparseable", "unknown", 50921L, 50921L, false, "Staff", 1, "Miles", "staff_correction")]
+    [InlineData("unparseable-other", "unknown", 50921L, 50921L, false, "Document", 2, "Miles", "intake_evidence")]
+    [InlineData("number-edit", "50921 Miles", 50921L, 50922L, false, "Staff", 1, "Miles", "staff_correction")]
+    [InlineData("km-number-edit", "80467 km", 80467L, 80468L, false, "Staff", 1, "Kilometres", "staff_correction")]
+    [InlineData("other-candidate", "50921 Miles", 50921L, 12345L, false, "Staff", 1, "Miles", "staff_correction")]
+    [InlineData("principal", "50921", 50921L, 50921L, true, "Document", 2, "Miles", "principal_api")]
+    [InlineData("principal-unit", "50921", 50921L, 50921L, true, "Document", 2, "Kilometres", "principal_api")]
+    [InlineData("multiple", "50921 Miles", 50921L, 50921L, false, "Document", 2, "Miles", "intake_evidence")]
+    public async Task ReviewedMileageKeepsItsSourceUnlessItsNumberChanges(
+        string scenario, string printed, long extracted, long posted, bool principal,
+        string expectedSource, int expectedRank, string expectedUnit, string expectedDataSource)
+    {
+        _ = scenario;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var source = principal ? IntakeEvidenceSource.PrincipalDeclaration : IntakeEvidenceSource.PdfContent;
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", extracted, "Keyed circumstances from the retained document.",
+            new DateOnly(2031, 3, 4), null,
+            VehicleMileageUnit: scenario == "principal-unit" ? "kilometres" : null);
+        IReadOnlyList<InstructionReviewField> fields = principal
+            ? PrincipalInstructionPolicy.ReviewFields(draft, new PrincipalInstruction(CaseType.Inspection, null, draft))
+                .Where(item => item.Name is "Vehicle mileage" or "Vehicle mileage unit").ToArray()
+            : [new InstructionReviewField("Vehicle mileage", printed,
+                scenario == "multiple"
+                    ? [new("50,921 miles", source, "first.pdf"), new(printed, source, "selected.pdf")]
+                    : scenario == "other-candidate"
+                        ? [new(printed, source, "instruction.pdf"), new("12345", source, "other.pdf")]
+                        : scenario == "unparseable-other"
+                            ? [new(printed, source, "instruction.pdf"), new("50921", source, "other.pdf")]
+                        : [new(printed, source, "instruction.pdf")], false, false)];
+        var receipt = await StoreReceiptAsync(factory.Services, fields, draft);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var postedFields = KeyedFields();
+        postedFields["VehicleMileage"] = posted.ToString(CultureInfo.InvariantCulture);
+        using var response = await PostCreateAsync(client, form, postedFields);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal(expectedSource, candidate.SourceKind);
+        Assert.Equal(expectedRank, candidate.Rank);
+        Assert.Equal(expectedUnit, candidate.Unit);
+        Assert.Equal(expectedDataSource, candidate.DataSourceKind);
+        if (scenario == "multiple") Assert.Equal("PdfContent:selected.pdf", candidate.DataSourceLabel);
+        Assert.Equal(posted, candidate.Value);
+        var saved = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal(posted.ToString(CultureInfo.InvariantCulture),
+            CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileage));
+        if (printed.EndsWith("km", StringComparison.Ordinal) || scenario == "principal-unit")
+            Assert.Equal("kilometres", CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileageUnit));
+        if (scenario == "principal-unit")
+            Assert.Equal("principal_api", CaseDataFieldValues.AcceptedField(saved, CaseDataFieldNames.VehicleMileageUnit)?.SourceKind);
+        if (scenario == "miles")
+        {
+            var pending = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("NotCheckedYet", pending.CheckOutcome);
+            var now = RecordedAtUtc.AddDays(1);
+            var lookup = new VehicleLookupResult("AB12CDE", VehicleLookupOutcome.Current, "fixture", "1", "response",
+                now, now, now, null,
+                [new MotTestObservation(DateOnly.FromDateTime(now.UtcDateTime), "PASSED", null, 100000, VehicleMileageUnit.Miles)], null);
+            await WorkMileageRejudge.ApplyAsync(context, caseId, caseId, saved, lookup, null, now, default);
+            await context.SaveChangesAsync();
+            var judged = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.NotEqual("NotCheckedYet", judged.CheckOutcome);
+            Assert.NotNull(judged.CheckVerdict);
+        }
+    }
+
+    [Fact]
+    public async Task ClearingIntakeMileageDoesNotCreateAStaffClear()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", "50921 Miles", [new("50921 Miles", IntakeEvidenceSource.PdfContent, "instruction.pdf")], false, false)], draft);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = string.Empty;
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        Assert.Empty(await context.WorkMileageCandidates.Where(item => item.WorkId == caseId).ToListAsync());
+        var empty = await context.WorkMileageEmptyStates.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal("NoCandidate", empty.Reason);
+        Assert.True(await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 60000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "later-document", "later report", "reader", 1,
+                RecordedAtUtc.AddDays(1), "AB12CDE"), default));
+        await context.SaveChangesAsync();
+        Assert.Equal("60000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Fact]
+    public async Task AutomationIntakeAcceptKeepsUnchangedMileageAndItsPrintedUnit()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        await SeedPrincipalAsync(mcpFactory.Services, PrincipalCode);
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 80467, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(mcpFactory.Services,
+            [new("Vehicle mileage", "80467 km", [new("80467 km", IntakeEvidenceSource.PdfContent, "instruction.pdf")], false, false)], draft);
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(client, "automation.intake");
+        using var get = await AutomationMcpTestSupport.PostMcpAsync(client, token,
+            AutomationMcpTestSupport.ToolCallPayload(1, "pegasus_intake_get", new { receiptId = receipt.Id }));
+        var detail = await AutomationMcpTestSupport.ReadStructuredContentAsync(get);
+        var version = detail.GetProperty("version").GetInt64();
+        using var response = await AutomationMcpTestSupport.PostMcpAsync(client, token,
+            AutomationMcpTestSupport.ToolCallPayload(2, "pegasus_intake_action", new
+            {
+                receiptId = receipt.Id, action = "accept", expectedReceiptVersion = version,
+                vehicleMileage = 80467L, operationKey = "mcp:intake-unchanged-mileage"
+            }));
+        var accepted = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+        Assert.Equal("Succeeded", accepted.GetProperty("allocationStatus").GetString());
+        var caseId = accepted.GetProperty("caseId").GetGuid();
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal("Document", candidate.SourceKind);
+        Assert.Equal(2, candidate.Rank);
+        Assert.Equal("Kilometres", candidate.Unit);
     }
 
     [Fact]
