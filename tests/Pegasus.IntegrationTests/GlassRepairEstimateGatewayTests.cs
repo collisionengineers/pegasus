@@ -1589,7 +1589,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Single(harness.Custody.Retained);
         Assert.Equal(first.OperationKey, harness.Custody.Retained[0].OperationKey);
 
-        // Changed bytes on retry: retained in the same rejected-pdf series under a distinct key.
+        // Changed bytes on retry: distinct OperationKey produces a new document/version
+        // record in the same rejected-pdf series (mirroring EfCaseArtifactCustody.RetainAsync).
         harness.Mva.Set(
             EstimatorSheet,
             new(HttpStatusCode.OK, string.Empty, ContentType: "application/pdf", Bytes: sheetV2));
@@ -1603,6 +1604,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(first.OccurrenceIdentity, second.OccurrenceIdentity);
         Assert.Equal(first.SeriesIdentity, second.SeriesIdentity);
         Assert.NotEqual(first.OperationKey, second.OperationKey);
+        Assert.NotEqual(first.Result.DocumentId, second.Result.DocumentId);
         Assert.Equal(sheetV2, second.Content);
 
         // Recovery after repeated rejections: accepted sheet still lands and imports cleanly.
@@ -3810,14 +3812,18 @@ public sealed partial class GlassRepairEstimateGatewayTests
             Task.FromResult(held.GetValueOrDefault(actor.SubjectId)?.Reference);
     }
 
+    /// <summary>
+    /// Mirrors <c>EfCaseArtifactCustody</c>'s operation-key contract: replays within
+    /// (CaseId, OperationKey) verify occurrence, safe file name, trimmed media type,
+    /// length and normalized SHA-256 and return the original result, while distinct
+    /// keys allocate a new document/version/occurrence record carrying the shared SeriesIdentity.
+    /// </summary>
     private sealed class CustodyDouble : ICaseArtifactCustody, ICaseArtifactCustodyStatus
     {
         private readonly Dictionary<string, (Guid Document, Guid Version, Guid Occurrence)> identities =
             new(StringComparer.Ordinal);
-        private readonly Dictionary<string, (Retention Request, CaseArtifactCustodyResult Result)> byOperationKey =
-            new(StringComparer.Ordinal);
+        private readonly Dictionary<(Guid CaseId, string OperationKey), (Retention Request, CaseArtifactCustodyResult Result)> byOperationKey = [];
         private readonly Dictionary<Guid, Retention> byOccurrenceId = [];
-        private readonly Dictionary<string, Guid> documentsBySeries = new(StringComparer.Ordinal);
 
         public CaseArtifactCustodyDisposition Disposition { get; set; } = CaseArtifactCustodyDisposition.Confirmed;
 
@@ -3838,23 +3844,16 @@ public sealed partial class GlassRepairEstimateGatewayTests
             if (Failure is not null) { throw Failure; }
             using var buffer = new MemoryStream();
             await request.Content.CopyToAsync(buffer, cancellationToken);
-            var retention = new Retention(
-                request.OccurrenceIdentity,
-                request.OperationKey,
-                request.FileName,
-                request.MediaType,
-                request.Sha256,
-                request.ContentLength,
-                buffer.ToArray(),
-                request.SemanticRole,
-                request.SeriesIdentity);
-            if (byOperationKey.TryGetValue(request.OperationKey, out var prior))
+            var normalizedSha = request.Sha256.Trim().ToLowerInvariant();
+            var mediaType = request.MediaType.Trim();
+            var fileName = Path.GetFileName(request.FileName);
+            if (byOperationKey.TryGetValue((request.CaseId, request.OperationKey), out var prior))
             {
                 if (!string.Equals(prior.Request.OccurrenceIdentity, request.OccurrenceIdentity, StringComparison.Ordinal)
-                    || !string.Equals(prior.Request.FileName, request.FileName, StringComparison.Ordinal)
-                    || !string.Equals(prior.Request.MediaType, request.MediaType, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(prior.Request.FileName, fileName, StringComparison.Ordinal)
+                    || !string.Equals(prior.Request.MediaType, mediaType, StringComparison.OrdinalIgnoreCase)
                     || prior.Request.ContentLength != request.ContentLength
-                    || !string.Equals(prior.Request.Sha256, request.Sha256, StringComparison.OrdinalIgnoreCase))
+                    || !string.Equals(prior.Request.Sha256, normalizedSha, StringComparison.Ordinal))
                 {
                     throw new InvalidOperationException(
                         "The artifact operation key was reused with different content or metadata.");
@@ -3862,27 +3861,27 @@ public sealed partial class GlassRepairEstimateGatewayTests
                 return prior.Result;
             }
 
+            // EfCaseArtifactCustody creates a new CaseDocumentEntity per new OperationKey;
+            // SeriesIdentity links separate documents onto the same Box file at confirmation.
+            var identity = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            var result = Result(identity, normalizedSha, request.ContentLength, mediaType, Disposition);
+            var retention = new Retention(
+                request.OccurrenceIdentity,
+                request.OperationKey,
+                fileName,
+                mediaType,
+                normalizedSha,
+                request.ContentLength,
+                buffer.ToArray(),
+                request.SemanticRole,
+                request.SeriesIdentity,
+                result);
             Retained.Add(retention);
 
             var kind = request.OccurrenceIdentity[(request.OccurrenceIdentity.LastIndexOf(':') + 1)..];
-            Guid documentId;
-            if (request.SeriesIdentity is { Length: > 0 } series)
-            {
-                if (!documentsBySeries.TryGetValue(series, out documentId))
-                {
-                    documentId = Guid.NewGuid();
-                    documentsBySeries[series] = documentId;
-                }
-            }
-            else
-            {
-                documentId = identities.TryGetValue(kind, out var priorKind) ? priorKind.Document : Guid.NewGuid();
-            }
-            var identity = (documentId, Guid.NewGuid(), Guid.NewGuid());
             identities[kind] = identity;
             byOccurrenceId[identity.Item3] = retention;
-            var result = Result(identity, request.Sha256, request.ContentLength, request.MediaType, Disposition);
-            byOperationKey[request.OperationKey] = (retention, result);
+            byOperationKey[(request.CaseId, request.OperationKey)] = (retention, result);
             return result;
         }
 
@@ -3932,7 +3931,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
             long ContentLength,
             byte[] Content,
             DocumentSemanticRole SemanticRole,
-            string? SeriesIdentity);
+            string? SeriesIdentity,
+            CaseArtifactCustodyResult Result);
     }
 
     private sealed class ImportDouble : IImportRawEstimate

@@ -1,6 +1,8 @@
+using System.Text;
 using Pegasus.Core.Assessment;
 using Pegasus.Infrastructure.Glass;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Content;
 
 namespace Pegasus.Infrastructure.Assessment;
 
@@ -43,8 +45,8 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
             using var document = PdfDocument.Open(content);
             foreach (var page in document.GetPages())
             {
-                var words = page.GetWords().Select(word =>
-                    (Y: word.BoundingBox.Bottom, Word: new PlacedWord(word.BoundingBox.Left, word.Text, word.BoundingBox.Right)));
+                var words = page.GetWords().SelectMany(word =>
+                    PlaceWords(word).Select(placed => (Y: word.BoundingBox.Bottom, Word: placed)));
                 foreach (var group in words.GroupBy(word => Math.Round(word.Y, 1)).OrderByDescending(group => group.Key))
                 {
                     var placed = group.Select(word => word.Word).OrderBy(word => word.X).ToArray();
@@ -72,6 +74,54 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
     private static bool IsGlassProvider(string text) =>
         text is "Glass's Information Services" or "Glass`s Information Services";
 
-    internal sealed record PlacedWord(double X, string Text, double Right = 0);
+    private static IEnumerable<PlacedWord> PlaceWords(Word word)
+    {
+        // QDOS26225-p prints "Kit" ending at x=203.07 and Glass's code "KET"
+        // starting at the number column (x=205.00), a 1.93 pt gap narrower
+        // than PdfPig's default word threshold. Split only at a horizontal
+        // letter-box gap entering column >= 200 so separated column codes
+        // land in the number column without guessing suffixes inside a word.
+        var letters = word.Letters;
+        if (letters.Count < 2)
+        {
+            yield return new(word.BoundingBox.Left, word.Text);
+            yield break;
+        }
+
+        var start = 0;
+        for (var index = 1; index < letters.Count; index++)
+        {
+            var previous = letters[index - 1].BoundingBox;
+            var current = letters[index].BoundingBox;
+            if (previous.Right < 205
+                && current.Left >= 200
+                && current.Left - previous.Right >= 1.0)
+            {
+                yield return FromLetters(letters, start, index);
+                start = index;
+            }
+        }
+
+        if (start == 0)
+        {
+            yield return new(word.BoundingBox.Left, word.Text);
+            yield break;
+        }
+
+        yield return FromLetters(letters, start, letters.Count);
+    }
+
+    private static PlacedWord FromLetters(IReadOnlyList<Letter> letters, int start, int end)
+    {
+        var builder = new StringBuilder(end - start);
+        for (var index = start; index < end; index++)
+        {
+            builder.Append(letters[index].Value);
+        }
+
+        return new(letters[start].BoundingBox.Left, builder.ToString());
+    }
+
+    internal sealed record PlacedWord(double X, string Text);
     internal sealed record VisualRow(int Page, double Y, IReadOnlyList<PlacedWord> Words, string JoinedText);
 }
