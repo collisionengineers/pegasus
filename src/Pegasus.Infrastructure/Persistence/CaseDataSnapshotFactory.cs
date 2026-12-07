@@ -1014,9 +1014,9 @@ internal static class CaseDataSnapshotFactory
     /// the one the accepted figure stands on unpicked. A picked line is kept
     /// and marked, so the staff choice can name it.
     /// </summary>
-    internal static IReadOnlyList<CreationMileageReading> CreationMileageReadings(
+    internal static List<CreationMileageReading> CreationMileageReadings(
         IntakeReceiptEntity receipt,
-        IReadOnlyList<IntakeAssetRecord> assets,
+        List<IntakeAssetRecord> assets,
         int? pickedPosition)
     {
         var field = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)

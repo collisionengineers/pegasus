@@ -109,7 +109,7 @@ public sealed record InstructionDraftFieldsView(
             : IntakeMileageReadings.Offered(mileage.Candidates, Assets ?? []);
     }
 
-    private IReadOnlyList<MileageReading> Lines() => ReadMileage().Readings
+    private List<MileageReading> Lines() => ReadMileage().Readings
         .Select(reading =>
         {
             var word = reading.Candidate.Source == IntakeEvidenceSource.PrincipalDeclaration

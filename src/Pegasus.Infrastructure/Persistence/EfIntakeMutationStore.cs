@@ -1366,7 +1366,7 @@ internal sealed class EfIntakeMutationStore(
         IntakeReceiptEntity receipt,
         int position,
         InstructionDraft posted,
-        IReadOnlyList<IntakeAssetRecord> assets)
+        List<IntakeAssetRecord> assets)
     {
         var field = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)
             .FirstOrDefault(item => string.Equals(item.Name, "Vehicle mileage", StringComparison.Ordinal))

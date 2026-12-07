@@ -68,7 +68,7 @@ internal static class WorkMileageSources
     }
 
     /// <summary>The work's Mileage source lines, filtered, one per document and figure, in ladder order.</summary>
-    internal static async Task<IReadOnlyList<MileageSourceLine>> ReadAsync(
+    internal static async Task<List<MileageSourceLine>> ReadAsync(
         PegasusDbContext context,
         Guid workId,
         string? registration,
@@ -161,8 +161,7 @@ internal static class WorkMileageSources
         }
         var receiptAssets = assets
             .GroupBy(item => item.IntakeReceiptId)
-            .ToDictionary(group => group.Key, group => (IReadOnlyList<IntakeAssetRecord>)group
-                .Select(EfIntakeReceiptStore.MapAsset).ToList());
+            .ToDictionary(group => group.Key, group => group.Select(EfIntakeReceiptStore.MapAsset).ToList());
 
         var documents = new Dictionary<Guid, (string? Identity, string? FileName)>();
         foreach (var candidate in candidates)
