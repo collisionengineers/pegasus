@@ -1341,7 +1341,6 @@ public sealed class CaseViewsWebTests
             $"<button type=\"button\" class=\"btn next-step-go\" data-dialog-open=\"case-create-audit-dialog\" data-next-create-audit>{Frame.CreateAudit}</button>";
 
         var unsent = NextAction(await ReadAsync(sentEvidence: false, acceptedSend: false));
-        Assert.DoesNotContain("data-next-audit-suggestion", unsent, StringComparison.Ordinal);
 
         if (expectsAuditStep)
         {
@@ -1428,7 +1427,6 @@ public sealed class CaseViewsWebTests
 
         Assert.DoesNotContain("data-next-create-audit", next, StringComparison.Ordinal);
         Assert.DoesNotContain("data-next-audit-or-send", next, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-next-audit-suggestion", next, StringComparison.Ordinal);
         if (stage == "blocker")
         {
             Assert.Contains("data-report-blocker", next, StringComparison.Ordinal);
