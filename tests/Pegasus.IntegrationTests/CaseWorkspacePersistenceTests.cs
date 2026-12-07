@@ -3257,6 +3257,33 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task CreationRetainsOfferedReadingsAndLinksTheStaffPick()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        snapshot.OriginIntakeReceiptId = Guid.NewGuid();
+        var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        mileage.ValueKind = CaseDataCodes.Confirmed;
+        mileage.ConfirmedByActor = "staff";
+        CreationMileageReading[] readings =
+        [
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:first", 50000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, true),
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:second", 70000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, false)
+        ];
+        WorkMileageLedger.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, readings: readings);
+        var candidates = context.WorkMileageCandidates.Local.Where(item => item.WorkId == harness.CaseId).ToArray();
+        var pickOnly = candidates.Where(item => item.PickOnly).ToArray();
+        Assert.Equal(2, pickOnly.Length);
+        var selected = Assert.Single(candidates, item => item.SourceKind == nameof(MileageCandidateSource.Staff));
+        Assert.Equal(Assert.Single(pickOnly, item => item.Value == 50000).Id, selected.PickedCandidateId);
+        var last = Assert.Single(context.WorkMileageDecisions.Local, item => item.CandidateId == selected.Id);
+        Assert.Equal(nameof(MileageDecisionReason.StaffPicked), last.DecisionReason);
+        Assert.All(pickOnly, item => Assert.Contains(context.WorkMileageDecisions.Local,
+            decision => decision.CandidateId == item.Id && decision.Decision == "Held"));
+    }
+
+    [Fact]
     public void InstructionMileageDoesNotTreatTheInstructionPlateAsACompanionPlate()
     {
         InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE",
