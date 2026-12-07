@@ -490,6 +490,11 @@ internal static class WorkMileageWriter
         var acceptedAtCorrection = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var unitAtCorrection = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
         var acceptedUnitAtCorrection = string.IsNullOrWhiteSpace(unitAtCorrection) ? VehicleMileageUnit.Miles : ParseUnit(unitAtCorrection);
+        // Resolve a pick before this correction withdraws old-plate candidates.
+        var pickLedger = await WorkMileageLedger.LoadAsync(context, snapshot.WorkId, allCandidates, cancellationToken);
+        var standingAtCorrection = pickLedger.FindStanding(acceptedAtCorrection, acceptedUnitAtCorrection);
+        var pickedAtCorrection = standingAtCorrection?.PickedCandidateId is { } pickedId
+            ? pickLedger.ResolvePickedSource(pickedId) : null;
         foreach (var candidate in candidates)
         {
             if ((sent && acceptedAtCorrection is not null
@@ -523,12 +528,8 @@ internal static class WorkMileageWriter
         // The staff row must not protect a pick for the old car.
         if (staffMileage is not null && !CaseDataFieldValues.IsCleared(staffMileage))
         {
-            var pickLedger = await WorkMileageLedger.LoadAsync(context, snapshot.WorkId, allCandidates, cancellationToken);
-            var acceptedUnit = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
-            var staffPick = pickLedger.FindStanding(staffMileage,
-                string.IsNullOrWhiteSpace(acceptedUnit) ? VehicleMileageUnit.Miles : ParseUnit(acceptedUnit));
-            var picked = staffPick?.PickedCandidateId is { } pickedId
-                ? allCandidates.Find(item => item.Id == pickedId) : null;
+            var staffPick = standingAtCorrection;
+            var picked = pickedAtCorrection;
             if (picked is not null && !string.IsNullOrWhiteSpace(picked.Registration)
                 && string.Equals(WorkMileagePolicy.NormalizeRegistration(picked.Registration),
                     WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal))

@@ -129,6 +129,24 @@ internal sealed class WorkMileageLedger(
             ?? matches.FindLast(static _ => true);
     }
 
+    // A re-read of the picked document represents the same line only when
+    // its latest figure and unit are unchanged. A changed figure stays separate.
+    internal WorkMileageCandidateEntity? ResolvePickedSource(Guid candidateId)
+    {
+        var picked = Candidates.Find(item => item.Id == candidateId);
+        if (picked is null || picked.SourceKind != nameof(MileageCandidateSource.Document)
+            || picked.PickOnly || Latest(picked.Id) is not { Decision: "Replaced", DecisionReason: "ReaderVersionChanged" }) return picked;
+        var latest = Candidates.Where(item => !item.PickOnly && item.SourceKind == picked.SourceKind
+                && item.SourceIdentity == picked.SourceIdentity && item.PolicyKey == picked.PolicyKey
+                && item.DataSourceLabel == picked.DataSourceLabel
+                && Latest(item.Id) is { } decision && decision.Decision != "Withdrawn"
+                && !(decision.Decision == "Replaced" && decision.DecisionReason == "ReaderVersionChanged"))
+            .OrderByDescending(item => Latest(item.Id)!.DecidedAtUtc)
+            .ThenByDescending(item => item.ObservedAtUtc).FirstOrDefault();
+        return latest is not null && latest.Value == picked.Value
+            && WorkMileageWriter.ParseUnit(latest.Unit) == WorkMileageWriter.ParseUnit(picked.Unit) ? latest : picked;
+    }
+
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
         .Where(item => item.CandidateId == candidateId)
         .OrderByDescending(item => item.Sequence).FirstOrDefault();

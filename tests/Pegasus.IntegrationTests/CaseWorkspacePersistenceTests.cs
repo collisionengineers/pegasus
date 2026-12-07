@@ -4332,6 +4332,66 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RereadOfPickedDocumentResolvesItsLineAndRegistration(bool sameFigure)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var documentId = Guid.NewGuid();
+        await using (var seed = await harness.Factory.CreateDbContextAsync())
+        {
+            seed.WorkMileageCandidates.Add(new()
+            {
+                Id = documentId, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+                Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.Document), SourceIdentity = "reread-report",
+                DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "report.pdf", Occurrence = "reader:1",
+                Value = Harness.FixtureMileage, Unit = nameof(VehicleMileageUnit.Miles), ObservedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1),
+                Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = null, PolicyKey = "reader", PolicyVersion = 1
+            });
+            seed.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = documentId, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" });
+            await seed.SaveChangesAsync();
+        }
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "reread-pick-lease");
+        await harness.WorkspaceStore.SaveAsync(Request(harness, initial.Version, lease.Token, "reread-pick") with
+        {
+            MileageSourceId = documentId, MileageUnchangedSinceOpen = true,
+            Vehicle = new("AB12 CDE", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+        }, default);
+        Guid rereadId;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var now = DateTimeOffset.UtcNow;
+            await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, sameFigure ? Harness.FixtureMileage : Harness.FixtureMileage + 1000,
+                    VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence, "reread-report", "report.pdf", "reader", 1,
+                    now, "AB12CDE", ReaderVersion: "2", Check: MileageCheckOutcome.Passed), default);
+            await context.SaveChangesAsync();
+            rereadId = (await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
+                && item.SourceIdentity == "reread-report" && item.Occurrence == "reader:2")).Id;
+        }
+        var lines = await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        var rereadLine = Assert.Single(lines, item => item.CandidateId == rereadId);
+        Assert.Equal(sameFigure, rereadLine.Current);
+        var beforeCorrection = await harness.GetRequiredDataAsync();
+        var correctionLease = await harness.AcquireLeaseAsync(beforeCorrection.Version, harness.StaffActor, "reread-correct-lease");
+        await harness.WorkspaceStore.SaveAsync(Request(harness, beforeCorrection.Version, correctionLease.Token, "reread-correct") with
+        {
+            MileageUnchangedSinceOpen = true,
+            Vehicle = new("BB22 BBB", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+        }, default);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var saved = await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        Assert.Equal(sameFigure ? null : Harness.FixtureMileage.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileage));
+        var staff = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.PickedCandidateId == documentId);
+        var last = await after.WorkMileageDecisions.Where(item => item.CandidateId == staff.Id).OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal(sameFigure ? "Withdrawn" : "Standing", last.Decision);
+    }
+
     [Fact]
     public async Task PickingTheOldRegistrationAndCorrectingItInOneSaveLeavesTheBoxEmpty()
     {
