@@ -18,7 +18,7 @@ internal static class DashboardTextGeometry
         public double Area => Width * Height;
     }
 
-    public static IReadOnlyList<Box> Find(ReadOnlySpan<float> map, int width, int height, double threshold = 0.3,
+    public static IReadOnlyList<Box> Find(float[] map, int width, int height, double threshold = 0.3,
         double boxThreshold = 0.5, double unclipRatio = 1.6)
     {
         // RapidOCR dilates the >0.3 mask with a 2x2 kernel anchored at (1,1).
@@ -231,7 +231,7 @@ internal static class DashboardTextGeometry
             Rotate(rectangle.MaxX, rectangle.MaxY), Rotate(rectangle.MinX, rectangle.MaxY)];
     }
 
-    private static double Mean(ReadOnlySpan<float> map, int width, int height, Rectangle rectangle)
+    private static double Mean(float[] map, int width, int height, Rectangle rectangle)
     {
         var corners = Corners(rectangle);
         var left = Math.Max(0, (int)Math.Floor(corners.Min(point => point.X)));
