@@ -65,8 +65,8 @@ public sealed record CaseListActivity(
 
 /// <summary>
 /// One Case as the adapter reads it. <see cref="Primary"/> is the Case's own
-/// work; <see cref="AuditWork"/> is an Inspection + Audit Case's Audit once it
-/// has been created.
+/// work; <see cref="AuditWork"/> is the second work created by Create audit on
+/// an Inspection + Audit Case or a standalone Audit Case.
 /// </summary>
 public sealed record CaseListRecord(
     Guid CaseId,
@@ -101,14 +101,15 @@ public sealed record CaseListRow(
     CaseListWorkFacts? Work,
     string? AssignedEngineer,
     string? SignOffEngineer,
-    string? SentBy)
+    string? SentBy,
+    CaseWorkKind WorkKind = CaseWorkKind.Primary)
 {
     /// <summary>
-    /// Whether this is the row of the Case's own work, which carries the
-    /// Case-wide counts. An Inspection + Audit Case's Audit row reads them as
-    /// not applicable, so a total counts each Case once.
+    /// Whether this is the row of the Case's own primary work, which carries
+    /// the Case-wide counts. A second-work Audit row reads them as not
+    /// applicable, so a total counts each Case once.
     /// </summary>
-    public bool IsCaseRow => Report != CaseListSide.Audit || Record.Type != CaseType.InspectionAndAudit;
+    public bool IsCaseRow => WorkKind == CaseWorkKind.Primary;
 }
 
 /// <summary>
@@ -189,71 +190,71 @@ public static class CaseListPolicy
     };
 
     /// <summary>
-    /// The work that is a side (<see cref="CaseWorkPolicy.IsAuditReport"/>):
-    /// a standalone Audit's own work, or an Inspection + Audit Case's Audit
-    /// work, which is null until Create audit.
+    /// The work for a row: <see cref="CaseListRecord.AuditWork"/> for a
+    /// created Audit work (null on an Inspection + Audit Case before Create
+    /// audit), else <see cref="CaseListRecord.Primary"/>.
     /// </summary>
-    public static CaseListWorkFacts? Work(CaseListRecord record, CaseListSide side)
+    public static CaseListWorkFacts? Work(CaseListRecord record, CaseWorkKind workKind)
     {
         ArgumentNullException.ThrowIfNull(record);
-        return side switch
-        {
-            CaseListSide.Inspection => record.Primary,
-            CaseListSide.Audit => record.Type == CaseType.Audit ? record.Primary : record.AuditWork,
-            _ => throw new ArgumentOutOfRangeException(nameof(side))
-        };
+        return workKind == CaseWorkKind.Audit ? record.AuditWork : record.Primary;
     }
 
     /// <summary>
-    /// Who wrote the report the Audit reviews: the recorded assessor on a
-    /// standalone Audit, Collision Engineers on an Inspection + Audit Case.
+    /// Who wrote the report the Audit row reviews: the recorded third-party
+    /// assessor on a standalone Audit's primary row, or Collision Engineers on
+    /// a created Audit work (an Inspection + Audit Case's Audit or a paired
+    /// standalone Audit's second Audit).
     /// </summary>
-    public static object? OriginalFirm(CaseListRecord record)
+    public static object? OriginalFirm(CaseListRow row)
     {
-        ArgumentNullException.ThrowIfNull(record);
-        return record.Type switch
+        ArgumentNullException.ThrowIfNull(row);
+        if (row.Report != CaseListSide.Audit)
         {
-            CaseType.Audit => Value(record.Primary, AssessmentVocabulary.OriginalReportAssessor),
-            CaseType.InspectionAndAudit => AssessmentReportWording.CompanyName,
-            _ => NotApplicable
-        };
+            return NotApplicable;
+        }
+        return row.WorkKind == CaseWorkKind.Audit
+            ? AssessmentReportWording.CompanyName
+            : Value(row.Record.Primary, AssessmentVocabulary.OriginalReportAssessor);
     }
 
     /// <summary>
-    /// The reviewed report's outcome code: the recorded original outcome on a
-    /// standalone Audit, the Inspection's own outcome on an Inspection + Audit
-    /// Case; null when nothing is recorded, and not applicable otherwise.
+    /// The reviewed report's outcome code: the recorded third-party original
+    /// outcome on a standalone Audit's primary work, or Collision Engineers'
+    /// primary outcome on a created Audit work (an Inspection + Audit Case's
+    /// Audit or a paired standalone Audit's second Audit); null otherwise.
     /// </summary>
-    public static string? OriginalOutcomeCode(CaseListRecord record)
+    public static string? OriginalOutcomeCode(CaseType type, CaseWorkKind workKind, CaseListWorkFacts primary)
     {
-        ArgumentNullException.ThrowIfNull(record);
-        return OriginalOutcomeCode(record.Type, record.Primary);
+        ArgumentNullException.ThrowIfNull(primary);
+        if (workKind == CaseWorkKind.Audit && type is CaseType.InspectionAndAudit or CaseType.Audit)
+        {
+            return Value(primary, AssessmentVocabulary.Outcome);
+        }
+        return type == CaseType.Audit && workKind == CaseWorkKind.Primary
+            ? Value(primary, AssessmentVocabulary.OriginalReportOutcome)
+            : null;
     }
 
-    /// <summary>The same rule from the Case's own work's recorded facts, for a reader that has no Case list row.</summary>
-    public static string? OriginalOutcomeCode(CaseType type, CaseListWorkFacts primary) => type switch
+    public static object? OriginalOutcome(CaseListRow row)
     {
-        CaseType.Audit => Value(primary, AssessmentVocabulary.OriginalReportOutcome),
-        CaseType.InspectionAndAudit => Value(primary, AssessmentVocabulary.Outcome),
-        _ => null
-    };
-
-    public static object? OriginalOutcome(CaseListRecord record) =>
-        !Applies(CaseListSide.Audit, record.Type)
+        ArgumentNullException.ThrowIfNull(row);
+        return row.Report != CaseListSide.Audit
             ? NotApplicable
-            : OutcomeWords(OriginalOutcomeCode(record));
+            : OutcomeWords(OriginalOutcomeCode(row.Record.Type, row.WorkKind, row.Record.Primary));
+    }
 
     /// <summary>Whether the Audit's outcome is the reviewed report's: blank until both are recorded.</summary>
-    public static object? AuditAgrees(CaseListRecord record)
+    public static object? AuditAgrees(CaseListRow row)
     {
-        ArgumentNullException.ThrowIfNull(record);
-        if (!Applies(CaseListSide.Audit, record.Type))
+        ArgumentNullException.ThrowIfNull(row);
+        if (row.Report != CaseListSide.Audit)
         {
             return NotApplicable;
         }
 
-        var original = OriginalOutcomeCode(record);
-        var audit = Value(Work(record, CaseListSide.Audit), AssessmentVocabulary.Outcome);
+        var original = OriginalOutcomeCode(row.Record.Type, row.WorkKind, row.Record.Primary);
+        var audit = Value(row.Work, AssessmentVocabulary.Outcome);
         return original is null || audit is null
             ? null
             : original == audit ? Agrees : Differs;
@@ -318,16 +319,12 @@ public sealed record CaseListResult(
 /// One row per report of each Case received in the period (or ever),
 /// open and closed, with the columns the Administrator chose. An
 /// Inspection + Audit Case has two rows, its Inspection's then its Audit's;
-/// every other Case has one. Triage Cases are included only when asked for.
+/// a standalone Audit has one row before Create audit and two Audit rows
+/// afterwards; every other Case has one. Triage Cases are included only when
+/// asked for.
 /// </summary>
 public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries staffAccounts)
 {
-    /// <summary>The reports a Case can have, in its rows' order.</summary>
-    private static readonly CaseListSide[] ReportSides = [CaseListSide.Inspection, CaseListSide.Audit];
-
-    /// <summary>A Triage Case's one row, which has no report.</summary>
-    private static readonly CaseListSide[] TriageSides = [CaseListSide.Case];
-
     public async Task<CaseListResult> ExecuteAsync(CaseListRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -366,26 +363,53 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
         var rows = records
             .OrderByDescending(record => record.ReceivedDate)
             .ThenBy(record => record.Reference, StringComparer.OrdinalIgnoreCase)
-            .SelectMany(record => Sides(record).Select(side =>
+            .SelectMany(record => Sides(record).Select(entry =>
             {
-                var work = side == CaseListSide.Case ? record.Primary : CaseListPolicy.Work(record, side);
+                var work = CaseListPolicy.Work(record, entry.WorkKind);
                 return new CaseListRow(
                     record,
-                    side,
+                    entry.Side,
                     work,
                     Staff(record.AssignedEngineerId, names),
                     Staff(SignOffEngineerId(record, work, profiles), names),
-                    side == CaseListSide.Case ? null : SentBy(work, names));
+                    entry.Side == CaseListSide.Case ? null : SentBy(work, names),
+                    entry.WorkKind);
             }))
             .ToArray();
         return new(request.ReceivedFrom, request.ReceivedTo, columns, rows);
     }
 
-    /// <summary>A Case's rows: one for each report its type has, the Inspection's first; a Triage Case's one row.</summary>
-    private static IEnumerable<CaseListSide> Sides(CaseListRecord record) =>
-        record.Type == CaseType.Triage
-            ? TriageSides
-            : ReportSides.Where(side => CaseListPolicy.Applies(side, record.Type));
+    /// <summary>
+    /// A Case's rows: one for each report its type has (the Inspection's first
+    /// on Inspection + Audit, with its Audit row listed even before Create
+    /// audit); on a standalone Audit one Audit row before Create audit and a
+    /// second Audit row once the Audit work exists; on Triage one row.
+    /// </summary>
+    private static IEnumerable<(CaseListSide Side, CaseWorkKind WorkKind)> Sides(CaseListRecord record)
+    {
+        switch (record.Type)
+        {
+            case CaseType.Triage:
+                yield return (CaseListSide.Case, CaseWorkKind.Primary);
+                break;
+            case CaseType.Inspection:
+                yield return (CaseListSide.Inspection, CaseWorkKind.Primary);
+                break;
+            case CaseType.InspectionAndAudit:
+                yield return (CaseListSide.Inspection, CaseWorkKind.Primary);
+                yield return (CaseListSide.Audit, CaseWorkKind.Audit);
+                break;
+            case CaseType.Audit:
+                yield return (CaseListSide.Audit, CaseWorkKind.Primary);
+                if (record.AuditWork is not null)
+                {
+                    yield return (CaseListSide.Audit, CaseWorkKind.Audit);
+                }
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(record), record.Type, null);
+        }
+    }
 
     /// <summary>
     /// The signatory of a row's report: the one frozen in that report's latest
@@ -438,7 +462,7 @@ public sealed class GetCaseList(ICaseListQueries queries, IStaffAccountQueries s
         || (record.Type == CaseType.Triage
             ? !includeTriage || record.TriageState is null
             : record.State is null)
-        || (record.AuditWork is not null && record.Type != CaseType.InspectionAndAudit)
+        || (record.AuditWork is not null && record.Type is not (CaseType.InspectionAndAudit or CaseType.Audit))
         || record.Activity.Images < 0
         || record.Activity.ImagesInReport < 0
         || record.Activity.ImagesInReport > record.Activity.Images
