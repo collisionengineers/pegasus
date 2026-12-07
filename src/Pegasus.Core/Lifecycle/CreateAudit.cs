@@ -142,7 +142,7 @@ public sealed class AuditCreationException(Guid caseId, AuditRefusal refusal, Ca
 /// <summary>The one Create audit rule, shared by the use case and the Case page.</summary>
 public static class AuditPolicy
 {
-    private const string SuggestedAuditPrincipalCode = "PCH";
+    private const string AuditStepPrincipalCode = "PCH";
     private const string TotalLossOutcomeCode = "total_loss";
 
     /// <summary>
@@ -234,16 +234,19 @@ public static class AuditPolicy
     }
 
     /// <summary>
-    /// Whether Pegasus suggests Create audit for this Case: an eligible,
-    /// unpaired PCH Case whose primary work records a total loss — either the
-    /// original report's outcome or Collision Engineers' outcome on a
-    /// standalone Audit, or Collision Engineers' outcome on an Inspection +
-    /// Audit Case. Never reads vehicle-history previous total loss.
+    /// Whether an unpaired PCH standalone Audit Case takes the Create audit
+    /// Next action step once its first report is stored and unsent (the same
+    /// moment and control as Inspection + Audit; operator, 7 December 2026):
+    /// eligible for Create audit, Principal is PCH, standalone Audit on the
+    /// Original engineer report workflow, and either the primary original
+    /// report's outcome or Collision Engineers' outcome is Total loss. Never
+    /// reads vehicle-history previous total loss. Inspection + Audit Cases
+    /// already take that step whatever their outcome.
     /// </summary>
-    public static bool ShouldSuggestCreateAudit(CaseSectionFrame frame)
+    public static bool TakesAuditStep(CaseSectionFrame frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        return ShouldSuggestCreateAudit(
+        return TakesAuditStep(
             frame.Summary.CaseType,
             frame.Workflow,
             frame.Works,
@@ -252,7 +255,7 @@ public static class AuditPolicy
             frame.PrimaryAssessmentOutcome);
     }
 
-    public static bool ShouldSuggestCreateAudit(
+    public static bool TakesAuditStep(
         CaseType caseType,
         CaseWorkflowRecord workflow,
         CaseWorkSet? works,
@@ -261,7 +264,7 @@ public static class AuditPolicy
         string? primaryAssessmentOutcome)
     {
         ArgumentNullException.ThrowIfNull(workflow);
-        return ShouldSuggestCreateAudit(
+        return TakesAuditStep(
             caseType,
             workflow.State,
             workflow.Archive is not null,
@@ -274,7 +277,7 @@ public static class AuditPolicy
             limit);
     }
 
-    public static bool ShouldSuggestCreateAudit(
+    public static bool TakesAuditStep(
         CaseType caseType,
         CaseLifecycleState state,
         bool archived,
@@ -286,25 +289,23 @@ public static class AuditPolicy
         string? primaryAssessmentOutcome,
         CaseAuditLimit? limit = null)
     {
+        if (caseType != CaseType.Audit)
+        {
+            return false;
+        }
+
         if (Refusal(caseType, state, archived, hasAudit, hasAssignedEngineer, limit, auditWorkflow) is not null)
         {
             return false;
         }
 
-        if (!string.Equals(principalCode, SuggestedAuditPrincipalCode, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(principalCode, AuditStepPrincipalCode, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        return caseType switch
-        {
-            CaseType.Audit =>
-                string.Equals(primaryOriginalReportOutcome, TotalLossOutcomeCode, StringComparison.Ordinal)
-                || string.Equals(primaryAssessmentOutcome, TotalLossOutcomeCode, StringComparison.Ordinal),
-            CaseType.InspectionAndAudit =>
-                string.Equals(primaryAssessmentOutcome, TotalLossOutcomeCode, StringComparison.Ordinal),
-            _ => false
-        };
+        return string.Equals(primaryOriginalReportOutcome, TotalLossOutcomeCode, StringComparison.Ordinal)
+            || string.Equals(primaryAssessmentOutcome, TotalLossOutcomeCode, StringComparison.Ordinal);
     }
 
     public static string Message(AuditRefusal refusal, CaseAuditLimit? limit = null) => refusal switch
