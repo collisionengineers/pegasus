@@ -615,6 +615,26 @@ public sealed class AssessmentReportWordingTests
         Assert.Equal(multiple.ReportFor, AssessmentReportWording.FeeNoteBillTo(multiple));
     }
 
+    [Fact]
+    public void TypedLinesKeepTheirOrderOnTheReportFeeNoteAndImagePack()
+    {
+        var setting = PrincipalReportAddressee.Normalize(new(
+            PrincipalReportAddresseeMode.TypedLines, "  The Court  \r\n \r\n  First street \n  Town  "));
+        var owned = new AssessmentCaseOwnedData(
+            "AB12CDE", "Ford", "Focus", "2012", 80_000, "miles", "owner",
+            new DateOnly(2026, 8, 1), new DateOnly(2026, 8, 2), "1 Example Street",
+            new DateOnly(2026, 8, 3), "Claimant", null);
+        var lines = AssessmentReportWording.ReportAddressee(owned, "Principal", "Address", null, setting);
+        var snapshot = Sample(AssessmentReportOutcome.TotalLoss) with
+        {
+            ReportFor = lines, ReportFaoTheCourt = false, FeeNoteFaoTheCourt = false, TypedAddressee = true
+        };
+        string[] expected = ["The Court", "First street", "Town"];
+        Assert.Equal(expected, AssessmentReportWording.ReportForBlock(snapshot));
+        Assert.Equal(expected, AssessmentReportWording.FeeNoteBillTo(snapshot));
+        Assert.Equal(expected, snapshot.ReportFor); // Image pack uses ReportFor directly.
+    }
+
     /// <summary>
     /// The last page's heading is the statement's while the statement of
     /// truth is included, and there is none when it is off.
