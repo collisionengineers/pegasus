@@ -524,9 +524,9 @@ internal static class WorkMileageWriter
         if (staffMileage is not null && !CaseDataFieldValues.IsCleared(staffMileage))
         {
             var pickLedger = await WorkMileageLedger.LoadAsync(context, snapshot.WorkId, allCandidates, cancellationToken);
+            var acceptedUnit = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
             var staffPick = pickLedger.FindStanding(staffMileage,
-                ParseUnit(CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit))
-                    ?? VehicleMileageUnit.Miles);
+                string.IsNullOrWhiteSpace(acceptedUnit) ? VehicleMileageUnit.Miles : ParseUnit(acceptedUnit));
             var picked = staffPick?.PickedCandidateId is { } pickedId
                 ? allCandidates.Find(item => item.Id == pickedId) : null;
             if (picked is not null && !string.IsNullOrWhiteSpace(picked.Registration)

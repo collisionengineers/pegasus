@@ -137,7 +137,8 @@ internal static class WorkMileageRejudge
 
         var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
         var currentUnit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
-        var retained = ledger.FindStanding(current, WorkMileageWriter.ParseUnit(currentUnit) ?? VehicleMileageUnit.Miles);
+        var retained = ledger.FindStanding(current, string.IsNullOrWhiteSpace(currentUnit)
+            ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(currentUnit));
         var standing = retained is null ? null : candidates.Find(item => item.Id == retained.Id);
         // A pre-ladder value has no ledger row to rejudge. Leave it in place
         // until an arriving candidate creates its ledger through OfferAsync.
