@@ -46,11 +46,14 @@ namespace Pegasus.Core.Intake;
 ///
 /// Version 10 adds Parkers Solicitors' tell, its letter's instructing sentence
 /// to prepare a Desktop Report.
+///
+/// Version 11 types every PCH inspection request Inspection + Audit; PCH's
+/// Connexus Audit Report request stays a standalone Audit.
 /// </summary>
 public sealed partial class PrincipalMailClassificationPolicy(string principalCode) : IMailClassificationPolicy
 {
     public const string Key = "principal_mail_classification";
-    public const int Version = 10;
+    public const int Version = 11;
 
     private const string TriagePhrase = "Triage Only Request";
     private const string TriageSubjectPrefix = "Engineer Triage";
@@ -294,10 +297,11 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         // was selected from proves no work.
         var standaloneUlaAudit = PrincipalCode == UlaInstructionExtractionPolicy.SupportedPrincipalCode
             && texts.Length > 0;
+        var isPch = PrincipalCode == PchInstructionExtractionPolicy.SupportedPrincipalCode;
         var audit = standaloneUlaAudit
-            || (PrincipalCode == PchInstructionExtractionPolicy.SupportedPrincipalCode
+            || (isPch
                 && texts.Any(text => text.Contains("NEW INSTRUCTION (Connexus Audit Report)", StringComparison.OrdinalIgnoreCase)));
-        var creditRepair = PrincipalCode == PchInstructionExtractionPolicy.SupportedPrincipalCode
+        var creditRepair = isPch
             && texts.Any(text => text.Contains("CREDIT REPAIR", StringComparison.OrdinalIgnoreCase)
                 && text.Contains("Inspection Request", StringComparison.OrdinalIgnoreCase));
         // DFD's tell is the title of its attached instruction form, "Engineer
@@ -349,7 +353,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         return MailClassificationResult.Classified(
             MailCategory.NewInstruction,
             predicates, "The selected instruction explicitly identifies the requested work.", Key, Version,
-            audit ? CaseType.Audit : CaseType.Inspection,
+            // Every PCH inspection request is Inspection + Audit. Its Audit
+            // request is a standalone Audit, with the original report or not.
+            audit ? CaseType.Audit : isPch ? CaseType.InspectionAndAudit : CaseType.Inspection,
             // A ULA Audit has no original engineer's report to evaluate: its
             // work waits for the garage's estimate instead.
             audit && !standaloneUlaAudit ? EvaluateStandaloneAuditReport(readResult, instructionContent) : null);

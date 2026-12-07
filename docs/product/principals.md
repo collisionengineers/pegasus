@@ -269,11 +269,14 @@ the first evaluation and reused on every replay.
 | PHOUSE | Letter saying the engineers "will be doing a DESKTOP INSPECTION"; without it the letter waits for staff | Inspection |
 | PARKERS | Letter instructing to prepare a Desktop Report ("we write to instruct you to prepare a Desktop Report…") (any case) | Inspection |
 | PCH | "NEW INSTRUCTION (Connexus Audit Report)" beats the generic inspection footer | standalone Audit |
-| PCH | "CREDIT REPAIR" with "Inspection Request"; with an Audit request as well, the two compete and nothing is chosen | Inspection |
+| PCH | Every other inspection request: an explicit request to inspect or examine, or "CREDIT REPAIR" with "Inspection Request". "CREDIT REPAIR" with an Audit request as well competes with it and nothing is chosen | Inspection + Audit |
 | ULA | Every selected letter, by its signature alone; it has no original report | standalone Audit |
 | BLACK | "Please accept this correspondence as formal instructions to inspect our clients vehicle…" | Inspection |
 | OAK | "Please arrange an inspection of my client's vehicle as soon as possible" | Inspection |
 
+- Every PCH inspection request is an Inspection + Audit Case. PCH's Connexus
+  Audit Report request is a standalone Audit, whether or not the original
+  report is attached.
 - An automatic reply, a message that proves no work, and a RE: subject on a
   message carrying In-Reply-To or References are not new instructions. A RE:
   subject alone does not stop a letter that proves its work. Reply context
@@ -346,6 +349,13 @@ in each policy.
   repairer's name fills the Case's Repairer when it is an active Repairer's;
   the Repairer "Parkhouse Bodyshop", linked to PHOUSE with the letter's
   address and postcode, exists for that.
+- **Performance Car Hire (PCH).** The Word form with "Registration No:" and
+  "Vehicle Make:". "Performance Car Hire" or "Lawshield" beside them names
+  the template. Where the firm's name is only in the footer, which is read
+  apart from the body, the body is known by its heading: "URGENT NEW
+  INSTRUCTION (Connexus Audit Report)" or "URGENT NEW INSTRUCTION (Total
+  Claims Solutions)". A body with neither a firm name nor one of those
+  headings matches no profile.
 - **Porter Wood Law (PW).** The attached letter, Word or PDF, is known by the
   firm's name with its "Our Client:", "Vehicle Details" and "Reg. No" rows. Its
   rows are read with or without their colon. It gives no inspection address.
