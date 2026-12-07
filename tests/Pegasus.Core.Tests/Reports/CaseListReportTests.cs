@@ -134,8 +134,68 @@ public sealed class CaseListReportTests
         Assert.Equal("Smith Assessors", Cell("original.firm", row));
         Assert.Equal("Repairable", Cell("original.outcome", row));
         Assert.Equal(CaseListPolicy.Differs, Cell("original.agrees", row));
-        // The Audit reference is an Inspection + Audit Case's.
+        // The Audit reference belongs to a created second Audit work.
         Assert.Equal(CaseListPolicy.NotApplicable, Cell("case.audit_reference", row));
+    }
+
+    [Fact]
+    public async Task APairedStandaloneAuditIsTwoAuditRowsWithEachWorksReviewApReferenceAndSingleCaseCounts()
+    {
+        var record = Record(
+            CaseType.Audit,
+            primary: Work(
+                (AssessmentVocabulary.OriginalReportAssessor, "Connexus Assessors"),
+                (AssessmentVocabulary.OriginalReportOutcome, "total_loss"),
+                (AssessmentVocabulary.Outcome, "repairable")) with
+            {
+                FirstSentAtUtc = SentAt,
+                SentReportAgreedFee = 150m
+            },
+            audit: Work((AssessmentVocabulary.Outcome, "total_loss")) with
+            {
+                FirstSentAtUtc = SentAt.AddDays(1),
+                SentReportAgreedFee = 95m
+            }) with
+        {
+            Reference = "a.PCH26012-p",
+            AuditReference = "ap.PCH26012-p",
+            PrincipalCode = "PCH",
+            Activity = CaseListActivity.None with { Images = 3, Notes = 2 }
+        };
+
+        var rows = await RowsAsync(record);
+
+        Assert.Equal(2, rows.Count);
+        var primary = rows[0];
+        var second = rows[1];
+
+        Assert.Equal(CaseListSide.Audit, primary.Report);
+        Assert.Equal(CaseWorkKind.Primary, primary.WorkKind);
+        Assert.True(primary.IsCaseRow);
+        Assert.Equal("a.PCH26012-p", Cell("case.reference", primary));
+        Assert.Equal("Audit", Cell("report", primary));
+        Assert.Equal(CaseListPolicy.NotApplicable, Cell("case.audit_reference", primary));
+        Assert.Equal("Repairable", Cell("outcome", primary));
+        Assert.Equal(150m, Cell("agreed_fee", primary));
+        Assert.Equal("Connexus Assessors", Cell("original.firm", primary));
+        Assert.Equal("Total loss", Cell("original.outcome", primary));
+        Assert.Equal(CaseListPolicy.Differs, Cell("original.agrees", primary));
+        Assert.Equal(3, Cell("activity.images", primary));
+        Assert.Equal(2, Cell("activity.notes", primary));
+
+        Assert.Equal(CaseListSide.Audit, second.Report);
+        Assert.Equal(CaseWorkKind.Audit, second.WorkKind);
+        Assert.False(second.IsCaseRow);
+        Assert.Equal("a.PCH26012-p", Cell("case.reference", second));
+        Assert.Equal("Audit", Cell("report", second));
+        Assert.Equal("ap.PCH26012-p", Cell("case.audit_reference", second));
+        Assert.Equal("Total loss", Cell("outcome", second));
+        Assert.Equal(95m, Cell("agreed_fee", second));
+        Assert.Equal(AssessmentReportWording.CompanyName, Cell("original.firm", second));
+        Assert.Equal("Repairable", Cell("original.outcome", second));
+        Assert.Equal(CaseListPolicy.Differs, Cell("original.agrees", second));
+        Assert.Equal(CaseListPolicy.NotApplicable, Cell("activity.images", second));
+        Assert.Equal(CaseListPolicy.NotApplicable, Cell("activity.notes", second));
     }
 
     [Fact]
