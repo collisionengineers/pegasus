@@ -266,7 +266,8 @@ public sealed class EfCaseWorkspaceStore(
                 staffMileageEdited && mileagePick is null, mileagePick);
             if (staffMileageEdited)
             {
-                await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now, cancellationToken);
+                await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now,
+                    cancellationToken, pickedCandidateId: mileagePick?.Id);
             }
             if (movesCase)
             {
