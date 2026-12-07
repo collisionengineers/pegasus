@@ -37,51 +37,7 @@ internal sealed record WorkMileageOffer(
 internal static class WorkMileageWriter
 {
     public static void RecordAtCreation(PegasusDbContext context, CaseDataSnapshotEntity snapshot, DateTimeOffset now,
-        string? printedRegistration = null)
-    {
-        var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
-        if (field is null || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
-        {
-            RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.NoCandidate, now);
-            return;
-        }
-        var registration = CaseDataFieldWriter.Registration(snapshot);
-        var unitText = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
-        var unit = string.IsNullOrWhiteSpace(unitText) ? VehicleMileageUnit.Miles : ParseUnit(unitText);
-        var source = SourceOf(field);
-        var observedAt = source == MileageCandidateSource.Document ? snapshot.OriginReceivedAtUtc ?? now : now;
-        var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, observedAt,
-            source == MileageCandidateSource.Document ? printedRegistration
-                : source == MileageCandidateSource.PhotoLink ? null : registration,
-            source == MileageCandidateSource.Document && value == 0 ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
-            MileageCheckOutcome.NotCheckedYet, ArrivedWithInstruction: true);
-        var decision = WorkMileagePolicy.Decide(new(null, false, false, registration), [candidate],
-            static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
-        var selected = decision.Standing?.Id == candidate.Id;
-        context.WorkMileageCandidates.Add(new()
-        {
-            Id = candidate.Id, WorkId = snapshot.WorkId, SourceKind = source.ToString(), Rank = WorkMileagePolicy.GetRank(source),
-            SourceIdentity = field.SourceIdentity, DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
-            Occurrence = field.PolicyKey, Value = value, Unit = unit.ToString(),
-            ObservedAtUtc = observedAt, Qualifier = candidate.Qualifier.ToString(), Registration = candidate.Registration,
-            ArrivedWithInstruction = true, PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
-        });
-        context.WorkMileageDecisions.Add(new()
-        {
-            Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = 1, CheckOutcome = candidate.Check.ToString(),
-            Decision = selected ? "Standing" : "Held", DecisionReason = decision.Reason.ToString(), DecidedAtUtc = now
-        });
-        if (!selected && (unit is not null || value == 0))
-        {
-            RecordEmpty(context, snapshot.WorkId, decision.Reason, now);
-            var rows = snapshot.Fields.Where(item => item.FieldName is
-                (CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit)).ToArray();
-            foreach (var row in rows)
-            {
-                snapshot.Fields.Remove(row);
-            }
-        }
-    }
+        string? printedRegistration = null) => WorkMileageLedger.RecordAtCreation(context, snapshot, now, printedRegistration);
 
     public static async Task<bool> OfferAsync(
         PegasusDbContext context,
@@ -816,7 +772,7 @@ internal static class WorkMileageWriter
     internal static bool IsStaffConfirmed(CaseDataFieldEntity field) =>
         field.ValueKind == CaseDataCodes.Confirmed && field.ConfirmedByActor != "system:mileage-ladder";
 
-    private static MileageCandidateSource SourceOf(CaseDataFieldEntity field) => IsStaffConfirmed(field)
+    internal static MileageCandidateSource SourceOf(CaseDataFieldEntity field) => IsStaffConfirmed(field)
         ? MileageCandidateSource.Staff : field.SourceKind switch
     {
         CaseDataCodes.StaffCorrection => MileageCandidateSource.Staff,
