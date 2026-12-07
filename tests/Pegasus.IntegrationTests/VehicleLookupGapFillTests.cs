@@ -2602,6 +2602,53 @@ public sealed class VehicleLookupGapFillTests
     }
 
     [Theory]
+    [InlineData("no-history", false, "CannotCheck", "CannotCheck", "UncheckedDashboard", null, null, null)]
+    [InlineData("both-fail", true, "Failed", "Failed", "LowerRank", 99000L, 100300L, "100000")]
+    public async Task UnknownUnitDashboardRetainsItsExactCheckAndCaseState(
+        string scenario, bool hasMot, string outcome, string verdict, string reason,
+        long? floor, long? ceiling, string? caseMileage)
+    {
+        _ = scenario;
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        MotTestObservation[] history = hasMot
+            ? [new(FixtureRetrievedOn, "PASSED", null, 100000, VehicleMileageUnit.Miles)] : [];
+        await RecordLookupAsync(database, caseId, motHistory: history);
+        var (receipt, reading) = await SeedDashboardReadingAsync(database, caseId, 5000, true);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var retained = await context.DashboardMileageReadings.SingleAsync(item => item.IntakeAssetId == reading.IntakeAssetId);
+            retained.Unit = "Unknown";
+            await context.SaveChangesAsync();
+        }
+        await using (var scope = database.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IDashboardMileageCandidateSink>().OfferAsync(
+                receipt with { AcceptedCaseId = caseId }, reading with { Unit = DashboardMileageUnit.Unknown }, default);
+        }
+        await using var after = await database.CreateContextAsync();
+        var candidate = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceIdentity == reading.IntakeAssetId.ToString("D"));
+        Assert.Equal("Dashboard", candidate.SourceKind);
+        Assert.Equal(5000, candidate.Value);
+        Assert.Null(candidate.Unit);
+        Assert.Null(candidate.Registration);
+        var decision = await after.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Held", decision.Decision);
+        Assert.Equal(reason, decision.DecisionReason);
+        Assert.Equal(outcome, decision.CheckOutcome);
+        Assert.Equal(verdict, decision.CheckVerdict);
+        Assert.Equal("AmbiguousUnit", decision.CheckReason);
+        Assert.Equal(floor, decision.FloorMiles);
+        Assert.Equal(ceiling, decision.CeilingMiles);
+        var observation = await after.VehicleLookupObservations.SingleAsync(item => item.Registration == FixtureRegistration);
+        Assert.Equal(observation.Id, decision.ObservationId);
+        var fields = await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal(caseMileage, CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task WorkerCanOfferCaptureMileageAgainstRetainedHistory(bool photoLink)
