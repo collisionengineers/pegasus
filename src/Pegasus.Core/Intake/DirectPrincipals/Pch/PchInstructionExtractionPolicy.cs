@@ -28,7 +28,10 @@ public sealed partial class PchInstructionExtractionPolicy
 {
     public const string Key = "pch_instruction";
 
-    public const int Version = 1;
+    // v2 marks accident circumstances optional so instructions without them
+    // record no missing_field finding while instructions with them extract
+    // them unchanged.
+    public const int Version = 2;
 
     public const string SupportedPrincipalCode = "PCH";
 
@@ -233,6 +236,7 @@ public sealed partial class PchInstructionExtractionPolicy
             IsRequired: false,
             AcceptsValue: _ => false),
         new("Accident circumstances", ["Incident Circumstances", "Accident Circumstances"],
+            IsRequired: false,
             PartyRole: ClaimantRole),
         // Only an explicitly appointed or completed inspection. No recorded
         // original states one, and the report deadline this template does

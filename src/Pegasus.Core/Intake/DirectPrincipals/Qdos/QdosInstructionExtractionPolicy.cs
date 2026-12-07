@@ -46,7 +46,10 @@ public sealed partial class QdosInstructionExtractionPolicy
     // v16 takes a figure as a reading only with nothing, "Viewed" or
     // "Provided by" after it, reads "Current Mileage" after either column
     // answer, and reads no mileage from our own report.
-    public const int Version = 16;
+    // v17 marks accident circumstances optional so letters without the prompt
+    // still extract them when present and record no missing_field finding when
+    // absent.
+    public const int Version = 17;
     public const string SupportedPrincipalCode = "QDOS";
 
     public string PrincipalCode => SupportedPrincipalCode;
@@ -158,6 +161,7 @@ public sealed partial class QdosInstructionExtractionPolicy
             IsValidTyped: value => InstructionFieldEngine.ParseMileage(value) is not null,
             PartyRole: ClaimantRole),
         new("Accident circumstances", ["Accident Circumstances", "Circumstances"],
+            IsRequired: false,
             PartyRole: ClaimantRole),
         new(
             "Date of incident",

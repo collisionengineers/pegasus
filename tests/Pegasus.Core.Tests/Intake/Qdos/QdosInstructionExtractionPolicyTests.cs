@@ -1660,6 +1660,49 @@ public sealed class QdosInstructionExtractionPolicyTests
         Assert.Equal("Hastings Direct", candidate.SourceValue);
     }
 
+    [Fact]
+    public void AccidentCircumstancesAreExtractedWhenPresentAndNotMissingWhenAbsent()
+    {
+        var withCircumstances = new QdosInstructionExtractionPolicy().Extract(
+            Readable(LetterPage(
+                1,
+                "Claimant: Mr Example\n"
+                + "Our Ref: 45143/1\n"
+                + "Registration: AB12CDE\n"
+                + "Date of Accident: 01/05/2026\n"
+                + "Please could you check the damage for consistency with the following accident circumstances?\n"
+                + "Our client was stationary at a roundabout when struck from behind.\n"
+                + "Damage Area: Rear bumper")),
+            ProcessedAtUtc,
+            QdosContext);
+
+        Assert.Equal(QdosInstructionExtractionPolicy.Version, withCircumstances.PolicyVersion);
+        Assert.Equal(
+            "Our client was stationary at a roundabout when struck from behind.",
+            Field(withCircumstances, "Accident circumstances").SuggestedValue);
+        Assert.Equal(
+            "Our client was stationary at a roundabout when struck from behind.",
+            Assert.IsType<InstructionDraft>(withCircumstances.InstructionDraft).AccidentCircumstances);
+
+        var withoutCircumstances = new QdosInstructionExtractionPolicy().Extract(
+            Readable(LetterPage(
+                1,
+                "Claimant: Mr Example\n"
+                + "Our Ref: 45143/1\n"
+                + "Registration: AB12CDE\n"
+                + "Date of Accident: 01/05/2026\n"
+                + "Damage Area: Rear bumper")),
+            ProcessedAtUtc,
+            QdosContext);
+
+        Assert.Null(Assert.IsType<InstructionDraft>(withoutCircumstances.InstructionDraft).AccidentCircumstances);
+        Assert.DoesNotContain("Accident circumstances", withoutCircumstances.MissingFields);
+        Assert.DoesNotContain(
+            withoutCircumstances.Evidence,
+            item => item.Finding == IntakeEvidenceFinding.MissingField
+                && item.Signal == "Accident circumstances");
+    }
+
     private const string HastingsNote = "Please note this is a Hastings Insurance case. DO NOT produce an audit report.";
 
     private const string LetterLabel = "attachment 1: 100_1_LtrtoEngineerIn.pdf";
