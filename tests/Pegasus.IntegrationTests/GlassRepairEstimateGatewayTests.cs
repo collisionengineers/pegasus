@@ -1413,23 +1413,33 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     /// <summary>
     /// A sheet is reconciled by the placeholder rule as an export is: one
-    /// that names another vehicle's plate is refused and nothing is imported.
+    /// that names another vehicle's plate is refused, kept on the Case as a
+    /// rejected PDF in its own series, and nothing is imported.
     /// </summary>
     [Fact]
-    public async Task APlaceholderSheetNamingAnotherVehicleIsRefused()
+    public async Task APlaceholderSheetNamingAnotherVehicleIsRefusedAndKeptOnTheCase()
     {
         var harness = Harness.Create();
         ScriptUnknownPlate(harness.Mva);
         var session = await harness.LaunchAsync();
         harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
-        ScriptEstimator(harness.Mva, CalculationSheet(registration: "ZZ99 ZZZ"));
+        var sheet = CalculationSheet(registration: "ZZ99 ZZZ");
+        ScriptEstimator(harness.Mva, sheet);
 
         var settled = await harness.CompleteAsync(session);
 
         Assert.Equal(GlassRepairEstimateSessionState.Failed, settled.State);
         Assert.Equal(GlassFailure.IdentityRegistration, settled.FailureCode);
-        Assert.Empty(harness.Custody.Retained);
+        Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(settled.State, settled.FailureCode));
         Assert.Empty(harness.Import.Requests);
+        var kept = Assert.Single(harness.Custody.Retained);
+        Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
+        Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
+        Assert.Equal("application/pdf", kept.MediaType);
+        Assert.Equal(DocumentSemanticRole.CeEstimate, kept.SemanticRole);
+        Assert.Equal(sheet, kept.Content);
+        Assert.Contains("\"rejectedPdf\":{", harness.Store.ResultsOf(session.Id)!, StringComparison.Ordinal);
     }
 
     public static TheoryData<string, string, int, string, string> UnreadableSheets() => new()
@@ -1449,7 +1459,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
     /// An estimator page that cannot be asked for or read, or a sheet that is
     /// not one, stops the session Failed under the export's own codes: the
     /// estimate is saved at Glass's and nothing was written there, so the
-    /// owner can fetch it again.
+    /// owner can fetch it again. Once a PDF was downloaded, refusing it keeps
+    /// the sheet on the Case as a rejected calculation sheet PDF.
     /// </summary>
     [Theory]
     [MemberData(nameof(UnreadableSheets))]
@@ -1469,6 +1480,87 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(GlassRepairEstimateSessionState.Failed, settled.State);
         Assert.Equal(expectedFailure, settled.FailureCode);
         Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(settled.State, settled.FailureCode));
+        Assert.Empty(harness.Import.Requests);
+        if (name == "sheet-not-glass")
+        {
+            var kept = Assert.Single(harness.Custody.Retained);
+            Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+            Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
+            Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
+            Assert.Equal("application/pdf", kept.MediaType);
+            Assert.Equal(DocumentSemanticRole.CeEstimate, kept.SemanticRole);
+            Assert.Equal(Encoding.Latin1.GetBytes(body), kept.Content);
+            Assert.Contains("\"rejectedPdf\":{", harness.Store.ResultsOf(session.Id)!, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(harness.Custody.Retained);
+        }
+    }
+
+    /// <summary>
+    /// A refused calculation sheet stays on the Case as a CE estimate document
+    /// in its own series, logs the reader's refusal, and can be fetched again
+    /// onto the Case once the reader accepts it. If keeping the refused sheet
+    /// fails custody, the reader refusal still settles the session Failed.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedCalculationSheetIsKeptOnTheCaseAndFetchedAgainOnceFixed()
+    {
+        var logger = new CapturingLogger();
+        var harness = Harness.Create(logger: logger);
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        var rejectedSheet = Encoding.Latin1.GetBytes("%PDF-1.4\nrefused sheet");
+        ScriptEstimator(harness.Mva, rejectedSheet);
+
+        var failed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        Assert.Equal(GlassFailure.ExportUnreadable, failed.FailureCode);
+        Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(failed.State, failed.FailureCode));
+        var kept = Assert.Single(harness.Custody.Retained);
+        Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
+        Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
+        Assert.Equal("application/pdf", kept.MediaType);
+        Assert.Equal(DocumentSemanticRole.CeEstimate, kept.SemanticRole);
+        Assert.Equal(rejectedSheet, kept.Content);
+        Assert.Contains("\"rejectedPdf\":{", harness.Store.ResultsOf(session.Id)!, StringComparison.Ordinal);
+        var settledLine = Assert.Single(logger.Messages, message => message.Contains("settled Failed", StringComparison.Ordinal));
+        Assert.Contains("nothing was imported", settledLine, StringComparison.Ordinal);
+
+        var acceptedSheet = CalculationSheet();
+        harness.Mva.Set(
+            EstimatorSheet,
+            new(HttpStatusCode.OK, string.Empty, ContentType: "application/pdf", Bytes: acceptedSheet));
+
+        var completed = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, failed.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        Assert.Single(harness.Import.Requests);
+        Assert.Contains(
+            harness.Custody.Retained,
+            item => item.OccurrenceIdentity == GlassRepairEstimateGateway.PdfOccurrenceIdentity(session.Id)
+                && item.SeriesIdentity == GlassRepairEstimateGateway.SeriesIdentity(EreId, "pdf"));
+    }
+
+    [Fact]
+    public async Task ACustodyFailureKeepingARefusedCalculationSheetStillSettlesFailedWithTheReaderReason()
+    {
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        ScriptEstimator(harness.Mva, "%PDF-1.4\nrefused sheet"u8.ToArray());
+        harness.Custody.Failure = new InvalidOperationException("Module checksum failed");
+
+        var failed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        Assert.Equal(GlassFailure.ExportUnreadable, failed.FailureCode);
         Assert.Empty(harness.Custody.Retained);
         Assert.Empty(harness.Import.Requests);
     }

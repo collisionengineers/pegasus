@@ -520,8 +520,7 @@ internal static class GlassEstimatePdfParser
             for (var cut = text.Length - 1; cut > wordStart; cut--)
             {
                 var rest = text[cut..];
-                if (!rest.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '-')
-                    || !rest.Any(char.IsAsciiDigit))
+                if (!IsGluedCode(rest))
                     continue;
                 var head = text[..cut];
                 if (!UnpositionedRows().Any(item => item.Fit(head) >= 0)) continue;
@@ -530,6 +529,12 @@ internal static class GlassEstimatePdfParser
             }
             return false;
         }
+
+        private static bool IsGluedCode(string rest) =>
+            rest.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '-')
+            && (rest.Any(char.IsAsciiDigit)
+                || rest.All(character => char.IsAsciiLetterUpper(character) || character is '+' or '-')
+                    && rest.Any(char.IsAsciiLetterUpper));
 
         private void FlushPosition()
         {

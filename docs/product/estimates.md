@@ -652,8 +652,11 @@ a work time limit) is settled when the window next asks:
   another live session. An export refused for another vehicle is not offered
   Fetch again.
 - A placeholder sheet that cannot be fetched or read fails under the export's
-  own codes and offers Fetch again; whatever stops its proof or start leaves
-  the session Unknown.
+  own codes and offers Fetch again; once downloaded, a sheet Pegasus's reader
+  refuses, or refuses for another vehicle's registration, mileage or type
+  number or for carrying no estimate, is kept on the Case first as a rejected
+  calculation sheet PDF the same way a rejected XML export is kept. Whatever
+  stops its proof or start leaves the session Unknown.
 - A relay answered by a redirect (the sign-in page) may have been acted on,
   so the session is Unknown, and continuing looks the export up without
   relaying again.

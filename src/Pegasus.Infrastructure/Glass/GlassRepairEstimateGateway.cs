@@ -124,6 +124,13 @@ public sealed partial class GlassRepairEstimateGateway(
     public static string PdfOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:pdf";
 
     /// <summary>
+    /// The custody occurrence of a calculation sheet Pegasus's reader refused.
+    /// It is kept on the Case as a rejected Glass's calculation sheet, not as a
+    /// Draft's source.
+    /// </summary>
+    public static string RejectedPdfOccurrenceIdentity(Guid sessionId) => $"glass-estimate:{sessionId:D}:rejected-pdf";
+
+    /// <summary>
     /// The series one kind of file of one Glass's estimate belongs to. A later
     /// session on the same estimate files its file as the next Box version of
     /// the earlier one (operator, 4 November 2026).
@@ -2326,6 +2333,16 @@ public sealed partial class GlassRepairEstimateGateway(
         {
             sheet = await StageAsync(session, "CalculationSheet", () => NewSheetClient().DownloadAsync(
                 launch.EstimatorUrl, cancellationToken));
+        }
+        catch (Exception failure)
+            when (failure is GlassMvaStageException || IsTransportFailure(failure, cancellationToken))
+        {
+            return await SettleAsync(
+                session, AsFailure(failure), provider, callbackDigest, results, cancellationToken);
+        }
+
+        try
+        {
             var export = PdfEstimateDocumentParser.ReadGlassSheet(sheet);
             RequireSameVehicle(export, provider);
             LogPlaceholderReturn(
@@ -2338,14 +2355,24 @@ public sealed partial class GlassRepairEstimateGateway(
         }
         catch (EstimateParseRejectedException rejection)
         {
+            // Operator, 4 December 2026: "the pdf should be kept on the case
+            // same as the xml".
+            results.RejectedPdf = await KeepRejectedSheetAsync(
+                actor, session, ereId, sheet, cancellationToken);
             return await SettleAsync(
                 session, UnreadableExport(rejection, provider), provider, callbackDigest, results, cancellationToken);
         }
-        catch (Exception failure)
-            when (failure is GlassMvaStageException || IsTransportFailure(failure, cancellationToken))
+        catch (GlassMvaStageException failure)
         {
+            if (failure.FailureCode is GlassFailure.IdentityRegistration or GlassFailure.IdentityMileage
+                or GlassFailure.IdentityNatCode or GlassFailure.ExportEmpty)
+            {
+                results.RejectedPdf = await KeepRejectedSheetAsync(
+                    actor, session, ereId, sheet, cancellationToken);
+            }
+
             return await SettleAsync(
-                session, AsFailure(failure), provider, callbackDigest, results, cancellationToken);
+                session, failure, provider, callbackDigest, results, cancellationToken);
         }
 
         try
@@ -2375,11 +2402,53 @@ public sealed partial class GlassRepairEstimateGateway(
     /// export was already fetched, so a custody failure here is logged and
     /// never hides the rejection it accompanies.
     /// </summary>
-    private async Task<Artifact?> KeepRejectedExportAsync(
+    private Task<Artifact?> KeepRejectedExportAsync(
         ActionActor actor,
         GlassRepairEstimateSession session,
         string ereId,
         byte[] exported,
+        CancellationToken cancellationToken) =>
+        KeepRejectedAsync(
+            actor,
+            session,
+            RejectedXmlOccurrenceIdentity(session.Id),
+            $"{session.OperationKey}:rejected-xml",
+            $"glass-estimate-{ereId}-rejected.xml",
+            "application/xml",
+            exported,
+            SeriesIdentity(ereId, "rejected-xml"),
+            cancellationToken);
+
+    /// <summary>
+    /// Keeps a calculation sheet the reader refused as a rejected Glass's
+    /// calculation sheet on the Case, beside any rejected XML export.
+    /// </summary>
+    private Task<Artifact?> KeepRejectedSheetAsync(
+        ActionActor actor,
+        GlassRepairEstimateSession session,
+        string ereId,
+        byte[] sheet,
+        CancellationToken cancellationToken) =>
+        KeepRejectedAsync(
+            actor,
+            session,
+            RejectedPdfOccurrenceIdentity(session.Id),
+            $"{session.OperationKey}:rejected-pdf",
+            $"glass-estimate-{ereId}-rejected.pdf",
+            "application/pdf",
+            sheet,
+            SeriesIdentity(ereId, "rejected-pdf"),
+            cancellationToken);
+
+    private async Task<Artifact?> KeepRejectedAsync(
+        ActionActor actor,
+        GlassRepairEstimateSession session,
+        string occurrenceIdentity,
+        string operationKey,
+        string fileName,
+        string mediaType,
+        byte[] content,
+        string seriesIdentity,
         CancellationToken cancellationToken)
     {
         try
@@ -2387,12 +2456,12 @@ public sealed partial class GlassRepairEstimateGateway(
             return await StageAsync(session, "RetainRejectedExport", () => RetainAsync(
                 actor,
                 session,
-                RejectedXmlOccurrenceIdentity(session.Id),
-                $"{session.OperationKey}:rejected-xml",
-                $"glass-estimate-{ereId}-rejected.xml",
-                "application/xml",
-                exported,
-                SeriesIdentity(ereId, "rejected-xml"),
+                occurrenceIdentity,
+                operationKey,
+                fileName,
+                mediaType,
+                content,
+                seriesIdentity,
                 cancellationToken));
         }
         catch (Exception failure) when (!cancellationToken.IsCancellationRequested)
@@ -3148,6 +3217,12 @@ public sealed partial class GlassRepairEstimateGateway(
         /// Glass's export. It is never a Draft's source.
         /// </summary>
         public Artifact? RejectedXml { get; set; }
+
+        /// <summary>
+        /// The calculation sheet Pegasus's reader refused, kept on the Case as
+        /// a rejected Glass's calculation sheet. It is never a Draft's source.
+        /// </summary>
+        public Artifact? RejectedPdf { get; set; }
 
         public Guid? ImportedEstimateId { get; set; }
     }

@@ -582,6 +582,34 @@ public sealed class GlassEstimatePdfParserTests
     }
 
     /// <summary>
+    /// On QDOS26225-p (4 December 2026), an unnumbered repair/fastening kit
+    /// carried Glass's letters-only code <c>KET</c> printed with no gap after
+    /// the wrapped name (<c>KitKET</c> before x 200). An uppercase letters-only
+    /// code splits at its main row's name, while a lowercase suffix still refuses.
+    /// </summary>
+    [Fact]
+    public void ALettersOnlyGluedPartCodeSplitsAtItsMainRowsName()
+    {
+        var parsed = GlassEstimatePdfParser.Parse(GluedLettersSheet("KET"));
+
+        var kit = parsed.Lines[0];
+        Assert.Equal("new_part", kit.Type);
+        Assert.Equal("Bonnet Insulation Repair/Fastening Kit", kit.Description);
+        Assert.Equal("KET", kit.PartNumber);
+        Assert.Equal(0.00m, kit.Price);
+        Assert.Equal("NN", kit.GuideCode);
+    }
+
+    [Fact]
+    public void AGluedLowercaseWordEndingIsNotTakenForALettersOnlyPartCode()
+    {
+        var refusal = Assert.Throws<EstimateParseRejectedException>(
+            () => GlassEstimatePdfParser.Parse(GluedLettersSheet("s")));
+
+        Assert.Contains("no identity", refusal.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The paint block of the 5 October 2026 export of forty positions: every
     /// printed level and paint type, the Z flag, the Annotation (price) line,
     /// and the rows with no type and no level.
@@ -1031,6 +1059,19 @@ public sealed class GlassEstimatePdfParserTests
         [],
         [new PartRow(partName, "LR114261", 978.77m, Glued: true)],
         [new PositionRow("Windscreen (Heat Reflecting & Heated)", "768101", Glued: true)]);
+
+    /// <summary>
+    /// The <c>NN</c> kit row from QDOS26225-p whose wrapped name meets its
+    /// code with no gap before the part-number column, and no position number.
+    /// </summary>
+    private static PdfEstimateDocumentParser.VisualRow[] GluedLettersSheet(string gluedCode) => Sheet(
+        [new SectionRows("Body",
+            new SheetRow("NN", "Bonnet Insulation", "RP", 0.00m, 0m, 0.00m,
+                Wrapped: ["Repair/Fastening Kit"]))],
+        [new PaintRow("Prep. metal (on vehicle without pre-painting)", "200", null, 1.00m, 0.00m)],
+        [],
+        [new PartRow("Bonnet Insulation Repair/Fastening Kit", gluedCode, 0.00m, Glued: true)],
+        [new PositionRow("Bonnet Insulation Repair/Fastening Kit", null)]);
 
     /// <summary>
     /// Body, Paint and Additional costs at the Glass's rate of 83.28 an hour,

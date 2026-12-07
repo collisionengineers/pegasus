@@ -107,7 +107,8 @@ estimate, Repair invoice, Valuation Evidence, Other. There are no staff-added
 custom types.
 
 - **CE estimate**: an estimate Collision Engineers produced, including a
-  Glass's session's XML export, calculation sheet PDF and rejected XML.
+  Glass's session's XML export, calculation sheet PDF, rejected XML and
+  rejected calculation sheet PDF.
 - **External estimate**: a repairer's or another provider's estimate,
   including the file the estimate import stores.
 - **Repair invoice**: the repairer's invoice for the repair. Pegasus never
@@ -445,7 +446,8 @@ one of these, in one Case folder:
 - a work's report, its fee note, its image pack, or its Principal invoice;
 - the Repair Spec printout for one estimate;
 - one source's guide valuation report for one registration;
-- one Glass's estimate's XML export, calculation sheet PDF or rejected XML.
+- one Glass's estimate's XML export, calculation sheet PDF, rejected XML or
+  rejected calculation sheet PDF.
 
 Rules:
 
