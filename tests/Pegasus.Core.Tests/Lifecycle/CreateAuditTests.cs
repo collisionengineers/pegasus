@@ -316,13 +316,13 @@ public sealed class CreateAuditTests
     [InlineData("pch-audit-only-ce-tl", CaseType.Audit, "PCH", null, "total_loss", true)]
     [InlineData("pch-audit-repairable", CaseType.Audit, "PCH", "repairable", "repairable", false)]
     [InlineData("pch-audit-open", CaseType.Audit, "PCH", null, null, false)]
-    [InlineData("pch-ia-ce-tl", CaseType.InspectionAndAudit, "PCH", null, "total_loss", true)]
+    [InlineData("pch-ia-ce-tl", CaseType.InspectionAndAudit, "PCH", null, "total_loss", false)]
     [InlineData("pch-ia-orig-tl-only", CaseType.InspectionAndAudit, "PCH", "total_loss", "repairable", false)]
     [InlineData("pch-ia-repairable", CaseType.InspectionAndAudit, "PCH", null, "repairable", false)]
     [InlineData("pch-inspection-tl", CaseType.Inspection, "PCH", null, "total_loss", false)]
     [InlineData("qdos-audit-tl", CaseType.Audit, "QDOS", "total_loss", "total_loss", false)]
     [InlineData("qdos-ia-tl", CaseType.InspectionAndAudit, "QDOS", null, "total_loss", false)]
-    public void CreateAuditSuggestionFollowsPchTotalLossRules(
+    public void AuditStepRuleFollowsPchStandaloneAuditTotalLossRules(
         string scenario,
         CaseType caseType,
         string principalCode,
@@ -331,7 +331,7 @@ public sealed class CreateAuditTests
         bool expected)
     {
         Assert.NotEmpty(scenario);
-        var actual = AuditPolicy.ShouldSuggestCreateAudit(
+        var actual = AuditPolicy.TakesAuditStep(
             caseType,
             CaseLifecycleState.ReportPreparation,
             archived: false,
@@ -355,30 +355,27 @@ public sealed class CreateAuditTests
             PrimaryOriginalReportOutcome = primaryOriginalReportOutcome,
             PrimaryAssessmentOutcome = primaryAssessmentOutcome
         };
-        Assert.Equal(expected, AuditPolicy.ShouldSuggestCreateAudit(frame));
+        Assert.Equal(expected, AuditPolicy.TakesAuditStep(frame));
     }
 
     [Fact]
-    public void CreateAuditSuggestionStopsWhenPairedOrRefused()
+    public void AuditStepRuleStopsWhenPairedOrRefused()
     {
         var never = new CaseAuditLimit("Hastings Insurance", ClaimSourceAuditReports.Never, false);
-        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+        Assert.False(AuditPolicy.TakesAuditStep(
             CaseType.Audit, CaseLifecycleState.ReportPreparation, false, hasAudit: true, true,
             AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
-        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+        Assert.False(AuditPolicy.TakesAuditStep(
             CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true,
             AuditWorkflowKind.GarageAuthorisationAndInvoice, "PCH", "total_loss", "total_loss"));
-        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+        Assert.False(AuditPolicy.TakesAuditStep(
             CaseType.Audit, CaseLifecycleState.Held, false, false, true,
             AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
-        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+        Assert.False(AuditPolicy.TakesAuditStep(
             CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, hasAssignedEngineer: false,
             AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
-        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
-            CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, true,
-            AuditWorkflowKind.OriginalEngineerReport, "PCH", null, "total_loss", never));
-        // Claim Source limits do not withhold standalone Audits, so the suggestion holds.
-        Assert.True(AuditPolicy.ShouldSuggestCreateAudit(
+        // Claim Source limits apply only to Inspection + Audit Cases, so standalone Audits still take the audit step.
+        Assert.True(AuditPolicy.TakesAuditStep(
             CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true,
             AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", null, never));
     }

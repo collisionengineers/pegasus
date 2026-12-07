@@ -132,9 +132,12 @@ report's own, a Held Case included; otherwise the first that applies:
    be stored" while it files to Box. It reads Generate initial report while
    the report the Case would make next is an
    [initial report](reports-and-sending.md#the-initial-report).
-8. Stored, not sent: on an Inspection + Audit Case with no Audit, Create
-   audit with Send report beside it; otherwise Send report, which reads Send
-   initial report while the stored report is one. While editing
+8. Stored, not sent: on an Inspection + Audit Case with no Audit, or an
+   unpaired PCH standalone Audit Case on the Original engineer report
+   workflow whose primary original report or Collision Engineers' outcome is
+   Total loss ([cases](cases.md#create-audit)), Create audit with Send report
+   beside it; otherwise Send report, which reads Send initial report while
+   the stored report is one. While editing
    Send report opens its dialog; reading, it jumps to Report. Where the
    Case's Claim Source withholds the Audit ([cases](cases.md#create-audit)),
    Create audit is not the step: Send report is, with one line beneath it,
@@ -143,10 +146,6 @@ report's own, a Held Case included; otherwise the first that applies:
 9. Once a send is accepted (Pegasus's own send record, not the Sent poll):
    none.
 
-- [Create audit suggested](cases.md#create-audit) is the same control, with
-  no words of its own. While the step is anything else (a blocker, or a
-  standalone Audit's Send report), or there is none, it stands beside that
-  step; it is never drawn twice and never on the primary view.
 - A requirement or blocker step shows what is missing, its source and why,
   with one control to where it is cleared. A blocker naming one field
   outlines it and focuses it while editing.
@@ -157,8 +156,8 @@ report's own, a Held Case included; otherwise the first that applies:
   Case adds Cancellation received with Open message.
 - A stale generation adds the dismissable warning "A newer fact changed
   after this generation. Generate again before delivery."
-- The Cases list's Current work names the same step, and a suggested Create
-  audit beside it ([work-centre](work-centre.md)).
+- The Cases list's Current work names the same step
+  ([work-centre](work-centre.md)).
 
 ### Report not ready
 

@@ -955,7 +955,7 @@ public sealed class IndexModel(
             reportSent = historyTask?.Result.Accepted ?? false;
             hasOpenTasks = openTasksTask?.Result ?? false;
         }
-        var suggestsCreateAudit = Pegasus.Core.Lifecycle.AuditPolicy.ShouldSuggestCreateAudit(frame);
+        var takesAuditStep = Pegasus.Core.Lifecycle.AuditPolicy.TakesAuditStep(frame);
         var next = CaseNextAction.Of(
             workflow,
             summary.CaseType,
@@ -968,19 +968,15 @@ public sealed class IndexModel(
             hasOpenTasks,
             frame.AuditLimit,
             nextReportIsInitial: nextReportIsInitial,
-            takeoverTask: takeoverTask);
+            takeoverTask: takeoverTask,
+            takesAuditStep: takesAuditStep);
 
         // With no step remaining the row is omitted. A Held Case's reads
         // the reason its hold was placed with, else the state's own words.
         var work = new List<(string Label, string Value)>(3);
-        var currentWork = string.Join(" · ", new[]
+        if (next is not null)
         {
-            next is null ? null : next.HoldReason ?? next.Label,
-            CaseNextAction.SuggestsBeside(next, suggestsCreateAudit) ? CaseWorkspaceLabels.Frame.CreateAudit : null
-        }.OfType<string>());
-        if (currentWork.Length > 0)
-        {
-            work.Add(("Current work", currentWork));
+            work.Add(("Current work", next.HoldReason ?? next.Label));
         }
 
         var engineer = "Not assigned";

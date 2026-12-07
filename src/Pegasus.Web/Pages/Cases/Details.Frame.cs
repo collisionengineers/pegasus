@@ -117,10 +117,6 @@ public sealed partial class DetailsModel
     public bool OffersCreateAudit =>
         Case is { } details && details.Summary.CaseType is CaseType.InspectionAndAudit or CaseType.Audit;
 
-    /// <summary>Core suggests Create audit for this Case (<see cref="AuditPolicy.ShouldSuggestCreateAudit(CaseSectionFrame)"/>).</summary>
-    public bool SuggestsCreateAudit =>
-        Case is { } details && AuditPolicy.ShouldSuggestCreateAudit(details.Frame);
-
     /// <summary>
     /// Why the listed Create audit is greyed out, stated on hover, or null
     /// when it is live: a colleague holds the lease, or Core's shared Audit
@@ -438,7 +434,8 @@ public sealed partial class DetailsModel
             OpenTasks.Count > 0,
             details.AuditLimit,
             nextReportIsInitial: NextReportIsInitial,
-            takeoverTask: details.TakeoverTask);
+            takeoverTask: details.TakeoverTask,
+            takesAuditStep: AuditPolicy.TakesAuditStep(details.Frame));
         return next is { Blocker: not null } && AssessmentIsReadOnly
             ? new(CaseWorkspaceLabels.Report.NotReady, "report")
             : next;

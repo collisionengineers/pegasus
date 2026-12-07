@@ -552,8 +552,8 @@ public sealed class EfCaseQueryStore(
 
     /// <summary>
     /// The Claim Source's Audit reports rule (Inspection + Audit Cases with no
-    /// Audit yet) and the primary outcome cells an unpaired PCH Audit or
-    /// Inspection + Audit Case needs for the Create audit suggestion.
+    /// Audit yet) and the primary outcome cells an unpaired PCH standalone
+    /// Audit Case needs for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>.
     /// </summary>
     private static async Task<CaseSectionFrame> WithAuditFactsAsync(
         PegasusDbContext context, CaseSectionFrame frame, CancellationToken cancellationToken)
@@ -572,9 +572,8 @@ public sealed class EfCaseQueryStore(
         }
 
         if (string.Equals(frame.Summary.Principal, "PCH", StringComparison.OrdinalIgnoreCase)
-            && (frame.Summary.CaseType == CaseType.InspectionAndAudit
-                || (frame.Summary.CaseType == CaseType.Audit
-                    && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport)))
+            && frame.Summary.CaseType == CaseType.Audit
+            && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport)
         {
             var outcomes = await context.CaseAssessmentFields.AsNoTracking()
                 .Where(field => field.WorkId == works.Primary.Id

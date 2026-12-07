@@ -685,20 +685,39 @@ public sealed class CreateAuditPersistenceTests
     }
 
     /// <summary>
-    /// Unpaired PCH standalone Audit and Inspection + Audit Cases project
-    /// primary outcome cells onto <see cref="CaseSectionFrame"/> for the
-    /// Create audit suggestion; pairing clears them and non-PCH Cases read none.
+    /// Unpaired PCH standalone Audit Cases on the Original engineer report
+    /// workflow project primary outcome cells onto <see cref="CaseSectionFrame"/>
+    /// for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>; PCH
+    /// Inspection + Audit Cases and paired standalone Audits read none.
     /// </summary>
     [Fact]
-    public async Task SectionAndPageFramesProjectPrimaryOutcomesForUnpairedPchCasesOnly()
+    public async Task SectionAndPageFramesProjectPrimaryOutcomesForUnpairedPchStandaloneAuditsOnly()
     {
         await using var harness = await Harness.CreateAsync();
-        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31010-p");
         await harness.AddAssessmentFieldsAsync(
             (AssessmentVocabulary.OriginalReportOutcome, "total_loss"),
             (AssessmentVocabulary.Outcome, "repairable"));
 
+        await using (var context = await harness.ContextAsync())
+        {
+            var pch = await context.Principals.SingleAsync(item => item.Code == "PCH");
+            var caseEntity = await context.Cases.SingleAsync(item => item.Id == harness.CaseId);
+            caseEntity.PrincipalId = pch.Id;
+            caseEntity.SequenceLineageId = pch.SequenceLineageId;
+            caseEntity.Reference = "PCH31010-p";
+            caseEntity.Type = CaseTypeCodes.InspectionAndAudit;
+            await context.SaveChangesAsync();
+        }
+
         var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
+        var inspectionAndAuditFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
+        Assert.NotNull(inspectionAndAuditFrame);
+        Assert.Null(inspectionAndAuditFrame.PrimaryOriginalReportOutcome);
+        Assert.Null(inspectionAndAuditFrame.PrimaryAssessmentOutcome);
+        Assert.False(AuditPolicy.TakesAuditStep(inspectionAndAuditFrame));
+
+        await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31010-p");
+
         var sectionFrame = await queries.GetSectionFrameAsync(harness.CaseId, default);
         var pageFrame = await queries.GetPageFrameAsync(harness.CaseId, CaseWorkSelector.Current, default);
 
@@ -706,8 +725,8 @@ public sealed class CreateAuditPersistenceTests
         Assert.NotNull(pageFrame);
         Assert.Equal("total_loss", sectionFrame.PrimaryOriginalReportOutcome);
         Assert.Equal("repairable", sectionFrame.PrimaryAssessmentOutcome);
-        Assert.True(AuditPolicy.ShouldSuggestCreateAudit(sectionFrame));
-        Assert.True(AuditPolicy.ShouldSuggestCreateAudit(pageFrame.Frame));
+        Assert.True(AuditPolicy.TakesAuditStep(sectionFrame));
+        Assert.True(AuditPolicy.TakesAuditStep(pageFrame.Frame));
 
         await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("pair-pch-frame"), default);
 
@@ -715,7 +734,7 @@ public sealed class CreateAuditPersistenceTests
         Assert.NotNull(pairedFrame);
         Assert.Null(pairedFrame.PrimaryOriginalReportOutcome);
         Assert.Null(pairedFrame.PrimaryAssessmentOutcome);
-        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(pairedFrame));
+        Assert.False(AuditPolicy.TakesAuditStep(pairedFrame));
     }
 
     /// <summary>
