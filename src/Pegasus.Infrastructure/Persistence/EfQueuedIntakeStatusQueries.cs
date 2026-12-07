@@ -48,7 +48,9 @@ public sealed class EfQueuedIntakeStatusQueries(
                 && item.SourceChannel == "manual_upload"
                 && (item.ReceivedAtUtc >= sinceUtc
                     || item.WorkItem == null
-                    || (item.WorkItem.State != "completed" && item.WorkItem.State != "failed")))
+                    || (item.WorkItem.State != "completed" && item.WorkItem.State != "failed")
+                    || (item.WorkItem.CompletedAtUtc != null && item.WorkItem.CompletedAtUtc >= sinceUtc)
+                    || item.WorkItem.DueAtUtc >= sinceUtc))
             .Select(item => new
             {
                 State = item.WorkItem == null ? null : item.WorkItem.State,
@@ -82,11 +84,17 @@ public sealed class EfQueuedIntakeStatusQueries(
             {
                 pending++;
             }
+            else if (row.LinkedToCase)
+            {
+                // Actual filing on this Case takes precedence over a later
+                // post-association processing failure: never ask staff to
+                // re-upload a file that is already on the Case.
+            }
             else if (status == QueuedIntakeStatusKind.Failed)
             {
                 failed++;
             }
-            else if (!row.LinkedToCase && !row.HasAnyManualAssociation)
+            else if (!row.HasAnyManualAssociation)
             {
                 // Completed work item whose receipt never reached this Case
                 // (e.g. Case archived between POST and worker drain). A

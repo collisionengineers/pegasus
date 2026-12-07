@@ -162,7 +162,8 @@ public sealed class UploadGroupStatusModel(
     {
         if (members.Count == 0
             || members.Any(member => member.Status is not
-                { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed }))
+                { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed })
+            || members.Any(UploadGroupState.FailedMemberHasRecordedDestination))
         {
             return null;
         }
@@ -597,7 +598,7 @@ public sealed class UploadGroupStatusModel(
             Confirmation = ReviewConfirmation(UploadCaseConfirmation, known),
             CouldNotBeReadCount = CouldNotBeReadCount,
             ProcessedCount = Statuses.Values.Count(status =>
-                status is { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed }),
+                status is { Status: QueuedIntakeStatusKind.Complete }),
             RetryingCount = Statuses.Values.Count(IsRetrying),
             CanDiscard = CanDiscard,
             // The page's Decision phase also waits for every file's custody,

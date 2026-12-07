@@ -224,6 +224,65 @@ public sealed class UploadGroupStatusPollingWebTests
         Assert.Equal(3, counter.WholeReceiptReads());
     }
 
+    [Fact]
+    public async Task FailedMemberIsNotCountedAsProcessedInInitialRenderOrPoll()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (upload, groupId) = await UploadTwoImagesAsync(client);
+        await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
+        Guid failedStagedId;
+        Guid retryingStagedId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = (await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .GetAsync(groupId, CancellationToken.None))!;
+            failedStagedId = group.Members[0].StagedReceiptId;
+            retryingStagedId = group.Members[1].StagedReceiptId;
+            await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE IntakeWorkItems SET State = {"failed"}, ProcessedReceiptId = NULL, FailureCode = {"processing_failed"} WHERE StagedReceiptId = {failedStagedId}");
+        }
+
+        using var retryDue = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IQueuedIntakeStatusQueries>();
+                services.AddScoped<IQueuedIntakeStatusQueries>(provider => new OneMemberRetryDue(
+                    new EfQueuedIntakeStatusQueries(
+                        provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()),
+                    retryingStagedId,
+                    IntakeWebApplicationFactory.FixedUtcNow.AddSeconds(30)));
+            }));
+        using var retryClient = IntakeWebDriver.CreateClient(retryDue);
+
+        using var statusResponse = await retryClient.GetAsync(StatusAddress(groupId));
+        Assert.Equal(HttpStatusCode.OK, statusResponse.StatusCode);
+        using var json = JsonDocument.Parse(await statusResponse.Content.ReadAsStringAsync());
+        var root = json.RootElement;
+        Assert.True(root.GetProperty("moving").GetBoolean());
+        Assert.Equal("pending", root.GetProperty("phase").GetString());
+        Assert.Equal(0, root.GetProperty("processedCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("retryingCount").GetInt32());
+        var members = root.GetProperty("members").EnumerateArray().ToArray();
+        var failedMember = Assert.Single(members, item => item.GetProperty("id").GetGuid() == failedStagedId);
+        Assert.Equal(OperatorLabels.Upload.StateFailed, failedMember.GetProperty("label").GetString());
+        Assert.Equal("is-error", failedMember.GetProperty("tone").GetString());
+        var retryingMember = Assert.Single(members, item => item.GetProperty("id").GetGuid() == retryingStagedId);
+        Assert.Equal(OperatorLabels.Upload.StateRetrying, retryingMember.GetProperty("label").GetString());
+
+        var html = await IntakeWebDriver.GetHtmlAsync(retryClient, $"/Upload/Group/{groupId:D}");
+        Assert.Contains(
+            OperatorLabels.Upload.PendingProgressSentence(0, 2, 1),
+            html,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("1 of 2 files processed", html, StringComparison.Ordinal);
+    }
+
     private static string StatusAddress(Guid groupId) => $"/Upload/Group/{groupId:D}?handler=Status";
 
     private static Task<(UploadResult Upload, Guid GroupId)> UploadTwoImagesAsync(HttpClient client) =>

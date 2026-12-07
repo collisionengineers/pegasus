@@ -214,6 +214,113 @@ public sealed class DiscardIntakeSubmissionGroupTests
         }
     }
 
+    [Theory]
+    [InlineData("association")]
+    [InlineData("allocation")]
+    [InlineData("image")]
+    public async Task FailedSiblingWithRecordedReceiptOutcomeRefusesDiscard(string existingOutcome)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var secondStagedId = Guid.NewGuid();
+        var secondReceiptId = Guid.NewGuid();
+        await using (var context = await harness.Database.CreateContextAsync())
+        {
+            var group = await context.IntakeSubmissionGroups.SingleAsync(item => item.Id == harness.GroupId);
+            group.ExpectedMemberCount = 2;
+            group.Version = 2;
+            context.AddRange(
+                new IntakeStagedReceiptEntity
+                {
+                    Id = secondStagedId, SourceFileName = "failed-after-link.jpg", MediaType = "image/jpeg",
+                    SourceLength = 5, SourceHash = new string('d', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = "discard-test:1", ReceivedAtUtc = DateTimeOffset.UtcNow,
+                    Actor = "staff:test", StorageKey = "manual/failed-after-link", StagedAtUtc = DateTimeOffset.UtcNow
+                },
+                new IntakeReceiptEntity
+                {
+                    Id = secondReceiptId, SourceFileName = "failed-after-link.jpg", MediaType = "image/jpeg",
+                    SourceLength = 5, SourceHash = new string('d', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = "discard-test:1", ReceivedAtUtc = DateTimeOffset.UtcNow,
+                    ProcessedAtUtc = DateTimeOffset.UtcNow, SourceReaderKey = "test", SourceReaderVersion = "1",
+                    Version = 1, Decision = "needs_sorting", DecisionReason = "test",
+                    EvidenceJson = "[]", FieldsJson = "[]", OcrCandidatesJson = "[]"
+                },
+                new IntakeSubmissionGroupMemberEntity
+                {
+                    Id = Guid.NewGuid(), GroupId = harness.GroupId, Ordinal = 1, StagedReceiptId = secondStagedId,
+                    SourceFileName = "failed-after-link.jpg", SourceHash = new string('d', 64), AddedAtUtc = DateTimeOffset.UtcNow
+                },
+                new IntakeWorkItemEntity
+                {
+                    Id = Guid.NewGuid(), StagedReceiptId = secondStagedId, OperationKey = "manual-upload:discard-test:1",
+                    State = "failed", AttemptCount = 5, DueAtUtc = DateTimeOffset.UtcNow,
+                    ProcessedReceiptId = secondReceiptId, FailureCode = "processing_failed"
+                });
+
+            if (existingOutcome == "association")
+            {
+                var organizationId = Guid.NewGuid();
+                var lineageId = Guid.NewGuid();
+                var principalId = Guid.NewGuid();
+                var caseId = Guid.NewGuid();
+                context.AddRange(
+                    new OrganizationEntity { Role = "principal", Id = organizationId, Name = "Failed sibling case", Version = 0 },
+                    new PrincipalSequenceLineageEntity { Id = lineageId, CreatedAtUtc = DateTimeOffset.UtcNow },
+                    new PrincipalEntity
+                    {
+                        Id = principalId, OrganizationId = organizationId, SequenceLineageId = lineageId,
+                        Code = "FSIB", IsActive = true, Version = 0
+                    },
+                    new CaseEntity
+                    {
+                        Id = caseId, PrincipalId = principalId, SequenceLineageId = lineageId,
+                        Year = 2031, Sequence = 1, Reference = "FSIB31001", Type = "audit",
+                        InitialState = "NotReady", CustodyState = "Pending", CreatedAtUtc = DateTimeOffset.UtcNow,
+                        Version = 1, ConcurrencyToken = Guid.NewGuid()
+                    },
+                    new IntakeManualAssociationEntity
+                    {
+                        IntakeReceiptId = secondReceiptId, CaseId = caseId, IsActive = true, Version = 1,
+                        LinkedAtUtc = DateTimeOffset.UtcNow, ActorKind = "Staff", ActorSubjectId = harness.Actor.SubjectId,
+                        ActorRolesJson = "[\"Engineer\"]", LastOperationKey = $"link:{Guid.NewGuid():N}"
+                    });
+            }
+            else if (existingOutcome == "allocation")
+            {
+                context.IntakeAllocationAttempts.Add(new()
+                {
+                    Id = Guid.NewGuid(), IntakeReceiptId = secondReceiptId, AttemptNumber = 1,
+                    Kind = "automatic", Status = "succeeded", ExpectedReceiptVersion = 1,
+                    PrincipalCode = "TEST", ActorKind = "Staff", ActorSubjectId = harness.Actor.SubjectId,
+                    ActorRolesJson = "[\"Engineer\"]", OperationKey = $"allocation:{Guid.NewGuid():N}",
+                    CommandHash = new string('d', 64), Reason = "seed", StartedAtUtc = DateTimeOffset.UtcNow,
+                    CompletedAtUtc = DateTimeOffset.UtcNow
+                });
+            }
+            else
+            {
+                context.ImageIntakes.Add(new()
+                {
+                    Id = Guid.NewGuid(), OriginReceiptId = secondReceiptId, SourceChannel = "manual_upload",
+                    ExternalReceiptToken = "discard-test:1", SourceHash = new string('d', 64),
+                    EvaluationRevisionId = Guid.NewGuid(), SubmissionGroupId = null,
+                    NormalizedVehicleRegistration = "CD34EFG", ImageIntakeReference = "IMG-TEST-2",
+                    CreatedAtUtc = DateTimeOffset.UtcNow, CreatedByActorKind = "Staff",
+                    CreatedByActorSubjectId = harness.Actor.SubjectId, Reason = "seed",
+                    CreationOperationKey = $"image:{Guid.NewGuid():N}", RequestFingerprint = new string('d', 64),
+                    LifecycleState = "registered", LifecycleVersion = 1
+                });
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.DiscardAsync(expectedGroupVersion: 2);
+
+        Assert.False(result.Succeeded);
+        await harness.AssertActionableAsync();
+    }
+
     private sealed class Harness : IAsyncDisposable
     {
         private Harness(LocalDbTestDatabase database, IDbContextFactory<PegasusDbContext> factory)

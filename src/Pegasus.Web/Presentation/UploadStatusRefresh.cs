@@ -55,7 +55,7 @@ public sealed record UploadStatusAnswer(
         string? phase = null)
     {
         var list = members.ToArray();
-        var processed = list.Count(item => item.State is "complete" or "failed");
+        var processed = list.Count(item => item.State == "complete");
         var retrying = list.Count(item => item.Retrying);
         return new(nextDelayMs is not null, nextDelayMs, list, phase, processed, retrying);
     }

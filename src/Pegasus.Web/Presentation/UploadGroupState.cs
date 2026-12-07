@@ -123,12 +123,17 @@ public sealed record UploadGroupState(
         var completed = members
             .Where(member => member.Status is { Status: QueuedIntakeStatusKind.Complete })
             .ToArray();
+        // A work item that failed after persisting a processed receipt with an
+        // active Case association, allocation or Image registration is not an
+        // unlinked failed original; neither Attach nor Discard may treat it as one.
+        var hasFailedMemberWithRecordedDestination = members.Any(FailedMemberHasRecordedDestination);
         var open = completed
             .Where(member => member.Outcome is { IsOpenDecision: true, Attach: not null })
             .ToArray();
         var readyForAttachment = group.Channel == IntakeSourceChannel.ManualUpload
             && allTerminal
             && completed.Length > 0
+            && !hasFailedMemberWithRecordedDestination
             && completed.All(member => member.Outcome is not null
                 && (member.Outcome.Attach is not null
                     || member.Outcome.Kind is UploadOutcomeKind.Attached or UploadOutcomeKind.Resolved)
@@ -140,14 +145,15 @@ public sealed record UploadGroupState(
             .ToArray();
 
         // Discard is offered once every member is terminal and at least one
-        // completed, closing the whole group including any failed file. The
-        // serializable store is still authoritative for associations,
+        // completed, closing the whole group including any unlinked failed file.
+        // The serializable store is still authoritative for associations,
         // allocations, registrations, and a changed durable roster.
         var discardVersions = new Dictionary<Guid, long>();
         var canDiscard = false;
         if (actor is not null && group.Discard is null && group.Channel == IntakeSourceChannel.ManualUpload
             && allTerminal
             && completed.Length > 0
+            && !hasFailedMemberWithRecordedDestination
             && completed.All(member => member.Status is { ProcessedReceiptId: not null } && member.Receipt is not null))
         {
             var receipts = completed.Select(member => member.Receipt!).ToArray();
@@ -206,6 +212,19 @@ public sealed record UploadGroupState(
         roster = ordered;
         return true;
     }
+
+    /// <summary>
+    /// True when a terminally failed member already persisted a receipt that
+    /// carries an active Case association, allocation, or Image registration.
+    /// </summary>
+    public static bool FailedMemberHasRecordedDestination(UploadGroupMemberState member) =>
+        member.Status is { Status: QueuedIntakeStatusKind.Failed, ProcessedReceiptId: not null }
+        && (member.Receipt is { CurrentCaseId: not null }
+            or { Decision: IntakeDecision.CaseCreated or IntakeDecision.ImageIntakeRegistered }
+            || member.Outcome is
+            {
+                Kind: UploadOutcomeKind.Attached or UploadOutcomeKind.ImageCaseRegistered or UploadOutcomeKind.Resolved
+            });
 
     /// <summary>Whether a discard names the upload's version and every member's receipt at the version it stands at.</summary>
     public bool HasCurrentDiscardRoster(

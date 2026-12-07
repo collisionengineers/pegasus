@@ -217,8 +217,10 @@
     }
 
     // Declared Case/Triage uploads: while files uploaded via Add evidence are
-    // still processing, poll their Case-scoped status endpoint and reload once
-    // none are pending (deferring while editing or a dialog/viewer is open).
+    // still processing, poll their Case-scoped status endpoint and refresh the
+    // Files fragment in place once settled (preserving the active Files tab,
+    // deferring while editing or any viewer/dialog is open, and never reloading
+    // the whole page or touching unsaved Triage notes).
     var declaredUploadsBound = new WeakSet();
     function bindDeclaredUploads(root) {
         if (!root || !root.querySelectorAll) { return; }
@@ -237,8 +239,97 @@
             var canRefreshNow = function () {
                 var record = document.querySelector('[data-case-record]');
                 if (record && record.getAttribute('data-case-editing') === 'true') { return false; }
+                if (document.querySelector('[data-case-viewer]:not([hidden])')) { return false; }
                 if (document.querySelector('.dialog-backdrop:not([hidden])')) { return false; }
+                if (document.querySelector('dialog[open]')) { return false; }
+                var active = document.activeElement;
+                if (active && active.closest && active.closest('#section-files')
+                    && /^(INPUT|TEXTAREA|SELECT)$/i.test(active.tagName)) {
+                    return false;
+                }
                 return true;
+            };
+            var restoreTab = function (container, tabName) {
+                if (!container || !tabName) { return; }
+                var button = container.querySelector('[data-file-tab="' + tabName + '"]');
+                if (button && button.getAttribute('aria-selected') !== 'true') {
+                    button.click();
+                }
+            };
+            var refreshFilesFragment = function () {
+                var currentSection = document.getElementById('section-files');
+                if (!currentSection) { return; }
+                var record = document.querySelector('[data-case-record]');
+                if (record) {
+                    var fragmentPath = window.location.pathname.replace(/\/+$/, '') + '/Section';
+                    var view = record.getAttribute('data-case-view');
+                    var fragmentUrl = fragmentPath + '?section=files'
+                        + (view ? '&view=' + encodeURIComponent(view) : '');
+                    var headers = { 'Accept': 'text/html' };
+                    var leaseInput = document.querySelector('input[name="editLeaseToken"]');
+                    if (leaseInput && leaseInput.value) { headers['X-Pegasus-Edit-Lease'] = leaseInput.value; }
+                    return fetch(fragmentUrl, { credentials: 'same-origin', cache: 'no-store', headers: headers })
+                        .then(function (response) {
+                            if (!response.ok || response.redirected
+                                || (response.headers.get('Content-Type') || '').indexOf('text/html') < 0) {
+                                throw new Error('Files fragment unavailable.');
+                            }
+                            return response.text();
+                        })
+                        .then(function (html) {
+                            if (!canRefreshNow()) { scheduleCheck(); return; }
+                            var liveSection = document.getElementById('section-files');
+                            if (!liveSection) { return; }
+                            var activeTab = liveSection.getAttribute('data-file-tabs-active');
+                            var parsed = document.createElement('div');
+                            parsed.innerHTML = html;
+                            var freshSection = parsed.querySelector('#section-files');
+                            if (!freshSection) { throw new Error('Files fragment missing section.'); }
+                            if (liveSection.classList.contains('is-collapsed')) {
+                                freshSection.classList.add('is-collapsed');
+                            }
+                            liveSection.replaceWith(freshSection);
+                            (window.pegasusMountBinders || []).forEach(function (bind) {
+                                bind(freshSection.parentElement || freshSection);
+                            });
+                            restoreTab(freshSection, activeTab);
+                        });
+                }
+
+                // Triage Case: fetch the page HTML and replace only the
+                // children of #section-files so the outer tab panel node and
+                // sibling #triage-notes (including any unsaved note) stay intact.
+                return fetch(window.location.href, {
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    headers: { 'Accept': 'text/html' }
+                })
+                    .then(function (response) {
+                        if (!response.ok || response.redirected
+                            || (response.headers.get('Content-Type') || '').indexOf('text/html') < 0) {
+                            throw new Error('Triage files unavailable.');
+                        }
+                        return response.text();
+                    })
+                    .then(function (html) {
+                        if (!canRefreshNow()) { scheduleCheck(); return; }
+                        var liveSection = document.getElementById('section-files');
+                        if (!liveSection) { return; }
+                        var innerWrap = liveSection.querySelector('[data-file-tabs-wrap]');
+                        var activeTab = innerWrap ? innerWrap.getAttribute('data-file-tabs-active') : null;
+                        var doc = new DOMParser().parseFromString(html, 'text/html');
+                        var freshSection = doc.getElementById('section-files');
+                        if (!freshSection) { throw new Error('Triage files section missing.'); }
+                        liveSection.replaceChildren.apply(
+                            liveSection,
+                            Array.prototype.map.call(freshSection.childNodes, function (node) {
+                                return document.importNode(node, true);
+                            }));
+                        (window.pegasusMountBinders || []).forEach(function (bind) { bind(liveSection); });
+                        if (!liveSection.hidden) {
+                            restoreTab(liveSection, activeTab);
+                        }
+                    });
             };
             var check = function () {
                 if (asking || !host.isConnected) { return; }
@@ -252,15 +343,20 @@
                         return response.json();
                     })
                     .then(function (state) {
-                        asking = false;
-                        if (document.hidden || !host.isConnected) { return; }
+                        if (document.hidden || !host.isConnected) { asking = false; return; }
                         if (typeof state.pending === 'number' && state.pending > 0) {
+                            asking = false;
                             scheduleCheck();
-                        } else if (canRefreshNow()) {
-                            window.location.reload();
-                        } else {
-                            scheduleCheck();
+                            return;
                         }
+                        if (!canRefreshNow()) {
+                            asking = false;
+                            scheduleCheck();
+                            return;
+                        }
+                        return Promise.resolve(refreshFilesFragment()).then(function () {
+                            asking = false;
+                        });
                     })
                     .catch(function () {
                         asking = false;

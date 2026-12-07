@@ -288,7 +288,7 @@ public sealed class UploadStatusModel(
             Report = report,
             Confirmation = ReviewConfirmation(UploadCaseConfirmation, known),
             CouldNotBeReadCount = unreadable ? 1 : 0,
-            ProcessedCount = Status.Status is QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed ? 1 : 0,
+            ProcessedCount = Status.Status == QueuedIntakeStatusKind.Complete ? 1 : 0,
             RetryingCount = IsRetrying(Status) ? 1 : 0,
             LeaveDeclinesImageMatch = ImageMatchLeave.IsOffered(
                 phase == UploadReviewPhase.Decision, [LeaveFile(Outcome, Receipt)]),

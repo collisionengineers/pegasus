@@ -689,6 +689,45 @@ public sealed class AutomationImageIntakeIngressTests
                 .GetAsync(completedReceiptId, CancellationToken.None);
             Assert.Equal(caseId, receipt!.CurrentCaseId);
         }
+
+        // Negative control: a failed sibling that already has a linked receipt blocks both canAttach and canDiscard.
+        var form2 = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
+        var upload2 = await IntakeWebDriver.PostUploadManyAsync(
+            staff,
+            form2.AntiforgeryToken,
+            form2.ExternalReceiptToken,
+            [("open.png", "image/png", png), ("failed-linked.png", "image/png", png)]);
+        var groupId2 = Guid.Parse(upload2.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(mcpFactory, upload2);
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+            var storedGroup = (await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .GetAsync(groupId2, CancellationToken.None))!;
+            var status1 = (await scope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>()
+                .GetAsync(storedGroup.Members[1].StagedReceiptId, CancellationToken.None))!;
+            var linkedReceiptId = status1.ProcessedReceiptId!.Value;
+            var linkedReceipt = (await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(linkedReceiptId, CancellationToken.None))!;
+            var actor = ActionActor.Staff(Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>()
+                .GetAsync(caseId, CancellationToken.None);
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, workflow!.Version, actor, "mcp-failed-linked-lease"),
+                CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<ILinkIntake>().ExecuteAsync(
+                new(linkedReceiptId, caseId, linkedReceipt.Version, lease.Version, lease.Token, actor,
+                    "mcp-failed-linked-link", "Linked before post-association failure."));
+            var failedStagedId = storedGroup.Members[1].StagedReceiptId;
+            await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE IntakeWorkItems SET State = {"failed"}, FailureCode = {"processing_failed"} WHERE StagedReceiptId = {failedStagedId}");
+        }
+
+        var blockedGroup = await GetGroupAsync(client, token, groupId2, rpcId: 3);
+        Assert.False(blockedGroup.GetProperty("canAttach").GetBoolean());
+        Assert.False(blockedGroup.GetProperty("canDiscard").GetBoolean());
     }
 
     /// <summary>

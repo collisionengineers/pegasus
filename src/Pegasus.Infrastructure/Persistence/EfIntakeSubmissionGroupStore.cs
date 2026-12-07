@@ -414,16 +414,25 @@ public sealed class EfIntakeSubmissionGroupStore(
             return DiscardIntakeSubmissionGroupResult.Conflict(
                 "A file in this submission changed after it was reviewed. Refresh and try again.");
         }
+        // Check every extant processed receipt across the group (including a
+        // failed work item that already wrote a receipt before failing later in
+        // processing) so Discard never closes a group whose member already has
+        // an active association, Case link, allocation or Image registration.
+        var allProcessedReceiptIds = workItems
+            .Where(item => item.ProcessedReceiptId is not null)
+            .Select(item => item.ProcessedReceiptId!.Value)
+            .Distinct()
+            .ToArray();
         if (await context.IntakeManualAssociations.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
+                item => allProcessedReceiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
                 cancellationToken)
             || await context.CaseIntakeLinks.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId), cancellationToken)
+                item => allProcessedReceiptIds.Contains(item.IntakeReceiptId), cancellationToken)
             || await context.IntakeAllocationAttempts.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
+                item => allProcessedReceiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
                 cancellationToken)
             || await context.ImageIntakes.AnyAsync(
-                item => item.SubmissionGroupId == group.Id || receiptIds.Contains(item.OriginReceiptId),
+                item => item.SubmissionGroupId == group.Id || allProcessedReceiptIds.Contains(item.OriginReceiptId),
                 cancellationToken))
         {
             return DiscardIntakeSubmissionGroupResult.Conflict(

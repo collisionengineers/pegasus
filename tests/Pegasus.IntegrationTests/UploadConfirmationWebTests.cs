@@ -2114,6 +2114,82 @@ public sealed class UploadConfirmationWebTests
         var discardedPage = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId2:D}");
         Assert.Contains("data-upload-phase=\"discarded\"", discardedPage, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.Upload.StateDiscarded, discardedPage, StringComparison.Ordinal);
+
+        // Group 3: one completed image + one failed sibling that ALREADY persisted a linked receipt -> blocked from Attach and Discard.
+        var form3 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var upload3 = await IntakeWebDriver.PostUploadManyAsync(
+            client,
+            form3.AntiforgeryToken,
+            form3.ExternalReceiptToken,
+            [("open.png", "image/png", png), ("failed-linked.png", "image/png", png)]);
+        var groupId3 = Guid.Parse(upload3.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(factory, upload3);
+        Guid openReceiptId3;
+        long openReceiptVersion3;
+        long groupVersion3;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+            var group = (await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .GetAsync(groupId3, CancellationToken.None))!;
+            groupVersion3 = group.Version;
+            var status0 = (await scope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>()
+                .GetAsync(group.Members[0].StagedReceiptId, CancellationToken.None))!;
+            openReceiptId3 = status0.ProcessedReceiptId!.Value;
+            openReceiptVersion3 = (await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(openReceiptId3, CancellationToken.None))!.Version;
+            var status1 = (await scope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>()
+                .GetAsync(group.Members[1].StagedReceiptId, CancellationToken.None))!;
+            var linkedReceiptId = status1.ProcessedReceiptId!.Value;
+            var linkedReceipt = (await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(linkedReceiptId, CancellationToken.None))!;
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, await CaseVersionAsync(factory, caseId), actor, "failed-linked-sibling-lease"),
+                CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<ILinkIntake>().ExecuteAsync(
+                new(linkedReceiptId, caseId, linkedReceipt.Version, lease.Version, lease.Token, actor,
+                    "failed-linked-sibling-link", "Linked before post-association failure."));
+            var failedStagedId = group.Members[1].StagedReceiptId;
+            await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE IntakeWorkItems SET State = {"failed"}, FailureCode = {"processing_failed"} WHERE StagedReceiptId = {failedStagedId}");
+        }
+
+        var blockedPage = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId3:D}");
+        Assert.DoesNotContain("data-upload-phase=\"decision\"", blockedPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"upload-discard\"", blockedPage, StringComparison.Ordinal);
+        var blockedAttachFields = new Dictionary<string, string>
+        {
+            ["caseId"] = caseId.ToString("D"),
+            ["reference"] = caseReference,
+            ["operationId"] = Guid.NewGuid().ToString("D"),
+            ["caseVersion"] = (await CaseVersionAsync(factory, caseId)).ToString(CultureInfo.InvariantCulture),
+            [$"receiptVersions[{openReceiptId3:D}]"] = openReceiptVersion3.ToString(CultureInfo.InvariantCulture)
+        };
+        Assert.Equal(
+            HttpStatusCode.OK,
+            await PostGroupHandlerAsync(client, $"/Upload/Group/{groupId3:D}?handler=AttachGroup", blockedAttachFields));
+        var blockedDiscardFields = new Dictionary<string, string>
+        {
+            ["groupVersion"] = groupVersion3.ToString(CultureInfo.InvariantCulture),
+            ["operationId"] = Guid.NewGuid().ToString("D"),
+            ["consequencesConfirmed"] = "true",
+            [$"receiptVersions[{openReceiptId3:D}]"] = openReceiptVersion3.ToString(CultureInfo.InvariantCulture)
+        };
+        Assert.Equal(
+            HttpStatusCode.Redirect,
+            await PostGroupHandlerAsync(client, $"/Upload/Group/{groupId3:D}?handler=DiscardGroup", blockedDiscardFields));
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var receiptAfter = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(openReceiptId3, CancellationToken.None);
+            Assert.Null(receiptAfter!.CurrentCaseId);
+            var groupAfter = await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .GetAsync(groupId3, CancellationToken.None);
+            Assert.Null(groupAfter!.Discard);
+        }
     }
 
     /// <summary>
@@ -2233,6 +2309,125 @@ public sealed class UploadConfirmationWebTests
         Assert.Contains(OperatorLabels.Upload.DeclaredUploadsRetainedUnlinked(2), unlinkedHtml, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.Upload.DeclaredUploadsFailed(1), unlinkedHtml, StringComparison.Ordinal);
         await AssertDeclaredUploadsJsonAsync(client, caseId, pending: 0, retainedUnlinked: 2, failed: 1);
+
+        // A declared upload that already linked to the Case before failing on a
+        // later step must NOT be counted as failed (filing takes precedence),
+        // and terminal outcomes from uploads received >1h ago that settled
+        // recently stay visible while older settled ones drop out.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var failedButFiledStagedId = Guid.NewGuid();
+            var failedButFiledReceiptId = Guid.NewGuid();
+            var longWaitFailedStagedId = Guid.NewGuid();
+            var longWaitUnlinkedStagedId = Guid.NewGuid();
+            var longWaitUnlinkedReceiptId = Guid.NewGuid();
+            var staleFailedStagedId = Guid.NewGuid();
+            var twoHoursAgo = IntakeWebApplicationFactory.FixedUtcNow.AddHours(-2);
+            var threeHoursAgo = IntakeWebApplicationFactory.FixedUtcNow.AddHours(-3);
+            var fiveMinutesAgo = IntakeWebApplicationFactory.FixedUtcNow.AddMinutes(-5);
+            db.AddRange(
+                // Failed AFTER linking to the Case -> must not increment failed.
+                new IntakeStagedReceiptEntity
+                {
+                    Id = failedButFiledStagedId, DeclaredCaseId = caseId,
+                    SourceFileName = "linked-then-failed.png", MediaType = "image/png", SourceLength = png.Length,
+                    SourceHash = new string('e', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = $"linked-failed-{failedButFiledStagedId:N}",
+                    ReceivedAtUtc = fiveMinutesAgo, Actor = "staff:test",
+                    StorageKey = $"manual/{failedButFiledStagedId:N}", StagedAtUtc = fiveMinutesAgo
+                },
+                new IntakeReceiptEntity
+                {
+                    Id = failedButFiledReceiptId, SourceFileName = "linked-then-failed.png", MediaType = "image/png",
+                    SourceLength = png.Length, SourceHash = new string('e', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = $"linked-failed-{failedButFiledStagedId:N}",
+                    ReceivedAtUtc = fiveMinutesAgo, ProcessedAtUtc = fiveMinutesAgo,
+                    SourceReaderKey = "test", SourceReaderVersion = "1", Version = 1,
+                    Decision = "needs_sorting", DecisionReason = "declared",
+                    EvidenceJson = "[]", FieldsJson = "[]", OcrCandidatesJson = "[]"
+                },
+                new IntakeWorkItemEntity
+                {
+                    Id = Guid.NewGuid(), StagedReceiptId = failedButFiledStagedId,
+                    OperationKey = $"manual-upload:linked-failed:{failedButFiledStagedId:N}",
+                    State = "failed", AttemptCount = 5, DueAtUtc = fiveMinutesAgo,
+                    ProcessedReceiptId = failedButFiledReceiptId, FailureCode = "processing_failed"
+                },
+                new IntakeManualAssociationEntity
+                {
+                    IntakeReceiptId = failedButFiledReceiptId, CaseId = caseId, IsActive = true, Version = 1,
+                    LinkedAtUtc = fiveMinutesAgo, ActorKind = "Staff",
+                    ActorSubjectId = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
+                    ActorRolesJson = "[\"Administrator\"]", LastOperationKey = $"link:{failedButFiledReceiptId:N}"
+                },
+                // Received >1h ago, failed 5m ago -> must still be reported.
+                new IntakeStagedReceiptEntity
+                {
+                    Id = longWaitFailedStagedId, DeclaredCaseId = caseId,
+                    SourceFileName = "long-wait-failed.png", MediaType = "image/png", SourceLength = png.Length,
+                    SourceHash = new string('f', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = $"long-failed-{longWaitFailedStagedId:N}",
+                    ReceivedAtUtc = twoHoursAgo, Actor = "staff:test",
+                    StorageKey = $"manual/{longWaitFailedStagedId:N}", StagedAtUtc = twoHoursAgo
+                },
+                new IntakeWorkItemEntity
+                {
+                    Id = Guid.NewGuid(), StagedReceiptId = longWaitFailedStagedId,
+                    OperationKey = $"manual-upload:long-failed:{longWaitFailedStagedId:N}",
+                    State = "failed", AttemptCount = 5, DueAtUtc = fiveMinutesAgo,
+                    ProcessedReceiptId = null, FailureCode = "processing_failed"
+                },
+                // Received >1h ago, completed unlinked 5m ago -> must still be reported.
+                new IntakeStagedReceiptEntity
+                {
+                    Id = longWaitUnlinkedStagedId, DeclaredCaseId = caseId,
+                    SourceFileName = "long-wait-unlinked.png", MediaType = "image/png", SourceLength = png.Length,
+                    SourceHash = new string('1', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = $"long-unlinked-{longWaitUnlinkedStagedId:N}",
+                    ReceivedAtUtc = twoHoursAgo, Actor = "staff:test",
+                    StorageKey = $"manual/{longWaitUnlinkedStagedId:N}", StagedAtUtc = twoHoursAgo
+                },
+                new IntakeReceiptEntity
+                {
+                    Id = longWaitUnlinkedReceiptId, SourceFileName = "long-wait-unlinked.png", MediaType = "image/png",
+                    SourceLength = png.Length, SourceHash = new string('1', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = $"long-unlinked-{longWaitUnlinkedStagedId:N}",
+                    ReceivedAtUtc = twoHoursAgo, ProcessedAtUtc = fiveMinutesAgo,
+                    SourceReaderKey = "test", SourceReaderVersion = "1", Version = 1,
+                    Decision = "needs_sorting", DecisionReason = "archived_before_filing",
+                    EvidenceJson = "[]", FieldsJson = "[]", OcrCandidatesJson = "[]"
+                },
+                new IntakeWorkItemEntity
+                {
+                    Id = Guid.NewGuid(), StagedReceiptId = longWaitUnlinkedStagedId,
+                    OperationKey = $"manual-upload:long-unlinked:{longWaitUnlinkedStagedId:N}",
+                    State = "completed", AttemptCount = 3, DueAtUtc = twoHoursAgo,
+                    ProcessedReceiptId = longWaitUnlinkedReceiptId, CompletedAtUtc = fiveMinutesAgo
+                },
+                // Received and settled >1h ago -> must drop out.
+                new IntakeStagedReceiptEntity
+                {
+                    Id = staleFailedStagedId, DeclaredCaseId = caseId,
+                    SourceFileName = "stale-failed.png", MediaType = "image/png", SourceLength = png.Length,
+                    SourceHash = new string('2', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = $"stale-failed-{staleFailedStagedId:N}",
+                    ReceivedAtUtc = threeHoursAgo, Actor = "staff:test",
+                    StorageKey = $"manual/{staleFailedStagedId:N}", StagedAtUtc = threeHoursAgo
+                },
+                new IntakeWorkItemEntity
+                {
+                    Id = Guid.NewGuid(), StagedReceiptId = staleFailedStagedId,
+                    OperationKey = $"manual-upload:stale-failed:{staleFailedStagedId:N}",
+                    State = "failed", AttemptCount = 5, DueAtUtc = threeHoursAgo,
+                    ProcessedReceiptId = null, FailureCode = "processing_failed"
+                });
+            await db.SaveChangesAsync();
+        }
+
+        // Expect: 2 earlier unlinked + 1 long-wait unlinked = 3; 1 earlier failed + 1 long-wait failed = 2 (linked-then-failed and stale excluded).
+        await AssertDeclaredUploadsJsonAsync(client, caseId, pending: 0, retainedUnlinked: 3, failed: 2);
 
         // Triage Case: pending declared upload renders inside #section-files and answers ?handler=DeclaredUploads.
         var triageForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
