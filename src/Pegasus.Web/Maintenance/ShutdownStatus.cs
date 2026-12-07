@@ -21,9 +21,10 @@ internal static class ShutdownStatus
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT ReleaseId, DATEDIFF_BIG(millisecond, SYSUTCDATETIME(), EndsAt),
-                   DATEDIFF_BIG(millisecond, StartsAt, EndsAt)
+                   DATEDIFF_BIG(millisecond, StartsAt, EndsAt),
+                   DATEDIFF_BIG(millisecond, SYSUTCDATETIME(), StartsAt)
             FROM dbo.ShutdownSchedule
-            WHERE Slot = 1 AND StartsAt <= SYSUTCDATETIME() AND EndsAt > SYSUTCDATETIME()
+            WHERE Slot = 1 AND EndsAt > SYSUTCDATETIME()
             """;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
@@ -31,6 +32,6 @@ internal static class ShutdownStatus
             return Results.NoContent();
         }
 
-        return Results.Ok(new { id = reader.GetGuid(0), remainingMilliseconds = reader.GetInt64(1), durationMilliseconds = reader.GetInt64(2) });
+        return Results.Ok(new { id = reader.GetGuid(0), remainingMilliseconds = reader.GetInt64(1), durationMilliseconds = reader.GetInt64(2), untilStartMilliseconds = reader.GetInt64(3) });
     }
 }

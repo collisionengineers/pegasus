@@ -480,8 +480,9 @@ DELETE FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1 AND End
 IF EXISTS (SELECT 1 FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1)
     THROW 51000, 'A shutdown countdown is already scheduled.', 1;
 DECLARE @now datetime2 = SYSUTCDATETIME();
+DECLARE @starts datetime2 = DATEADD(second, 75, @now);
 INSERT dbo.ShutdownSchedule (Slot, ReleaseId, StartsAt, EndsAt)
-VALUES (1, '$ReleaseId', @now, DATEADD(minute, $CountdownMinutes, @now));
+VALUES (1, '$ReleaseId', @starts, DATEADD(minute, $CountdownMinutes, @starts));
 COMMIT;
 "@
     Invoke-ShutdownSql -Values $Values -Query $query | Out-Null
@@ -1887,7 +1888,10 @@ switch ($PSCmdlet.ParameterSetName) {
             }
         }
         finally {
-            if ($null -ne $countdownValues) { Clear-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId }
+            if ($null -ne $countdownValues) {
+                try { Clear-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId }
+                catch { Write-Warning "Unable to clear the shutdown notice; it expires at its deadline. $($_.Exception.Message)" }
+            }
         }
         # main records what is live: it moves only now, after the full smoke.
         # A failed release has left it at the SHA still serving.

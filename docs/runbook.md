@@ -117,7 +117,9 @@ App Service Web App (`DOTNETCORE|10.0`) and the Worker to its Flex Consumption
 Function App. No container image or registry is part of a release; the order
 and approvals are the release skill's. Normal and Destructive deployment
 requires a shutdown countdown of 1–15 minutes or an explicit skip; Promotion-only
-does not restart and has neither. The first release with the feature uses the
+does not restart and has neither. A 75-second lead-in precedes the selected
+countdown so the shell’s 60-second polling interval can discover it; the wait is
+the lead-in plus the selected minutes. The first release with the feature uses the
 explicit skip because the old app cannot show the notice, and records it.
 
 ### Platform capability differences
@@ -1903,3 +1905,15 @@ before SQL's UTC time and `EndsAt` in the next 15 minutes. Open a signed-in
 shell to see the warning. Remove that row by its `ReleaseId` when finished;
 the time limit also hides it automatically. This is a test-instance operation,
 not a production release.
+
+For the browser walk, use two signed-in tabs and a schedule made on the test
+instance only. Observe the network poll before inserting the row, then insert
+one with `StartsAt` 75 seconds after SQL UTC now and `EndsAt` one minute later.
+Both tabs must show nothing during the lead-in, then show the one-minute notice
+at the start, and nothing at or after the end. Repeat with a 15-minute duration:
+check the 15, 10, 5, 4, 3, 2 and 1 minute notices, the changing time left, and
+that dismissing one leaves it closed until the next mark independently in each
+tab. Hide a tab, cancel the row, and return to it: no old warning should appear.
+Repeat with a tab hidden through the deadline and check that it returns with no
+warning. A short duration such as seven minutes must first warn at five. Remove
+any remaining preview row by its `ReleaseId` afterwards.

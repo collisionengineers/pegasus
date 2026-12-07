@@ -160,7 +160,9 @@ The first release installing the countdown cannot warn through the old Web app:
 use `-SkipCountdown` and record that skip in the release entry. Thereafter each
 Normal or Destructive deployment explicitly supplies `-CountdownMinutes` from
 1 to 15, or `-SkipCountdown`; promotion-only takes neither. The countdown runs
-before any deployment state change, and staff receive the applicable 15, 10,
+before any deployment or estate change. A 75-second lead-in lets each open shell
+learn the schedule before the chosen countdown begins; allow the lead-in plus
+the chosen minutes. Staff receive the applicable 15, 10,
 5, 4, 3, 2 and 1 minute warnings. A resumed outage is not delayed again.
 
 ## 3. The approved run
