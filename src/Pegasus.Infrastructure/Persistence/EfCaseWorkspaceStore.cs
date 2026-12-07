@@ -36,7 +36,8 @@ public sealed class EfCaseWorkspaceStore(
     /// <summary>
     /// The row staff picked from the Mileage source list, or null when the
     /// save is no pick: no line posted (Custom, or no list), or the line the
-    /// work's figure already stands on. A line that is not this work's, or no
+    /// work's figure already stands on, directly or through a re-read of its
+    /// document with the same figure and unit. A line that is not this work's, or no
     /// longer listed (withdrawn, re-read, an older estimate, a read folded
     /// into its document's line), refuses the save as a changed Case; it is
     /// never saved as Custom. Judged against the very lines the list shows,
@@ -56,7 +57,12 @@ public sealed class EfCaseWorkspaceStore(
         }
 
         var ledger = await WorkMileageLedger.LoadAsync(context, workId, cancellationToken);
-        if (sourceId == WorkMileageSources.Standing(ledger))
+        // The list posts its selected line with every save, so a page opened
+        // before a re-read of the document still names the read it saw. A
+        // posted line that resolves (a re-read with the same figure and unit)
+        // to the line the box stands on is no change, like the current line.
+        var standing = WorkMileageSources.Standing(ledger);
+        if (sourceId == standing || (standing is not null && ledger.ResolvePickedSource(sourceId)?.Id == standing))
         {
             return null;
         }
