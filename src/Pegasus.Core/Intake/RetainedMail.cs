@@ -1,6 +1,7 @@
 using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Notifications;
 
@@ -149,6 +150,19 @@ public sealed record RetainedMailSummary(
     /// resolved reads Done.
     /// </summary>
     public CaseQuerySummary? Query { get; init; }
+
+    /// <summary>
+    /// The Vehicle images record this message's receipt registered, when one
+    /// exists; null otherwise. When <see cref="CaseId"/> is null, the Inbox
+    /// shows this record in the Case cell.
+    /// </summary>
+    public Guid? ImageIntakeId { get; init; }
+
+    /// <summary>The Image reference (for example <c>MX64RKN-01</c>) of <see cref="ImageIntakeId"/>.</summary>
+    public string? ImageIntakeReference { get; init; }
+
+    /// <summary>The current lifecycle state of <see cref="ImageIntakeId"/>.</summary>
+    public ImageInitiatedCaseState? ImageIntakeState { get; init; }
 }
 
 /// <summary>

@@ -467,6 +467,15 @@ and To (To before From shows "Choose a valid date range."); 50 a page. A
 row opens the retained original, Open message where it came by e-mail, the
 processing evidence and the actions that apply ([intake](intake.md)).
 
+- A received file that stands on an existing Case (a direct upload on a Case,
+  Add evidence, an e-mail matched or linked to its Case, a merged Image intake,
+  or a photo link or WhatsApp burst filed on a Case) reads **Added to Case**,
+  with **Became** linking that Case; **Case created** stays for a receipt that
+  made a new Case, and **No Case Found** stays for received files that no Case
+  holds. The Outcome filter includes **Added to Case**.
+- A receipt whose Image intake was staff-closed reads **Closed** with its
+  closure reason and **Became** linking the Image reference, as a closed
+  Unidentified item does.
 - The actions are **Re-evaluate with current policy**, **Retry OCR** and
   **Retry allocation**, each needing a reason ("Give a reason for this
   action.") of up to 500 characters ("The reason must be 500 characters or

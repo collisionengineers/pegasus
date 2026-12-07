@@ -1,4 +1,5 @@
 using Pegasus.Core.Cases;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 
 namespace Pegasus.Web.Presentation;
@@ -17,11 +18,26 @@ public static class MailClassificationSelection
     public const string CorrespondenceKey = "correspondence";
 
     /// <summary>
-    /// What a message with no category reads: Correspondence once it is linked
-    /// to a Case, No Case Found while it is not.
+    /// What a message with no category reads across the Inbox row, the message
+    /// dialog and the Type select: Correspondence once it is linked to a Case,
+    /// Closed when its Vehicle images record was staff-closed, Vehicle images
+    /// when it registered one, and No Case Found otherwise.
     /// </summary>
-    public static string NoCategoryLabel(bool linked) =>
-        linked ? OperatorLabels.Inbox.Correspondence : OperatorLabels.Inbox.NoCaseFound;
+    public static string NoCategoryLabel(bool linked, ImageInitiatedCaseState? imageIntakeState = null) =>
+        linked
+            ? OperatorLabels.Inbox.Correspondence
+            : imageIntakeState switch
+            {
+                ImageInitiatedCaseState.StaffClosed => OperatorLabels.Upload.ImageIntakeState(ImageInitiatedCaseState.StaffClosed),
+                not null => OperatorLabels.Upload.VehicleImages,
+                null => OperatorLabels.Inbox.NoCaseFound
+            };
+
+    /// <summary>The Inbox row's Type chip tone for a message with no category.</summary>
+    public static string NoCategoryTone(bool linked, ImageInitiatedCaseState? imageIntakeState = null) =>
+        !linked && imageIntakeState is not null and not ImageInitiatedCaseState.StaffClosed
+            ? "green"
+            : "neutral";
 
     /// <summary>
     /// The reason a Type select on the message record records: it applies at
@@ -55,10 +71,12 @@ public static class MailClassificationSelection
             type.ToString(),
             type == CaseType.InspectionAndAudit ? "Inspection and Audit" : OperatorLabels.CaseTypeName(type)))];
 
-    /// <summary>The Type options a message's select draws, the no-category option named by its link state.</summary>
-    public static IReadOnlyList<SelectionOption> TypeSelectOptionsFor(bool linked) =>
+    /// <summary>The Type options a message's select draws, the no-category option named by its destination state.</summary>
+    public static IReadOnlyList<SelectionOption> TypeSelectOptionsFor(
+        bool linked,
+        ImageInitiatedCaseState? imageIntakeState = null) =>
         [.. TypeSelectOptions.Select(option => option.Value == CorrespondenceKey
-            ? option with { Label = NoCategoryLabel(linked) }
+            ? option with { Label = NoCategoryLabel(linked, imageIntakeState) }
             : option)];
 
     public static string Combined(MailCategory category, CaseType caseType) =>

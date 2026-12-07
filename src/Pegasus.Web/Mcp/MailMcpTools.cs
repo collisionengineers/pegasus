@@ -36,7 +36,12 @@ internal sealed record MailToolSummary(
     string? CaseReference,
     bool IsTriageCase,
     MailToolClassificationResult? Classification,
-    string? ClassificationActor);
+    string? ClassificationActor)
+{
+    public Guid? ImageIntakeId { get; init; }
+    public string? ImageIntakeReference { get; init; }
+    public string? ImageIntakeState { get; init; }
+}
 
 internal sealed record MailToolPage(
     IReadOnlyList<MailToolSummary> Items,
@@ -929,7 +934,12 @@ internal sealed class MailMcpTools(
         summary.CaseReference,
         summary.IsTriageCase,
         summary.Classification is { } classification ? Map(classification) : null,
-        summary.ClassificationActor);
+        summary.ClassificationActor)
+    {
+        ImageIntakeId = summary.ImageIntakeId,
+        ImageIntakeReference = summary.ImageIntakeReference,
+        ImageIntakeState = summary.ImageIntakeState?.ToString()
+    };
 
     private static MailToolClassification Map(MailClassificationDossier dossier) => new(
         dossier.Version,

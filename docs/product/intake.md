@@ -552,8 +552,9 @@ source and its processing record.
 
 ## No Case Found
 
-An e-mail that no Case or Triage takes waits in the Inbox's No Case Found
-scope ([mailbox](mailbox.md)); it is not an Unidentified item.
+An e-mail that no Case, Triage or Vehicle images record takes waits in the
+Inbox's No Case Found scope ([mailbox](mailbox.md)); it is not an Unidentified
+item.
 
 - One Core rule decides what a received item offers, the same on its message
   and its Unidentified record: Create case while no Case has taken it and it
@@ -646,10 +647,10 @@ Windows device name.
 
 The **Intake log** (Administration › Logs, Administrators only; the page is
 [administration](administration.md)'s) lists one row per received file with
-its outcome: Case created, Triage, Vehicle images, Unidentified, No Case
-Found, Could not be read, Closed, Processing failed, Allocation failed or OCR
-failed. Failed files counts the last three. Three technical actions, each
-with a reason and offered only where it applies:
+its outcome: Case created, Added to Case, Triage, Vehicle images, Unidentified,
+No Case Found, Could not be read, Closed, Processing failed, Allocation failed
+or OCR failed. Failed files counts the last three. Three technical actions,
+each with a reason and offered only where it applies:
 
 - **Retry allocation** when the last allocation attempt failed and can be
   retried;

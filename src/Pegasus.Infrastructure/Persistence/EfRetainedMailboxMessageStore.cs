@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
 
@@ -1761,6 +1762,25 @@ internal sealed class EfRetainedMailboxMessageStore(
                     item => item.ReceiptId,
                     item => new CurrentIntakeAssociation(item.CaseId, item.Reference, item.IsTriage),
                     cancellationToken);
+        // One batched lookup for the page, keyed on the unique OriginReceiptId
+        // index, so mail that registered a Vehicle images record carries its
+        // reference and current lifecycle state without per-row queries.
+        var imageIntakes = receiptIds.Length == 0
+            ? new Dictionary<Guid, (Guid Id, string Reference, ImageInitiatedCaseState State)>()
+            : (await context.ImageIntakes
+                .AsNoTracking()
+                .Where(item => receiptIds.Contains(item.OriginReceiptId))
+                .Select(item => new
+                {
+                    item.OriginReceiptId,
+                    item.Id,
+                    item.ImageIntakeReference,
+                    item.LifecycleState
+                })
+                .ToListAsync(cancellationToken))
+                .ToDictionary(
+                    item => item.OriginReceiptId,
+                    item => (item.Id, item.ImageIntakeReference, EfImageIntakeStore.ParseState(item.LifecycleState)));
         // One Cases read and one CaseQueries read for the page, never one per row.
         var pageCaseIds = associations.Current.Values.Select(item => item.CaseId)
             .Concat(allocationStates.Values.Where(item => item.CaseId is not null).Select(item => item.CaseId!.Value))
@@ -1846,6 +1866,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                 var triageCase = receipt is null
                     ? null
                     : triageCases.GetValueOrDefault(receipt.Id);
+                var hasImageIntake = receipt is not null
+                    && imageIntakes.TryGetValue(receipt.Id, out var imageIntake);
                 // The manual acceptance route writes a CaseIntakeLinks row; the
                 // automatic allocation route records its created case on the
                 // succeeded attempt; a Triage request records the Triage Case it
@@ -1929,7 +1951,10 @@ internal sealed class EfRetainedMailboxMessageStore(
                         ? receipt?.DraftRegistration
                         : caseFact.Registration,
                     CaseType = caseFact is null ? null : CaseTypeCodes.Parse(caseFact.Type),
-                    Query = messageQuery
+                    Query = messageQuery,
+                    ImageIntakeId = hasImageIntake ? imageIntake.Id : null,
+                    ImageIntakeReference = hasImageIntake ? imageIntake.Reference : null,
+                    ImageIntakeState = hasImageIntake ? imageIntake.State : null
                 };
             })
             .ToArray();
@@ -2117,8 +2142,9 @@ internal sealed class EfRetainedMailboxMessageStore(
 
     /// <summary>
     /// The one definition of No Case Found mailbox receipts: holding no Case
-    /// (<see cref="CurrentIntakeAssociations.ReceiptsHoldingNoCase"/>) and not
-    /// classified as a Pre-Pegasus case.
+    /// (<see cref="CurrentIntakeAssociations.ReceiptsHoldingNoCase"/>), having
+    /// registered no Vehicle images record, and not classified as a Pre-Pegasus
+    /// case.
     /// </summary>
     private static string NoCaseFoundReceiptTokensSql(string prePegasusCaseParameter, bool hashJoins)
     {
@@ -2128,7 +2154,10 @@ internal sealed class EfRetainedMailboxMessageStore(
             FROM ({CurrentIntakeAssociations.ReceiptsHoldingNoCaseSql(hashJoins)}) AS [r]
             {left} [dbo].[IntakeMailClassificationDecisions] AS [mcd]
                 ON [mcd].[IntakeReceiptId] = [r].[Id]
+            {left} [dbo].[ImageIntakes] AS [ii]
+                ON [ii].[OriginReceiptId] = [r].[Id]
             WHERE [r].[SourceChannel] = N'mailbox'
+                AND [ii].[OriginReceiptId] IS NULL
                 AND ([mcd].[IntakeReceiptId] IS NULL
                     OR [mcd].[Outcome] <> N'classified'
                     OR [mcd].[Category] IS NULL

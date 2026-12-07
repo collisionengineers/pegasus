@@ -155,7 +155,9 @@ public sealed class MessageModel(
     public string? RetainedOperationKey { get; private set; }
 
     public IReadOnlyList<MailClassificationSelection.SelectionOption> ClassificationOptions =>
-        MailClassificationSelection.TypeSelectOptionsFor(Detail.Summary.CaseId is not null);
+        MailClassificationSelection.TypeSelectOptionsFor(
+            Detail.Summary.CaseId is not null,
+            Detail.Summary.ImageIntakeState);
 
     /// <summary>
     /// The list scope this message was opened from, carried through untouched so
@@ -958,7 +960,13 @@ public sealed class MessageModel(
         var outcome = receipt is null
             ? null
             : await messageOutcome.ExecuteAsync(actor, receipt.Id, receipt, cancellationToken);
+        // When the message's Case cell and Type already name its Vehicle images
+        // record (no Case link yet), omit the duplicate Vehicle images outcome
+        // chip so the dialog shows the fact once.
         Outcome = outcome is { Kind: AttachmentOutcomeKind.NoDestination }
+            || (outcome is { Kind: AttachmentOutcomeKind.VehicleImages }
+                && Detail.Summary.CaseId is null
+                && Detail.Summary.ImageIntakeId is not null)
             ? null
             : Describe(outcome, receipt);
     }
@@ -2659,11 +2667,12 @@ public sealed class MessageModel(
     {
         if (NoCaseFoundFilter)
         {
-            // The same membership the store lists (BuildMatches): no
-            // Case, and not decided to be a Pre-Pegasus case, which leaves the
-            // scope the moment it is set.
+            // The same membership the store lists (BuildMatches): no Case, no
+            // registered Vehicle images record, and not decided to be a
+            // Pre-Pegasus case, which leaves the scope the moment it is set.
             return summary.IntakeReceiptId is not null
                 && summary.CaseId is null
+                && summary.ImageIntakeId is null
                 && summary.Classification?.Is(MailCategory.PrePegasusCase) != true;
         }
         return true;
@@ -2698,14 +2707,17 @@ public sealed class MessageModel(
 
     public int? PageRouteValue => PageNumber is > 1 ? PageNumber : null;
 
-    /// <summary>The message's Type: its category, or with none, what no category reads for its link state.</summary>
-    public static string DecisionLabel(MailClassificationResult? result, bool linked) =>
+    /// <summary>The message's Type: its category, or with none, what no category reads for its destination state.</summary>
+    public static string DecisionLabel(
+        MailClassificationResult? result,
+        bool linked,
+        ImageInitiatedCaseState? imageIntakeState = null) =>
         result is { IsClassified: true, Category: { } category }
             ? category == MailCategory.NewInstruction && result.CaseType is { } caseType
                 ? MailClassificationSelection.TypeSelectOptions
                     .First(option => option.Value == MailClassificationSelection.Combined(category, caseType)).Label
                 : DecisionLabel(category)
-            : MailClassificationSelection.NoCategoryLabel(linked);
+            : MailClassificationSelection.NoCategoryLabel(linked, imageIntakeState);
 
     public static string DecisionLabel(MailCategory category) =>
         OperatorLabels.MailClassification(category);

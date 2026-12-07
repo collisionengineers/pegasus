@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.AiWork;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
@@ -2626,6 +2627,138 @@ public sealed class MailWorkspaceWebTests
             "This message is no longer in the view you opened it from.",
             open,
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Mail that registered a Vehicle images record leaves No Case Found
+    /// immediately (list, tab count and dialog OutsideListScope agree), links
+    /// its Image reference in Case and reads Vehicle images (green chip) across
+    /// row, dialog and Type select without repeating an outcome chip; when
+    /// staff close the record it reads Closed (neutral) and stays out of No
+    /// Case Found; when linked to a Case it follows the Case.
+    /// </summary>
+    [Fact]
+    public async Task ImageIntakeMailShowsItsReferenceAndTypeAcrossInboxDialogAndTypeSelectAndLeavesNoCaseFound()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var pngBytes = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
+
+        // 1. Photo-only mail registered as an awaiting Vehicle images record.
+        var registeredReceiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services, "vehicle.png", "image/png", pngBytes);
+        var registeredMessageId = await TriageFromIntakeIntegrationTests.RetainAsThePollWouldAsync(
+            factory, registeredReceiptId, "img-awaiting", "MX64RKN");
+
+        // 2. Second registered photo mail that will be linked to a Case (still awaiting merge).
+        var linkedReceiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services, "vehicle-2.png", "image/png", pngBytes);
+        var linkedMessageId = await TriageFromIntakeIntegrationTests.RetainAsThePollWouldAsync(
+            factory, linkedReceiptId, "img-linked", "P12GWB");
+
+        // 3. Control: unlinked mail with no Image intake stays in No Case Found.
+        var controlMessageId = Assert.Single(await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1));
+        await StoreClassificationAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+
+        ImageIntakeRecord registeredRecord;
+        Guid caseId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            var staff = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var origin1 = await services.GetRequiredService<IImageIntakeOriginResolver>()
+                .ResolveOriginAsync(registeredReceiptId, CancellationToken.None);
+            registeredRecord = await services.GetRequiredService<IRegisterImageIntake>().ExecuteAsync(
+                new(origin1!, "MX64RKN", staff, $"inbox-img-1:{registeredReceiptId:N}", "Registered in fixture."),
+                CancellationToken.None);
+            var origin2 = await services.GetRequiredService<IImageIntakeOriginResolver>()
+                .ResolveOriginAsync(linkedReceiptId, CancellationToken.None);
+            _ = await services.GetRequiredService<IRegisterImageIntake>().ExecuteAsync(
+                new(origin2!, "P12GWB", staff, $"inbox-img-2:{linkedReceiptId:N}", "Registered in fixture."),
+                CancellationToken.None);
+
+            var caseSeed = await AllocationTestData.StoreDefinitiveReceiptAsync(services, CaseType.Inspection, "QDOS31020");
+            caseId = await ImageIntakeTestData.SeedCaseAsync(
+                services, caseSeed.Id, "QDOS31020", nameof(CaseLifecycleState.Review));
+            await MailboxIntakeTestData.LinkReceiptAsync(services, linkedReceiptId, caseId);
+        }
+
+        // All scope: awaiting Image intake shows its reference + green Vehicle images chip;
+        // linked Image intake follows its Case + neutral Correspondence chip.
+        var allHtml = await GetHtmlAsync(client, "/Inbox");
+        var awaitingRow = MailRow(allHtml, registeredMessageId);
+        Assert.Contains(
+            $"<a class=\"mail-row-case\" href=\"/VehicleImages/{registeredRecord.Id:D}\">{registeredRecord.ImageIntakeReference}</a>",
+            awaitingRow,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            $"<span class=\"status status--green\">{OperatorLabels.Upload.VehicleImages}</span>",
+            Between(awaitingRow, "<div class=\"inbox-cell-type\">", "</div>"),
+            StringComparison.Ordinal);
+
+        var linkedRow = MailRow(allHtml, linkedMessageId);
+        Assert.Contains(
+            $"<a class=\"mail-row-case\" href=\"/Cases/{caseId:D}\">QDOS31020</a>",
+            linkedRow,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            $"<span class=\"status status--neutral\">{OperatorLabels.Inbox.Correspondence}</span>",
+            Between(linkedRow, "<div class=\"inbox-cell-type\">", "</div>"),
+            StringComparison.Ordinal);
+
+        // No Case Found scope: only the control message appears; registered and linked are absent.
+        var noCaseHtml = await GetHtmlAsync(client, "/Inbox?queue=no_case_found");
+        Assert.Contains($"data-mail-row=\"{controlMessageId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-mail-row=\"{registeredMessageId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-mail-row=\"{linkedMessageId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
+
+        // Message dialog: matches list scope (outside No Case Found), links reference in Case
+        // & settings, reads Vehicle images in context bar & Type select, with no duplicate outcome chip.
+        var dialogHtml = await GetHtmlAsync(client, $"/Inbox/{registeredMessageId:D}?queue=no_case_found");
+        Assert.Contains("This message is no longer in the view you opened it from.", dialogHtml, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/VehicleImages/{registeredRecord.Id:D}\">{registeredRecord.ImageIntakeReference}</a>", dialogHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"data-context-type>{OperatorLabels.Upload.VehicleImages}</strong>", dialogHtml, StringComparison.Ordinal);
+        Assert.Matches(
+            $"value=\"{MailClassificationSelection.CorrespondenceKey}\"[^>]*>{OperatorLabels.Upload.VehicleImages}</option>",
+            Between(dialogHtml, "id=\"mailTypeSelect\"", "</select>"));
+        Assert.DoesNotContain("data-mail-outcome", dialogHtml, StringComparison.Ordinal);
+
+        // Staff-close the Image intake: stays out of No Case Found, keeps link, reads Closed (neutral) everywhere.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IImageIntakeStore>().CloseAsync(
+                new(
+                    registeredRecord.Id,
+                    ActionActor.Automation("pegasus-automation"),
+                    $"inbox-img-close:{registeredRecord.Id:N}",
+                    "No Case required.",
+                    registeredRecord.LifecycleVersion),
+                CancellationToken.None);
+        }
+
+        var allAfterClose = await GetHtmlAsync(client, "/Inbox");
+        var closedRow = MailRow(allAfterClose, registeredMessageId);
+        Assert.Contains(
+            $"<a class=\"mail-row-case\" href=\"/VehicleImages/{registeredRecord.Id:D}\">{registeredRecord.ImageIntakeReference}</a>",
+            closedRow,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "<span class=\"status status--neutral\">Closed</span>",
+            Between(closedRow, "<div class=\"inbox-cell-type\">", "</div>"),
+            StringComparison.Ordinal);
+
+        var noCaseAfterClose = await GetHtmlAsync(client, "/Inbox?queue=no_case_found");
+        Assert.DoesNotContain($"data-mail-row=\"{registeredMessageId:D}\"", noCaseAfterClose, StringComparison.OrdinalIgnoreCase);
+
+        var closedDialog = await GetHtmlAsync(client, $"/Inbox/{registeredMessageId:D}?queue=no_case_found");
+        Assert.Contains("This message is no longer in the view you opened it from.", closedDialog, StringComparison.Ordinal);
+        Assert.Contains("data-context-type>Closed</strong>", closedDialog, StringComparison.Ordinal);
+        Assert.Matches(
+            $"value=\"{MailClassificationSelection.CorrespondenceKey}\"[^>]*>Closed</option>",
+            Between(closedDialog, "id=\"mailTypeSelect\"", "</select>"));
     }
 
     /// <summary>

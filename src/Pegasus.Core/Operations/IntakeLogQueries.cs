@@ -12,6 +12,7 @@ namespace Pegasus.Core.Operations;
 public enum IntakeLogOutcome
 {
     CaseCreated,
+    AddedToCase,
     Unidentified,
 
     /// <summary>A NeedsSorting receipt with no Unidentified item; for an e-mail, "Unidentified" reads "No Case Found" (operator, 13 October 2026).</summary>
@@ -138,14 +139,16 @@ public static class IntakeLogPolicy
     public static bool IsRetryableFailure(IntakeLogOutcome outcome) => RetryableFailures.Contains(outcome);
 
     /// <summary>
-    /// The outcome a receipt reads as. A receipt whose Unidentified item was
-    /// closed with a reason reads Closed; an unreadable file reads Could not be
-    /// read; a processing failure that never produced a decision reads
-    /// Processing failed. The two actionable failures read as themselves, each
-    /// with its own retry: a retryable failed last allocation reads Allocation
-    /// failed, and a failed last OCR attempt reads OCR failed. A receipt left at
-    /// NeedsSorting reads Unidentified when it has an Unidentified item and No
-    /// Case Found when it has none.
+    /// The outcome a receipt reads as. A receipt that currently stands on a
+    /// Case reads Case created when it created that Case and Added to Case when
+    /// it ended up on an existing Case, ahead of reader or processing failures
+    /// (for example, an unreadable file whose original still filed on its
+    /// declared Case). Without a current Case, actionable failures read as
+    /// themselves (Processing failed, Allocation failed, OCR failed), an
+    /// unreadable file reads Could not be read, a Triage reads Triage, a
+    /// closed Unidentified item or staff-closed Image intake reads Closed, a
+    /// registered Image intake reads Vehicle images, an open Unidentified item
+    /// reads Unidentified, and anything else reads No Case Found.
     /// </summary>
     public static IntakeLogOutcome Outcome(
         IntakeDecision decision,
@@ -154,8 +157,15 @@ public static class IntakeLogPolicy
         bool processingFailed,
         bool allocationFailed = false,
         bool ocrFailed = false,
-        bool unidentifiedRegistered = false) =>
-        processingFailed && decision == IntakeDecision.TechnicalFailure
+        bool unidentifiedRegistered = false,
+        bool createdCase = false,
+        bool addedToCase = false,
+        bool imageIntakeClosed = false) =>
+        createdCase
+            ? IntakeLogOutcome.CaseCreated
+            : addedToCase
+            ? IntakeLogOutcome.AddedToCase
+            : processingFailed && decision == IntakeDecision.TechnicalFailure
             ? IntakeLogOutcome.ProcessingFailed
             : allocationFailed
             ? IntakeLogOutcome.AllocationFailed
@@ -163,12 +173,11 @@ public static class IntakeLogPolicy
             ? IntakeLogOutcome.OcrFailed
             : decision switch
             {
-                IntakeDecision.CaseCreated => IntakeLogOutcome.CaseCreated,
-                IntakeDecision.ImageIntakeRegistered => IntakeLogOutcome.VehicleImages,
                 IntakeDecision.Unsupported or IntakeDecision.OcrRequired or IntakeDecision.TechnicalFailure =>
                     unidentifiedClosed ? IntakeLogOutcome.Closed : IntakeLogOutcome.CouldNotBeRead,
                 _ when triageOpened => IntakeLogOutcome.Triage,
-                _ when unidentifiedClosed => IntakeLogOutcome.Closed,
+                _ when unidentifiedClosed || imageIntakeClosed => IntakeLogOutcome.Closed,
+                IntakeDecision.ImageIntakeRegistered => IntakeLogOutcome.VehicleImages,
                 _ when unidentifiedRegistered => IntakeLogOutcome.Unidentified,
                 _ => IntakeLogOutcome.NoCaseFound
             };
