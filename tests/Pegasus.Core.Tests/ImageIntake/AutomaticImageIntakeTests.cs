@@ -2236,10 +2236,10 @@ public sealed class AutomaticImageIntakeTests
     [Fact]
     public async Task CoverageTimeoutOrFailureNeverFallsThroughToHoldingOrUnidentified()
     {
-        // A transient TimeoutException during duplicate coverage check must
-        // propagate so ProcessQueuedIntake retries without holding in Box or
-        // registering Unidentified; a non-transient recoverable failure must
-        // defer as GroupPending without a GroupReading (blocking escape too).
+        // Both transient timeouts and persistent store errors during duplicate
+        // coverage checks must propagate into the worker's existing retry /
+        // technical-failure handling without holding in Box or registering
+        // Unidentified.
         var groupHarness = new GroupHarness(memberCount: 2);
         groupHarness.Engine.Enqueue(NoReadableResult());
         groupHarness.Engine.Enqueue(NoReadableResult());
@@ -2250,10 +2250,7 @@ public sealed class AutomaticImageIntakeTests
 
         groupHarness.ImageIntakeQueries.OnTrySettleManualUpload =
             (_, _) => Task.FromException<bool>(new InvalidOperationException("Synthetic store error."));
-        var deferredGroup = await groupHarness.ApplyAsync(triggerOrdinal: 0);
-        Assert.True(deferredGroup.GroupPending);
-        Assert.Null(deferredGroup.GroupReading);
-        Assert.Null(deferredGroup.UnidentifiedGroup);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => groupHarness.ApplyAsync(triggerOrdinal: 0));
 
         var singleHarness = new Harness(sourceChannel: IntakeSourceChannel.ManualUpload);
         singleHarness.Engine.Enqueue(NoReadableResult());
@@ -2264,9 +2261,7 @@ public sealed class AutomaticImageIntakeTests
 
         singleHarness.ImageIntakeQueries.OnTrySettleManualUpload =
             (_, _) => Task.FromException<bool>(new InvalidOperationException("Synthetic store error."));
-        var deferredSingle = await singleHarness.ApplyAsync();
-        Assert.True(deferredSingle.GroupPending);
-        Assert.Null(deferredSingle.UnidentifiedGroup);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => singleHarness.ApplyAsync());
     }
 
     [Fact]
