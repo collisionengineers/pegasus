@@ -706,17 +706,6 @@ internal static class WorkMileageWriter
             ? parsed == CaseOdometerUnit.Kilometres ? VehicleMileageUnit.Kilometres : VehicleMileageUnit.Miles
             : null;
 
-    public static MileageCandidateQualifier ReportQualifier(long? value, string? raw, bool notReading)
-    {
-        if (value == 0) return MileageCandidateQualifier.Zero;
-        if (value is null) return MileageCandidateQualifier.Blank;
-        if (!notReading) return MileageCandidateQualifier.Reading;
-        if (raw?.Contains("extrapolat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
-        if (raw?.Contains("research", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
-        if (raw?.Contains("estimat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
-        return MileageCandidateQualifier.NotReading;
-    }
-
     // Retired evidence is never selected again, including after later plate
     // corrections. Report-sent evidence may be rechecked but not selected.
     internal static bool EligibleForSelection(WorkMileageDecisionEntity decision, bool includeAfterReportSent = false) =>

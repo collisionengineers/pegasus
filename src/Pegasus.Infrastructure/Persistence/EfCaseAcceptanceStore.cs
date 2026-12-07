@@ -327,7 +327,7 @@ public sealed class EfCaseAcceptanceStore(
                             : receipt.ReceivedAtUtc,
                         reportReading.Registration, ArrivedWithInstruction: true,
                         OriginalUnitText: reportReading.CandidateMileageUnit ?? reportReading.MileageUnit, RecordedAtUtc: acceptedAtUtc,
-                        Qualifier: WorkMileageWriter.ReportQualifier(reportMileage, reportReading.MileageRawText, reportReading.MileageNotReading),
+                        Qualifier: DocumentMileage.Qualifier(reportMileage, reportReading.MileageRawText, reportReading.MileageNotReading),
                         RawText: reportReading.MileageRawText, ReaderVersion: reportReading.MileageReaderVersion), cancellationToken);
             }
         }
