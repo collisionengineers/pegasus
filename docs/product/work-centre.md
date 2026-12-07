@@ -381,6 +381,9 @@ that begins after the dismissal shows again:
   queues and Activity figures do not change.
 - There is no undo, no list of dismissed rows and no notice. The page
   returns to the next row of the list, or its heading when none is left.
+- Dismissing a record that is already dismissed is not an error: the later
+  dismissal's instant and actor stand, and an equal or earlier one changes
+  nothing. Two people dismissing one record at once leave one dismissal.
 - The Automation Actor dismisses a record the same way
   ([automation](automation.md)).
 

@@ -1,4 +1,3 @@
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
@@ -41,33 +40,27 @@ internal sealed class EfWorkCentreDismissalStore(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
-        await using (var context = await contextFactory.CreateDbContextAsync(cancellationToken))
-        {
-            context.Set<WorkCentreDismissalEntity>().Add(new WorkCentreDismissalEntity
-            {
-                RecordId = recordId,
-                DismissedAtUtc = dismissedAtUtc,
-                DismissedBySubjectId = actor.SubjectId
-            });
-            try
-            {
-                await context.SaveChangesAsync(cancellationToken);
-                return;
-            }
-            catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 })
-            {
-                // Dismissed before: the instant moves on below.
-            }
-        }
-
-        await using var retry = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await retry.Set<WorkCentreDismissalEntity>()
-            .Where(item => item.RecordId == recordId && item.DismissedAtUtc < dismissedAtUtc)
-            .ExecuteUpdateAsync(
-                set => set
-                    .SetProperty(item => item.DismissedAtUtc, dismissedAtUtc)
-                    .SetProperty(item => item.DismissedBySubjectId, actor.SubjectId),
-                cancellationToken);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // One atomic statement: a first dismissal inserts, a later one moves
+        // the instant and the actor on, and an equal or earlier one finds the
+        // row and changes nothing. HOLDLOCK keeps two first dismissals of one
+        // record from both choosing the insert, so no primary-key violation is
+        // raised, caught and logged as an error.
+        await context.Database.ExecuteSqlAsync(
+            $"""
+            MERGE [WorkCentreDismissals] WITH (HOLDLOCK) AS target
+            USING (VALUES ({recordId}, {dismissedAtUtc}, {actor.SubjectId}))
+                AS source ([RecordId], [DismissedAtUtc], [DismissedBySubjectId])
+            ON target.[RecordId] = source.[RecordId]
+            WHEN MATCHED AND target.[DismissedAtUtc] < source.[DismissedAtUtc] THEN
+                UPDATE SET
+                    [DismissedAtUtc] = source.[DismissedAtUtc],
+                    [DismissedBySubjectId] = source.[DismissedBySubjectId]
+            WHEN NOT MATCHED THEN
+                INSERT ([RecordId], [DismissedAtUtc], [DismissedBySubjectId])
+                VALUES (source.[RecordId], source.[DismissedAtUtc], source.[DismissedBySubjectId]);
+            """,
+            cancellationToken);
     }
 
     public async Task<IReadOnlyDictionary<Guid, DateTimeOffset>> ListAsync(

@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Infrastructure.Persistence;
@@ -36,23 +38,108 @@ public sealed class WorkCentreDismissalPersistenceTests
                 .Single(item => item.RecordId == recordId).DismissedBySubjectId);
     }
 
+    /// <summary>
+    /// Dismissing a record that is already dismissed is ordinary: it moves the
+    /// instant on only when later, and raises, catches and logs no database
+    /// error on the way.
+    /// </summary>
     [Fact]
-    public async Task ConcurrentDismissalsOfOneRecordLeaveOneRow()
+    public async Task ReDismissingARecordWritesNoDatabaseErrorToTheLog()
+    {
+        var logs = new DatabaseErrorLogProvider();
+        await using var database = await LocalDbTestDatabase.CreateAsync(configureServices: logs.AddTo);
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IWorkCentreDismissalStore>();
+        var recordId = Guid.NewGuid();
+        var first = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var second = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var third = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await store.DismissAsync(recordId, At, first, CancellationToken.None);
+        await store.DismissAsync(recordId, At, second, CancellationToken.None);
+        await store.DismissAsync(recordId, At.AddMinutes(-5), second, CancellationToken.None);
+        await store.DismissAsync(recordId, At.AddHours(1), third, CancellationToken.None);
+        await store.DismissAsync(recordId, At.AddHours(1), first, CancellationToken.None);
+
+        Assert.Empty(logs.Errors);
+        await using var context = await database.CreateContextAsync();
+        var row = Assert.Single(context.Set<WorkCentreDismissalEntity>().ToArray());
+        Assert.Equal(At.AddHours(1), row.DismissedAtUtc);
+        Assert.Equal(third.SubjectId, row.DismissedBySubjectId);
+    }
+
+    /// <summary>
+    /// An equal instant is not later: the first dismissal's instant and actor
+    /// stand.
+    /// </summary>
+    [Fact]
+    public async Task AnEqualInstantChangesNeitherTheInstantNorTheActor()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IWorkCentreDismissalStore>();
         var recordId = Guid.NewGuid();
-        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var first = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(async index =>
-        {
-            await using var scope = database.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<IWorkCentreDismissalStore>()
-                .DismissAsync(recordId, At.AddSeconds(index), staff, CancellationToken.None);
-        }));
+        await store.DismissAsync(recordId, At, first, CancellationToken.None);
+        await store.DismissAsync(recordId, At, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), CancellationToken.None);
 
         await using var context = await database.CreateContextAsync();
         var row = Assert.Single(context.Set<WorkCentreDismissalEntity>().ToArray());
+        Assert.Equal(At, row.DismissedAtUtc);
+        Assert.Equal(first.SubjectId, row.DismissedBySubjectId);
+    }
+
+    /// <summary>
+    /// Eight dismissals of one record at once, none of which has yet found a
+    /// row: one row, the latest instant with its actor, and no database error
+    /// logged by the losers of the race.
+    /// </summary>
+    [Fact]
+    public async Task ConcurrentDismissalsOfOneRecordLeaveOneRowAndLogNoError()
+    {
+        var logs = new DatabaseErrorLogProvider();
+        await using var database = await LocalDbTestDatabase.CreateAsync(configureServices: logs.AddTo);
+        var recordId = Guid.NewGuid();
+        var actors = Enumerable.Range(0, 8)
+            .Select(_ => ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]))
+            .ToArray();
+
+        await Task.WhenAll(Enumerable.Range(0, actors.Length).Select(async index =>
+        {
+            await using var scope = database.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<IWorkCentreDismissalStore>()
+                .DismissAsync(recordId, At.AddSeconds(index), actors[index], CancellationToken.None);
+        }));
+
+        Assert.Empty(logs.Errors);
+        await using var context = await database.CreateContextAsync();
+        var row = Assert.Single(context.Set<WorkCentreDismissalEntity>().ToArray());
         Assert.Equal(At.AddSeconds(7), row.DismissedAtUtc);
+        Assert.Equal(actors[7].SubjectId, row.DismissedBySubjectId);
+    }
+
+    /// <summary>The same race when every dismissal carries one instant: one row, no error.</summary>
+    [Fact]
+    public async Task ConcurrentDismissalsAtOneInstantLeaveOneRowAndLogNoError()
+    {
+        var logs = new DatabaseErrorLogProvider();
+        await using var database = await LocalDbTestDatabase.CreateAsync(configureServices: logs.AddTo);
+        var recordId = Guid.NewGuid();
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ =>
+        {
+            await using var scope = database.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<IWorkCentreDismissalStore>()
+                .DismissAsync(recordId, At, staff, CancellationToken.None);
+        }));
+
+        Assert.Empty(logs.Errors);
+        await using var context = await database.CreateContextAsync();
+        var row = Assert.Single(context.Set<WorkCentreDismissalEntity>().ToArray());
+        Assert.Equal(At, row.DismissedAtUtc);
+        Assert.Equal(staff.SubjectId, row.DismissedBySubjectId);
     }
 
     /// <summary>The Work Centre asks about every row at once: more records than SQL Server's parameter limit.</summary>
@@ -69,5 +156,52 @@ public sealed class WorkCentreDismissalPersistenceTests
         var read = await store.ListAsync(asked, CancellationToken.None);
 
         Assert.Equal(dismissed, Assert.Single(read).Key);
+    }
+
+    /// <summary>
+    /// Every entry at Error or above that Entity Framework writes: a failed
+    /// save or a failed command is logged there even when the caller catches
+    /// the exception.
+    /// </summary>
+    private sealed class DatabaseErrorLogProvider : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<string> errors = new();
+
+        public IReadOnlyList<string> Errors => [.. errors];
+
+        public void AddTo(IServiceCollection services)
+        {
+            services.AddLogging();
+            services.AddSingleton<ILoggerProvider>(this);
+        }
+
+        public ILogger CreateLogger(string categoryName) =>
+            new ErrorLogger(categoryName, errors);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class ErrorLogger(string category, ConcurrentQueue<string> errors) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (logLevel >= LogLevel.Error
+                    && category.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal))
+                {
+                    errors.Enqueue(category + ": " + formatter(state, exception) + " " + exception?.GetBaseException().Message);
+                }
+            }
+        }
     }
 }
