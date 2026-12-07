@@ -49,7 +49,8 @@ public sealed record WhatsAppAssociationTarget(Guid CaseId, IReadOnlyList<WhatsA
         WhatsAppAssociationSignal.BurstOrAlbumSibling => "burst_or_album_sibling",
         WhatsAppAssociationSignal.CaseOrClaimReference => "case_or_claim_reference",
         WhatsAppAssociationSignal.VehicleRegistration => "vehicle_registration",
-        WhatsAppAssociationSignal.ImageOnCase => "image_on_case"
+        WhatsAppAssociationSignal.ImageOnCase => "image_on_case",
+        _ => throw new InvalidOperationException($"Unknown association signal '{(int)signal}'.")
     }));
 }
 
