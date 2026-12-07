@@ -22,8 +22,8 @@ the Automation Actor all file and read documents through the same rules.
 ## Readable files and extraction
 
 Pegasus reads PDF, DOC, DOCX, EML and MSG files, keeps attached and inline
-images, opens ZIP archives attached to a message, and keeps MP4 and MOV video
-without reading it.
+images and the archives attached to a message (opening ZIP ones), and keeps
+MP4 and MOV video without reading it.
 
 - One engine owns each format: PdfPig for PDF, the Open XML SDK for DOCX,
   MimeKit for e-mail, and an in-house compound-file reader for DOC and MSG.
@@ -48,34 +48,37 @@ without reading it.
   entries that point past the end of the mini stream.
 - Video is kept and labelled for review. It never goes to OCR or cropping. A
   video attached to a message is kept as an uploaded one is, up to 100 MB,
+  measured as it is decoded and never refused for the length of its encoding,
   and is recorded with the media type its name says when its sender declared
   another. A video never takes the decoded size that documents and
   photographs share, so a large one never crowds an instruction out.
-- **Archives.** A ZIP archive attached to a message is kept itself as a
-  document and opened. Each file in it is kept and read as an attachment of
-  the same message: a photograph by the photograph rule
+- **Archives.** An archive attached to a message is kept itself as a document,
+  up to 100 MB like an uploaded file and outside the decoded size its files are
+  read against. A ZIP archive is opened, and each file in it is kept and read
+  as an attachment of the same message: a photograph by the photograph rule
   ([image-intake](image-intake.md)), a PDF or Word document as a document, a
-  video as video; a file with no bytes is not kept. The archive's directory
-  is read before any file is. An archive holding more than 128 files in all
-  the message's archives, or one whose files would expand past what remains
-  of the message's decoded size, is not opened and is kept itself; one too
-  large to keep at all is not kept. An archive inside an archive is kept as a
-  file and not opened. An archive that cannot be opened, perhaps because it is
-  password-protected or damaged, is kept and not opened. In every case the
-  rest of the message is read in full. RAR and 7Z are file types Pegasus does
-  not read. An archive a member of staff uploads on its own is not a
-  supported kind.
+  video as video; a file with no bytes is not kept. The archive's directory is
+  read before any file is, and every file must read to the length it declares.
+  An archive holding more than 128 files in all the message's archives, empty
+  files counted, or one whose files would expand past what remains of the
+  message's decoded size, is not opened and is kept itself. An archive inside
+  an archive is kept as a file and not opened. An archive that cannot be
+  opened, perhaps because it is password-protected or damaged, is kept and not
+  opened. RAR and 7Z archives are kept as they are and not opened. In every
+  case the rest of the message is read in full. An archive a member of staff
+  uploads on its own is not a supported kind.
 - **Passed-over files.** A file a message carries that Pegasus does not keep
-  is named on the receipt's evidence ([intake](intake.md)), which the Intake
-  log shows, and, once the message's files are filed on a Case, as one line
-  on that Case's history for each file:
+  or does not open is named on the receipt's evidence ([intake](intake.md)),
+  which the Intake log shows, and, once the message's files are filed on a
+  Case, as one line on that Case's history for each file:
   "{file} was not kept: this file type is not read." · "{file} was not
   kept: it is larger than the video Pegasus keeps." · "{file} could not be
   opened: it may be password-protected or damaged; its files are not on the
   Case." · "{file} was not opened: it holds more files, or expands larger,
   than Pegasus opens." · "{file} was not opened: it is an archive inside an
-  archive." A file inside an archive is named as the archive's name and its
-  own. A Triage Case has no Case history and names nothing.
+  archive." · "{file} was kept but not opened: Pegasus does not open this
+  kind of archive." A file inside an archive is named as the archive's name
+  and its own. A Triage Case has no Case history and names nothing.
 
 **PDFs.** A PDF is always stored as a Case document. The viable photographs
 inside it are extracted and filed as Case images as well. Known graphics,

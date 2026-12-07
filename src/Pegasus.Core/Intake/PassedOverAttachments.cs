@@ -31,6 +31,13 @@ public static class PassedOverAttachments
     public static string NestedArchive(string fileName) =>
         $"{fileName} was not opened: it is an archive inside an archive.";
 
+    /// <summary>
+    /// An archive kind Pegasus does not open, such as RAR or 7Z. The file
+    /// itself is kept as an attachment of the message, so it is on the Case.
+    /// </summary>
+    public static string ArchiveKindNotOpened(string fileName) =>
+        $"{fileName} was kept but not opened: Pegasus does not open this kind of archive.";
+
     /// <summary>The passed-over files a receipt's evidence names, in reading order.</summary>
     public static IReadOnlyList<string> Lines(IReadOnlyList<IntakeEvidence> evidence)
     {

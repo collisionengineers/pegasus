@@ -1715,9 +1715,10 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     /// <summary>
-    /// A mailed video and an archive that could not be opened are filed on the
-    /// new Case as Other, beside the letter that stays the Instruction, and
-    /// the archive is named on the Case's history in the reader's words.
+    /// A mailed video, an archive that could not be opened and one Pegasus does
+    /// not open are filed on the new Case as Other, beside the letter that stays
+    /// the Instruction, and each archive is named on the Case's history in the
+    /// reader's words.
     /// </summary>
     [Fact]
     public async Task AnAcceptedInstructionFilesAnEmailedVideoAndAnUnopenedArchiveAsOther()
@@ -1743,6 +1744,8 @@ public sealed class CustodyOutboxIntegrationTests
             "walkaround.mp4", new byte[2048], MimeKit.ContentType.Parse("video/mp4"));
         builder.Attachments.Add(
             "broken.zip", "not a zip"u8.ToArray(), MimeKit.ContentType.Parse("application/x-zip-compressed"));
+        builder.Attachments.Add(
+            "photos.rar", "Rar!"u8.ToArray(), MimeKit.ContentType.Parse("application/x-rar-compressed"));
         message.Body = builder.ToMessageBody();
         using var output = new MemoryStream();
         message.WriteTo(output);
@@ -1781,12 +1784,20 @@ public sealed class CustodyOutboxIntegrationTests
         Assert.Equal(DocumentSemanticRole.Instruction, filed["53364_1_LtrtoEngineerIn.pdf"].SemanticRole);
         Assert.Equal(DocumentSemanticRole.Other, filed["walkaround.mp4"].SemanticRole);
         Assert.Equal(DocumentSemanticRole.Other, filed["broken.zip"].SemanticRole);
-        var line = await context.CaseWorkflowEvents.AsNoTracking()
-            .SingleAsync(item => item.CaseId == outcome.Identity.CaseId
-                && item.EventType == PassedOverAttachments.HistoryEventType);
-        Assert.Equal(
+        Assert.Equal(DocumentSemanticRole.Other, filed["photos.rar"].SemanticRole);
+        var lines = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == outcome.Identity.CaseId
+                && item.EventType == PassedOverAttachments.HistoryEventType)
+            .OrderBy(item => item.OperationKey)
+            .Select(item => item.Reason)
+            .ToArrayAsync();
+        Assert.Equal(2, lines.Length);
+        Assert.Contains(
             "broken.zip could not be opened: it may be password-protected or damaged; its files are not on the Case.",
-            line.Reason);
+            lines);
+        Assert.Contains(
+            "photos.rar was kept but not opened: Pegasus does not open this kind of archive.",
+            lines);
     }
 
     /// <summary>

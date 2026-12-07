@@ -1140,6 +1140,284 @@ public sealed class StructuredIntakeSourceReaderTests
         Assert.False(result.IsIncomplete);
     }
 
+    /// <summary>
+    /// An archive kind Pegasus does not open is kept as it is and named with
+    /// the operator's line for it, and the instruction beside it is read.
+    /// </summary>
+    [Theory]
+    [InlineData("photos.rar", "application/x-rar-compressed", "application/x-rar-compressed")]
+    [InlineData("photos.7z", "application/octet-stream", "application/x-7z-compressed")]
+    [InlineData("archive.bin", "application/vnd.rar", "application/x-rar-compressed")]
+    public async Task AnArchiveKindTheReaderDoesNotOpenIsKeptAsItselfAndNamed(
+        string fileName,
+        string declaredType,
+        string recordedType)
+    {
+        var email = IntakeTestEvidence.CreateEmail(
+            "unopened-archive.eml",
+            "The archive is attached.\r\n",
+            attachments:
+            [
+                ("letter.pdf", "application/pdf", IntakeTestEvidence.CreatePdf("Synthetic instruction letter")),
+                (fileName, declaredType, "not opened by Pegasus"u8.ToArray())
+            ]);
+
+        var result = await ReadAsync(email);
+
+        var named = Assert.Single(result.Issues, issue => issue.Code == IntakeEvidenceSignals.AttachmentNotKept);
+        Assert.Equal(
+            $"{fileName} was kept but not opened: Pegasus does not open this kind of archive.",
+            named.Reason);
+        var kept = Assert.Single(result.AssetCandidates, candidate => candidate.FileName == fileName);
+        Assert.Equal(recordedType, kept.MediaType);
+        Assert.Equal(IntakeAssetKind.Attachment, kept.Kind);
+        Assert.Contains(result.AssetCandidates, candidate => candidate.FileName == "letter.pdf");
+        Assert.False(result.IsIncomplete);
+    }
+
+    [Fact]
+    public async Task AnOutlookMessagesArchiveKindIsKeptAsItselfAndNamed()
+    {
+        var message = new MsgFileBuilder()
+            .WithRootMessage(
+                "IPM.Note",
+                "Synthetic msg instruction",
+                "Please see the attached instruction and archive.",
+                senderSmtpAddress: "instructions@qdosassist.co.uk")
+            .WithByValueAttachment(
+                "letter.pdf", "application/pdf", IntakeTestEvidence.CreatePdf("Synthetic instruction letter"))
+            .WithByValueAttachment("photos.rar", "application/octet-stream", "Rar!"u8.ToArray())
+            .Build();
+
+        var result = await ReadAsync(new("instruction.msg", "application/vnd.ms-outlook", message));
+
+        var named = Assert.Single(result.Issues, issue => issue.Code == IntakeEvidenceSignals.AttachmentNotKept);
+        Assert.Equal(
+            "photos.rar was kept but not opened: Pegasus does not open this kind of archive.",
+            named.Reason);
+        var kept = Assert.Single(result.AssetCandidates, candidate => candidate.FileName == "photos.rar");
+        Assert.Equal(IntakeUploadFilePolicy.RarMediaType, kept.MediaType);
+        Assert.Contains(result.AssetCandidates, candidate => candidate.FileName == "letter.pdf");
+        Assert.False(result.IsIncomplete);
+    }
+
+    /// <summary>
+    /// A ZIP larger than what remains of the decoded budget is kept itself,
+    /// under the per-file cap and outside that budget, and is not opened.
+    /// </summary>
+    [Fact]
+    public async Task AZipWhoseOwnBytesPassTheRemainingBudgetIsStillKeptItself()
+    {
+        var incompressible = new byte[27_000_000];
+        Random.Shared.NextBytes(incompressible);
+        var email = IntakeTestEvidence.CreateEmail(
+            "large-archive.eml",
+            "The archive is attached.\r\n",
+            attachments: [("bundle.zip", "application/zip", CreateArchive(("random.bin", incompressible)))]);
+
+        var result = await ReadAsync(email);
+
+        var named = Assert.Single(result.Issues, issue => issue.Code == IntakeEvidenceSignals.AttachmentNotKept);
+        Assert.Equal(
+            "bundle.zip was not opened: it holds more files, or expands larger, than Pegasus opens.",
+            named.Reason);
+        var kept = Assert.Single(result.AssetCandidates);
+        Assert.Equal("bundle.zip", kept.FileName);
+        Assert.Equal(IntakeUploadFilePolicy.ZipMediaType, kept.MediaType);
+        Assert.False(result.IsIncomplete);
+    }
+
+    /// <summary>
+    /// Every file of an archive counts towards the file bound, an empty one
+    /// too, though an empty file is never kept.
+    /// </summary>
+    [Theory]
+    [InlineData(127, true)]
+    [InlineData(128, false)]
+    public async Task EveryFileOfAnArchiveCountsTowardsTheFileBoundEmptyOnesToo(int emptyFiles, bool opened)
+    {
+        var entries = Enumerable.Range(1, emptyFiles)
+            .Select(index => ($"empty-{index}.txt", Array.Empty<byte>()))
+            .Append(("photo.jpg", MultiFormatFixture.Photograph(1)))
+            .ToArray();
+        var email = IntakeTestEvidence.CreateEmail(
+            "empty-files-archive.eml",
+            "The archive is attached.\r\n",
+            attachments: [("photos.zip", "application/zip", CreateArchive(entries))]);
+
+        var result = await ReadAsync(email);
+
+        var archive = Assert.Single(result.AssetCandidates, candidate => candidate.FileName == "photos.zip");
+        Assert.Equal(IntakeUploadFilePolicy.ZipMediaType, archive.MediaType);
+        if (opened)
+        {
+            Assert.Empty(result.Issues);
+            var photograph = Assert.Single(result.AssetCandidates, candidate => candidate.FileName == "photo.jpg");
+            Assert.NotNull(photograph.WidthPixels);
+            Assert.Equal(2, result.AssetCandidates.Count);
+        }
+        else
+        {
+            var named = Assert.Single(result.Issues, issue => issue.Code == IntakeEvidenceSignals.AttachmentNotKept);
+            Assert.Equal(
+                "photos.zip was not opened: it holds more files, or expands larger, than Pegasus opens.",
+                named.Reason);
+            Assert.Single(result.AssetCandidates);
+        }
+
+        Assert.False(result.IsIncomplete);
+    }
+
+    [Fact]
+    public async Task AnArchiveEntryThatReadsShortOfItsDeclaredLengthIsNotOpened()
+    {
+        var email = IntakeTestEvidence.CreateEmail(
+            "short-read-archive.eml",
+            "The archive is attached.\r\n",
+            attachments: [("photos.zip", "application/zip", CreateShortReadArchive())]);
+
+        var result = await ReadAsync(email);
+
+        var named = Assert.Single(result.Issues, issue => issue.Code == IntakeEvidenceSignals.AttachmentNotKept);
+        Assert.Equal(
+            "photos.zip could not be opened: it may be password-protected or damaged; its files are not on the Case.",
+            named.Reason);
+        var kept = Assert.Single(result.AssetCandidates);
+        Assert.Equal("photos.zip", kept.FileName);
+        Assert.False(result.IsIncomplete);
+    }
+
+    /// <summary>
+    /// A video just under the cap is kept whole: its base64, wrapped at 76
+    /// characters, encodes to more than the cap's worth of characters, so an
+    /// estimate from the encoded length would refuse a file Pegasus keeps.
+    /// </summary>
+    [Fact]
+    public async Task AVideoJustUnderTheCapIsKeptThoughItsWrappedBase64SuggestsOtherwise()
+    {
+        const long videoBytes = 99_000_000;
+
+        var result = await ReadAsync(LargeVideoEmail(videoBytes, null));
+
+        var video = Assert.Single(result.AssetCandidates);
+        Assert.Equal("walkaround.mp4", video.FileName);
+        Assert.Equal(videoBytes, video.Content.Length);
+        Assert.Empty(result.Issues);
+    }
+
+    [Fact]
+    public async Task AVideoJustOverTheCapIsNotKeptAndTheInstructionBesideItIsRead()
+    {
+        const long videoBytes = 100_000_002;
+
+        var result = await ReadAsync(LargeVideoEmail(
+            videoBytes,
+            ("letter.pdf", "application/pdf", IntakeTestEvidence.CreatePdf("Synthetic instruction letter"))));
+
+        var named = Assert.Single(result.Issues, issue => issue.Code == IntakeEvidenceSignals.AttachmentNotKept);
+        Assert.Equal(
+            "walkaround.mp4 was not kept: it is larger than the video Pegasus keeps.",
+            named.Reason);
+        var letter = Assert.Single(result.AssetCandidates);
+        Assert.Equal("letter.pdf", letter.FileName);
+        Assert.Equal(2, result.AttachmentRecords.Count);
+        Assert.False(result.IsIncomplete);
+    }
+
+    /// <summary>
+    /// A message whose video attachment is <paramref name="videoBytes"/> zero
+    /// bytes in base64 wrapped at 76 characters, as mailers wrap it, with an
+    /// optional attachment before it. Written out directly, so the test never
+    /// holds the video's bytes as well as the message's.
+    /// </summary>
+    private static TestEmail LargeVideoEmail(long videoBytes, (string FileName, string MediaType, byte[] Content)? before)
+    {
+        using var output = new MemoryStream();
+        void Line(string text)
+        {
+            var bytes = Encoding.ASCII.GetBytes(text + "\r\n");
+            output.Write(bytes, 0, bytes.Length);
+        }
+
+        Line("From: Synthetic sender <instructions@qdosassist.co.uk>");
+        Line("To: Pegasus Intake <intake@example.test>");
+        Line("Subject: QDOS test instruction");
+        Line("MIME-Version: 1.0");
+        Line("Content-Type: multipart/mixed; boundary=\"=_large\"");
+        Line("");
+        Line("--=_large");
+        Line("Content-Type: text/plain; charset=utf-8");
+        Line("");
+        Line("The walkaround video is attached.");
+        if (before is { } leading)
+        {
+            Line("--=_large");
+            Line($"Content-Type: {leading.MediaType}; name=\"{leading.FileName}\"");
+            Line("Content-Transfer-Encoding: base64");
+            Line($"Content-Disposition: attachment; filename={leading.FileName}");
+            Line("");
+            var encoded = Convert.ToBase64String(leading.Content);
+            for (var offset = 0; offset < encoded.Length; offset += 76)
+            {
+                Line(encoded.Substring(offset, Math.Min(76, encoded.Length - offset)));
+            }
+        }
+
+        Line("--=_large");
+        Line("Content-Type: video/mp4; name=\"walkaround.mp4\"");
+        Line("Content-Transfer-Encoding: base64");
+        Line("Content-Disposition: attachment; filename=walkaround.mp4");
+        Line("");
+
+        // Three zero bytes encode to "AAAA"; 76 characters hold 19 groups, so
+        // a full line is 57 bytes of video.
+        var groups = videoBytes / 3;
+        const int groupsPerLine = 19;
+        var fullLine = Encoding.ASCII.GetBytes(new string('A', groupsPerLine * 4) + "\r\n");
+        var remaining = groups;
+        while (remaining > 0)
+        {
+            var count = (int)Math.Min(groupsPerLine, remaining);
+            if (count == groupsPerLine)
+            {
+                output.Write(fullLine, 0, fullLine.Length);
+            }
+            else
+            {
+                Line(new string('A', count * 4));
+            }
+
+            remaining -= count;
+        }
+
+        Line("--=_large--");
+        return new("large-video.eml", "message/rfc822", output.ToArray());
+    }
+
+    /// <summary>
+    /// A one-entry archive whose directory overstates the entry's length by one
+    /// byte, so the bytes read fall short of what it declares.
+    /// </summary>
+    private static byte[] CreateShortReadArchive()
+    {
+        var archive = CreateArchive(("note.txt", "inside"u8.ToArray()));
+        var header = -1;
+        for (var index = 0; index < archive.Length - 28; index++)
+        {
+            if (archive[index] == 0x50 && archive[index + 1] == 0x4B && archive[index + 2] == 0x01 && archive[index + 3] == 0x02)
+            {
+                header = index;
+                break;
+            }
+        }
+
+        Assert.True(header > 0, "The archive's central directory header was not found.");
+        // The central directory header: signature, versions, flags, method,
+        // time, date, CRC, compressed size, then the uncompressed size.
+        archive[header + 24] += 1;
+        return archive;
+    }
+
     private static byte[] CreateArchive(params (string Name, byte[] Content)[] entries)
     {
         using var output = new MemoryStream();

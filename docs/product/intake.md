@@ -31,8 +31,8 @@ actor, time, caller, source, policy version and before and after values for
 every transition. Untrusted content never becomes an instruction, policy,
 identity or authority. A source that breaks a reader bound, or cannot be
 read, is kept and allocates nothing; how files are read is
-[documents](documents.md)'s. An attachment the reader does not keep is named
-on the receipt, and never stops the rest of the message being read
+[documents](documents.md)'s. An attachment the reader does not keep or open
+is named on the receipt, and never stops the rest of the message being read
 ([documents](documents.md)).
 
 **Source occurrence.** An occurrence is the channel-scoped identity of one

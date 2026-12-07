@@ -172,6 +172,8 @@ public sealed class IntakeAttachmentTypePolicyTests
     [InlineData("video/mp4")]
     [InlineData("video/quicktime")]
     [InlineData("application/zip")]
+    [InlineData("application/x-rar-compressed")]
+    [InlineData("application/x-7z-compressed")]
     public void AVideoOrAnArchiveIsFiledAsOther(string mediaType) =>
         Assert.Equal(DocumentSemanticRole.Other, IntakeAttachmentTypePolicy.UnprintedFilingType(mediaType));
 

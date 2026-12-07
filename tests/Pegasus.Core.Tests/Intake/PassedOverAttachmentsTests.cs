@@ -24,6 +24,9 @@ public sealed class PassedOverAttachmentsTests
         Assert.Equal(
             "photos.zip/inner.zip was not opened: it is an archive inside an archive.",
             PassedOverAttachments.NestedArchive("photos.zip/inner.zip"));
+        Assert.Equal(
+            "photos.rar was kept but not opened: Pegasus does not open this kind of archive.",
+            PassedOverAttachments.ArchiveKindNotOpened("photos.rar"));
     }
 
     [Fact]

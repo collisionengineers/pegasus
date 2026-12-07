@@ -50,12 +50,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     private const string StaffTransportDomain = "collisionengineers.co.uk";
 
     /// <summary>
-    /// The largest video a message may carry and still be kept: the cap an
-    /// uploaded video has. A video never takes the decoded bytes that
-    /// documents and photographs share, so a large one never crowds an
-    /// instruction out; one over it is passed over and named.
+    /// The largest video or archive a message may carry and still be kept
+    /// whole: the cap an uploaded file has. Such a file never takes the
+    /// decoded bytes that documents and photographs share, so a large one
+    /// never crowds an instruction out; one over it is not kept, and is named.
     /// </summary>
-    private const long MaximumMailedVideoBytes = IntakeEnvelopeLimits.MaximumContentLength;
+    private const long MaximumKeptFileBytes = IntakeEnvelopeLimits.MaximumContentLength;
 
     public async Task<IntakeSourceReadResult> ReadAsync(
         IntakeSource source,
@@ -1554,22 +1554,14 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         // Decoding never lengthens content: base64 yields three bytes for every
         // four it reads, and the other encodings no more than they read. So a
-        // part's size is known, as a bound, before it is decoded.
+        // part's size is known, as a bound, before it is decoded. The bound
+        // sizes the buffer; what a part decodes to is what counts, so a video
+        // wrapped over many lines is never refused for its encoded length.
         var declaredLength = DeclaredDecodedLength(part.Content);
 
-        // What is not kept, decided before anything is decoded: a file type the
-        // reader does not read, a video over the cap it keeps, or an archive too
-        // large to keep at all. Each is named, so none is a silent drop.
-        var passedOver = format switch
-        {
-            SourceFormat.Unsupported => PassedOverAttachments.FileTypeNotRead(fileName),
-            SourceFormat.Video when declaredLength > MaximumMailedVideoBytes
-                => PassedOverAttachments.VideoOverCap(fileName),
-            SourceFormat.Archive when declaredLength > limits.RemainingBytes
-                => PassedOverAttachments.ArchiveOverBound(fileName),
-            _ => null
-        };
-        if (passedOver is not null || part.Content is null)
+        // A file type the reader does not read is passed over before anything
+        // is decoded, and named, so it is not a silent drop.
+        if (format == SourceFormat.Unsupported || part.Content is null)
         {
             if (!isInlineImage)
             {
@@ -1580,9 +1572,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     result.Attachments.Count));
             }
 
-            if (passedOver is not null)
+            if (format == SourceFormat.Unsupported)
             {
-                NamePassedOver(result, passedOver);
+                NamePassedOver(result, PassedOverAttachments.FileTypeNotRead(fileName));
             }
 
             return;
@@ -1600,17 +1592,27 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 attachmentLabel));
         }
 
-        // The buffer is sized to that bound, capped at the limit the kind is
-        // held to, which larger content outgrows and is then passed over.
+        // The buffer is sized to the bound. A video, or an archive kept as it
+        // is, is bounded by the per-file cap while it is decoded: the first
+        // byte past the cap stops the decode, so a file of any size is read no
+        // further than Pegasus keeps.
+        var keptWhole = IsKeptWhole(format);
         int? decodedCapacity = declaredLength is { } declared
             ? (int)Math.Min(
                 declared,
-                format == SourceFormat.Video ? MaximumMailedVideoBytes : MaximumDecodedMimeBytes)
+                keptWhole ? MaximumKeptFileBytes + 1 : MaximumDecodedMimeBytes)
             : null;
-        await using var decoded = new MemoryStream(decodedCapacity ?? 0);
+        await using var decoded = keptWhole
+            ? new BoundedMemoryStream(decodedCapacity ?? 0, MaximumKeptFileBytes)
+            : new MemoryStream(decodedCapacity ?? 0);
         try
         {
             await part.Content.DecodeToAsync(decoded, cancellationToken);
+        }
+        catch (DecodedLimitExceededException)
+        {
+            NamePassedOver(result, OverCapLine(format, fileName));
+            return;
         }
         catch (Exception exception) when (exception is FormatException or ParseException)
         {
@@ -1623,18 +1625,6 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         var payload = ContentOf(decoded, decodedCapacity);
         result.DecodedLengths[part] = payload.Length;
-
-        // A stream that could not be measured is checked once it is decoded.
-        if ((format == SourceFormat.Video && payload.Length > MaximumMailedVideoBytes)
-            || (format == SourceFormat.Archive && payload.Length > limits.RemainingBytes))
-        {
-            NamePassedOver(
-                result,
-                format == SourceFormat.Video
-                    ? PassedOverAttachments.VideoOverCap(fileName)
-                    : PassedOverAttachments.ArchiveOverBound(fileName));
-            return;
-        }
 
         try
         {
@@ -1664,7 +1654,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
     /// <summary>
     /// The size a part decodes to, as a bound read from its encoded length
-    /// before it is decoded; null for a stream that cannot be measured.
+    /// before it is decoded; null for a stream that cannot be measured. Line
+    /// breaks and padding count towards it, so it is never less than what a
+    /// part decodes to and may be more.
     /// </summary>
     private static long? DeclaredDecodedLength(IMimeContent? content)
     {
@@ -1677,11 +1669,25 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     }
 
     /// <summary>
+    /// Whether a part of this format is kept whole under the per-file cap, and
+    /// so bounded by that cap while it is decoded and never charged to the
+    /// decoded budget documents and photographs share: a video, an archive.
+    /// </summary>
+    private static bool IsKeptWhole(SourceFormat format) =>
+        format is SourceFormat.Video or SourceFormat.Zip or SourceFormat.Archive;
+
+    /// <summary>The line for a whole-kept file that decoded past the cap.</summary>
+    private static string OverCapLine(SourceFormat format, string fileName) =>
+        format == SourceFormat.Video
+            ? PassedOverAttachments.VideoOverCap(fileName)
+            : PassedOverAttachments.ArchiveOverBound(fileName);
+
+    /// <summary>
     /// One decoded attachment of a message, bounded already by its caller: an
-    /// attached archive is opened and its files read as attachments of the same
-    /// message; anything else is charged to the reader's decoded budget — a
-    /// video excepted, which never takes the bytes documents and photographs
-    /// share — kept as an asset, and read by its format.
+    /// archive kind the reader does not open is kept as it is and named; an
+    /// attached ZIP archive is opened and its files read as attachments of the
+    /// same message; anything else is charged to the reader's decoded budget —
+    /// a video excepted — kept as an asset, and read by its format.
     /// </summary>
     private static async Task ReadKeptAttachmentAsync(
         ReadOnlyMemory<byte> payload,
@@ -1697,11 +1703,24 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     {
         if (format == SourceFormat.Archive)
         {
+            result.Assets.Add(new(
+                attachmentLabel,
+                fileName,
+                ArchiveMediaType(fileName, mediaType),
+                payload,
+                IntakeAssetKind.Attachment,
+                IntakeAssetDisposition.Attachment));
+            NamePassedOver(result, PassedOverAttachments.ArchiveKindNotOpened(fileName));
+            return;
+        }
+
+        if (format == SourceFormat.Zip)
+        {
             await ReadArchiveAsync(payload, fileName, attachmentLabel, result, limits, cancellationToken);
             return;
         }
 
-        if (format != SourceFormat.Video && !limits.TryAddBytes(payload.Length, result))
+        if (!IsKeptWhole(format) && !limits.TryAddBytes(payload.Length, result))
         {
             return;
         }
@@ -1732,9 +1751,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 ? NormalizeImageMediaType(fileName, mediaType)
                 : format == SourceFormat.Video
                     ? NormalizeVideoMediaType(fileName, mediaType)
-                    : format == SourceFormat.Archive
-                        ? IntakeUploadFilePolicy.ZipMediaType
-                        : mediaType,
+                    : mediaType,
             payload,
             isInlineImage ? IntakeAssetKind.InlineImage : IntakeAssetKind.Attachment,
             isInlineImage ? IntakeAssetDisposition.Inline : IntakeAssetDisposition.Attachment));
@@ -1750,14 +1767,15 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     }
 
     /// <summary>
-    /// An attached ZIP archive: kept itself as a document, opened within the
+    /// An attached ZIP archive: kept itself as a document and opened within the
     /// reader's bounds, and each file in it is kept and read as an attachment
     /// of the same message. The archive's directory is read before any file is:
-    /// one holding more files than the reader opens, or expanding past what
-    /// remains of the message's decoded budget, is not opened and is named. So
-    /// is one that cannot be opened, and an archive inside one is kept as a
-    /// file and not opened. In every case the rest of the message is read in
-    /// full: nothing here marks the reading incomplete.
+    /// one holding more files than the reader opens, empty files counted, or
+    /// expanding past what remains of the message's decoded budget, is not
+    /// opened and is kept itself. So is one that cannot be opened, and an
+    /// archive inside one is kept as a file and not opened. In every case the
+    /// rest of the message is read in full: nothing here marks the reading
+    /// incomplete.
     /// </summary>
     private static async Task ReadArchiveAsync(
         ReadOnlyMemory<byte> payload,
@@ -1767,18 +1785,6 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         MimeLimitState limits,
         CancellationToken cancellationToken)
     {
-        // Too large to keep at all, there is nothing to open: the archive is passed over.
-        if (payload.Length > limits.RemainingBytes)
-        {
-            NamePassedOver(result, PassedOverAttachments.ArchiveOverBound(fileName));
-            return;
-        }
-
-        if (!limits.TryAddBytes(payload.Length, result))
-        {
-            return;
-        }
-
         result.Assets.Add(new(
             attachmentLabel,
             fileName,
@@ -1791,10 +1797,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         {
             using var stream = DocumentContentCachePublisherExtensions.StreamOf(payload);
             using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
-            // A directory entry has no name, and an empty file nothing to keep.
-            var files = archive.Entries
-                .Where(entry => entry.Name.Length != 0 && entry.Length != 0)
-                .ToArray();
+            // Every file counts towards the bound, an empty one too; a
+            // directory entry, which has no name, is not a file.
+            var entries = archive.Entries.Where(entry => entry.Name.Length != 0).ToArray();
+            limits.ArchiveFiles += entries.Length;
+            // An empty file has nothing to keep.
+            var files = entries.Where(entry => entry.Length != 0).ToArray();
             if (!ArchiveFits(files, limits))
             {
                 NamePassedOver(result, PassedOverAttachments.ArchiveOverBound(fileName));
@@ -1816,7 +1824,6 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     return;
                 }
 
-                limits.ArchiveFiles++;
                 contents.Add((entry, content, $"{attachmentLabel}, entry {index + 1}: {entry.Name}"));
             }
 
@@ -1839,12 +1846,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     continue;
                 }
 
-                if (entryFormat == SourceFormat.Archive)
+                if (entryFormat is SourceFormat.Zip or SourceFormat.Archive)
                 {
                     result.Assets.Add(new(
                         entryLabel,
                         entryName,
-                        IntakeUploadFilePolicy.ZipMediaType,
+                        ArchiveMediaType(entryName, entryMediaType),
                         content,
                         IntakeAssetKind.Attachment,
                         IntakeAssetDisposition.Attachment));
@@ -1875,14 +1882,14 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     }
 
     /// <summary>
-    /// Whether an archive's files can all be read: no more than the reader
-    /// opens in a message, and expanding within what remains of its decoded
-    /// budget once the archive's own bytes are charged. Read from the
+    /// Whether an archive can be opened: no more files, empty ones counted,
+    /// than the reader opens in a message's archives, and its files expanding
+    /// within what remains of the message's decoded budget. Read from the
     /// directory, before any file is.
     /// </summary>
     private static bool ArchiveFits(ZipArchiveEntry[] files, MimeLimitState limits)
     {
-        if (files.Length > limits.RemainingArchiveFiles)
+        if (limits.RemainingArchiveFiles < 0)
         {
             return false;
         }
@@ -1902,10 +1909,11 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     }
 
     /// <summary>
-    /// An entry's bytes. The directory's declared length bounds the read: a
-    /// stream that outgrows it, or that cannot be read, is a corrupt or
-    /// encrypted archive, and null is returned. The buffer is the entry's own
-    /// declared size, so a full entry is a slice of it and nothing is copied.
+    /// An entry's bytes. The directory's declared length bounds the read and
+    /// the bytes read must equal it: a stream that outgrows it, or falls short
+    /// of it, is a corrupt or encrypted archive, and so is one that cannot be
+    /// read; null is returned. The buffer is the entry's own declared size, so
+    /// a whole entry is a slice of it and nothing is copied.
     /// </summary>
     private static async Task<ReadOnlyMemory<byte>?> ReadEntryAsync(
         ZipArchiveEntry entry,
@@ -1933,9 +1941,35 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             return null;
         }
 
-        return buffer.Capacity == declared
+        return buffer.Length == declared
             ? buffer.GetBuffer().AsMemory(0, (int)buffer.Length)
-            : buffer.ToArray();
+            : null;
+    }
+
+    /// <summary>
+    /// The media type an archive is recorded as: the kind its sender declared
+    /// when that is an archive kind, else the kind its name says, else a ZIP.
+    /// </summary>
+    private static string ArchiveMediaType(string fileName, string mediaType)
+    {
+        if (mediaType.Equals(IntakeUploadFilePolicy.RarMediaType, StringComparison.OrdinalIgnoreCase)
+            || mediaType.Equals("application/vnd.rar", StringComparison.OrdinalIgnoreCase))
+        {
+            return IntakeUploadFilePolicy.RarMediaType;
+        }
+
+        if (mediaType.Equals(IntakeUploadFilePolicy.SevenZipMediaType, StringComparison.OrdinalIgnoreCase)
+            || mediaType.Equals("application/vnd.7z", StringComparison.OrdinalIgnoreCase))
+        {
+            return IntakeUploadFilePolicy.SevenZipMediaType;
+        }
+
+        var extension = Path.GetExtension(fileName);
+        return extension.Equals(".rar", StringComparison.OrdinalIgnoreCase)
+            ? IntakeUploadFilePolicy.RarMediaType
+            : extension.Equals(".7z", StringComparison.OrdinalIgnoreCase)
+                ? IntakeUploadFilePolicy.SevenZipMediaType
+                : IntakeUploadFilePolicy.ZipMediaType;
     }
 
     /// <summary>
@@ -1945,6 +1979,54 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     /// </summary>
     private static void NamePassedOver(ReadAccumulator result, string line) =>
         result.Issues.Add(new(IntakeEvidenceSignals.AttachmentNotKept, line, IntakeEvidenceSource.FileName));
+
+    /// <summary>
+    /// The exception a <see cref="BoundedMemoryStream"/> throws at the first
+    /// byte past its limit, which stops a decode rather than carrying it to
+    /// the end of content Pegasus will not keep.
+    /// </summary>
+    private sealed class DecodedLimitExceededException : Exception
+    {
+    }
+
+    /// <summary>
+    /// A buffer that refuses the first byte past its limit, so content of a
+    /// size not known in advance is decoded no further than Pegasus keeps it.
+    /// </summary>
+    private sealed class BoundedMemoryStream(int capacity, long limit) : MemoryStream(capacity)
+    {
+        private void Take(int count)
+        {
+            if (Position + count > limit)
+            {
+                throw new DecodedLimitExceededException();
+            }
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Take(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Take(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Take(count);
+            return base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+
+        public override Task WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Take(buffer.Length);
+            return base.WriteAsync(buffer, cancellationToken);
+        }
+    }
 
     /// <summary>
     /// What was written to <paramref name="buffer"/>. A buffer created at
@@ -2055,6 +2137,16 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             || mediaType.Equals("application/x-zip-compressed", StringComparison.OrdinalIgnoreCase)
             || mediaType.Equals("application/x-zip", StringComparison.OrdinalIgnoreCase))
         {
+            return SourceFormat.Zip;
+        }
+
+        if (extension.Equals(".rar", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".7z", StringComparison.OrdinalIgnoreCase)
+            || mediaType.Equals(IntakeUploadFilePolicy.RarMediaType, StringComparison.OrdinalIgnoreCase)
+            || mediaType.Equals("application/vnd.rar", StringComparison.OrdinalIgnoreCase)
+            || mediaType.Equals(IntakeUploadFilePolicy.SevenZipMediaType, StringComparison.OrdinalIgnoreCase)
+            || mediaType.Equals("application/vnd.7z", StringComparison.OrdinalIgnoreCase))
+        {
             return SourceFormat.Archive;
         }
 
@@ -2096,6 +2188,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         Doc,
         Msg,
         Video,
+        Zip,
         Archive
     }
 
@@ -2182,8 +2275,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         public long RemainingBytes => MaximumDecodedMimeBytes - DecodedBytes;
 
         /// <summary>
-        /// The files read so far from the message's archives, of the same
-        /// figure as its MIME entities.
+        /// The files the message's archives hold in their directories, empty
+        /// ones counted, of the same figure as its MIME entities.
         /// </summary>
         public int ArchiveFiles { get; set; }
 

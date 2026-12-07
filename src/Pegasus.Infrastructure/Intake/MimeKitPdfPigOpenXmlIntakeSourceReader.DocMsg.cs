@@ -379,10 +379,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
             }
 
             // The attachment's own bytes: nothing writes to an asset payload.
+            // The Outlook reader has materialised them under its own whole-
+            // message bound, so the length here is the file's exact one.
             var payload = attachment.Content.AsMemory();
-            if (format == SourceFormat.Video && payload.Length > MaximumMailedVideoBytes)
+            if (IsKeptWhole(format) && payload.Length > MaximumKeptFileBytes)
             {
-                NamePassedOver(result, PassedOverAttachments.VideoOverCap(fileName));
+                NamePassedOver(result, OverCapLine(format, fileName));
                 continue;
             }
 

@@ -74,7 +74,7 @@ public static class IntakeAttachmentTypePolicy
         mediaType is not null
         && (string.Equals(mediaType, IntakeUploadFilePolicy.Mp4MediaType, StringComparison.OrdinalIgnoreCase)
             || string.Equals(mediaType, IntakeUploadFilePolicy.MovMediaType, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(mediaType, IntakeUploadFilePolicy.ZipMediaType, StringComparison.OrdinalIgnoreCase))
+            || IntakeUploadFilePolicy.IsArchiveMediaType(mediaType))
             ? DocumentSemanticRole.Other
             : null;
 }
