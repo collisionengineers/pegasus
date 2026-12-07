@@ -96,6 +96,29 @@ public static partial class DocumentMileage
     }
 
     /// <summary>
+    /// The text an instruction reader stores for a mileage line, from the
+    /// figure it matched (<paramref name="value"/>, with its unit) and the rest
+    /// of that line: the words after it, up to the next column of a flattened
+    /// table row. Where nothing (or punctuation alone), "Viewed" or "Provided by" follows, the figure
+    /// is a reading and is stored as the figure and unit alone, so the draft
+    /// fills with it; any other words are stored with it, so the figure does
+    /// not parse and fills nothing, and the Create Case list judges it by
+    /// <see cref="ReadPrinted"/>: offered with its word where the words say
+    /// estimated, extrapolated or researched, otherwise not offered.
+    /// </summary>
+    internal static string LineText(string value, string? restOfLine)
+    {
+        var boundary = restOfLine is null ? null : ColumnBoundaryRegex().Match(restOfLine);
+        var words = (boundary is { Success: true } ? restOfLine![..boundary.Index] : restOfLine)?.Trim();
+        // Punctuation alone ("45,000 miles.") is not a word.
+        return string.IsNullOrEmpty(words)
+            || !words.Any(char.IsLetterOrDigit)
+            || ReadPrinted($"{value} {words}") is not { NotReading: true }
+                ? value
+                : $"{value} {words}";
+    }
+
+    /// <summary>
     /// The qualifier the work's mileage records for a document figure: a zero
     /// or no figure, a reading, or for a figure that is not a reading the
     /// document's own word, extrapolated, researched or estimated, where its
@@ -161,6 +184,9 @@ public static partial class DocumentMileage
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         100)]
     private static partial Regex TrailingUnitRegex();
+
+    [GeneratedRegex(@"[\t|\r\n]|\s{2,}|\s+:", RegexOptions.CultureInvariant, 100)]
+    private static partial Regex ColumnBoundaryRegex();
 
     [GeneratedRegex(@"^\s*(?<value>" + PrintedValuePattern + @")(?<words>.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline, 100)]

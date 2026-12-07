@@ -265,6 +265,12 @@ A figure on a report's mileage line (a recognised engineer report, or a
   `.0`; "approx", "c." and "k" are not read as a number. A printed `km`,
   `kms` or kilometres is kept as kilometres
   ([principals](principals.md#mileage-where-it-is-and-how-it-is-identified)).
+  The Mileage line of an FW or QC Law instruction is read by the same rule: a
+  figure with nothing, "Viewed" or "Provided by" after it is stored as the
+  figure and unit and fills the draft; one followed by "estimated",
+  "extrapolated" or "researched" is stored with its words, fills nothing and is
+  listed with its word; any other words make it not a reading. Punctuation
+  alone after the figure is not a word.
 Our own reports are never read back as a source: no report signature
   recognises them, and a QDOS instruction that carries one takes no mileage
   from it.

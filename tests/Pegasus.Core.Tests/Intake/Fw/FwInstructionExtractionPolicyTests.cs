@@ -1,4 +1,5 @@
 using Pegasus.Core.Intake;
+using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Tests.Intake.Fw;
 
@@ -159,6 +160,44 @@ public sealed class FwInstructionExtractionPolicyTests
 
         Assert.Equal(printed, Field(result, "Vehicle mileage").SuggestedValue);
         Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    /// <summary>
+    /// The words printed after a mileage are read by the rule every document
+    /// reader shares (issue 2462): nothing, "Viewed" or "Provided by" leave a
+    /// reading stored as the figure and unit, so the draft fills as it always
+    /// did; estimated, extrapolated or researched are kept with their word and
+    /// fill nothing; any other words make it not a reading.
+    /// </summary>
+    [Theory]
+    [InlineData("Mileage: 48,000 miles Viewed", "48,000 miles", 48000L, MileageCandidateQualifier.Reading)]
+    [InlineData("Mileage: 48,000 miles Provided by the repairing garage", "48,000 miles", 48000L, MileageCandidateQualifier.Reading)]
+    [InlineData("Mileage: 45,000 miles.", "45,000 miles", 45000L, MileageCandidateQualifier.Reading)]
+    [InlineData("Mileage: 45000    Colour: Red", "45000", 45000L, MileageCandidateQualifier.Reading)]
+    [InlineData("Mileage: 48,000 miles estimated", "48,000 miles estimated", null, MileageCandidateQualifier.Estimated)]
+    [InlineData("Mileage: 48,000 miles Extrapolated", "48,000 miles Extrapolated", null, MileageCandidateQualifier.Extrapolated)]
+    [InlineData("Mileage: 48,000 km researched on the MOT website", "48,000 km researched on the MOT website", null, MileageCandidateQualifier.Researched)]
+    [InlineData("Mileage: 48,000 miles Not Viewed", "48,000 miles Not Viewed", null, MileageCandidateQualifier.NotReading)]
+    [InlineData("Mileage: 48,000 miles approx", "48,000 miles approx", null, MileageCandidateQualifier.NotReading)]
+    public void TheWordsAfterAPrintedMileageDecideWhetherItIsAReading(
+        string line, string stored, long? mileage, MileageCandidateQualifier qualifier)
+    {
+        var text = Instruction(
+                "29679-01", "Mr Dan-gabriel Ilie", "BA69UMG", "Toyota PRIUS",
+                "05 May 2026", "06 May 2026", "Somstar Recovery & Storage, Birmingham B5 6JX",
+                "Our Client Was Travelling Along The Main Road.", "MrMartin", "FG19VFL Ford TRANSIT CONNECT")
+            .Replace("Damage:", $"Damage:\n{line}", StringComparison.Ordinal);
+
+        var result = Extract(text);
+
+        var field = Field(result, "Vehicle mileage");
+        Assert.Contains(field.Candidates, candidate => candidate.Value == stored);
+        Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+        Assert.Equal(qualifier, DocumentMileage.ReadPrinted(stored)?.Qualifier);
+        if (mileage is not null)
+        {
+            Assert.Equal(stored, field.SuggestedValue);
+        }
     }
 
     [Fact]
