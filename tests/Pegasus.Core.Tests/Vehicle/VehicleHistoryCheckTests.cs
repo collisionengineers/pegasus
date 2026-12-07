@@ -385,6 +385,10 @@ public sealed class VehicleHistoryCheckTests
 
     private sealed class FixedCaseData(string registration) : ICaseDataQueries
     {
+        public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>>([]);
+
         public Task<CaseDataProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
         {
             var text = new CaseField<string>(null, null, null);

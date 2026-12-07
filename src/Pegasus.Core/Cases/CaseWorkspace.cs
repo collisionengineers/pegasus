@@ -414,6 +414,14 @@ public sealed record SaveCaseWorkspaceRequest(
     /// <summary>The posted figure and unit still match the pair the page opened.</summary>
     public bool MileageUnchangedSinceOpen { get; init; }
 
+    /// <summary>
+    /// The figure staff picked from the Mileage source list: a candidate of
+    /// this work (<see cref="Vehicle.MileageSourceLine.CandidateId"/>), or null for
+    /// Custom. The server takes the figure and unit from the candidate, never
+    /// from the post (operator, 7 December 2026).
+    /// </summary>
+    public Guid? MileageSourceId { get; init; }
+
     public CaseWorkspaceOverview? Overview { get; init; }
 
     public CaseWorkspaceInspection? Inspection { get; init; }

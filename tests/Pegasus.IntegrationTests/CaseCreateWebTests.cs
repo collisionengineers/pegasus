@@ -192,6 +192,57 @@ public sealed partial class CaseCreateWebTests
         Assert.Equal("Miles", candidate.Unit);
     }
 
+    /// <summary>
+    /// The create screen offers each mileage reading found in the e-mail and
+    /// its attachments, Custom first (operator, 7 December 2026): one line per
+    /// document and figure, no line for a figure staff typed or a printed zero.
+    /// It opens on the reading the field shows, and on Custom when the readings
+    /// disagree and the field opens blank.
+    /// </summary>
+    [Fact]
+    public async Task TheCreateScreenListsTheMileageReadingsFound()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var mail = "Instruction from QDOS";
+        IReadOnlyList<InstructionFieldCandidate> readings =
+        [
+            new("50921 Miles", IntakeEvidenceSource.PdfContent, mail + ", attachment 1: Instruction.pdf, page 1"),
+            new("48,000 km", IntakeEvidenceSource.PdfContent, mail + ", attachment 2: Report.pdf, page 3"),
+            new("50,921 miles", IntakeEvidenceSource.PdfContent, mail + ", attachment 1: Instruction.pdf, page 2"),
+            new("60000", IntakeEvidenceSource.StaffCorrection, "staff"),
+            new("0", IntakeEvidenceSource.PdfContent, mail + ", attachment 3: Old.pdf, page 1"),
+            new("51000", IntakeEvidenceSource.EmailBody, mail + ", message body")
+        ];
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
+
+        var agreed = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft);
+        var form = await OpenCreateScreenAsync(client, agreed.Id);
+        var text = WebUtility.HtmlDecode(form.Html);
+
+        Assert.Contains("<label for=\"draft-vehicle-mileage-source\">Mileage source</label>", text, StringComparison.Ordinal);
+        Assert.Contains("<input type=\"hidden\" name=\"VehicleMileageReadingOpened\" value=\"0\" />", text, StringComparison.Ordinal);
+        Assert.Matches(
+            "<select id=\"draft-vehicle-mileage-source\" name=\"VehicleMileageReading\" data-mileage-reading-list data-mileage-box=\"draft-vehicle-mileage\">\\s*"
+            + "<option value=\"\">Custom</option>\\s*"
+            + "<option value=\"0\" data-value=\"50921\" selected=\"selected\">Extracted · Instruction.pdf · 50,921 miles</option>\\s*"
+            + "<option value=\"1\" data-value=\"48000\">Extracted · Report.pdf · 48,000 kilometres</option>\\s*"
+            + "<option value=\"5\" data-value=\"51000\">Extracted · 51,000 miles</option>\\s*"
+            + "</select>",
+            text);
+
+        var disagreed = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", null, readings, false, true)], draft with { VehicleMileage = null });
+        var blank = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, disagreed.Id)).Html);
+
+        Assert.Contains("<input type=\"hidden\" name=\"VehicleMileageReadingOpened\" />", blank, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", blank, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"0\" data-value=\"50921\">Extracted · Instruction.pdf · 50,921 miles</option>", blank, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("cleared-text-match", "50921", 50921L, false)]
     [InlineData("cleared-number-match", "50,921", 50921L, false)]

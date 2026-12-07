@@ -1333,6 +1333,12 @@ public enum IntakeResolutionKind
     CorrectDraft
 }
 
+/// <param name="MileageReading">
+/// The mileage reading staff picked on the create screen: its place in the
+/// receipt's stored "Vehicle mileage" readings, or null when none was picked.
+/// The figure is the reading's own, never the posted one, and a picked reading
+/// is staff's choice that keeps its source (operator, 7 December 2026).
+/// </param>
 public sealed record ResolveIntakeRequest(
     Guid ReceiptId,
     long ExpectedVersion,
@@ -1340,7 +1346,8 @@ public sealed record ResolveIntakeRequest(
     string OperationKey,
     string Reason,
     IntakeResolutionKind Kind,
-    InstructionDraft? CorrectedDraft);
+    InstructionDraft? CorrectedDraft,
+    int? MileageReading = null);
 
 public sealed record ReevaluateIntakeRequest(
     Guid ReceiptId,

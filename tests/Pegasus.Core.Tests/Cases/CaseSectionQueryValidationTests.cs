@@ -514,6 +514,10 @@ public sealed class CaseSectionQueryValidationTests
     {
         public Task<CaseDataProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             Task.FromResult<CaseDataProjection?>(null);
+
+        public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>>([]);
     }
 
     /// <summary>A Case data read that counts its starts and answers with what it was given.</summary>
@@ -526,6 +530,10 @@ public sealed class CaseSectionQueryValidationTests
             Reads++;
             return Task.FromResult<CaseDataProjection?>(answer);
         }
+
+        public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>>([]);
     }
 
     private sealed class EmptyVehicleEvidence : IVehicleEvidenceQueries

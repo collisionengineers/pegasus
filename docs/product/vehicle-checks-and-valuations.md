@@ -327,12 +327,12 @@ no new mileage range or discrepancy wording.
 estimate filled records the set-aside estimate, the figure entered (none
 when cleared), who and when as its own disposition on the observation, with
 one Case history event. The entered figure reads Custom like any typed
-figure.
+figure; a figure picked from the Mileage source list reads its source.
 
 ### Mileage source and the report sentence
 
-The report's mileage sentence follows from where the Case mileage came from;
-staff never pick a source.
+The report's mileage sentence follows from where the Case mileage came from,
+including a figure staff picked from the Mileage source list.
 
 | Case mileage came from | Case page Mileage source | Report sentence code |
 | --- | --- | --- |
@@ -340,10 +340,57 @@ staff never pick a source.
 | An exact MOT reading from the lookup | Lookup | `online_data` |
 | The MOT estimate | "Estimated" | `online_data` |
 | Typed by a person | "Custom" | `online_data` |
+| Picked from the Mileage source list | the picked figure's source, as above | the picked figure's source, as above |
 | Nothing | — | `tbc` |
 
 `online_data` prints "The mileage has been calculated from online data."
 The other sentences are in [reports-and-sending](reports-and-sending.md).
+
+**The Mileage source list.** While the Case record edits, the Mileage source
+is a list of the figures kept for this car, and picking one is "Staff's
+choice, keeps its source" (operator, 7 December 2026): the figure and its
+unit go into the box and stay there like a typed figure, and nothing replaces
+it automatically afterwards. The Mileage source still names the source
+picked, and the report sentence follows that source (a document's figure
+still prints as advised by the Principal). Typing in the box makes it Custom.
+A pick saves as any mileage edit does and its history line is the same.
+
+- **What is listed:** "All, failed ones marked". Every figure kept for this
+  car is listed; one that failed the MOT check carries the mark "failed MOT
+  check", and staff may still pick it, as they may type it. Figures recorded
+  for a different registration are left out.
+- **How a line reads:** "Source, file name, figure". The existing source
+  words, the document's file name where there is one, then the figure and
+  unit: "Extracted · Instruction.pdf · 50,921 miles", "Lookup · 51,870 miles",
+  "Photo link · 51,000 miles", "Estimated · 52,300 miles". Custom stays the
+  first line. With the box empty the list stands on no line and the cell
+  shows its absent value.
+- **Figures a document estimated:** "Listed, marked, pickable". A document's
+  figure marked estimated, extrapolated or researched is listed with the
+  document's own word after the figure ("Extracted · Report.pdf · 48,000 miles
+  · estimated") and staff may pick one. They still never fill by themselves.
+  A printed zero is left out.
+- **Repeats:** "Current figures only". One line per document and figure (its
+  latest read), only the latest MOT estimate, and no lines for figures staff
+  typed earlier (Custom stands for typing). History keeps everything.
+- **The registration corrected after a pick:** "Old plate's figure goes". If
+  the picked figure came from the old registration (its MOT estimate or
+  reading, or a document that prints the old plate), the correction removes
+  it and the box is left empty for staff, as for any old-plate figure. A
+  picked figure from a document printing the new plate or no plate, or the
+  customer's typed figure, stays.
+- **A stale list:** a pick of a figure that has been withdrawn or is no
+  longer current since the page opened is refused with the Case's existing
+  "the case changed" message, never saved as a typed figure.
+
+**Create Case** offers the list too: "Yes, both screens". It offers each
+reading found in the e-mail and its attachments, plus Custom. When the
+readings disagree the field still opens blank, and staff pick one or type
+their own. Leaving the list on the reading the field opened with keeps that
+figure the document's; choosing another reading is a pick. Readings not used:
+"Stored and listed, pick only". Every reading found at creation is kept on
+the Case and appears in the list with its file name; they never fill the box
+by themselves.
 
 ## Experian vehicle history check
 

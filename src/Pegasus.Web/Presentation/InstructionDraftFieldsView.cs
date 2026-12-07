@@ -38,12 +38,96 @@ namespace Pegasus.Web.Presentation;
 /// it separately, because the inspection address must be an explicit choice between the
 /// address that was found and one a person states.
 /// </param>
+/// <param name="OffersMileageReadings">
+/// Whether to offer the mileage readings found as a Mileage source list (the
+/// create screen, operator, 7 December 2026).
+/// </param>
+/// <param name="PickedMileageReading">The reading a refused post picked, shown picked again.</param>
 public sealed record InstructionDraftFieldsView(
     InstructionDraft? Draft,
     IReadOnlyList<InstructionReviewField> ExtractedFields,
     bool IncludePrincipalCode,
-    bool IncludeInspectionAddress)
+    bool IncludeInspectionAddress,
+    bool OffersMileageReadings = false,
+    int? PickedMileageReading = null)
 {
+    private const string MileageFieldName = "Vehicle mileage";
+
+    /// <summary>
+    /// The mileage readings found in the e-mail and its attachments that staff
+    /// may pick, each once per document and figure, in the order they were
+    /// found: a reading staff typed, a printed zero and one that is no number
+    /// are not offered. <see cref="MileageReading.Position"/> is the reading's
+    /// place in the receipt's stored readings, which the server reads the
+    /// figure from.
+    /// </summary>
+    public IReadOnlyList<MileageReading> MileageReadings
+    {
+        get
+        {
+            var field = MileageField;
+            if (!OffersMileageReadings || field is null)
+            {
+                return [];
+            }
+
+            List<MileageReading> readings = [];
+            HashSet<(IntakeEvidenceSource, string?, long)> seen = [];
+            for (var position = 0; position < field.Candidates.Count; position++)
+            {
+                var candidate = field.Candidates[position];
+                if (candidate.Source is IntakeEvidenceSource.StaffCorrection or IntakeEvidenceSource.SystemDefault
+                    || InstructionDraftFields.MileageValue(candidate) is not { } value
+                    || value <= 0)
+                {
+                    continue;
+                }
+
+                var unit = DocumentMileage.UnitOf(candidate.Value) == "kilometres"
+                    ? Pegasus.Core.Vehicle.VehicleMileageUnit.Kilometres
+                    : Pegasus.Core.Vehicle.VehicleMileageUnit.Miles;
+                var word = candidate.Source == IntakeEvidenceSource.PrincipalDeclaration
+                    ? OperatorLabels.SourceTagWord.PrincipalApi.Word
+                    : OperatorLabels.SourceTagWord.Extracted.Word;
+                var fileName = IntakeSourceLabels.FileName(candidate.Source, candidate.SourceLabel);
+                // One line per document and figure (operator, 7 December 2026).
+                if (!seen.Add((candidate.Source, fileName ?? candidate.SourceLabel, value)))
+                {
+                    continue;
+                }
+                var line = CaseWorkspaceLabels.Vehicle.MileageSourceLine(word, fileName, value, unit);
+                readings.Add(new(position, line, value, CaseWorkspaceLabels.Vehicle.MileageUnitWord(unit)));
+            }
+            return readings;
+        }
+    }
+
+    /// <summary>
+    /// The reading the mileage field opened with: the one whose figure is the
+    /// field's suggestion. Leaving the list on it is no pick, so the figure
+    /// stays the document's. Null when the field opened blank.
+    /// </summary>
+    public int? OpenedMileageReading
+    {
+        get
+        {
+            // The suggestion is one of the field's readings, as the draft
+            // correction finds it (EfIntakeMutationStore.ApplyDraftToReviewFields).
+            var field = MileageField;
+            var opened = field?.SuggestedValue is { } text
+                ? field.Candidates.FirstOrDefault(candidate =>
+                    string.Equals(candidate.Value, text, StringComparison.OrdinalIgnoreCase))
+                : null;
+            var suggested = opened is null ? null : InstructionDraftFields.MileageValue(opened);
+            return suggested is null
+                ? null
+                : MileageReadings.FirstOrDefault(reading => reading.Value == suggested)?.Position;
+        }
+    }
+
+    private InstructionReviewField? MileageField =>
+        ExtractedFields.FirstOrDefault(field => string.Equals(field.Name, MileageFieldName, StringComparison.Ordinal));
+
     /// <summary>
     /// Whether extraction offered a value for a named field, in the operator's
     /// own field names: that value carries the Extracted tag, and anything
@@ -53,3 +137,10 @@ public sealed record InstructionDraftFieldsView(
         ExtractedFields.Any(field =>
             string.Equals(field.Name, fieldName, StringComparison.Ordinal) && field.Candidates.Count > 0);
 }
+
+/// <summary>One reading on the create screen's Mileage source list.</summary>
+/// <param name="Position">The reading's place in the receipt's stored readings.</param>
+/// <param name="Line">The line as the list shows it.</param>
+/// <param name="Value">The figure, put in the mileage box when it is picked.</param>
+/// <param name="Unit">Its unit word.</param>
+public sealed record MileageReading(int Position, string Line, long Value, string Unit);

@@ -108,7 +108,7 @@ Important ownership decisions:
 - Inspection owns inspection and storage-location details; Storage per day and Recovery charge are
   Engineer figures recorded in Decisions. Decisions has no Costs, hire & delays or Salvage
   sub-panel, and no temporary repair rows: the facts no document printed are not recorded.
-- Vehicle owns one accepted mileage field with provenance rows, not multiple competing mileage boxes.
+- Vehicle owns one accepted mileage field with provenance rows and a Mileage source list, not multiple competing mileage boxes.
 - Damage owns the Plan damage clicker and engineering damage facts.
 - Valuation owns the guide cards, the valuation calculation, the Engineer's Value box, the On the report content switches and the market research space.
 - Repair Spec owns specification tabs, header/lines, Import, Send to AI and Compare.

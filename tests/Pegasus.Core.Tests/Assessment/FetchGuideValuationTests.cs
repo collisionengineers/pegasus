@@ -1320,5 +1320,9 @@ public sealed class FetchGuideValuationTests
                 : Reads > 1 && afterTheFirstRead is not null ? afterTheFirstRead
                 : data);
         }
+
+        public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>>([]);
     }
 }

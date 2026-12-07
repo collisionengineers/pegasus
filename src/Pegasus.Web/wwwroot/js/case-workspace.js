@@ -1681,6 +1681,11 @@
                     var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
                     if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
                     if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
+                    // A landed pick is the source the box now stands on, so the
+                    // next commit does not send it as a pick again.
+                    var pickedSource = mileageForm.elements.namedItem('mileageSourceId');
+                    var openedSource = mileageForm.elements.namedItem('mileageSourceOpened');
+                    if (pickedSource && openedSource) { openedSource.value = pickedSource.value; }
                 }
             }
             if (command.wording && command.wording.panel.isConnected) {
@@ -3124,6 +3129,13 @@
 // staff typed is Custom. It reads Custom as soon as the box differs from the
 // figure the section opened with, or once a typed figure has been sent; the
 // server renders the same after the save.
+//
+// While the record edits, the Mileage source is a list of the figures kept for
+// this car, Custom first (operator, 7 December 2026). Picking one puts its
+// figure and unit in the boxes and the change commits as any choice does; the
+// server takes the figure from the picked source, so a post without this
+// script still picks it. Typing in the box, or changing the unit, makes it
+// Custom.
 (function () {
     'use strict';
 
@@ -3136,7 +3148,36 @@
             }
             box.dataset.mileageSourceBound = 'true';
             var read = cell.querySelector('.fv');
-            box.addEventListener('input', function () {
+            var picker = cell.querySelector('#edit-mileage-source');
+            var unit = section.querySelector('#edit-mileage-unit');
+            var custom = picker ? picker.querySelector('option[data-typed-choice]') : null;
+            if (picker) {
+                picker.addEventListener('change', function () {
+                    var option = picker.options[picker.selectedIndex];
+                    var figure = option ? option.getAttribute('data-value') : null;
+                    if (figure === null) {
+                        // Custom: the figure is the one staff type next.
+                        box.focus();
+                        return;
+                    }
+                    box.value = figure;
+                    if (unit && option.getAttribute('data-unit')) {
+                        unit.value = option.getAttribute('data-unit');
+                    }
+                    var typed = box.form ? box.form.elements.namedItem('mileageTyped') : null;
+                    if (typed) { typed.value = 'true'; }
+                    var word = option.getAttribute('data-word') || '';
+                    read.textContent = word || cell.getAttribute('data-absent-word');
+                    read.classList.toggle('empty', !word);
+                });
+                if (unit) {
+                    unit.addEventListener('change', function (event) {
+                        if (event.isTrusted && custom) { custom.selected = true; }
+                    });
+                }
+            }
+            box.addEventListener('input', function (event) {
+                if (custom && event.isTrusted) { custom.selected = true; }
                 var opened = cell.getAttribute('data-mileage-opened') || '';
                 var unchanged = box.value === opened && box.defaultValue === opened;
                 var word = box.value === '' ? ''
