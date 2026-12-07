@@ -36,9 +36,6 @@ internal sealed record WorkMileageOffer(
 /// <summary>Records a source occurrence and applies the Core decision on its work.</summary>
 internal static class WorkMileageWriter
 {
-    public static void RecordAtCreation(PegasusDbContext context, CaseDataSnapshotEntity snapshot, DateTimeOffset now,
-        string? printedRegistration = null) => WorkMileageLedger.RecordAtCreation(context, snapshot, now, printedRegistration);
-
     public static async Task<bool> OfferAsync(
         PegasusDbContext context,
         Guid caseId,
