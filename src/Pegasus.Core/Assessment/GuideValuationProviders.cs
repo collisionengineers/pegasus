@@ -159,8 +159,7 @@ public sealed record GuideValuationFetchKey(
     DateOnly GuideMonth,
     string Registration,
     long Mileage,
-    string MileageUnit,
-    CaseWorkSelector Work = CaseWorkSelector.Current);
+    string MileageUnit);
 
 /// <summary>
 /// One answered ask of a guide provider, as the ledger holds it: what was
@@ -188,13 +187,13 @@ public sealed record GuideValuationAnswer(
 /// is asked; it is marked answered, with the figures that came back, when
 /// figures come back and released when none do, so only an answer with figures
 /// uses the ask. A claim that is neither (its host stopped mid-ask) lapses at
-/// its expiry. A key is one row, as it has always been: asking it again takes
+/// its expiry. A key is one row: asking it again takes
 /// the row over, which is allowed once a card of the Case for the source and
 /// month holds a later answer and no card of any work still holds it (a card
 /// holds an answer from the moment its fetched figures are saved), so the cards
 /// have moved on, and never for an
 /// answer from before the ledger kept the figures. An answer nobody saved, or
-/// the one the card holds, is not asked again, as before.
+/// the one the card holds, is not asked again.
 /// </summary>
 public interface IGuideValuationFetchLedger
 {
@@ -259,8 +258,7 @@ public static class GuideValuationFetchPolicy
         string registration,
         long mileage,
         string? mileageUnit,
-        DateOnly today,
-        CaseWorkSelector work = CaseWorkSelector.Current)
+        DateOnly today)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(registration);
         return Canonical(new(
@@ -270,8 +268,7 @@ public static class GuideValuationFetchPolicy
             string.Concat(registration.Where(character => !char.IsWhiteSpace(character)))
                 .ToUpperInvariant(),
             mileage,
-            mileageUnit?.Trim() ?? string.Empty,
-            work));
+            mileageUnit?.Trim() ?? string.Empty));
     }
 
     /// <summary>
@@ -430,7 +427,7 @@ public sealed class FetchGuideValuation(
         var now = _timeProvider.GetUtcNow();
         var key = GuideValuationFetchPolicy.Key(
             request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit,
-            LondonCalendar.DateAt(now), request.Work);
+            LondonCalendar.DateAt(now));
         var claim = await _ledger.TryClaimAsync(
             key, request.Actor, now, now.Add(GuideValuationFetchPolicy.ClaimDuration), cancellationToken)
             ?? throw new GuideValuationAlreadyFetchedException(request.Source);

@@ -1,5 +1,4 @@
 using Pegasus.Core.Assessment;
-using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.IntegrationTests.Support;
@@ -21,7 +20,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         DateTimeOffset claimExpiresAtUtc,
         CancellationToken cancellationToken)
     {
-        key = GuideValuationFetchPolicy.Canonical(key) with { Work = CaseWorkSelector.Current };
+        key = GuideValuationFetchPolicy.Canonical(key);
         lock (gate)
         {
             if (rows.TryGetValue(key, out var row) && (row.Answered || row.Expires > nowUtc))
@@ -44,7 +43,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
-        key = GuideValuationFetchPolicy.Canonical(key) with { Work = CaseWorkSelector.Current };
+        key = GuideValuationFetchPolicy.Canonical(key);
         lock (gate)
         {
             if (rows.TryGetValue(key, out var row) && row.Token == claimToken)
@@ -59,7 +58,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
 
     public Task ReleaseAsync(GuideValuationFetchKey key, string claimToken, CancellationToken cancellationToken)
     {
-        key = GuideValuationFetchPolicy.Canonical(key) with { Work = CaseWorkSelector.Current };
+        key = GuideValuationFetchPolicy.Canonical(key);
         lock (gate)
         {
             if (rows.TryGetValue(key, out var row) && row.Token == claimToken && !row.Answered)

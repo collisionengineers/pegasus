@@ -1246,8 +1246,7 @@ public sealed class FetchGuideValuationTests
         private Row RowOf(GuideValuationFetchKey key) => _rows.Single(row => Same(row.Key, key));
 
         private static bool Same(GuideValuationFetchKey left, GuideValuationFetchKey right) =>
-            GuideValuationFetchPolicy.Canonical(left) with { Work = CaseWorkSelector.Current }
-            == GuideValuationFetchPolicy.Canonical(right) with { Work = CaseWorkSelector.Current };
+            GuideValuationFetchPolicy.Canonical(left) == GuideValuationFetchPolicy.Canonical(right);
 
         private sealed record Row(
             Guid Id,

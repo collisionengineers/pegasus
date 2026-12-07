@@ -83,7 +83,7 @@ public static class GuideValuationPricingPolicy
     /// The pricing of the latest card of each guide source the work holds, the
     /// card the Case shows for the source, in the order of the sources.
     /// </summary>
-    public static IReadOnlyList<GuideCardPricing> OfLatestCards(
+    private static IReadOnlyList<GuideCardPricing> OfLatestCards(
         IReadOnlyList<CaseValuation> cards,
         IReadOnlyCollection<GuideValuationAnswer> answers,
         long? workMileage,
