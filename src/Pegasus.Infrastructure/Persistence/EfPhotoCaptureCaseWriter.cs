@@ -161,16 +161,13 @@ public sealed class EfPhotoCaptureCaseWriter(
         var unitFact = CaseDataFieldValues.AcceptedField(caseDataFields, CaseDataFieldNames.VehicleMileageUnit);
         var beforeUnit = unitFact is null ? null : new ReplacedFact(
             unitFact.FieldName, unitFact.Value, unitFact.SourceKind, unitFact.PolicyKey);
-        var registration = EfVehicleWorkflowStore.CurrentRegistration(
-            caseDataFields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
-                .Select(item => (item.ValueKind, item.Value)));
         var mileageApplied = values.TryGetValue(CaseDataFieldNames.VehicleMileage, out var mileageText)
             && long.TryParse(mileageText, System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out var mileage)
             && await WorkMileageWriter.OfferAsync(context, caseId, workId, caseDataFields,
                 new WorkMileageOffer(MileageCandidateSource.PhotoLink, mileage, VehicleMileageUnit.Miles,
                     CaseDataCodes.PhotoLink, captureId.ToString("D"), sourceLabel,
-                    PhotoCaptureCaseFields.PolicyKey, PhotoCaptureCaseFields.PolicyVersion, now, registration),
+                    PhotoCaptureCaseFields.PolicyKey, PhotoCaptureCaseFields.PolicyVersion, now, null),
                 cancellationToken);
         var (filled, replaced) = FillCaseData(context, caseDataFields, workId, values, captureId, sourceLabel);
         if (mileageApplied)

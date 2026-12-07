@@ -462,8 +462,9 @@ internal sealed class EfIntakeMutationStore(
                     ?? throw new ArgumentException(
                         "A corrected draft is required for a draft correction.",
                         nameof(request));
+                var mileageWasBlank = receipt.InstructionDraft?.VehicleMileage is null;
                 ApplyResolvedDraft(receipt, correctedDraft);
-                ApplyDraftToReviewFields(receipt, correctedDraft);
+                ApplyDraftToReviewFields(receipt, correctedDraft, mileageWasBlank);
                 // A missing registration leaves the material for a person to
                 // resolve; a missing claimant name or claim number and ordinary
                 // thin detail travel with an allocated Case as Not ready.
@@ -1338,7 +1339,8 @@ internal sealed class EfIntakeMutationStore(
     /// </remarks>
     private static void ApplyDraftToReviewFields(
         IntakeReceiptEntity receipt,
-        InstructionDraft draft)
+        InstructionDraft draft,
+        bool mileageWasBlank)
     {
         var drafted = InstructionDraftFields.All
             .Where(field => field.StaffKeyed)
@@ -1365,10 +1367,9 @@ internal sealed class EfIntakeMutationStore(
                 continue;
             }
 
-            if (name == "Vehicle mileage" && draft.VehicleMileage is { } mileage
-                && (field.HasConflict || !string.IsNullOrWhiteSpace(field.SuggestedValue)))
+            if (name == "Vehicle mileage" && draft.VehicleMileage is { } mileage)
             {
-                if (field.HasConflict && string.IsNullOrWhiteSpace(field.SuggestedValue))
+                if (mileageWasBlank)
                 {
                     fields[index] = field with { SuggestedValue = value,
                         Candidates = [StaffCandidate(value), .. field.Candidates], HasConflict = false };

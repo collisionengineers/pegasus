@@ -51,7 +51,8 @@ internal static class WorkMileageWriter
         var source = SourceOf(field);
         var observedAt = source == MileageCandidateSource.Document ? snapshot.OriginReceivedAtUtc ?? now : now;
         var candidate = new WorkMileageCandidate(Guid.NewGuid(), source, value, unit, observedAt,
-            source == MileageCandidateSource.Document ? printedRegistration : registration,
+            source == MileageCandidateSource.Document ? printedRegistration
+                : source == MileageCandidateSource.PhotoLink ? null : registration,
             source == MileageCandidateSource.Document && value == 0 ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
             MileageCheckOutcome.NotCheckedYet, ArrivedWithInstruction: true);
         var decision = WorkMileagePolicy.Decide(new(null, false, false, registration), [candidate],
@@ -175,7 +176,9 @@ internal static class WorkMileageWriter
         WorkMileageOffer offer,
         CancellationToken cancellationToken,
         Guid? reconsiderCandidateId = null,
-        bool treatAsUnsent = false)
+        bool treatAsUnsent = false,
+        VehicleLookupResult? offeredLookup = null,
+        Guid? offeredObservationId = null)
     {
         var occurrence = offer.Source == MileageCandidateSource.PhotoLink
             ? string.Create(CultureInfo.InvariantCulture, $"{offer.PolicyKey}:{offer.Value}:{offer.Unit}")
@@ -201,15 +204,30 @@ internal static class WorkMileageWriter
                 ? MileageCandidateQualifier.Zero : offer.Qualifier,
             offer.Check, offer.ArrivedWithInstruction);
         decimal? ownMilesPerDay = null;
-        var (latestLookup, anyLookup) = registration is null
-            ? (null, false)
-            : await WorkMileageHistory.FindAsync(context, caseId, registration, cancellationToken);
-        if (latestLookup is not null)
+        VehicleLookupResult? lookup = null;
+        Guid? lookupId = null;
+        var anyLookup = false;
+        if (offeredLookup is not null && WorkMileageHistory.Available(offeredLookup)
+            && string.Equals(registration, offeredLookup.Registration, StringComparison.Ordinal))
         {
-            var history = EfVehicleLookupWorkStore.DeserializeMotTests(latestLookup.MotTestsJson);
-            var estimate = MotMileagePackage.Estimate(history,
-                DateOnly.FromDateTime(latestLookup.RetrievedAtUtc.UtcDateTime),
-                EfVehicleLookupWorkStore.FirstRegisteredOn(latestLookup));
+            lookup = offeredLookup;
+            lookupId = offeredObservationId;
+            anyLookup = true;
+        }
+        else if (registration is not null)
+        {
+            var (latest, any) = await WorkMileageHistory.FindAsync(context, caseId, registration, cancellationToken);
+            anyLookup = any;
+            if (latest is not null)
+            {
+                lookup = WorkMileageHistory.Read(latest);
+                lookupId = latest.Id;
+            }
+        }
+        if (lookup is not null)
+        {
+            var estimate = MotMileagePackage.Estimate(lookup.MotTests,
+                DateOnly.FromDateTime(lookup.RetrievedAtUtc.UtcDateTime), lookup.FirstRegisteredOn);
             ownMilesPerDay = MotMileagePlausibilityPolicy.OwnMilesPerDay(estimate);
         }
         if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink
@@ -219,18 +237,16 @@ internal static class WorkMileageWriter
                 || string.Equals(string.Concat(candidate.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
                     registration, StringComparison.Ordinal)))
         {
-            if (latestLookup is null && anyLookup)
+            if (lookup is null && anyLookup)
             {
                 candidate = candidate with { Check = MileageCheckOutcome.CannotCheck };
                 offer = offer with { Check = MileageCheckOutcome.CannotCheck,
                     CheckReason = MileageDecisionReason.LookupUnavailable.ToString(),
                     CheckVerdict = MotMileageRangeOutcome.CannotCheck.ToString() };
             }
-            else if (latestLookup is not null)
+            else if (lookup is not null)
             {
-                var history = EfVehicleLookupWorkStore.DeserializeMotTests(latestLookup.MotTestsJson);
-                var firstRegistered = EfVehicleLookupWorkStore.FirstRegisteredOn(latestLookup);
-                var result = MotMileagePackage.Check(history, candidate, firstRegistered);
+                var result = MotMileagePackage.Check(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
                 var check = result.Outcome switch
                 {
                     MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
@@ -240,7 +256,7 @@ internal static class WorkMileageWriter
                 candidate = candidate with { Check = check };
                 offer = offer with { Check = check, CheckReason = result.Reason.ToString(),
                     CheckVerdict = result.Outcome.ToString(), FloorMiles = result.FloorMiles,
-                    CeilingMiles = result.CeilingMiles, ObservationId = latestLookup.Id };
+                    CeilingMiles = result.CeilingMiles, ObservationId = lookupId };
             }
         }
         var field = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
@@ -249,7 +265,8 @@ internal static class WorkMileageWriter
             && long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
                 ? new WorkMileageCandidate(Guid.Empty, SourceOf(field), value,
                     string.IsNullOrWhiteSpace(unit) ? VehicleMileageUnit.Miles : ParseUnit(unit),
-                    offer.ObservedAtUtc, registration, MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet)
+                    offer.ObservedAtUtc, SourceOf(field) == MileageCandidateSource.PhotoLink ? null : registration,
+                    MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet)
                 : null;
         var hadStanding = standing is not null;
         var sent = !treatAsUnsent && await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
@@ -279,7 +296,8 @@ internal static class WorkMileageWriter
                     Occurrence = string.Create(CultureInfo.InvariantCulture, $"{(savedCandidates.Count == 0 ? "legacy-protected" : "unmatched")}:{standing.Value}:{standing.Unit}"),
                     Value = standing.Value, Unit = standing.Unit?.ToString(),
                     ObservedAtUtc = sourceTime, Qualifier = MileageCandidateQualifier.Reading.ToString(),
-                    Registration = standing.Source == MileageCandidateSource.Document ? null : registration,
+                    Registration = standing.Source is MileageCandidateSource.Document or MileageCandidateSource.PhotoLink
+                        ? null : registration,
                     PolicyKey = field.PolicyKey, PolicyVersion = field.PolicyVersion
                 };
                 context.WorkMileageCandidates.Add(local);

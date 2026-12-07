@@ -193,21 +193,29 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Theory]
-    [InlineData("text-match", "50921", 50921L, "Document", 2)]
-    [InlineData("number-match", "50,921", 50921L, "Staff", 1)]
-    [InlineData("different", "50921", 50922L, "Staff", 1)]
-    public async Task NonconflictingBlankWithUnsuggestedCandidateKeepsDevAttribution(
-        string scenario, string candidateText, long typed, string source, int rank)
+    [InlineData("cleared-text-match", "50921", 50921L, false)]
+    [InlineData("cleared-number-match", "50,921", 50921L, false)]
+    [InlineData("cleared-different", "50921", 50922L, false)]
+    [InlineData("unreadable", "not recorded", 50921L, true)]
+    public async Task NonconflictingBlankWithRetainedCandidateBecomesStaff(
+        string scenario, string candidateText, long typed, bool suggested)
     {
         _ = scenario;
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         await SeedPrincipalAsync(factory.Services, PrincipalCode);
         var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
-            "Example Make", "Example Model", null, "Circumstances", new DateOnly(2031, 3, 4), null);
+            "Example Make", "Example Model", suggested ? null : 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
         var receipt = await StoreReceiptAsync(factory.Services,
-            [new("Vehicle mileage", null,
+            [new("Vehicle mileage", candidateText,
                 [new(candidateText, IntakeEvidenceSource.PdfContent, "instruction.pdf")], false, false)], draft);
+        if (!suggested)
+        {
+            await using var correctionScope = factory.Services.CreateAsyncScope();
+            await correctionScope.ServiceProvider.GetRequiredService<IIntakeMutationStore>().ResolveAsync(
+                new(receipt.Id, receipt.Version, StaffActor, "clear-intake-draft", "Clear the extracted mileage",
+                    IntakeResolutionKind.CorrectDraft, draft with { VehicleMileage = null }), RecordedAtUtc, default);
+        }
         var form = await OpenCreateScreenAsync(client, receipt.Id);
         var posted = KeyedFields();
         posted["VehicleMileage"] = typed.ToString(CultureInfo.InvariantCulture);
@@ -216,8 +224,8 @@ public sealed partial class CaseCreateWebTests
         await using var scope = factory.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
         var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
-        Assert.Equal(source, candidate.SourceKind);
-        Assert.Equal(rank, candidate.Rank);
+        Assert.Equal("Staff", candidate.SourceKind);
+        Assert.Equal(1, candidate.Rank);
         Assert.Equal(typed, candidate.Value);
     }
 

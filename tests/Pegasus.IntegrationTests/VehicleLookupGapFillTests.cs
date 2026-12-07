@@ -29,6 +29,104 @@ namespace Pegasus.IntegrationTests;
 [Trait("Category", "SqlServer")]
 public sealed class VehicleLookupGapFillTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PhotoLinkSurvivesRegistrationCorrectionAndIsCheckedForTheNewCar(bool sent, bool fails)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var writer = new EfPhotoCaptureCaseWriter(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), new PhotoTestClock());
+            var values = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [CaseDataFieldNames.VehicleMileage] = "50000"
+            };
+            var filled = await writer.FillEmptyFieldsAsync(caseId, values, Guid.NewGuid(), "photo link", default);
+            Assert.Contains(CaseDataFieldNames.VehicleMileage, filled);
+        }
+        await using (var context = await database.CreateContextAsync())
+        {
+            var photo = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceKind == "PhotoLink");
+            Assert.Null(photo.Registration);
+            if (sent)
+            {
+                var evidence = new CaseReportSentEvidenceEntity
+                {
+                    Id = Guid.NewGuid(), MailboxIdentity = "fixture", SentFolderIdentity = "sent",
+                    ImmutableItemIdentity = "photo-sent", InternetMessageIdentity = "photo-sent@test.invalid",
+                    ConversationIdentity = "conversation", ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "photo-sent",
+                    SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64), SentAtUtc = FixedUtcNow,
+                    DiscoveredAtUtc = FixedUtcNow, DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
+                    RetentionOperationKey = "photo-sent", RetentionRequestHash = new string('C', 64)
+                };
+                context.Add(evidence);
+                (await context.CaseWorks.SingleAsync(item => item.Id == caseId)).ReportSentEvidenceId = evidence.Id;
+                await context.SaveChangesAsync();
+            }
+        }
+        var version = await database.ScalarAsync<long>($"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, version, Staff, "photo-correction-lease"), default);
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, version, Staff, "photo-correction", null, lease.Token)
+                {
+                    MileageUnchangedSinceOpen = true,
+                    Vehicle = new(CorrectedRegistration, null, null, new(50000, CaseOdometerUnit.Miles, null), null)
+                }, default);
+        }
+        await using (var context = await database.CreateContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+            Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+            var photo = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceKind == "PhotoLink");
+            var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == photo.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Standing", latest.Decision);
+            Assert.Equal("NotCheckedYet", latest.CheckOutcome);
+        }
+        MotTestObservation[] history =
+            [new(new DateOnly(2026, 8, 1), "PASSED", null, fails ? 100000 : 50000, VehicleMileageUnit.Miles)];
+        if (sent)
+        {
+            var (generationId, _) = await SeedGenerationsAsync(database, caseId);
+            await using (var context = await database.CreateContextAsync())
+            {
+                var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+                var lookup = new VehicleLookupResult(CorrectedRegistration, VehicleLookupOutcome.Current, "fixture", "1", "answer",
+                    FixedUtcNow, FixedUtcNow, FixedUtcNow, null, history, null);
+                await WorkMileageRejudge.ApplyAsync(context, caseId, caseId, fields, lookup, null, FixedUtcNow, default);
+                await context.SaveChangesAsync();
+                Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+            }
+            Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+                $"SELECT State FROM CaseReportGenerations WHERE Id = '{generationId:D}'"));
+        }
+        await RecordLookupAsync(database, caseId, registration: CorrectedRegistration, motHistory: history,
+            recordedAtUtc: FixedUtcNow.AddMinutes(1));
+        await using var after = await database.CreateContextAsync();
+        var saved = await after.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal(fails && !sent ? null : "50000", CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileage));
+        var retained = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && item.SourceKind == "PhotoLink");
+        Assert.Null(retained.Registration);
+        var result = await after.WorkMileageDecisions.Where(item => item.CandidateId == retained.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        var observation = await after.VehicleLookupObservations.SingleAsync(item => item.Registration == CorrectedRegistration);
+        Assert.Equal(fails ? "Failed" : "Passed", result.CheckOutcome);
+        Assert.Equal(fails && !sent ? "Held" : "Standing", result.Decision);
+        Assert.Equal(observation.Id, result.ObservationId);
+        Assert.NotNull(result.FloorMiles);
+        Assert.NotNull(result.CeilingMiles);
+        if (fails && !sent) Assert.Equal("ConflictingReadings", result.DecisionReason);
+        if (sent) Assert.Equal("ReportSent", result.DecisionReason);
+    }
+
     [Fact]
     public async Task ReaderVersionTwinDoesNotReapplyAnAlreadyStandingFigure()
     {
@@ -2458,6 +2556,90 @@ public sealed class VehicleLookupGapFillTests
             $"SELECT Value FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleType}'"));
         Assert.Equal("BLUE", await database.ScalarAsync<string>(
             $"SELECT Value FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND FieldPath = '{AssessmentVocabulary.VehicleColour}'"));
+    }
+
+    [Fact]
+    public async Task ANewLookupOfferUsesItsInMemoryHistoryWithoutReadingTheObservationTable()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await database.ExecuteAsync("""
+            CREATE USER [pegasus_test_lookup_no_read] WITHOUT LOGIN;
+            ALTER ROLE [pegasus_worker_runtime_role] ADD MEMBER [pegasus_test_lookup_no_read];
+            DENY SELECT ON OBJECT::[dbo].[VehicleLookupObservations] TO [pegasus_test_lookup_no_read];
+            """);
+        await database.AsDatabaseUserAsync("pegasus_test_lookup_no_read",
+            connection => RecordLookupAsync(database, caseId,
+                store: new EfVehicleLookupWorkStore(new ConnectedContextFactory(connection))));
+        await using var context = await database.CreateContextAsync();
+        Assert.True(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == caseId
+            && (item.SourceKind == "MotEstimate" || item.SourceKind == "ExactMot")));
+    }
+
+    [Fact]
+    public async Task TheWorkerRuntimeRoleCanInferDashboardUnitFromRetainedLookupHistory()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await RecordLookupAsync(database, caseId);
+        var (receipt, reading) = await SeedDashboardReadingAsync(database, caseId, 125000, true);
+        await database.ExecuteAsync("""
+            CREATE USER [pegasus_test_dashboard_worker] WITHOUT LOGIN;
+            ALTER ROLE [pegasus_worker_runtime_role] ADD MEMBER [pegasus_test_dashboard_worker];
+            """);
+        await database.AsDatabaseUserAsync("pegasus_test_dashboard_worker", async connection =>
+        {
+            var sink = new EfDashboardMileageCandidateSink(new ConnectedContextFactory(connection), new PhotoTestClock());
+            await sink.OfferAsync(receipt with { AcceptedCaseId = caseId },
+                reading with { Unit = DashboardMileageUnit.Unknown }, default);
+        });
+        await using var context = await database.CreateContextAsync();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceIdentity == reading.IntakeAssetId.ToString("D"));
+        var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.NotNull(latest.ObservationId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkerCanOfferCaptureMileageAgainstRetainedHistory(bool photoLink)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await RecordLookupAsync(database, caseId);
+        var receiptId = await database.ScalarAsync<Guid>(
+            $"SELECT OriginIntakeReceiptId FROM CaseDataSnapshots WHERE WorkId = '{caseId:D}'");
+        var assetId = Guid.NewGuid();
+        await database.ExecuteAsync("""
+            CREATE USER [pegasus_test_capture_worker] WITHOUT LOGIN;
+            ALTER ROLE [pegasus_worker_runtime_role] ADD MEMBER [pegasus_test_capture_worker];
+            """);
+        await database.AsDatabaseUserAsync("pegasus_test_capture_worker", async connection =>
+        {
+            var factory = new ConnectedContextFactory(connection);
+            if (photoLink)
+            {
+                var writer = new EfPhotoCaptureCaseWriter(factory, new PhotoTestClock());
+                await writer.FillEmptyFieldsAsync(caseId,
+                    new Dictionary<string, string>(StringComparer.Ordinal) { [CaseDataFieldNames.VehicleMileage] = "125000" },
+                    assetId, "photo link", default);
+            }
+            else
+            {
+                var writer = new EfVehicleCaptureFill(factory, new PhotoTestClock(),
+                    Microsoft.Extensions.Logging.Abstractions.NullLogger<EfVehicleCaptureFill>.Instance);
+                await writer.FillAsync(caseId, new Pegasus.Core.Intake.ThirdPartyReports.VehicleCaptureReading(
+                    receiptId, assetId, "capture.pdf", FixtureRegistration, null, null, null, 125000, null), default);
+            }
+        });
+        await using var context = await database.CreateContextAsync();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceIdentity == assetId.ToString("D"));
+        var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.NotNull(latest.ObservationId);
     }
 
     /// <summary>

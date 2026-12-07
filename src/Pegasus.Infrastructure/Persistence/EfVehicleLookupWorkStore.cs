@@ -266,7 +266,8 @@ internal sealed class EfVehicleLookupWorkStore(
                     $"{result.Provider}/{result.ProviderVersion}", estimate.MethodKey, estimate.MethodVersion,
                     result.RetrievedAtUtc, result.Registration, RecordedAtUtc: recordedAtUtc,
                     Check: estimate.MethodKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey
-                        ? MileageCheckOutcome.Passed : MileageCheckOutcome.NotCheckedYet), cancellationToken);
+                        ? MileageCheckOutcome.Passed : MileageCheckOutcome.NotCheckedYet), cancellationToken,
+                offeredLookup: result, offeredObservationId: observationId);
         }
         else
         {

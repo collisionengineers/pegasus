@@ -196,6 +196,17 @@ public sealed class WorkMileagePolicyTests
     }
 
     [Fact]
+    public void APlateFreePhotoLinkCanStandAndAReportSentKeepsItAfterAFailedRecheck()
+    {
+        var photo = Candidate(MileageCandidateSource.PhotoLink, 50000) with { Registration = null };
+        Assert.Equal(photo.Id, WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [photo], Agree).Standing?.Id);
+        var failed = photo with { Check = MileageCheckOutcome.Failed };
+        var decision = WorkMileagePolicy.Decide(new(failed, false, true, "AA11AAA"), [failed], Agree);
+        Assert.Equal(photo.Id, decision.Standing?.Id);
+        Assert.Equal(MileageDecisionReason.ReportSent, decision.Reason);
+    }
+
+    [Fact]
     public void AStaffUnitIsNotOverwrittenWithAnIncompatibleSystemPair()
     {
         var candidate = Candidate(MileageCandidateSource.Document, 50_000);
