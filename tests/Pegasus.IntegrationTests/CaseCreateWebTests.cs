@@ -296,7 +296,7 @@ public sealed partial class CaseCreateWebTests
     {
         const string mail = "uploaded mail.eml";
         string[] files = ["Instruction.pdf", "Report.pdf", "Old.pdf", "Survey.pdf", "Check.pdf", "Quote.pdf", "Report, page 2.pdf", "Report.pdf"];
-        IReadOnlyList<IntakeAssetRecord> assets = files.Select((file, index) => new IntakeAssetRecord(
+        IntakeAssetRecord[] assets = files.Select((file, index) => new IntakeAssetRecord(
             Guid.NewGuid(), $"{mail}, attachment {index + 1}: {file}", file, "application/pdf",
             IntakeAssetKind.Attachment, IntakeAssetDisposition.Attachment, 1024,
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{index}:{file}"))),
