@@ -1493,6 +1493,23 @@ Stop after one failed recovery attempt and report the exact read-back. Do not
 improvise a second deployment with unreviewed inputs, a schema down-migration,
 or deletion of source evidence or shared resources.
 
+### Filing a file the reader did not keep
+
+A file Pegasus does not keep stays inside the original e-mail it arrived in,
+which is on the Case as its Original source. To put it on the Case by hand:
+
+1. On the Case's Documents tab, Save as the received e-mail (the `.eml`), or
+   Open file on its receipt in the Intake log.
+2. Open it in Outlook and save the attachment. An archive (`.zip`) is
+   extracted on the workstation first; photographs inside it are uploaded as
+   the JPEG or PNG files they are.
+3. On the Case, Add evidence and upload the file with its type: Other for a
+   video; a photograph is filed as an Image whatever was chosen. An upload
+   takes PDF, DOCX, DOC, MSG, EML, JPEG, PNG, MP4 and MOV, up to 100 MB each.
+
+The Case history names each file the reader passed over, and the Intake log's
+Processing evidence says why ([documents](product/documents.md)).
+
 ### Explicit intake-data wipe
 
 Use the [wipe skill](../.agents/skills/pegasus-wipe-intake-data/SKILL.md),

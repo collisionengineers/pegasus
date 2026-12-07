@@ -215,6 +215,15 @@ public static class IntakeEvidenceSignals
     /// upload (Add evidence on a Case page): no identification ran.
     /// </summary>
     public const string DeclaredDestination = "declared-destination";
+
+    /// <summary>
+    /// A file the source carries that the reader passed over: a file type it
+    /// does not read, a video over the cap it keeps, an archive it could not
+    /// or did not open. Its detail is the line <see cref="PassedOverAttachments"/>
+    /// writes, which the receipt's evidence and the Case's history both show.
+    /// A passed-over file never stops the rest of the message being read.
+    /// </summary>
+    public const string AttachmentNotKept = "attachment-not-kept";
 }
 
 /// <summary>

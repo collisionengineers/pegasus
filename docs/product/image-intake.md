@@ -30,6 +30,7 @@ One Core policy decides which images are photographs, before any image is
 kept as its own asset. Its purpose is to keep vehicle photographs and filter
 out everything else a source carries: signatures, logos, letterhead,
 charts and other recurring graphics. It applies to every image a source carries: attached,
+inside an attached ZIP archive,
 inline in an e-mail body, or embedded in a PDF or Word document.
 
 - A directly uploaded image is always kept.
@@ -75,7 +76,8 @@ carrying photographs.
   item, whatever its issuer. A PDF counts when it is carried by an e-mail or
   has a text layer; a PDF uploaded on its own with no text layer (a PDF of
   photographs) and a vehicle-capture document are not carriers, and a Word
-  document uploaded on its own is the source, not a carried file.
+  document uploaded on its own is the source, not a carried file. A document
+  inside an attached ZIP archive is carried like an attached one.
 - A carrier's photographs are still selected. They are filed as Case images
   with it once its Case is matched, the known graphics left out.
 - On mail, the photographs inside a carrier and those attached beside it are

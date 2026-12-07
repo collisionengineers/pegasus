@@ -1052,6 +1052,98 @@ public sealed partial class MultiFormatIntakeWebTests
     }
 
     [Fact]
+    public async Task AnEmailedVideoAlongsideAnInstructionIsRetainedAndTheCaseIsCreated()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+        var message = CreateQdosMessage(
+            "Synthetic video evidence",
+            "Please see the attached instruction and walkaround video.",
+            ("instruction.pdf", "application/pdf",
+                IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+                    claimNumber: "SYN-VIDEO-001", registration: "AB12 CDE")),
+            ("walkaround.mp4", "video/mp4", new byte[2048]));
+
+        var result = await UploadAsync(factory, client, "video-evidence.eml", "message/rfc822", Serialize(message));
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        var video = Assert.Single(receipt.AssetRecords, asset => asset.FileName == "walkaround.mp4");
+        Assert.Equal(IntakeAssetKind.Attachment, video.Kind);
+        Assert.Equal("video/mp4", video.MediaType);
+        Assert.Equal(2048, video.ContentLength);
+        Assert.DoesNotContain(receipt.Evidence, item => item.Signal == IntakeEvidenceSignals.AttachmentNotKept);
+    }
+
+    [Fact]
+    public async Task AZipOfPhotographsAlongsideAnInstructionIsRetainedAndTheCaseIsCreated()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+        var message = CreateQdosMessage(
+            "Synthetic archived photographs",
+            "Please see the attached instruction and photographs.",
+            ("instruction.pdf", "application/pdf",
+                IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+                    claimNumber: "SYN-ZIP-001", registration: "AB12 CDE")),
+            ("photos.zip", "application/x-zip-compressed", CreateArchive(
+                ("IMG_0001.jpg", MultiFormatFixture.Photograph(1)),
+                ("IMG_0002.jpg", MultiFormatFixture.Photograph(2)))));
+
+        var result = await UploadAsync(factory, client, "archived-photographs.eml", "message/rfc822", Serialize(message));
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        var archive = Assert.Single(receipt.AssetRecords, asset => asset.FileName == "photos.zip");
+        Assert.Equal(IntakeUploadFilePolicy.ZipMediaType, archive.MediaType);
+        var photographs = receipt.AssetRecords
+            .Where(asset => asset.FileName.StartsWith("IMG_", StringComparison.Ordinal))
+            .ToArray();
+        Assert.Equal(2, photographs.Length);
+        Assert.All(photographs, photograph => Assert.Equal(IntakeAssetKind.Attachment, photograph.Kind));
+        Assert.Equal(2, InstructionEvidenceImages.Select(receipt.AssetRecords).Count);
+        Assert.Contains(receipt.Evidence, item => item.Signal == IntakeEvidenceSignals.RecognizedNonImageDocument);
+        Assert.DoesNotContain(receipt.Evidence, item => item.Signal == IntakeEvidenceSignals.AttachmentNotKept);
+    }
+
+    [Fact]
+    public async Task AnAttachmentTheReaderPassesOverIsNamedOnTheReceipt()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+        var message = CreateQdosMessage(
+            "Synthetic passed-over attachment",
+            "Please see the attached instruction.",
+            ("instruction.pdf", "application/pdf",
+                IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+                    claimNumber: "SYN-PASS-001", registration: "AB12 CDE")),
+            ("sender.vcf", "text/vcard", "BEGIN:VCARD"u8.ToArray()));
+
+        var result = await UploadAsync(factory, client, "passed-over.eml", "message/rfc822", Serialize(message));
+        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
+
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        var named = Assert.Single(receipt.Evidence, item => item.Signal == IntakeEvidenceSignals.AttachmentNotKept);
+        Assert.Equal("sender.vcf was not kept: this file type is not read.", named.Detail);
+        Assert.DoesNotContain(receipt.AssetRecords, asset => asset.FileName == "sender.vcf");
+    }
+
+    private static byte[] CreateArchive(params (string Name, byte[] Content)[] entries)
+    {
+        using var output = new MemoryStream();
+        using (var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, content) in entries)
+            {
+                using var entry = archive.CreateEntry(name).Open();
+                entry.Write(content, 0, content.Length);
+            }
+        }
+
+        return output.ToArray();
+    }
+
+    [Fact]
     public async Task MostlyOffPageRasterUsesVisibleIntersectionAndDoesNotSelectOcr()
     {
         using var factory = new IntakeWebApplicationFactory();

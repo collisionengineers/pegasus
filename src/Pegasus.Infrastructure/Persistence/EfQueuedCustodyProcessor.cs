@@ -248,6 +248,7 @@ internal sealed class EfQueuedCustodyProcessor(
                     root,
                     version,
                     auditFolderRemoteId,
+                    casePayload.IntakeReceiptId.Value,
                     retainedFiles,
                     cancellationToken);
             }
@@ -305,7 +306,8 @@ internal sealed class EfQueuedCustodyProcessor(
     /// await one, so its role is given here with every other attachment's.
     /// Every other attachment is an Instruction unless what it prints gives
     /// it another type (<see cref="IntakeAttachmentTypePolicy"/>), read from
-    /// the text intake kept for it when it read the e-mail.
+    /// the text intake kept for it when it read the e-mail; a video or an
+    /// archive prints nothing and is Other.
     /// </summary>
     private async Task<IReadOnlyList<RetainedCaseFile>> RetainInstructionAttachmentsAsync(
         CaseCustodyRoot root,
@@ -374,7 +376,9 @@ internal sealed class EfQueuedCustodyProcessor(
                     // The standalone Audit's original report is the Audit report.
                     attachment.Id == originalReportAssetId
                         ? DocumentSemanticRole.AuditReport
-                        : filingTypes.GetValueOrDefault(attachment.SourceLabel) ?? DocumentSemanticRole.Instruction,
+                        : IntakeAttachmentTypePolicy.UnprintedFilingType(attachment.MediaType)
+                            ?? filingTypes.GetValueOrDefault(attachment.SourceLabel)
+                            ?? DocumentSemanticRole.Instruction,
                     $"{casePayload.OperationKey}:attachment:{attachment.Id:N}",
                     version.RemoteId,
                     version.BoxVersionId,
@@ -828,6 +832,7 @@ internal sealed class EfQueuedCustodyProcessor(
         CaseCustodyRoot root,
         CustodyDocumentVersion version,
         string? auditFolderRemoteId,
+        Guid receiptId,
         IReadOnlyList<RetainedCaseFile> retainedFiles,
         CancellationToken cancellationToken)
     {
@@ -894,6 +899,13 @@ internal sealed class EfQueuedCustodyProcessor(
             BeforeVersion = beforeVersion,
             AfterVersion = authority.Version
         });
+        // The files the reader passed over are named on the Case now that the
+        // rest of the message's are filed on it.
+        if (authority.Workflow is { } filedWorkflow)
+        {
+            await PassedOverAttachmentHistory.RecordAsync(context, filedWorkflow, receiptId, now, cancellationToken);
+        }
+
         var woken = await WakeFoldsIntoCaseAsync(context, caseEntity.Id, now, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -1757,6 +1769,16 @@ internal sealed class EfQueuedCustodyProcessor(
                 BeforeVersion = beforeVersion,
                 AfterVersion = authority.Version
             });
+            // The record's photographs and files are the Case's now: the files
+            // the reader passed over on each member's message are named on it.
+            if (authority.Workflow is { } mergedInto)
+            {
+                foreach (var receiptId in await EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync(
+                    context, intake.OriginReceiptId, intake.SubmissionGroupId, cancellationToken))
+                {
+                    await PassedOverAttachmentHistory.RecordAsync(context, mergedInto, receiptId, now, cancellationToken);
+                }
+            }
         }
         CompleteWork(work, now, intake.CustodyRootRemoteId);
         await context.SaveChangesAsync(cancellationToken);

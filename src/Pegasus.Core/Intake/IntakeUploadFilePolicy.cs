@@ -13,6 +13,13 @@ public static class IntakeUploadFilePolicy
     public const string DocxMediaType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     public const string DocMediaType = "application/msword";
 
+    /// <summary>
+    /// The media type a ZIP archive attached to a message is read and kept
+    /// as. An archive is not an upload kind: it is not among
+    /// <see cref="SupportedTypes"/>.
+    /// </summary>
+    public const string ZipMediaType = "application/zip";
+
     private static readonly byte[] JpegSignature = [0xFF, 0xD8, 0xFF];
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 

@@ -372,16 +372,17 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 ?? $"attachment-{attachment.SourceOrder.ToString(CultureInfo.InvariantCulture)}");
             var mediaType = attachment.MediaType ?? "application/octet-stream";
             var format = DetectFormat(fileName, mediaType);
-            var shouldRetain = format is not SourceFormat.Unsupported;
-            if (!shouldRetain)
+            if (format == SourceFormat.Unsupported)
             {
+                NamePassedOver(result, PassedOverAttachments.FileTypeNotRead(fileName));
                 continue;
             }
 
             // The attachment's own bytes: nothing writes to an asset payload.
-            var payload = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsArray(attachment.Content) ?? [];
-            if (!limits.TryAddBytes(payload.Length, result))
+            var payload = attachment.Content.AsMemory();
+            if (format == SourceFormat.Video && payload.Length > MaximumMailedVideoBytes)
             {
+                NamePassedOver(result, PassedOverAttachments.VideoOverCap(fileName));
                 continue;
             }
 
@@ -389,28 +390,22 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 && (attachment.IsInline || !string.IsNullOrWhiteSpace(attachment.ContentId));
             var attachmentNumber = ++limits.AttachmentCount;
             var attachmentLabel = $"{sourceLabel}, attachment {attachmentNumber}: {fileName}";
-            result.Assets.Add(new(
-                attachmentLabel,
-                fileName,
-                format == SourceFormat.Image
-                    ? NormalizeImageMediaType(fileName, mediaType)
-                    : mediaType,
-                payload,
-                isInlineImage ? IntakeAssetKind.InlineImage : IntakeAssetKind.Attachment,
-                isInlineImage ? IntakeAssetDisposition.Inline : IntakeAssetDisposition.Attachment));
 
             try
             {
-                await DispatchAsync(
+                await ReadKeptAttachmentAsync(
                     payload,
                     fileName,
                     mediaType,
                     attachmentLabel,
-                    result,
-                    cancellationToken,
-                    emailSenderIdentityKind: allowAttachedOriginal && nestedDepth == 0
+                    format,
+                    isInlineImage,
+                    allowAttachedOriginal && nestedDepth == 0
                         ? IntakeSenderIdentityKind.AttachedOriginal
-                        : null);
+                        : null,
+                    result,
+                    limits,
+                    cancellationToken);
             }
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
             {

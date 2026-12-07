@@ -695,7 +695,9 @@ Worker), when, why, the state before and after, and any evidence; nothing
 erases earlier history. Acts marked "(reason)" require one. Assign Engineer,
 Take, Create audit, Authorise garage and the query acts take none: Core
 writes their lines. A Case save's line names the fields changed
-([case-workspace](case-workspace.md)).
+([case-workspace](case-workspace.md)). When a message's files are filed on
+the Case, each file the reader passed over gets its own line, in the words
+[documents](documents.md) gives.
 
 ## Transitions
 

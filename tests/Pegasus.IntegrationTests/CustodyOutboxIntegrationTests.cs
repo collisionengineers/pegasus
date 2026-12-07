@@ -1715,6 +1715,162 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     /// <summary>
+    /// A mailed video and an archive that could not be opened are filed on the
+    /// new Case as Other, beside the letter that stays the Instruction, and
+    /// the archive is named on the Case's history in the reader's words.
+    /// </summary>
+    [Fact]
+    public async Task AnAcceptedInstructionFilesAnEmailedVideoAndAnUnopenedArchiveAsOther()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var fixtureId = Guid.NewGuid().ToString("N");
+        var letter = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+            claimantName: $"Video Roles {fixtureId}", claimNumber: $"VID-{fixtureId}");
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(new MimeKit.MailboxAddress("Synthetic sender", "instructions@qdosassist.co.uk"));
+        message.To.Add(new MimeKit.MailboxAddress("Pegasus Intake", "intake@example.test"));
+        message.Subject = "QDOS test instruction";
+        var builder = new MimeKit.BodyBuilder
+        {
+            TextBody = "Please see the attached instruction, video and archive."
+        };
+        builder.Attachments.Add(
+            "53364_1_LtrtoEngineerIn.pdf", letter, MimeKit.ContentType.Parse("application/pdf"));
+        builder.Attachments.Add(
+            "walkaround.mp4", new byte[2048], MimeKit.ContentType.Parse("video/mp4"));
+        builder.Attachments.Add(
+            "broken.zip", "not a zip"u8.ToArray(), MimeKit.ContentType.Parse("application/x-zip-compressed"));
+        message.Body = builder.ToMessageBody();
+        using var output = new MemoryStream();
+        message.WriteTo(output);
+
+        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(
+            new(
+                $"custody-video-roles-{fixtureId}.eml",
+                "message/rfc822",
+                output.ToArray(),
+                FixedUtcNow,
+                "custody-test",
+                new IntakeSourceIdentity(
+                    IntakeSourceChannel.ManualUpload,
+                    $"custody-video:{Guid.NewGuid():N}")),
+            CancellationToken.None);
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        var outcome = await AcceptAsync(services, receipt.Id);
+
+        await services.GetRequiredService<IProcessQueuedCustody>()
+            .ExecuteAsync(outcome.CustodyWorkId, CancellationToken.None);
+        Assert.Equal(
+            "completed",
+            await ReadExternalWorkStateAsync(services, outcome.CustodyWorkId));
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var filed = await (
+                from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == outcome.Identity.CaseId
+                select new { version.FileName, occurrence.SemanticRole })
+            .ToDictionaryAsync(item => item.FileName);
+
+        Assert.Equal(DocumentSemanticRole.Instruction, filed["53364_1_LtrtoEngineerIn.pdf"].SemanticRole);
+        Assert.Equal(DocumentSemanticRole.Other, filed["walkaround.mp4"].SemanticRole);
+        Assert.Equal(DocumentSemanticRole.Other, filed["broken.zip"].SemanticRole);
+        var line = await context.CaseWorkflowEvents.AsNoTracking()
+            .SingleAsync(item => item.CaseId == outcome.Identity.CaseId
+                && item.EventType == PassedOverAttachments.HistoryEventType);
+        Assert.Equal(
+            "broken.zip could not be opened: it may be password-protected or damaged; its files are not on the Case.",
+            line.Reason);
+    }
+
+    /// <summary>
+    /// The photographs inside a mailed archive are filed on the new Case as
+    /// images, the archive itself as Other, and nothing is passed over.
+    /// </summary>
+    [Fact]
+    public async Task AnAcceptedInstructionFilesThePhotographsInsideAZipAsImages()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var fixtureId = Guid.NewGuid().ToString("N");
+        var letter = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+            claimantName: $"Archive Roles {fixtureId}", claimNumber: $"ZIPS-{fixtureId}");
+        using var archiveBytes = new MemoryStream();
+        using (var archive = new ZipArchive(archiveBytes, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, shade) in new[] { ("IMG_0001.jpg", (byte)112), ("IMG_0002.jpg", (byte)140) })
+            {
+                using var entry = archive.CreateEntry(name).Open();
+                var photograph = SyntheticJpeg(shade);
+                entry.Write(photograph, 0, photograph.Length);
+            }
+        }
+
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(new MimeKit.MailboxAddress("Synthetic sender", "instructions@qdosassist.co.uk"));
+        message.To.Add(new MimeKit.MailboxAddress("Pegasus Intake", "intake@example.test"));
+        message.Subject = "QDOS test instruction";
+        var builder = new MimeKit.BodyBuilder
+        {
+            TextBody = "Please see the attached instruction and photographs."
+        };
+        builder.Attachments.Add(
+            "53364_1_LtrtoEngineerIn.pdf", letter, MimeKit.ContentType.Parse("application/pdf"));
+        builder.Attachments.Add(
+            "photos.zip", archiveBytes.ToArray(), MimeKit.ContentType.Parse("application/x-zip-compressed"));
+        message.Body = builder.ToMessageBody();
+        using var output = new MemoryStream();
+        message.WriteTo(output);
+
+        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(
+            new(
+                $"custody-archive-roles-{fixtureId}.eml",
+                "message/rfc822",
+                output.ToArray(),
+                FixedUtcNow,
+                "custody-test",
+                new IntakeSourceIdentity(
+                    IntakeSourceChannel.ManualUpload,
+                    $"custody-archive:{Guid.NewGuid():N}")),
+            CancellationToken.None);
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        var outcome = await AcceptAsync(services, receipt.Id);
+
+        await services.GetRequiredService<IProcessQueuedCustody>()
+            .ExecuteAsync(outcome.CustodyWorkId, CancellationToken.None);
+        Assert.Equal(
+            "completed",
+            await ReadExternalWorkStateAsync(services, outcome.CustodyWorkId));
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var filed = await (
+                from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == outcome.Identity.CaseId
+                select new { version.FileName, occurrence.SemanticRole })
+            .ToDictionaryAsync(item => item.FileName);
+
+        Assert.Equal(DocumentSemanticRole.Instruction, filed["53364_1_LtrtoEngineerIn.pdf"].SemanticRole);
+        Assert.Equal(DocumentSemanticRole.Other, filed["photos.zip"].SemanticRole);
+        Assert.Equal(DocumentSemanticRole.Image, filed["IMG_0001.jpg"].SemanticRole);
+        Assert.Equal(DocumentSemanticRole.Image, filed["IMG_0002.jpg"].SemanticRole);
+        Assert.False(await context.CaseWorkflowEvents.AnyAsync(item =>
+            item.CaseId == outcome.Identity.CaseId
+            && item.EventType == PassedOverAttachments.HistoryEventType));
+    }
+
+    /// <summary>
     /// a.PCH26168-p filed Exclusive Repair Network's Audatex costing and its
     /// photo sheet as Instructions beside the real one. A new Case's mailed
     /// attachment takes the type what it prints gives it, read from the text
