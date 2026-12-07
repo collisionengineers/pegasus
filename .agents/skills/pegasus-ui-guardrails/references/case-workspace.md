@@ -69,9 +69,9 @@ first report's: the Inspection, or a standalone Audit Case's first Audit.
 - The Next action is the viewed work's: the primary view states
   that report's own step and lists its blockers, nothing once a send of that report
   is accepted; the Audit view states the Audit's. Once the report is stored and unsent on an
-  Inspection + Audit Case with no Audit, or on an unpaired PCH standalone Audit Case where
-  `AuditPolicy.TakesAuditStep` holds (primary original report or Collision Engineers' outcome is
-  Total loss), the step is Create audit with the Actions menu's own control (`data-dialog-open`
+  Inspection + Audit Case with no Audit, or on an unpaired PCH standalone Audit Case on the
+  Original engineer report workflow where `AuditPolicy.TakesAuditStep` holds (primary original
+  report or Collision Engineers' outcome is Total loss), the step is Create audit with the Actions menu's own control (`data-dialog-open`
   or the `.menu-gated` span with its reason) and Send report beside it; never decide the rule
   in Razor, and never draw Create audit beside another step or before the report is stored.
   Any other standalone Audit's step stays Send report. Send report ends at the accepted send

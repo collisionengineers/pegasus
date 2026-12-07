@@ -133,10 +133,11 @@ report's own, a Held Case included; otherwise the first that applies:
    the report the Case would make next is an
    [initial report](reports-and-sending.md#the-initial-report).
 8. Stored, not sent: on an Inspection + Audit Case with no Audit, or an
-   unpaired PCH standalone Audit Case whose primary original report or
-   Collision Engineers' outcome is Total loss ([cases](cases.md#create-audit)),
-   Create audit with Send report beside it; otherwise Send report, which
-   reads Send initial report while the stored report is one. While editing
+   unpaired PCH standalone Audit Case on the Original engineer report
+   workflow whose primary original report or Collision Engineers' outcome is
+   Total loss ([cases](cases.md#create-audit)), Create audit with Send report
+   beside it; otherwise Send report, which reads Send initial report while
+   the stored report is one. While editing
    Send report opens its dialog; reading, it jumps to Report. Where the
    Case's Claim Source withholds the Audit ([cases](cases.md#create-audit)),
    Create audit is not the step: Send report is, with one line beneath it,
