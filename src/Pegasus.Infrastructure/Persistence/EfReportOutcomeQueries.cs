@@ -10,7 +10,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// (<see cref="ReportSends"/>), with the outcome frozen in the report that
 /// send carried. An Audit report carries the reviewed report's recorded
 /// outcome, read from the Case's own work by the Case list's rule
-/// (<see cref="CaseListPolicy.OriginalOutcomeCode(Pegasus.Core.Cases.CaseType, CaseListWorkFacts)"/>).
+/// (<see cref="CaseListPolicy.OriginalOutcomeCode(Pegasus.Core.Cases.CaseType, Pegasus.Core.Cases.CaseWorkKind, CaseListWorkFacts)"/>).
 /// </summary>
 internal sealed class EfReportOutcomeQueries(
     IDbContextFactory<PegasusDbContext> factory) : IReportOutcomeQueries
@@ -67,6 +67,7 @@ internal sealed class EfReportOutcomeQueries(
                 report.IsAudit
                     ? CaseListPolicy.OriginalOutcomeCode(
                         CaseTypeCodes.Parse(report.CaseType),
+                        CaseWorkKinds.Parse(report.WorkKind),
                         primaryFacts.GetValueOrDefault(report.CaseId) ?? CaseListWorkFacts.Empty)
                     : null))
             .ToList();

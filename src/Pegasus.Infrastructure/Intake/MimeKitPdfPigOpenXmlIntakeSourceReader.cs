@@ -28,7 +28,7 @@ namespace Pegasus.Infrastructure.Intake;
 public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider timeProvider) : IIntakeSourceReader
 {
     private const string ReaderKey = "mimekit_pdfpig_openxml";
-    private const string ReaderVersion =
+    internal const string ReaderVersion =
         "mimekit-4.17.0;pdfpig-0.1.15;openxml-3.5.1;collisiondocnet-doc-msg-0.1;" + ScanPageClassifier.Version
         + ";" + PdfPageRasteriser.Version + ";" + ImageMeasurement.Version;
     private const int MinimumReadablePdfCharacters = 80;

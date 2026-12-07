@@ -561,7 +561,10 @@ public sealed record AssessmentReportSnapshot(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     UlaInvoiceSnapshot? PrincipalInvoice = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    bool InitialReport = false)
+    bool InitialReport = false,
+    bool ReportFaoTheCourt = true,
+    bool FeeNoteFaoTheCourt = false,
+    bool TypedAddressee = false)
 {
     /// <summary>
     /// The narrative the report prints, in the Engineer's order (v28 P30):

@@ -461,14 +461,12 @@ public sealed class CaseRecordFieldsWebTests
     }
 
     /// <summary>
-    /// Report wording's settings hold all five report switches, and Valuation
-    /// none (operator, 2 November 2026; v45). FAO The Court and Include
-    /// statement of truth are ticked on a Case that never recorded them.
-    /// Unticking them posts their hidden "false" alone, which
-    /// the save records.
+    /// Report wording's settings hold the four report switches, and Valuation
+    /// none. The statement of truth is on until recorded off; unticking it
+    /// posts its hidden "false" alone, which the save records.
     /// </summary>
     [Fact]
-    public async Task ReportWordingSettingsOwnAllFiveReportSwitches()
+    public async Task ReportWordingSettingsOwnAllFourReportSwitches()
     {
         var store = new RecordingCaseDetailsStore
         {
@@ -488,37 +486,34 @@ public sealed class CaseRecordFieldsWebTests
         Assert.DoesNotContain("data-report-switch", valuation, StringComparison.Ordinal);
         Assert.DoesNotContain("data-report-content", html, StringComparison.Ordinal);
         Assert.Equal(1, Occurrences(report, "data-wording-settings"));
+        Assert.DoesNotContain("FAO The Court", report, StringComparison.Ordinal);
         foreach (var path in new[]
         {
             AssessmentVocabulary.ReportDiscloseGuideSource,
             AssessmentVocabulary.ReportValuationCommentary,
             AssessmentVocabulary.ReportIncludeUnrelatedDamage,
-            AssessmentVocabulary.ReportFaoTheCourt,
             AssessmentVocabulary.ReportIncludeStatementOfTruth
         })
         {
             Assert.Equal(1, Occurrences(report, $"data-report-switch=\"{path}\""));
-            // The three recorded on, and the two that are on until recorded off.
+            // The three recorded on, and the statement that is on until recorded off.
             Assert.Contains("checked=\"checked\"", ReportSwitch(report, path), StringComparison.Ordinal);
         }
 
         using var response = await SaveAsync(
             workspace,
-            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ReportFaoTheCourt), "false"),
             (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ReportIncludeStatementOfTruth), "false"));
 
         AssertPrg(response, store.CaseId);
         var saved = Assert.Single(store.Saves).Report!.AssessmentFields!;
-        Assert.Equal("false", saved[AssessmentVocabulary.ReportFaoTheCourt]);
         Assert.Equal("false", saved[AssessmentVocabulary.ReportIncludeStatementOfTruth]);
     }
 
     /// <summary>
-    /// Once a Case records FAO The Court and Include statement of truth as
-    /// "false" their ticks in Report wording's settings open unticked.
+    /// Once a Case records Include statement of truth as false its tick opens unticked.
     /// </summary>
     [Fact]
-    public async Task TheCourtAndStatementSwitchesOpenUntickedOnceRecordedOff()
+    public async Task TheStatementSwitchOpensUntickedOnceRecordedOff()
     {
         var store = new RecordingCaseDetailsStore
         {
@@ -526,7 +521,6 @@ public sealed class CaseRecordFieldsWebTests
             CaseState = CaseLifecycleState.ReportPreparation
         };
         var ports = new RecordGapPorts(store);
-        ports.Staff(AssessmentVocabulary.ReportFaoTheCourt, "false");
         ports.Staff(AssessmentVocabulary.ReportIncludeStatementOfTruth, "false");
         using var workspace = await EnterEditModeAsync(store, ports.Register);
 
@@ -534,7 +528,6 @@ public sealed class CaseRecordFieldsWebTests
 
         foreach (var path in new[]
         {
-            AssessmentVocabulary.ReportFaoTheCourt,
             AssessmentVocabulary.ReportIncludeStatementOfTruth
         })
         {

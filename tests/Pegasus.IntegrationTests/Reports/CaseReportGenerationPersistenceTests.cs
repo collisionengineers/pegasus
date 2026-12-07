@@ -2264,6 +2264,56 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
+    /// On a paired standalone Audit Case, generating the primary report files in
+    /// the Case folder and generating the second Audit report and its separate
+    /// fee note files in the <c>ap.</c> Audit folder on the second work without
+    /// touching the primary work's generation.
+    /// </summary>
+    [Fact]
+    public async Task PairedStandaloneAuditFilesEachWorksReportAndFeeNoteInItsOwnFolder()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var @case = await context.Cases.SingleAsync(item => item.Id == harness.CaseId);
+            @case.Type = CaseTypeCodes.Audit;
+            @case.Reference = $"a.{@case.Reference}";
+            @case.AuditReference = CaseReferenceFormat.AuditReport(@case.Reference);
+            await context.SaveChangesAsync();
+        }
+
+        var primaryCustody = new RecordingCustody(harness);
+        var primary = await harness.Generate(primaryCustody, new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(operationKey: harness.Key("standalone-primary-report")), CancellationToken.None);
+        Assert.Equal(harness.CaseId, primary.Generation!.WorkId);
+        Assert.Equal(CaseCustodyFolder.Case, Assert.Single(primaryCustody.Folders));
+
+        var auditWorkId = await GiveAuditAsync(harness.Factory, harness.CaseId, Harness.StartUtc);
+        harness.UseAuditWork(auditWorkId);
+        var auditCustody = new RecordingCustody(harness);
+        var secondReport = await harness.Generate(auditCustody, new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(operationKey: harness.Key("standalone-second-report")), CancellationToken.None);
+        Assert.Equal(auditWorkId, secondReport.Generation!.WorkId);
+
+        var secondFee = await harness.Generate(auditCustody, new RecordingRenderer(harness))
+            .ExecuteAsync(
+                harness.Request(
+                    CaseReportArtifactKind.FeeNote,
+                    harness.Key("standalone-second-fee"),
+                    targetGenerationId: secondReport.Generation.Id),
+                CancellationToken.None);
+        Assert.Equal(CaseReportGenerationOutcome.Generated, secondFee.Outcome);
+        Assert.Collection(
+            auditCustody.Folders,
+            folder => Assert.Equal(CaseCustodyFolder.Audit, folder),
+            folder => Assert.Equal(CaseCustodyFolder.Audit, folder));
+
+        var primaryRows = await harness.Store.ListAsync(
+            harness.StaffActor, harness.CaseId, CaseWorkSelector.Primary, CancellationToken.None);
+        Assert.Equal(CaseReportGenerationState.Confirmed, Assert.Single(primaryRows).State);
+    }
+
+    /// <summary>
     /// The Case as Create audit leaves it: an Audit work beside the primary
     /// one, which keeps the Inspection report's own facts. Returns the Audit
     /// work's id.
@@ -3999,6 +4049,8 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
 
         public List<string> OccurrenceIdentities { get; } = [];
 
+        public List<CaseCustodyFolder> Folders { get; } = [];
+
         public async Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
         {
@@ -4006,6 +4058,7 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             Calls++;
             OperationKeys.Add(request.OperationKey);
             OccurrenceIdentities.Add(request.OccurrenceIdentity);
+            Folders.Add(request.Folder);
             harness.Sequence.Add("retain");
             using var buffer = new MemoryStream();
             await request.Content.CopyToAsync(buffer, cancellationToken);

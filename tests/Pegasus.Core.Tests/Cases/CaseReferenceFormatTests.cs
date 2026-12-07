@@ -47,6 +47,39 @@ public sealed class CaseReferenceFormatTests
         Assert.Equal("a.QDOS26001", CaseReferenceFormat.AuditReport("QDOS26001"));
     }
 
+    [Theory]
+    [InlineData("a.PCH26012-p", "ap.PCH26012-p")]
+    [InlineData("a.PCH26012", "ap.PCH26012")]
+    [InlineData("a.AB12CDE", "ap.AB12CDE")]
+    [InlineData("a.AB12CDE-p", "ap.AB12CDE-p")]
+    [InlineData("a.AB12CDE.2-p", "ap.AB12CDE.2-p")]
+    public void TheAuditReportOfAStandaloneAuditReplacesTheLeadingPrefixWithAp(string casePo, string expected)
+    {
+        Assert.Equal(expected, CaseReferenceFormat.AuditReport(casePo));
+    }
+
+    [Fact]
+    public void ABareAuditPrefixIsRefusedByAuditReport()
+    {
+        Assert.Throws<ArgumentException>(() => CaseReferenceFormat.AuditReport("a."));
+    }
+
+    [Fact]
+    public void ReportReferenceResolvesEachWorkForInspectionAndAuditAndStandaloneAudit()
+    {
+        var inspectionAndAudit = new CaseIdentity(Guid.NewGuid(), "QDOS", 2026, 1, "QDOS26001");
+        Assert.Equal("QDOS26001", CaseReferenceFormat.ReportReference(inspectionAndAudit, CaseWorkKind.Primary));
+        Assert.Equal("a.QDOS26001", CaseReferenceFormat.ReportReference(inspectionAndAudit, CaseWorkKind.Audit));
+
+        var standaloneUnpaired = new CaseIdentity(Guid.NewGuid(), "PCH", 2026, 12, "a.PCH26012-p");
+        Assert.Equal("a.PCH26012-p", CaseReferenceFormat.ReportReference(standaloneUnpaired, CaseWorkKind.Primary));
+        Assert.Equal("ap.PCH26012-p", CaseReferenceFormat.ReportReference(standaloneUnpaired, CaseWorkKind.Audit));
+
+        var standalonePaired = standaloneUnpaired with { AuditReference = "ap.PCH26012-p" };
+        Assert.Equal("a.PCH26012-p", CaseReferenceFormat.ReportReference(standalonePaired, CaseWorkKind.Primary));
+        Assert.Equal("ap.PCH26012-p", CaseReferenceFormat.ReportReference(standalonePaired, CaseWorkKind.Audit));
+    }
+
     [Fact]
     public void AnUndefinedCaseTypeIsRefused()
     {

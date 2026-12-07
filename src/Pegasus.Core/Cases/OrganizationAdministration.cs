@@ -48,9 +48,12 @@ public sealed record PrincipalAdministrationSummary(
     string? InvoiceVatNumber = null,
     string? InvoicePaymentTerms = null,
     string? SendFromMailbox = null,
-    bool ReportImages = true)
+    bool ReportImages = true,
+    PrincipalReportAddressee? ReportAddressee = null)
 {
     /// <summary>The Principal's report sending rules; the defaults when none were named.</summary>
+    public PrincipalReportAddressee ReportAddressee { get; init; } = ReportAddressee ?? PrincipalReportAddressee.Default;
+
     public PrincipalReportSendingRules ReportSending { get; init; } =
         ReportSending ?? PrincipalReportSendingRules.Default;
 
@@ -220,7 +223,8 @@ public static class OrganizationAdministrationPolicy
                 AuditWorkflow: predecessor.AuditWorkflow,
                 PrincipalInvoice: predecessor.PrincipalInvoice,
                 InvoiceVatNumber: predecessor.InvoiceVatNumber,
-                InvoicePaymentTerms: predecessor.InvoicePaymentTerms));
+                InvoicePaymentTerms: predecessor.InvoicePaymentTerms,
+                ReportAddressee: predecessor.ReportAddressee));
     }
 
     public static void RequireUniquePrincipalCode(bool alreadyExists)
@@ -272,7 +276,8 @@ public static class OrganizationAdministrationPolicy
                 request.OperationKey,
                 MaximumOperationKeyLength,
                 nameof(request.OperationKey)),
-            Rules = PrincipalReportSendingRules.Normalize(request.Rules)
+            Rules = PrincipalReportSendingRules.Normalize(request.Rules),
+            Addressee = request.Addressee is null ? null : PrincipalReportAddressee.Normalize(request.Addressee)
         };
     }
 
@@ -346,7 +351,8 @@ public static class OrganizationAdministrationPolicy
     public static Principal PlanPrincipalReportSendingUpdate(
         Principal current,
         long expectedVersion,
-        PrincipalReportSendingRules rules)
+        PrincipalReportSendingRules rules,
+        PrincipalReportAddressee? addressee = null)
     {
         ArgumentNullException.ThrowIfNull(current);
         RequireExpectedVersion(expectedVersion, nameof(expectedVersion));
@@ -365,7 +371,8 @@ public static class OrganizationAdministrationPolicy
         return current with
         {
             ReportSending = normalized,
-            Version = Equals(current.ReportSending, normalized)
+            ReportAddressee = addressee ?? current.ReportAddressee,
+            Version = Equals(current.ReportSending, normalized) && (addressee is null || current.ReportAddressee == addressee)
                 ? current.Version
                 : checked(current.Version + 1)
         };

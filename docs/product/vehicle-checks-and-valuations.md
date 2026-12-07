@@ -516,8 +516,9 @@ CAP, CAP and Cazana. Each card holds a guide month, a retail figure and a
 trade figure, any of which may be typed by hand or left blank; the Case's
 single workspace Save records each changed card. A guide card carries no
 mileage: a valuation uses the Case's own accepted mileage. AI market
-research is not a guide source and is never typed
-([findings-and-settlement](findings-and-settlement.md)).
+research is not a guide source and is never typed; market research typed on
+the Manual side of its card is a source of its own, never fetched
+([findings-and-settlement](findings-and-settlement.md#market-research)).
 
 Glass's, Brego, Cazana and CAP are connected. Super CAP is not. **Get
 valuation** in a connected card's head asks that source's provider for the

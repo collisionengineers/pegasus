@@ -254,6 +254,19 @@ public sealed class CaseWorkspaceTests
             valuationsRecorded: [GuideCard(ValuationSource.SuperCap, new DateOnly(2030, 4, 1))]);
 
         Assert.Equal("Valuation: Super CAP Apr 2030", summary);
+
+        // A card with no guide month, typed market research's, names its source alone.
+        Assert.Equal(
+            "Valuation: Market research",
+            CaseWorkspaceChangeSummary.Describe(
+                data,
+                data,
+                fields,
+                fields,
+                estimateChanged: false,
+                imagesPrepared: 0,
+                reason: null,
+                valuationsRecorded: [GuideCard(ValuationSource.ManualMarketResearch, null)]));
     }
 
     [Theory]

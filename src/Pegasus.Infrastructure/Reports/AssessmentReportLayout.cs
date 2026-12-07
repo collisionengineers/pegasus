@@ -283,7 +283,7 @@ internal static class AssessmentReportLayout
     {
         Title(column, AssessmentReportWording.FeeNoteTitle, italic: false, ReportChrome.FeeNoteTitle);
         AddresseeBand(
-            column, ReportChrome.FeeNoteTitle.Beneath, BillToLabel, BillTo(snapshot.ReportFor), References(snapshot));
+            column, ReportChrome.FeeNoteTitle.Beneath, BillToLabel, FeeNoteBillTo(snapshot), References(snapshot));
         LabelledLine(column, MatterGap, MatterLabel, Matter(snapshot));
         Gap(column, AfterMatterGap);
         MoneyTable(

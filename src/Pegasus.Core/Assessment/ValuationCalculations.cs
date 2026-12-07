@@ -502,7 +502,7 @@ public static class ValuationCalculationPolicy
         ArgumentNullException.ThrowIfNull(selection);
         ArgumentNullException.ThrowIfNull(selection.Additions);
         if (selection.GuideValuationId == Guid.Empty
-            && !(selection.GuideSource is { } source && ValuationSources.IsGuide(source)))
+            && !(selection.GuideSource is { } source && ValuationSources.IsTypedCard(source)))
         {
             throw new ArgumentException(
                 "A guide valuation must be selected as the basis.",

@@ -56,7 +56,7 @@ code. When a change takes effect is stated with each setting.
 | Fee note VAT number | this doc |
 | Audit workflow | this doc |
 | Accepted e-mail identities (shown read only; released code, not stored) | this doc, [Mail routes](#mail-routes) |
-| Send from, report sending rules, report names, "Report carries vehicle images", Principal's own invoice | [reports-and-sending](reports-and-sending.md) |
+| Send from, report addressee and sending rules, report names, "Report carries vehicle images", Principal's own invoice | [reports-and-sending](reports-and-sending.md) |
 | Principal API credential | [principal-api](principal-api.md) |
 
 How a Principal's reports and Close case rejections go back (e-mail, the
@@ -103,6 +103,16 @@ owns the rule.
 - For the Principals in the Report Sending Quick Reference, the Report
   sending tab is the only statement of how a report goes: their notes hold no
   "Sending Report:" passage.
+
+### Report addressee
+
+- Report sending sets the Principal's report addressee to its name and
+  address or typed lines. The report's FAO The Court tick starts on; the fee
+  note's separate tick starts off. Typed lines can consist solely of
+  `FAO The Court` and print as typed on the report, fee note and image pack.
+- A generation freezes the addressee it was issued with. A Private customer
+  Case uses its Claimant instead, with the Private customer Principal's FAO
+  ticks.
 
 ### Fee note VAT number
 
@@ -258,12 +268,23 @@ the first evaluation and reused on every replay.
 | CW | E-mail saying "arrange a physical inspection", "arrange a desktop inspection" or "prepare a desktop report" (any case) | Inspection |
 | PHOUSE | Letter saying the engineers "will be doing a DESKTOP INSPECTION"; without it the letter waits for staff | Inspection |
 | PARKERS | Letter instructing to prepare a Desktop Report ("we write to instruct you to prepare a Desktop Report…") (any case) | Inspection |
-| PCH | "NEW INSTRUCTION (Connexus Audit Report)" beats the generic inspection footer | standalone Audit |
-| PCH | "CREDIT REPAIR" with "Inspection Request"; with an Audit request as well, the two compete and nothing is chosen | Inspection |
+| PCH | "NEW INSTRUCTION (Connexus Audit Report)" beats the generic inspection footer of the same document | standalone Audit |
+| PCH | Every other inspection request: an explicit request to inspect or examine, or "CREDIT REPAIR" with "Inspection Request". An Audit request beside "CREDIT REPAIR", or beside a separate document's inspection request, competes with it and nothing is chosen | Inspection + Audit |
 | ULA | Every selected letter, by its signature alone; it has no original report | standalone Audit |
 | BLACK | "Please accept this correspondence as formal instructions to inspect our clients vehicle…" | Inspection |
 | OAK | "Please arrange an inspection of my client's vehicle as soon as possible" | Inspection |
 
+- Every PCH inspection request is an Inspection + Audit Case. PCH's Connexus
+  Audit Report request is a standalone Audit, whether or not the original
+  report is attached.
+- An automated route never creates a PCH e-mail as a plain Inspection
+  (operator, 7 December 2026: "Automated routes only"). Automatic allocation
+  and the Automation Actor's accept make it Inspection + Audit, even where the
+  item is classified Inspection or the caller names Inspection, and so does
+  every retry of an item one of them first attempted, however many retries
+  have failed. A member of staff's own choice on Create case is respected, as
+  are its retries. The [Principal API](principal-api.md) keeps the type PCH
+  declares ("Keep PCH's declared type"). Existing Cases are never retyped.
 - An automatic reply, a message that proves no work, and a RE: subject on a
   message carrying In-Reply-To or References are not new instructions. A RE:
   subject alone does not stop a letter that proves its work. Reply context
@@ -336,6 +357,14 @@ in each policy.
   repairer's name fills the Case's Repairer when it is an active Repairer's;
   the Repairer "Parkhouse Bodyshop", linked to PHOUSE with the letter's
   address and postcode, exists for that.
+- **Performance Car Hire (PCH).** The Word form with "Registration No:" and
+  "Vehicle Make:". "Performance Car Hire" or "Lawshield" beside them names
+  the template. Where the firm's name is only in the footer, which is read
+  apart from the body, the body is known by its heading: "URGENT NEW
+  INSTRUCTION (Connexus Audit Report)" or "URGENT NEW INSTRUCTION (Total
+  Claims Solutions)". The Total Claims Solutions heading counts only on a line
+  of its own. A body with neither a firm name nor one of those headings
+  matches no profile.
 - **Porter Wood Law (PW).** The attached letter, Word or PDF, is known by the
   firm's name with its "Our Client:", "Vehicle Details" and "Reg. No" rows. Its
   rows are read with or without their colon. It gives no inspection address.
@@ -411,7 +440,7 @@ evidence, not rules. Which figures count as a reading is
 | MP | Never in the instruction (0 of 25). | Instruction "Mileage:". |
 | OAK | Never in the instruction (0 of 51). Two Cases carry a report figure: our own report's "Odometer N" with "calculated from online MOT data", and a consistency report's "Mileage N"; one Laird report prints "Odometer N Miles Provided by the repairing garage". | Instruction "Mileage:" (never populated in those Cases). A standalone Audit reads its recognised original report's figure where it is a reading. Our own report is not recognised and gives none. |
 | PARKERS | Not found in the 2 Cases with text. | No mileage field. |
-| PCH | Instruction form "Mileage:" (9 of 248 Cases). Recognised engineer reports: Connexus and Exclusive "Speedo: N Miles"; Audaglass GtEstimate reports "Miles N" (6 Cases). Our own reports "Odometer N" (5 Cases), and "VIN Mileage Colour" in Authority Notes. | The form row; a recognised report's figure where it is a reading. Our own reports are not recognised and are not read. The Authority Note matches no report signature and is not read. |
+| PCH | Instruction form "Mileage:" (9 of 248 Cases). Recognised engineer reports: Connexus and Exclusive "Speedo: N Miles", also "Speedo N miles" without the colon in Exclusive label rows; Audaglass GtEstimate reports "Miles N" (6 Cases). Our own reports "Odometer N" (5 Cases), and "VIN Mileage Colour" in Authority Notes. | The form row; a recognised report's figure where it is a reading. Our own reports are not recognised and are not read. The Authority Note matches no report signature and is not read. |
 | PHOUSE | Not found in 3 Cases. | No mileage field. |
 | PRIVATE | No document text to read (5 Cases). | No profile reading established. |
 | QCL | Never in the instruction (0 of 48). | Instruction "Mileage", with its printed unit; a figure immediately followed by "estimated", "extrapolated", "researched" or "Not Viewed" is kept with the words that follow it up to the end of the line or the next column and fills nothing ([vehicle checks](vehicle-checks-and-valuations.md)). |
@@ -541,12 +570,17 @@ facts are fixed for particular Principals:
 - **OAK.** The placeholder Claim Source "Paul Mandy / instructed garages" is
   inactive. Each Introducer OAK instructions have named is a Claim Source
   linked to OAK, spelt as Oakwood spells it.
-- **PCH.** The contact is "PCH / Connexus". Its rule reads the Repairer
-  iRevolution Repair Network, a Repairer linked to PCH: it copies
+- **PCH.** The contact is "PCH / Connexus". Its repairable rule reads the
+  Repairer iRevolution Repair Network, a Repairer linked to PCH: it copies
   repairs@irevolutionrepairnetwork.co.uk, holds the send until the estimate
   has been checked against the Connexus Repair Rate Card ("Check the
   report's estimate against the Connexus Repair Rate Card.") and adds the
-  Case task to authorise the garage.
+  Case task to authorise the garage. Its second rule withholds
+  repairs@irevolutionrepairnetwork.co.uk from Cc whenever the report
+  reference starts with prefix `a` or `ap` (covering both a standalone
+  Audit's `a.` primary report and its `ap.` second Audit report, as well as
+  an Inspection + Audit Case's `a.` Audit report) or a previous report has
+  been sent for another PCH Case of the same registration.
 - **QCL.** Notes on every Case carry the Quick Reference's Hackney note word
   for word (73% when Hackney is not involved; Hackney must say on every job
   whether the vehicle is in hire and where it is; 74% in hire, 79% not, noted

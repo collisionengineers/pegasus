@@ -213,12 +213,12 @@ public sealed class TelemetryFilterTests
     [Fact]
     public void AQuietPathIsMatchedByWholeSegments()
     {
-        foreach (var path in new[] { "/health/ready", "/css/x.css", "/js/x.js", "/fonts/x.woff2", "/images/x.png", "/diagnostics/version", "/capture/capture.css", "/capture/capture.js", "/capture/img/1.jpg", "/Integrations/Glass/Help/Poll" })
+        foreach (var path in new[] { "/health/ready", "/css/x.css", "/js/x.js", "/fonts/x.woff2", "/images/x.png", "/diagnostics/version", "/maintenance/shutdown-status", "/capture/capture.css", "/capture/capture.js", "/capture/img/1.jpg", "/Integrations/Glass/Help/Poll" })
         {
             Assert.True(QuietRequestTelemetryFilter.IsQuietPath(path), path);
         }
 
-        foreach (var path in new[] { "/", "/Index", "/Cases/Details", "/Mail/Index", "/healthy-food", "/cssx", "/capture/api/v1/context", "/capture/capture.css.map", "/Integrations/Glass/Help", "/Integrations/Glass/Help/Key" })
+        foreach (var path in new[] { "/", "/Index", "/Cases/Details", "/Mail/Index", "/healthy-food", "/cssx", "/maintenance/shutdown-status-old", "/capture/api/v1/context", "/capture/capture.css.map", "/Integrations/Glass/Help", "/Integrations/Glass/Help/Key" })
         {
             Assert.False(QuietRequestTelemetryFilter.IsQuietPath(path), path);
         }

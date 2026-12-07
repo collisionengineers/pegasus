@@ -7,13 +7,16 @@ namespace Pegasus.Core.Cases;
 /// two-digit year and annual sequence, prefixed by its type: <c>a.</c> for a
 /// standalone Audit, <c>t.</c> for a Triage, nothing for an Inspection or an
 /// Inspection + Audit. The Audit report of an Inspection + Audit Case is
-/// referenced <c>a.{Case/PO}</c>. A one-off Case for a private customer is
+/// referenced <c>a.{Case/PO}</c>; the second Audit created on a standalone
+/// Audit Case replaces the Case/PO's leading <c>a.</c> with <c>ap.</c>
+/// (<c>ap.{base}</c>). A one-off Case for a private customer is
 /// the exception: its Case/PO is the vehicle registration, and a later one-off
 /// for the same registration is <c>{registration}.2</c>, then <c>.3</c>.
 /// </summary>
 public static class CaseReferenceFormat
 {
     public const string AuditPrefix = "a.";
+    public const string SecondAuditPrefix = "ap.";
     public const string TriagePrefix = "t.";
 
     /// <summary>Between a one-off's registration and its repeat number.</summary>
@@ -130,18 +133,33 @@ public static class CaseReferenceFormat
         };
     }
 
-    /// <summary>The Audit report reference of an Inspection + Audit Case.</summary>
+    /// <summary>
+    /// The Audit report reference created for a Case: <c>a.{Case/PO}</c> for an
+    /// Inspection + Audit Case, or <c>ap.{base}</c> (replacing the leading
+    /// <c>a.</c>) for the second Audit created on a standalone Audit Case.
+    /// </summary>
     public static string AuditReport(string casePo)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(casePo);
+        if (casePo.StartsWith(AuditPrefix, StringComparison.Ordinal))
+        {
+            if (casePo.Length == AuditPrefix.Length)
+            {
+                throw new ArgumentException("A standalone Audit Case/PO must carry a reference after 'a.'.", nameof(casePo));
+            }
+
+            return SecondAuditPrefix + casePo[AuditPrefix.Length..];
+        }
+
         return AuditPrefix + casePo;
     }
 
     /// <summary>
     /// The reference a report prints as Our Ref, names its file and email
-    /// subject with: the Audit work's report is <c>a.{Case/PO}</c>; every
-    /// other report is the Case/PO itself (a standalone Audit's already
-    /// carries its <c>a.</c>).
+    /// subject with: the Audit work's report is <c>a.{Case/PO}</c> on an
+    /// Inspection + Audit Case and <c>ap.{base}</c> on a standalone Audit Case;
+    /// every other report is the Case/PO itself (a standalone Audit's primary
+    /// report already carries its <c>a.</c>).
     /// </summary>
     public static string ReportReference(CaseIdentity identity, CaseWorkKind workKind)
     {

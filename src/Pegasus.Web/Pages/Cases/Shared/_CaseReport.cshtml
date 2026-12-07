@@ -31,7 +31,7 @@
     // before and after it is sent (operator, 1 and 2 October 2026). The Audit
     // view shows the Audit report alone (operator, 2 October 2026); only its
     // send form also offers the Inspection report (operator, 12 October 2026).
-    var auditView = !Model.IsInspectionView && Model.Works is { HasAudit: true };
+    var auditView = !Model.IsPrimaryView && Model.Works is { HasAudit: true };
     var generation = Model.CurrentReportGeneration;
     // The delivery form is the Send report dialog (v48), rendered among the
     // Case dialogs; this section keeps the preview card and the Already sent
@@ -115,7 +115,7 @@
     var cardFeeNote = feeNoteArtifact is { Status: CaseReportArtifactStatus.Confirmed } ? feeNoteArtifact : null;
     // The working draft is the current work's projection; the Inspection view
     // has its generated file to open instead.
-    var canPreview = offersHead && !Model.IsInspectionView && draftCondition is null;
+    var canPreview = offersHead && !Model.IsPrimaryView && draftCondition is null;
     var generatedAt = generation is null
         ? null
         : Pegasus.Core.LondonCalendar.TimeAt(generation.GeneratedAtUtc).ToString("d MMMM yyyy HH:mm", CultureInfo.InvariantCulture);
@@ -379,13 +379,12 @@
         @* Report wording (v28 P30; v45, operator, 2 November 2026): every
            choice of what the report says is here. One settings checklist opens
            the panel: each offered block in print order, then Disclose guide
-           source, FAO The Court and Include statement of truth, each as it
-           defaults today. A block has no on/off of its own and is drawn only
+           source and Include statement of truth, each as it defaults today. A block has no on/off of its own and is drawn only
            while its item is ticked. PAV commentary and Unrelated damage
            are their switches (v45 A); the commentary's words are its field
            (v45 E). The Statement of truth closes the panel read-only, the
            guide sentence in its print place (v45 D, I). While the report
-           cannot be projected the settings hold the five switches alone
+           cannot be projected the settings hold the four switches alone
            (v45 B). The panel carries the sentence a wording change is refused
            with meanwhile, so the page's script knows that refusal. *@
         <div class="sub-panel wording" data-report-wording data-wording-refusal="@ReportWordingEdits.UnavailableOnPage">
@@ -418,7 +417,6 @@
                 }
                 @{
                     SwitchSetting(AssessmentVocabulary.ReportDiscloseGuideSource, "guide", Words.DiscloseGuideSource, editing);
-                    SwitchSetting(AssessmentVocabulary.ReportFaoTheCourt, "fao", Words.FaoTheCourt, editing);
                     SwitchSetting(AssessmentVocabulary.ReportIncludeStatementOfTruth, "statement", Words.IncludeStatementOfTruth, editing);
                 }
             </div>
@@ -547,7 +545,7 @@
             };
 
     // Whether a report content switch is on, as the Case records it: the
-    // court line and the statement until recorded off.
+    // statement of truth until recorded off.
     private bool SwitchOn(string path) =>
         CaseReportContentSwitches.IsOn(path, Model.AssessmentEditorValue(path));
 

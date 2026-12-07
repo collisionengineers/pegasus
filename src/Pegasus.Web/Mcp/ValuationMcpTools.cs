@@ -45,7 +45,7 @@ internal sealed record ValuationGetToolResult(
     [property: Description("Suggested prior total loss deduction (0.20) when the latest Experian check found a write-off and no valuation has been saved yet, else null.")] decimal? SuggestedPriorTotalLossPercentage = null);
 
 internal sealed record GuideCardToolInput(
-    [property: Description("The guide the figures come from: Glasses, Cazana, EngineersValue, Brego, SuperCap or Cap.")] string Source,
+    [property: Description("The guide the figures come from: Glasses, Cazana, EngineersValue, Brego, SuperCap or Cap; or ManualMarketResearch, market research typed on the case, which carries its retail value only.")] string Source,
     [property: Description("Retail value in pounds.")] decimal? RetailValue = null,
     [property: Description("Trade value in pounds.")] decimal? TradeValue = null,
     [property: Description("The guide month the figures are for, yyyy-MM. A Cap card is always recorded for the current month, whatever is sent.")] string? GuideMonth = null);
@@ -87,7 +87,7 @@ internal sealed class ValuationMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the valuation cards recorded on a case: each guide card, the Engineer's Value card and any AI market research card, with its figures and identifier, plus suggestedPriorTotalLossPercentage (0.20 when Experian found a write-off and no valuation has been saved yet).")]
+    [Description("Lists the valuation cards recorded on a case: each guide card, the Engineer's Value card, any AI market research card and any market research typed on the case (ManualMarketResearch), with its figures and identifier, plus suggestedPriorTotalLossPercentage (0.20 when Experian found a write-off and no valuation has been saved yet).")]
     public async Task<ValuationListToolResult> ListValuationsAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         CancellationToken cancellationToken = default)

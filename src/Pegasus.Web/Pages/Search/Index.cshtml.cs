@@ -42,8 +42,8 @@ public sealed partial class IndexModel(
 {
     private const int ResultsPerPage = 25;
 
-    // The Case page views an Inspection + Audit Case's two entries open.
-    private const string InspectionView = "inspection";
+    // The Case page view the created Audit's entry opens; the primary entry's
+    // is the Case type's own (DetailsModel.PrimaryViewKeyOf).
     private const string AuditView = "audit";
 
     [BindProperty(SupportsGet = true, Name = "case")]
@@ -91,8 +91,8 @@ public sealed partial class IndexModel(
     public Guid? SelectedId { get; set; }
 
     /// <summary>
-    /// Which of an Inspection + Audit Case's two entries is selected
-    /// (<c>inspection</c> or <c>audit</c>): both are the same Case, so the Case
+    /// Which of the two entries of a Case with its Audit is selected
+    /// (<c>inspection</c> or <c>primary</c>, or <c>audit</c>): both are the same Case, so the Case
     /// id alone cannot tell them apart. Unset selects the Case's first entry.
     /// </summary>
     [BindProperty(SupportsGet = true, Name = "selectedView")]
@@ -127,10 +127,11 @@ public sealed partial class IndexModel(
     /// here where the search item is in hand: the vehicle column, the
     /// preview's fact grid and its outstanding requirements all read the
     /// one search projection, with no per-row Case read.
-    /// An Inspection + Audit Case with its Audit is two entries of the same
-    /// Case: <c>Reference</c> is the entry's own reference (the Case/PO or
-    /// <c>a.{Case/PO}</c>) and <c>View</c> the Case page view it opens
-    /// (<c>inspection</c> or <c>audit</c>; null for a Case listed once).
+    /// A Case with its Audit is two entries of the same Case:
+    /// <c>Reference</c> is the entry's own reference (the Case/PO or the
+    /// Audit reference) and <c>View</c> the Case page view it opens
+    /// (<c>inspection</c> or <c>primary</c> by Case type, or <c>audit</c>; null
+    /// for a Case listed once).
     /// The accident circumstances are not in the projection: the Case the
     /// page read carries them as <c>Circumstances</c> (null once read and
     /// blank), and every other entry carries instead the address
@@ -417,9 +418,9 @@ public sealed partial class IndexModel(
     /// The display rows: one batched staff-name resolve covers every
     /// Engineer on the page, and the outstanding requirements read the
     /// completeness facts the search already projected (the Cases-page rule:
-    /// only a Not ready case has any). An Inspection + Audit Case with its
-    /// Audit lists as two entries, <c>{Case/PO}</c> opening the Inspection
-    /// view and <c>a.{Case/PO}</c> the Audit view (decision 8); a Triage Case
+    /// only a Not ready case has any). A Case with its Audit lists as two
+    /// entries, <c>{Case/PO}</c> opening the primary view and its Audit
+    /// reference the Audit view (decision 8); a Triage Case
     /// shows its own Triage state. Both entries of the Case whose
     /// circumstances were read carry them; every other entry carries the
     /// address that reads its own.
@@ -445,7 +446,11 @@ public sealed partial class IndexModel(
 
         return items
             .SelectMany(item => item.AuditReference is { } auditReference
-                ? new[] { Entry(item, item.Reference, InspectionView), Entry(item, auditReference, AuditView) }
+                ? new[]
+                {
+                    Entry(item, item.Reference, Cases.DetailsModel.PrimaryViewKeyOf(item.CaseType)),
+                    Entry(item, auditReference, AuditView)
+                }
                 : [Entry(item, item.Reference, null)])
             .ToArray();
 

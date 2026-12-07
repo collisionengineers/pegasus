@@ -223,7 +223,6 @@ public static class CaseWorkspaceLabels
             [AssessmentVocabulary.ReportValuationCommentary] = "PAV commentary",
             [AssessmentVocabulary.ReportValuationCommentaryText] = "PAV commentary text",
             [AssessmentVocabulary.ReportIncludeUnrelatedDamage] = "Include unrelated damage",
-            [AssessmentVocabulary.ReportFaoTheCourt] = "FAO The Court",
             [AssessmentVocabulary.ReportIncludeStatementOfTruth] = "Include statement of truth"
         };
 
@@ -437,7 +436,6 @@ public static class CaseWorkspaceLabels
         public const string UnrelatedDamage = "Unrelated damage";
 
         /// <summary>The two switches that are on until turned off.</summary>
-        public const string FaoTheCourt = "FAO The Court";
         public const string IncludeStatementOfTruth = "Include statement of truth";
         public const string ReviewedRecipients = "Reviewed recipients";
         public const string AddTo = "Add To recipient";
@@ -1062,6 +1060,11 @@ public static class CaseWorkspaceLabels
         // who submitted it and when, and nothing of acceptance or review.
         public const string MarketResearch = "Market research";
 
+        // The market research card's two sides, in the operator's words
+        // (5 December 2026): "a toggle switch in the corner manual/ai".
+        public const string ResearchManual = "Manual";
+        public const string ResearchAi = "AI";
+
         /// <summary>One submission's line: "Submitted by {name}, {date}", the date in the office's zone.</summary>
         public static string SubmittedBy(string name, DateTimeOffset submittedAtUtc) =>
             "Submitted by " + name + ", " + OperatorLabels.OfficeDate(submittedAtUtc);
@@ -1088,6 +1091,7 @@ public static class CaseWorkspaceLabels
             ValuationSource.Cazana => "cazana",
             ValuationSource.EngineersValue => "engineers-value",
             ValuationSource.AiMarketResearch => "ai-market-research",
+            ValuationSource.ManualMarketResearch => "market-research",
             ValuationSource.Brego => "brego",
             ValuationSource.Cap => "cap",
             ValuationSource.SuperCap => "super-cap",

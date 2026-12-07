@@ -26,7 +26,7 @@
     var workflow = details.Workflow;
     var caseId = workflow.CaseId;
     var generation = Model.CurrentReportGeneration!;
-    var auditView = !Model.IsInspectionView && Model.Works is { HasAudit: true };
+    var auditView = !Model.IsPrimaryView && Model.Works is { HasAudit: true };
     // The eyebrow names the report the send carries, as the preview card does.
     var reference = auditView ? Model.AuditReportReference : workflow.Identity.Reference;
     var plan = Model.DeliveryDispatchPlan;
@@ -41,7 +41,7 @@
     // Once the Audit exists, the other work's report and its documents are
     // rows of the same send, off until ticked (operator, 12 October 2026).
     var otherReport = Model.OtherReportSendable ? Model.OtherReportGeneration : null;
-    var otherWork = Model.IsInspectionView ? Frame.AuditView : Frame.InspectionView;
+    var otherWork = Model.IsPrimaryView ? Frame.AuditView : Model.PrimaryViewLabel;
     static string KindLabel(CaseReportArtifactKind kind) => kind switch
     {
         CaseReportArtifactKind.FeeNote => ReportLabels.AttachFeeNote,

@@ -1779,7 +1779,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("Cases", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference])");
+                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
 
                             t.HasCheckConstraint("CK_Cases_AuditWorkflow", "[AuditWorkflow] IN ('original_engineer_report', 'garage_authorisation_and_invoice')");
 
@@ -2979,7 +2979,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_CaseValuations_RetailValue", "[RetailValue] >= 0");
 
-                            t.HasCheckConstraint("CK_CaseValuations_Source", "[Source] IN ('Glasses', 'Cazana', 'EngineersValue', 'AiMarketResearch', 'Brego', 'SuperCap', 'Cap')");
+                            t.HasCheckConstraint("CK_CaseValuations_Source", "[Source] IN ('Glasses', 'Cazana', 'EngineersValue', 'AiMarketResearch', 'Brego', 'SuperCap', 'Cap', 'ManualMarketResearch')");
 
                             t.HasCheckConstraint("CK_CaseValuations_TradeValue", "[TradeValue] >= 0");
                         });
@@ -7100,6 +7100,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)")
                         .HasDefaultValue("principal_sequence");
+
+                    b.Property<string>("ReportAddresseeMode").IsRequired().ValueGeneratedOnAdd().HasMaxLength(40).HasColumnType("nvarchar(40)").HasDefaultValue("PrincipalNameAndAddress");
+                    b.Property<string>("ReportAddresseeLines").HasMaxLength(1000).HasColumnType("nvarchar(1000)");
+                    b.Property<bool>("ReportAddresseeReportFao").HasColumnType("bit").HasDefaultValue(true);
+                    b.Property<bool>("ReportAddresseeFeeFao").ValueGeneratedOnAdd().HasColumnType("bit").HasDefaultValue(false);
 
                     b.Property<bool>("ReportImages")
                         .HasColumnType("bit")

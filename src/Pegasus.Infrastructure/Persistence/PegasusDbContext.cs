@@ -563,6 +563,10 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.DefaultInspectionPostcode).HasMaxLength(20);
             entity.Property(item => item.DefaultInspectionSourceKind).HasMaxLength(40);
             entity.Property(item => item.DefaultInspectionSourceRecordId).HasMaxLength(200);
+            entity.Property(item => item.ReportAddresseeMode).HasMaxLength(40).HasDefaultValue("PrincipalNameAndAddress").IsRequired();
+            entity.Property(item => item.ReportAddresseeLines).HasMaxLength(Pegasus.Core.Cases.ContactDirectoryPolicy.MaximumAddressLength);
+            entity.Property(item => item.ReportAddresseeReportFao).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(item => item.ReportAddresseeFeeFao).HasDefaultValue(false);
             entity.Property(item => item.ReportSendingRulesJson)
                 .IsRequired()
                 .HasDefaultValue(EfOrganizationAdministration.DefaultReportSendingJson);
@@ -635,11 +639,11 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             {
                 table.HasCheckConstraint("CK_Cases_Sequence", "[Sequence] >= 1");
                 table.HasCheckConstraint("CK_Cases_Version", "[Version] >= 0");
-                // Only an Inspection + Audit Case carries an Audit report
-                // reference, and it is always a. + its Case/PO.
+                // An Inspection + Audit Case's Audit report reference is a. + its Case/PO;
+                // a standalone Audit Case's second Audit replaces the leading a. with ap.
                 table.HasCheckConstraint(
                     "CK_Cases_AuditReference",
-                    "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference])");
+                    "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
                 // A Triage Case has no Case workflow, so no initial workflow state.
                 table.HasCheckConstraint(
                     "CK_Cases_InitialState",
@@ -1294,6 +1298,10 @@ internal sealed class PrincipalEntity
     public string? DefaultInspectionSourceRecordId { get; set; }
     public long? DefaultInspectionSourceVersion { get; set; }
     public decimal DefaultFee { get; set; } = Pegasus.Core.Cases.PrincipalDefaultFeePolicy.Standard;
+    public string ReportAddresseeMode { get; set; } = "PrincipalNameAndAddress";
+    public string? ReportAddresseeLines { get; set; }
+    public bool ReportAddresseeReportFao { get; set; } = true;
+    public bool ReportAddresseeFeeFao { get; set; }
     public string ReportSendingRulesJson { get; set; } = EfOrganizationAdministration.DefaultReportSendingJson;
     // The Outgoing mailbox a report send starts on, and whether its
     // reports carry vehicle images; their own settings.

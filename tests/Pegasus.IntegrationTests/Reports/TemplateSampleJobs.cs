@@ -135,8 +135,8 @@ internal static class TemplateSampleJobs
             // truth. Their report_for already opens with "FAO The Court", so
             // the switch that adds the line is off here.
             Content: new CaseReportContentSwitches(
-                DiscloseGuideSource: true, IncludeValuationCommentary: false, IncludeUnrelatedDamage: false,
-                AddressToTheCourt: false),
+                DiscloseGuideSource: true, IncludeValuationCommentary: false, IncludeUnrelatedDamage: false),
+            ReportFaoTheCourt: false,
             Guides: new ReportGuideSources([ValuationSource.Glasses]),
             Wording: TemplateComments(
                 Text(assessment, "legal_status"), Text(vehicle, "mileage_source"), Optional(assessment, "unroadworthy_reason")));

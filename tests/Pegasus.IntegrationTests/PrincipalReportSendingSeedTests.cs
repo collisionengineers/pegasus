@@ -155,7 +155,7 @@ public sealed class PrincipalReportSendingSeedTests
                             AddHold(ReportDispatchPolicy.RateCardTask)
                         ]),
                     new(
-                        [[new(SendingFact.RefPrefix, ["a"])], [new(SendingFact.PreviousJob, [])]],
+                        [[new(SendingFact.RefPrefix, ["a", "ap"])], [new(SendingFact.PreviousJob, [])]],
                         [NeverCc(["repairs@irevolutionrepairnetwork.co.uk"])])
                 ]),
             ["QCL"] = new(
@@ -707,8 +707,8 @@ public sealed class PrincipalReportSendingSeedTests
 
         // PCH: Repairer is iRevolution Repair Network and the outcome is
         // repairable; its audit rule lost "mentions audit" and
-        // keeps reference prefix a or a previous job. SBL never copies its
-        // Connexus address.
+        // keeps reference prefix a or ap, or a previous job. SBL never copies
+        // its Connexus address.
         var pch = Assert.Single(Rules("PCH").Rules[0].If);
         Assert.Equal([SendingFact.Repairer, SendingFact.Outcome], pch.Select(condition => condition.Fact).ToArray());
         Assert.Equal([ContactsFollowQuickReference.IRevolutionRepairerId], pch[0].Values.ToArray());
@@ -716,6 +716,10 @@ public sealed class PrincipalReportSendingSeedTests
         Assert.Equal(
             [SendingFact.RefPrefix, SendingFact.PreviousJob],
             Rules("PCH").Rules[1].If.Select(group => Assert.Single(group).Fact).ToArray());
+        Assert.Collection(
+            Rules("PCH").Rules[1].If[0][0].Values,
+            value => Assert.Equal("a", value),
+            value => Assert.Equal("ap", value));
         Assert.Empty(Addresses(Rules("SBL"), Act.Cc));
         Assert.Equal("SBL@connexus.co.uk", Assert.Single(Addresses(Rules("SBL"), Act.NeverCc)));
         Assert.True(Rules("BLACK").MayAttach(SendingFile.Estimate));

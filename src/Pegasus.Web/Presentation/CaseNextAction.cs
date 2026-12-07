@@ -13,7 +13,7 @@ namespace Pegasus.Web.Presentation;
 /// the Actions menu's Create audit or Assign Engineer dialog, or is Resolve
 /// query, rather than a section, or is the Case's open tasks, which the
 /// Next action lists in its place (operator, 6 October 2026). Create audit
-/// is the step only before the Inspection report is sent, and the Case page
+/// is the step only before the primary report is sent, and the Case page
 /// draws Send report beside it for a Case that needs no Audit (operator,
 /// 5 November 2026). <paramref name="Notice"/> is the one line under the
 /// step: the Claim Source rule that withheld Create audit.
@@ -42,8 +42,8 @@ public sealed record CaseNextActionStep(
 /// <summary>
 /// The one Next action of a Case: the Case page's aside states it and the
 /// Cases quick detail shows it as the Case's current work, so both name the
-/// same step (issue 896). Once the Case has its Audit, the Inspection view
-/// states the Inspection report's own step instead (operator, 2 October 2026).
+/// same step (issue 896). Once the Case has its Audit, the primary view
+/// states the primary report's own step instead (operator, 2 October 2026).
 /// </summary>
 public static class CaseNextAction
 {
@@ -57,7 +57,9 @@ public static class CaseNextAction
     /// 2026). With Engineer, while the report is not ready, it names the first
     /// blocker at the section that clears it, and at the Report section when
     /// that blocker has none, and carries that blocker. Once the report is
-    /// stored, an Inspection + Audit Case without its Audit offers Create audit
+    /// stored, an Inspection + Audit Case without its Audit — or a standalone
+    /// Audit Case for which Core's <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
+    /// holds (PCH total loss; operator, 7 December 2026) — offers Create audit
     /// with Send report beside it, until the report is sent (operator, 5
     /// November 2026); any other Case sends the report. On a Garage
     /// authorisation and invoice Audit the generate and send steps name the
@@ -68,7 +70,7 @@ public static class CaseNextAction
     /// page draws no Next action card for it and the Cases quick detail no
     /// Current work row.
     /// </summary>
-    /// <param name="caseType">The Case's type: Create audit follows the stored report of an Inspection + Audit Case.</param>
+    /// <param name="caseType">The Case's type: Create audit follows the stored report of an Inspection + Audit Case, or of a standalone Audit Case for which <paramref name="takesAuditStep"/> holds.</param>
     /// <param name="works">The Case's works; null reads as the primary work alone.</param>
     /// <param name="firstRequirement">The first outstanding requirement's words, if any; read in Not ready only.</param>
     /// <param name="reportBlockers">The report readiness items; empty when the report is ready or its readiness was not read.</param>
@@ -89,6 +91,11 @@ public static class CaseNextAction
     /// step carries them as <see cref="CaseNextActionStep.ValuationsToAskAgain"/>
     /// and no step is chosen or worded because of them.
     /// </param>
+    /// <param name="takesAuditStep">
+    /// Whether Core's <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
+    /// holds for this standalone Audit Case: once its first report is stored
+    /// and unsent, it takes the Create audit step as Inspection + Audit does.
+    /// </param>
     public static CaseNextActionStep? Of(
         CaseWorkflowRecord workflow,
         CaseType caseType,
@@ -102,7 +109,8 @@ public static class CaseNextAction
         CaseAuditLimit? auditLimit = null,
         bool nextReportIsInitial = false,
         CaseOpenTask? takeoverTask = null,
-        IReadOnlyList<ValuationSource>? valuationsToAskAgain = null)
+        IReadOnlyList<ValuationSource>? valuationsToAskAgain = null,
+        bool takesAuditStep = false)
     {
         var step = StepOf(
             workflow,
@@ -116,7 +124,8 @@ public static class CaseNextAction
             hasOpenTasks,
             auditLimit,
             nextReportIsInitial,
-            takeoverTask);
+            takeoverTask,
+            takesAuditStep);
         return step is not null && valuationsToAskAgain is { Count: > 0 }
             ? step with { ValuationsToAskAgain = valuationsToAskAgain }
             : step;
@@ -134,7 +143,8 @@ public static class CaseNextAction
         bool hasOpenTasks,
         CaseAuditLimit? auditLimit,
         bool nextReportIsInitial,
-        CaseOpenTask? takeoverTask)
+        CaseOpenTask? takeoverTask,
+        bool takesAuditStep)
     {
         ArgumentNullException.ThrowIfNull(workflow);
         ArgumentNullException.ThrowIfNull(reportBlockers);
@@ -174,7 +184,7 @@ public static class CaseNextAction
                 nextReportIsInitial)
             ?? (workflow.ReportSentEvidence is not null || reportSent
                 ? AfterTheSend(hasOpenTasks)
-                : AuditStep(workflow, caseType, works, auditLimit, DeliveryStep(currentReport)));
+                : AuditStep(workflow, caseType, works, auditLimit, takesAuditStep, DeliveryStep(currentReport)));
     }
 
     /// <summary>
@@ -317,20 +327,31 @@ public static class CaseNextAction
             : null;
 
     // What follows the stored, unsent report of an Inspection + Audit Case that
-    // has no Audit yet: Create audit, with Send report beside it for a Case
-    // that needs no Audit (operator, 5 November 2026). A Case without an
-    // Engineer is handed on first (BeforeTheReport). Any other Case sends its
-    // report, and one whose Claim Source withholds the Audit says so beneath.
+    // has no Audit yet, or a standalone Audit Case for which Core's
+    // AuditPolicy.TakesAuditStep holds (PCH total loss; operator, 7 December
+    // 2026): Create audit, with Send report beside it for a Case that needs no
+    // Audit (operator, 5 November 2026). A Case without an Engineer is handed
+    // on first (BeforeTheReport). Any other Case sends its report, and an
+    // Inspection + Audit Case whose Claim Source withholds the Audit says so
+    // beneath.
     private static CaseNextActionStep AuditStep(
         CaseWorkflowRecord workflow,
         CaseType caseType,
         CaseWorkSet? works,
         CaseAuditLimit? limit,
-        CaseNextActionStep delivery) =>
-        AuditPolicy.Refusal(caseType, workflow, works, limit) switch
+        bool takesAuditStep,
+        CaseNextActionStep delivery)
+    {
+        if (caseType != CaseType.InspectionAndAudit && !takesAuditStep)
+        {
+            return delivery;
+        }
+
+        return AuditPolicy.Refusal(caseType, workflow, works, limit) switch
         {
             null => new(CaseWorkspaceLabels.Frame.CreateAudit, "overview", OpensCreateAudit: true),
             AuditRefusal.ClaimSourceLimit => delivery with { Notice = limit!.Notice },
             _ => delivery
         };
+    }
 }

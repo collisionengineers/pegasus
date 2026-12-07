@@ -91,15 +91,14 @@ public enum CaseReportGenerationState
 }
 
 /// <summary>
-/// The five independent report output choices (v3 § Report). They select what the generated report says;
+/// The independent report content choices select what the generated report says;
 /// none of them deletes evidence. The first three are off until recorded on;
-/// the court line and the statement of truth are on until recorded off.
+/// the statement of truth is on until recorded off.
 /// </summary>
 public sealed record CaseReportContentSwitches(
     bool DiscloseGuideSource,
     bool IncludeValuationCommentary,
     bool IncludeUnrelatedDamage,
-    bool AddressToTheCourt = true,
     bool IncludeStatementOfTruth = true)
 {
     public static readonly CaseReportContentSwitches None = new(false, false, false);
@@ -107,7 +106,6 @@ public sealed record CaseReportContentSwitches(
     /// <summary>The switches that are on until the Case records "false".</summary>
     private static readonly HashSet<string> OnUntilRecordedOff = new(StringComparer.Ordinal)
     {
-        AssessmentVocabulary.ReportFaoTheCourt,
         AssessmentVocabulary.ReportIncludeStatementOfTruth,
     };
 
@@ -924,7 +922,7 @@ public static class CaseReportReadiness
     /// <summary>
     /// The report content switches as persisted, read through
     /// <see cref="CaseReportContentSwitches.IsOn"/>: absent means off for
-    /// the first three and on for the court line and the statement.
+    /// the first three and on for the statement.
     /// </summary>
     public static CaseReportContentSwitches ContentOf(CaseAssessmentProjection assessment)
     {
@@ -933,7 +931,6 @@ public static class CaseReportReadiness
             Flag(assessment, AssessmentVocabulary.ReportDiscloseGuideSource),
             Flag(assessment, AssessmentVocabulary.ReportValuationCommentary),
             Flag(assessment, AssessmentVocabulary.ReportIncludeUnrelatedDamage),
-            Flag(assessment, AssessmentVocabulary.ReportFaoTheCourt),
             Flag(assessment, AssessmentVocabulary.ReportIncludeStatementOfTruth));
     }
 

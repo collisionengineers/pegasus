@@ -134,10 +134,11 @@ public static class AssessmentPolicy
     public static void RequireOriginalReportScope(
         IEnumerable<string> paths,
         CaseType caseType,
-        AuditWorkflowKind auditWorkflow)
+        AuditWorkflowKind auditWorkflow,
+        CaseWorkKind workKind)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        if (!paths.Any(path => path.StartsWith("original_report.", StringComparison.Ordinal)))
+        if (!paths.Any(AssessmentVocabulary.IsOriginalReportPath))
         {
             return;
         }
@@ -149,6 +150,12 @@ public static class AssessmentPolicy
         if (auditWorkflow != AuditWorkflowKind.OriginalEngineerReport)
         {
             throw new InvalidOperationException(PrincipalAuditWorkflowPolicy.NoOriginalReport);
+        }
+        // Once a standalone Audit Case has a second Audit work, third-party
+        // original-report facts stay exclusively on its first Audit (primary work).
+        if (workKind != CaseWorkKind.Primary)
+        {
+            throw new InvalidOperationException(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly);
         }
     }
 
@@ -264,9 +271,9 @@ public static class AssessmentPolicy
     /// <summary>
     /// The value an untouched control posts for a path nothing is recorded
     /// on: the empty list for the damage markers and the impacts, false for
-    /// the impacts' skip, and for each of the report's five content switches
-    /// the setting a Case with no row reads (off for three, on for the court
-    /// line and the statement of truth). The one Case Save posts every
+    /// the impacts' skip, and for each of the report's four content switches
+    /// the setting a Case with no row reads (off for three, on for the
+    /// statement of truth). The one Case Save posts every
     /// control, so saved over no row such a value records nothing; every
     /// reader already reads no row as that value.
     /// </summary>
@@ -278,7 +285,6 @@ public static class AssessmentPolicy
         AssessmentVocabulary.ReportDiscloseGuideSource
             or AssessmentVocabulary.ReportValuationCommentary
             or AssessmentVocabulary.ReportIncludeUnrelatedDamage
-            or AssessmentVocabulary.ReportFaoTheCourt
             or AssessmentVocabulary.ReportIncludeStatementOfTruth =>
                 CaseReportContentSwitches.IsOn(path, value) == CaseReportContentSwitches.IsOn(path, null),
         _ => false

@@ -91,6 +91,36 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Theory]
+    [InlineData("Speedo: 46954     Miles")]
+    [InlineData("Speedo  46954     Miles")]
+    [InlineData("Speedo 46954 Miles")]
+    public void TheNarrativesSpeedoPrintsWithOrWithoutItsColon(string printed)
+    {
+        var text = ConnexusHeader.Replace("Speedo: 46954     Miles", printed, StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.Mileage, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal(46954L, Cells(text).Mileage);
+        Assert.Equal("miles", Cells(text).MileageUnit);
+    }
+
+    /// <summary>
+    /// The Exclusive total-loss report prints its vehicle block as label and
+    /// value rows (report ET588259), so the Speedo cell has no colon and sits
+    /// mid-row beside the registration. Its figure is still the report's
+    /// mileage.
+    /// </summary>
+    [Fact]
+    public void TheExclusiveLabelRowSpeedoWithoutItsColonFillsTheMileage()
+    {
+        var reading = Cells(ExclusiveTotalLossCatN);
+
+        Assert.Equal(117467L, reading.Mileage);
+        Assert.Equal("miles", reading.MileageUnit);
+    }
+
+    [Theory]
     [InlineData(
         "The valuation for the purpose of this report has been calculated using an estimated mileage from the vehicles MOT\nhistory at the time of loss.")]
     [InlineData("The mileage has been calculated from online MOT data.")]

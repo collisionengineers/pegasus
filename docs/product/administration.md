@@ -108,7 +108,7 @@ their effects are in [principals](principals.md).
 ### A Contact's page
 
 The page shows the type read-only and only that type's sections. An active
-Principal has the tabs **Contact**, **Report generation**, **Sending rules**
+Principal has the tabs **Contact**, **Report generation**, **Report sending**
 and **Principal API**, each its own address (`?tab=`) so each works without
 script; while photo capture is on, any Contact also has **Photo links**. A
 tab's save returns to that tab with its notice; **Save contact** returns to
@@ -147,7 +147,13 @@ the Contacts list.
   Pause or Resume, Replace link, Retire link), its saved addresses and its
   link defaults ([photo-capture](photo-capture.md)).
 
-### Sending rules
+### Report sending
+
+The addressee is the Principal's name and address or typed lines. The
+Principal mode has separate FAO The Court ticks for the report (on by
+default) and fee note (off by default). Typed lines print as entered, with
+blank lines removed. The image pack never adds an FAO line. The setting has
+its own save above the sending rules.
 
 The tab edits a Principal's report sending rules; what each fact and action
 means at send is in [reports-and-sending](reports-and-sending.md).
@@ -491,8 +497,9 @@ Reports are counted by sending, never by Generate; Reports sent and Re-send
 are defined in the [glossary](../../CONTEXT.md), and the Work Centre counts
 the same way ([work-centre](work-centre.md)).
 
-- A report is one work's report: an Inspection report, or the Audit report
-  of a standalone Audit or of an Inspection + Audit Case, which has two.
+- A report is one work's report: an Inspection report, or an Audit report
+  (one on an unpaired standalone Audit, two on a paired standalone Audit or
+  an Inspection + Audit Case).
 - A report counts once in Reports sent, at the first Pegasus report e-mail
   that carried it, seen in Sent Items; one e-mail carrying both is a send of
   each. Each later send is a Re-send. Generating again changes nothing.
@@ -508,20 +515,24 @@ the same way ([work-centre](work-centre.md)).
 - **Engineer activity** (Engineers): queries per person (a dispute or
   amendment request is a query), credited to the Case's assigned Engineer;
   reports sent, split Inspection and Audit; re-sends; each send credited to
-  its sender. Turnaround runs from the instruction's receipt to each first send; for
-  Audit work it runs from when that work began (Create audit, on an
-  Inspection + Audit Case).
+  its sender. Turnaround runs from the instruction's receipt to each first
+  send; for a created Audit work it runs from when that work began (Create
+  audit, on an Inspection + Audit or paired standalone Audit Case).
   Automation's sends are their own row. **Person** narrows this report, its
   CSV and its workbook sheet only.
 - **Reports by Principal** and **By month** (Principals): reports sent,
   re-sends and agreed fees per Principal, and per Principal and London
   month for invoicing; a Principal with no send is left out. **Work** (All,
   Inspection, Audit) picks the figures shown; the CSVs and workbook keep
-  every total with its Inspection and Audit columns.
+  every total with its Inspection and Audit columns. Both reports of a
+  paired standalone Audit count in Audit sends, re-sends and agreed fees.
 - **Outcomes** (Principals): reports sent by the outcome each carried
   (Repairable, Total loss, Cash in lieu, Contract repair), adding up to
   Reports sent, and the Audit reports that Agrees or Differs with the report
-  they review. **Turnaround**: each Principal's average time to first send.
+  they review (the third-party original report for a standalone Audit's
+  primary work; Collision Engineers' primary work for a created Audit work
+  on an Inspection + Audit or paired standalone Audit Case). **Turnaround**:
+  each Principal's average time to first send.
 - **Queues**: now, whatever the period: Cases held and open Triages per
   Principal with the oldest of each, and open Unidentified items with the
   oldest; with none, "Nothing is currently held."
@@ -544,15 +555,20 @@ One row per report, open or closed, as a CSV or a one-sheet workbook.
   one is refused; a failed read refuses the download.
 - An Inspection + Audit Case has two rows, Inspection then Audit, named by
   **Report**; the Audit's row is listed before Create audit, its report
-  cells blank. The Case's own facts (Case/PO, Principal, Case type,
-  Received date, Stage, Assigned engineer) are on each row; **Audit
-  reference** is on the Audit row only; each report's measures and claim,
-  vehicle and party details are its own. Case-wide counts read N/A on an
-  Inspection + Audit Case's Audit row, so a total counts each Case once.
+  cells blank. A standalone Audit Case has one Audit row before Create audit
+  and two Audit rows afterwards, its primary Audit then its `ap.` second
+  Audit. The Case's own facts (Case/PO, Principal, Case type, Received date,
+  Stage, Assigned engineer) are on each row; **Audit reference** is on the
+  created Audit work's row only (`a.` on Inspection + Audit, `ap.` on a
+  paired standalone Audit); each report's measures and claim, vehicle and
+  party details are its own. Case-wide counts read N/A on a created Audit
+  work's row, so a total counts each Case once.
 - **N/A** means the column does not apply; blank means nothing is recorded
-  yet. **Original firm** and **Original outcome** are the reviewed
-  report's (on an Inspection + Audit Case, Collision Engineers Ltd and the
-  Inspection's); **Audit agrees with original** reads Agrees or Differs.
+  yet. **Original firm** and **Original outcome** are the reviewed report's
+  (the third-party assessor and original outcome on a standalone Audit's
+  primary row; Collision Engineers Ltd and the primary work's outcome on an
+  Inspection + Audit Case's Audit row or a paired standalone Audit's second
+  Audit row); **Audit agrees with original** reads Agrees or Differs.
 - **Outcome** is the work's outcome now; a salvage category of N/A reads
   **Not categorised**; **Agreed fee** is the first send's, blank until sent;
   **Repair cost** and **Sign-off engineer** are the latest confirmed

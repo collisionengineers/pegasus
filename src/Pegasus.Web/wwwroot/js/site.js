@@ -3523,3 +3523,111 @@ window.pegasusPreferences = (function () {
         }
     });
 })();
+
+// The 75-second lead-in gives the shell's 60-second poll time to learn a
+// schedule before its first warning. Only a fresh visible-tab answer renders.
+(function () {
+    'use strict';
+    var region = document.querySelector('[data-toast-region]');
+    if (!region || typeof window.fetch !== 'function') { return; }
+    var marks = [900, 600, 300, 240, 180, 120, 60];
+    var id = null, deadline = 0, wallDeadline = 0, starts = 0, wallStarts = 0;
+    var clockMono = 0, clockWall = 0, duration = 0, shown = null;
+    var notice = null, label = null, timer = 0, interval = 0, stopped = false, sequence = 0;
+    function dismissed(mark) {
+        try { return window.sessionStorage.getItem('pegasus.shutdown.' + id) === String(mark); }
+        catch (error) { return false; }
+    }
+    function remove() {
+        if (notice) { notice.remove(); notice = null; label = null; }
+    }
+    function tick() {
+        window.clearTimeout(timer);
+        if (document.hidden) { return; }
+        var now = performance.now(), wall = Date.now();
+        if (!id) { remove(); return; }
+        if (Math.abs((now - clockMono) - (wall - clockWall)) > 3000) {
+            id = null; remove(); ++sequence; poll(); return;
+        }
+        var seconds = Math.min(deadline - now, wallDeadline - wall) / 1000;
+        if (seconds <= 0) { remove(); id = null; return; }
+        var untilStart = Math.max(starts - now, wallStarts - wall);
+        if (untilStart > 0) {
+            remove();
+            timer = window.setTimeout(tick, Math.max(1, untilStart));
+            return;
+        }
+        var applicable = marks.filter(function (value) { return value * 1000 <= duration; });
+        var mark = applicable.find(function (value, index) {
+            return seconds <= value && (index === applicable.length - 1 || seconds > applicable[index + 1]);
+        });
+        if (mark && mark !== shown) {
+            remove();
+            shown = mark;
+            if (!dismissed(mark)) {
+                notice = document.createElement('div');
+                notice.className = 'toast toast--warning';
+                notice.setAttribute('role', 'status');
+                notice.setAttribute('data-dismissable', '');
+                label = document.createElement('strong');
+                notice.appendChild(label);
+                var close = document.createElement('button');
+                close.type = 'button';
+                close.className = 'dismiss';
+                close.setAttribute('data-dismiss', '');
+                close.setAttribute('aria-label', 'Dismiss');
+                close.addEventListener('click', function () {
+                    try { window.sessionStorage.setItem('pegasus.shutdown.' + id, String(mark)); }
+                    catch (error) { /* The in-page dismissal still works. */ }
+                });
+                close.appendChild(window.pegasusUi.glyph('icon-x', 'icon'));
+                notice.appendChild(close);
+                region.appendChild(notice);
+            }
+        }
+        if (notice && notice.isConnected && label) {
+            var minutes = Math.ceil(seconds / 60);
+            label.textContent = 'Pegasus is shutting down for maintenance in ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.');
+        }
+        var next = applicable.find(function (value) { return value < seconds; }) || 0;
+        var untilMark = seconds - next;
+        var untilMinute = seconds - (Math.ceil(seconds / 60) - 1) * 60;
+        timer = window.setTimeout(tick, Math.max(1, Math.min(untilMark, untilMinute) * 1000));
+    }
+    function poll() {
+        if (stopped || document.hidden) { return; }
+        var request = ++sequence;
+        var started = performance.now(), startedWall = Date.now();
+        window.fetch('/maintenance/shutdown-status', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' })
+            .then(function (response) {
+                if (request !== sequence || document.hidden) { return null; }
+                if (response.status === 401 || response.status === 403 || response.type === 'opaqueredirect') {
+                    stopped = true; id = null; remove(); window.clearTimeout(timer); window.clearInterval(interval); return null;
+                }
+                if (response.status === 204) { id = null; remove(); window.clearTimeout(timer); return null; }
+                return response.ok ? response.json() : null;
+            }).then(function (status) {
+                if (!status || request !== sequence || document.hidden) { return; }
+                if (status.id !== id) { id = status.id; shown = null; }
+                duration = status.durationMilliseconds;
+                // Use opposite conservative bounds: never show before SQL's
+                // start or after its end, even with network transit time.
+                clockMono = performance.now();
+                clockWall = Date.now();
+                starts = clockMono + status.untilStartMilliseconds;
+                wallStarts = clockWall + status.untilStartMilliseconds;
+                deadline = started + status.remainingMilliseconds;
+                wallDeadline = startedWall + status.remainingMilliseconds;
+                tick();
+            }).catch(function () { /* A failed poll does not extend the last deadline. */ });
+    }
+    document.addEventListener('visibilitychange', function () {
+        ++sequence;
+        window.clearTimeout(timer);
+        if (notice && notice.isConnected) { shown = null; }
+        remove();
+        if (!document.hidden) { poll(); }
+    });
+    interval = window.setInterval(poll, 60000);
+    poll();
+}());

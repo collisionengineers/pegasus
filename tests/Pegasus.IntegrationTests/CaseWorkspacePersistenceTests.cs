@@ -15,6 +15,7 @@ using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Intake;
 using Pegasus.Infrastructure.Persistence;
 using Harness = Pegasus.IntegrationTests.CaseDataCompletenessPersistenceTests.CaseDataHarness;
 
@@ -1233,13 +1234,12 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         AssessmentVocabulary.ReportDiscloseGuideSource,
         AssessmentVocabulary.ReportValuationCommentary,
         AssessmentVocabulary.ReportIncludeUnrelatedDamage,
-        AssessmentVocabulary.ReportFaoTheCourt,
         AssessmentVocabulary.ReportIncludeStatementOfTruth
     ];
 
     /// <summary>
     /// The Case page posts every switch as it drew it. A first save that
-    /// changes something else records no row for the five report content
+    /// changes something else records no row for the four report content
     /// switches (each drawn at the setting a Case with no row reads) and
     /// names none in its history line; a switch staff then change is recorded.
     /// </summary>
@@ -1267,7 +1267,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                     [AssessmentVocabulary.ReportDiscloseGuideSource] = "false",
                     [AssessmentVocabulary.ReportValuationCommentary] = "false",
                     [AssessmentVocabulary.ReportIncludeUnrelatedDamage] = "false",
-                    [AssessmentVocabulary.ReportFaoTheCourt] = "true",
                     [AssessmentVocabulary.ReportIncludeStatementOfTruth] = "true"
                 }, null, null),
                 ContinuesSession = true
@@ -1295,7 +1294,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                     [AssessmentVocabulary.ReportDiscloseGuideSource] = "true",
                     [AssessmentVocabulary.ReportValuationCommentary] = "false",
                     [AssessmentVocabulary.ReportIncludeUnrelatedDamage] = "false",
-                    [AssessmentVocabulary.ReportFaoTheCourt] = "false",
                     [AssessmentVocabulary.ReportIncludeStatementOfTruth] = "true"
                 }, null, null),
                 ContinuesSession = true
@@ -1303,7 +1301,6 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             CancellationToken.None);
 
         Assert.Equal("true", changed.Assessment.Field(AssessmentVocabulary.ReportDiscloseGuideSource)?.Value);
-        Assert.Equal("false", changed.Assessment.Field(AssessmentVocabulary.ReportFaoTheCourt)?.Value);
         Assert.Null(changed.Assessment.Field(AssessmentVocabulary.ReportValuationCommentary));
         Assert.Null(changed.Assessment.Field(AssessmentVocabulary.ReportIncludeUnrelatedDamage));
         Assert.Null(changed.Assessment.Field(AssessmentVocabulary.ReportIncludeStatementOfTruth));
@@ -2582,6 +2579,95 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     /// <summary>
+    /// Market research typed on the Case (the switch's Manual side) is
+    /// recorded by the same save that chooses it, and writes to the report
+    /// exactly what an AI market research basis writes: its Retail, no Trade
+    /// and the basis marker (operator, 7 December 2026: "We dont really want
+    /// to be affecting reports wording and changing that on this release").
+    /// The card is stored as typed research, never as AI.
+    /// </summary>
+    [Fact]
+    public async Task ATypedMarketResearchBasisWritesWhatAnAiResearchBasisWrites()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var initial = await harness.GetRequiredDataAsync();
+        var engineer = Engineer(harness);
+        var lease = await harness.AcquireLeaseAsync(initial.Version, engineer, "lease-typed-research-1");
+        var typed = new ValuationDetails(
+            ValuationSource.ManualMarketResearch, new DateOnly(2030, 5, 6), new TimeOnly(10, 30), null, 13_000m, null);
+
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "typed-research-save-1", engineer) with
+            {
+                Valuation = new(
+                    [typed],
+                    new ValuationCalculationSelection(Guid.Empty, false, null, [], 0m)
+                    {
+                        GuideSource = ValuationSource.ManualMarketResearch,
+                    },
+                    EngineerValue("13000"))
+            },
+            CancellationToken.None);
+
+        var fields = await AssessmentFieldsAsync(harness);
+        Assert.Equal("13000.00", fields[AssessmentVocabulary.ValueRetail].Value);
+        Assert.False(fields.ContainsKey(AssessmentVocabulary.ValueTrade));
+        Assert.Equal("true", fields[AssessmentVocabulary.ValueFromMarketResearch].Value);
+        Assert.Equal("13000.00", fields[AssessmentVocabulary.ValueEngineer].Value);
+        Assert.Equal(
+            ValuationPolicy.ReportValues(ValuationSource.AiMarketResearch, 13_000m, null)
+                .Where(value => value.Value is not null)
+                .ToDictionary(value => value.Key, value => value.Value, StringComparer.Ordinal),
+            fields
+                .Where(field => field.Key is AssessmentVocabulary.ValueRetail
+                    or AssessmentVocabulary.ValueTrade
+                    or AssessmentVocabulary.ValueFromMarketResearch)
+                .ToDictionary(field => field.Key, field => (string?)field.Value.Value, StringComparer.Ordinal));
+        Assert.DoesNotContain(
+            AssessmentPolicy.EvaluatePostReviewReadiness(saved.Assessment),
+            item => item.Field == AssessmentVocabulary.ValueTrade);
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var card = Assert.Single(
+                context.CaseValuations.Where(row => row.WorkId == harness.CaseId && row.Source != nameof(ValuationSource.EngineersValue)));
+            Assert.Equal(nameof(ValuationSource.ManualMarketResearch), card.Source);
+            Assert.Equal(13_000m, card.RetailValue);
+            Assert.Null(card.TradeValue);
+            Assert.Null(card.GuideMonth);
+        }
+
+        // A figure typed again replaces the one typed card; its history keeps
+        // the earlier figure.
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var again = await harness.AcquireLeaseAsync(saved.Version, engineer, "lease-typed-research-2");
+        await harness.WorkspaceStore.SaveAsync(
+            Request(harness, saved.Version, again.Token, "typed-research-save-2", engineer) with
+            {
+                Valuation = new(
+                    [typed with { RetailValue = 14_000m }],
+                    new ValuationCalculationSelection(Guid.Empty, false, null, [], 0m)
+                    {
+                        GuideSource = ValuationSource.ManualMarketResearch,
+                    },
+                    EngineerValue("14000"))
+            },
+            CancellationToken.None);
+
+        Assert.Equal("14000.00", (await AssessmentFieldsAsync(harness))[AssessmentVocabulary.ValueRetail].Value);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var card = Assert.Single(
+                context.CaseValuations.Where(row => row.WorkId == harness.CaseId && row.Source != nameof(ValuationSource.EngineersValue)));
+            Assert.Equal(14_000m, card.RetailValue);
+            var replaced = Assert.Single(
+                context.ActionHistory.Where(entry => entry.AggregateId == card.Id.ToString("D") && entry.EventKind == "valuation_replaced"));
+            Assert.Contains("13000", replaced.BeforeJson ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("14000", replaced.AfterJson ?? string.Empty, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// Choosing a card is a decision, so a Save that carries it while the
     /// Engineer's Value box no longer holds the calculated figure (the preview
     /// had not landed, or the box was typed over) is refused with a message and
@@ -3118,6 +3204,60 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Confirmed)
                 .Select(item => item.Value).SingleAsync());
         }
+    }
+
+    [Fact]
+    public async Task ALongReaderVersionPersistsReplaysIdempotentlyAndSupersedesOnChange()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(rows);
+            var existingCandidates = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var existingIds = existingCandidates.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => existingIds.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(existingCandidates);
+            await context.SaveChangesAsync();
+        }
+        var firstReaderVersion = MimeKitPdfPigOpenXmlIntakeSourceReader.ReaderVersion;
+        var nextReaderVersion = $"{firstReaderVersion};v2";
+        async Task<bool> OfferAsync(string readerVersion, long mileage)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var applied = await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, mileage, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "long-reader-document", "report",
+                    OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
+                    now, "AB12CDE", ReaderVersion: readerVersion), default);
+            await context.SaveChangesAsync();
+            return applied;
+        }
+
+        Assert.True(await OfferAsync(firstReaderVersion, 68000));
+        Assert.False(await OfferAsync(firstReaderVersion, 68000));
+        Assert.True(await OfferAsync(nextReaderVersion, 68500));
+        Assert.False(await OfferAsync(nextReaderVersion, 68500));
+
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var candidates = await after.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId
+            && item.SourceIdentity == "long-reader-document").ToListAsync();
+        Assert.Equal(2, candidates.Count);
+        Assert.All(candidates, item => Assert.InRange(item.Occurrence.Length, 1, WorkMileageModelConfiguration.OccurrenceMaxLength));
+        var earlier = Assert.Single(candidates, item => item.Value == 68000);
+        Assert.True(await after.WorkMileageDecisions.AnyAsync(item => item.CandidateId == earlier.Id
+            && item.Decision == "Replaced" && item.DecisionReason == "ReaderVersionChanged"));
+        Assert.Equal("68500", await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+            && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact)
+            .Select(item => item.Value).SingleAsync());
+        var longPolicyOccurrence = WorkMileageWriter.OccurrenceFor(
+            new WorkMileageOffer(MileageCandidateSource.Document, 68000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "long-policy-document", "report",
+                new string('p', 90), 1, now, "AB12CDE", ReaderVersion: firstReaderVersion));
+        Assert.InRange(longPolicyOccurrence.Length, 1, WorkMileageModelConfiguration.OccurrenceMaxLength);
     }
 
     [Theory]

@@ -56,7 +56,7 @@ internal sealed class EfCaseListQueries(IDbContextFactory<PegasusDbContext> cont
             .ToDictionaryAsync(work => work.CaseId, work => work.Id, cancellationToken);
 
         // Each report reads its own work's case data: the Case's own (primary)
-        // work, whose id is the Case's, and an Inspection + Audit Case's Audit.
+        // work, whose id is the Case's, and any created Audit work.
         var claimData = query.Needs.HasFlag(CaseListFacts.ClaimData) && query.ClaimFields.Count > 0
             ? await ClaimDataAsync(db, [.. caseIds, .. auditWorks.Values], query.ClaimFields, cancellationToken)
             : [];

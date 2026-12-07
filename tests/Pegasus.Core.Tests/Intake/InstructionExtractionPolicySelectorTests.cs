@@ -497,6 +497,37 @@ public sealed class InstructionExtractionPolicySelectorTests
         Assert.Equal(InstructionPolicySelectionOutcome.NotApplicable, lookalike.Outcome);
     }
 
+    /// <summary>
+    /// The inspection request headed "Total Claims Solutions" names Performance
+    /// Car Hire only in its footer, which is a story of its own (#2480): the
+    /// body's heading and labels select the profile, and no template variant.
+    /// </summary>
+    [Fact]
+    public void TheShippedPchProfileReadsTheTotalClaimsBodyBesideItsSeparateFooter()
+    {
+        var selector = new InstructionExtractionPolicySelector(
+            [new PchInstructionExtractionPolicy()]);
+        var read = new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [
+                new(IntakeEvidenceSource.DocumentContent, "pch.DOC",
+                    "URGENT NEW INSTRUCTION (Total Claims Solutions)\nVehicle Make: Volkswagen T-roc\n"
+                    + "Registration No: CH07TAE"),
+                new(IntakeEvidenceSource.DocumentContent, "pch.DOC, header and footer text",
+                    "Performance Car Hire, 1210 Centre Park Square, Warrington, WA1 1RU")
+            ],
+            [],
+            [],
+            RequiresOcr: false);
+
+        var selection = Select(selector, read);
+
+        Assert.Equal(InstructionPolicySelectionOutcome.Selected, selection.Outcome);
+        Assert.Equal("PCH", selection.Policy!.PrincipalCode);
+        Assert.Empty(selection.MatchedVariantKeys);
+        Assert.Equal("pch.DOC", Assert.Single(selection.InstructionContent).SourceLabel);
+    }
+
     [Fact]
     public void TheShippedQdosAndPchProfilesDoNotClaimEachOthersLetters()
     {
