@@ -570,6 +570,19 @@ public sealed class EfImageIntakeStore(
             {
                 return ManualGroupSettlementOutcome.Suppressed;
             }
+
+            // Once a group has reached Box holding (its Unidentified path
+            // started), settlement never discards it afterwards: it stays for
+            // staff so held Box files are never orphaned behind a discard.
+            var hasReachedHolding = await context.IntakeAssets.AsNoTracking()
+                .AnyAsync(
+                    asset => memberReceiptIds.Contains(asset.IntakeReceiptId)
+                        && asset.CustodyStatus != null,
+                    cancellationToken);
+            if (hasReachedHolding)
+            {
+                return ManualGroupSettlementOutcome.NotSettled;
+            }
         }
 
         if (group.ImageMatchDeclinedAtUtc is not null)
@@ -678,10 +691,14 @@ public sealed class EfImageIntakeStore(
     /// <summary>
     /// Finds one common non-archived Case that currently holds every hash in
     /// <paramref name="imageHashes"/> via currently-associated receipts
-    /// (<see cref="CurrentIntakeAssociations.LinkedReceiptIds"/>, excluding
+    /// (active <c>IntakeManualAssociations</c>, else <c>CaseIntakeLinks</c>
+    /// when no manual association row exists, excluding
     /// <paramref name="excludedReceiptIds"/>) whose filed document has not been
-    /// logically removed. Prefers a Case that also holds every hash in
-    /// <paramref name="allMemberHashes"/>.
+    /// logically removed. Reads all four predicates in ONE SQL statement so
+    /// the settlement transaction evaluates one consistent snapshot; a Case
+    /// archive, document removal, or automatic mail filing that commits in the
+    /// same instant is ordered after the decision. Prefers a Case that also
+    /// holds every hash in <paramref name="allMemberHashes"/>.
     /// </summary>
     internal static async Task<CaseHashCoverage?> FindCommonCaseCoverageAsync(
         PegasusDbContext context,
@@ -701,75 +718,59 @@ public sealed class EfImageIntakeStore(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var excluded = excludedReceiptIds.Distinct().ToArray();
-        var linkedReceiptIds = CurrentIntakeAssociations.LinkedReceiptIds(context);
-        var matchingReceipts = await context.IntakeReceipts.AsNoTracking()
-            .Where(item => requiredAll.Contains(item.SourceHash)
-                && !excluded.Contains(item.Id)
-                && linkedReceiptIds.Contains(item.Id))
-            .Select(item => new { item.Id, item.SourceHash })
-            .ToArrayAsync(cancellationToken);
-        if (matchingReceipts.Length == 0)
-        {
-            return null;
-        }
 
-        var associations = await CurrentIntakeAssociations.ReadAsync(
-            context,
-            matchingReceipts.Select(item => item.Id).ToArray(),
-            cancellationToken);
-        var candidateCaseIds = associations.Current.Values
-            .Select(item => item.CaseId)
+        var manualPairs =
+            from receipt in context.IntakeReceipts.AsNoTracking()
+            join manual in context.IntakeManualAssociations.AsNoTracking()
+                on receipt.Id equals manual.IntakeReceiptId
+            where requiredAll.Contains(receipt.SourceHash)
+                && !excluded.Contains(receipt.Id)
+                && manual.IsActive
+            select new { manual.CaseId, receipt.SourceHash };
+
+        var acceptedPairs =
+            from receipt in context.IntakeReceipts.AsNoTracking()
+            join accepted in context.CaseIntakeLinks.AsNoTracking()
+                on receipt.Id equals accepted.IntakeReceiptId
+            where requiredAll.Contains(receipt.SourceHash)
+                && !excluded.Contains(receipt.Id)
+                && !context.IntakeManualAssociations.Any(manual => manual.IntakeReceiptId == receipt.Id)
+            select new { accepted.CaseId, receipt.SourceHash };
+
+        var coveredPairs = await manualPairs
+            .Concat(acceptedPairs)
+            .Where(pair =>
+                !context.CaseWorkflows.Any(workflow =>
+                    workflow.CaseId == pair.CaseId && workflow.ArchivedAtUtc != null)
+                && (!context.Set<CaseDocumentEntity>().Any(document =>
+                        document.CaseId == pair.CaseId
+                        && context.Set<DocumentVersionEntity>().Any(version =>
+                            version.DocumentId == document.Id
+                            && version.Sha256 == pair.SourceHash))
+                    || context.Set<CaseDocumentEntity>().Any(document =>
+                        document.CaseId == pair.CaseId
+                        && context.Set<DocumentVersionEntity>().Any(version =>
+                            version.DocumentId == document.Id
+                            && version.Sha256 == pair.SourceHash
+                            && version.IsCurrent
+                            && !version.IsLogicallyRemoved))))
             .Distinct()
-            .ToArray();
-        if (candidateCaseIds.Length == 0)
-        {
-            return null;
-        }
-
-        var archivedCaseIds = (await context.CaseWorkflows.AsNoTracking()
-            .Where(workflow => candidateCaseIds.Contains(workflow.CaseId) && workflow.ArchivedAtUtc != null)
-            .Select(workflow => workflow.CaseId)
-            .ToArrayAsync(cancellationToken))
-            .ToHashSet();
-        var nonArchivedCaseIds = candidateCaseIds
-            .Where(caseId => !archivedCaseIds.Contains(caseId))
-            .ToArray();
-        if (nonArchivedCaseIds.Length == 0)
-        {
-            return null;
-        }
-
-        var documentStates = await (
-            from document in context.Set<CaseDocumentEntity>().AsNoTracking()
-            join version in context.Set<DocumentVersionEntity>().AsNoTracking()
-                on document.Id equals version.DocumentId
-            where nonArchivedCaseIds.Contains(document.CaseId)
-                && requiredAll.Contains(version.Sha256)
-            select new { document.CaseId, version.Sha256, version.IsCurrent, version.IsLogicallyRemoved })
             .ToArrayAsync(cancellationToken);
-        var removedHashesByCase = documentStates
-            .GroupBy(item => (item.CaseId, Hash: item.Sha256.ToLowerInvariant()))
-            .Where(group => !group.Any(item => item.IsCurrent && !item.IsLogicallyRemoved))
-            .Select(group => group.Key)
-            .ToHashSet();
+        if (coveredPairs.Length == 0)
+        {
+            return null;
+        }
 
         var hashesByCase = new Dictionary<Guid, HashSet<string>>();
-        foreach (var match in matchingReceipts)
+        foreach (var pair in coveredPairs)
         {
-            if (!associations.Current.TryGetValue(match.Id, out var current)
-                || archivedCaseIds.Contains(current.CaseId)
-                || removedHashesByCase.Contains((current.CaseId, match.SourceHash.ToLowerInvariant())))
-            {
-                continue;
-            }
-
-            if (!hashesByCase.TryGetValue(current.CaseId, out var set))
+            if (!hashesByCase.TryGetValue(pair.CaseId, out var set))
             {
                 set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                hashesByCase[current.CaseId] = set;
+                hashesByCase[pair.CaseId] = set;
             }
 
-            set.Add(match.SourceHash);
+            set.Add(pair.SourceHash);
         }
 
         CaseHashCoverage? partialMatch = null;

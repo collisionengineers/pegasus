@@ -163,15 +163,22 @@ internal sealed class EfIntakeMutationStore(
         }));
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // Declared Case uploads can change manual duplicate coverage: acquire
-        // the fixed settlement application lock FIRST, before the Case/receipt
-        // lock or any table lock.
+        var manualChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.ManualUpload);
+        var isManualUpload = await context.IntakeReceipts.AsNoTracking()
+            .Where(item => item.Id == request.ReceiptId)
+            .Select(item => item.SourceChannel == manualChannel)
+            .SingleOrDefaultAsync(cancellationToken);
+        // Only manual-upload declared Case uploads take the settlement lock;
+        // WhatsApp bursts and photo-link uploads never contend on it.
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        await context.Database.AcquireExclusiveAppLockAsync(
-            transaction,
-            EfImageIntakeStore.ManualSettlementLockResource,
-            "The manual image intake settlement could not be serialized.",
-            cancellationToken);
+        if (isManualUpload)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(
+                transaction,
+                EfImageIntakeStore.ManualSettlementLockResource,
+                "The manual image intake settlement could not be serialized.",
+                cancellationToken);
+        }
         await AcquireCaseQueryLockAsync(
             context, transaction, request.CaseId, request.ReceiptId, cancellationToken);
         await EfIntakeReceiptStore.LockAsync(context, request.ReceiptId, cancellationToken);
