@@ -384,7 +384,7 @@
            are their switches (v45 A); the commentary's words are its field
            (v45 E). The Statement of truth closes the panel read-only, the
            guide sentence in its print place (v45 D, I). While the report
-           cannot be projected the settings hold the five switches alone
+           cannot be projected the settings hold the four switches alone
            (v45 B). The panel carries the sentence a wording change is refused
            with meanwhile, so the page's script knows that refusal. *@
         <div class="sub-panel wording" data-report-wording data-wording-refusal="@ReportWordingEdits.UnavailableOnPage">
@@ -545,7 +545,7 @@
             };
 
     // Whether a report content switch is on, as the Case records it: the
-    // court line and the statement until recorded off.
+    // statement of truth until recorded off.
     private bool SwitchOn(string path) =>
         CaseReportContentSwitches.IsOn(path, Model.AssessmentEditorValue(path));
 

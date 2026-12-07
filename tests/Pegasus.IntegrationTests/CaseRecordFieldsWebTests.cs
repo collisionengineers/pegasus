@@ -461,14 +461,12 @@ public sealed class CaseRecordFieldsWebTests
     }
 
     /// <summary>
-    /// Report wording's settings hold all five report switches, and Valuation
-    /// none (operator, 2 November 2026; v45). Include
-    /// statement of truth are ticked on a Case that never recorded them.
-    /// Unticking them posts their hidden "false" alone, which
-    /// the save records.
+    /// Report wording's settings hold the four report switches, and Valuation
+    /// none. The statement of truth is on until recorded off; unticking it
+    /// posts its hidden "false" alone, which the save records.
     /// </summary>
     [Fact]
-    public async Task ReportWordingSettingsOwnAllFiveReportSwitches()
+    public async Task ReportWordingSettingsOwnAllFourReportSwitches()
     {
         var store = new RecordingCaseDetailsStore
         {
