@@ -189,6 +189,7 @@ internal static class CaseDataSnapshotFactory
 
         AddPrincipalFact(snapshot, receipt, request, acceptedAtUtc);
         AddInstructionSuggestions(snapshot, receipt);
+        AddPickedMileage(snapshot, receipt, request.Actor.SubjectId, acceptedAtUtc);
         AddInspectionDate(snapshot, receipt, request.CaseType, acceptedAtUtc);
         AddClaimSource(snapshot, receipt, request, claimSource, acceptedAtUtc);
         AddRepairer(snapshot, receipt, request, repairer, acceptedAtUtc);
@@ -401,6 +402,40 @@ internal static class CaseDataSnapshotFactory
             fallbackSourceIdentity: actor.SubjectId);
     }
 
+    /// <summary>
+    /// A reading staff picked from Create Case's Mileage source list is
+    /// staff's choice (operator, 7 December 2026: nothing replaces a pick
+    /// automatically): the figure and its unit are confirmed by the person who
+    /// created the Case, over the reading's own provenance.
+    /// </summary>
+    private static readonly string[] PickedMileageFields =
+        [CaseDataFieldNames.VehicleMileage, CaseDataFieldNames.VehicleMileageUnit];
+
+    private static void AddPickedMileage(
+        CaseDataSnapshotEntity snapshot,
+        IntakeReceiptEntity receipt,
+        string actor,
+        DateTimeOffset acceptedAtUtc)
+    {
+        if (receipt.InstructionDraft is null
+            || EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson).FirstOrDefault(field =>
+                field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage) is not { PickedCandidate: not null })
+        {
+            return;
+        }
+
+        foreach (var fieldName in PickedMileageFields)
+        {
+            var fact = snapshot.Fields.SingleOrDefault(item => item.FieldName == fieldName
+                && item.ValueKind == CaseDataCodes.Fact);
+            if (fact is not null)
+            {
+                UpsertConfirmed(snapshot, fieldName, fact.ValueType, fact.Value, actor, acceptedAtUtc,
+                    fact.PolicyKey, fact.PolicyVersion);
+            }
+        }
+    }
+
     private static void AddInstructionSuggestions(
         CaseDataSnapshotEntity snapshot,
         IntakeReceiptEntity receipt)
@@ -444,7 +479,15 @@ internal static class CaseDataSnapshotFactory
         AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.ClaimantContactNumber, CaseDataCodes.Text, draft.ClaimantContactNumber);
         AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.ClaimantAddress, CaseDataCodes.Text, draft.ClaimantAddress);
         AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VatStatus, CaseDataCodes.Text, draft.VatStatus);
-        AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, draft.VehicleMileageUnit);
+        var mileageField = fields.SingleOrDefault(
+            field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
+        // A picked reading's unit is the one it printed, not the draft's.
+        var mileagePicked = mileageField?.PickedCandidate is not null;
+        if (!mileagePicked)
+        {
+            AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, draft.VehicleMileageUnit);
+        }
+
         var addressField = fields.SingleOrDefault(
             field => field.ToCaseDataFieldName() == CaseDataFieldNames.InspectionAddress);
         var suggestedInspectionAddress = addressField?.SuggestedValue ?? draft.InspectionAddress;
@@ -481,9 +524,7 @@ internal static class CaseDataSnapshotFactory
         AddExtractedRepairerFact(snapshot, receipt, fields, CaseDataFieldNames.RepairerAddress);
         AddThirdPartyInsurer(snapshot, receipt, fields);
 
-        var mileageField = fields.SingleOrDefault(
-            field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
-        if (draft.VehicleMileageUnit is null
+        if ((draft.VehicleMileageUnit is null || mileagePicked)
             && mileageField?.SuggestedValue is { } suggestedMileage
             && DocumentMileage.UnitOf(suggestedMileage) is { } printedUnit)
         {
@@ -923,7 +964,16 @@ internal static class CaseDataSnapshotFactory
                 $"The accepted intake field '{fieldName}' has no unambiguous source provenance.");
         }
 
-        var candidate = field.Candidates.Count == 1
+        // A reading staff picked is named by its place, never found again by
+        // value (two documents may print the same figure). A place that no
+        // longer names the picked reading means the item changed after the
+        // pick: the acceptance is refused as for any changed item.
+        var candidate = field.PickedCandidate is { } picked
+            ? picked >= 0 && picked < field.Candidates.Count
+                && string.Equals(field.Candidates[picked].Value, field.SuggestedValue, StringComparison.OrdinalIgnoreCase)
+                    ? field.Candidates[picked]
+                    : throw new IntakeVersionConflictException()
+            : field.Candidates.Count == 1
             ? field.Candidates[0]
             : field.Candidates.FirstOrDefault(item =>
                 string.Equals(item.Value, field.SuggestedValue, StringComparison.OrdinalIgnoreCase))
@@ -955,6 +1005,43 @@ internal static class CaseDataSnapshotFactory
             PolicyKey = hasExtractionPolicy ? receipt.ExtractionPolicyKey! : snapshot.CompletenessPolicyKey,
             PolicyVersion = hasExtractionPolicy ? receipt.ExtractionPolicyVersion!.Value : snapshot.CompletenessPolicyVersion
         });
+    }
+
+    /// <summary>
+    /// The readings a new Case keeps from its intake's Mileage source list
+    /// (<see cref="IntakeMileageReadings.Offered"/>): every line offered but
+    /// the one the accepted figure stands on unpicked. A picked line is kept
+    /// and marked, so the staff choice can name it.
+    /// </summary>
+    internal static IReadOnlyList<CreationMileageReading> CreationMileageReadings(
+        IntakeReceiptEntity receipt,
+        IReadOnlyList<IntakeAssetRecord> assets,
+        int? pickedPosition)
+    {
+        var field = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)
+            .FirstOrDefault(item => string.Equals(item.Name, "Vehicle mileage", StringComparison.Ordinal));
+        if (field is null)
+        {
+            return [];
+        }
+
+        var offered = IntakeMileageReadings.Offered(field.Candidates, assets);
+        var picked = pickedPosition is { } position ? offered.LineOf(position)?.Position : null;
+        var standing = picked is null && IntakeMileageReadings.SuggestedPosition(field) is { } suggested
+            && receipt.InstructionDraft?.VehicleMileage is { } figure
+            && offered.LineOf(suggested) is { } line && line.Value == figure
+                ? line.Position
+                : (int?)null;
+        return offered.Readings
+            .Where(reading => reading.Position != standing)
+            .Select(reading => new CreationMileageReading(
+                SourceKindOf(reading.Candidate.Source),
+                $"{reading.Candidate.Source}:{reading.Candidate.SourceLabel}",
+                reading.Value,
+                reading.Unit,
+                reading.Qualifier,
+                reading.Position == picked))
+            .ToList();
     }
 
     private static string SourceKindOf(IntakeEvidenceSource source) => source switch

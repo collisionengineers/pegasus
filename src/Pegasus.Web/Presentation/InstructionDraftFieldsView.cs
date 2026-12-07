@@ -68,7 +68,7 @@ public sealed record InstructionDraftFieldsView(
     /// <see cref="MileageReading.Position"/> is the reading's place in the
     /// receipt's stored readings, which the server reads the figure from.
     /// </summary>
-    public IReadOnlyList<MileageReading> MileageReadings => ReadMileage().Readings;
+    public IReadOnlyList<MileageReading> MileageReadings => Lines();
 
     /// <summary>
     /// The reading the list stands on: after a post, what was posted (Custom
@@ -88,84 +88,42 @@ public sealed record InstructionDraftFieldsView(
         get
         {
             var mileage = MileageField;
-            if (mileage is null || mileage.Candidates.Count == 0)
-            {
-                return null;
-            }
-
-            var selected = mileage.Candidates.Count == 1
-                ? 0
-                : mileage.Candidates.ToList().FindIndex(candidate =>
-                    string.Equals(candidate.Value, mileage.SuggestedValue, StringComparison.OrdinalIgnoreCase));
-            if (selected < 0
+            if (mileage is null
+                || IntakeMileageReadings.SuggestedPosition(mileage) is not { } selected
                 || InstructionDraftFields.MileageValue(mileage.Candidates[selected]) is not { } figure
                 || Draft?.VehicleMileage != figure)
             {
                 return null;
             }
 
-            return ReadMileage().Kept.TryGetValue(selected, out var kept) ? kept : null;
+            return ReadMileage().LineOf(selected)?.Position;
         }
     }
 
-    /// <summary>
-    /// The readings offered, and for each reading offered or folded into an
-    /// earlier line of the same document and figure, the line's position.
-    /// </summary>
-    private (List<MileageReading> Readings, Dictionary<int, int> Kept) ReadMileage()
+    /// <summary>The readings offered (<see cref="IntakeMileageReadings.Offered"/>), as lines.</summary>
+    private IntakeMileageReadingList ReadMileage()
     {
-        List<MileageReading> readings = [];
-        Dictionary<int, int> kept = [];
         var mileage = MileageField;
-        if (!OffersMileageReadings || mileage is null)
+        return !OffersMileageReadings || mileage is null
+            ? new IntakeMileageReadingList([], new Dictionary<int, int>())
+            : IntakeMileageReadings.Offered(mileage.Candidates, Assets ?? []);
+    }
+
+    private IReadOnlyList<MileageReading> Lines() => ReadMileage().Readings
+        .Select(reading =>
         {
-            return (readings, kept);
-        }
-
-        Dictionary<(IntakeEvidenceSource, Guid?, string?, long, Pegasus.Core.Vehicle.VehicleMileageUnit), int> lines = [];
-        IReadOnlyList<IntakeAssetRecord> assets = Assets ?? [];
-        for (var position = 0; position < mileage.Candidates.Count; position++)
-        {
-            var candidate = mileage.Candidates[position];
-            if (candidate.Source is IntakeEvidenceSource.StaffCorrection or IntakeEvidenceSource.SystemDefault
-                || DocumentMileage.ReadPrinted(candidate.Value) is not { Value: > 0 } printed
-                || printed.Qualifier is not (Pegasus.Core.Vehicle.MileageCandidateQualifier.Reading
-                    or Pegasus.Core.Vehicle.MileageCandidateQualifier.Estimated
-                    or Pegasus.Core.Vehicle.MileageCandidateQualifier.Extrapolated
-                    or Pegasus.Core.Vehicle.MileageCandidateQualifier.Researched))
-            {
-                continue;
-            }
-
-            var unit = printed.Unit == "kilometres"
-                ? Pegasus.Core.Vehicle.VehicleMileageUnit.Kilometres
-                : Pegasus.Core.Vehicle.VehicleMileageUnit.Miles;
-            var document = IntakeSourceLabels.DocumentOf(assets, candidate.Source, candidate.SourceLabel);
-            // One line per document and figure: the document is the receipt's
-            // asset, never its name, and a figure is its number and unit.
-            var key = (candidate.Source, document?.Id, document is null ? candidate.SourceLabel : null, printed.Value, unit);
-            if (lines.TryGetValue(key, out var earlier))
-            {
-                kept[position] = earlier;
-                continue;
-            }
-
-            var word = candidate.Source == IntakeEvidenceSource.PrincipalDeclaration
+            var word = reading.Candidate.Source == IntakeEvidenceSource.PrincipalDeclaration
                 ? OperatorLabels.SourceTagWord.PrincipalApi.Word
                 : OperatorLabels.SourceTagWord.Extracted.Word;
-            var fileName = document?.FileName;
-            lines[key] = position;
-            kept[position] = position;
-            readings.Add(new(
-                position,
-                CaseWorkspaceLabels.Vehicle.MileageSourceLine(word, fileName, printed.Value, unit, printed.Qualifier),
-                printed.Value,
-                CaseWorkspaceLabels.Vehicle.MileageUnitWord(unit),
-                printed.Qualifier));
-        }
-
-        return (readings, kept);
-    }
+            return new MileageReading(
+                reading.Position,
+                CaseWorkspaceLabels.Vehicle.MileageSourceLine(
+                    word, reading.Document?.FileName, reading.Value, reading.Unit, reading.Qualifier),
+                reading.Value,
+                CaseWorkspaceLabels.Vehicle.MileageUnitWord(reading.Unit),
+                reading.Qualifier);
+        })
+        .ToList();
 
     private InstructionReviewField? MileageField =>
         ExtractedFields.FirstOrDefault(item => string.Equals(item.Name, MileageFieldName, StringComparison.Ordinal));

@@ -753,12 +753,18 @@ public sealed record InstructionFieldCandidate(
     public string SourceValue => RawValue ?? Value;
 }
 
+/// <param name="PickedCandidate">
+/// The place in <paramref name="Candidates"/> of the reading staff picked
+/// from Create Case's Mileage source list, so the new Case records the pick
+/// as staff's over that reading's provenance. Null when nothing was picked.
+/// </param>
 public sealed record InstructionReviewField(
     string Name,
     string? SuggestedValue,
     IReadOnlyList<InstructionFieldCandidate> Candidates,
     bool IsDefaulted,
-    bool HasConflict)
+    bool HasConflict,
+    int? PickedCandidate = null)
 {
     /// <summary>
     /// The existing case field this profile binds to its typed instruction
