@@ -3991,10 +3991,11 @@
                 });
             }
 
-            // The calculator as it stood before a figure typed on the Manual
-            // card chose it, so clearing that figure puts it all back.
-            var typedChoice = null;
-            function standing() {
+            // The calculator as it stood before a figure typed on a Manual card
+            // not recorded yet chose it, so clearing that figure before any
+            // save puts it all back. A section drawn afresh starts without it.
+            var manualTyped = null;
+            function beforeManualTyping() {
                 var box = section.querySelector('[data-valuation-value="engineer"]');
                 return {
                     radio: section.querySelector('[data-valuation-basis]:checked'),
@@ -4008,7 +4009,7 @@
                     preview: host ? host.innerHTML : null
                 };
             }
-            function putBack(before) {
+            function restoreBeforeManualTyping(before) {
                 window.clearTimeout(timer);
                 if (inFlight) { inFlight.abort(); inFlight = null; }
                 busy(false);
@@ -4140,13 +4141,17 @@
                     if (typing && event.isTrusted) {
                         if (parseFloat(typed.value) > 0) {
                             if (typing !== chosenCard()) {
-                                var before = standing();
+                                // Only a card not recorded yet (it has no Basis
+                                // radio) is put back when cleared; a recorded
+                                // card's figure clears as any recorded card's.
+                                var unrecorded = !typing.querySelector('[data-valuation-basis]');
+                                var standingBefore = unrecorded ? beforeManualTyping() : null;
                                 use(typing);
-                                typedChoice = { card: typing, before: before };
+                                manualTyped = unrecorded ? { card: typing, before: standingBefore } : null;
                             }
-                        } else if (typedChoice && typedChoice.card === typing && typed.value.trim() === '') {
-                            putBack(typedChoice.before);
-                            typedChoice = null;
+                        } else if (manualTyped && manualTyped.card === typing && typed.value.trim() === '') {
+                            restoreBeforeManualTyping(manualTyped.before);
+                            manualTyped = null;
                             return;
                         }
                     }
