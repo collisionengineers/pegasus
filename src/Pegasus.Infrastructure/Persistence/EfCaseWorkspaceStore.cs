@@ -203,7 +203,7 @@ public sealed class EfCaseWorkspaceStore(
             CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now, staffMileageEdited);
             if (staffMileageEdited)
             {
-                await WorkMileageWriter.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now, cancellationToken);
+                await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now, cancellationToken);
             }
             if (movesCase)
             {
