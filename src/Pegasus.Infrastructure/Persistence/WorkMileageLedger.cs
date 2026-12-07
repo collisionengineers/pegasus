@@ -45,6 +45,25 @@ internal sealed class WorkMileageLedger(
         return new(context, workId, candidates, decisions);
     }
 
+    internal static async Task<WorkMileageLedger> LoadStoredDecisionsAsync(
+        PegasusDbContext context, Guid workId, List<WorkMileageCandidateEntity> candidates,
+        Guid[] candidateIds, CancellationToken cancellationToken)
+    {
+        List<WorkMileageDecisionEntity> decisions = candidateIds.Length == 0 ? []
+            : await context.WorkMileageDecisions.AsNoTracking()
+                .Where(item => candidateIds.Contains(item.CandidateId))
+                .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
+        return new(context, workId, candidates, decisions);
+    }
+
+    internal WorkMileageDecisionEntity? LatestStoredOrLocal(Guid candidateId)
+    {
+        var stored = decisions.Find(item => item.CandidateId == candidateId);
+        var local = context.WorkMileageDecisions.Local.Where(item => item.CandidateId == candidateId)
+            .OrderByDescending(item => item.Sequence).FirstOrDefault();
+        return local is not null && (stored is null || local.Sequence > stored.Sequence) ? local : stored;
+    }
+
     // Snapshot copies read committed source rows only, in the original query order.
     internal static async Task<WorkMileageLedger> LoadPersistedAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)

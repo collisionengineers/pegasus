@@ -497,19 +497,16 @@ internal static class WorkMileageWriter
             return;
         }
 
-        var allCandidates = await context.WorkMileageCandidates
-            .Where(item => item.WorkId == snapshot.WorkId).ToListAsync(cancellationToken);
-        allCandidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == snapshot.WorkId
-            && !allCandidates.Exists(existing => existing.Id == item.Id)));
+        var allCandidates = await WorkMileageLedger.LoadCandidatesAsync(context, snapshot.WorkId,
+            ordered: false, cancellationToken, tracked: true);
         // A work with no candidate records predates the ladder: dev leaves its
         // mileage and unit alone when the registration is corrected.
         if (allCandidates.Count == 0) return;
         var candidates = allCandidates.Where(item => item.SourceKind != nameof(MileageCandidateSource.Staff)).ToList();
         var candidateIds = candidates.Select(item => item.Id).ToArray();
-        List<WorkMileageDecisionEntity> storedDecisions = candidateIds.Length == 0 ? []
-            : await context.WorkMileageDecisions.AsNoTracking()
-                .Where(item => candidateIds.Contains(item.CandidateId))
-                .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
+        var ledger = await WorkMileageLedger.LoadStoredDecisionsAsync(context, snapshot.WorkId,
+            allCandidates, candidateIds, cancellationToken);
+        var storedDecisions = ledger.Decisions;
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(
             context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken);
         var acceptedAtCorrection = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
@@ -525,9 +522,9 @@ internal static class WorkMileageWriter
             {
                 continue;
             }
-            var last = LatestDecision(candidate.Id);
+            var last = ledger.LatestStoredOrLocal(candidate.Id);
             if (last?.Decision == "Withdrawn") continue;
-            context.WorkMileageDecisions.Add(new()
+            ledger.StageDecision(new()
             {
                 Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = (last?.Sequence ?? 0) + 1,
                 CheckOutcome = last?.CheckOutcome ?? MileageCheckOutcome.NotCheckedYet.ToString(),
@@ -550,9 +547,9 @@ internal static class WorkMileageWriter
             foreach (var candidate in candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
                 || !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)))
             {
-                var last = LatestDecision(candidate.Id);
+                var last = ledger.LatestStoredOrLocal(candidate.Id);
                 if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)) continue;
-                context.WorkMileageDecisions.Add(new()
+                ledger.StageDecision(new()
                 {
                     Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = last.Sequence + 1,
                     CheckOutcome = last.CheckOutcome, CheckReason = last.CheckReason, CheckVerdict = last.CheckVerdict,
@@ -589,7 +586,7 @@ internal static class WorkMileageWriter
                     context.CaseDataFields.Remove(field);
                     snapshot.Fields.Remove(field);
                 }
-                RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.DifferentRegistration, now);
+                ledger.RecordEmpty(MileageDecisionReason.DifferentRegistration, now);
                 await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, snapshot.Work.CaseId, snapshot.WorkId,
                     CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
             }
@@ -626,7 +623,7 @@ internal static class WorkMileageWriter
             if (selected is not null)
             {
                 selectedLast = decisions.Find(item => item.CandidateId == selected.Id);
-                context.WorkMileageDecisions.Add(new()
+                ledger.StageDecision(new()
                 {
                     Id = Guid.NewGuid(), CandidateId = selected.Id, Sequence = (selectedLast?.Sequence ?? 0) + 1,
                     CheckOutcome = selectedLast?.CheckOutcome ?? MileageCheckOutcome.NotCheckedYet.ToString(),
@@ -646,7 +643,7 @@ internal static class WorkMileageWriter
             if (staffMileage is null
                 && CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null)
             {
-                RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.DifferentRegistration, now);
+                ledger.RecordEmpty(MileageDecisionReason.DifferentRegistration, now);
             }
             return;
         }
@@ -657,14 +654,6 @@ internal static class WorkMileageWriter
         if (staffUnit is null)
         {
             ApplySelected(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, chosen.Unit!);
-        }
-
-        WorkMileageDecisionEntity? LatestDecision(Guid candidateId)
-        {
-            var stored = storedDecisions.Find(item => item.CandidateId == candidateId);
-            var local = context.WorkMileageDecisions.Local.Where(item => item.CandidateId == candidateId)
-                .OrderByDescending(item => item.Sequence).FirstOrDefault();
-            return local is not null && (stored is null || local.Sequence > stored.Sequence) ? local : stored;
         }
 
         void ApplySelected(string name, string type, string value)
