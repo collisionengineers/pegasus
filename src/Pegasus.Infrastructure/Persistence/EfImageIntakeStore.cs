@@ -570,19 +570,6 @@ public sealed class EfImageIntakeStore(
             {
                 return ManualGroupSettlementOutcome.Suppressed;
             }
-
-            // Once a group has reached Box holding (its Unidentified path
-            // started), settlement never discards it afterwards: it stays for
-            // staff so held Box files are never orphaned behind a discard.
-            var hasReachedHolding = await context.IntakeAssets.AsNoTracking()
-                .AnyAsync(
-                    asset => memberReceiptIds.Contains(asset.IntakeReceiptId)
-                        && asset.CustodyStatus != null,
-                    cancellationToken);
-            if (hasReachedHolding)
-            {
-                return ManualGroupSettlementOutcome.NotSettled;
-            }
         }
 
         if (group.ImageMatchDeclinedAtUtc is not null)
@@ -601,6 +588,24 @@ public sealed class EfImageIntakeStore(
                 .AsSplitQuery()
                 .Where(item => memberReceiptIds.Contains(item.Id))
                 .ToArrayAsync(cancellationToken);
+        // Once a group has reached Box holding, settlement never discards it
+        // afterwards so held Box files are never orphaned behind a discard:
+        // - For full-group settlement (pre-holding / Unidentified write), ANY
+        //   held member blocks settlement so the group finishes for staff.
+        // - For image registration (!requireFullGroupCoverage), a held image
+        //   member blocks settlement, while a held unmatched non-image sibling
+        //   still allows suppressing duplicate image registration without
+        //   discarding the group.
+        var anyMemberHeld = memberReceipts.Any(item =>
+            item.Assets.Any(asset => !string.IsNullOrWhiteSpace(asset.CustodyStatus)));
+        var anyImageMemberHeld = memberReceipts
+            .Where(item => (originReceiptId.HasValue && item.Id == originReceiptId.Value)
+                || IsImageAutomationEligible(item, acceptedCaseId: null))
+            .Any(item => item.Assets.Any(asset => !string.IsNullOrWhiteSpace(asset.CustodyStatus)));
+        if (requireFullGroupCoverage ? anyMemberHeld : anyImageMemberHeld)
+        {
+            return ManualGroupSettlementOutcome.NotSettled;
+        }
         var hasCompleteRoster = group.Members.Count >= group.ExpectedMemberCount
             && group.Members.Count > 0
             && group.Members.All(member => !string.IsNullOrWhiteSpace(member.SourceHash));
@@ -641,7 +646,8 @@ public sealed class EfImageIntakeStore(
         // registration. An unmatched non-image sibling (such as an estimate)
         // stays open for staff while image registration/Unidentified is
         // suppressed.
-        if (hasCompleteRoster
+        if (!anyMemberHeld
+            && hasCompleteRoster
             && coverage.CoversAllMembers
             && (memberReceiptIds.Length == 0
                 || !await context.IntakeAllocationAttempts.AsNoTracking().AnyAsync(

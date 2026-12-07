@@ -1551,6 +1551,77 @@ public sealed class GroupedImageIntakeConcurrencyTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DuplicateManualGroupOfPlainPdfAndPhotoDiscardsWithZeroHoldingInEitherDeliveryOrder(
+        bool pdfDrainsFirst)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("DP26 PDF"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "DP26 PDF", pdfDrainsFirst ? "PDF-FIRST-01" : "PHOTO-FIRST-01");
+
+        var plainPdfBytes = IntakeTestEvidence.CreatePdf(
+            "Estimate summary with no vehicle registration for DP26 PDF.");
+        byte[] photoBytes = [.. TinyPngBytes, pdfDrainsFirst ? (byte)121 : (byte)122];
+
+        // File both the plain PDF and the photo onto the Case first.
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "plain-estimate.pdf", "application/pdf", plainPdfBytes,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+        var c2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c2.AntiforgeryToken, "vehicle.png", "image/png", photoBytes,
+            c2.ExternalReceiptToken, declaredCaseId: caseId));
+
+        // Submit the exact same two files as a bare manual group.
+        var gForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var gUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, gForm.AntiforgeryToken, gForm.ExternalReceiptToken,
+            [
+                ("plain-estimate.pdf", "application/pdf", plainPdfBytes),
+                ("vehicle.png", "image/png", photoBytes)
+            ]);
+        var groupId = Guid.Parse(gUpload.Location!.OriginalString.Split('/').Last());
+
+        Guid[] stagedIds;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+            stagedIds = group.Members.OrderBy(member => member.Ordinal).Select(member => member.StagedReceiptId).ToArray();
+            var dispatcher = new DispatchPendingIntakeWork(
+                scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                scope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+
+        var drainOrder = pdfDrainsFirst
+            ? new[] { stagedIds[0], stagedIds[1] }
+            : new[] { stagedIds[1], stagedIds[0] };
+        var holdingCounter = new SharedCounter();
+        foreach (var stagedId in drainOrder)
+        {
+            await using var drainScope = factory.Services.CreateAsyncScope();
+            var holdingSpy = new CountingHoldingCustody(
+                drainScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                holdingCounter);
+            var processIntake = CreateProcessIntakeWithHolding(drainScope.ServiceProvider, holdingSpy);
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+                drainScope.ServiceProvider, processIntake);
+            _ = await processor.ProcessAsync(stagedId, CancellationToken.None);
+        }
+
+        Assert.Equal(0, holdingCounter.Value);
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, groupId);
+    }
+
     [Fact]
     public async Task CaseEvidenceConcurrencySerializesCompetingUnlinkAndLinkWithRegistrationInBothCommitOrders()
     {

@@ -1330,6 +1330,19 @@ public sealed class ProcessQueuedIntake(
             return receipt;
         }
 
+        if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
+            && receipt.CurrentCaseId is null
+            && imageIntakeStore is not null
+            && ProcessIntake.RequiresHolding(receipt, promotion)
+            && await imageIntakeStore.TrySettleManualUploadAsync(
+                receipt.SourceIdentity,
+                ActionActor.SystemWorker(Pegasus.Core.ImageIntake.ImageIntakeAutomation.ActorId),
+                requireFullGroupCoverage: true,
+                cancellationToken))
+        {
+            return receipt;
+        }
+
         receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
         if (unidentifiedDestinations is not null)
         {
