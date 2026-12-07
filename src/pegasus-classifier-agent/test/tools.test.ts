@@ -676,6 +676,8 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.match(SystemPrompt, /Asking for it at a desk or from images does not make it an Audit/);
     assert.match(SystemPrompt, /audit or review another engineering firm's original report, attached or not/);
     assert.match(SystemPrompt, /ULA letter is an Audit of a garage's repair/);
+    assert.match(SystemPrompt, /Every inspection request from PCH \(Performance Car Hire, pch-ltd\.com\) is InspectionAndAudit/);
+    assert.match(SystemPrompt, /PCH's "Connexus Audit Report" request is Audit, with the original report attached or not/);
     assert.doesNotMatch(SystemPrompt, /never .* as Audit/i);
 
     const tools = createClassifierTools({
@@ -689,6 +691,7 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.ok(classify?.description);
     assert.match(classify.description, /desktop or from images does not make it an Audit/);
     assert.match(classify.description, /audit or review another firm's original report, attached or not/);
+    assert.match(classify.description, /for every PCH inspection request/);
     assert.doesNotMatch(classify.description, /never .* as Audit/i);
   });
 

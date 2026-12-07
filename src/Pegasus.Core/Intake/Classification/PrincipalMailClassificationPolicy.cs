@@ -46,11 +46,14 @@ namespace Pegasus.Core.Intake;
 ///
 /// Version 10 adds Parkers Solicitors' tell, its letter's instructing sentence
 /// to prepare a Desktop Report.
+///
+/// Version 11 types every PCH inspection request Inspection + Audit; PCH's
+/// Connexus Audit Report request stays a standalone Audit.
 /// </summary>
 public sealed partial class PrincipalMailClassificationPolicy(string principalCode) : IMailClassificationPolicy
 {
     public const string Key = "principal_mail_classification";
-    public const int Version = 10;
+    public const int Version = 11;
 
     private const string TriagePhrase = "Triage Only Request";
     private const string TriageSubjectPrefix = "Engineer Triage";
@@ -294,10 +297,21 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         // was selected from proves no work.
         var standaloneUlaAudit = PrincipalCode == UlaInstructionExtractionPolicy.SupportedPrincipalCode
             && texts.Length > 0;
-        var audit = standaloneUlaAudit
-            || (PrincipalCode == PchInstructionExtractionPolicy.SupportedPrincipalCode
-                && texts.Any(text => text.Contains("NEW INSTRUCTION (Connexus Audit Report)", StringComparison.OrdinalIgnoreCase)));
-        var creditRepair = PrincipalCode == PchInstructionExtractionPolicy.SupportedPrincipalCode
+        var isPch = PrincipalCode == PchInstructionExtractionPolicy.SupportedPrincipalCode;
+        // Each selected document is its own request. A Connexus Audit form's
+        // footer asks to inspect the vehicle it audits; it says nothing about
+        // another document's request in the same mail.
+        var requests = instructionContent
+            .GroupBy(fragment => InstructionExtractionPolicySelector.DocumentIdentity(fragment.SourceLabel), StringComparer.Ordinal)
+            .Select(document => document
+                .Select(fragment => StaffForwardBodyCleaner.SplitForwardedHeader(fragment.Text).Body)
+                .ToArray())
+            .Select(document => (Texts: document, IsAudit: standaloneUlaAudit
+                || (isPch && document.Any(text =>
+                    text.Contains("NEW INSTRUCTION (Connexus Audit Report)", StringComparison.OrdinalIgnoreCase)))))
+            .ToArray();
+        var audit = requests.Any(request => request.IsAudit);
+        var creditRepair = isPch
             && texts.Any(text => text.Contains("CREDIT REPAIR", StringComparison.OrdinalIgnoreCase)
                 && text.Contains("Inspection Request", StringComparison.OrdinalIgnoreCase));
         // DFD's tell is the title of its attached instruction form, "Engineer
@@ -306,7 +320,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         // desktop inspection; Countrywide's is the request its e-mail opens
         // with; Parkers Solicitors' is its letter's instructing sentence to
         // prepare a Desktop Report.
-        var inspection = creditRepair || (!audit && texts.Any(text =>
+        var inspection = creditRepair || requests.Where(request => !request.IsAudit).SelectMany(request => request.Texts).Any(text =>
             ExplicitInspectionRequestRegex().IsMatch(text)
             || (PrincipalCode == "DFD" && text.Contains("Engineer instruction request", StringComparison.OrdinalIgnoreCase))
             || (PrincipalCode == "FW" && text.Contains("New INSTRUCTIONS:", StringComparison.OrdinalIgnoreCase))
@@ -317,7 +331,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
             || (PrincipalCode == ParkersInstructionExtractionPolicy.SupportedPrincipalCode
                 && ParkersDesktopReportRegex().IsMatch(text))
             || (PrincipalCode == PhouseInstructionExtractionPolicy.SupportedPrincipalCode
-                && text.Contains("will be doing a DESKTOP INSPECTION", StringComparison.OrdinalIgnoreCase))));
+                && text.Contains("will be doing a DESKTOP INSPECTION", StringComparison.OrdinalIgnoreCase)));
         // In-Reply-To and References establish reply context and a RE: subject
         // is only the fallback. A RE: subject on a message that carries
         // neither header does not stop an instruction that proves its work:
@@ -344,12 +358,14 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         if (audit && inspection)
         {
             return MailClassificationResult.Unclassified(predicates,
-                "Separate Audit and credit-repair requests compete; no work type is selected. Candidates: audit, inspection.", Key, Version);
+                "Separate Audit and inspection requests compete; no work type is selected. Candidates: audit, inspection_and_audit.", Key, Version);
         }
         return MailClassificationResult.Classified(
             MailCategory.NewInstruction,
             predicates, "The selected instruction explicitly identifies the requested work.", Key, Version,
-            audit ? CaseType.Audit : CaseType.Inspection,
+            // Every PCH inspection request is Inspection + Audit. Its Audit
+            // request is a standalone Audit, with the original report or not.
+            audit ? CaseType.Audit : isPch ? CaseType.InspectionAndAudit : CaseType.Inspection,
             // A ULA Audit has no original engineer's report to evaluate: its
             // work waits for the garage's estimate instead.
             audit && !standaloneUlaAudit ? EvaluateStandaloneAuditReport(readResult, instructionContent) : null);

@@ -155,6 +155,11 @@ the classifier takes Pegasus's own suggestion when there is one and supplies
 none itself. Nobody may type "Image Based Assessment" as an address; that
 mode comes only from an exact extracted instruction.
 
+**Case type.** An e-mail instruction's type comes from its Principal's tells
+([principals](principals.md#work-type)). Every PCH inspection request is
+Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
+with the original report or without it.
+
 **Other gates.** A Triage needs an established Principal and a known
 registration ([Triage](#triage)). A standalone Audit's missing original
 report is a Case requirement, not a gate ([cases](cases.md)). A Principal API
