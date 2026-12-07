@@ -32,7 +32,7 @@ public sealed partial class DetailsModel
     public IReadOnlyList<ImageIntakeSummary> MatchingUnassignedImageIntakes { get; private set; } = [];
 
     private async Task<IReadOnlyList<ImageIntakeSummary>> ReadMatchingUnassignedImageIntakesAsync(
-        CaseDetails details,
+        CasePageFrame details,
         CancellationToken cancellationToken)
     {
         if (details.Workflow.Archive is not null)

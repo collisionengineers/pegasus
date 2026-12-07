@@ -1692,7 +1692,7 @@ public sealed class AutomaticImageIntakeTests
                         VehicleCaptureFixture.Rows((ThirdPartyReportFields.Registration, printedRegistration)))));
         }
 
-        public IntakeReceipt Receipt { get; }
+        public IntakeReceipt Receipt { get; set; }
 
         public FakeEngine Engine { get; } = new();
 
