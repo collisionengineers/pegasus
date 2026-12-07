@@ -3283,6 +3283,44 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             decision => decision.CandidateId == item.Id && decision.Decision == "Held"));
     }
 
+    [Theory]
+    [InlineData("AB12CDE", true)]
+    [InlineData("BB22BBB", false)]
+    [InlineData(null, false)]
+    public async Task CorrectionWithdrawsOnlyAPickForTheOldRegistration(string? pickedRegistration, bool withdrawn)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var registration = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration && item.ValueKind == CaseDataCodes.Fact);
+        registration.Value = "BB22BBB";
+        var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+        mileage.ValueKind = CaseDataCodes.Confirmed;
+        mileage.ConfirmedByActor = "staff";
+        var picked = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+            SourceIdentity = "document", Occurrence = "reader", Value = 50000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = pickedRegistration, PolicyKey = "reader"
+        };
+        var staff = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Staff),
+            SourceIdentity = "staff", Occurrence = "pick", Value = 50000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = "staff", PickedCandidateId = picked.Id
+        };
+        context.WorkMileageCandidates.AddRange(picked, staff);
+        context.WorkMileageDecisions.AddRange(
+            new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = picked.Id, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" },
+            new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = staff.Id, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Standing", DecisionReason = nameof(MileageDecisionReason.StaffPicked) });
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", DateTimeOffset.UtcNow, default);
+        Assert.Equal(withdrawn, CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null);
+        Assert.Equal(withdrawn, context.WorkMileageDecisions.Local.Any(item => item.CandidateId == staff.Id && item.Decision == "Withdrawn"));
+        Assert.DoesNotContain(context.WorkMileageEmptyStates.Local, item => item.Reason == nameof(MileageDecisionReason.StaffCleared));
+    }
+
     [Fact]
     public void InstructionMileageDoesNotTreatTheInstructionPlateAsACompanionPlate()
     {
