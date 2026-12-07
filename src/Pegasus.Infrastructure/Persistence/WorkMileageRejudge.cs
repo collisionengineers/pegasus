@@ -48,20 +48,15 @@ internal static class WorkMileageRejudge
             }
         }
 
-        var stored = await context.WorkMileageCandidates.Where(item => item.WorkId == workId).ToListAsync(cancellationToken);
-        stored.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
-            && !stored.Exists(existing => existing.Id == item.Id)));
+        var stored = await WorkMileageLedger.LoadCandidatesAsync(context, workId, ordered: false, cancellationToken, tracked: true);
         var photoAssets = stored.Where(item => item.SourceKind is nameof(MileageCandidateSource.Dashboard) or nameof(MileageCandidateSource.UnlabelledPhoto))
             .Select(item => Guid.TryParse(item.SourceIdentity, out var id) ? id : Guid.Empty)
             .Where(id => id != Guid.Empty).ToArray();
         var unknownUnitAssets = (await context.DashboardMileageReadings.AsNoTracking()
             .Where(item => photoAssets.Contains(item.IntakeAssetId) && item.Unit == "Unknown")
             .Select(item => item.IntakeAssetId).ToListAsync(cancellationToken)).ToHashSet();
-        var ids = stored.Select(item => item.Id).ToArray();
-        var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => ids.Contains(item.CandidateId))
-            .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
-        history.AddRange(context.WorkMileageDecisions.Local.Where(item => ids.Contains(item.CandidateId)
-            && !history.Exists(existing => existing.Id == item.Id)));
+        var ledger = await WorkMileageLedger.LoadAsync(context, workId, stored, cancellationToken);
+        var history = ledger.Decisions;
         history.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
 
         var candidates = new List<WorkMileageCandidate>();
@@ -188,7 +183,7 @@ internal static class WorkMileageRejudge
                 && previous.CheckOutcome == candidate.Check.ToString()
                 && previous.ObservationId == checkObservation && previous.CheckVerdict == verdict
                 && previous.CheckReason == reason && previous.FloorMiles == floor && previous.CeilingMiles == ceiling) continue;
-            context.WorkMileageDecisions.Add(new()
+            ledger.StageDecision(new()
             {
                 Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = previous.Sequence + 1,
                 CheckOutcome = candidate.Check.ToString(), CheckVerdict = verdict, CheckReason = reason,
@@ -204,8 +199,7 @@ internal static class WorkMileageRejudge
             if (current is null) return;
             Clear(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer);
             if (staffUnit is null) Clear(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text);
-            context.WorkMileageEmptyStates.Add(new() { Id = Guid.NewGuid(), WorkId = workId,
-                Reason = decision.Reason.ToString(), RecordedAtUtc = now });
+            ledger.RecordEmpty(decision.Reason, now);
             return;
         }
         var selected = stored.Find(item => item.Id == decision.Standing.Id);

@@ -16,9 +16,10 @@ internal sealed class WorkMileageLedger(
     internal List<WorkMileageCandidateEntity> Candidates { get; } = candidates;
 
     internal static async Task<List<WorkMileageCandidateEntity>> LoadCandidatesAsync(
-        PegasusDbContext context, Guid workId, bool ordered, CancellationToken cancellationToken)
+        PegasusDbContext context, Guid workId, bool ordered, CancellationToken cancellationToken, bool tracked = false)
     {
-        var query = context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId);
+        var query = context.WorkMileageCandidates.Where(item => item.WorkId == workId);
+        if (!tracked) query = query.AsNoTracking();
         if (ordered) query = query.OrderBy(item => item.ObservedAtUtc).ThenBy(item => item.Id);
         var candidates = await query.ToListAsync(cancellationToken);
         candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
