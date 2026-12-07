@@ -3384,6 +3384,39 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task CopyPreservesPickOnlyAndRemapsTheStaffPick()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var original = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+            SourceIdentity = "copy-reading", Occurrence = "reader", Value = 50000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = "reader", PickOnly = true
+        };
+        var staff = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Staff),
+            SourceIdentity = "copy-staff", Occurrence = "pick", Value = 50000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = "staff", PickedCandidateId = original.Id
+        };
+        context.WorkMileageCandidates.AddRange(original, staff);
+        context.WorkMileageDecisions.AddRange(
+            new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = original.Id, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" },
+            new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = staff.Id, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Standing", DecisionReason = nameof(MileageDecisionReason.StaffPicked) });
+        await context.SaveChangesAsync();
+        await WorkMileageCandidateCopier.CopyAsync(context, harness.CaseId, harness.CaseId, default);
+        var copiedReading = Assert.Single(context.WorkMileageCandidates.Local,
+            item => item.SourceIdentity == "copy-reading" && item.Id != original.Id);
+        var copiedStaff = Assert.Single(context.WorkMileageCandidates.Local,
+            item => item.SourceIdentity == "copy-staff" && item.Id != staff.Id);
+        Assert.True(copiedReading.PickOnly);
+        Assert.Equal(copiedReading.Id, copiedStaff.PickedCandidateId);
+    }
+
+    [Fact]
     public void InstructionMileageDoesNotTreatTheInstructionPlateAsACompanionPlate()
     {
         InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE",
