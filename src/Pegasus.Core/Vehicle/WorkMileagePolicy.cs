@@ -33,7 +33,8 @@ public static class WorkMileagePolicy
         // The lead's provisional rule: labelled dashboards take precedence over
         // unlabelled photos, and same-kind readings must agree with each other.
         // Every source remains a separate retained candidate for provenance.
-        var allCandidates = candidates.ToList();
+        // D47: a reading stored only to be picked never fills, corroborates or conflicts.
+        var allCandidates = candidates.Where(item => !item.PickOnly).ToList();
         if (state.Standing is { } prior && IsPhoto(prior.Source) && allCandidates.All(item => item.Id != prior.Id))
             allCandidates.Add(prior);
         var photos = allCandidates.Where(item => IsPhoto(item.Source) && item.Value is > 0
@@ -217,7 +218,7 @@ public static class WorkMileagePolicy
         ? null
         : string.Concat(value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
-    private static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
+    public static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
         ((candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.PhotoLink || IsPhoto(candidate.Source))
             && string.IsNullOrWhiteSpace(candidate.Registration))
         || string.Equals(NormalizeRegistration(candidate.Registration), NormalizeRegistration(registration), StringComparison.Ordinal);

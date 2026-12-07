@@ -178,7 +178,8 @@ internal sealed class WorkMileageLedger(
 
     internal static async Task RecordStaffActionAsync(
         PegasusDbContext context, CaseDataSnapshotEntity snapshot,
-        Pegasus.Core.Identity.ActionActor actor, string operationKey, DateTimeOffset now, CancellationToken cancellationToken)
+        Pegasus.Core.Identity.ActionActor actor, string operationKey, DateTimeOffset now, CancellationToken cancellationToken,
+        Guid? pickedCandidateId = null)
     {
         var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var value = field is not null && long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
