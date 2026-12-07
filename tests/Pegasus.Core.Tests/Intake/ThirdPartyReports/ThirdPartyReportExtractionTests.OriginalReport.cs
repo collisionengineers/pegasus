@@ -253,6 +253,24 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Fact]
+    public void APaddedSalvageLineWithNoSentenceReadsNoCategoryWithoutBacktracking()
+    {
+        // "salvage" followed by a run of padding spaces and no matrix
+        // sentence: the wrap is one character per repetition, so the failed
+        // match is linear however the text is padded, and nothing is read.
+        var text = ConnexusTotalLossCatN
+            .Replace("Total Loss Report - Cat N", "Total Loss Report", StringComparison.Ordinal)
+            .Replace(
+                SalvageParagraph,
+                "SALVAGE\nthe salvage" + new string(' ', 200) + "value is low.",
+                StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Missing, row!.Disposition);
+    }
+
+    [Fact]
     public void TheSalvageSentenceStopsAtAFooterLine()
     {
         // A page footer interrupts the sentence before its category: the

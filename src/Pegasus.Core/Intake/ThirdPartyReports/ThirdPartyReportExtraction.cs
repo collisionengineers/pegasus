@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/15";
+    public const string ProfileVersion = "third-party-report-extraction/16";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -329,14 +329,15 @@ public static class ThirdPartyReportExtraction
         @"[ \t]*(?:(?-i:[A-Z][A-Z0-9 '/&()-]{4,39})[ \t]*$|[ \t]*$|(?:Email|Tel|Telephone|VAT|Web|Page)\b\s*:)";
 
     /// <summary>
-    /// One wrap inside the salvage paragraph's matched phrase: a same-line
-    /// space, or a line break whose next line is still inside the paragraph —
-    /// not the blank, footer or heading line that ends it. Every wrap the
-    /// phrase itself matches is bounded this way, so a paragraph break inside
-    /// the phrase is not crossed.
+    /// One wrap inside the salvage paragraph's matched phrase: one space or
+    /// tab, or a line break whose next line is still inside the paragraph —
+    /// not the blank, footer or heading line that ends it. One character per
+    /// repetition, so a failed match backtracks linearly however the text is
+    /// padded. Every wrap the phrase matches is bounded this way, so a
+    /// paragraph break inside the phrase is not crossed.
     /// </summary>
     private const string SalvageParagraphWrap =
-        @"(?:[ \t]+|\n(?!" + SalvageParagraphStop + @"))";
+        @"(?:[ \t]|\n(?!" + SalvageParagraphStop + @"))";
 
     /// <summary>
     /// The Connexus, Exclusive EREHR and EVA bodyshop reports share one printed
