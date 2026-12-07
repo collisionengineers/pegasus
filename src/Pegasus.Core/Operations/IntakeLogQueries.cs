@@ -160,6 +160,7 @@ public static class IntakeLogPolicy
         bool unidentifiedRegistered = false,
         bool createdCase = false,
         bool addedToCase = false,
+        bool imageIntakeRegistered = false,
         bool imageIntakeClosed = false) =>
         createdCase
             ? IntakeLogOutcome.CaseCreated
@@ -174,10 +175,10 @@ public static class IntakeLogPolicy
             : decision switch
             {
                 IntakeDecision.Unsupported or IntakeDecision.OcrRequired or IntakeDecision.TechnicalFailure =>
-                    unidentifiedClosed ? IntakeLogOutcome.Closed : IntakeLogOutcome.CouldNotBeRead,
+                    unidentifiedClosed || imageIntakeClosed ? IntakeLogOutcome.Closed : IntakeLogOutcome.CouldNotBeRead,
                 _ when triageOpened => IntakeLogOutcome.Triage,
                 _ when unidentifiedClosed || imageIntakeClosed => IntakeLogOutcome.Closed,
-                IntakeDecision.ImageIntakeRegistered => IntakeLogOutcome.VehicleImages,
+                _ when decision == IntakeDecision.ImageIntakeRegistered || imageIntakeRegistered => IntakeLogOutcome.VehicleImages,
                 _ when unidentifiedRegistered => IntakeLogOutcome.Unidentified,
                 _ => IntakeLogOutcome.NoCaseFound
             };

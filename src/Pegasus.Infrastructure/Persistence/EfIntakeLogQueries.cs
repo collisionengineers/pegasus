@@ -288,19 +288,32 @@ internal sealed class EfIntakeLogQueries(
             .Select(item => new { item.ExternalReceiptToken, item.Actor })
             .ToListAsync(cancellationToken);
         var uploadersByToken = uploaders.GroupBy(item => item.ExternalReceiptToken).ToDictionary(group => group.Key, group => group.First().Actor);
-        var associations = await CurrentIntakeAssociations.ReadAsync(context, ids, cancellationToken);
+        var caseIds = entries
+            .Select(entry => EffectiveCase(entry.Candidate).CurrentCaseId)
+            .Where(caseId => caseId is not null)
+            .Select(caseId => caseId!.Value)
+            .Distinct()
+            .ToArray();
+        Dictionary<Guid, EffectiveCaseRow> casesById = caseIds.Length == 0
+            ? []
+            : (await context.Set<CaseEntity>().AsNoTracking()
+                .Where(item => caseIds.Contains(item.Id))
+                .Select(item => new
+                {
+                    item.Id,
+                    item.Reference,
+                    IsTriage = item.Type == CaseTypeCodes.Triage
+                })
+                .ToListAsync(cancellationToken))
+                .ToDictionary(item => item.Id, item => new EffectiveCaseRow(item.Reference, item.IsTriage));
         var allocations = await context.IntakeAllocationAttempts.AsNoTracking()
             .Where(item => ids.Contains(item.IntakeReceiptId))
             .OrderByDescending(item => item.AttemptNumber)
-            .Select(item => new { item.IntakeReceiptId, item.CaseId, item.CaseReference, item.PrincipalCode, item.Status })
+            .Select(item => new { item.IntakeReceiptId, item.PrincipalCode })
             .ToListAsync(cancellationToken);
-        var latestAllocationByReceipt = allocations
+        var principalByReceipt = allocations
             .GroupBy(item => item.IntakeReceiptId)
-            .ToDictionary(group => group.Key, group => group.First());
-        var principalByReceipt = latestAllocationByReceipt.ToDictionary(entry => entry.Key, entry => entry.Value.PrincipalCode);
-        var allocationCaseByReceipt = latestAllocationByReceipt
-            .Where(entry => entry.Value.Status == "succeeded" && entry.Value.CaseId != null)
-            .ToDictionary(entry => entry.Key, entry => entry.Value);
+            .ToDictionary(group => group.Key, group => group.First().PrincipalCode);
 
         return entries.Select(entry =>
         {
@@ -315,18 +328,14 @@ internal sealed class EfIntakeLogQueries(
                 _ => new IntakeLogSource(channel, null, principal)
             };
             var (currentCaseId, _, _) = EffectiveCase(candidate);
-            var linkedCase = associations.Current.GetValueOrDefault(candidate.Id);
-            var allocatedCase = associations.AllocationMayStandIn(candidate.Id)
-                ? allocationCaseByReceipt.GetValueOrDefault(candidate.Id)
-                : null;
             var imageIntake = candidate.ImageIntake;
             var imageIntakeClosed = IsImageIntakeClosed(candidate);
             IntakeLogBecame? became = entry.Outcome switch
             {
-                IntakeLogOutcome.CaseCreated or IntakeLogOutcome.AddedToCase when linkedCase is not null =>
-                    new(linkedCase.IsTriage ? IntakeLogBecameKind.Triage : IntakeLogBecameKind.Case, linkedCase.CaseId, linkedCase.Reference),
-                IntakeLogOutcome.CaseCreated or IntakeLogOutcome.AddedToCase when currentCaseId is { } caseId && allocatedCase?.CaseId == caseId =>
-                    new(IntakeLogBecameKind.Case, caseId, allocatedCase.CaseReference ?? caseId.ToString("D")),
+                IntakeLogOutcome.CaseCreated or IntakeLogOutcome.AddedToCase when currentCaseId is { } caseId =>
+                    casesById.TryGetValue(caseId, out var effectiveCase)
+                        ? new(effectiveCase.IsTriage ? IntakeLogBecameKind.Triage : IntakeLogBecameKind.Case, caseId, effectiveCase.Reference)
+                        : new(IntakeLogBecameKind.Case, caseId, caseId.ToString("D")),
                 IntakeLogOutcome.Triage when candidate.Triage is { } triage =>
                     new(IntakeLogBecameKind.Triage, triage.Id, triage.Reference),
                 IntakeLogOutcome.VehicleImages when imageIntake is not null =>
@@ -365,6 +374,8 @@ internal sealed class EfIntakeLogQueries(
     }
 
     private sealed record Produced(Guid Id, string Reference);
+
+    private sealed record EffectiveCaseRow(string Reference, bool IsTriage);
 
     private sealed record ProducedImageIntake(Guid Id, string Reference, string LifecycleState, string? ClosureReason);
 
@@ -445,6 +456,7 @@ internal sealed class EfIntakeLogQueries(
             unidentifiedRegistered: candidate.Unidentified is not null,
             createdCase: createdCase,
             addedToCase: addedToCase,
+            imageIntakeRegistered: candidate.ImageIntake is not null,
             imageIntakeClosed: IsImageIntakeClosed(candidate));
     }
 }

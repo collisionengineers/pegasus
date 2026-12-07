@@ -22,20 +22,25 @@ public sealed class IntakeLogTests
         Assert.Equal(expected, IntakeLogPolicy.Outcome(decision, triageOpened, unidentifiedClosed, processingFailed));
 
     [Theory]
-    [InlineData(IntakeDecision.CaseCreated, true, false, false, false, IntakeLogOutcome.CaseCreated)]
-    [InlineData(IntakeDecision.NeedsSorting, true, false, false, false, IntakeLogOutcome.CaseCreated)]
-    [InlineData(IntakeDecision.NeedsSorting, false, true, false, false, IntakeLogOutcome.AddedToCase)]
-    [InlineData(IntakeDecision.CaseCreated, false, true, false, false, IntakeLogOutcome.AddedToCase)]
-    [InlineData(IntakeDecision.ImageIntakeRegistered, false, true, false, false, IntakeLogOutcome.AddedToCase)]
-    [InlineData(IntakeDecision.Unsupported, false, true, false, false, IntakeLogOutcome.AddedToCase)]
-    [InlineData(IntakeDecision.OcrRequired, false, true, false, false, IntakeLogOutcome.AddedToCase)]
-    [InlineData(IntakeDecision.TechnicalFailure, false, true, true, false, IntakeLogOutcome.AddedToCase)]
-    [InlineData(IntakeDecision.ImageIntakeRegistered, false, false, false, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.CaseCreated, true, false, false, false, false, IntakeLogOutcome.CaseCreated)]
+    [InlineData(IntakeDecision.NeedsSorting, true, false, false, false, false, IntakeLogOutcome.CaseCreated)]
+    [InlineData(IntakeDecision.NeedsSorting, false, true, false, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.CaseCreated, false, true, false, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.ImageIntakeRegistered, false, true, false, true, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.Unsupported, false, true, false, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.OcrRequired, false, true, false, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.TechnicalFailure, false, true, true, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.NeedsSorting, false, false, false, true, false, IntakeLogOutcome.VehicleImages)]
+    [InlineData(IntakeDecision.ImageIntakeRegistered, false, false, false, true, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.Unsupported, false, false, false, true, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.OcrRequired, false, false, false, true, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.TechnicalFailure, false, false, false, true, true, IntakeLogOutcome.Closed)]
     public void CurrentCaseDestinationWinsOverReaderAndProcessingFailuresAndImageIntakeCloseReadsClosed(
         IntakeDecision decision,
         bool createdCase,
         bool addedToCase,
         bool processingFailed,
+        bool imageIntakeRegistered,
         bool imageIntakeClosed,
         IntakeLogOutcome expected) =>
         Assert.Equal(
@@ -50,6 +55,7 @@ public sealed class IntakeLogTests
                 unidentifiedRegistered: false,
                 createdCase: createdCase,
                 addedToCase: addedToCase,
+                imageIntakeRegistered: imageIntakeRegistered,
                 imageIntakeClosed: imageIntakeClosed));
 
     [Theory]

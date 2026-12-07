@@ -10,8 +10,8 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
-using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using OperatorLabels = Pegasus.Web.Presentation.OperatorLabels;
@@ -540,7 +540,7 @@ public sealed class LogsWebTests
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc, CaseId, CaseReference) VALUES ({Guid.NewGuid()}, {supersededId}, {1L}, {"automatic"}, {"succeeded"}, {0L}, {"inspection"}, {"QDOS31011"}, {true}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-sup-1:{supersededId:N}"}, {new string('B', 64)}, {"Earlier succeeded."}, {ReceivedAtUtc}, {ReceivedAtUtc}, {caseId}, {"QDOS31011"})");
             await context.Database.ExecuteSqlInterpolatedAsync(
-                $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc) VALUES ({Guid.NewGuid()}, {supersededId}, {2L}, {"automatic"}, {"failed"}, {0L}, {"inspection"}, {"QDOS31011"}, {false}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-sup-2:{supersededId:N}"}, {new string('C', 64)}, {"Later failed."}, {ReceivedAtUtc}, {ReceivedAtUtc})");
+                $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc, RecoveryDisposition) VALUES ({Guid.NewGuid()}, {supersededId}, {2L}, {"automatic"}, {"failed"}, {0L}, {"inspection"}, {"QDOS31011"}, {false}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-sup-2:{supersededId:N}"}, {new string('C', 64)}, {"Later failed."}, {ReceivedAtUtc}, {ReceivedAtUtc}, {"retry_after_correction"})");
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc, CaseId, CaseReference) VALUES ({Guid.NewGuid()}, {reversedId}, {1L}, {"automatic"}, {"succeeded"}, {0L}, {"inspection"}, {"QDOS31011"}, {true}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-rev:{reversedId:N}"}, {new string('D', 64)}, {"Reversed allocation."}, {ReceivedAtUtc}, {ReceivedAtUtc}, {caseId}, {"QDOS31011"})");
             context.IntakeManualAssociations.Add(new()
