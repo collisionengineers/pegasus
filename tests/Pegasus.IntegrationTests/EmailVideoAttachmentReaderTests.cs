@@ -135,6 +135,37 @@ public sealed class EmailVideoAttachmentReaderTests
         Assert.Contains(read.AssetCandidates, asset => asset.FileName == "letter.pdf" && asset.Content.Length == pdf.Length);
     }
 
+    /// <summary>
+    /// A small e-mail attached to the e-mail is opened, and a small video in it
+    /// is kept like one attached directly. (An attached message is charged to
+    /// the shared budget before it is opened, as on dev, so a large video in
+    /// one can still stop it being opened.)
+    /// </summary>
+    [Fact]
+    public async Task ASmallVideoInASmallAttachedEmailIsKept()
+    {
+        var inner = Message(("forwarded-clip.mp4", "video/mp4", FirstVideo));
+        var outer = new MimeMessage();
+        outer.From.Add(new MailboxAddress("Synthetic Sender", "synthetic@example.test"));
+        outer.To.Add(new MailboxAddress("Synthetic Intake", "intake@example.test"));
+        outer.Subject = "FW RTA";
+        outer.Body = new Multipart("mixed")
+        {
+            new TextPart("plain") { Text = "Forwarded." },
+            new MessagePart("rfc822", inner)
+            {
+                ContentDisposition = new ContentDisposition(ContentDisposition.Attachment) { FileName = "forwarded.eml" }
+            }
+        };
+
+        var read = await ReadAsync(outer);
+
+        var video = Assert.Single(read.AssetCandidates, asset => asset.FileName == "forwarded-clip.mp4");
+        Assert.Equal("video/mp4", video.MediaType);
+        Assert.Equal(FirstVideo, video.Content.ToArray());
+        Assert.False(read.IsIncomplete);
+    }
+
     private static byte[] PaddedPdf(int padding)
     {
         var text = new StringBuilder("%PDF-1.4\n");

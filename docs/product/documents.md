@@ -26,8 +26,10 @@ images, and keeps MP4 and MOV video, uploaded or attached to an e-mail,
 without reading it. A video attached directly to an e-mail is kept up to the
 size of one uploaded file and does not count toward the 25 MB the message's
 other attachments may total; a larger one is not kept and the read notes it. A
-video inside an attached e-mail or an `.msg` counts toward that 25 MB as any
-attachment does.
+video inside an attached e-mail is kept when that e-mail is small enough to be
+opened, but the attached e-mail itself counts toward the 25 MB before it is
+opened, so a large video in one can stop it being opened; a video inside an
+`.msg` counts toward the 25 MB as any attachment does.
 
 - One engine owns each format: PdfPig for PDF, the Open XML SDK for DOCX,
   MimeKit for e-mail, and an in-house compound-file reader for DOC and MSG.
