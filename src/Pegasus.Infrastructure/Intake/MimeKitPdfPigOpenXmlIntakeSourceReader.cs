@@ -1548,7 +1548,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             or SourceFormat.Docx
             or SourceFormat.Image
             or SourceFormat.Doc
-            or SourceFormat.Msg;
+            or SourceFormat.Msg
+            or SourceFormat.Video;
         if (!shouldRetain || part.Content is null)
         {
             if (!isInlineImage)
@@ -1607,9 +1608,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         result.Assets.Add(new(
             attachmentLabel,
             fileName,
-            format == SourceFormat.Image
-                ? NormalizeImageMediaType(fileName, part.ContentType.MimeType)
-                : part.ContentType.MimeType,
+            format switch
+            {
+                SourceFormat.Image => NormalizeImageMediaType(fileName, part.ContentType.MimeType),
+                SourceFormat.Video => NormalizeVideoMediaType(fileName, part.ContentType.MimeType),
+                _ => part.ContentType.MimeType,
+            },
             payload,
             isInlineImage ? IntakeAssetKind.InlineImage : IntakeAssetKind.Attachment,
             isInlineImage ? IntakeAssetDisposition.Inline : IntakeAssetDisposition.Attachment));
@@ -1755,6 +1759,16 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         return "image/png";
     }
+
+    /// <summary>
+    /// The type the Case's video preview recognises, from the extension or the
+    /// declared type, as <see cref="NormalizeImageMediaType"/> does for a picture.
+    /// </summary>
+    private static string NormalizeVideoMediaType(string fileName, string mediaType) =>
+        Path.GetExtension(fileName).Equals(".mov", StringComparison.OrdinalIgnoreCase)
+            || mediaType.Equals(IntakeUploadFilePolicy.MovMediaType, StringComparison.OrdinalIgnoreCase)
+            ? IntakeUploadFilePolicy.MovMediaType
+            : IntakeUploadFilePolicy.Mp4MediaType;
 
     private static string SourceLabel(string fileName) => $"uploaded {Path.GetFileName(fileName)}";
 

@@ -22,7 +22,8 @@ the Automation Actor all file and read documents through the same rules.
 ## Readable files and extraction
 
 Pegasus reads PDF, DOC, DOCX, EML and MSG files, keeps attached and inline
-images, and keeps MP4 and MOV video without reading it.
+images, and keeps MP4 and MOV video, uploaded or attached to an e-mail,
+without reading it.
 
 - One engine owns each format: PdfPig for PDF, the Open XML SDK for DOCX,
   MimeKit for e-mail, and an in-house compound-file reader for DOC and MSG.
