@@ -1882,7 +1882,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     /// </summary>
     private static bool ArchiveFits(ZipArchiveEntry[] files, MimeLimitState limits)
     {
-        if (files.Count > limits.RemainingArchiveFiles)
+        if (files.Length > limits.RemainingArchiveFiles)
         {
             return false;
         }
