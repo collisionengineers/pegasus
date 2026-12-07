@@ -302,7 +302,21 @@ public sealed class EfCaseAcceptanceStore(
                     EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson), mileageSource.SourceLabel,
                     CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleRegistration)?.SourceLabel)
                 : null;
-        WorkMileageLedger.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration);
+        // The readings Create Case offered are kept on the Case to be picked
+        // later; the one picked there names the staff choice.
+        var mileageField = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)
+            .FirstOrDefault(field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
+        IReadOnlyList<CreationMileageReading> mileageReadings = mileageField is null
+            ? []
+            : CaseDataSnapshotFactory.CreationMileageReadings(
+                receipt,
+                (await context.IntakeAssets.AsNoTracking()
+                    .Where(item => item.IntakeReceiptId == receipt.Id)
+                    .ToListAsync(cancellationToken))
+                    .Select(EfIntakeReceiptStore.MapAsset)
+                    .ToList(),
+                mileageField.PickedCandidate);
+        WorkMileageLedger.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration, mileageReadings);
         // The mileage the original report states fills the accepted data's
         // empty mileage before the gate reads it, and the report's date is the
         // Audit's Inspection date.
