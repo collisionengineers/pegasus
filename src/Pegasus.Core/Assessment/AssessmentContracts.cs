@@ -120,6 +120,16 @@ public static class AssessmentVocabulary
     public const string OriginalReportOutcome = "original_report.outcome";
 
     /// <summary>
+    /// Whether <paramref name="path"/> is one of the third-party original-report
+    /// fields belonging exclusively to a standalone Audit Case's primary work.
+    /// </summary>
+    public static bool IsOriginalReportPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return path.StartsWith("original_report.", StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The locations an impact names, in the order the Case page lists them:
     /// the eight areas of the plan and the three it cannot show (v46 item B,
     /// operator, 3 November 2026). There is no "multiple": each impact is its

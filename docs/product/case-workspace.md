@@ -48,7 +48,9 @@ A Triage Case at the same address renders the Triage Case page instead
 - Damage and Valuation have no section-row link of their own; Vehicle's
   covers them. Original report appears only on a standalone Audit of an
   original engineer's report, never on a Garage authorisation & invoice
-  Audit. Tasks is a dialog, not a section ([Tasks](#tasks)).
+  Audit; once that Case has its second Audit it is on the
+  [primary view](#inspection-and-audit-views) only. Tasks is a dialog, not a
+  section ([Tasks](#tasks)).
 - `?section=` jumps to a section in one movement, made at once, with the
   section under the section row. A jump to a blocker's field outlines the
   field and centres it only when it lies more than half a screen down its
@@ -88,16 +90,17 @@ and the Actions menu.
   assigned".
 
 The aside holds **Pinned notes** first while a note is pinned
-([Notes](#notes)); **Views** once an Inspection + Audit Case has its
-Audit; **Linked cases** while a Triage Case is linked (its `t.` Case/PO,
+([Notes](#notes)); **Views** once an Inspection + Audit or standalone
+Audit Case has its Audit; **Linked cases** while a Triage Case is linked (its `t.` Case/PO,
 state and current finding); **Figures** (Repair cost inc VAT, Engineer's
-Value, Repair cost of value); **Original report** on the Audit view;
+Value, Repair cost of value); **Original report** on the created Audit's
+view;
 **Next action**; and **Report not ready** while anything is outstanding.
 
 ### Next action
 
 AI drafts ready on the Case come first, each with its action. Then one step.
-On the [Inspection view](#inspection-and-audit-views) it is the Inspection
+On the [primary view](#inspection-and-audit-views) it is the primary
 report's own, a Held Case included; otherwise the first that applies:
 
 1. Closed or archived: none, and no card unless something else shows.
@@ -140,6 +143,10 @@ report's own, a Held Case included; otherwise the first that applies:
 9. Once a send is accepted (Pegasus's own send record, not the Sent poll):
    none.
 
+- [Create audit suggested](cases.md#create-audit) is the same control, with
+  no words of its own. While the step is anything else (a blocker, or a
+  standalone Audit's Send report), or there is none, it stands beside that
+  step; it is never drawn twice and never on the primary view.
 - A requirement or blocker step shows what is missing, its source and why,
   with one control to where it is cleared. A blocker naming one field
   outlines it and focuses it while editing.
@@ -150,8 +157,8 @@ report's own, a Held Case included; otherwise the first that applies:
   Case adds Cancellation received with Open message.
 - A stale generation adds the dismissable warning "A newer fact changed
   after this generation. Generate again before delivery."
-- The Cases list's Current work names the same step
-  ([work-centre](work-centre.md)).
+- The Cases list's Current work names the same step, and a suggested Create
+  audit beside it ([work-centre](work-centre.md)).
 
 ### Report not ready
 
@@ -170,8 +177,8 @@ report's own, a Held Case included; otherwise the first that applies:
 ## Actions menu
 
 - Offers only what Core permits for the state and viewer, in and out of a
-  session. Create audit alone is always listed on an Inspection + Audit
-  Case, greyed with Core's refusal on hover when refused (the Claim Source's
+  session. Create audit alone is always listed on an Inspection + Audit or
+  Audit Case, greyed with Core's refusal on hover when refused (the Claim Source's
   rule reads as that same line).
 - Inside a session an item keeps it: the page holds the next lease and stays
   editing, unless the action closed or archived the Case. Outside one it runs
@@ -186,7 +193,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Export case | Always; no lease ([documents](documents.md)) | |
 | Tasks | Always | |
 | Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
-| Mark report sent | With Engineer with detected or linked Sent evidence; any state on the Inspection view | |
+| Mark report sent | With Engineer with detected or linked Sent evidence; any state on the primary view | |
 | Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), details |
 | Return to Review | With Engineer, Report sent | Reason |
 | Return to Engineer | Report sent | Reason |
@@ -198,7 +205,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
-| Create audit | Inspection + Audit Case; lands on the Audit view | Nothing |
+| Create audit | Inspection + Audit or Audit Case; lands on the Audit view. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer | Nothing |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 
 ## Editing and saving
@@ -291,7 +298,7 @@ report's own, a Held Case included; otherwise the first that applies:
   Matter line (nature of incident, claimant, incident date).
 - Received is a date, with no time ([Received date](cases.md#received-date)).
   Staff change it in the Case form; a Case always has one, so an emptied box
-  changes nothing. In the Inspection view of a Case that has its Audit it only
+  changes nothing. In the primary view of a Case that has its Audit it only
   reads.
 - Due by shows staff's date, else the instruction's deadline. Overdue shows
   beside it only on an open Case (Not ready, Review, With Engineer, Held),
@@ -577,29 +584,35 @@ else uses it: no report prints it and no workflow depends on it.
 
 ## Inspection and Audit views
 
-Only an Inspection + Audit Case whose Audit exists has two views; any other
-Case ignores a `view` value.
+An Inspection + Audit or standalone Audit Case whose Audit exists has two
+views; no other Case has any. The primary view is the first report's: the
+Inspection, or a standalone Audit Case's first Audit.
 
-- The Views card's rows are "Inspection · {Case/PO}", with a "Report sent"
-  chip (dot included) when the Inspection report was sent, and "Audit ·
-  a.{Case/PO}" with the Case's state chip ("Report sent" with the dot too).
-  `?view=audit` (the default) and `?view=inspection` address them.
+- The Views card's rows are "Inspection · {Case/PO}", or on a standalone
+  Audit Case "Audit · {Case/PO}", with a "Report sent" chip (dot included)
+  when that report was sent, and "Audit · {Audit reference}"
+  ([cases](cases.md#create-audit)) with the Case's state chip ("Report sent"
+  with the dot too).
+- `?view=audit` (the default) addresses the Audit. The primary view is
+  `?view=inspection` on an Inspection + Audit Case and `?view=primary` on a
+  standalone Audit Case. A read naming the other type's key opens the default
+  view; a write naming it is not found and changes neither report.
 - Every write names its view, writes that view's work and returns to it.
   One lease and one version serialise both.
 - The Audit view edits the Audit; Actions, Next action, readiness and Report
   follow it.
-- The Inspection view edits the Inspection's own values before and after its
-  report is sent, changing nothing of the Case's state, due date,
-  completeness or matching. Its Report generates and sends the Inspection
-  report, and Mark report sent takes its evidence, without moving the Case;
-  a sent Inspection report may be sent again. Its Next action is that
-  report's step, gone once a send is accepted unless the report goes stale.
+- The primary view edits the primary report's own values before and after it
+  is sent, changing nothing of the Case's state, due date, completeness or
+  matching. Its Report generates and sends that report, and Mark report sent
+  takes its evidence, without moving the Case; a sent report may be sent
+  again. Its Next action is that report's step, gone once a send is accepted
+  unless the report goes stale.
 - Files, Notes and Tasks are shared.
-- The Original report card reads the newest Inspection generation's frozen
-  snapshot: Repair cost inc VAT; Salvage value and Settlement (pre-accident
-  value less salvage) only for a Total loss; Engineer's Value with, when it
-  came from a card, its guide in brackets. Until an Inspection report exists
-  every figure is the absent glyph.
+- The Original report card, on the created Audit's view, reads the newest
+  primary generation's frozen snapshot: Repair cost inc VAT; Salvage value
+  and Settlement (pre-accident value less salvage) only for a Total loss;
+  Engineer's Value with, when it came from a card, its guide in brackets.
+  Until the primary report exists every figure is the absent glyph.
 
 ## Edit leases
 

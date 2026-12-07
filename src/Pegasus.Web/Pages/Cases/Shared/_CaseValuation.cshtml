@@ -61,7 +61,7 @@
     // The card shown as chosen: the calculator's basis while editing, the recorded basis while reading.
     var selectedId = editable ? Model.DefaultBasis?.ValuationId : Model.RecordedValuation?.GuideValuationId;
     // The research job lands on the current work, so the Inspection view does not offer it.
-    var researchOffered = editable && !Model.IsInspectionView;
+    var researchOffered = editable && !Model.IsPrimaryView;
     var researchLabel = ValuationLabels.SourceLabel(ValuationSource.AiMarketResearch);
     var researchSlug = ValuationLabels.SourceSlug(ValuationSource.AiMarketResearch);
     // Market research typed on the Case: the switch's Manual side.

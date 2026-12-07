@@ -613,6 +613,24 @@ public sealed class CasesIndexWebTests
         Assert.DoesNotContain("Outstanding (", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AStandaloneAuditWithItsSecondAuditListsBothOfItsReferences()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        var search = new RecordingSearchCases { WithPairedStandaloneAudit = true };
+        using var factory = Configure(baseFactory, search);
+        using var client = CreateClient(factory);
+
+        using var response = await client.GetAsync("/Search?query=PCH31000");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains($"href=\"/Cases/{search.AuditCaseId:D}?view=primary\">a.PCH3100046</a>", html, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/Cases/{search.AuditCaseId:D}?view=audit\">ap.PCH3100046</a>", html, StringComparison.Ordinal);
+        Assert.Matches("<tr[^>]*data-select-view=\"primary\"[^>]*aria-selected=\"true\"", html);
+        Assert.DoesNotContain("view=inspection", html, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// A standalone Audit Case lists by its <c>a.</c> reference alone: no
     /// Audit pill beside it, as no Inspection or Triage row carries one
@@ -952,6 +970,52 @@ public sealed class CasesIndexWebTests
         Assert.Equal("SystemWorker", line.ActorKind);
         Assert.Equal(line.BeforeVersion + 1, line.AfterVersion);
         Assert.Equal(line.Reason, Pegasus.Web.Presentation.OperatorLabels.HistoryEvent(line.EventType));
+    }
+
+    /// <summary>
+    /// The quick detail names Core's Create audit suggestion beside the step,
+    /// which it keeps (operator, 7 December 2026).
+    /// </summary>
+    [Fact]
+    public async Task TheQuickDetailNamesTheSuggestedAuditBesideItsStep()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IGetCaseSectionFrame>();
+            services.AddScoped<IGetCaseSectionFrame>(provider => new PchTotalLossFrame(
+                ActivatorUtilities.CreateInstance<GetCaseSectionFrame>(provider)));
+        }));
+        using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            baseFactory, seedClient, "QD21 SUG", "QUICK-DETAIL-06");
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=review&selected={caseId:D}");
+
+        Assert.Matches(
+            CurrentWork(
+                $"{Pegasus.Web.Presentation.CaseWorkspaceLabels.AssignEngineer} · {Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame.CreateAudit}"),
+            WebUtility.HtmlDecode(html));
+    }
+
+    /// <summary>The Case read as a PCH Inspection + Audit Case with an Engineer and a recorded total loss.</summary>
+    private sealed class PchTotalLossFrame(IGetCaseSectionFrame inner) : IGetCaseSectionFrame
+    {
+        public async Task<CaseSectionFrame?> ExecuteAsync(GetCaseQuery query, CancellationToken cancellationToken) =>
+            await inner.ExecuteAsync(query, cancellationToken) is { } frame
+                ? frame with
+                {
+                    Summary = frame.Summary with { CaseType = CaseType.InspectionAndAudit },
+                    Workflow = frame.Workflow with
+                    {
+                        AssignedEngineerId = Guid.NewGuid(),
+                        Identity = frame.Workflow.Identity with { PrincipalCode = "PCH" }
+                    },
+                    PrimaryAssessmentOutcome = "total_loss"
+                }
+                : null;
     }
 
     private static async Task<int> MoveOnRelaxedAsync(IntakeWebApplicationFactory factory)
@@ -1507,6 +1571,9 @@ public sealed class CasesIndexWebTests
         /// <summary>Answers with <see cref="AuditCaseId"/> and <see cref="TriageCaseId"/> instead of the default pair.</summary>
         public bool WithAuditAndTriage { get; set; }
 
+        /// <summary>Answers with <see cref="AuditCaseId"/> as a standalone Audit Case that has its second Audit.</summary>
+        public bool WithPairedStandaloneAudit { get; set; }
+
         public Task<SearchCasesResult> ExecuteAsync(
             SearchCasesQuery query,
             CancellationToken cancellationToken)
@@ -1515,6 +1582,32 @@ public sealed class CasesIndexWebTests
             if (ThrowUnavailable)
             {
                 throw new InvalidOperationException("sensitive store failure");
+            }
+
+            if (WithPairedStandaloneAudit)
+            {
+                var received = new DateTimeOffset(2031, 5, 1, 10, 0, 0, TimeSpan.Zero);
+                return Task.FromResult(new SearchCasesResult(
+                    [
+                        new(
+                            AuditCaseId,
+                            "a.PCH3100046",
+                            "ap.PCH3100046",
+                            CaseType.Audit,
+                            "PCH",
+                            CaseLifecycleState.ReportPreparation,
+                            null,
+                            "AB12CDE",
+                            "Claimant",
+                            "CLM46",
+                            received,
+                            "Email",
+                            received)
+                    ],
+                    query.Page,
+                    query.PageSize,
+                    false,
+                    false));
             }
 
             if (WithAuditAndTriage)

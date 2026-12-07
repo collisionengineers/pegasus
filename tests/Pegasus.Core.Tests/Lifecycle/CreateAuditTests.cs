@@ -29,6 +29,8 @@ public sealed class CreateAuditTests
         Assert.Null(AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(state), PrimaryOnly()));
         Assert.Null(AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(state), works: null));
         Assert.Null(AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(state, sent: false), PrimaryOnly()));
+        Assert.Null(AuditPolicy.Refusal(CaseType.Audit, Workflow(state), PrimaryOnly()));
+        Assert.Null(AuditPolicy.Refusal(CaseType.Audit, Workflow(state, sent: false), PrimaryOnly()));
     }
 
     /// <summary>
@@ -94,7 +96,15 @@ public sealed class CreateAuditTests
             AuditPolicy.Refusal(CaseType.Inspection, Workflow(CaseLifecycleState.ReportSent), PrimaryOnly()));
         Assert.Equal(
             AuditRefusal.NotInspectionAndAudit,
+            AuditPolicy.Refusal(CaseType.Triage, Workflow(CaseLifecycleState.ReportSent), PrimaryOnly()));
+        Assert.Null(
             AuditPolicy.Refusal(CaseType.Audit, Workflow(CaseLifecycleState.ReportSent), PrimaryOnly()));
+        Assert.Equal(
+            AuditRefusal.GarageAudit,
+            AuditPolicy.Refusal(
+                CaseType.Audit,
+                Workflow(CaseLifecycleState.ReportSent, auditWorkflow: AuditWorkflowKind.GarageAuthorisationAndInvoice),
+                PrimaryOnly()));
         Assert.Equal(
             AuditRefusal.CreatedInError,
             AuditPolicy.Refusal(
@@ -118,7 +128,8 @@ public sealed class CreateAuditTests
     }
 
     [Theory]
-    [InlineData(AuditRefusal.NotInspectionAndAudit, "Only an Inspection + Audit case can have an audit created from it.")]
+    [InlineData(AuditRefusal.NotInspectionAndAudit, "Only an Inspection + Audit or Audit case can have an audit created from it.")]
+    [InlineData(AuditRefusal.GarageAudit, "A garage audit cannot have an audit created from it.")]
     [InlineData(AuditRefusal.CreatedInError, "A case recorded as created in error cannot have an audit created from it.")]
     [InlineData(AuditRefusal.Archived, "An archived case cannot have an audit created from it.")]
     [InlineData(AuditRefusal.AuditAlreadyExists, "This case already has its audit.")]
@@ -279,11 +290,97 @@ public sealed class CreateAuditTests
             AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, false, never));
         Assert.Equal(
             AuditRefusal.NotInspectionAndAudit,
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.ReportPreparation, false, false, true, never));
+        Assert.Equal(
+            AuditRefusal.GarageAudit,
+            AuditPolicy.Refusal(
+                CaseType.Audit,
+                CaseLifecycleState.ReportPreparation,
+                false,
+                false,
+                true,
+                never,
+                AuditWorkflowKind.GarageAuthorisationAndInvoice));
+        // Claim Source limits apply only to Inspection + Audit Cases, never to standalone Audits.
+        Assert.Null(
             AuditPolicy.Refusal(CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true, never));
         Assert.Equal("Audit not produced — Alder Direct rule (no audit on any Case).", never.Notice);
         Assert.Equal("Audit not produced — Bracken Brokers rule (no audit on Total loss).", totalLoss.Notice);
         Assert.Equal(totalLoss.Notice, new AuditCreationException(CaseId, AuditRefusal.ClaimSourceLimit, totalLoss).Message);
         Assert.Throws<ArgumentNullException>(() => AuditPolicy.Message(AuditRefusal.ClaimSourceLimit));
+    }
+
+    [Theory]
+    [InlineData("pch-audit-orig-tl", CaseType.Audit, "PCH", "total_loss", null, true)]
+    [InlineData("pch-audit-ce-tl", CaseType.Audit, "PCH", "repairable", "total_loss", true)]
+    [InlineData("pch-audit-only-ce-tl", CaseType.Audit, "PCH", null, "total_loss", true)]
+    [InlineData("pch-audit-repairable", CaseType.Audit, "PCH", "repairable", "repairable", false)]
+    [InlineData("pch-audit-open", CaseType.Audit, "PCH", null, null, false)]
+    [InlineData("pch-ia-ce-tl", CaseType.InspectionAndAudit, "PCH", null, "total_loss", true)]
+    [InlineData("pch-ia-orig-tl-only", CaseType.InspectionAndAudit, "PCH", "total_loss", "repairable", false)]
+    [InlineData("pch-ia-repairable", CaseType.InspectionAndAudit, "PCH", null, "repairable", false)]
+    [InlineData("pch-inspection-tl", CaseType.Inspection, "PCH", null, "total_loss", false)]
+    [InlineData("qdos-audit-tl", CaseType.Audit, "QDOS", "total_loss", "total_loss", false)]
+    [InlineData("qdos-ia-tl", CaseType.InspectionAndAudit, "QDOS", null, "total_loss", false)]
+    public void CreateAuditSuggestionFollowsPchTotalLossRules(
+        string scenario,
+        CaseType caseType,
+        string principalCode,
+        string? primaryOriginalReportOutcome,
+        string? primaryAssessmentOutcome,
+        bool expected)
+    {
+        Assert.NotEmpty(scenario);
+        var actual = AuditPolicy.ShouldSuggestCreateAudit(
+            caseType,
+            CaseLifecycleState.ReportPreparation,
+            archived: false,
+            hasAudit: false,
+            hasAssignedEngineer: true,
+            AuditWorkflowKind.OriginalEngineerReport,
+            principalCode,
+            primaryOriginalReportOutcome,
+            primaryAssessmentOutcome);
+        Assert.Equal(expected, actual);
+
+        var workflow = Workflow(CaseLifecycleState.ReportPreparation, principalCode: principalCode);
+        var frame = new CaseSectionFrame(
+            new CaseSearchItem(
+                CaseId, workflow.Identity.Reference, null, caseType, principalCode,
+                CaseLifecycleState.ReportPreparation, EngineerId, null, null, null, Now, "Email", Now),
+            workflow,
+            ActiveEditLease: null,
+            Works: PrimaryOnly())
+        {
+            PrimaryOriginalReportOutcome = primaryOriginalReportOutcome,
+            PrimaryAssessmentOutcome = primaryAssessmentOutcome
+        };
+        Assert.Equal(expected, AuditPolicy.ShouldSuggestCreateAudit(frame));
+    }
+
+    [Fact]
+    public void CreateAuditSuggestionStopsWhenPairedOrRefused()
+    {
+        var never = new CaseAuditLimit("Hastings Insurance", ClaimSourceAuditReports.Never, false);
+        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+            CaseType.Audit, CaseLifecycleState.ReportPreparation, false, hasAudit: true, true,
+            AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
+        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+            CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true,
+            AuditWorkflowKind.GarageAuthorisationAndInvoice, "PCH", "total_loss", "total_loss"));
+        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+            CaseType.Audit, CaseLifecycleState.Held, false, false, true,
+            AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
+        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+            CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, hasAssignedEngineer: false,
+            AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", "total_loss"));
+        Assert.False(AuditPolicy.ShouldSuggestCreateAudit(
+            CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, true,
+            AuditWorkflowKind.OriginalEngineerReport, "PCH", null, "total_loss", never));
+        // Claim Source limits do not withhold standalone Audits, so the suggestion holds.
+        Assert.True(AuditPolicy.ShouldSuggestCreateAudit(
+            CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true,
+            AuditWorkflowKind.OriginalEngineerReport, "PCH", "total_loss", null, never));
     }
 
     [Theory]
@@ -330,9 +427,11 @@ public sealed class CreateAuditTests
         CaseLifecycleState state,
         bool sent = true,
         bool archived = false,
-        bool assigned = true)
+        bool assigned = true,
+        AuditWorkflowKind auditWorkflow = AuditWorkflowKind.OriginalEngineerReport,
+        string principalCode = "QDOS")
     {
-        var identity = new CaseIdentity(CaseId, "QDOS", 2026, 214, "QDOS26214");
+        var identity = new CaseIdentity(CaseId, principalCode, 2026, 214, $"{principalCode}26214");
         return new CaseWorkflowRecord(
             CaseId,
             identity,
@@ -346,7 +445,8 @@ public sealed class CreateAuditTests
             null,
             4)
         {
-            Archive = archived ? new CaseArchive(Now, Staff, "Archived") : null
+            Archive = archived ? new CaseArchive(Now, Staff, "Archived") : null,
+            AuditWorkflow = auditWorkflow
         };
     }
 

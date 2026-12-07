@@ -417,7 +417,7 @@ public sealed partial class DetailsModel
         && !GlassAccountHeldByAutomation
         // Glass's imports into the current work: the Inspection view offers
         // it once a session names the work it was launched from.
-        && !IsInspectionView;
+        && !IsPrimaryView;
 
     /// <summary>
     /// The repair spec on the screen, which the Glass's slot names: one that

@@ -13,7 +13,7 @@ namespace Pegasus.Web.Presentation;
 /// the Actions menu's Create audit or Assign Engineer dialog, or is Resolve
 /// query, rather than a section, or is the Case's open tasks, which the
 /// Next action lists in its place (operator, 6 October 2026). Create audit
-/// is the step only before the Inspection report is sent, and the Case page
+/// is the step only before the primary report is sent, and the Case page
 /// draws Send report beside it for a Case that needs no Audit (operator,
 /// 5 November 2026). <paramref name="Notice"/> is the one line under the
 /// step: the Claim Source rule that withheld Create audit.
@@ -42,8 +42,10 @@ public sealed record CaseNextActionStep(
 /// <summary>
 /// The one Next action of a Case: the Case page's aside states it and the
 /// Cases quick detail shows it as the Case's current work, so both name the
-/// same step (issue 896). Once the Case has its Audit, the Inspection view
-/// states the Inspection report's own step instead (operator, 2 October 2026).
+/// same step (issue 896). Once the Case has its Audit, the primary view
+/// states the primary report's own step instead (operator, 2 October 2026).
+/// Where Core suggests Create audit and it is not already the step, both
+/// surfaces name it beside the step (<see cref="SuggestsBeside"/>).
 /// </summary>
 public static class CaseNextAction
 {
@@ -176,6 +178,15 @@ public static class CaseNextAction
                 ? AfterTheSend(hasOpenTasks)
                 : AuditStep(workflow, caseType, works, auditLimit, DeliveryStep(currentReport)));
     }
+
+    /// <summary>
+    /// Whether Create audit is drawn beside the step because Core suggests it
+    /// (<see cref="AuditPolicy.ShouldSuggestCreateAudit(CaseSectionFrame)"/>):
+    /// whatever the step, a blocker among them, and with no step at all, unless
+    /// the step already is Create audit.
+    /// </summary>
+    public static bool SuggestsBeside(CaseNextActionStep? step, bool suggestsCreateAudit) =>
+        suggestsCreateAudit && step is not { OpensCreateAudit: true };
 
     /// <summary>
     /// The Inspection report's own step once the Case has its Audit, as the
@@ -318,7 +329,9 @@ public static class CaseNextAction
 
     // What follows the stored, unsent report of an Inspection + Audit Case that
     // has no Audit yet: Create audit, with Send report beside it for a Case
-    // that needs no Audit (operator, 5 November 2026). A Case without an
+    // that needs no Audit (operator, 5 November 2026). A standalone Audit
+    // Case sends its report: Create audit reaches it only as Core's suggestion
+    // beside the step (SuggestsBeside). A Case without an
     // Engineer is handed on first (BeforeTheReport). Any other Case sends its
     // report, and one whose Claim Source withholds the Audit says so beneath.
     private static CaseNextActionStep AuditStep(
@@ -326,11 +339,18 @@ public static class CaseNextAction
         CaseType caseType,
         CaseWorkSet? works,
         CaseAuditLimit? limit,
-        CaseNextActionStep delivery) =>
-        AuditPolicy.Refusal(caseType, workflow, works, limit) switch
+        CaseNextActionStep delivery)
+    {
+        if (caseType != CaseType.InspectionAndAudit)
+        {
+            return delivery;
+        }
+
+        return AuditPolicy.Refusal(caseType, workflow, works, limit) switch
         {
             null => new(CaseWorkspaceLabels.Frame.CreateAudit, "overview", OpensCreateAudit: true),
             AuditRefusal.ClaimSourceLimit => delivery with { Notice = limit!.Notice },
             _ => delivery
         };
+    }
 }

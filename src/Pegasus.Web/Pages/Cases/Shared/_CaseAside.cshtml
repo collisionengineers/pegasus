@@ -16,7 +16,9 @@
     var listedOpenTasks = next?.TakeoverTask is { } activeTakeover
         ? openTasks.Where(task => task.Id != activeTakeover.Id).ToArray()
         : openTasks;
+    var suggestsAuditBeside = CaseNextAction.SuggestsBeside(next, Model.SuggestsCreateAudit);
     var drawsNextAction = next is not null
+        || suggestsAuditBeside
         || Model.AiDrafts.Count > 0
         || Model.Case!.CancellationMessageId is not null
         || staleGeneration
@@ -26,6 +28,21 @@
     const string ReportNotReadyFold = "case.aside.report";
     const string StepButton = "btn next-step-go";
     const string BlockerLink = "blocker-name";
+    // Create audit in Next action: the Actions menu's own dialog, greyed with
+    // its reason as the menu item is.
+    void CreateAuditControl()
+    {
+        if (Model.CreateAuditCondition is { } createAuditCondition)
+        {
+            <span class="menu-gated" title="@createAuditCondition" data-create-audit-condition="@createAuditCondition">
+                <button type="button" class="@StepButton" disabled aria-disabled="true" data-next-create-audit>@Frame.CreateAudit</button>
+            </span>
+        }
+        else
+        {
+            <button type="button" class="@StepButton" data-dialog-open="case-create-audit-dialog" data-next-create-audit>@Frame.CreateAudit</button>
+        }
+    }
     string FormatMoney(decimal value) => "£" + value.ToString("N2", CultureInfo.GetCultureInfo("en-GB"));
     string SectionLabel(string key) => OperatorLabels.CaseWorkspace.Sections.First(section => section.Key == key).Label;
     var repairSpecLabel = SectionLabel("estimate");
@@ -112,34 +129,35 @@
     }
     @* Views (v29 option 4): once the Case has its Audit, its two views,
        each named by the reference its report carries; the current one
-       plain, the other a link. The Audit row reads the Case's state
-       chip exactly as the ribbon does; the Inspection row's chip is the
-       same chip in the Report sent stage (operator, 22 October 2026). *@
+       plain, the other a link. The created Audit's row reads the Case's
+       state chip exactly as the ribbon does; the primary work's row's chip
+       is the same chip in the Report sent stage (operator, 22 October 2026).
+       A standalone Audit's two rows are both Audits. *@
     @if (Model.Works is { HasAudit: true })
     {
-        var inspectionName = $"{Frame.InspectionView} · {workflow.Identity.Reference}";
+        var primaryName = $"{Model.PrimaryViewLabel} · {workflow.Identity.Reference}";
         var auditName = $"{Frame.AuditView} · {Model.AuditReportReference}";
         <section class="panel context-card" data-case-views>
             <div class="panel-head"><h2>@Frame.Views</h2></div>
             <div class="panel-body stack">
-                <div class="next-row" data-case-view-row="inspection">
-                    @if (Model.IsInspectionView)
+                <div class="next-row" data-case-view-row="@Model.PrimaryViewRoute">
+                    @if (Model.IsPrimaryView)
                     {
-                        <span aria-current="page">@inspectionName</span>
+                        <span aria-current="page">@primaryName</span>
                     }
                     else
                     {
-                        <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-view="@DetailsModel.InspectionViewKey">@inspectionName</a>
+                        <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId" asp-route-view="@Model.PrimaryViewRoute">@primaryName</a>
                     }
                     @if (Model.Works?.Primary.ReportSentEvidence is not null)
                     {
-                        @* No chip when the Audit was created before the Inspection
+                        @* No chip when the Audit was created before the primary
                            report was sent (operator, 1 October 2026). *@
                         <partial name="Shared/_StatusChip" model="@OperatorLabels.CaseStage(Pegasus.Core.Workflow.CaseLifecycleState.ReportSent)" />
                     }
                 </div>
                 <div class="next-row" data-case-view-row="audit">
-                    @if (Model.IsInspectionView)
+                    @if (Model.IsPrimaryView)
                     {
                         <a asp-page="/Cases/Details" asp-route-id="@workflow.CaseId">@auditName</a>
                     }
@@ -191,13 +209,13 @@
         </div>
     </section>
     @* Original report (v48 items I–M; operator, 4 November 2026): on the
-       Audit view of an Inspection + Audit Case, the Inspection report as
+       created Audit's view, the primary report as
        generated: its printed repair cost, its salvage value when it was a
        Total loss, and the Engineer's Value it printed with the guide its
        basis card came from (none for a typed value), then a Total loss
        report's printed settlement, pre-accident value less salvage.
        Every figure is the
-       absent glyph until an Inspection report exists. The id of the
+       absent glyph until the primary report exists. The id of the
        standalone Audit's Original report section is never reused here. *@
     @if (Model.DrawsOriginalReport)
     {
@@ -432,21 +450,12 @@
                     }
                     else if (nextRow.OpensCreateAudit)
                     {
-                        @* Before the Inspection report is sent, Send report sits
+                        @* Before the primary report is sent, Send report sits
                            beside Create audit for a Case that needs no Audit, as
                            Take sits beside Assign Engineer (operator, 5 November 2026). *@
                         <div class="next-step" data-next-step>
                             <div class="next-row" data-next-audit-or-send>
-                                @if (Model.CreateAuditCondition is { } createAuditCondition)
-                                {
-                                    <span class="menu-gated" title="@createAuditCondition" data-create-audit-condition="@createAuditCondition">
-                                        <button type="button" class="@StepButton" disabled aria-disabled="true" data-next-create-audit>@Frame.CreateAudit</button>
-                                    </span>
-                                }
-                                else
-                                {
-                                    <button type="button" class="@StepButton" data-dialog-open="case-create-audit-dialog" data-next-create-audit>@Frame.CreateAudit</button>
-                                }
+                                @{ CreateAuditControl(); }
                                 @if (Model.CanSendReport)
                                 {
                                     <button type="button" class="btn btn--small" data-alert-check="@CaseWorkspaceLabels.ReportDelivery.Send(Model.CurrentReportGeneration is { IsInitial: true })" data-dialog-open="case-send-report-dialog" data-next-send-report>@CaseWorkspaceLabels.ReportDelivery.SendReport</button>
@@ -458,7 +467,7 @@
                             </div>
                         </div>
                     }
-                    else if (!Model.IsInspectionView && workflow.State == Pegasus.Core.Workflow.CaseLifecycleState.Held)
+                    else if (!Model.IsPrimaryView && workflow.State == Pegasus.Core.Workflow.CaseLifecycleState.Held)
                     {
                         @* The hold is the Case's state, so the Inspection view of a
                            Held Case draws the Inspection report's own step below.
@@ -514,6 +523,14 @@
                             }
                         </div>
                     }
+                }
+                @if (suggestsAuditBeside)
+                {
+                    @* Core's suggestion (operator, 7 December 2026): Create audit
+                       beside whatever the step is, which stays as it is. *@
+                    <div class="next-step" data-next-audit-suggestion>
+                        @{ CreateAuditControl(); }
+                    </div>
                 }
                 @if (listedOpenTasks.Count > 0)
                 {

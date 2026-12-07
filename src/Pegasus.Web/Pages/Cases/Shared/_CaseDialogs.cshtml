@@ -32,7 +32,7 @@
     var canAssignEngineer = Model.CanAssignEngineer;
     var canConfirmReportSent = mayAct
         && details.AvailableReportSentEvidence.Count > 0
-        && (Model.IsInspectionView || state == CaseLifecycleState.ReportPreparation);
+        && (Model.IsPrimaryView || state == CaseLifecycleState.ReportPreparation);
     var closureOutcomes = Model.AvailableClosureOutcomes;
     var offersAdverseClosure = mayAct && closureOutcomes.Count > 0;
     var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);

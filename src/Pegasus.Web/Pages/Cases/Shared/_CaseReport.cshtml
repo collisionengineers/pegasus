@@ -31,7 +31,7 @@
     // before and after it is sent (operator, 1 and 2 October 2026). The Audit
     // view shows the Audit report alone (operator, 2 October 2026); only its
     // send form also offers the Inspection report (operator, 12 October 2026).
-    var auditView = !Model.IsInspectionView && Model.Works is { HasAudit: true };
+    var auditView = !Model.IsPrimaryView && Model.Works is { HasAudit: true };
     var generation = Model.CurrentReportGeneration;
     // The delivery form is the Send report dialog (v48), rendered among the
     // Case dialogs; this section keeps the preview card and the Already sent
@@ -115,7 +115,7 @@
     var cardFeeNote = feeNoteArtifact is { Status: CaseReportArtifactStatus.Confirmed } ? feeNoteArtifact : null;
     // The working draft is the current work's projection; the Inspection view
     // has its generated file to open instead.
-    var canPreview = offersHead && !Model.IsInspectionView && draftCondition is null;
+    var canPreview = offersHead && !Model.IsPrimaryView && draftCondition is null;
     var generatedAt = generation is null
         ? null
         : Pegasus.Core.LondonCalendar.TimeAt(generation.GeneratedAtUtc).ToString("d MMMM yyyy HH:mm", CultureInfo.InvariantCulture);

@@ -42,9 +42,13 @@ valuations from providers) is in
 - A linked Triage's finding fills Roadworthiness or Assessment once, only
   where the Case holds nothing, and has no other effect on the Case
   ([cases](cases.md)).
-- On an Inspection + Audit Case with an Audit, findings, damage, valuation
-  and settlement are recorded on the Audit's values; what an Audit starts
-  with after its Inspection is in [cases](cases.md).
+- On an Inspection + Audit Case or a standalone Audit Case with a second
+  Audit work, findings, damage, valuation and settlement are recorded on the
+  Audit work's values; what a created Audit starts with after its primary
+  work is in [cases](cases.md). Third-party original-report fields stay
+  exclusively on a standalone Audit Case's primary work; saving them on its
+  second Audit work is refused with "Original report fields can be saved
+  only on the first audit."
 - Automated or AI-assisted work may propose facts, figures or evidence, but
   only a person or the Automation Actor, through Core, records a finding,
   figure, outcome or value. A skill, prompt or model never becomes valuation
