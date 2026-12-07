@@ -209,10 +209,13 @@ public sealed partial class CaseValuationSectionWebTests
     /// <summary>
     /// Market research has a Manual / AI switch in its card's corner
     /// (operator, 5 December 2026). Each side is a card of its own in the
-    /// same place, both carrying the switch: AI shows unless the typed card is
-    /// the chosen basis. While editing, the Manual card's one box, its Retail,
-    /// belongs to the Case form as a guide card's boxes do; there is no Trade,
-    /// month or Get valuation on it.
+    /// same place. As served, before any script, both cards stand and the
+    /// switch is not shown (the scripts-off Save path keeps both usable); the
+    /// script shows the switch on the side the section opens on, AI unless
+    /// the typed card is the chosen basis. While editing, the Manual card's
+    /// one box, its Retail, belongs to the Case form as a guide card's boxes
+    /// do; there is no Trade, month or Get valuation on it. The AI card that
+    /// carries the switch has no AI tag of its own.
     /// </summary>
     [Fact]
     public async Task MarketResearchHasAManualAndAnAiSideBehindOneSwitch()
@@ -227,7 +230,8 @@ public sealed partial class CaseValuationSectionWebTests
             var edit = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
             var manual = EntryCard(edit, "market-research");
             Assert.Contains("data-valuation-research-side=\"manual\"", manual, StringComparison.Ordinal);
-            Assert.Contains("hidden=\"hidden\"", manual[..manual.IndexOf('>', StringComparison.Ordinal)], StringComparison.Ordinal);
+            Assert.Contains("data-valuation-typing-chooses", manual, StringComparison.Ordinal);
+            Assert.DoesNotContain("hidden", OpeningTag(manual), StringComparison.Ordinal);
             Assert.Contains(
                 $"name=\"guideEntries[{GuideSources.Length}].Source\" value=\"{nameof(ValuationSource.ManualMarketResearch)}\" form=\"case-edit-form\"",
                 manual,
@@ -238,40 +242,122 @@ public sealed partial class CaseValuationSectionWebTests
             Assert.DoesNotContain("GuideMonth", manual, StringComparison.Ordinal);
             Assert.DoesNotContain("<button", manual, StringComparison.Ordinal);
             Assert.Contains("tabindex=\"0\"", manual, StringComparison.Ordinal);
-            AssertResearchSwitch(manual, "manual");
+            AssertResearchSwitch(manual, "ai");
 
-            var ai = edit[edit.IndexOf("data-valuation-research-side=\"ai\"", StringComparison.Ordinal)..];
-            ai = ai[..ai.IndexOf("data-valuation-calc", StringComparison.Ordinal)];
-            Assert.DoesNotContain("hidden=\"hidden\"", ai[..ai.IndexOf('>', StringComparison.Ordinal)], StringComparison.Ordinal);
+            var ai = ResearchSide(edit, "ai");
+            Assert.DoesNotContain("hidden", OpeningTag(ai), StringComparison.Ordinal);
+            Assert.DoesNotContain("src-tag--ai", ai, StringComparison.Ordinal);
             AssertResearchSwitch(ai, "ai");
         }
 
-        // Reading, with the typed card the recorded basis, the switch opens on Manual.
+        // Reading, with the typed card the recorded basis, the switch opens on
+        // Manual; both cards still stand until the script puts AI away.
         var typed = valuation.AddGuide(ValuationSource.ManualMarketResearch, 13_000m, null);
         valuation.SetApplied(typed, valuation.AddPreset("Tow bar", 150m), 175m);
         var read = await ReadValuationAsync(store, valuation);
         var shown = EntryCard(read, "market-research");
-        Assert.DoesNotContain("hidden=\"hidden\"", shown[..shown.IndexOf('>', StringComparison.Ordinal)], StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", OpeningTag(shown), StringComparison.Ordinal);
         Assert.DoesNotContain("guideEntries[", shown, StringComparison.Ordinal);
         Assert.Contains(ValuationCalculationPolicy.FormatMoney(13_000m), WebUtility.HtmlDecode(shown), StringComparison.Ordinal);
         Assert.Matches("data-valuation-chosen-word>Selected<", shown);
         AssertResearchSwitch(shown, "manual");
-        var hiddenAi = read[read.IndexOf("data-valuation-research-side=\"ai\"", StringComparison.Ordinal)..];
-        Assert.Contains("hidden=\"hidden\"", hiddenAi[..hiddenAi.IndexOf('>', StringComparison.Ordinal)], StringComparison.Ordinal);
+        var readAi = ResearchSide(read, "ai");
+        Assert.DoesNotContain("hidden", OpeningTag(readAi), StringComparison.Ordinal);
+        AssertResearchSwitch(readAi, "manual");
     }
 
-    private static void AssertResearchSwitch(string card, string side)
+    /// <summary>
+    /// Typing a figure on the Manual side is the decision to use it
+    /// (operator, 5 December 2026: "if the user enters a market research
+    /// value here that goes in the engineers value (with any deductions or
+    /// additions etc)"). A save that records a typed figure with no card
+    /// chosen by a click, as every save without script is, takes the typed
+    /// card as its basis even while another card was the recorded one; a
+    /// click on another card in the same save is that save's decision, and a
+    /// cleared box is no figure.
+    /// </summary>
+    [Fact]
+    public async Task ASavedTypedMarketResearchFigureIsTheBasisUnlessACardWasClicked()
+    {
+        var store = new RecordingCaseDetailsStore { AcceptWorkspaceSaves = true };
+        var valuation = new RecordingValuationSection(store.CaseId);
+        var glasses = valuation.AddGuide(ValuationSource.Glasses, 12_500m, 10_250m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        var opening = WebUtility.HtmlDecode(InputValue(html, "selection.Opening"));
+        var typedSource = $"guideEntries[{GuideSources.Length}].Source";
+        var typedRetail = $"guideEntries[{GuideSources.Length}].RetailValue";
+        async Task<SaveCaseWorkspaceRequest> SaveAsync(string key, params (string, string)[] fields)
+        {
+            using var response = await workspace.Client.PostAsync(
+                $"/Cases/{store.CaseId:D}?handler=Save",
+                workspace.MutationForm(
+                    key,
+                    "Typed market research",
+                    [("selection.Opening", opening), ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), .. fields]));
+            AssertPrg(response, store.CaseId);
+            return store.Saves[^1];
+        }
+
+        var typed = await SaveAsync(
+            DetailsModelOperationKey,
+            (typedSource, nameof(ValuationSource.ManualMarketResearch)),
+            (typedRetail, "13000"));
+        var adoption = Assert.IsType<ValuationCalculationSelection>(typed.Valuation!.Adoption);
+        Assert.Equal(Guid.Empty, adoption.GuideValuationId);
+        Assert.Equal(ValuationSource.ManualMarketResearch, adoption.GuideSource);
+        var card = Assert.Single(typed.Valuation.GuideEntries!);
+        Assert.Equal(ValuationSource.ManualMarketResearch, card.Source);
+        Assert.Equal(13_000m, card.RetailValue);
+
+        var clicked = await SaveAsync(
+            Guid.NewGuid().ToString("D"),
+            (typedSource, nameof(ValuationSource.ManualMarketResearch)),
+            (typedRetail, "13000"),
+            ("selection.Use", "true"));
+        Assert.Equal(glasses.ValuationId, Assert.IsType<ValuationCalculationSelection>(clicked.Valuation!.Adoption).GuideValuationId);
+
+        var cleared = await SaveAsync(
+            Guid.NewGuid().ToString("D"),
+            (typedSource, nameof(ValuationSource.ManualMarketResearch)),
+            (typedRetail, ""));
+        Assert.NotEqual(ValuationSource.ManualMarketResearch, cleared.Valuation?.Adoption?.GuideSource);
+        Assert.Empty(cleared.Valuation?.GuideEntries ?? []);
+    }
+
+    private static string OpeningTag(string card) => card[..card.IndexOf('>', StringComparison.Ordinal)];
+
+    // The research card on one side of the switch, from its opening tag to the next card or the calculation.
+    private static string ResearchSide(string html, string side)
+    {
+        var hook = html.IndexOf($"data-valuation-research-side=\"{side}\"", StringComparison.Ordinal);
+        Assert.True(hook >= 0, $"The Valuation section must render the {side} market research card.");
+        var start = html.LastIndexOf("<div", hook, StringComparison.Ordinal);
+        var next = html.IndexOf("class=\"valuation-card ", hook, StringComparison.Ordinal);
+        var calc = html.IndexOf("data-valuation-calc", hook, StringComparison.Ordinal);
+        var end = new[] { next, calc }.Where(index => index > hook).DefaultIfEmpty(html.Length).Min();
+        return html[start..end];
+    }
+
+    private static void AssertResearchSwitch(string card, string opens)
     {
         var start = card.IndexOf("data-valuation-research-switch", StringComparison.Ordinal);
-        Assert.True(start >= 0, $"The {side} card must carry the Manual / AI switch.");
+        Assert.True(start >= 0, "The market research card must carry the Manual / AI switch.");
         // The switch is the last thing in the card's head.
         var group = card[card.LastIndexOf("<span", start, StringComparison.Ordinal)..];
         group = group[..group.IndexOf("valuation-card-figs", StringComparison.Ordinal)];
         Assert.Contains("class=\"case-layout-switch valuation-research-switch\"", group, StringComparison.Ordinal);
         Assert.Contains("role=\"radiogroup\"", group, StringComparison.Ordinal);
+        // Not shown until the script has put the other side away.
+        Assert.Contains("data-valuation-research-switch hidden", group, StringComparison.Ordinal);
         Assert.Contains($">{CaseWorkspaceLabels.Valuation.ResearchManual}<", group, StringComparison.Ordinal);
         Assert.Contains($">{CaseWorkspaceLabels.Valuation.ResearchAi}<", group, StringComparison.Ordinal);
-        Assert.Matches($"value=\"{side}\" checked=\"checked\"", group);
+        Assert.Matches($"value=\"{opens}\" checked=\"checked\"", group);
+        Assert.Single(Regex.Matches(group, "checked=\"checked\"", RegexOptions.CultureInvariant));
         // The switch only shows one side: it belongs to no form.
         Assert.DoesNotContain("form=", group, StringComparison.Ordinal);
     }

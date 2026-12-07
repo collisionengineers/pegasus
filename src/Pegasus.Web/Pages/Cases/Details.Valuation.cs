@@ -511,6 +511,21 @@ public sealed partial class DetailsModel
             return null;
         }
 
+        // Typing a figure on the market research card's Manual side is the
+        // decision to use it (operator, 5 December 2026: "if the user enters a
+        // market research value here that goes in the engineers value (with
+        // any deductions or additions etc)"). A typed figure this save records
+        // is the basis unless a card was chosen by a click in the same save;
+        // without script, no click is posted, so the typed figure is used.
+        if (!selection.Use
+            && GuideEntriesToRecord(guideEntries, recorded)
+                .Any(entry => entry.Source == ValuationSource.ManualMarketResearch && entry.RetailValue > 0m))
+        {
+            selection.GuideValuationId = Guid.Empty;
+            selection.GuideSource = ValuationSource.ManualMarketResearch;
+            return selection.ToSelection();
+        }
+
         // The basis card: a recorded one by its identity, or the source's
         // latest recorded card (there may be none) for a card typed in this edit.
         CaseValuation? basis;

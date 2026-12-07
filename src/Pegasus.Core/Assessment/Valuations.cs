@@ -228,13 +228,11 @@ public static class ValuationPolicy
                 "The Engineer's Value is entered on the Valuation section, not recorded as a guide card.");
         }
         // Research is retail only, everywhere (findings and settlement): a
-        // typed research card has no Trade and no guide month.
-        if (details.Source == ValuationSource.ManualMarketResearch
-            && (details.TradeValue is not null || details.GuideMonth is not null))
+        // typed research card keeps its retail alone, and with no guide month
+        // it is the one typed card a retyped figure replaces.
+        if (details.Source == ValuationSource.ManualMarketResearch)
         {
-            throw new ArgumentException(
-                "Typed market research carries its retail value only.",
-                nameof(details));
+            details = details with { TradeValue = null, GuideMonth = null };
         }
         RequireActor(actor, details);
         return ValidateDetails(details);

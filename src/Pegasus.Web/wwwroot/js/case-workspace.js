@@ -4093,6 +4093,15 @@
                 if (typed && typed.matches && typed.matches('[data-valuation-retail]')) {
                     // A retail typed into a card answers its "enter the retail" sentence.
                     if (parseFloat(typed.value) > 0) { needsRetail(typed.closest('[data-valuation-card]'), false); }
+                    // Typing a figure on the market research card's Manual side
+                    // is the decision to use it (operator, 5 December 2026: "if
+                    // the user enters a market research value here that goes in
+                    // the engineers value"). Clearing it again leaves the chosen
+                    // card with no retail, as on any card.
+                    var typing = typed.closest('[data-valuation-typing-chooses]');
+                    if (typing && event.isTrusted && parseFloat(typed.value) > 0 && typing !== chosenCard()) {
+                        use(typing);
+                    }
                 }
                 // A figure typed on a card valued only as it stands today is
                 // the current month's: its greyed month box follows.
@@ -4315,9 +4324,10 @@
 // The market research card's Manual / AI switch (operator, 5 December 2026:
 // "a toggle switch in the corner manual/ai"). Each side is a card of its own
 // in the same place, and the switch shows one or the other: it records
-// nothing. The side the Engineer turned to stays across a section drawn
-// afresh while the page is open, so a typed figure saved before its card is
-// chosen does not flip the card away; leaving the page lets it go.
+// nothing. Without script both cards stand and the switch is not shown; here
+// it is shown, on the side the section opens on, and the other card is put
+// away. The side the Engineer turned to stays across a section drawn afresh
+// while the page is open; leaving the page lets it go.
 (function () {
     'use strict';
 
@@ -4342,10 +4352,14 @@
     }
 
     function bind(root) {
+        var opening = null;
         root.querySelectorAll('[data-valuation-research-switch]').forEach(function (group) {
             if (group.dataset.researchSwitchBound === 'true') { return; }
             group.dataset.researchSwitchBound = 'true';
             var section = group.closest('.record-section') || document;
+            var checked = group.querySelector('input:checked');
+            if (!opening && checked) { opening = { section: section, side: checked.value }; }
+            group.hidden = false;
             group.addEventListener('change', function (event) {
                 var input = event.target;
                 if (!input || !input.checked) { return; }
@@ -4353,11 +4367,9 @@
                 show(section, input.value, true);
             });
         });
-        if (turnedTo && turnedTo.path === window.location.pathname) {
-            var card = root.querySelector ? root.querySelector('[data-valuation-research-side]') : null;
-            var section = card && (card.closest('.record-section') || document);
-            if (section) { show(section, turnedTo.side, false); }
-        }
+        if (!opening) { return; }
+        var side = turnedTo && turnedTo.path === window.location.pathname ? turnedTo.side : opening.side;
+        show(opening.section, side, false);
     }
 
     bind(document);

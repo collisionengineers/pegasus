@@ -273,11 +273,13 @@ mileage and date it was asked with. Do not put a research row or button above th
 
 The market research card has a Manual / AI switch in its head's corner, where a guide card's Get
 valuation sits: the previous total loss switch's `case-layout-switch` pair, with the words Manual
-and AI and nothing else. Each side is a card of its own in the same grid cell, the other `hidden`,
-so the flip does not move the grid. Manual is one Retail box of the Case form (no Trade, month or
-Get valuation), chosen by a click like a guide card. The switch records nothing; it shows in both
-modes and opens on Manual while the typed card is the chosen basis, otherwise on AI. A click on
-the switch never chooses the card.
+and AI and nothing else. Each side is a card of its own in the same grid cell; the script hides
+the side not shown, so the flip does not move the grid, and without script both cards stand and
+the switch is not shown. Manual is one Retail box of the Case form (no Trade, month or Get
+valuation); typing a figure there chooses the card, and a click chooses it like a guide card. The
+switch records nothing; it shows in both modes and opens on Manual while the typed card is the
+chosen basis, otherwise on AI. A click on the switch never chooses the card. The AI card that
+carries the switch has no AI tag of its own; earlier research cards keep theirs.
 
 The calculator has no Apply: its result fills the Engineer's Value
 box, and a save records a calculation that changed since the last save, or one the Engineer chose

@@ -2630,13 +2630,44 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             AssessmentPolicy.EvaluatePostReviewReadiness(saved.Assessment),
             item => item.Field == AssessmentVocabulary.ValueTrade);
 
-        await using var context = await harness.Factory.CreateDbContextAsync();
-        var card = Assert.Single(
-            context.CaseValuations.Where(row => row.WorkId == harness.CaseId && row.Source != nameof(ValuationSource.EngineersValue)));
-        Assert.Equal(nameof(ValuationSource.ManualMarketResearch), card.Source);
-        Assert.Equal(13_000m, card.RetailValue);
-        Assert.Null(card.TradeValue);
-        Assert.Null(card.GuideMonth);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var card = Assert.Single(
+                context.CaseValuations.Where(row => row.WorkId == harness.CaseId && row.Source != nameof(ValuationSource.EngineersValue)));
+            Assert.Equal(nameof(ValuationSource.ManualMarketResearch), card.Source);
+            Assert.Equal(13_000m, card.RetailValue);
+            Assert.Null(card.TradeValue);
+            Assert.Null(card.GuideMonth);
+        }
+
+        // A figure typed again replaces the one typed card; its history keeps
+        // the earlier figure.
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var again = await harness.AcquireLeaseAsync(saved.Version, engineer, "lease-typed-research-2");
+        await harness.WorkspaceStore.SaveAsync(
+            Request(harness, saved.Version, again.Token, "typed-research-save-2", engineer) with
+            {
+                Valuation = new(
+                    [typed with { RetailValue = 14_000m }],
+                    new ValuationCalculationSelection(Guid.Empty, false, null, [], 0m)
+                    {
+                        GuideSource = ValuationSource.ManualMarketResearch,
+                    },
+                    EngineerValue("14000"))
+            },
+            CancellationToken.None);
+
+        Assert.Equal("14000.00", (await AssessmentFieldsAsync(harness))[AssessmentVocabulary.ValueRetail].Value);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var card = Assert.Single(
+                context.CaseValuations.Where(row => row.WorkId == harness.CaseId && row.Source != nameof(ValuationSource.EngineersValue)));
+            Assert.Equal(14_000m, card.RetailValue);
+            var replaced = Assert.Single(
+                context.ActionHistory.Where(entry => entry.AggregateId == card.Id.ToString("D") && entry.EventKind == "valuation_replaced"));
+            Assert.Contains("13000", replaced.BeforeJson ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("14000", replaced.AfterJson ?? string.Empty, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>

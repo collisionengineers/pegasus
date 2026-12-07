@@ -91,10 +91,10 @@ public sealed class ValuationTests
         var refusal = Assert.Throws<ArgumentException>(() =>
             ValuationPolicy.ValidateGuideEntry(Engineer, typed with { RetailValue = null }));
         Assert.StartsWith("A market research valuation carries its retail value.", refusal.Message, StringComparison.Ordinal);
-        Assert.Throws<ArgumentException>(() =>
-            ValuationPolicy.ValidateGuideEntry(Engineer, typed with { TradeValue = 12_000m }));
-        Assert.Throws<ArgumentException>(() =>
-            ValuationPolicy.ValidateGuideEntry(Engineer, typed with { GuideMonth = new DateOnly(2030, 5, 1) }));
+        // Retail only: a trade or a month sent with it is not kept.
+        Assert.Equal(
+            typed,
+            ValuationPolicy.ValidateGuideEntry(Engineer, typed with { TradeValue = 12_000m, GuideMonth = new DateOnly(2030, 5, 1) }));
         // The AI job and Pegasus Desktop record AI market research only.
         Assert.Throws<InvalidOperationException>(() => ValuationPolicy.ValidateMarketResearch(typed));
     }

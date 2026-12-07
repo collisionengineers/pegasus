@@ -287,17 +287,26 @@ corner (operator, 5 December 2026: "Market Research should just have a toggle sw
 
 - **AI** is the AI market research card and its request, below.
 - **Manual** is a card of its own source, typed market research: one Retail
-  box, with no Trade, guide month, mileage, files or comment. The Case's Save
-  records it as a guide card's figures are recorded, and a click chooses it
-  as the basis, so the calculation's deductions and additions apply. It is
-  stored as typed research, never as AI, and its name in history is "Market
-  research". The Automation Actor may record it too
-  (`ManualMarketResearch`); it is never fetched or asked of a provider.
-- The two are separate cards: an AI result never replaces a typed figure,
-  and the card chosen as the basis decides which is used.
+  box, with no Trade, guide month, mileage, files or comment (a trade or a
+  month sent with it is not kept). Typing a figure there chooses the card as
+  the basis, so the Engineer's Value follows it through the calculation's
+  deductions and additions at once and in the save; clearing the box leaves
+  the chosen card with no retail, as on any card. A click chooses it too
+  while it holds a figure. A save that records a typed figure with no card
+  chosen by a click in the same save, as every save without script is, uses
+  the typed card as its basis; without script the Engineer's Value is typed
+  as the calculator's contract above says.
+- The Case keeps one typed card: a figure typed again replaces it, and its
+  history keeps the earlier figure. It is stored as typed research, never
+  as AI, and its name in history is "Market research". The Automation Actor
+  may record it too (`ManualMarketResearch`); it is never fetched or asked
+  of a provider.
+- Typed and AI research are separate cards: an AI result never replaces a
+  typed figure, and the card chosen as the basis decides which is used.
 - The switch only shows one side; it records nothing. It shows while
   editing and while reading, and opens on Manual while the typed card is the
-  chosen basis, otherwise on AI.
+  chosen basis, otherwise on AI. Without script both cards stand and the
+  switch is not shown.
 
 **Requests.** Choosing AI market research on the Valuation section puts a
 request for the Case and guide month on the AI job list, one at a time per

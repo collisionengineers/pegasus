@@ -34,10 +34,12 @@
     goes in the engineers value (with any deductions or additions etc)
     whereas the AI page is more like requesting the job"). AI is the card
     above. Manual is a card of its own source in the same place: its Retail
-    box belongs to the Case form as a guide card's boxes do, and a click
-    chooses it as the basis like any other card. The switch only shows one
-    side or the other; it stores nothing. It opens on Manual while the
-    typed card is the chosen basis, else on AI.
+    box belongs to the Case form as a guide card's boxes do, and typing a
+    figure there chooses it as the basis (a click chooses it too, as for any
+    card). The switch only shows one side or the other; it stores nothing.
+    It opens on Manual while the typed card is the chosen basis, else on AI.
+    Without script both cards stand and the switch is not shown: the script
+    shows it and puts the other side away.
 *@
 @model Pegasus.Web.Pages.Cases.DetailsModel
 @using System.Globalization
@@ -222,10 +224,10 @@
                     var typedRetail = typedResearch?.Details.RetailValue;
                     var typedField = "guideEntries[" + guideSources.Length.ToString(CultureInfo.InvariantCulture) + "].";
                     @* Market research typed on the Case, in the AI card's place
-                       while the switch is on Manual (the one that is not shown
-                       is hidden, so either stands in the same grid cell): a
-                       Retail box of the Case form, chosen by a click like a
-                       guide card. *@
+                       while the switch is on Manual (the script hides the side
+                       not shown, so either stands in the same grid cell): a
+                       Retail box of the Case form, chosen by typing a figure
+                       or by a click. *@
                     <div class="valuation-card entry @(typedSelected ? "sel" : null)"
                          tabindex="@(editable ? "0" : null)"
                          data-valuation-entry="@typedSlug"
@@ -233,7 +235,7 @@
                          data-valuation-card="@(typedResearch?.ValuationId.ToString("D") ?? typedSlug)"
                          data-retail="@Figure(typedRetail)"
                          data-valuation-research-side="manual"
-                         hidden="@(opensOnManual ? null : "hidden")">
+                         data-valuation-typing-chooses>
                         @if (editable)
                         {
                             <input type="hidden" name="@(typedField)Source" value="@ValuationSource.ManualMarketResearch" form="case-edit-form" />
@@ -251,7 +253,7 @@
                                 </label>
                             }
                             <span class="valuation-card-word" data-valuation-chosen-word hidden="@(typedSelected ? null : "hidden")">@ValuationLabels.Selected</span>
-                            @{ ResearchSwitch("manual"); }
+                            @{ ResearchSwitch("manual", opensOnManual); }
                         </div>
                         <div class="valuation-card-figs">
                             @{ CardFigure(editable, "f-valuation-" + typedSlug + "-retail", ValuationLabels.Retail, typedRetail, typedField + "RetailValue", "retail"); }
@@ -265,8 +267,7 @@
                      data-valuation-card="@(valuation?.ValuationId.ToString("D") ?? researchSlug)"
                      data-valuation-source-card="@ValuationSource.AiMarketResearch"
                      data-retail="@Figure(retail)"
-                     data-valuation-research-side="@(row == 0 ? "ai" : null)"
-                     hidden="@(row == 0 && opensOnManual ? "hidden" : null)">
+                     data-valuation-research-side="@(row == 0 ? "ai" : null)">
                     @if (asks)
                     {
                         @* The research form carries the month, the lease, the
@@ -282,7 +283,11 @@
                     }
                     <div class="valuation-card-head">
                         <h3>@researchLabel</h3>
-                        <span class="src-tag src-tag--ai">AI</span>
+                        @if (row > 0)
+                        {
+                            @* The switch's AI says it on the card that carries it. *@
+                            <span class="src-tag src-tag--ai">AI</span>
+                        }
                         @if (usable)
                         {
                             <label class="pick sr-only">
@@ -296,7 +301,7 @@
                         <span class="valuation-card-word" data-valuation-chosen-word hidden="@(selected ? null : "hidden")">@ValuationLabels.Selected</span>
                         @if (row == 0)
                         {
-                            ResearchSwitch("ai");
+                            ResearchSwitch("ai", opensOnManual);
                         }
                     </div>
                     <div class="valuation-card-figs">
@@ -347,13 +352,15 @@
 @functions {
     // The market research card's Manual / AI switch, in its head's corner:
     // the previous total loss choice's look, showing one side or the other
-    // and recording nothing. Each side's card carries its own pair.
-    private void ResearchSwitch(string side)
+    // and recording nothing. Each side's card carries its own pair, both on
+    // the side the section opens on. Without script it is not shown and both
+    // cards stand; the script shows it and puts the other card away.
+    private void ResearchSwitch(string card, bool opensOnManual)
     {
-        var name = "valuation-research-side-" + side;
-        <span class="case-layout-switch valuation-research-switch" role="radiogroup" aria-label="@ValuationLabels.MarketResearch" data-valuation-research-switch>
-            <label><input type="radio" name="@name" value="manual" checked="@(side == "manual" ? "checked" : null)" /><span>@ValuationLabels.ResearchManual</span></label>
-            <label><input type="radio" name="@name" value="ai" checked="@(side == "ai" ? "checked" : null)" /><span>@ValuationLabels.ResearchAi</span></label>
+        var name = "valuation-research-side-" + card;
+        <span class="case-layout-switch valuation-research-switch" role="radiogroup" aria-label="@ValuationLabels.MarketResearch" data-valuation-research-switch hidden>
+            <label><input type="radio" name="@name" value="manual" checked="@(opensOnManual ? "checked" : null)" /><span>@ValuationLabels.ResearchManual</span></label>
+            <label><input type="radio" name="@name" value="ai" checked="@(opensOnManual ? null : "checked")" /><span>@ValuationLabels.ResearchAi</span></label>
         </span>
     }
 
