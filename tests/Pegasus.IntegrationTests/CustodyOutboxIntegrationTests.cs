@@ -1408,6 +1408,73 @@ public sealed class CustodyOutboxIntegrationTests
     }
 
     /// <summary>
+    /// An e-mailed video is filed on the Case with the type its preview is
+    /// chosen by, whatever the mail declared it as (issue 2433). Its role is
+    /// the custody default of an attachment with no text, Instruction.
+    /// </summary>
+    [Fact]
+    public async Task AnEmailedVideoIsFiledWithThePreviewTypeAndTheDefaultRole()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        var fixtureId = Guid.NewGuid().ToString("N");
+        var letter = IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(
+            claimantName: $"Video Attachment {fixtureId}", claimNumber: $"VID-{fixtureId}");
+        byte[] video = [0, 0, 0, 24, .. "ftypmp42"u8, 1, 2, 3, 4, 5, 6, 7, 8];
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(new MimeKit.MailboxAddress("Synthetic sender", "instructions@qdosassist.co.uk"));
+        message.To.Add(new MimeKit.MailboxAddress("Pegasus Intake", "intake@example.test"));
+        message.Subject = "QDOS test instruction";
+        var builder = new MimeKit.BodyBuilder { TextBody = "Please see the attached instruction and video." };
+        builder.Attachments.Add(
+            "43127_1_LtrtoAuditEngin.pdf", letter, MimeKit.ContentType.Parse("application/pdf"));
+        builder.Attachments.Add(
+            "videowamid-V1.mp4", video, MimeKit.ContentType.Parse("application/octet-stream"));
+        message.Body = builder.ToMessageBody();
+        using var output = new MemoryStream();
+        message.WriteTo(output);
+
+        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(
+            new(
+                $"custody-video-{fixtureId}.eml",
+                "message/rfc822",
+                output.ToArray(),
+                FixedUtcNow,
+                "custody-test",
+                new IntakeSourceIdentity(
+                    IntakeSourceChannel.ManualUpload,
+                    $"custody-video:{Guid.NewGuid():N}")),
+            CancellationToken.None);
+        Assert.Equal(IntakeDecision.CaseCreated, receipt.Decision);
+        var outcome = await AcceptAsync(services, receipt.Id);
+
+        await services.GetRequiredService<IProcessQueuedCustody>()
+            .ExecuteAsync(outcome.CustodyWorkId, CancellationToken.None);
+
+        Assert.Equal(
+            "completed",
+            await ReadExternalWorkStateAsync(services, outcome.CustodyWorkId));
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var filed = await (
+                from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join version in context.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == outcome.Identity.CaseId
+                select new { version.FileName, version.MediaType, occurrence.SemanticRole, version.Sha256 })
+            .ToDictionaryAsync(item => item.FileName);
+
+        var filedVideo = filed["videowamid-V1.mp4"];
+        Assert.Equal("video/mp4", filedVideo.MediaType);
+        Assert.Equal(CaseDocumentPreviewKind.Video, CaseDocumentPreviews.KindOf(filedVideo.MediaType, "videowamid-V1.mp4"));
+        Assert.Equal(DocumentSemanticRole.Instruction, filedVideo.SemanticRole);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(video)), filedVideo.Sha256);
+    }
+
+    /// <summary>
     /// The operator's own export of a case, end to end — a real
     /// instruction accepted through the pipeline, its custody completed, then
     /// the archive built and opened. The Core tests cover the field mapping;

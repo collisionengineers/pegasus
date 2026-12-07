@@ -50,6 +50,34 @@ public sealed class EmailVideoAttachmentReaderTests
         Assert.False(read.IsIncomplete);
     }
 
+    /// <summary>
+    /// Keeping a video never costs another attachment: a 24 MiB video and a
+    /// 2 MiB picture together pass the 25 MiB decoded budget of the other
+    /// parts, and both are kept whichever comes first, with the read complete.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALargeVideoDoesNotUseTheBudgetOfTheOtherAttachments(bool videoFirst)
+    {
+        var video = new byte[24 * 1024 * 1024];
+        FirstVideo.CopyTo(video, 0);
+        var picture = new byte[2 * 1024 * 1024];
+        picture[0] = 0xFF;
+        picture[1] = 0xD8;
+        picture[2] = 0xFF;
+        (string, string, byte[]) clip = ("long-clip.mp4", "video/mp4", video);
+        (string, string, byte[]) photo = ("vehicle.jpg", "image/jpeg", picture);
+
+        List<(string, string, byte[])> parts = videoFirst ? [clip, photo] : [photo, clip];
+        var read = await ReadAsync(Message([.. parts]));
+
+        Assert.False(read.IsIncomplete);
+        Assert.DoesNotContain(read.Issues, issue => issue.Code == "intake_limit_exceeded");
+        Assert.Contains(read.AssetCandidates, asset => asset.FileName == "long-clip.mp4" && asset.Content.Length == video.Length);
+        Assert.Contains(read.AssetCandidates, asset => asset.FileName == "vehicle.jpg" && asset.Content.Length == picture.Length);
+    }
+
     private static Task<IntakeSourceReadResult> ReadAsync(MimeMessage message)
     {
         using var output = new MemoryStream();

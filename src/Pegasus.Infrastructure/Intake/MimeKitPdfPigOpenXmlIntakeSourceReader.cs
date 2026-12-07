@@ -1579,10 +1579,14 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         // four it reads, and the other encodings no more than they read. The
         // size is capped at the decoded-byte limit, which larger content
         // outgrows and then fails.
+        // A video is bounded by the one-file limit a manual upload has, and
+        // never counts toward the decoded-byte budget of the message's other
+        // parts, so keeping a video cannot cost a later or earlier attachment.
+        var isVideo = format == SourceFormat.Video;
         int? decodedCapacity = part.Content.Stream is { CanSeek: true } encoded
             ? (int)Math.Min(
                 part.Content.Encoding == ContentEncoding.Base64 ? encoded.Length * 3 / 4 : encoded.Length,
-                MaximumDecodedMimeBytes)
+                isVideo ? IntakeEnvelopeLimits.MaximumContentLength : MaximumDecodedMimeBytes)
             : null;
         await using var decoded = new MemoryStream(decodedCapacity ?? 0);
         try
@@ -1600,7 +1604,18 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         var payload = ContentOf(decoded, decodedCapacity);
         result.DecodedLengths[part] = payload.Length;
-        if (!limits.TryAddBytes(payload.Length, result))
+        if (isVideo)
+        {
+            if (payload.Length > IntakeEnvelopeLimits.MaximumContentLength)
+            {
+                result.Issues.Add(new(
+                    "video-too-large",
+                    $"{sourceLabel}, attachment {fileName} is larger than one uploaded file may be, so it was not kept.",
+                    IntakeEvidenceSource.FileName));
+                return;
+            }
+        }
+        else if (!limits.TryAddBytes(payload.Length, result))
         {
             return;
         }
