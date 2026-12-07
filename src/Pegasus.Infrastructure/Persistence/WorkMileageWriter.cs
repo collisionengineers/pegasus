@@ -100,7 +100,7 @@ internal static class WorkMileageWriter
         MotMileageRangeCheck? staffCheck = null;
         Guid? checkedObservationId = null;
         var unavailable = false;
-        if (value is >= 0 && unit is not null && registration is not null)
+        if (registration is not null && MotMileagePackage.IsCheckable(candidate, registration, offered: false))
         {
             var (observation, any) = await WorkMileageHistory.FindAsync(context, snapshot.Work.CaseId, registration, cancellationToken);
             unavailable = observation is null && any;
@@ -109,12 +109,7 @@ internal static class WorkMileageWriter
                 var lookup = WorkMileageHistory.Read(observation);
                 staffCheck = MotMileagePackage.Check(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
                 checkedObservationId = observation.Id;
-                candidate = candidate with { Check = staffCheck.Outcome switch
-                {
-                    MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
-                    MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh => MileageCheckOutcome.Failed,
-                    _ => MileageCheckOutcome.CannotCheck
-                } };
+                candidate = candidate with { Check = MotMileagePackage.CheckOutcome(staffCheck.Outcome) };
             }
             else if (unavailable)
             {
@@ -228,14 +223,9 @@ internal static class WorkMileageWriter
         {
             var estimate = MotMileagePackage.Estimate(lookup.MotTests,
                 DateOnly.FromDateTime(lookup.RetrievedAtUtc.UtcDateTime), lookup.FirstRegisteredOn);
-            ownMilesPerDay = MotMileagePlausibilityPolicy.OwnMilesPerDay(estimate);
+            ownMilesPerDay = MotMileagePackage.OwnMilesPerDay(estimate);
         }
-        if (candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink
-            && candidate.Value is > 0 && candidate.Unit is not null && candidate.Qualifier == MileageCandidateQualifier.Reading
-            && offer.Check == MileageCheckOutcome.NotCheckedYet && registration is not null
-            && (string.IsNullOrWhiteSpace(candidate.Registration)
-                || string.Equals(string.Concat(candidate.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
-                    registration, StringComparison.Ordinal)))
+        if (MotMileagePackage.IsCheckable(candidate, registration, offered: true))
         {
             if (lookup is null && anyLookup)
             {
@@ -247,12 +237,7 @@ internal static class WorkMileageWriter
             else if (lookup is not null)
             {
                 var result = MotMileagePackage.Check(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
-                var check = result.Outcome switch
-                {
-                    MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
-                    MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh => MileageCheckOutcome.Failed,
-                    _ => MileageCheckOutcome.CannotCheck
-                };
+                var check = MotMileagePackage.CheckOutcome(result.Outcome);
                 candidate = candidate with { Check = check };
                 offer = offer with { Check = check, CheckReason = result.Reason.ToString(),
                     CheckVerdict = result.Outcome.ToString(), FloorMiles = result.FloorMiles,
@@ -874,7 +859,7 @@ internal static class WorkMileageWriter
             }
         }
         var packageReason = estimate is null || !WorkMileageHistory.Available(result) ? null
-            : CollisionEngineers.MotMileage.VehicleMileagePolicy.NoFillReason(estimate, MotMileagePackage.WidestRangeMiles);
+            : MotMileagePackage.NoFillReason(estimate);
         var reason = packageReason is not null
             && Enum.TryParse<MileageDecisionReason>(packageReason.ToString(), out var parsed)
                 ? parsed : MileageDecisionReason.LookupUnavailable;
@@ -916,7 +901,7 @@ internal static class WorkMileageWriter
     {
         CaseDataCodes.StaffCorrection => MileageCandidateSource.Staff,
         CaseDataCodes.PhotoLink => MileageCandidateSource.PhotoLink,
-        CaseDataCodes.VehicleLookup when field.PolicyKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey => MileageCandidateSource.ExactMot,
+        CaseDataCodes.VehicleLookup when MotMileagePackage.IsExactReading(field.PolicyKey) => MileageCandidateSource.ExactMot,
         CaseDataCodes.VehicleLookup => MileageCandidateSource.MotEstimate,
         _ => MileageCandidateSource.Document
     };
