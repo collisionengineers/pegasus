@@ -1247,7 +1247,6 @@ public sealed class GroupedImageIntakeConcurrencyTests
             factory, client, "UL26 SER", "UNID-LINK-01");
         var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
-        var lease = await ClaimLeaseAsync(factory, caseId, staffActor, "unid-link-lease");
 
         // --- Order 1: Staff LinkAsync of a same-hash receipt wins the shared lock before RegisterIfEligibleAsync ---
         byte[] photoOne = [.. TinyPngBytes, 101];
@@ -1270,6 +1269,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g1Id));
         }
 
+        var lease1 = await ClaimLeaseAsync(factory, caseId, staffActor, "unid-link-lease-1");
         var caseVersion1 = await CaseVersionAsync(factory, caseId);
         var r1Version = await ReceiptVersionAsync(factory, r1Id);
         var linkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1286,7 +1286,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var mutations = new EfIntakeMutationStore(linkPausingFactory);
             await mutations.LinkAsync(
                 new LinkIntakeRequest(
-                    r1Id, caseId, r1Version, caseVersion1, lease.Token,
+                    r1Id, caseId, r1Version, caseVersion1, lease1.Token,
                     staffActor, $"unid-link-first:{r1Id:N}", "Staff link wins shared lock."),
                 DateTimeOffset.UtcNow,
                 CancellationToken.None);
@@ -1338,6 +1338,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g2Id));
         }
 
+        var lease2 = await ClaimLeaseAsync(factory, caseId, staffActor, "unid-link-lease-2");
         var caseVersion2 = await CaseVersionAsync(factory, caseId);
         var r2Version = await ReceiptVersionAsync(factory, r2Id);
         var unidPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1364,7 +1365,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var mutations = new EfIntakeMutationStore(contextFactory);
             await mutations.LinkAsync(
                 new LinkIntakeRequest(
-                    r2Id, caseId, r2Version, caseVersion2, lease.Token,
+                    r2Id, caseId, r2Version, caseVersion2, lease2.Token,
                     staffActor, $"unid-link-second:{r2Id:N}", "Staff link waits for U-item commit."),
                 DateTimeOffset.UtcNow,
                 CancellationToken.None);
@@ -1378,6 +1379,37 @@ public sealed class GroupedImageIntakeConcurrencyTests
         await linkTask2.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(unidAttempt2.Suppressed);
         Assert.NotNull(unidAttempt2.Result);
+    }
+
+    [Fact]
+    public async Task ApplicationLockTimeoutRaisesTransientTimeoutException()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+
+        await using var holder = await contextFactory.CreateDbContextAsync();
+        await using var holderTx = await holder.Database.BeginReadCommittedAsync(CancellationToken.None);
+        await holder.Database.AcquireExclusiveAppLockAsync(
+            holderTx,
+            EfImageIntakeStore.ManualSettlementLockResource,
+            "Holder lock failed.",
+            CancellationToken.None);
+
+        await using var waiter = await contextFactory.CreateDbContextAsync();
+        await using var waiterTx = await waiter.Database.BeginReadCommittedAsync(CancellationToken.None);
+        var error = await Assert.ThrowsAsync<TimeoutException>(() =>
+            waiter.Database.AcquireExclusiveAppLockAsync(
+                waiterTx,
+                EfImageIntakeStore.ManualSettlementLockResource,
+                "The manual image intake settlement could not be serialized.",
+                CancellationToken.None,
+                lockTimeout: TimeSpan.FromMilliseconds(200)));
+
+        Assert.True(IntakeExceptionPolicy.IsTransientFailure(error));
+        Assert.Contains("sp_getapplock returned -1", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1411,7 +1443,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 client, caseFormA.AntiforgeryToken, "conc-a.png", "image/png", photoA,
                 caseFormA.ExternalReceiptToken, declaredCaseId: caseId)));
 
-        var lease = await ClaimLeaseAsync(factory, caseId, staffActor, "conc-lease");
+        var leaseA = await ClaimLeaseAsync(factory, caseId, staffActor, "conc-lease-a");
         var caseVersionA = await CaseVersionAsync(factory, caseId);
         var caseReceiptAVersion = await ReceiptVersionAsync(factory, caseReceiptA);
         var unlinkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1428,7 +1460,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var mutations = new EfIntakeMutationStore(unlinkPausingFactory);
             await mutations.ReverseLinkAsync(
                 new ReverseIntakeLinkRequest(
-                    caseReceiptA, caseId, caseReceiptAVersion, caseVersionA, lease.Token,
+                    caseReceiptA, caseId, caseReceiptAVersion, caseVersionA, leaseA.Token,
                     staffActor, $"conc-reverse-a:{caseReceiptA:N}", "Competing staff unlink commits first."),
                 DateTimeOffset.UtcNow,
                 CancellationToken.None);
@@ -1472,6 +1504,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
         var bareReceiptB = await DrainFirstMemberReceiptAsync(factory, groupB);
         var originB = await ResolveOriginAsync(factory, bareReceiptB);
 
+        var leaseB = await ClaimLeaseAsync(factory, caseId, staffActor, "conc-lease-b");
         var caseVersionB = await CaseVersionAsync(factory, caseId);
         var caseReceiptBVersion = await ReceiptVersionAsync(factory, caseReceiptB);
         var linkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1488,7 +1521,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var mutations = new EfIntakeMutationStore(linkPausingFactory);
             await mutations.LinkAsync(
                 new LinkIntakeRequest(
-                    caseReceiptB, caseId, caseReceiptBVersion, caseVersionB, lease.Token,
+                    caseReceiptB, caseId, caseReceiptBVersion, caseVersionB, leaseB.Token,
                     staffActor, $"conc-link-b:{caseReceiptB:N}", "Competing staff link commits first."),
                 DateTimeOffset.UtcNow,
                 CancellationToken.None);
@@ -1539,6 +1572,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 client, caseFormC.AntiforgeryToken, "conc-c.png", "image/png", photoC,
                 caseFormC.ExternalReceiptToken, declaredCaseId: caseId)));
 
+        var leaseC = await ClaimLeaseAsync(factory, caseId, staffActor, "conc-lease-c");
         var caseVersionC = await CaseVersionAsync(factory, caseId);
         var caseReceiptCVersion = await ReceiptVersionAsync(factory, caseReceiptC);
         var discardPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1563,14 +1597,14 @@ public sealed class GroupedImageIntakeConcurrencyTests
 
         await discardPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        // While the discard holds the VRM application lock, a competing real
+        // While the discard holds the shared settlement lock, a competing real
         // ReverseLinkAsync on Case C must block until the discard commits.
         var competingUnlinkTask = Task.Run(async () =>
         {
             var mutations = new EfIntakeMutationStore(contextFactory);
             await mutations.ReverseLinkAsync(
                 new ReverseIntakeLinkRequest(
-                    caseReceiptC, caseId, caseReceiptCVersion, caseVersionC, lease.Token,
+                    caseReceiptC, caseId, caseReceiptCVersion, caseVersionC, leaseC.Token,
                     staffActor, $"conc-reverse-c:{caseReceiptC:N}", "Competing unlink waits on discard lock."),
                 DateTimeOffset.UtcNow,
                 CancellationToken.None);

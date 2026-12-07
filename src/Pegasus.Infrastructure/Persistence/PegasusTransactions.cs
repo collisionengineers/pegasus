@@ -39,12 +39,16 @@ internal static class PegasusTransactions
         IDbContextTransaction transaction,
         string resource,
         string failureMessage,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? lockTimeout = null)
     {
         var connection = database.GetDbConnection();
         await using var command = connection.CreateCommand();
         command.Transaction = transaction.GetDbTransaction();
         command.CommandTimeout = database.GetCommandTimeout() ?? command.CommandTimeout;
+        var lockTimeoutMilliseconds = lockTimeout is { } explicitTimeout
+            ? checked((int)explicitTimeout.TotalMilliseconds)
+            : checked(Math.Max(100, (command.CommandTimeout * 1000) - 500));
         command.CommandText = """
             DECLARE @result int;
             EXEC @result = sp_getapplock
@@ -60,14 +64,21 @@ internal static class PegasusTransactions
         command.Parameters.Add(resourceParameter);
         var timeoutParameter = command.CreateParameter();
         timeoutParameter.ParameterName = "@lockTimeout";
-        timeoutParameter.Value = checked(command.CommandTimeout * 1000);
+        timeoutParameter.Value = lockTimeoutMilliseconds;
         command.Parameters.Add(timeoutParameter);
         var result = Convert.ToInt32(
             await command.ExecuteScalarAsync(cancellationToken),
             CultureInfo.InvariantCulture);
+        if (result is -1 or -2 or -3)
+        {
+            // sp_getapplock returns -1 (timed out), -2 (cancelled), -3 (deadlock victim):
+            // all are transient lock contention faults and must enter the
+            // transient retry path rather than non-transient failure handling.
+            throw new TimeoutException($"{failureMessage} (sp_getapplock returned {result}).");
+        }
         if (result < 0)
         {
-            throw new InvalidOperationException(failureMessage);
+            throw new InvalidOperationException($"{failureMessage} (sp_getapplock returned {result}).");
         }
     }
 }
