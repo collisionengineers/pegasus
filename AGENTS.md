@@ -54,6 +54,11 @@ Policy: [engineering](docs/engineering.md#verification). Commands:
 - A verified defect becomes one issue per defect group through
   `record-issue`; a finding that is a choice is a question, and one that fits
   an existing plan joins it.
+- A check that can only be made later (a Query Store after window, a
+  reading after a day of use, a live check due on a date) is not left as a
+  sentence to remember: the agent offers to set up an automated job for it,
+  scheduled for when it is due, within the boundaries below, and notes the
+  job on the issue that owes the check.
 
 ## Boundaries
 
