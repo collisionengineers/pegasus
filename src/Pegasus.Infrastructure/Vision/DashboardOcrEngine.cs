@@ -142,7 +142,7 @@ public sealed class DashboardOcrEngine : IDisposable
         using var result = detector.Run([NamedOnnxValue.CreateFromTensor(detector.InputMetadata.Keys.First(), tensor)]);
         var output = result[0].AsTensor<float>();
         var outputHeight = output.Dimensions[2]; var outputWidth = output.Dimensions[3];
-        var map = output.ToArray();
+        var map = ((DenseTensor<float>)output).Buffer.Span;
         var viewBoxes = new List<ViewDetection>();
         foreach (var box in DashboardTextGeometry.Find(map, outputWidth, outputHeight))
         {
@@ -287,15 +287,18 @@ public sealed class DashboardOcrEngine : IDisposable
     {
         var tensor = new DenseTensor<float>([1, 3, height, width]);
         var pixels = image.GetPixelSpan();
+        var planes = tensor.Buffer.Span;
+        var plane = width * height;
         for (var y = 0; y < height; y++)
         {
         cancellationToken.ThrowIfCancellationRequested();
         for (var x = 0; x < width; x++)
         {
             var at = y * image.RowBytes + x * 4;
-            tensor[0, 0, y, x] = NormalizeDetectorPixel(pixels[at + 2]);
-            tensor[0, 1, y, x] = NormalizeDetectorPixel(pixels[at + 1]);
-            tensor[0, 2, y, x] = NormalizeDetectorPixel(pixels[at]);
+            var offset = y * width + x;
+            planes[offset] = NormalizeDetectorPixel(pixels[at + 2]);
+            planes[plane + offset] = NormalizeDetectorPixel(pixels[at + 1]);
+            planes[2 * plane + offset] = NormalizeDetectorPixel(pixels[at]);
         }
         }
 
@@ -360,6 +363,8 @@ public sealed class DashboardOcrEngine : IDisposable
             var ratio = Math.Max(320.0 / 48, batch.Max(crop => (double)crop.Crop.Width / crop.Crop.Height));
             var width = (int)(48 * ratio);
             var tensor = new DenseTensor<float>([batch.Length, 3, 48, width]);
+            var input = tensor.Buffer.Span;
+            var plane = 48 * width;
             for (var index = 0; index < batch.Length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -369,21 +374,25 @@ public sealed class DashboardOcrEngine : IDisposable
                 for (var x = 0; x < resizedWidth; x++)
                 {
                     var value = (SampleTripleLinear(image, x, y, resizedWidth, 48) / 255f - 0.5f) / 0.5f;
-                    for (var channel = 0; channel < 3; channel++) tensor[index, channel, y, x] = value;
+                    for (var channel = 0; channel < 3; channel++) input[(index * 3 + channel) * plane + y * width + x] = value;
                 }
             }
 
             using var results = recognizer.Run([NamedOnnxValue.CreateFromTensor(recognizer.InputMetadata.Keys.First(), tensor)]);
             var predictions = results[0].AsTensor<float>();
+            var predictionData = ((DenseTensor<float>)predictions).Buffer.Span;
+            var steps = predictions.Dimensions[1];
+            var classes = predictions.Dimensions[2];
             for (var index = 0; index < batch.Length; index++)
             {
                 var text = new StringBuilder(); var scores = new List<double>(); var previous = -1;
-                for (var step = 0; step < predictions.Dimensions[1]; step++)
+                for (var step = 0; step < steps; step++)
                 {
                     var best = 0; var probability = float.MinValue;
-                    for (var c = 0; c < predictions.Dimensions[2]; c++)
+                    var offset = (index * steps + step) * classes;
+                    for (var c = 0; c < classes; c++)
                     {
-                        var value = predictions[index, step, c];
+                        var value = predictionData[offset + c];
                         if (value > probability) { probability = value; best = c; }
                     }
 
