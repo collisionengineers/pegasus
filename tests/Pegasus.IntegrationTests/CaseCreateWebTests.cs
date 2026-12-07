@@ -193,8 +193,11 @@ public sealed partial class CaseCreateWebTests
         Assert.Equal(expectedValue.ToString(CultureInfo.InvariantCulture),
             CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileage));
         var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
-            && item.SourceKind == expectedSource);
+            && item.SourceKind == expectedSource && !item.PickOnly);
         Assert.Equal(expectedValue, candidate.Value);
+        var retained = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId && item.PickOnly).ToListAsync();
+        Assert.Equal(expectedSource == "Document" ? 1 : 2, retained.Count);
+        Assert.Equal(retained.Count, retained.Select(item => item.Occurrence).Distinct(StringComparer.Ordinal).Count());
         if (expectedLabel is not null)
         {
             Assert.Equal(expectedLabel, candidate.DataSourceLabel);

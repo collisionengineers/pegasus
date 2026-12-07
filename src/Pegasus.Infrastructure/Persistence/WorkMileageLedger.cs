@@ -134,8 +134,12 @@ internal sealed class WorkMileageLedger(
     {
         var ledger = new WorkMileageLedger(context, snapshot.WorkId, [], []);
         Guid? pickedId = null;
+        var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var readingIndex = 0;
         foreach (var reading in readings ?? [])
         {
+            var occurrence = string.Create(CultureInfo.InvariantCulture, $"pick-only:{readingIndex++}");
+            if (string.Equals(occurrence, field?.PolicyKey, StringComparison.Ordinal)) occurrence += ":reading";
             var id = Guid.NewGuid();
             if (reading.Picked) pickedId = id;
             var hasExtractionPolicy = !string.IsNullOrWhiteSpace(snapshot.ExtractionPolicyKey)
@@ -148,7 +152,7 @@ internal sealed class WorkMileageLedger(
                 Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.Document),
                 SourceIdentity = snapshot.OriginIntakeReceiptId!.Value.ToString("D"),
                 DataSourceKind = reading.DataSourceKind, DataSourceLabel = reading.DataSourceLabel,
-                Occurrence = policyKey, Value = reading.Value, Unit = reading.Unit.ToString(),
+                Occurrence = occurrence, Value = reading.Value, Unit = reading.Unit.ToString(),
                 ObservedAtUtc = snapshot.OriginReceivedAtUtc ?? now, Qualifier = reading.Qualifier.ToString(),
                 Registration = printedRegistration, ArrivedWithInstruction = true, PickOnly = true,
                 PolicyKey = policyKey, PolicyVersion = policyVersion
@@ -159,7 +163,6 @@ internal sealed class WorkMileageLedger(
                 DecisionReason = MileageDecisionReason.None.ToString(), DecidedAtUtc = now
             });
         }
-        var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         if (field is null || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
         {
             ledger.RecordEmpty(MileageDecisionReason.NoCandidate, now);
