@@ -280,10 +280,11 @@ the first evaluation and reused on every replay.
 - An automated route never creates a PCH e-mail as a plain Inspection
   (operator, 7 December 2026: "Automated routes only"). Automatic allocation
   and the Automation Actor's accept make it Inspection + Audit, even where the
-  item is classified Inspection or the caller names Inspection, and so does a
-  retry of an attempt either of them made. A member of staff's own choice on Create case is respected, as is its
-  retry. The [Principal API](principal-api.md) keeps the type PCH declares
-  ("Keep PCH's declared type"). Existing Cases are never retyped.
+  item is classified Inspection or the caller names Inspection, and so does
+  every retry of an item one of them first attempted, however many retries
+  have failed. A member of staff's own choice on Create case is respected, as
+  are its retries. The [Principal API](principal-api.md) keeps the type PCH
+  declares ("Keep PCH's declared type"). Existing Cases are never retyped.
 - An automatic reply, a message that proves no work, and a RE: subject on a
   message carrying In-Reply-To or References are not new instructions. A RE:
   subject alone does not stop a letter that proves its work. Reply context

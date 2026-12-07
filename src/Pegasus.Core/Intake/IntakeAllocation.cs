@@ -140,6 +140,14 @@ public interface IIntakeAllocationStore
         Guid receiptId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The receipt's attempt that is not a retry. A retry carries only a
+    /// reason, so whoever made this one chose the work type.
+    /// </summary>
+    Task<IntakeAllocationAttempt?> GetOriginalAsync(
+        Guid receiptId,
+        CancellationToken cancellationToken);
+
     Task<BeginIntakeAllocationResult> BeginAsync(
         BeginIntakeAllocationAttempt request,
         CancellationToken cancellationToken);
@@ -285,20 +293,18 @@ public sealed class AllocateIntake(
                 : (await standaloneAuditEvidenceQueries.GetForReceiptAsync(receipt.Id, cancellationToken))?.Id)
             : null;
         var actor = ActionActor.SystemWorker(SystemActor);
-        var command = WithPchWorkType(
-            new(
-                receipt.Id,
-                receipt.Version,
-                caseType,
-                principalCode,
-                AutomaticCompleteness(receipt),
-                StandaloneAuditEvidenceId: standaloneAuditEvidenceId,
-                receipt.InstructionDraft?.InspectionDate),
-            actor,
-            receipt);
+        var asked = new IntakeAllocationCommand(
+            receipt.Id,
+            receipt.Version,
+            caseType,
+            principalCode,
+            AutomaticCompleteness(receipt),
+            StandaloneAuditEvidenceId: standaloneAuditEvidenceId,
+            receipt.InstructionDraft?.InspectionDate);
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.Automatic,
-            command,
+            asked,
+            WithPchWorkType(asked, actor, receipt),
             actor,
             $"intake-allocation:{evaluationId:N}",
             "Created automatically from a definitive authorised instruction.",
@@ -400,7 +406,7 @@ public sealed class AllocateIntake(
             IntakeChannelPolicy.RequireSortableBy(request.Actor, receipt.SourceIdentity);
         }
 
-        var command = new IntakeAllocationCommand(
+        var asked = new IntakeAllocationCommand(
             request.ReceiptId,
             request.ExpectedVersion,
             request.CaseType,
@@ -408,13 +414,10 @@ public sealed class AllocateIntake(
             request.Completeness,
             request.StandaloneAuditEvidenceId,
             request.AcceptedInspectionDeadline);
-        if (receipt is not null)
-        {
-            command = WithPchWorkType(command, request.Actor, receipt);
-        }
         return await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffCreate,
-            command,
+            asked,
+            receipt is null ? asked : WithPchWorkType(asked, request.Actor, receipt),
             request.Actor,
             request.OperationKey,
             StaffCreationReason,
@@ -476,14 +479,18 @@ public sealed class AllocateIntake(
             throw new IntakeAllocationConcurrencyException();
         }
 
-        // The work type is whoever chose it, not who retries: a command an
-        // automated route made is held to the PCH rule, a member of staff's
-        // choice stands, and an earlier retry has already settled it.
-        var retryCommand = current.Kind == IntakeAllocationAttemptKind.StaffRetry
-            ? current.Command
-            : WithPchWorkType(current.Command, current.Actor, receipt);
+        // The work type is whoever chose it, not who retries. A retry carries
+        // only a reason, so however many have failed, the choice is still that
+        // of the first attempt: an automated route's is held to the PCH rule
+        // and a member of staff's stands.
+        var original = current.Kind == IntakeAllocationAttemptKind.StaffRetry
+            ? await allocationStore.GetOriginalAsync(request.ReceiptId, cancellationToken)
+                ?? throw new IntakeAllocationConcurrencyException()
+            : current;
+        var retryCommand = WithPchWorkType(current.Command, original.Actor, receipt);
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffRetry,
+            retryCommand,
             retryCommand,
             request.Actor,
             request.OperationKey,
@@ -515,8 +522,15 @@ public sealed class AllocateIntake(
             ? command with { CaseType = CaseType.InspectionAndAudit }
             : command;
 
+    /// <param name="asked">
+    /// What the caller asked for, which the operation key stands for: a
+    /// redelivery replays its attempt even where the PCH rule has since changed
+    /// the work type. A retry asks for no type, so it is the command recorded.
+    /// </param>
+    /// <param name="command">What a new attempt records and creates.</param>
     private async Task<IntakeAllocationResult> ExecuteAsync(
         IntakeAllocationAttemptKind kind,
+        IntakeAllocationCommand asked,
         IntakeAllocationCommand command,
         ActionActor actor,
         string operationKey,
@@ -527,7 +541,7 @@ public sealed class AllocateIntake(
         ValidateReasonAndOperation(reason, operationKey);
         var normalizedReason = reason.Trim();
         var normalizedOperationKey = operationKey.Trim();
-        var hash = CommandHash(kind, command, actor, normalizedOperationKey, normalizedReason);
+        var hash = CommandHash(kind, asked, actor, normalizedOperationKey, normalizedReason);
         var begun = await allocationStore.BeginAsync(
             new(
                 kind,

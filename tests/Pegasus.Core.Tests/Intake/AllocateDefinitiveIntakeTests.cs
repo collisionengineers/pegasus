@@ -496,23 +496,12 @@ public sealed class AllocateDefinitiveIntakeTests
     [InlineData(IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
     [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.InspectionAndAudit)]
     [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
-    [InlineData(IntakeAllocationAttemptKind.StaffRetry, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
     public async Task ARetriedPchInspectionFollowsWhoeverChoseItsType(
         IntakeAllocationAttemptKind kind, ActorKind chosenBy, ActorKind retriedBy, CaseType created)
     {
         var receipt = Receipt(CaseType.Inspection, "PCH");
         var store = new RecordingAllocationStore();
-        var failed = store.SeedFailed(
-            kind,
-            new(
-                receipt.Id,
-                receipt.Version,
-                CaseType.Inspection,
-                "PCH",
-                new(InstructionComplete: true, ImagesComplete: false),
-                null,
-                null),
-            Chooser(chosenBy));
+        var failed = store.SeedFailed(kind, PlainInspection(receipt), Chooser(chosenBy));
         var accept = new RecordingAcceptance();
         var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
         var request = new RetryIntakeAllocationRequest(
@@ -525,6 +514,37 @@ public sealed class AllocateDefinitiveIntakeTests
         Assert.Equal(created, retried.State.AttemptedCaseType);
         Assert.True(replayed.IsReplay);
     }
+
+    // A retry carries only a reason, so a failed one settles no work type.
+    [Theory]
+    [InlineData(IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
+    [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
+    public async Task AFailedRetryLeavesThePchWorkTypeToWhoeverFirstChoseIt(
+        IntakeAllocationAttemptKind kind, ActorKind chosenBy, ActorKind retriedBy, CaseType created)
+    {
+        var receipt = Receipt(CaseType.Inspection, "PCH");
+        var store = new RecordingAllocationStore();
+        store.SeedFailed(kind, PlainInspection(receipt), Chooser(chosenBy));
+        var failedRetry = store.SeedFailed(
+            IntakeAllocationAttemptKind.StaffRetry, PlainInspection(receipt), Chooser(retriedBy));
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+
+        var retried = await sut.RetryAsync(new(
+            receipt.Id, receipt.Version, failedRetry.Id, Chooser(retriedBy), "retry:pch-again", "Retry."));
+
+        Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
+        Assert.Equal(created, retried.State.AttemptedCaseType);
+    }
+
+    private static IntakeAllocationCommand PlainInspection(IntakeReceipt receipt) => new(
+        receipt.Id,
+        receipt.Version,
+        CaseType.Inspection,
+        "PCH",
+        new(InstructionComplete: true, ImagesComplete: false),
+        null,
+        null);
 
     private static ActionActor Chooser(ActorKind kind) => kind switch
     {
@@ -692,13 +712,15 @@ public sealed class AllocateDefinitiveIntakeTests
 
     private sealed class RecordingAllocationStore : IIntakeAllocationStore
     {
+        private IntakeAllocationAttempt? original;
+
         public IntakeAllocationAttempt? Current { get; private set; }
 
         public IntakeAllocationAttempt SeedFailed(
             IntakeAllocationAttemptKind kind,
             IntakeAllocationCommand command,
             ActionActor actor) =>
-            Current = new(
+            Keep(new(
                 Guid.NewGuid(),
                 command.ReceiptId,
                 kind,
@@ -715,11 +737,25 @@ public sealed class AllocateDefinitiveIntakeTests
                 "The case could not be created. No reference was allocated.",
                 null,
                 null,
-                null);
+                null));
+
+        private IntakeAllocationAttempt Keep(IntakeAllocationAttempt attempt)
+        {
+            if (attempt.Kind != IntakeAllocationAttemptKind.StaffRetry)
+            {
+                original = attempt;
+            }
+
+            return Current = attempt;
+        }
 
         public Task<IntakeAllocationAttempt?> GetCurrentAsync(
             Guid receiptId,
             CancellationToken cancellationToken) => Task.FromResult(Current);
+
+        public Task<IntakeAllocationAttempt?> GetOriginalAsync(
+            Guid receiptId,
+            CancellationToken cancellationToken) => Task.FromResult(original);
 
         public Task<BeginIntakeAllocationResult> BeginAsync(
             BeginIntakeAllocationAttempt request,
@@ -730,7 +766,7 @@ public sealed class AllocateDefinitiveIntakeTests
                 return Task.FromResult(new BeginIntakeAllocationResult(Current, true, true));
             }
 
-            Current = new(
+            var begun = Keep(new(
                 Guid.NewGuid(),
                 request.Command.ReceiptId,
                 request.Kind,
@@ -747,8 +783,8 @@ public sealed class AllocateDefinitiveIntakeTests
                 null,
                 null,
                 null,
-                null);
-            return Task.FromResult(new BeginIntakeAllocationResult(Current, false, false));
+                null));
+            return Task.FromResult(new BeginIntakeAllocationResult(begun, false, false));
         }
 
         public Task<IntakeAllocationAttempt> CompleteFailureAsync(
