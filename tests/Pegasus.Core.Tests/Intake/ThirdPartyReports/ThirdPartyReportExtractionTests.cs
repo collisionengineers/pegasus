@@ -513,13 +513,15 @@ public sealed partial class ThirdPartyReportExtractionTests
     /// <summary>
     /// The annotated heading shapes the instance's own documents print: each
     /// title with its dash-suffixed annotations is read whole, whatever
-    /// letters the annotations carry, and the report keeps its verdict.
+    /// letters the annotations carry, and the report keeps its verdict and
+    /// its title's own salvage category.
     /// </summary>
     [Theory]
     [InlineData("Amended Report")]
     [InlineData("Supplementary Report")]
     [InlineData("Cat N")]
     [InlineData("Cat N - Supplementary Report")]
+    [InlineData("Cat N - Amended Report")]
     [InlineData("Cat S - Amended Report")]
     public void EveryAnnotatedNarrativeHeadingTheInstancePrintsIsRead(string annotation)
     {
@@ -530,6 +532,12 @@ public sealed partial class ThirdPartyReportExtractionTests
                 : "TOTAL LOSS REPORT - " + annotation;
         var text = ConnexusTotalLossCatS.Replace(
             "Total Loss Report - Cat S", heading, StringComparison.Ordinal);
+        // The salvage paragraph's own category worded away, the title is the
+        // category's only reader.
+        var titleOnly = text.Replace(
+            "this is Category S, (Structural damage) and can be sold as repairable salvage",
+            "this is recorded in the report's title and can be sold as repairable salvage",
+            StringComparison.Ordinal);
 
         var result = Read(text);
 
@@ -539,6 +547,40 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Equal(
             annotation.StartsWith("Cat", StringComparison.Ordinal) ? "total_loss" : "repairable",
             Cells(text).Outcome);
+        // The title's own category with its revision suffix; a repairable
+        // title carries none.
+        var expectedTitleCategory = annotation switch
+        {
+            "Cat N" or "Cat N - Supplementary Report" or "Cat N - Amended Report" => "N",
+            "Cat S - Amended Report" => "S",
+            _ => null
+        };
+        Assert.Equal(
+            expectedTitleCategory,
+            Value(Read(titleOnly), ThirdPartyReportFields.SalvageCategory, string.Empty));
+    }
+
+    [Fact]
+    public void ATitleCategoryThatConflictsWithTheSalvageParagraphIsFlagged()
+    {
+        // The double-annotated title carries its own category; when the
+        // salvage paragraph prints a different one, both stay on the record
+        // as a conflict rather than one silently winning.
+        var text = ConnexusTotalLossCatS.Replace(
+            "Total Loss Report - Cat S",
+            "TOTAL LOSS REPORT - Cat N - Supplementary Report",
+            StringComparison.Ordinal);
+
+        var rows = Read(text).Candidates
+            .Where(row => row.Field == ThirdPartyReportFields.SalvageCategory)
+            .ToArray();
+
+        Assert.Equal(2, rows.Length);
+        Assert.All(rows, row => Assert.Equal(SourceCandidateDisposition.Conflicting, row.Disposition));
+        Assert.Collection(
+            rows.Select(row => row.NormalizedValue).Order(),
+            value => Assert.Equal("N", value),
+            value => Assert.Equal("S", value));
     }
 
     [Fact]

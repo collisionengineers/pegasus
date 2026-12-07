@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/12";
+    public const string ProfileVersion = "third-party-report-extraction/13";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -371,8 +371,10 @@ public static class ThirdPartyReportExtraction
             @"^[ \t]*(?:(?:Engineer\s+)?(?<v>Repairable|Total\s+Loss))\s+Report\b(?:[ \t]*-[ \t]*[^\n]*)?[ \t]*$",
             RawWholeMatch: true),
         // The salvage category a narrative total-loss report prints, read
-        // where the report states it: the total-loss title's own category, and
-        // the salvage paragraph's categorisation-matrix sentence. The sentence
+        // where the report states it: the total-loss title's own category —
+        // with the revision annotation a re-issued title carries after it
+        // ("TOTAL LOSS REPORT - Cat N - Supplementary Report") — and the
+        // salvage paragraph's categorisation-matrix sentence. The sentence
         // is bounded to the SALVAGE section — the same boundary
         // <see cref="ThirdPartySections.Read"/> draws, a section heading or a
         // footer line ends it — so a section that quotes the sentence for an
@@ -380,7 +382,7 @@ public static class ThirdPartyReportExtraction
         // is not the salvage paragraph; two anchored readings that disagree
         // are Conflicting, as any other field's are.
         new(F.SalvageCategory, K.Text,
-            @"^[ \t]*Total\s+Loss\s+Report[ \t]*-[ \t]*Cat\.?[ \t]*(?<v>[A-Z])(?![\w/])[ \t]*$",
+            @"^[ \t]*Total\s+Loss\s+Report[ \t]*-[ \t]*Cat\.?[ \t]*(?<v>[A-Z])(?![\w/])(?:[ \t]*-[ \t]*(?:Amended\s+Report|Supplementary\s+Report))?[ \t]*$",
             RawWholeMatch: true),
         new(F.SalvageCategory, K.Text,
             @"^[ \t]*SALVAGE[ \t]*\n(?:(?![ \t]*(?:[A-Z][A-Z0-9 '/&()-]{4,39}[ \t]*$|(?:Email|Tel|Telephone|VAT|Web|Page)\b\s*:))[^\n]*\n){0,6}?[^\n]*?salvage\s+categorisation\s+matrix(?:[^.\n]|\n(?![ \t]*[A-Z][A-Z0-9 '/&()-]{4,39}[ \t]*$)){0,240}?\bCategory\s*'?(?<v>[A-Z])(?![\w/])",
