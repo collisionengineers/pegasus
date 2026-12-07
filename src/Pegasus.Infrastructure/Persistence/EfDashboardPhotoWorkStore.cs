@@ -18,10 +18,11 @@ internal sealed class EfDashboardPhotoWorkStore(IDbContextFactory<PegasusDbConte
         foreach (var assetId in assets)
         {
             var key = Key(caseId, assetId, eventKey);
-            await db.Database.ExecuteSqlAsync(
-                $"SELECT 1 FROM [ExternalWorkItems] WITH (UPDLOCK, HOLDLOCK) WHERE [OperationKey] = {key}", cancellationToken);
+            var existing = await db.Database.SqlQuery<string>(
+                $"SELECT [OperationKey] AS [Value] FROM [ExternalWorkItems] WITH (UPDLOCK, HOLDLOCK) WHERE [OperationKey] = {key}")
+                .ToListAsync(cancellationToken);
             if (db.ExternalWorkItems.Local.Any(item => item.OperationKey == key)
-                || await db.ExternalWorkItems.AnyAsync(item => item.OperationKey == key, cancellationToken)) continue;
+                || existing.Count != 0) continue;
             db.ExternalWorkItems.Add(new ExternalWorkItemEntity
             {
                 Id = Guid.NewGuid(), CaseId = caseId, Kind = ExternalWorkKinds.DashboardPhoto, OperationKey = key,
