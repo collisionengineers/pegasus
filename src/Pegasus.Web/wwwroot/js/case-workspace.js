@@ -4136,7 +4136,8 @@
                     // A pressed button's own content is taken over by the busy
                     // state before the click reaches the card, so a target no
                     // longer in the card was a button's.
-                    if (!target.closest || !card.contains(target) || target.closest('button, a')) {
+                    if (!target.closest || !card.contains(target)
+                        || target.closest('button, a, [data-valuation-research-switch]')) {
                         return;
                     }
                     if (target.closest('input') && !(parseFloat(shown(card, '[data-valuation-retail]', 'data-retail')) > 0)) {
@@ -4305,6 +4306,58 @@
         var card = notice.closest('[data-valuation-source-card]');
         var entry = cardSaid(card);
         if (entry) { entry.notice = visible ? { message: message || null, tone: tone || null, figures: figures(card) } : null; }
+    }
+
+    bind(document);
+    (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bind);
+})();
+
+// The market research card's Manual / AI switch (operator, 5 December 2026:
+// "a toggle switch in the corner manual/ai"). Each side is a card of its own
+// in the same place, and the switch shows one or the other: it records
+// nothing. The side the Engineer turned to stays across a section drawn
+// afresh while the page is open, so a typed figure saved before its card is
+// chosen does not flip the card away; leaving the page lets it go.
+(function () {
+    'use strict';
+
+    // The side, for the Case it was turned on.
+    var turnedTo = null;
+
+    function show(section, side, focus) {
+        var shown = null;
+        section.querySelectorAll('[data-valuation-research-side]').forEach(function (card) {
+            var on = card.getAttribute('data-valuation-research-side') === side;
+            card.hidden = !on;
+            if (on) { shown = card; }
+        });
+        if (!shown) { return; }
+        shown.querySelectorAll('[data-valuation-research-switch] input').forEach(function (input) {
+            input.checked = input.value === side;
+        });
+        if (focus) {
+            var checked = shown.querySelector('[data-valuation-research-switch] input:checked');
+            if (checked) { checked.focus(); }
+        }
+    }
+
+    function bind(root) {
+        root.querySelectorAll('[data-valuation-research-switch]').forEach(function (group) {
+            if (group.dataset.researchSwitchBound === 'true') { return; }
+            group.dataset.researchSwitchBound = 'true';
+            var section = group.closest('.record-section') || document;
+            group.addEventListener('change', function (event) {
+                var input = event.target;
+                if (!input || !input.checked) { return; }
+                turnedTo = { path: window.location.pathname, side: input.value };
+                show(section, input.value, true);
+            });
+        });
+        if (turnedTo && turnedTo.path === window.location.pathname) {
+            var card = root.querySelector ? root.querySelector('[data-valuation-research-side]') : null;
+            var section = card && (card.closest('.record-section') || document);
+            if (section) { show(section, turnedTo.side, false); }
+        }
     }
 
     bind(document);

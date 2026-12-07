@@ -216,7 +216,8 @@ Do not surface the same lifecycle action again inside arbitrary section bodies.
 The sources are guide cards in a grid. In order:
 
 1. the guide cards, three to a row (two at 1180px and below, one at 760px and below): Glass's,
-   Brego, Super CAP, CAP, Cazana, then AI market research and each earlier research;
+   Brego, Super CAP, CAP, Cazana, then market research (its Manual or AI side) and each earlier
+   AI research;
 2. Value increases: every active preset with its figure, then Add 20 % VAT with its amount, then
    two Other… rows, in two columns;
 3. the deductions: Condition deduction, then a Previous total loss tick box with a −10 % / −20 %
@@ -269,6 +270,14 @@ AI market research is a card of its own: its latest figures, the Valuation month
 valuation, present before any research has run and not offered in the Inspection view. While a
 job runs the card reads Researching for its month; a recorded research card states the month,
 mileage and date it was asked with. Do not put a research row or button above the sources.
+
+The market research card has a Manual / AI switch in its head's corner, where a guide card's Get
+valuation sits: the previous total loss switch's `case-layout-switch` pair, with the words Manual
+and AI and nothing else. Each side is a card of its own in the same grid cell, the other `hidden`,
+so the flip does not move the grid. Manual is one Retail box of the Case form (no Trade, month or
+Get valuation), chosen by a click like a guide card. The switch records nothing; it shows in both
+modes and opens on Manual while the typed card is the chosen basis, otherwise on AI. A click on
+the switch never chooses the card.
 
 The calculator has no Apply: its result fills the Engineer's Value
 box, and a save records a calculation that changed since the last save, or one the Engineer chose

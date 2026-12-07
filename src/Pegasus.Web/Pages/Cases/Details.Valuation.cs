@@ -524,7 +524,7 @@ public sealed partial class DetailsModel
             }
             source = basis.Details.Source;
         }
-        else if (selection.GuideSource is { } chosen && ValuationSources.IsGuide(chosen))
+        else if (selection.GuideSource is { } chosen && ValuationSources.IsTypedCard(chosen))
         {
             source = chosen;
             basis = recorded
