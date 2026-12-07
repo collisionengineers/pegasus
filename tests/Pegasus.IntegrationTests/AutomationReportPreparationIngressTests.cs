@@ -138,6 +138,17 @@ public sealed class AutomationReportPreparationIngressTests
                 block => block.GetProperty("code").GetString() == "nature");
         }
 
+        // The primary report is named by its Case type's own key: this
+        // Inspection Case answers to inspection and not to primary.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_report_wording_get", new { caseId, work = "inspection" })))
+        {
+            Assert.Equal("inspection", (await ReadStructuredContentAsync(response)).GetProperty("work").GetString());
+        }
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_report_wording_get", new { caseId, work = "primary" })))
+        {
+            Assert.Contains("The work must be current or inspection.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
         // An unknown key and a key named twice are refused before any lease.
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_report_wording_save", new
         {

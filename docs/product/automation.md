@@ -267,6 +267,15 @@ and other Case work.
   source's contact, while one named when the Case has no Claim source is
   refused (the Case page ignores its contact boxes in both situations,
   because they belong to the previous source).
+- `create_audit` in `pegasus_case_action` is the staff Create audit under
+  Core's one rule ([cases](cases.md#create-audit)); the result's
+  `auditReference` is the new report's reference and the Case/PO is
+  unchanged. A suggested Create audit adds no tool. `pegasus_report_list`,
+  `pegasus_report_action`, `pegasus_report_send` and the two report wording
+  tools take `work`: `current` (the default, the Audit once a Case has one),
+  or the first report's own key, `inspection` on an Inspection + Audit Case
+  and `primary` on a standalone Audit Case that has its second Audit. The
+  other type's key is refused.
 - There is no export tool and no document archive; export is a staff act. A
   Case is never deleted.
 - Tools take staff and Sign-off Engineers by id; `pegasus_vocabulary_get`

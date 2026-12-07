@@ -966,7 +966,7 @@ public sealed partial class DetailsModel(
         {
             SendToClaudeCondition = Labels.CaseWorkspace.EngineerSections.NotAvailableForCase;
         }
-        else if (IsInspectionView)
+        else if (IsPrimaryView)
         {
             // The AI draft lands on the current work: the Inspection view
             // offers it once the job names the work it was asked from.

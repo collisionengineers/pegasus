@@ -481,7 +481,10 @@ full Case**.
   failed document storage first, then a missing original report (the quick
   detail reads an Audit's documents so it matches the aside), then the
   configured requirements. An open task that takes over Next action is the
-  step instead, and Current work is its description; never in Held.
+  step instead, and Current work is its description; never in Held. Where
+  [Create audit is suggested](cases.md#create-audit) and the step is not
+  already Create audit, Current work reads the step, " · " and "Create
+  audit", or "Create audit" alone when no step remains.
 - A garage Audit's "External estimate incomplete" is named from any queue;
   Vehicle registration and Vehicle mileage are named only from the Not ready
   queue. A garage Audit on its repair invoice hold reads as any Held Case,
@@ -518,9 +521,10 @@ Clear.
   circumstances are read for the selected Case only; while they load the
   preview shows the shared busy word, and a failed read shows
   "Circumstances unavailable." (never "Not recorded").
-- An Inspection + Audit Case with an Audit that matches is listed as two
-  entries: `{Case/PO}`, opening its Inspection view, and `a.{Case/PO}`,
-  opening its Audit view. Paging counts Cases, so a page may hold more
+- A matching Case that has its Audit, Inspection + Audit or standalone
+  Audit, is listed as two entries: `{Case/PO}`, opening its
+  [primary view](case-workspace.md#inspection-and-audit-views), and its
+  [Audit reference](cases.md#create-audit), opening its Audit view. Paging counts Cases, so a page may hold more
   entries than its size.
 - A Triage Case is found by its `t.` Case/PO or registration; its row shows
   the Triage state and opens the Triage Case page.
