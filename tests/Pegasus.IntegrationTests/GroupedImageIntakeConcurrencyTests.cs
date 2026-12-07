@@ -884,7 +884,8 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var group = Assert.IsType<IntakeSubmissionGroup>(
                 await raceScope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g2Id));
             var member0 = Assert.IsType<IntakeReceipt>(
-                await raceScope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>().GetAsync(g2Member0ReceiptId));
+                await raceScope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                    .GetAsync(g2Member0ReceiptId, CancellationToken.None));
             var processIntake = CreateProcessIntakeWithHolding(raceScope.ServiceProvider, holdingSpy);
             var registerUnidentified = raceScope.ServiceProvider.GetRequiredService<IRegisterUnidentified>();
             var imageIntakeStore = raceScope.ServiceProvider.GetRequiredService<IImageIntakeStore>();
@@ -945,6 +946,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 return await store.RegisterOrSettleAsync(
                     new RegisterImageIntakeRequest(
                         originLeft, "SP26CON", workerActor, $"same-plate-left:{groupLeft:N}",
+                        "Concurrent same-plate registration.",
                         SubmissionGroupId: groupLeft, AllowManualDuplicateSettlement: true),
                     CancellationToken.None);
             });
@@ -955,6 +957,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 return await store.RegisterOrSettleAsync(
                     new RegisterImageIntakeRequest(
                         originRight, "SP26CON", workerActor, $"same-plate-right:{groupRight:N}",
+                        "Concurrent same-plate registration.",
                         SubmissionGroupId: groupRight, AllowManualDuplicateSettlement: true),
                     CancellationToken.None);
             });
@@ -1233,6 +1236,151 @@ public sealed class GroupedImageIntakeConcurrencyTests
     }
 
     [Fact]
+    public async Task UnidentifiedWriteAndCompetingCaseLinkSerializeUnderSharedLockInBothCommitOrders()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "UL26 SER", "UNID-LINK-01");
+        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var lease = await ClaimLeaseAsync(factory, caseId, staffActor, "unid-link-lease");
+
+        // --- Order 1: Staff LinkAsync of a same-hash receipt wins the shared lock before RegisterIfEligibleAsync ---
+        byte[] photoOne = [.. TinyPngBytes, 101];
+        var r1Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var r1Id = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.PostUploadAsync(
+                client, r1Form.AntiforgeryToken, "unid-link-1.png", "image/png", photoOne,
+                r1Form.ExternalReceiptToken)));
+
+        var g1Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g1Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g1Form.AntiforgeryToken, g1Form.ExternalReceiptToken,
+            [("unid-link-1a.png", "image/png", photoOne), ("unid-link-1b.png", "image/png", photoOne)]);
+        var g1Id = Guid.Parse(g1Upload.Location!.OriginalString.Split('/').Last());
+        IntakeSubmissionGroup g1;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            g1 = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g1Id));
+        }
+
+        var caseVersion1 = await CaseVersionAsync(factory, caseId);
+        var r1Version = await ReceiptVersionAsync(factory, r1Id);
+        var linkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowLinkCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var linkPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<IntakeManualAssociationEntity>()
+                .Any(entry => entry.Entity.IntakeReceiptId == r1Id && entry.Entity.IsActive),
+            linkPaused,
+            allowLinkCommit);
+
+        var linkTask1 = Task.Run(async () =>
+        {
+            var mutations = new EfIntakeMutationStore(linkPausingFactory);
+            await mutations.LinkAsync(
+                new LinkIntakeRequest(
+                    r1Id, caseId, r1Version, caseVersion1, lease.Token,
+                    staffActor, $"unid-link-first:{r1Id:N}", "Staff link wins shared lock."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+        await linkPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var unidTask1 = Task.Run(async () =>
+        {
+            var store = new EfUnidentifiedStore(contextFactory);
+            return await store.RegisterIfEligibleAsync(
+                ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                    g1, "group_processing_incomplete"),
+                CancellationToken.None);
+        });
+
+        await Task.Delay(150);
+        Assert.False(unidTask1.IsCompleted, "RegisterIfEligibleAsync must wait on the shared settlement lock while LinkAsync commits.");
+
+        allowLinkCommit.TrySetResult();
+        await linkTask1.WaitAsync(TimeSpan.FromSeconds(10));
+        var unidAttempt1 = await unidTask1.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(unidAttempt1.Suppressed);
+        Assert.Null(unidAttempt1.Result);
+        await using (var verify1 = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await verify1.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g1Id));
+            Assert.NotNull(group.Discard);
+        }
+
+        // --- Order 2: RegisterIfEligibleAsync wins the shared lock before staff LinkAsync of a same-hash receipt ---
+        byte[] photoTwo = [.. TinyPngBytes, 102];
+        var r2Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var r2Id = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.PostUploadAsync(
+                client, r2Form.AntiforgeryToken, "unid-link-2.png", "image/png", photoTwo,
+                r2Form.ExternalReceiptToken)));
+
+        var g2Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g2Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g2Form.AntiforgeryToken, g2Form.ExternalReceiptToken,
+            [("unid-link-2a.png", "image/png", photoTwo), ("unid-link-2b.png", "image/png", photoTwo)]);
+        var g2Id = Guid.Parse(g2Upload.Location!.OriginalString.Split('/').Last());
+        IntakeSubmissionGroup g2;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            g2 = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g2Id));
+        }
+
+        var caseVersion2 = await CaseVersionAsync(factory, caseId);
+        var r2Version = await ReceiptVersionAsync(factory, r2Id);
+        var unidPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowUnidCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unidPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<UnidentifiedItemEntity>()
+                .Any(entry => entry.Entity.OriginId == g2Id),
+            unidPaused,
+            allowUnidCommit);
+
+        var unidTask2 = Task.Run(async () =>
+        {
+            var store = new EfUnidentifiedStore(unidPausingFactory);
+            return await store.RegisterIfEligibleAsync(
+                ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                    g2, "group_processing_incomplete"),
+                CancellationToken.None);
+        });
+        await unidPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var linkTask2 = Task.Run(async () =>
+        {
+            var mutations = new EfIntakeMutationStore(contextFactory);
+            await mutations.LinkAsync(
+                new LinkIntakeRequest(
+                    r2Id, caseId, r2Version, caseVersion2, lease.Token,
+                    staffActor, $"unid-link-second:{r2Id:N}", "Staff link waits for U-item commit."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+
+        await Task.Delay(150);
+        Assert.False(linkTask2.IsCompleted, "LinkAsync must wait on the shared settlement lock while RegisterIfEligibleAsync commits.");
+
+        allowUnidCommit.TrySetResult();
+        var unidAttempt2 = await unidTask2.WaitAsync(TimeSpan.FromSeconds(10));
+        await linkTask2.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(unidAttempt2.Suppressed);
+        Assert.NotNull(unidAttempt2.Result);
+    }
+
+    [Fact]
     public async Task CaseEvidenceConcurrencySerializesCompetingUnlinkAndLinkWithRegistrationInBothCommitOrders()
     {
         using var factory = new IntakeWebApplicationFactory(
@@ -1293,6 +1441,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             return await store.RegisterOrSettleAsync(
                 new RegisterImageIntakeRequest(
                     originA, "CC26SER", workerActor, $"conc-order1:{groupA:N}",
+                    "Concurrent order-1 registration.",
                     SubmissionGroupId: groupA, AllowManualDuplicateSettlement: true),
                 CancellationToken.None);
         });
@@ -1352,6 +1501,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             return await store.RegisterOrSettleAsync(
                 new RegisterImageIntakeRequest(
                     originB, "CC26SER", workerActor, $"conc-order2:{groupB:N}",
+                    "Concurrent order-2 registration.",
                     SubmissionGroupId: groupB, AllowManualDuplicateSettlement: true),
                 CancellationToken.None);
         });
@@ -1406,6 +1556,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             return await store.RegisterOrSettleAsync(
                 new RegisterImageIntakeRequest(
                     originC, "CC26SER", workerActor, $"conc-order3:{groupC:N}",
+                    "Concurrent order-3 registration.",
                     SubmissionGroupId: groupC, AllowManualDuplicateSettlement: true),
                 CancellationToken.None);
         });

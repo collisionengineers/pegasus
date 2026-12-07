@@ -163,20 +163,15 @@ internal sealed class EfIntakeMutationStore(
         }));
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // Declared Case uploads can change manual duplicate coverage on this
-        // Case's registration: acquire the registration application lock FIRST,
-        // before the Case/receipt lock or any table lock.
-        var caseVrm = await EfImageIntakeStore.FindNormalizedCaseRegistrationAsync(
-            context, request.CaseId, cancellationToken);
+        // Declared Case uploads can change manual duplicate coverage: acquire
+        // the fixed settlement application lock FIRST, before the Case/receipt
+        // lock or any table lock.
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        if (caseVrm is not null)
-        {
-            await context.Database.AcquireExclusiveAppLockAsync(
-                transaction,
-                EfImageIntakeStore.ManualSettlementVrmLockResource(caseVrm),
-                "The manual image intake settlement could not be serialized.",
-                cancellationToken);
-        }
+        await context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            EfImageIntakeStore.ManualSettlementLockResource,
+            "The manual image intake settlement could not be serialized.",
+            cancellationToken);
         await AcquireCaseQueryLockAsync(
             context, transaction, request.CaseId, request.ReceiptId, cancellationToken);
         await EfIntakeReceiptStore.LockAsync(context, request.ReceiptId, cancellationToken);
@@ -1013,19 +1008,15 @@ internal sealed class EfIntakeMutationStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var isCoverageAssociationMutation = expectedCaseId.HasValue
             && eventType is "intake_case_linked" or "intake_case_link_reversed";
-        // Staff Link and ReverseLink can change manual duplicate coverage on
-        // this Case's registration: acquire the registration application lock
-        // FIRST, before the Case/receipt lock or any table lock.
-        var caseVrm = isCoverageAssociationMutation
-            ? await EfImageIntakeStore.FindNormalizedCaseRegistrationAsync(
-                context, expectedCaseId!.Value, cancellationToken)
-            : null;
+        // Staff Link and ReverseLink can change manual duplicate coverage:
+        // acquire the fixed settlement application lock FIRST, before the
+        // Case/receipt lock or any table lock.
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        if (caseVrm is not null)
+        if (isCoverageAssociationMutation)
         {
             await context.Database.AcquireExclusiveAppLockAsync(
                 transaction,
-                EfImageIntakeStore.ManualSettlementVrmLockResource(caseVrm),
+                EfImageIntakeStore.ManualSettlementLockResource,
                 "The manual image intake settlement could not be serialized.",
                 cancellationToken);
         }

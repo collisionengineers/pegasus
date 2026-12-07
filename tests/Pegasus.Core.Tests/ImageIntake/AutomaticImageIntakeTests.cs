@@ -2240,9 +2240,11 @@ public sealed class AutomaticImageIntakeTests
         // coverage checks must propagate into the worker's existing retry /
         // technical-failure handling without holding in Box or registering
         // Unidentified.
+        var noReadable = new VrmRecognitionResult(
+            VrmRecognitionOutcomeKind.NoReadableResult, [], "test", "1", string.Empty);
         var groupHarness = new GroupHarness(memberCount: 2);
-        groupHarness.Engine.Enqueue(NoReadableResult());
-        groupHarness.Engine.Enqueue(NoReadableResult());
+        groupHarness.Engine.Enqueue(noReadable);
+        groupHarness.Engine.Enqueue(noReadable);
         groupHarness.ImageIntakeQueries.OnTrySettleManualUpload =
             (_, _) => Task.FromException<bool>(new TimeoutException("Synthetic SQL timeout."));
 
@@ -2253,7 +2255,7 @@ public sealed class AutomaticImageIntakeTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => groupHarness.ApplyAsync(triggerOrdinal: 0));
 
         var singleHarness = new Harness(sourceChannel: IntakeSourceChannel.ManualUpload);
-        singleHarness.Engine.Enqueue(NoReadableResult());
+        singleHarness.Engine.Enqueue(noReadable);
         singleHarness.ImageIntakeQueries.OnTrySettleManualUpload =
             (_, _) => Task.FromException<bool>(new TimeoutException("Synthetic SQL timeout."));
 

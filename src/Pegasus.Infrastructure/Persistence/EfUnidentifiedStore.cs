@@ -74,21 +74,14 @@ public sealed class EfUnidentifiedStore(
             return new(await RegisterAsync(request, cancellationToken));
         }
 
-        var candidateVrm = await EfImageIntakeStore.FindCandidateCoverageVrmAsync(
-            context, manualGroupId.Value, cancellationToken);
-        var lockResource = candidateVrm is not null
-            ? EfImageIntakeStore.ManualSettlementVrmLockResource(candidateVrm)
-            : EfImageIntakeStore.ManualSettlementGroupLockResource(manualGroupId.Value);
-
-        // Read committed under the exclusive settlement application lock taken
-        // FIRST, before the submission group lock or UnidentifiedSequences, so
-        // a competing discard, staff decision, or Case upload serializes
-        // cleanly without Serializable range-lock deadlocks. An existing
-        // Unidentified row for this operation or origin replays cleanly.
+        // Read committed under the fixed exclusive settlement application lock
+        // taken FIRST, before the submission group lock or UnidentifiedSequences,
+        // so a competing discard, staff Link/ReverseLink, or Case upload cannot
+        // mismatch keys or race past coverage before the U-item insert.
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await context.Database.AcquireExclusiveAppLockAsync(
             transaction,
-            lockResource,
+            EfImageIntakeStore.ManualSettlementLockResource,
             "The manual image intake settlement could not be serialized.",
             cancellationToken);
         await context.Database.ExecuteSqlAsync(
