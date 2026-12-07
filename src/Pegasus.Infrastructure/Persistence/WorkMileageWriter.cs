@@ -170,16 +170,9 @@ internal static class WorkMileageWriter
         foreach (var saved in savedCandidates)
         {
             var latest = outcomes.Find(item => item.CandidateId == saved.Id);
-            if (latest is null || !EligibleForSelection(latest)
-                || !Enum.TryParse<MileageCandidateSource>(saved.SourceKind, out var source)
-                || !Enum.TryParse<MileageCandidateQualifier>(saved.Qualifier, out var qualifier)
-                || !Enum.TryParse<MileageCheckOutcome>(latest?.CheckOutcome, out var check))
-            {
-                continue;
-            }
-            var savedUnit = ParseUnit(saved.Unit);
-            all.Add(new(saved.Id, source, saved.Value, savedUnit, saved.ObservedAtUtc,
-                saved.Registration, qualifier, check, saved.ArrivedWithInstruction));
+            if (latest is null || !EligibleForSelection(latest)) continue;
+            var rebuilt = WorkMileageLedger.Rebuild(saved, latest);
+            if (rebuilt is not null) all.Add(rebuilt);
         }
         if (field is not null && standing is not null)
         {
@@ -601,15 +594,9 @@ internal static class WorkMileageWriter
             foreach (var item in remaining)
             {
                 var last = decisions.Find(decision => decision.CandidateId == item.Id);
-                if (last is null || !EligibleForSelection(last)
-                    || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
-                    || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
-                    || !Enum.TryParse<MileageCheckOutcome>(last.CheckOutcome, out var check))
-                {
-                    continue;
-                }
-                eligible.Add(new(item.Id, source, item.Value, ParseUnit(item.Unit), item.ObservedAtUtc,
-                    item.Registration, qualifier, check, item.ArrivedWithInstruction));
+                if (last is null || !EligibleForSelection(last)) continue;
+                var rebuilt = WorkMileageLedger.Rebuild(item, last);
+                if (rebuilt is not null) eligible.Add(rebuilt);
             }
             var decision = WorkMileagePolicy.Decide(new(null, false, false, current, StaffUnit: ParseUnit(staffUnit?.Value)),
                 eligible, static (left, right) => MotMileagePackage.Agrees(left, right, null));

@@ -69,12 +69,10 @@ internal static class WorkMileageRejudge
         foreach (var item in stored)
         {
             var previous = history.Find(entry => entry.CandidateId == item.Id);
-            if (previous is null || !WorkMileageWriter.EligibleForSelection(previous, includeAfterReportSent: true)
-                || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
-                || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
-                || !Enum.TryParse<MileageCheckOutcome>(previous.CheckOutcome, out var outcome)) continue;
-            var candidate = new WorkMileageCandidate(item.Id, source, item.Value, WorkMileageWriter.ParseUnit(item.Unit),
-                item.ObservedAtUtc, item.Registration, qualifier, outcome, item.ArrivedWithInstruction);
+            if (previous is null || !WorkMileageWriter.EligibleForSelection(previous, includeAfterReportSent: true)) continue;
+            var candidate = WorkMileageLedger.Rebuild(item, previous);
+            if (candidate is null) continue;
+            var source = candidate.Source;
             // An inferred unit belongs to the previous check. Start again from
             // the retained photo's original unit when a lookup changes.
             if (Guid.TryParse(item.SourceIdentity, out var assetId) && unknownUnitAssets.Contains(assetId))
