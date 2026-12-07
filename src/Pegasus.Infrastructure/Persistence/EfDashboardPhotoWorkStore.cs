@@ -89,23 +89,17 @@ internal sealed class EfDashboardPhotoWorkStore(IDbContextFactory<PegasusDbConte
             .SingleOrDefaultAsync(item => item.Id == assetId, cancellationToken);
         if (asset is null) return;
         var receipt = asset.IntakeReceipt;
-        var key = $"dashboard:{asset.IntakeReceiptId:N}:{asset.Id:N}";
-        await db.Database.ExecuteSqlAsync(
-            $"SELECT 1 FROM [DashboardMileageReadings] WITH (UPDLOCK, HOLDLOCK) WHERE [OperationKey] = {key}", cancellationToken);
-        if (await db.DashboardMileageReadings.AnyAsync(item => item.OperationKey == key, cancellationToken)) return;
+        var key = DashboardMileageReading.KeyFor(asset.IntakeReceiptId, asset.Id);
+        if (await EfDashboardMileageReadingStore.FindLockedAsync(db, key, cancellationToken) is not null) return;
         var labelled = await EfDashboardPhotoLabelLookup.IsDashboardCaptureAsync(db, assetId,
             receipt.SourceChannel == EfIntakeReceiptStore.ToCode(IntakeSourceChannel.PhotoCapture),
             receipt.ExternalReceiptToken, cancellationToken);
         var principal = await db.Cases.AsNoTracking().Where(item => item.Id == caseId)
             .Select(item => item.Principal.Code).SingleOrDefaultAsync(cancellationToken);
         labelled |= DashboardPhotoLabels.IsDashboard(null, principal, asset.FileName);
-        db.DashboardMileageReadings.Add(new DashboardMileageReadingEntity
-        {
-            Id = Guid.NewGuid(), IntakeReceiptId = asset.IntakeReceiptId, IntakeAssetId = asset.Id,
-            ContentHash = asset.ContentHash.ToLowerInvariant(), LabelledDashboard = labelled,
-            Unit = DashboardMileageUnit.Unknown.ToString(), DeclineReason = reason.ToString(),
-            EngineVersion = "1", OperationKey = key
-        });
+        _ = EfDashboardMileageReadingStore.Stage(db, new DashboardMileageReading(
+            asset.IntakeReceiptId, asset.Id, asset.ContentHash, labelled, null,
+            DashboardMileageUnit.Unknown, null, reason, DashboardMileageReading.CurrentEngineVersion, key));
     }
 
     private async Task UpdateAsync(DashboardPhotoClaim claim, string state, DateTimeOffset when, string? outcome,

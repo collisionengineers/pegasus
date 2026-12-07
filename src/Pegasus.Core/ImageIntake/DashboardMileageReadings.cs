@@ -13,7 +13,11 @@ public sealed record DashboardMileageReading(
     double? Confidence,
     DashboardDeclineReason? DeclineReason,
     string EngineVersion,
-    string OperationKey);
+    string OperationKey)
+{
+    public const string CurrentEngineVersion = "1";
+    public static string KeyFor(Guid receiptId, Guid assetId) => $"dashboard:{receiptId:N}:{assetId:N}";
+}
 
 public interface IDashboardMileageReadingStore
 {
