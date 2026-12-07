@@ -241,7 +241,9 @@ public sealed class EfCaseWorkspaceStore(
                 && (data.VehicleMileage != pickedValue
                     || !CaseOdometer.TryParseUnit(data.VehicleMileageUnit, out var typedUnit)
                     || !CaseOdometer.TryParseUnit(pickedUnit, out var rowUnit)
-                    || typedUnit != rowUnit))
+                    || !WorkMileagePolicy.SameUnit(
+                        typedUnit == CaseOdometerUnit.Kilometres ? VehicleMileageUnit.Kilometres : VehicleMileageUnit.Miles,
+                        rowUnit == CaseOdometerUnit.Kilometres ? VehicleMileageUnit.Kilometres : VehicleMileageUnit.Miles)))
             {
                 mileagePick = null;
             }
