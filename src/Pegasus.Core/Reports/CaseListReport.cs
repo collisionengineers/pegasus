@@ -102,7 +102,7 @@ public sealed record CaseListRow(
     string? AssignedEngineer,
     string? SignOffEngineer,
     string? SentBy,
-    CaseWorkKind WorkKind = CaseWorkKind.Primary)
+    CaseWorkKind WorkKind)
 {
     /// <summary>
     /// Whether this is the row of the Case's own primary work, which carries
@@ -179,15 +179,6 @@ public static class CaseListPolicy
             _ => NotApplicable
         };
     }
-
-    /// <summary>Whether a Case has the report of a side: an Inspection + Audit Case has both.</summary>
-    public static bool Applies(CaseListSide side, CaseType type) => side switch
-    {
-        CaseListSide.Case => true,
-        CaseListSide.Inspection => type is CaseType.Inspection or CaseType.InspectionAndAudit,
-        CaseListSide.Audit => type is CaseType.Audit or CaseType.InspectionAndAudit,
-        _ => throw new ArgumentOutOfRangeException(nameof(side))
-    };
 
     /// <summary>
     /// The work for a row: <see cref="CaseListRecord.AuditWork"/> for a
