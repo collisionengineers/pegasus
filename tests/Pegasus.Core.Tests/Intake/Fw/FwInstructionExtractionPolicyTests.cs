@@ -163,42 +163,75 @@ public sealed class FwInstructionExtractionPolicyTests
     }
 
     /// <summary>
-    /// The words printed after a mileage are read by the rule every document
-    /// reader shares (issue 2462): nothing, "Viewed" or "Provided by" leave a
-    /// reading stored as the figure and unit, so the draft fills as it always
-    /// did; estimated, extrapolated or researched are kept with their word and
-    /// fill nothing; any other words make it not a reading.
+    /// A figure immediately followed by a qualifier the shared rule names is
+    /// kept with that word and fills nothing (issue 2462). The word follows
+    /// after one space, two spaces, a tab or a colon.
     /// </summary>
     [Theory]
-    [InlineData("Mileage: 48,000 miles Viewed", "48,000 miles", 48000L, MileageCandidateQualifier.Reading)]
-    [InlineData("Mileage: 48,000 miles Provided by the repairing garage", "48,000 miles", 48000L, MileageCandidateQualifier.Reading)]
-    [InlineData("Mileage: 45,000 miles.", "45,000 miles", 45000L, MileageCandidateQualifier.Reading)]
-    [InlineData("Mileage: 45000    Colour: Red", "45000", 45000L, MileageCandidateQualifier.Reading)]
-    [InlineData("Mileage: 48,000 miles estimated", "48,000 miles estimated", null, MileageCandidateQualifier.Estimated)]
-    [InlineData("Mileage: 48,000 miles Extrapolated", "48,000 miles Extrapolated", null, MileageCandidateQualifier.Extrapolated)]
-    [InlineData("Mileage: 48,000 km researched on the MOT website", "48,000 km researched on the MOT website", null, MileageCandidateQualifier.Researched)]
-    [InlineData("Mileage: 48,000 miles Not Viewed", "48,000 miles Not Viewed", null, MileageCandidateQualifier.NotReading)]
-    [InlineData("Mileage: 48,000 miles approx", "48,000 miles approx", null, MileageCandidateQualifier.NotReading)]
-    public void TheWordsAfterAPrintedMileageDecideWhetherItIsAReading(
-        string line, string stored, long? mileage, MileageCandidateQualifier qualifier)
+    [InlineData(" ", "estimated", "estimated")]
+    [InlineData("  ", "estimated", "estimated")]
+    [InlineData("\t", "estimated", "estimated")]
+    [InlineData(" : ", "estimated", "estimated")]
+    [InlineData(" ", "Extrapolated", "Extrapolated")]
+    [InlineData("  ", "Extrapolated", "Extrapolated")]
+    [InlineData("\t", "Extrapolated", "Extrapolated")]
+    [InlineData(" : ", "Extrapolated", "Extrapolated")]
+    [InlineData(" ", "researched on the MOT website", "researched")]
+    [InlineData("  ", "researched on the MOT website", "researched")]
+    [InlineData("\t", "researched on the MOT website", "researched")]
+    [InlineData(" : ", "researched on the MOT website", "researched")]
+    [InlineData(" ", "Not Viewed", "Not Viewed")]
+    [InlineData("  ", "Not Viewed", "Not Viewed")]
+    public void AQualifierRightAfterAPrintedMileageIsKeptAndNeverFills(
+        string separator, string wording, string kept)
     {
-        var text = Instruction(
+        var line = $"Mileage: 48,000 miles{separator}{wording}";
+        var result = Extract(Instruction(
                 "29679-01", "Mr Dan-gabriel Ilie", "BA69UMG", "Toyota PRIUS",
                 "05 May 2026", "06 May 2026", "Somstar Recovery & Storage, Birmingham B5 6JX",
                 "Our Client Was Travelling Along The Main Road.", "MrMartin", "FG19VFL Ford TRANSIT CONNECT")
-            .Replace("Damage:", $"Damage:\n{line}", StringComparison.Ordinal);
+            .Replace("Damage:", $"Damage:\n{line}", StringComparison.Ordinal));
 
-        var result = Extract(text);
-
+        var stored = $"48,000 miles {kept}";
         var field = Field(result, "Vehicle mileage");
         Assert.Contains(field.Candidates, candidate => candidate.Value == stored);
-        Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
-        Assert.Equal(qualifier, DocumentMileage.ReadPrinted(stored)?.Qualifier);
-        if (mileage is not null)
-        {
-            Assert.Equal(stored, field.SuggestedValue);
-        }
+        Assert.Null(Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+        Assert.Equal(
+            kept == "Not Viewed" ? MileageCandidateQualifier.NotReading : QualifierOf(kept),
+            DocumentMileage.ReadPrinted(stored)?.Qualifier);
     }
+
+    /// <summary>
+    /// Every other shape stores exactly what it stored before: nothing,
+    /// "Viewed", "Provided by", punctuation, other wording, another column or a
+    /// date after the figure fills the draft with the figure alone.
+    /// </summary>
+    [Theory]
+    [InlineData("Mileage: 48,000 miles Viewed", "48,000 miles")]
+    [InlineData("Mileage: 48,000 miles Provided by the repairing garage", "48,000 miles")]
+    [InlineData("Mileage: 48,000 miles.", "48,000 miles")]
+    [InlineData("Mileage: 48,000 miles approx", "48,000 miles")]
+    [InlineData("Mileage: 45000 Colour: Red", "45000")]
+    [InlineData("Mileage: 45000    Colour: Red", "45000")]
+    [InlineData("Mileage: 45000 12/05/2026", "45000")]
+    [InlineData("Mileage: 45000 | Date: 12 May 2026", "45000")]
+    public void AnythingElseAfterAPrintedMileageStaysThePlainFigureItAlwaysWas(string line, string stored)
+    {
+        var result = Extract(Instruction(
+                "29679-01", "Mr Dan-gabriel Ilie", "BA69UMG", "Toyota PRIUS",
+                "05 May 2026", "06 May 2026", "Somstar Recovery & Storage, Birmingham B5 6JX",
+                "Our Client Was Travelling Along The Main Road.", "MrMartin", "FG19VFL Ford TRANSIT CONNECT")
+            .Replace("Damage:", $"Damage:\n{line}", StringComparison.Ordinal));
+
+        var field = Field(result, "Vehicle mileage");
+        Assert.Equal(stored, field.SuggestedValue);
+        Assert.Equal(
+            DocumentMileage.ReadPrinted(stored)!.Value,
+            Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    private static MileageCandidateQualifier QualifierOf(string word) =>
+        DocumentMileage.ReadPrinted($"1 {word}")!.Qualifier;
 
     [Fact]
     public void TheFirmsNameWithoutTheInstructionHeadingSelectsNothing()

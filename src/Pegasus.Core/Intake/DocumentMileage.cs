@@ -32,6 +32,10 @@ public static partial class DocumentMileage
     internal const string NumberPattern =
         @"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d{1,3}(?: \d{3})+|\d+)(?:\.0)?(?![\d]|[.,]\d)";
 
+    private const string ExtrapolatedStem = "extrapolat";
+    private const string ResearchedStem = "research";
+    private const string EstimatedStem = "estimat";
+
     /// <summary>A printed distance unit.</summary>
     internal const string UnitPattern = @"(?:kilomet(?:re|er)s?|kms?|miles?|mls|mi)\b";
 
@@ -98,24 +102,27 @@ public static partial class DocumentMileage
     /// <summary>
     /// The text an instruction reader stores for a mileage line, from the
     /// figure it matched (<paramref name="value"/>, with its unit) and the rest
-    /// of that line: the words after it, up to the next column of a flattened
-    /// table row. Where nothing (or punctuation alone), "Viewed" or "Provided by" follows, the figure
-    /// is a reading and is stored as the figure and unit alone, so the draft
-    /// fills with it; any other words are stored with it, so the figure does
-    /// not parse and fills nothing, and the Create Case list judges it by
-    /// <see cref="ReadPrinted"/>: offered with its word where the words say
-    /// estimated, extrapolated or researched, otherwise not offered.
+    /// of that line. After any spaces, tabs, pipes and colons, a qualifier the
+    /// shared rule names (estimated, extrapolated, researched, or "Not
+    /// Viewed") that starts the rest is stored with the figure, so the figure
+    /// does not parse and fills nothing, and the Create Case list judges it by
+    /// <see cref="ReadPrinted"/>. Anything else after the figure (nothing,
+    /// "Viewed", "Provided by", another column, a date, any other wording) is
+    /// not read here: the figure is stored alone, as it always was.
     /// </summary>
     internal static string LineText(string value, string? restOfLine)
     {
-        var boundary = restOfLine is null ? null : ColumnBoundaryRegex().Match(restOfLine);
-        var words = (boundary is { Success: true } ? restOfLine![..boundary.Index] : restOfLine)?.Trim();
-        // Punctuation alone ("45,000 miles.") is not a word.
-        return string.IsNullOrEmpty(words)
-            || !words.Any(char.IsLetterOrDigit)
-            || ReadPrinted($"{value} {words}") is not { NotReading: true }
-                ? value
-                : $"{value} {words}";
+        var rest = restOfLine ?? string.Empty;
+        var start = 0;
+        while (start < rest.Length && (char.IsWhiteSpace(rest[start]) || rest[start] is '|' or ':'))
+        {
+            start++;
+        }
+
+        var qualifier = LeadingQualifierRegex().Match(rest, start);
+        return qualifier.Success
+            ? $"{value} {string.Join(' ', qualifier.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))}"
+            : value;
     }
 
     /// <summary>
@@ -129,9 +136,9 @@ public static partial class DocumentMileage
         if (value == 0) return MileageCandidateQualifier.Zero;
         if (value is null) return MileageCandidateQualifier.Blank;
         if (!notReading) return MileageCandidateQualifier.Reading;
-        if (raw?.Contains("extrapolat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
-        if (raw?.Contains("research", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
-        if (raw?.Contains("estimat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
+        if (raw?.Contains(ExtrapolatedStem, StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
+        if (raw?.Contains(ResearchedStem, StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
+        if (raw?.Contains(EstimatedStem, StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
         return MileageCandidateQualifier.NotReading;
     }
 
@@ -185,8 +192,10 @@ public static partial class DocumentMileage
         100)]
     private static partial Regex TrailingUnitRegex();
 
-    [GeneratedRegex(@"[\t|\r\n]|\s{2,}|\s+:", RegexOptions.CultureInvariant, 100)]
-    private static partial Regex ColumnBoundaryRegex();
+    [GeneratedRegex(
+        @"\G(?:not\s+viewed\b|(?:" + ExtrapolatedStem + "|" + ResearchedStem + "|" + EstimatedStem + @")[a-z]*)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
+    private static partial Regex LeadingQualifierRegex();
 
     [GeneratedRegex(@"^\s*(?<value>" + PrintedValuePattern + @")(?<words>.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline, 100)]

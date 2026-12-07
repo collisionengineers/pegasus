@@ -404,7 +404,7 @@ evidence, not rules. Which figures count as a reading is
 | BC | Never in the instruction (0 of 27). | No mileage field. |
 | BLACK | Never in the instruction (0 of 35). | Instruction "Mileage:". |
 | DFD | Never in the instruction (0 of 27). | Instruction "Mileage" line or form field. |
-| FW | Never in the instruction (0 of 53). | Instruction "Insured mileage", "Milage" or "Mileage", with its printed unit. |
+| FW | Never in the instruction (0 of 53). | Instruction "Insured mileage", "Milage" or "Mileage", with its printed unit; a figure immediately followed by "estimated", "extrapolated", "researched" or "Not Viewed" is kept with that word and fills nothing. |
 | KBS | Never in the instruction (0 of 43). | Instruction "Mileage:". |
 | KERR | No reading in 5 Cases; one text asks the garage to obtain it, which is not a reading. | No mileage field. |
 | KMR | Not found in 3 Cases. | No mileage field. |
@@ -414,7 +414,7 @@ evidence, not rules. Which figures count as a reading is
 | PCH | Instruction form "Mileage:" (9 of 248 Cases). Recognised engineer reports: Connexus and Exclusive "Speedo: N Miles"; Audaglass GtEstimate reports "Miles N" (6 Cases). Our own reports "Odometer N" (5 Cases), and "VIN Mileage Colour" in Authority Notes. | The form row; a recognised report's figure where it is a reading. Our own reports are not recognised and are not read. The Authority Note matches no report signature and is not read. |
 | PHOUSE | Not found in 3 Cases. | No mileage field. |
 | PRIVATE | No document text to read (5 Cases). | No profile reading established. |
-| QCL | Never in the instruction (0 of 48). | Instruction "Mileage", with its printed unit. |
+| QCL | Never in the instruction (0 of 48). | Instruction "Mileage", with its printed unit; a figure immediately followed by "estimated", "extrapolated", "researched" or "Not Viewed" is kept with that word and fills nothing. |
 | QDOS | Never in the instruction letter (0 of 527 letter Cases). Companion engineer and bodyshop reports: "Speedo: N Miles", "Odometer N Miles Viewed", "Odometer N Miles Provided by", "Odometer N", "Odometer: N miles", "Mileage : N Miles", "Current Mileage N" (after the claimant form's other column's "Yes" or "No"), "Actual Mileage: N". Not readings: a blank, a zero, any other words after the figure ("Extrapolated", "ESTIMATED", "Based On MOT"), an MOT-estimate sentence, "Average Mileage Of", the valuation text's assumed figure, and our own report (1 Case). | Those report rows where they are a reading, from every document sent with the instruction except our own report; a standalone Audit also reads its recognised original report. |
 | RJS | Never in the instruction (0 of 38). | Instruction "Mileage". |
 | SBL | Never in the instruction (0 of 33). | Instruction "Mileage". |
