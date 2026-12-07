@@ -29,13 +29,8 @@ public sealed record ReconcileGroupedImageIntakeResult(
 /// first — the bounded-retry-with-poison-escape shape used elsewhere in
 /// intake processing, measured in age because this receipt's own work item
 /// never re-attempts on its own; only this sweep, and the ordinary pipeline's
-/// first pass, ever touch it.
-/// <para>
-/// A manual upload whose images matched existing Cases waits for staff with
-/// nothing registered (operator, 11 October 2026). This sweep is also what
-/// re-drives it once the window closes: the replay then registers the
-/// Image-initiated Case, and that wait is never escaped to Unidentified.
-/// </para>
+/// first pass, ever touch it. Before escaping, the group is rechecked so a
+/// discarded or staff-touched manual group is never held or given a U-reference.
 /// </remarks>
 public sealed class ReconcileGroupedImageIntake(
     IIntakeReceiptQueries receiptQueries,
@@ -92,15 +87,19 @@ public sealed class ReconcileGroupedImageIntake(
                 if (result.PendingGroup is { GroupReading: { } reading } pending
                     && pending.Receipt.Decision == IntakeDecision.NeedsSorting
                     && IntakeEscapeWindow.HasClosed(reading.Group)
-                    && PhotoCapture.PhotoCaptureIntakeRules.BecomesUnidentified(reading.Group.Channel)
-                    && await unidentifiedGroups.ExecuteAsync(
-                        reading.Group.Channel,
-                        ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
-                            reading.Group, "group_processing_incomplete"),
-                        await ReadMembersAsync(reading, pending.Receipt, cancellationToken),
-                        cancellationToken))
+                    && PhotoCapture.PhotoCaptureIntakeRules.BecomesUnidentified(reading.Group.Channel))
                 {
-                    escaped++;
+                    var members = await ReadMembersAsync(reading, pending.Receipt, cancellationToken);
+                    if (await CanEscapeToUnidentifiedAsync(reading.Group, members, cancellationToken)
+                        && await unidentifiedGroups.ExecuteAsync(
+                            reading.Group.Channel,
+                            ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                                reading.Group, "group_processing_incomplete"),
+                            members,
+                            cancellationToken))
+                    {
+                        escaped++;
+                    }
                 }
             }
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
@@ -110,6 +109,23 @@ public sealed class ReconcileGroupedImageIntake(
         }
 
         return new(candidates, retried, escaped, failures);
+    }
+
+    private async Task<bool> CanEscapeToUnidentifiedAsync(
+        IntakeSubmissionGroup group,
+        IReadOnlyList<IntakeReceipt> members,
+        CancellationToken cancellationToken)
+    {
+        var fresh = await groupStore.GetAsync(group.Id, cancellationToken);
+        if (fresh?.Discard is not null)
+        {
+            return false;
+        }
+
+        return group.Channel != IntakeSourceChannel.ManualUpload
+            || !members.Any(member =>
+                member.CurrentCaseId is not null
+                || member.ManualAssociationActorKind == Identity.ActorKind.Staff);
     }
 
     /// <summary>

@@ -92,19 +92,44 @@ public sealed class ImageIntakeCaseNotEligibleException(Guid caseId)
 /// `ImageIntakeRegistered` against the one reference in the same
 /// transaction. Null for the legacy single-receipt path.
 /// </param>
+/// <param name="AllowManualDuplicateSettlement">
+/// When true (the system worker's automatic manual-upload registration), the
+/// store rechecks under the group lock whether the upload is already discarded,
+/// staff-touched, or has every image member's bytes held by currently-associated
+/// receipts on one common non-archived Case; if so it settles without
+/// registering an Image intake (discarding the group when every member is
+/// accounted for on that Case, or suppressing image registration alone when an
+/// unmatched non-image sibling remains for staff).
+/// </param>
 public sealed record RegisterImageIntakeRequest(
     ImageIntakeOrigin Origin,
     string NormalizedVehicleRegistration,
     ActionActor Actor,
     string OperationKey,
     string Reason,
-    Guid? SubmissionGroupId = null);
+    Guid? SubmissionGroupId = null,
+    bool AllowManualDuplicateSettlement = false);
+
+/// <summary>
+/// The result of <see cref="IRegisterImageIntake.ExecuteOrSettleAsync"/>: either
+/// a registered <see cref="ImageIntakeRecord"/>, or <see cref="Suppressed"/> when
+/// the upload was settled without registering an Image intake (already discarded,
+/// staff-touched, or every image member's bytes already held on one common Case).
+/// </summary>
+public sealed record RegisterImageIntakeOutcome(
+    ImageIntakeRecord? Record,
+    bool Suppressed = false);
 
 public interface IRegisterImageIntake
 {
     Task<ImageIntakeRecord> ExecuteAsync(
         RegisterImageIntakeRequest request,
         CancellationToken cancellationToken);
+
+    async Task<RegisterImageIntakeOutcome> ExecuteOrSettleAsync(
+        RegisterImageIntakeRequest request,
+        CancellationToken cancellationToken) =>
+        new(await ExecuteAsync(request, cancellationToken));
 }
 
 /// <param name="PhotographsAreCaseImages">
@@ -462,6 +487,11 @@ public interface IImageIntakeStore : IImageIntakeQueries
     Task<ImageIntakeRecord> RegisterAsync(
         RegisterImageIntakeRequest request,
         CancellationToken cancellationToken);
+
+    async Task<RegisterImageIntakeOutcome> RegisterOrSettleAsync(
+        RegisterImageIntakeRequest request,
+        CancellationToken cancellationToken) =>
+        new(await RegisterAsync(request, cancellationToken));
 
     /// <summary>
     /// Re-asserts `ImageIntakeRegistered` on a receipt that carries a

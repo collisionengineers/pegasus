@@ -34,4 +34,17 @@
         <button type="button" class="dismiss" data-dismiss aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg></button>
     </div>
 }
+@if (Model.MatchingUnassignedImageIntakes.Count > 0)
+{
+    <div class="notice notice--info mb-2" role="status" data-matching-unassigned-images>
+        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-images")" /></svg>
+        <span>
+            @CaseWorkspaceLabels.Frame.MatchingUnassignedVehicleImages
+            @foreach (var matchingImage in Model.MatchingUnassignedImageIntakes)
+            {
+                <text> </text><a class="mono" asp-page="/ImageIntake/Details" asp-route-id="@matchingImage.Id">@matchingImage.ImageIntakeReference</a>
+            }
+        </span>
+    </div>
+}
 </div>

@@ -29,7 +29,7 @@ public sealed class AutomaticImageIntakeTests
         var outcome = await harness.ApplyAsync();
 
         Assert.True(outcome.AssociatedCase);
-        Assert.False(outcome.AwaitingStaffDecision);
+        Assert.False(outcome.Suppressed);
         Assert.Empty(harness.Register.Requests);
         var association = Assert.Single(harness.AssociationStore.Requests);
         Assert.Equal(harness.Receipt.Id, association.IntakeReceiptId);
@@ -47,7 +47,7 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
-    public async Task ManualMatchWaitsWithoutRegistering()
+    public async Task ManualMatchRegistersImmediatelyWithoutWaiting()
     {
         var harness = new Harness(inGroup: true);
         harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
@@ -55,50 +55,50 @@ public sealed class AutomaticImageIntakeTests
 
         var outcome = await harness.ApplyAsync();
 
-        Assert.True(outcome.AwaitingStaffDecision);
+        Assert.False(outcome.Suppressed);
         Assert.False(outcome.AssociatedCase);
-        Assert.Empty(harness.Register.Requests);
+        var registration = Assert.Single(harness.Register.Requests);
+        Assert.True(registration.AllowManualDuplicateSettlement);
+        Assert.Equal(harness.Receipt.Id, registration.Origin.ReceiptId);
         Assert.Empty(harness.AssociationStore.Requests);
         Assert.Empty(harness.MutationStore.AutoLinks);
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, harness.ImageIntakeQueries.Existing!.State);
+    }
+
+    [Fact]
+    public async Task SuppressedSingleManualUploadReturnsSuppressedWithNoRegistration()
+    {
+        var harness = new Harness(inGroup: true);
+        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
+        harness.Register.SuppressNext = true;
+
+        var outcome = await harness.ApplyAsync();
+
+        Assert.True(outcome.Suppressed);
+        Assert.False(outcome.GroupPending);
+        Assert.Null(outcome.UnidentifiedGroup);
+        Assert.Empty(harness.Register.Requests);
         Assert.Null(harness.ImageIntakeQueries.Existing);
     }
 
     [Fact]
-    public async Task ManualMatchPastTheWindowRegisters()
+    public async Task ReversedSingleManualUploadNeitherRegistersNorBecomesUnidentified()
     {
-        var harness = new Harness(
-            inGroup: true,
-            groupReceivedAtUtc: DateTimeOffset.UtcNow - IntakeEscapeWindow.Length - TimeSpan.FromMinutes(1));
+        var harness = new Harness(inGroup: true);
+        harness.Receipt = harness.Receipt with
+        {
+            ManualAssociationVersion = 1,
+            ManualAssociationActorKind = ActorKind.Staff
+        };
         harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
-        harness.CaseCandidates.Candidates = [new(Guid.NewGuid(), "QDS26001", 3, "AB12CDE", DateTimeOffset.UnixEpoch)];
-
-        var outcome = await harness.ApplyAsync();
-        await harness.ApplyAsync();
-
-        Assert.False(outcome.AwaitingStaffDecision);
-        var registration = Assert.Single(harness.Register.Requests);
-        Assert.Equal(harness.Receipt.Id, registration.Origin.ReceiptId);
-        Assert.Equal(harness.Receipt.SourceIdentity, registration.Origin.SourceIdentity);
-        Assert.Equal(harness.Receipt.SourceHash.ToLowerInvariant(), registration.Origin.SourceHash);
-        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, harness.ImageIntakeQueries.Existing!.State);
-        Assert.Empty(harness.MutationStore.AutoLinks);
-        Assert.Equal(1, harness.ImageIntakeQueries.EnsureRegisteredCalls);
-    }
-
-    [Fact]
-    public async Task DeclinedManualMatchRegisters()
-    {
-        var harness = new Harness(
-            inGroup: true,
-            imageMatchDeclined: new("staff-1", DateTimeOffset.UtcNow));
-        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
-        harness.CaseCandidates.Candidates = [new(Guid.NewGuid(), "QDS26001", 3, "AB12CDE", DateTimeOffset.UnixEpoch)];
 
         var outcome = await harness.ApplyAsync();
 
-        Assert.False(outcome.AwaitingStaffDecision);
-        Assert.Single(harness.Register.Requests);
-        Assert.Empty(harness.MutationStore.AutoLinks);
+        Assert.True(outcome.Suppressed);
+        Assert.False(outcome.GroupPending);
+        Assert.Null(outcome.UnidentifiedGroup);
+        Assert.Equal(0, harness.Engine.Calls);
+        Assert.Empty(harness.Register.Requests);
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class AutomaticImageIntakeTests
 
         var outcome = await harness.ApplyAsync();
 
-        Assert.False(outcome.AwaitingStaffDecision);
+        Assert.False(outcome.Suppressed);
         Assert.Single(harness.Register.Requests);
     }
 
@@ -298,7 +298,7 @@ public sealed class AutomaticImageIntakeTests
         var outcome = await harness.ApplyAsync();
 
         Assert.False(outcome.AssociatedCase);
-        Assert.False(outcome.AwaitingStaffDecision);
+        Assert.False(outcome.Suppressed);
         Assert.Single(harness.Register.Requests);
         Assert.Empty(harness.AssociationStore.Requests);
     }
@@ -360,7 +360,7 @@ public sealed class AutomaticImageIntakeTests
         Assert.Empty(harness.AssociationStore.Requests);
         Assert.Empty(harness.MutationStore.AutoLinks);
         Assert.False(outcome.AssociatedCase);
-        Assert.False(outcome.AwaitingStaffDecision);
+        Assert.False(outcome.Suppressed);
         Assert.Null(outcome.UnidentifiedGroup);
     }
 
@@ -1125,7 +1125,7 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
-    public async Task ManualGroupMatchWaitsWithoutRegistering()
+    public async Task ManualGroupMatchRegistersImmediatelyWithoutWaiting()
     {
         var harness = new GroupHarness(memberCount: 2);
         harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
@@ -1134,44 +1134,28 @@ public sealed class AutomaticImageIntakeTests
 
         var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
 
-        Assert.True(outcome.AwaitingStaffDecision);
+        Assert.False(outcome.Suppressed);
         Assert.False(outcome.GroupPending);
-        Assert.Empty(harness.Register.Requests);
-        Assert.Empty(harness.MutationStore.AutoLinks);
-    }
-
-    [Fact]
-    public async Task ManualGroupMatchPastTheWindowRegistersTheGroupOnce()
-    {
-        var harness = new GroupHarness(
-            memberCount: 2,
-            receivedAtUtc: DateTimeOffset.UtcNow - IntakeEscapeWindow.Length - TimeSpan.FromMinutes(1));
-        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
-        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
-        harness.CaseCandidates.Candidates = [new(Guid.NewGuid(), "QDS26013", 1, "AB12CDE", DateTimeOffset.UnixEpoch)];
-
-        var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
-
-        Assert.False(outcome.AwaitingStaffDecision);
         var registration = Assert.Single(harness.Register.Requests);
         Assert.Equal(harness.GroupId, registration.SubmissionGroupId);
+        Assert.True(registration.AllowManualDuplicateSettlement);
         Assert.Empty(harness.MutationStore.AutoLinks);
     }
 
     [Fact]
-    public async Task DeclinedManualGroupMatchRegistersTheGroup()
+    public async Task SuppressedManualGroupReturnsSuppressedWithNoRegistrationOrPending()
     {
-        var harness = new GroupHarness(
-            memberCount: 2,
-            imageMatchDeclined: new("staff-1", DateTimeOffset.UtcNow));
+        var harness = new GroupHarness(memberCount: 2);
         harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
         harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
-        harness.CaseCandidates.Candidates = [new(Guid.NewGuid(), "QDS26013", 1, "AB12CDE", DateTimeOffset.UnixEpoch)];
+        harness.Register.SuppressNext = true;
 
         var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
 
-        Assert.False(outcome.AwaitingStaffDecision);
-        Assert.Single(harness.Register.Requests);
+        Assert.True(outcome.Suppressed);
+        Assert.False(outcome.GroupPending);
+        Assert.Null(outcome.UnidentifiedGroup);
+        Assert.Empty(harness.Register.Requests);
     }
 
     [Fact]
@@ -1183,7 +1167,7 @@ public sealed class AutomaticImageIntakeTests
 
         var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
 
-        Assert.False(outcome.AwaitingStaffDecision);
+        Assert.False(outcome.Suppressed);
         // The group is the registration unit: one registration for the whole
         // submission group, keyed to the group and originating from its
         // lowest-ordinal image member — never one per member.
@@ -1195,12 +1179,15 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
-    public async Task AStaffLinkedMemberNeitherWaitsNorRegistersTheGroup()
+    public async Task AStaffLinkedMemberSuppressesRegistrationAndUnidentifiedEvenWithoutEligibleCasesOrReadablePlate()
     {
-        var harness = new GroupHarness(memberCount: 2);
-        harness.Engine.Enqueue(Suggested("AB12CDE", 0.95));
-        harness.CaseCandidates.Candidates = [new(Guid.NewGuid(), "QDS26013", 1, "AB12CDE", DateTimeOffset.UnixEpoch)];
-        // Staff linked then reversed the first member: the decision is theirs.
+        var harness = new GroupHarness(
+            memberCount: 2,
+            receivedAtUtc: DateTimeOffset.UtcNow - IntakeEscapeWindow.Length - TimeSpan.FromMinutes(1));
+        harness.Engine.Enqueue(new VrmRecognitionResult(
+            VrmRecognitionOutcomeKind.NoReadableResult, [], "test", "1", string.Empty));
+        // Staff linked then reversed the first member: the decision is theirs
+        // ahead of all terminal routing (registration and Unidentified alike).
         harness.ReplaceReceipt(0, harness.Receipts[0] with
         {
             ManualAssociationVersion = 1,
@@ -1209,8 +1196,9 @@ public sealed class AutomaticImageIntakeTests
 
         var outcome = await harness.ApplyAsync(triggerOrdinal: 1);
 
-        Assert.False(outcome.AwaitingStaffDecision);
+        Assert.True(outcome.Suppressed);
         Assert.False(outcome.GroupPending);
+        Assert.Null(outcome.UnidentifiedGroup);
         Assert.Empty(harness.Register.Requests);
     }
 
@@ -1401,11 +1389,11 @@ public sealed class AutomaticImageIntakeTests
     }
 
     /// <summary>
-    /// A hand upload still waits for staff when a Case holds the printed
-    /// registration, as any upload does.
+    /// A hand upload whose printed registration matches a Case registers
+    /// straight away, as any manual upload does (no match wait).
     /// </summary>
     [Fact]
-    public async Task AHandUploadedCapturePdfWhosePrintedRegistrationMatchesACaseWaitsForStaff()
+    public async Task AHandUploadedCapturePdfWhosePrintedRegistrationMatchesACaseRegistersStraightAway()
     {
         var harness = new Harness(
             sourceChannel: IntakeSourceChannel.ManualUpload,
@@ -1424,8 +1412,9 @@ public sealed class AutomaticImageIntakeTests
 
         var outcome = await harness.ApplyAsync();
 
-        Assert.True(outcome.AwaitingStaffDecision);
-        Assert.Empty(harness.Register.Requests);
+        Assert.False(outcome.Suppressed);
+        var registration = Assert.Single(harness.Register.Requests);
+        Assert.Equal("LS74JYY", registration.NormalizedVehicleRegistration);
         Assert.Empty(harness.AssociationStore.Requests);
     }
 
@@ -1986,6 +1975,21 @@ public sealed class AutomaticImageIntakeTests
         /// report back as pending rather than silently absorb.
         /// </summary>
         public HashSet<Guid> FailForReceiptIds { get; } = [];
+
+        public bool SuppressNext { get; set; }
+
+        public async Task<RegisterImageIntakeOutcome> ExecuteOrSettleAsync(
+            RegisterImageIntakeRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (SuppressNext)
+            {
+                SuppressNext = false;
+                return new(null, Suppressed: true);
+            }
+
+            return new(await ExecuteAsync(request, cancellationToken));
+        }
 
         public Task<ImageIntakeRecord> ExecuteAsync(
             RegisterImageIntakeRequest request,

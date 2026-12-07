@@ -607,8 +607,11 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             allocationState,
             acceptedCaseReference,
             manualLinkedCaseReference,
-            entity.ManualAssociation is { IsActive: true } activeAssociation
-                && Enum.TryParse<ActorKind>(activeAssociation.ActorKind, ignoreCase: false, out var associationActorKind)
+            // Retain the actor kind for reversed associations as well so
+            // automation and pairing see that staff already decided this
+            // receipt; AssociationWasStaffDecision still gates on CurrentCaseId.
+            entity.ManualAssociation is { } manualAssociation
+                && Enum.TryParse<ActorKind>(manualAssociation.ActorKind, ignoreCase: false, out var associationActorKind)
                 ? associationActorKind
                 : null,
             entity.ManualAssociation is { IsActive: true } activeAssociationKey

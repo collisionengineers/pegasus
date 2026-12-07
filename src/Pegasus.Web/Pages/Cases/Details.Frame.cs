@@ -3,6 +3,7 @@ using Pegasus.Core.AiWork;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
@@ -22,6 +23,35 @@ public sealed partial class DetailsModel
 {
     /// <summary>The Case's Draft ready AI jobs, oldest first, for the Next action panel.</summary>
     public IReadOnlyList<AiDraft> AiDrafts { get; private set; } = [];
+
+    /// <summary>
+    /// Unassigned Vehicle images records (<see cref="ImageInitiatedCaseState.AwaitingInstruction"/>,
+    /// not yet associated with any Case) whose registration matches this Case's
+    /// registration, offered on the Case's notice bar for staff to review and link.
+    /// </summary>
+    public IReadOnlyList<ImageIntakeSummary> MatchingUnassignedImageIntakes { get; private set; } = [];
+
+    private async Task<IReadOnlyList<ImageIntakeSummary>> ReadMatchingUnassignedImageIntakesAsync(
+        CaseDetails details,
+        CancellationToken cancellationToken)
+    {
+        if (details.Workflow.Archive is not null)
+        {
+            return [];
+        }
+
+        var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(details.Summary.Registration);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return [];
+        }
+
+        var matches = await imageIntakeQueries.SearchByRegistrationAsync(normalized, cancellationToken);
+        return matches
+            .Where(item => item.State == ImageInitiatedCaseState.AwaitingInstruction
+                && item.AssociatedCaseId is null)
+            .ToArray();
+    }
 
     /// <summary>
     /// The lease is this browser's and the Case is not archived: the page-wide

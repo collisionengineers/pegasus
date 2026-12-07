@@ -946,10 +946,11 @@ public sealed class ProcessQueuedIntake(
                 replayPromotion = await PromoteAssociatedCaseEvidenceAsync(
                     replayImageOutcome.Receipt, cancellationToken);
             }
-            if (replayImageOutcome.AwaitingStaffDecision)
+            if (replayImageOutcome.Suppressed)
             {
-                // Waiting for staff: nothing is held or made Unidentified, and
-                // the sweep (not GroupPending) re-drives it at the window.
+                // Settled without registering (already discarded, staff-touched,
+                // or every image member's bytes already held on one common Case):
+                // nothing is held in Box or made Unidentified.
                 return new(QueuedIntakeProcessingOutcome.NoOp);
             }
             if (replayImageOutcome.GroupPending)
@@ -1078,10 +1079,10 @@ public sealed class ProcessQueuedIntake(
             {
                 promotion = await PromoteAssociatedCaseEvidenceAsync(imageOutcome.Receipt, cancellationToken);
             }
-            processed = imageOutcome.GroupPending || imageOutcome.AwaitingStaffDecision
+            processed = imageOutcome.GroupPending || imageOutcome.Suppressed
                 ? imageOutcome.Receipt
                 : await RetainHoldingIfRequiredAsync(imageOutcome.Receipt, promotion, cancellationToken);
-            if (!imageOutcome.GroupPending && !imageOutcome.AwaitingStaffDecision)
+            if (!imageOutcome.GroupPending && !imageOutcome.Suppressed)
             {
                 await SynchronizeUnidentifiedAsync(
                     processed,

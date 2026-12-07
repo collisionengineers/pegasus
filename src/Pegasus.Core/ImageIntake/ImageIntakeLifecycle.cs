@@ -15,6 +15,15 @@ public sealed class RegisterImageIntake(
         RegisterImageIntakeRequest request,
         CancellationToken cancellationToken)
     {
+        var outcome = await ExecuteOrSettleAsync(request, cancellationToken);
+        return outcome.Record
+            ?? throw new InvalidOperationException("The image intake registration was suppressed.");
+    }
+
+    public async Task<RegisterImageIntakeOutcome> ExecuteOrSettleAsync(
+        RegisterImageIntakeRequest request,
+        CancellationToken cancellationToken)
+    {
         ImageIntakeLifecycleRules.ValidateRegister(request);
         // Register images by hand is refused for a Principal API submission;
         // the system worker's automatic registration is not.
@@ -22,16 +31,16 @@ public sealed class RegisterImageIntake(
         var replay = await _store.ProbeRegisterReplayAsync(request, cancellationToken);
         if (replay is not null)
         {
-            return replay.Result;
+            return new(replay.Result);
         }
 
-        var registered = await _store.RegisterAsync(request, cancellationToken);
-        if (registered.PendingExternalWorkId is { } workItemId)
+        var outcome = await _store.RegisterOrSettleAsync(request, cancellationToken);
+        if (outcome.Record is { PendingExternalWorkId: { } workItemId })
         {
             await committedExternalWorkPublisher.PublishAsync(workItemId, cancellationToken);
         }
 
-        return registered;
+        return outcome;
     }
 }
 
