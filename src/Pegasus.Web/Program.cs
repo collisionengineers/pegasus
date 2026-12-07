@@ -15,6 +15,7 @@ using Pegasus.Core.Vehicle;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Infrastructure.Intake;
 using Pegasus.Web.Health;
+using Pegasus.Web.Maintenance;
 using Pegasus.Web.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
@@ -604,6 +605,14 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
     options.ExpireTimeSpan = StaffSessionPolicy.IdleLifetime;
     options.SlidingExpiration = true;
+    options.Events.OnCheckSlidingExpiration = context =>
+    {
+        if (context.Request.Path.Equals(ShutdownStatus.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            context.ShouldRenew = false;
+        }
+        return Task.CompletedTask;
+    };
     options.LoginPath = "/Account/SignIn";
     options.AccessDeniedPath = "/Account/AccessDenied";
     options.Events.OnSigningIn = async context =>
@@ -1499,6 +1508,7 @@ app.MapGet("/diagnostics/version", () => Results.Ok(new
 app.MapPost("/hooks/microsoft-graph/mail", GraphMailWebhook.HandleAsync)
     .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(64 * 1024))
     .AllowAnonymous();
+app.MapGet(ShutdownStatus.Path, ShutdownStatus.ReadAsync).AllowAnonymous();
 app.MapRazorPages()
    .WithStaticAssets();
 if (automationMcpOptions is not null)

@@ -76,6 +76,14 @@ param(
     [ValidatePattern('^[0-9a-f]{40}$')]
     [string] $ApprovedOldWebSourceSha,
 
+    # Every deployment explicitly chooses a notice duration or skips it.
+    [Parameter(ParameterSetName = 'Execute')]
+    [ValidateRange(1, 15)]
+    [int] $CountdownMinutes,
+
+    [Parameter(ParameterSetName = 'Execute')]
+    [switch] $SkipCountdown,
+
     # Promote the exact SHA and stop: no build, no Azure write.
     [Parameter(Mandatory, ParameterSetName = 'PromoteOnly')]
     [switch] $PromoteOnly,
@@ -102,6 +110,10 @@ param(
     [ValidateRange(0, 60)]
     [int] $PollSeconds = 5
 )
+
+if ($Execute -and (($PSBoundParameters.ContainsKey('CountdownMinutes')) -eq [bool]$SkipCountdown)) {
+    throw 'Choose exactly one of -CountdownMinutes or -SkipCountdown.'
+}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -446,6 +458,44 @@ function Read-MigrationHead {
     $head = if ($null -ne $row) { [string]$row.MigrationId } else { '' }
     if ([string]::IsNullOrWhiteSpace($head)) { throw 'The production database reports no migration head.' }
     return $head.Trim()
+}
+
+function Invoke-ShutdownSql {
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Query)
+    $token = (Invoke-Az -Failure 'Unable to obtain an Azure SQL access token.' -Arguments @(
+        'account', 'get-access-token', '--resource', 'https://database.windows.net/', '--query', 'accessToken', '--output', 'tsv')).Trim()
+    if ([string]::IsNullOrWhiteSpace($token)) { throw 'Unable to obtain an Azure SQL access token.' }
+    return @(Invoke-Sqlcmd -ServerInstance "tcp:$($Values['AZURE_SQL_SERVER_FQDN']),1433" `
+        -Database $Values['AZURE_SQL_DATABASE_NAME'] -AccessToken $token -AbortOnError -ErrorAction Stop -Query $Query)
+}
+
+function Wait-ShutdownCountdown {
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][guid] $ReleaseId)
+    # The fixed primary key and serializable range lock make acquisition atomic,
+    # including when a crashed run has left an expired row behind.
+    $query = @"
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DELETE FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1 AND EndsAt <= SYSUTCDATETIME();
+IF EXISTS (SELECT 1 FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1)
+    THROW 51000, 'A shutdown countdown is already scheduled.', 1;
+DECLARE @now datetime2 = SYSUTCDATETIME();
+INSERT dbo.ShutdownSchedule (Slot, ReleaseId, StartsAt, EndsAt)
+VALUES (1, '$ReleaseId', @now, DATEADD(minute, $CountdownMinutes, @now));
+COMMIT;
+"@
+    Invoke-ShutdownSql -Values $Values -Query $query | Out-Null
+    do {
+        $row = @(Invoke-ShutdownSql -Values $Values -Query "SELECT DATEDIFF_BIG(millisecond, SYSUTCDATETIME(), EndsAt) AS Remaining FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'")
+        if ($row.Count -ne 1) { throw 'The shutdown countdown no longer exists.' }
+        $remaining = [long]$row[0].Remaining
+        if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Min($remaining, 5000)) }
+    } while ($remaining -gt 0)
+}
+
+function Clear-ShutdownCountdown {
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][guid] $ReleaseId)
+    Invoke-ShutdownSql -Values $Values -Query "DELETE FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'" | Out-Null
 }
 
 function Get-CandidateMigrationIdentity {
@@ -1503,8 +1553,8 @@ function Write-ApprovalRequest {
     Write-Host "  Old Web SHA        $($Preflight.ServingSha) (destructive route only; the approval names it and a window)"
     Write-Host ''
     $provisionArgument = if ($Preflight.ProvisionNeeded) { ' -Provision' } else { '' }
-    Write-Host "Normal route:      pwsh ./scripts/Invoke-Release.ps1 -Execute -Version $($Build.Version) -Route Normal -ApprovedReleaseSha $($Preflight.DevSha) -ApprovedManifestSha256 $($Build.ManifestSha256)$provisionArgument"
-    Write-Host "Destructive route: pwsh ./scripts/Invoke-Release.ps1 -Execute -Version $($Build.Version) -Route Destructive -ApprovedReleaseSha $($Preflight.DevSha) -ApprovedManifestSha256 $($Build.ManifestSha256) -ApprovedOldWebSourceSha $($Preflight.ServingSha)"
+    Write-Host "Normal route:      pwsh ./scripts/Invoke-Release.ps1 -Execute -Version $($Build.Version) -Route Normal -ApprovedReleaseSha $($Preflight.DevSha) -ApprovedManifestSha256 $($Build.ManifestSha256) -CountdownMinutes <1-15>$provisionArgument"
+    Write-Host "Destructive route: pwsh ./scripts/Invoke-Release.ps1 -Execute -Version $($Build.Version) -Route Destructive -ApprovedReleaseSha $($Preflight.DevSha) -ApprovedManifestSha256 $($Build.ManifestSha256) -ApprovedOldWebSourceSha $($Preflight.ServingSha) -CountdownMinutes <1-15>"
 }
 
 # --- Approved run ----------------------------------------------------------------
@@ -1810,11 +1860,34 @@ switch ($PSCmdlet.ParameterSetName) {
                 }
             }
         }
-        if ($Route -eq 'Normal') {
-            Invoke-NormalRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+        $countdownId = [guid]::NewGuid()
+        $countdownValues = $null
+        try {
+            # An interrupted deployment already stopped or activated needs recovery,
+            # not another countdown against an unavailable or replaced Web.
+            $siteBeforeRoute = Get-WebSite
+            $servingBeforeRoute = if ([string]$siteBeforeRoute.state -ceq 'Running') { Get-WebVersion } else { $null }
+            $alreadyActivated = $null -ne $servingBeforeRoute -and [string]$servingBeforeRoute.sourceSha -ceq $ApprovedReleaseSha
+            if ($SkipCountdown) {
+                Set-RecordValue 'Shutdown notice' 'explicitly skipped'
+            }
+            elseif ([string]$siteBeforeRoute.state -ceq 'Running' -and -not $alreadyActivated) {
+                $countdownValues = Get-AzdValues -Root $root
+                Wait-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId
+                Set-RecordValue 'Shutdown notice' "$CountdownMinutes minute countdown completed"
+            }
+            else {
+                Set-RecordValue 'Shutdown notice' 'resumed after shutdown or activation; no second countdown'
+            }
+            if ($Route -eq 'Normal') {
+                Invoke-NormalRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+            }
+            else {
+                Invoke-DestructiveRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+            }
         }
-        else {
-            Invoke-DestructiveRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+        finally {
+            if ($null -ne $countdownValues) { Clear-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId }
         }
         # main records what is live: it moves only now, after the full smoke.
         # A failed release has left it at the SHA still serving.

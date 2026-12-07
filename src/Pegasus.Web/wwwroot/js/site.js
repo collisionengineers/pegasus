@@ -3498,3 +3498,79 @@ window.pegasusPreferences = (function () {
         }
     });
 })();
+
+// The shell's maintenance notice uses the server's remaining duration. It is
+// deliberately separate from the short-lived confirmation toasts.
+(function () {
+    'use strict';
+    var region = document.querySelector('[data-toast-region]');
+    if (!region || typeof window.fetch !== 'function') { return; }
+    var marks = [900, 600, 300, 240, 180, 120, 60];
+    var id = null, deadline = 0, shown = null, notice = null, timer = 0, stopped = false;
+    var sequence = 0;
+    function remove() {
+        if (notice) { notice.remove(); notice = null; }
+    }
+    function remaining() { return (deadline - performance.now()) / 1000; }
+    function tick() {
+        window.clearTimeout(timer);
+        var seconds = remaining();
+        if (!id || seconds <= 0) { remove(); id = null; return; }
+        // A five-minute interval starts at 15, 10 or 5; all other marks
+        // start at the matching minute.
+        var mark = marks.find(function (value, index) {
+            return seconds <= value && (index === marks.length - 1 || seconds > marks[index + 1]);
+        }) || 900;
+        if (mark !== shown) {
+            remove();
+            shown = mark;
+            notice = document.createElement('div');
+            notice.className = 'toast toast--warning';
+            notice.setAttribute('role', 'status');
+            notice.setAttribute('data-dismissable', '');
+            var text = document.createElement('strong');
+            var minutes = Math.ceil(seconds / 60);
+            text.textContent = 'Pegasus is shutting down for maintenance in ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.');
+            notice.appendChild(text);
+            var close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'dismiss';
+            close.setAttribute('data-dismiss', '');
+            close.setAttribute('aria-label', 'Dismiss');
+            close.appendChild(window.pegasusUi.glyph('icon-x', 'icon'));
+            notice.appendChild(close);
+            region.appendChild(notice);
+        }
+        var next = marks.find(function (value) { return value < seconds - 0.01; }) || 0;
+        timer = window.setTimeout(tick, Math.max(1, (seconds - next) * 1000));
+    }
+    function poll() {
+        if (stopped) { return; }
+        var request = ++sequence;
+        var started = performance.now();
+        window.fetch('/maintenance/shutdown-status', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' })
+            .then(function (response) {
+                if (request !== sequence) { return null; }
+                if (response.status === 401 || response.status === 403 || response.type === 'opaqueredirect') {
+                    stopped = true; id = null; remove(); window.clearTimeout(timer); return null;
+                }
+                if (response.status === 204) { id = null; remove(); window.clearTimeout(timer); return null; }
+                return response.ok ? response.json() : null;
+            }).then(function (status) {
+                if (!status || request !== sequence) { return; }
+                if (status.id !== id) { id = status.id; shown = null; }
+                deadline = started + status.remainingMilliseconds;
+                tick();
+            }).catch(function () { /* A failed poll does not extend the last deadline. */ });
+    }
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) {
+            if (notice && notice.isConnected) { shown = null; }
+            remove();
+            window.clearTimeout(timer);
+            poll();
+        }
+    });
+    poll();
+    window.setInterval(poll, 60000);
+}());

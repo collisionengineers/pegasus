@@ -115,7 +115,10 @@ workstation: `win-x64`/`efbundle.exe` on Windows, `linux-x64`/`efbundle` on
 Linux, with a manifest that matches. The Web deploys as that zip to the Linux
 App Service Web App (`DOTNETCORE|10.0`) and the Worker to its Flex Consumption
 Function App. No container image or registry is part of a release; the order
-and approvals are the release skill's.
+and approvals are the release skill's. Normal and Destructive deployment
+requires a shutdown countdown of 1–15 minutes or an explicit skip; Promotion-only
+does not restart and has neither. The first release with the feature uses the
+explicit skip because the old app cannot show the notice, and records it.
 
 ### Platform capability differences
 
@@ -1891,3 +1894,12 @@ keep the session and collect provider startup evidence before closing it:
 6. A stale Close refreshes its controls: review the new state and confirm the
    external closure again. A waiting import resumes once editing is regained;
    retained sources are reused and Save & Exit is not relayed again.
+
+### Viewing a shutdown notice on the test instance
+
+On the operator-controlled test instance, insert a single row in
+`dbo.ShutdownSchedule` with `Slot = 1`, a new `ReleaseId`, `StartsAt` at or
+before SQL's UTC time and `EndsAt` in the next 15 minutes. Open a signed-in
+shell to see the warning. Remove that row by its `ReleaseId` when finished;
+the time limit also hides it automatically. This is a test-instance operation,
+not a production release.

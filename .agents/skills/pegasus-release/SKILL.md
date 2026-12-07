@@ -57,7 +57,7 @@ is set only when an approval names a Web region other than the platform region.
   needed (an `infra/` or `azure.yaml` change, or an azd environment that
   differs from the one the previous release retained). It runs when its
   candidate has passed on the test instance, at any hour: the restart is the
-  outage, and there is no window and no staff notice.
+  outage. Before deployment, the script gives the chosen shutdown notice or records an explicit skip.
 - **Normal after an additive migration.** The migration runs first, with the
   runtime grants and the head check, and the packages deploy as above.
 - **Destructive.** An explicitly approved short outage: the
@@ -156,13 +156,20 @@ after the message, and a moved head needs a fresh message. The agent never
 retries a refused promotion with a rebase, a reset, an unleased push or a
 different SHA.
 
+The first release installing the countdown cannot warn through the old Web app:
+use `-SkipCountdown` and record that skip in the release entry. Thereafter each
+Normal or Destructive deployment explicitly supplies `-CountdownMinutes` from
+1 to 15, or `-SkipCountdown`; promotion-only takes neither. The countdown runs
+before any deployment state change, and staff receive the applicable 15, 10,
+5, 4, 3, 2 and 1 minute warnings. A resumed outage is not delayed again.
+
 ## 3. The approved run
 
 ```powershell
 pwsh ./scripts/Invoke-Release.ps1 -Execute -Version <v> -Route Normal `
-  -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> [-Provision]
+  -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> -CountdownMinutes <1-15> [-Provision]
 pwsh ./scripts/Invoke-Release.ps1 -Execute -Version <v> -Route Destructive `
-  -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> -ApprovedOldWebSourceSha <sha>
+  -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> -ApprovedOldWebSourceSha <sha> -CountdownMinutes <1-15>
 pwsh ./scripts/Invoke-Release.ps1 -PromoteOnly -ApprovedReleaseSha <sha>
 ```
 

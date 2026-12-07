@@ -272,6 +272,14 @@ function Write-FakeReleaseCli {
     #>
     param([Parameter(Mandatory)][string] $Directory)
 
+    Set-Content -LiteralPath (Join-Path $Directory 'Invoke-Sqlcmd.ps1') -Encoding ascii -Value @'
+[CmdletBinding()]
+param($ServerInstance, $Database, $AccessToken, $Query, [switch]$AbortOnError)
+if ($Query -like '*INSERT dbo.ShutdownSchedule*') { Add-Content $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH 'sql countdown-acquire'; return }
+if ($Query -like '*AS Remaining*') { Add-Content $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH 'sql countdown-wait'; [pscustomobject]@{ Remaining = 0 }; return }
+if ($Query -like '*DELETE FROM dbo.ShutdownSchedule*') { Add-Content $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH 'sql countdown-clear'; return }
+throw 'Unexpected SQL query in release fixture.'
+'@
     Set-Content -LiteralPath (Join-Path $Directory 'az.ps1') -Encoding ascii -Value @'
 param([Parameter(ValueFromRemainingArguments)][string[]] $Arguments)
 $joined = $Arguments -join ' '
@@ -583,8 +591,10 @@ function Invoke-ReleaseCase {
         # The azd environment without one key, or with another classifier
         # activation than approved (#1931).
         [string] $EnvironmentWithout = '',
-        [string] $ClassifierActivation = ''
+        [string] $ClassifierActivation = '',
+        [switch] $WithoutCountdownChoice
     )
+    if (-not $WithoutCountdownChoice -and $Arguments -contains '-Execute' -and $Arguments -notcontains '-CountdownMinutes' -and $Arguments -notcontains '-SkipCountdown') { $Arguments += '-SkipCountdown' }
     $script:caseIndex++
     $caseRoot = Join-Path $root ("case-{0:D3}" -f $script:caseIndex)
     New-Item -ItemType Directory -Path $caseRoot | Out-Null
@@ -986,6 +996,13 @@ try {
     $writes = @('az webapp deploy*', 'az webapp stop*', 'az webapp start*', 'az functionapp stop*', 'az functionapp start*',
         'az functionapp deployment source config-zip*', 'az functionapp config appsettings set*', 'azd provision*', 'azd env set*')
 
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -WithoutCountdownChoice
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Choose exactly one')) 'Countdown choice required' 'did not refuse a missing choice.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case 'Countdown choice required' -Patterns $writes
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '15', '-SkipCountdown')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Choose exactly one')) 'Countdown choices conflict' 'did not refuse both choices.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case 'Countdown choices conflict' -Patterns $writes
+
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -Estate (New-Estate -NewSha $releaseSha -WebVersion '0.1.0-alpha.1') -MigrationHead $identity
     $case = 'Preflight only'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
@@ -1013,6 +1030,20 @@ try {
     & git -C $fixture.Work @($fixture.Git) tag -a -m 'Release 1.0.0' "v$liveVersion" $fixture.MainSha
     & git -C $fixture.Work push --quiet origin "refs/tags/v$liveVersion"
     if ($LASTEXITCODE -ne 0) { throw 'Unable to tag the fixture main branch.' }
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    $case = 'Countdown precedes normal deployment and clears after failure'
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-acquire') -ge 0) $case 'did not schedule.' $result.Diagnostic
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-wait') -gt (Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-acquire')) $case 'did not wait.' $result.Diagnostic
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-clear') -gt (Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-wait')) $case 'did not clear.' $result.Diagnostic
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeDestructive + @('-ApprovedOldWebSourceSha', $oldWebSha, '-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    $case = 'Countdown precedes destructive containment'
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-wait') -lt (Get-CallIndex -Calls $result.Calls -Pattern 'az functionapp config appsettings set*')) $case 'did not precede worker changes.' $result.Diagnostic
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-clear') -ge 0) $case 'did not clear.' $result.Diagnostic
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeDestructive + @('-ApprovedOldWebSourceSha', $oldWebSha, '-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha -WebState 'Stopped' -WebServing $false) -MigrationHead $identity
+    Assert-NoCall -Result $result -Case 'Resumed stopped release does not wait again' -Patterns @('sql countdown-acquire', 'sql countdown-wait')
+
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity `
         -Arguments @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $releaseSha, '-ApprovedManifestSha256', ('0' * 64))

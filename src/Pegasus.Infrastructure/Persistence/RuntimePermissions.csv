@@ -868,3 +868,4 @@ pegasus_worker_runtime_role,G,UPDATE,Triage
 pegasus_worker_runtime_role,G,UPDATE,UnidentifiedItems
 pegasus_worker_runtime_role,G,UPDATE,UnidentifiedSequences
 pegasus_worker_runtime_role,G,UPDATE,WhatsAppMessageCaseLinks
+pegasus_web_runtime_role,G,SELECT,ShutdownSchedule
