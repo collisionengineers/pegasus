@@ -161,6 +161,37 @@ public sealed partial class CaseCreateWebTests
         }
     }
 
+    [Theory]
+    [InlineData("text-match", "50921", 50921L)]
+    [InlineData("number-match", "50,921", 50921L)]
+    [InlineData("different", "50921", 50922L)]
+    public async Task EnteringMileageIntoAConflictingBlankIsAlwaysStaff(
+        string scenario, string firstReading, long typed)
+    {
+        _ = scenario;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", null, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", null,
+                [new(firstReading, IntakeEvidenceSource.PdfContent, "instruction.pdf"),
+                 new("60000", IntakeEvidenceSource.EmailBody, "email")], false, true)], draft);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = typed.ToString(CultureInfo.InvariantCulture);
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal("Staff", candidate.SourceKind);
+        Assert.Equal(1, candidate.Rank);
+        Assert.Equal(typed, candidate.Value);
+        Assert.Equal("Miles", candidate.Unit);
+    }
+
     [Fact]
     public async Task ClearingIntakeMileageDoesNotCreateAStaffClear()
     {

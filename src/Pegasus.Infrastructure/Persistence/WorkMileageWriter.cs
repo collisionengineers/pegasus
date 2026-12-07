@@ -321,7 +321,7 @@ internal static class WorkMileageWriter
                 && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
             if (retained is not null)
             {
-                standing = all.Find(item => item.Id == retained.Id) ?? standing;
+                standing = all.Find(item => item.Id == retained.Id);
             }
         }
         var staffUnitField = fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
@@ -698,7 +698,29 @@ internal static class WorkMileageWriter
         WorkMileageDecisionEntity? selectedLast = null;
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(
             context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken);
-        if (sent && !wasStaffCleared) return;
+        if (sent && !wasStaffCleared)
+        {
+            var accepted = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+            WorkMileageCandidateEntity[] matching = accepted is null ? [] : candidates.Where(item =>
+                item.SourceIdentity == accepted.SourceIdentity
+                && item.Value?.ToString(CultureInfo.InvariantCulture) == accepted.Value
+                && (item.DataSourceKind is null || item.DataSourceKind == accepted.SourceKind)).ToArray();
+            if (staffMileage is null && matching.Length > 0 && matching.All(item =>
+                !item.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(item.Registration)
+                && string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)))
+            {
+                foreach (var field in oldFields)
+                {
+                    context.CaseDataFields.Remove(field);
+                    snapshot.Fields.Remove(field);
+                }
+                RecordEmpty(context, snapshot.WorkId, MileageDecisionReason.DifferentRegistration, now);
+                await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, snapshot.Work.CaseId, snapshot.WorkId,
+                    CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+            }
+            return;
+        }
         if (!wasStaffCleared && staffMileage is null && !sent)
         {
             // D18: a document naming no registration remains eligible.
