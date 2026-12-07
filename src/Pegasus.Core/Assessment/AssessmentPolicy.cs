@@ -134,10 +134,11 @@ public static class AssessmentPolicy
     public static void RequireOriginalReportScope(
         IEnumerable<string> paths,
         CaseType caseType,
-        AuditWorkflowKind auditWorkflow)
+        AuditWorkflowKind auditWorkflow,
+        CaseWorkKind workKind = CaseWorkKind.Primary)
     {
         ArgumentNullException.ThrowIfNull(paths);
-        if (!paths.Any(path => path.StartsWith("original_report.", StringComparison.Ordinal)))
+        if (!paths.Any(AssessmentVocabulary.IsOriginalReportPath))
         {
             return;
         }
@@ -149,6 +150,12 @@ public static class AssessmentPolicy
         if (auditWorkflow != AuditWorkflowKind.OriginalEngineerReport)
         {
             throw new InvalidOperationException(PrincipalAuditWorkflowPolicy.NoOriginalReport);
+        }
+        // Once a standalone Audit Case has a second Audit work, third-party
+        // original-report facts stay exclusively on its primary work.
+        if (workKind != CaseWorkKind.Primary)
+        {
+            throw new InvalidOperationException("Original report fields can be saved only on an Audit Case's primary work.");
         }
     }
 

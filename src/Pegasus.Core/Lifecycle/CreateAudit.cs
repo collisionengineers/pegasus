@@ -7,13 +7,14 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Core.Lifecycle;
 
 /// <summary>
-/// Create audit: an Inspection + Audit Case in work gains its Audit work
-/// under the same Case, whether or not its Inspection report has been sent
-/// (operator, 1 October 2026). The Inspection's data is copied into the Audit
-/// work, with the decisions <see cref="AuditPolicy.ResetsFor"/> names left
-/// open for the Audit to make again; the Case moves straight to Report
-/// preparation with the same Engineers, and the Audit report is referenced
-/// <c>a.{Case/PO}</c>. No reason is asked: the action is its own record.
+/// Create audit: an Inspection + Audit Case, or a standalone Audit Case on the
+/// Original engineer report workflow, gains its Audit work under the same Case,
+/// whether or not its first report has been sent. The primary work's data is
+/// copied into the Audit work, with the decisions <see cref="AuditPolicy.ResetsFor"/>
+/// names left open for the Audit to make again; the Case moves straight to
+/// Report preparation with the same Engineers, and the Audit report is
+/// referenced <c>a.{Case/PO}</c> (or <c>ap.{base}</c> on a standalone Audit).
+/// No reason is asked: the action is its own record.
 /// </summary>
 /// <remarks>
 /// <c>EditLeaseToken</c> is a non-nullable string, the lease-token type every
@@ -56,6 +57,7 @@ public sealed record AuditStartingResets(bool OpenValuation, bool ClearSalvageVa
 public enum AuditRefusal
 {
     NotInspectionAndAudit,
+    GarageAudit,
     CreatedInError,
     Archived,
     AuditAlreadyExists,
@@ -140,14 +142,18 @@ public sealed class AuditCreationException(Guid caseId, AuditRefusal refusal, Ca
 /// <summary>The one Create audit rule, shared by the use case and the Case page.</summary>
 public static class AuditPolicy
 {
+    private const string SuggestedAuditPrincipalCode = "PCH";
+    private const string TotalLossOutcomeCode = "total_loss";
+
     /// <summary>
     /// Why the Case cannot have its Audit created, or null when it can: an
-    /// Inspection + Audit Case, not Created in error or archived, with no Audit
-    /// work yet, in work (never Held, never under a closed disposition) and
-    /// with an assigned Engineer, and not withheld by the rule of the Claim
-    /// Source it names (<paramref name="limit"/>, asked after every other
-    /// refusal). Whether the Inspection report has been sent does not matter
-    /// (operator, 1 October 2026).
+    /// Inspection + Audit Case or a standalone Audit Case on the Original
+    /// engineer report workflow, not Created in error or archived, with no
+    /// Audit work yet, in work (never Held, never under a closed disposition)
+    /// and with an assigned Engineer, and not withheld by the rule of the
+    /// Claim Source it names (<paramref name="limit"/>, which applies to
+    /// Inspection + Audit Cases only and is asked after every other refusal).
+    /// Whether the primary report has been sent does not matter.
     /// </summary>
     public static AuditRefusal? Refusal(
         CaseType caseType, CaseWorkflowRecord workflow, CaseWorkSet? works, CaseAuditLimit? limit = null)
@@ -159,7 +165,8 @@ public static class AuditPolicy
             workflow.Archive is not null,
             works?.HasAudit == true,
             workflow.AssignedEngineerId is not null,
-            limit);
+            limit,
+            workflow.AuditWorkflow);
     }
 
     /// <summary>
@@ -172,11 +179,17 @@ public static class AuditPolicy
         bool archived,
         bool hasAudit,
         bool hasAssignedEngineer,
-        CaseAuditLimit? limit = null)
+        CaseAuditLimit? limit = null,
+        AuditWorkflowKind auditWorkflow = AuditWorkflowKind.OriginalEngineerReport)
     {
-        if (caseType != CaseType.InspectionAndAudit)
+        if (caseType is not (CaseType.InspectionAndAudit or CaseType.Audit))
         {
             return AuditRefusal.NotInspectionAndAudit;
+        }
+
+        if (caseType == CaseType.Audit && auditWorkflow == AuditWorkflowKind.GarageAuthorisationAndInvoice)
+        {
+            return AuditRefusal.GarageAudit;
         }
 
         if (state == CaseLifecycleState.CreatedInError)
@@ -209,9 +222,10 @@ public static class AuditPolicy
             return AuditRefusal.NoAssignedEngineer;
         }
 
-        // The Claim Source's rule is asked last: every refusal above is about the
-        // Case's own state and holds whatever the Claim Source says.
-        if (limit?.Withholds == true)
+        // The Claim Source's rule applies only to Inspection + Audit Cases and
+        // is asked last: every refusal above is about the Case's own state and
+        // holds whatever the Claim Source says.
+        if (caseType == CaseType.InspectionAndAudit && limit?.Withholds == true)
         {
             return AuditRefusal.ClaimSourceLimit;
         }
@@ -219,9 +233,84 @@ public static class AuditPolicy
         return null;
     }
 
+    /// <summary>
+    /// Whether Pegasus suggests Create audit for this Case: an eligible,
+    /// unpaired PCH Case whose primary work records a total loss — either the
+    /// original report's outcome or Collision Engineers' outcome on a
+    /// standalone Audit, or Collision Engineers' outcome on an Inspection +
+    /// Audit Case. Never reads vehicle-history previous total loss.
+    /// </summary>
+    public static bool ShouldSuggestCreateAudit(CaseSectionFrame frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        return ShouldSuggestCreateAudit(
+            frame.Summary.CaseType,
+            frame.Workflow,
+            frame.Works,
+            frame.AuditLimit,
+            frame.PrimaryOriginalReportOutcome,
+            frame.PrimaryAssessmentOutcome);
+    }
+
+    public static bool ShouldSuggestCreateAudit(
+        CaseType caseType,
+        CaseWorkflowRecord workflow,
+        CaseWorkSet? works,
+        CaseAuditLimit? limit,
+        string? primaryOriginalReportOutcome,
+        string? primaryAssessmentOutcome)
+    {
+        ArgumentNullException.ThrowIfNull(workflow);
+        return ShouldSuggestCreateAudit(
+            caseType,
+            workflow.State,
+            workflow.Archive is not null,
+            works?.HasAudit == true,
+            workflow.AssignedEngineerId is not null,
+            workflow.AuditWorkflow,
+            workflow.Identity.PrincipalCode,
+            primaryOriginalReportOutcome,
+            primaryAssessmentOutcome,
+            limit);
+    }
+
+    public static bool ShouldSuggestCreateAudit(
+        CaseType caseType,
+        CaseLifecycleState state,
+        bool archived,
+        bool hasAudit,
+        bool hasAssignedEngineer,
+        AuditWorkflowKind auditWorkflow,
+        string? principalCode,
+        string? primaryOriginalReportOutcome,
+        string? primaryAssessmentOutcome,
+        CaseAuditLimit? limit = null)
+    {
+        if (Refusal(caseType, state, archived, hasAudit, hasAssignedEngineer, limit, auditWorkflow) is not null)
+        {
+            return false;
+        }
+
+        if (!string.Equals(principalCode, SuggestedAuditPrincipalCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return caseType switch
+        {
+            CaseType.Audit =>
+                string.Equals(primaryOriginalReportOutcome, TotalLossOutcomeCode, StringComparison.Ordinal)
+                || string.Equals(primaryAssessmentOutcome, TotalLossOutcomeCode, StringComparison.Ordinal),
+            CaseType.InspectionAndAudit =>
+                string.Equals(primaryAssessmentOutcome, TotalLossOutcomeCode, StringComparison.Ordinal),
+            _ => false
+        };
+    }
+
     public static string Message(AuditRefusal refusal, CaseAuditLimit? limit = null) => refusal switch
     {
-        AuditRefusal.NotInspectionAndAudit => "Only an Inspection + Audit case can have an audit created from it.",
+        AuditRefusal.NotInspectionAndAudit => "Only an Inspection + Audit or Audit case can have an audit created from it.",
+        AuditRefusal.GarageAudit => "A garage audit cannot have an audit created from it.",
         AuditRefusal.CreatedInError => "A case recorded as created in error cannot have an audit created from it.",
         AuditRefusal.Archived => "An archived case cannot have an audit created from it.",
         AuditRefusal.AuditAlreadyExists => "This case already has its audit.",

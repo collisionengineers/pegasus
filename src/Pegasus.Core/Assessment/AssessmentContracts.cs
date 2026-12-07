@@ -120,6 +120,25 @@ public static class AssessmentVocabulary
     public const string OriginalReportOutcome = "original_report.outcome";
 
     /// <summary>
+    /// The third-party original-report fields that belong exclusively to a
+    /// standalone Audit Case's primary work (never cloned into its second Audit
+    /// work and never edited there).
+    /// </summary>
+    public static IReadOnlySet<string> OriginalReportPaths { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        OriginalReportAssessor,
+        OriginalReportDate,
+        OriginalReportRoadworthiness,
+        OriginalReportOutcome
+    };
+
+    public static bool IsOriginalReportPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return path.StartsWith("original_report.", StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The locations an impact names, in the order the Case page lists them:
     /// the eight areas of the plan and the three it cannot show (v46 item B,
     /// operator, 3 November 2026). There is no "multiple": each impact is its
