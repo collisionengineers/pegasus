@@ -3284,10 +3284,13 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Theory]
-    [InlineData("AB12CDE", true)]
-    [InlineData("BB22BBB", false)]
-    [InlineData(null, false)]
-    public async Task CorrectionWithdrawsOnlyAPickForTheOldRegistration(string? pickedRegistration, bool withdrawn)
+    [InlineData("AB12CDE", MileageCandidateSource.MotEstimate, true)]
+    [InlineData("AB12CDE", MileageCandidateSource.Document, true)]
+    [InlineData("BB22BBB", MileageCandidateSource.Document, false)]
+    [InlineData(null, MileageCandidateSource.Document, false)]
+    [InlineData(null, MileageCandidateSource.PhotoLink, false)]
+    public async Task CorrectionWithdrawsOnlyAPickForTheOldRegistration(
+        string? pickedRegistration, MileageCandidateSource source, bool withdrawn)
     {
         await using var harness = await Harness.CreateAsync(database);
         await using var context = await harness.Factory.CreateDbContextAsync();
@@ -3300,7 +3303,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         mileage.ConfirmedByActor = "staff";
         var picked = new WorkMileageCandidateEntity
         {
-            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = source.ToString(),
             SourceIdentity = "document", Occurrence = "reader", Value = 50000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
             Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = pickedRegistration, PolicyKey = "reader"
         };
