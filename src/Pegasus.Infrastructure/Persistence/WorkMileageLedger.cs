@@ -44,6 +44,19 @@ internal sealed class WorkMileageLedger(
         return new(context, workId, candidates, decisions);
     }
 
+    // Snapshot copies read committed source rows only, in the original query order.
+    internal static async Task<WorkMileageLedger> LoadPersistedAsync(
+        PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
+    {
+        var candidates = await context.WorkMileageCandidates.AsNoTracking()
+            .Where(item => item.WorkId == workId).ToListAsync(cancellationToken);
+        if (candidates.Count == 0) return new(context, workId, candidates, []);
+        var ids = candidates.Select(item => item.Id).ToArray();
+        var decisions = await context.WorkMileageDecisions.AsNoTracking()
+            .Where(item => ids.Contains(item.CandidateId)).ToListAsync(cancellationToken);
+        return new(context, workId, candidates, decisions);
+    }
+
     internal List<WorkMileageDecisionEntity> Decisions => decisions;
 
     // Some decisions are made against a fixed snapshot, even as new rows are staged.
