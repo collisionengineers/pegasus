@@ -19,8 +19,10 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
 
     public ParsedEstimate Parse(ReadOnlyMemory<byte> content)
     {
-        var (rows, glass) = Rows(content);
-        return glass ? GlassEstimatePdfParser.Parse(rows) : AudatexEstimatePdfParser.Parse(rows);
+        var (rows, glass, pdfWords) = ReadRows(content);
+        return glass
+            ? GlassEstimatePdfParser.Parse(rows, PartsColumnSplitter(pdfWords))
+            : AudatexEstimatePdfParser.Parse(rows);
     }
 
     /// <summary>
@@ -30,27 +32,38 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
     /// </summary>
     internal static GlassEstimateExport ReadGlassSheet(ReadOnlyMemory<byte> content)
     {
-        var (rows, glass) = Rows(content);
+        var (rows, glass, pdfWords) = ReadRows(content);
         return glass
-            ? GlassEstimatePdfParser.Read(rows)
+            ? GlassEstimatePdfParser.Read(rows, PartsColumnSplitter(pdfWords))
             : throw new EstimateParseRejectedException(NotOneProvider);
     }
 
+    /// <summary>Default visual rows before any Glass-specific parts-column split (identical to dev).</summary>
+    internal static (List<VisualRow> Rows, bool Glass) ExtractRows(ReadOnlyMemory<byte> content)
+    {
+        var (rows, glass, _) = ReadRows(content);
+        return (rows, glass);
+    }
+
     /// <summary>The PDF's words as visual rows, and whether its one provider is Glass's.</summary>
-    private static (List<VisualRow> Rows, bool Glass) Rows(ReadOnlyMemory<byte> content)
+    private static (List<VisualRow> Rows, bool Glass, Dictionary<(int Page, double Y), List<Word>> PdfWords) ReadRows(
+        ReadOnlyMemory<byte> content)
     {
         List<VisualRow> rows = [];
+        Dictionary<(int Page, double Y), List<Word>> pdfWords = [];
         try
         {
             using var document = PdfDocument.Open(content);
             foreach (var page in document.GetPages())
             {
-                var words = page.GetWords().SelectMany(word =>
-                    PlaceWords(word).Select(placed => (Y: word.BoundingBox.Bottom, Word: placed)));
+                var words = page.GetWords().Select(word =>
+                    (Y: word.BoundingBox.Bottom, Raw: word, Word: new PlacedWord(word.BoundingBox.Left, word.Text)));
                 foreach (var group in words.GroupBy(word => Math.Round(word.Y, 1)).OrderByDescending(group => group.Key))
                 {
-                    var placed = group.Select(word => word.Word).OrderBy(word => word.X).ToArray();
+                    var ordered = group.OrderBy(word => word.Word.X).ToArray();
+                    var placed = ordered.Select(word => word.Word).ToArray();
                     rows.Add(new(page.Number, group.Key, placed, string.Join(' ', placed.Select(word => word.Text))));
+                    pdfWords[(page.Number, group.Key)] = ordered.Select(word => word.Raw).ToList();
                 }
             }
         }
@@ -64,7 +77,7 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
         var audatex = rows.Any(row => row.JoinedText.StartsWith("Audatex System", StringComparison.Ordinal));
         if (glass == audatex)
             throw new EstimateParseRejectedException(NotOneProvider);
-        return (rows, glass);
+        return (rows, glass, pdfWords);
     }
 
     /// <summary>
@@ -74,42 +87,110 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
     private static bool IsGlassProvider(string text) =>
         text is "Glass's Information Services" or "Glass`s Information Services";
 
-    private static IEnumerable<PlacedWord> PlaceWords(Word word)
+    private static Func<VisualRow, double, VisualRow> PartsColumnSplitter(
+        Dictionary<(int Page, double Y), List<Word>> pdfWords) =>
+        (row, columnX) => SplitRowAtColumnGap(pdfWords, row, columnX);
+
+    /// <summary>
+    /// Splits only a Glass parts-table row whose PdfPig word crossed from the
+    /// description column into the parts-table number column (<paramref name="columnX"/>)
+    /// across a real horizontal gap (QDOS26225-p's <c>Kit</c>/<c>KET</c> gap of 1.93 pt).
+    /// Headers, provider lines, totals and non-Glass estimates never enter here.
+    /// </summary>
+    private static VisualRow SplitRowAtColumnGap(
+        Dictionary<(int Page, double Y), List<Word>> pdfWords,
+        VisualRow row,
+        double columnX)
     {
-        // QDOS26225-p prints "Kit" ending at x=203.07 and Glass's code "KET"
-        // starting at the number column (x=205.00), a 1.93 pt gap narrower
-        // than PdfPig's default word threshold. Split only at a horizontal
-        // letter-box gap entering column >= 200 so separated column codes
-        // land in the number column without guessing suffixes inside a word.
+        if (!pdfWords.TryGetValue((row.Page, row.Y), out var rawWords))
+        {
+            return row;
+        }
+
+        List<Word>? gapWords = null;
+        foreach (var word in rawWords)
+        {
+            if (HasColumnGap(word, columnX))
+            {
+                (gapWords ??= []).Add(word);
+            }
+        }
+
+        if (gapWords is null)
+        {
+            return row;
+        }
+
+        List<PlacedWord> updated = [];
+        foreach (var placed in row.Words)
+        {
+            var matchIndex = gapWords.FindIndex(word =>
+                Math.Abs(word.BoundingBox.Left - placed.X) < 1e-9 && word.Text == placed.Text);
+            if (matchIndex >= 0)
+            {
+                AppendSplitWord(gapWords[matchIndex], columnX, updated);
+                gapWords.RemoveAt(matchIndex);
+            }
+            else
+            {
+                updated.Add(placed);
+            }
+        }
+
+        var ordered = updated.OrderBy(word => word.X).ToArray();
+        return row with
+        {
+            Words = ordered,
+            JoinedText = string.Join(' ', ordered.Select(word => word.Text))
+        };
+    }
+
+    private static bool HasColumnGap(Word word, double columnX)
+    {
+        var letters = word.Letters;
+        for (var index = 1; index < letters.Count; index++)
+        {
+            if (IsColumnGap(letters[index - 1], letters[index], columnX))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void AppendSplitWord(Word word, double columnX, List<PlacedWord> target)
+    {
         var letters = word.Letters;
         if (letters.Count < 2)
         {
-            yield return new(word.BoundingBox.Left, word.Text);
-            yield break;
+            target.Add(new(word.BoundingBox.Left, word.Text));
+            return;
         }
 
         var start = 0;
         for (var index = 1; index < letters.Count; index++)
         {
-            var previous = letters[index - 1].BoundingBox;
-            var current = letters[index].BoundingBox;
-            if (previous.Right < 205
-                && current.Left >= 200
-                && current.Left - previous.Right >= 1.0)
+            if (IsColumnGap(letters[index - 1], letters[index], columnX))
             {
-                yield return FromLetters(letters, start, index);
+                target.Add(FromLetters(letters, start, index));
                 start = index;
             }
         }
 
         if (start == 0)
         {
-            yield return new(word.BoundingBox.Left, word.Text);
-            yield break;
+            target.Add(new(word.BoundingBox.Left, word.Text));
+            return;
         }
 
-        yield return FromLetters(letters, start, letters.Count);
+        target.Add(FromLetters(letters, start, letters.Count));
     }
+
+    private static bool IsColumnGap(Letter previous, Letter current, double columnX) =>
+        previous.BoundingBox.Right < columnX
+        && current.BoundingBox.Left >= columnX - 0.5
+        && current.BoundingBox.Left - previous.BoundingBox.Right >= 1.0;
 
     private static PlacedWord FromLetters(IReadOnlyList<Letter> letters, int start, int end)
     {

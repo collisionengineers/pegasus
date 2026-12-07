@@ -91,9 +91,53 @@ public sealed class PdfEstimateDocumentParserTests
         Assert.Contains("exactly one supported estimate provider", refusal.Message, StringComparison.Ordinal);
     }
 
-    private static byte[] CalculationSheetPdf(string providerHeading)
+    [Fact]
+    public void NonGlassPdfWithWordStraddlingColumnGapPlacesIdenticallyToDev()
     {
         var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var page = builder.AddPage(PageSize.A4);
+        page.AddText("Audatex System", 9, new PdfPoint(28, 760), font);
+        // Helvetica 9 pt "Part" at x=182.5 ends at x=199.01, leaving a 1.19 pt gap before "Code" at x=200.2.
+        page.AddText("Part", 9, new PdfPoint(182.5, 720), font);
+        page.AddText("Code", 9, new PdfPoint(200.2, 720), font);
+
+        var (rows, glass) = PdfEstimateDocumentParser.ExtractRows(builder.Build());
+
+        Assert.False(glass);
+        var row = Assert.Single(rows, item => Math.Abs(item.Y - 720) < 1);
+        var word = Assert.Single(row.Words);
+        Assert.Equal("PartCode", word.Text);
+    }
+
+    [Fact]
+    public void GlassProviderLineWithTightGapStraddlingColumnRemainsRecognised()
+    {
+        var pdf = CalculationSheetPdf(customHeading: page =>
+        {
+            var font = page.AddStandard14Font(Standard14Font.Helvetica);
+            // Helvetica 9 pt "Infor" at x=181 ends at x=199.01, 1.19 pt before "mation" at x=200.2.
+            return (y, targetPage) =>
+            {
+                targetPage.AddText("Glass's", 9, new PdfPoint(148, y), font);
+                targetPage.AddText("Infor", 9, new PdfPoint(181, y), font);
+                targetPage.AddText("mation", 9, new PdfPoint(200.2, y), font);
+                targetPage.AddText("Services", 9, new PdfPoint(231, y), font);
+            };
+        });
+
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+
+        Assert.Equal(RepairSpecificationSourceRoute.Glasses, parsed.Route);
+        Assert.Equal("Glass's", parsed.ProviderName);
+    }
+
+    private static byte[] CalculationSheetPdf(
+        string providerHeading = "Glass's Information Services",
+        Func<PdfDocumentBuilder, Action<double, PdfPageBuilder>>? customHeading = null)
+    {
+        var builder = new PdfDocumentBuilder();
+        var drawHeading = customHeading?.Invoke(builder);
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
         var page = builder.AddPage(PageSize.A4);
         var y = 800d;
@@ -109,7 +153,15 @@ public sealed class PdfEstimateDocumentParserTests
             }
         }
 
-        Put((28, providerHeading));
+        if (drawHeading is not null)
+        {
+            y -= 11;
+            drawHeading(y, page);
+        }
+        else
+        {
+            Put((28, providerHeading));
+        }
         Put((28, "Calculation"));
         Put((28, "Client:"));
         Put((28, "Make / Model / Type:"), (200, "Example / Saloon / 1.6 Petrol [01.2026]"));
