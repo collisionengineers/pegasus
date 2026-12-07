@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -44,7 +45,19 @@ internal static class PassedOverAttachmentHistory
             return;
         }
 
-        var lines = PassedOverAttachments.Lines(EfIntakeReceiptStore.DeserializeEvidence(evidenceJson));
+        IntakeEvidence[] evidence;
+        try
+        {
+            evidence = EfIntakeReceiptStore.DeserializeEvidence(evidenceJson);
+        }
+        catch (JsonException)
+        {
+            // A receipt whose evidence cannot be read names nothing, as the
+            // Inbox still shows its file name and decision.
+            return;
+        }
+
+        var lines = PassedOverAttachments.Lines(evidence);
         for (var index = 0; index < lines.Count; index++)
         {
             // Each line is its own step of the Case's version: the history's
