@@ -1387,9 +1387,22 @@ public sealed class CaseViewsWebTests
             AssignedEngineerId = Guid.NewGuid(),
             PrimaryOriginalReportOutcome = "total_loss"
         };
-        var projection = stage == "blocker"
-            ? AssessmentReportDraftWebTests.ReadyInput(store.CaseId) with { ReportDate = null }
-            : AssessmentReportDraftWebTests.ReadyInput(store.CaseId);
+        var source = new AssessmentReportDraftWebTests.FakeProjectionSource(
+            AssessmentReportDraftWebTests.ReadyInput(store.CaseId));
+        if (stage == "blocker")
+        {
+            source.Readiness = source.Readiness with
+            {
+                Assessment = source.Readiness.Assessment with
+                {
+                    Fields =
+                    [
+                        .. source.Readiness.Assessment.Fields.Where(
+                            field => field.Path != Pegasus.Core.Assessment.AssessmentVocabulary.DamageMarkers)
+                    ]
+                }
+            };
+        }
         var reports = new ReportsPerWork(store.CaseId);
         if (stage == "no-report")
         {
@@ -1408,9 +1421,7 @@ public sealed class CaseViewsWebTests
         using var host = new ReadingHost(store, services =>
         {
             Substitute<ICaseReportGenerationStore>(services, reports);
-            Substitute<ICaseReportSnapshotSource>(
-                services,
-                new AssessmentReportDraftWebTests.FakeProjectionSource(projection));
+            Substitute<ICaseReportSnapshotSource>(services, source);
         });
 
         var next = NextAction(await host.ReadAsync($"/Cases/{store.CaseId:D}"));
@@ -1421,6 +1432,7 @@ public sealed class CaseViewsWebTests
         if (stage == "blocker")
         {
             Assert.Contains("data-report-blocker", next, StringComparison.Ordinal);
+            Assert.Contains("<strong data-next-label>Damage markers</strong>", next, StringComparison.Ordinal);
         }
         else if (stage == "being-stored")
         {
