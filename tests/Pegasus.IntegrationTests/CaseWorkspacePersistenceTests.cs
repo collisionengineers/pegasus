@@ -15,6 +15,7 @@ using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Intake;
 using Pegasus.Infrastructure.Persistence;
 using Harness = Pegasus.IntegrationTests.CaseDataCompletenessPersistenceTests.CaseDataHarness;
 
@@ -3118,6 +3119,60 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Confirmed)
                 .Select(item => item.Value).SingleAsync());
         }
+    }
+
+    [Fact]
+    public async Task ALongReaderVersionPersistsReplaysIdempotentlyAndSupersedesOnChange()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var rows = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+                && (item.FieldName == CaseDataFieldNames.VehicleMileage || item.FieldName == CaseDataFieldNames.VehicleMileageUnit)).ToListAsync();
+            context.CaseDataFields.RemoveRange(rows);
+            var existingCandidates = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var existingIds = existingCandidates.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => existingIds.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(existingCandidates);
+            await context.SaveChangesAsync();
+        }
+        var firstReaderVersion = MimeKitPdfPigOpenXmlIntakeSourceReader.ReaderVersion;
+        var nextReaderVersion = $"{firstReaderVersion};v2";
+        async Task<bool> OfferAsync(string readerVersion, long mileage)
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var applied = await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, mileage, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "long-reader-document", "report",
+                    OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
+                    now, "AB12CDE", ReaderVersion: readerVersion), default);
+            await context.SaveChangesAsync();
+            return applied;
+        }
+
+        Assert.True(await OfferAsync(firstReaderVersion, 68000));
+        Assert.False(await OfferAsync(firstReaderVersion, 68000));
+        Assert.True(await OfferAsync(nextReaderVersion, 68500));
+        Assert.False(await OfferAsync(nextReaderVersion, 68500));
+
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var candidates = await after.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId
+            && item.SourceIdentity == "long-reader-document").ToListAsync();
+        Assert.Equal(2, candidates.Count);
+        Assert.All(candidates, item => Assert.InRange(item.Occurrence.Length, 1, WorkMileageModelConfiguration.OccurrenceMaxLength));
+        var earlier = Assert.Single(candidates, item => item.Value == 68000);
+        Assert.True(await after.WorkMileageDecisions.AnyAsync(item => item.CandidateId == earlier.Id
+            && item.Decision == "Replaced" && item.DecisionReason == "ReaderVersionChanged"));
+        Assert.Equal("68500", await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId
+            && item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact)
+            .Select(item => item.Value).SingleAsync());
+        var longPolicyOccurrence = WorkMileageWriter.OccurrenceFor(
+            new WorkMileageOffer(MileageCandidateSource.Document, 68000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "long-policy-document", "report",
+                new string('p', 90), 1, now, "AB12CDE", ReaderVersion: firstReaderVersion));
+        Assert.InRange(longPolicyOccurrence.Length, 1, WorkMileageModelConfiguration.OccurrenceMaxLength);
     }
 
     [Theory]

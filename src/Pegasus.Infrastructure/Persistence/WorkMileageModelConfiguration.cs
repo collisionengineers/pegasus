@@ -4,6 +4,8 @@ namespace Pegasus.Infrastructure.Persistence;
 
 internal static class WorkMileageModelConfiguration
 {
+    internal const int OccurrenceMaxLength = 100;
+
     internal static void Configure(ModelBuilder builder)
     {
         builder.Entity<WorkMileageCandidateEntity>(entity =>
@@ -14,7 +16,7 @@ internal static class WorkMileageModelConfiguration
             entity.Property(item => item.SourceIdentity).HasMaxLength(500).IsRequired();
             entity.Property(item => item.DataSourceKind).HasMaxLength(100);
             entity.Property(item => item.DataSourceLabel).HasMaxLength(500);
-            entity.Property(item => item.Occurrence).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.Occurrence).HasMaxLength(OccurrenceMaxLength).IsRequired();
             entity.Property(item => item.Unit).HasMaxLength(40);
             entity.Property(item => item.RawText).HasMaxLength(2000);
             entity.Property(item => item.ReadingDateSource).HasMaxLength(40);
