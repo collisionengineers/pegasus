@@ -272,9 +272,11 @@ public sealed partial class CaseValuationSectionWebTests
     /// value here that goes in the engineers value (with any deductions or
     /// additions etc)"). A save that records a typed figure with no card
     /// chosen by a click, as every save without script is, takes the typed
-    /// card as its basis even while another card was the recorded one; a
-    /// click on another card in the same save is that save's decision, and a
-    /// cleared box is no figure.
+    /// card as its basis even while another card was the recorded one, when
+    /// the Engineer's Value box holds a figure: without script that box is
+    /// typed, so one left blank stays blank and no calculation is recorded
+    /// into it. A click on another card in the same save is that save's
+    /// decision.
     /// </summary>
     [Fact]
     public async Task ASavedTypedMarketResearchFigureIsTheBasisUnlessACardWasClicked()
@@ -289,44 +291,76 @@ public sealed partial class CaseValuationSectionWebTests
         });
         var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
         var opening = WebUtility.HtmlDecode(InputValue(html, "selection.Opening"));
-        var typedSource = $"guideEntries[{GuideSources.Length}].Source";
+        var typedSource = (Name: $"guideEntries[{GuideSources.Length}].Source", Value: nameof(ValuationSource.ManualMarketResearch));
         var typedRetail = $"guideEntries[{GuideSources.Length}].RetailValue";
-        async Task<SaveCaseWorkspaceRequest> SaveAsync(string key, params (string, string)[] fields)
+        var engineerValue = CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer);
+        async Task<SaveCaseWorkspaceRequest> SaveAsync(params (string, string)[] fields)
         {
             using var response = await workspace.Client.PostAsync(
                 $"/Cases/{store.CaseId:D}?handler=Save",
                 workspace.MutationForm(
-                    key,
+                    Guid.NewGuid().ToString("D"),
                     "Typed market research",
                     [("selection.Opening", opening), ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), .. fields]));
             AssertPrg(response, store.CaseId);
             return store.Saves[^1];
         }
 
-        var typed = await SaveAsync(
-            DetailsModelOperationKey,
-            (typedSource, nameof(ValuationSource.ManualMarketResearch)),
-            (typedRetail, "13000"));
+        var typed = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, "13000"));
         var adoption = Assert.IsType<ValuationCalculationSelection>(typed.Valuation!.Adoption);
         Assert.Equal(Guid.Empty, adoption.GuideValuationId);
         Assert.Equal(ValuationSource.ManualMarketResearch, adoption.GuideSource);
+        Assert.False(adoption.Use);
         var card = Assert.Single(typed.Valuation.GuideEntries!);
         Assert.Equal(ValuationSource.ManualMarketResearch, card.Source);
         Assert.Equal(13_000m, card.RetailValue);
 
-        var clicked = await SaveAsync(
-            Guid.NewGuid().ToString("D"),
-            (typedSource, nameof(ValuationSource.ManualMarketResearch)),
-            (typedRetail, "13000"),
-            ("selection.Use", "true"));
-        Assert.Equal(glasses.ValuationId, Assert.IsType<ValuationCalculationSelection>(clicked.Valuation!.Adoption).GuideValuationId);
+        // The Engineer's Value left blank: the typed card is recorded, and no
+        // calculation is chosen to fill the box.
+        var blank = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, ""));
+        Assert.Null(blank.Valuation!.Adoption);
+        Assert.Equal(ValuationSource.ManualMarketResearch, Assert.Single(blank.Valuation.GuideEntries!).Source);
 
-        var cleared = await SaveAsync(
-            Guid.NewGuid().ToString("D"),
-            (typedSource, nameof(ValuationSource.ManualMarketResearch)),
-            (typedRetail, ""));
-        Assert.NotEqual(ValuationSource.ManualMarketResearch, cleared.Valuation?.Adoption?.GuideSource);
-        Assert.Empty(cleared.Valuation?.GuideEntries ?? []);
+        var clicked = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, "13000"), ("selection.Use", "true"));
+        Assert.Equal(glasses.ValuationId, Assert.IsType<ValuationCalculationSelection>(clicked.Valuation!.Adoption).GuideValuationId);
+    }
+
+    /// <summary>
+    /// A Manual figure typed and cleared again in one edit leaves the save as
+    /// if the box had never been touched: no typed card, no change of basis
+    /// and no refusal, even when the save still carries the choice the typing
+    /// made (a save sent before the page put the calculator back).
+    /// </summary>
+    [Fact]
+    public async Task AManualFigureTypedAndClearedAgainLeavesTheSaveUntouched()
+    {
+        var store = new RecordingCaseDetailsStore { AcceptWorkspaceSaves = true };
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.AddGuide(ValuationSource.Glasses, 12_500m, 10_250m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        var opening = WebUtility.HtmlDecode(InputValue(html, "selection.Opening"));
+
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=Save",
+            workspace.MutationForm(
+                DetailsModelOperationKey,
+                "Typed and cleared",
+                ("selection.Opening", opening),
+                ("selection.GuideSource", nameof(ValuationSource.ManualMarketResearch)),
+                ("selection.Use", "true"),
+                ($"guideEntries[{GuideSources.Length}].Source", nameof(ValuationSource.ManualMarketResearch)),
+                ($"guideEntries[{GuideSources.Length}].RetailValue", ""),
+                (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer), "")));
+
+        AssertPrg(response, store.CaseId);
+        var saved = Assert.Single(store.Saves);
+        Assert.Null(saved.Valuation?.Adoption);
+        Assert.Empty(saved.Valuation?.GuideEntries ?? []);
     }
 
     private static string OpeningTag(string card) => card[..card.IndexOf('>', StringComparison.Ordinal)];

@@ -504,9 +504,20 @@ public sealed partial class DetailsModel
     private static ValuationCalculationSelection? ChosenCalculation(
         ValuationSelectionForm? selection,
         GuideEntryForm[] guideEntries,
-        IReadOnlyList<CaseValuation> recorded)
+        IReadOnlyList<CaseValuation> recorded,
+        string? engineerValueBox)
     {
         if (selection is null)
+        {
+            return null;
+        }
+
+        // A Manual figure typed and cleared again in one edit is no figure and
+        // no decision: the save is as if the box had never been touched.
+        if (selection.GuideValuationId == Guid.Empty
+            && selection.GuideSource == ValuationSource.ManualMarketResearch
+            && string.IsNullOrWhiteSpace(
+                guideEntries.FirstOrDefault(entry => entry.Source == ValuationSource.ManualMarketResearch)?.RetailValue))
         {
             return null;
         }
@@ -517,7 +528,10 @@ public sealed partial class DetailsModel
         // any deductions or additions etc)"). A typed figure this save records
         // is the basis unless a card was chosen by a click in the same save;
         // without script, no click is posted, so the typed figure is used.
+        // Without script the Engineer's Value is typed: a box left blank stays
+        // blank, so no calculation is recorded into it.
         if (!selection.Use
+            && !string.IsNullOrWhiteSpace(engineerValueBox)
             && GuideEntriesToRecord(guideEntries, recorded)
                 .Any(entry => entry.Source == ValuationSource.ManualMarketResearch && entry.RetailValue > 0m))
         {

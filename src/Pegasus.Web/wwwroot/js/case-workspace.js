@@ -3991,6 +3991,43 @@
                 });
             }
 
+            // The calculator as it stood before a figure typed on the Manual
+            // card chose it, so clearing that figure puts it all back.
+            var typedChoice = null;
+            function standing() {
+                var box = section.querySelector('[data-valuation-value="engineer"]');
+                return {
+                    radio: section.querySelector('[data-valuation-basis]:checked'),
+                    chosen: chosenCard(),
+                    name: basisName ? basisName.textContent : null,
+                    useDisabled: useInput ? useInput.disabled : true,
+                    source: sourceInput ? sourceInput.value : '',
+                    sourceDisabled: sourceInput ? sourceInput.disabled : true,
+                    value: box ? box.value : null,
+                    proposal: lastProposal,
+                    preview: host ? host.innerHTML : null
+                };
+            }
+            function putBack(before) {
+                window.clearTimeout(timer);
+                if (inFlight) { inFlight.abort(); inFlight = null; }
+                busy(false);
+                section.querySelectorAll('[data-valuation-basis]').forEach(function (radio) {
+                    radio.checked = radio === before.radio;
+                });
+                if (sourceInput) { sourceInput.value = before.source; sourceInput.disabled = before.sourceDisabled; }
+                if (useInput) { useInput.disabled = before.useDisabled; }
+                markChosen(before.chosen, null);
+                if (basisName && before.name !== null) { basisName.textContent = before.name; }
+                if (host && before.preview !== null) {
+                    host.innerHTML = before.preview;
+                    paintAmounts(host.querySelector('[data-valuation-proposal]'));
+                }
+                fill(section, '[data-valuation-value="engineer"]', before.value);
+                lastProposal = before.proposal;
+                remember();
+            }
+
             // The card the Engineer last decided on: the last card clicked, or
             // the last Get valuation pressed. A lookup's answer chooses its
             // card only while that card is still the decision.
@@ -4096,11 +4133,22 @@
                     // Typing a figure on the market research card's Manual side
                     // is the decision to use it (operator, 5 December 2026: "if
                     // the user enters a market research value here that goes in
-                    // the engineers value"). Clearing it again leaves the chosen
-                    // card with no retail, as on any card.
+                    // the engineers value"). Clearing what was typed puts the
+                    // calculator back as it stood before, as if the box had never
+                    // been touched.
                     var typing = typed.closest('[data-valuation-typing-chooses]');
-                    if (typing && event.isTrusted && parseFloat(typed.value) > 0 && typing !== chosenCard()) {
-                        use(typing);
+                    if (typing && event.isTrusted) {
+                        if (parseFloat(typed.value) > 0) {
+                            if (typing !== chosenCard()) {
+                                var before = standing();
+                                use(typing);
+                                typedChoice = { card: typing, before: before };
+                            }
+                        } else if (typedChoice && typedChoice.card === typing && typed.value.trim() === '') {
+                            putBack(typedChoice.before);
+                            typedChoice = null;
+                            return;
+                        }
                     }
                 }
                 // A figure typed on a card valued only as it stands today is

@@ -290,12 +290,14 @@ corner (operator, 5 December 2026: "Market Research should just have a toggle sw
   box, with no Trade, guide month, mileage, files or comment (a trade or a
   month sent with it is not kept). Typing a figure there chooses the card as
   the basis, so the Engineer's Value follows it through the calculation's
-  deductions and additions at once and in the save; clearing the box leaves
-  the chosen card with no retail, as on any card. A click chooses it too
-  while it holds a figure. A save that records a typed figure with no card
-  chosen by a click in the same save, as every save without script is, uses
-  the typed card as its basis; without script the Engineer's Value is typed
-  as the calculator's contract above says.
+  deductions and additions at once and in the save. Clearing a figure typed
+  in the same edit puts the calculator back as it stood, and the save is as
+  if the box had never been touched. A click chooses the card too while it
+  holds a figure. A save that records a typed figure with no card chosen by
+  a click in the same save, as every save without script is, uses the typed
+  card as its basis while the Engineer's Value box holds a figure; without
+  script that box is typed, as the calculator's contract above says, and one
+  left blank stays blank.
 - The Case keeps one typed card: a figure typed again replaces it, and its
   history keeps the earlier figure. It is stored as typed research, never
   as AI, and its name in history is "Market research". The Automation Actor
