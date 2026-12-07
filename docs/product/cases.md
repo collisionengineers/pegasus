@@ -375,12 +375,13 @@ issuing Engineer is not automatically the signatory
   future, or sent before the current report approval or the Case's entry
   into With Engineer; for the Audit report, also when sent before the Audit
   was created.
-- An Inspection + Audit Case with no Audit moves to Report sent on its
-  Inspection report like any Case; Create audit stays available and returns
-  it to With Engineer.
-- Once the Audit exists, the Case's Mark report sent takes the Audit
-  report's evidence; the Inspection view's takes the Inspection report's, on
-  its own work, with no change of state.
+- An Inspection + Audit Case or standalone Audit Case with no created Audit
+  work moves to Report sent on its primary report like any Case; Create
+  audit stays available (on eligible Cases) and returns it to With Engineer.
+- Once the created Audit work exists, the Case's Mark report sent takes the
+  Audit report's evidence; the primary work's view (Inspection view on
+  Inspection + Audit, primary view on a paired standalone Audit) takes the
+  primary report's, on its own work, with no change of state.
 - **After-send tasks.** When Report sent is recorded from a Pegasus report
   send, one open, unassigned task per description in that send's after-send
   list (from the Principal's sending rules) is created in the same

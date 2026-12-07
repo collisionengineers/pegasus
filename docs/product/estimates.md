@@ -61,11 +61,12 @@ Create audit copies every live spec, with its lines, into the Audit;
 numbered versions and supplements are not copied. After a Repairable, Cash
 in lieu or Contract repair outcome no copy is Current and staff press **Use
 repair spec** on the Audit; otherwise the Current choice is copied too
-([cases](cases.md)). From then on the Inspection and the Audit each have
-their own Current spec, feeding their own report. The Case page's Audit view
-and every MCP act work on the Audit's specs; the Inspection view still reads
-and writes the Inspection's ([case-workspace](case-workspace.md)), and offers
-no Glass's.
+([cases](cases.md)). From then on the primary work and the created Audit
+work each have their own Current spec, feeding their own report. The Case
+page's Audit view and every MCP act work on the created Audit's specs; the
+primary work's view (Inspection view on Inspection + Audit, primary view on
+a paired standalone Audit) still reads and writes the primary work's
+([case-workspace](case-workspace.md)), and offers no Glass's.
 
 ### What a spec holds
 
