@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/8";
+    public const string ProfileVersion = "third-party-report-extraction/9";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -357,9 +357,29 @@ public static class ThirdPartyReportExtraction
             @"Damage:[ \t]*(?:Light|Moderate|Heavy|Medium|Severe)[ \t]+(?<v>[A-Za-z/ ]{3,40}?)#END#",
             Until: "Incident", Multiple: true),
         new(F.Roadworthiness, K.Text, @"Roadworthy:[ \t]*(?<v>Yes|No)\b"),
-        // The title every narrative signature requires is the report's own
-        // outcome: "Engineer Repairable Report" or "REPAIRABLE REPORT".
-        new(F.Outcome, K.Text, @"\b(?<v>Repairable)\s+Report\b", RawWholeMatch: true),
+        // The title line every narrative signature requires is the report's
+        // own outcome: "Engineer Repairable Report", "REPAIRABLE REPORT" or a
+        // total-loss title with its category ("Total Loss Report - Cat S").
+        // The rule is anchored on the title line, dash annotations and all, so
+        // a repair cost, a percentage of pre-accident value, or a body that
+        // cites an earlier total-loss report is never read as the report's
+        // own outcome.
+        new(F.Outcome, K.Text,
+            @"^[ \t]*(?:(?:Engineer\s+)?(?<v>Repairable|Total\s+Loss))\s+Report\b(?:[ \t]*-[ \t]*[^\n]*)?[ \t]*$",
+            RawWholeMatch: true),
+        // The salvage category a narrative total-loss report prints, read
+        // where the report states it: the total-loss title's own category, and
+        // the salvage paragraph's categorisation-matrix sentence, which may
+        // wrap across a line break but ends at its own full stop. A vehicle
+        // history that records an earlier category (a MIAFTR "Cat S" beside a
+        // Category 'N' title) matches neither anchor; two anchored readings
+        // that disagree are Conflicting, as any other field's are.
+        new(F.SalvageCategory, K.Text,
+            @"^[ \t]*Total\s+Loss\s+Report[ \t]*-[ \t]*Cat\.?[ \t]*(?<v>[A-Z])(?![\w/])[ \t]*$",
+            RawWholeMatch: true),
+        new(F.SalvageCategory, K.Text,
+            @"salvage\s+categorisation\s+matrix[^.]{0,240}?\bCategory\s*'?(?<v>[A-Z])(?![\w/])",
+            RawWholeMatch: true),
         new(F.OutcomeReason, K.Text,
             @"not\s+roadworthy\s+at\s+the\s+time\s+of\s+(?:our|my)\s+inspection\s+as\s+a\s+result\s+of\s+the\s+damage\s+sustained\s+due\s+to\s+(?<v>[^\n.]{2,120})\."),
         new(F.Narrative, K.Text, @"^\s*NATURE\s+OF\s+(?:INCIDENT|DAMAGE)\s*$", Section: true),

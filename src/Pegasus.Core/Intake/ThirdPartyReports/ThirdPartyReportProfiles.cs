@@ -201,7 +201,7 @@ internal sealed record ThirdPartySourcePage(
 public static class ThirdPartyReportProfiles
 {
     /// <summary>Versioned with the signature table; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-profiles/6";
+    public const string ProfileVersion = "third-party-report-profiles/7";
 
     /// <summary>The document role recorded on a selected report's candidates.</summary>
     public const string ReportDocumentRole = "third-party-engineer-report";
@@ -221,11 +221,32 @@ public static class ThirdPartyReportProfiles
     /// <summary>Laird's own report signature.</summary>
     internal const string LairdSignatureKey = "laird/2";
 
-    private const string ExclusiveIssuer = @"Exclusive\s*Vehicle\s*Assessors";
+    /// <summary>
+    /// Exclusive's letterhead, with or without "Vehicle": the firm prints both
+    /// "Exclusive Vehicle Assessors" and "Exclusive Assessors".
+    /// </summary>
+    private const string ExclusiveIssuer = @"Exclusive\s*(?:Vehicle\s+)?Assessors";
     private const string ConnexusIssuer = @"Connexus\s*Vehicle\s*Assessors";
     private const string AudaglassIssuer = @"AUDAGLASS\s+ENGINEERING\s+LTD";
     private const string ErehrClaimReference = @"Your\s+Ref\s*:?\s*(?:ER)?EHR\s*\d{4,}";
     private const string RepairableReportTitle = @"REPAIRABLE\s+REPORT";
+
+    /// <summary>
+    /// The total-loss narrative title, with its dash-suffixed category
+    /// annotation ("Total Loss Report - Cat S"). A PCH audit's original
+    /// report prints it where a repairable report prints its own title.
+    /// </summary>
+    private const string TotalLossReportTitle = @"Total\s+Loss\s+Report";
+
+    /// <summary>
+    /// Either report title the Exclusive issuers print: the repairable title
+    /// or the total-loss title. Both name the report's own outcome on the
+    /// title line, so either establishes the engineer-report role the same
+    /// way; the EREHR claim reference stays the only difference between the
+    /// two Exclusive signatures.
+    /// </summary>
+    private const string ExclusiveReportTitle =
+        "(?:" + RepairableReportTitle + "|" + TotalLossReportTitle + ")";
 
     /// <summary>
     /// The printed heading that distinguishes a Laird supplement from a full
@@ -248,18 +269,18 @@ public static class ThirdPartyReportProfiles
         // not the bare word.
         new("connexus/1", "1", "Connexus Vehicle Assessors", ThirdPartyReportFamily.Connexus,
             ThirdPartyDocumentRole.EngineerReport, ConnexusIssuer,
-            [@"Engineer\s+Repairable\s+Report"], []),
+            [@"(?:Engineer\s+Repairable\s+Report|" + TotalLossReportTitle + ")"], []),
 
         // Exclusive issues both the EREHR-referenced reports and the bodyshop
         // reports; the printed claim-reference role is the only proved
         // difference, so it is required by one and denied to the other.
         new("exclusive-erehr/1", "1", "Exclusive Vehicle Assessors", ThirdPartyReportFamily.ExclusiveErehr,
             ThirdPartyDocumentRole.EngineerReport, ExclusiveIssuer,
-            [RepairableReportTitle, ErehrClaimReference], [ConnexusIssuer]),
+            [ExclusiveReportTitle, ErehrClaimReference], [ConnexusIssuer]),
 
         new("eva-bodyshop/1", "1", "Exclusive Vehicle Assessors", ThirdPartyReportFamily.EvaBodyshop,
             ThirdPartyDocumentRole.EngineerReport, ExclusiveIssuer,
-            [RepairableReportTitle], [ErehrClaimReference, ConnexusIssuer]),
+            [ExclusiveReportTitle], [ErehrClaimReference, ConnexusIssuer]),
 
         // Laird's footer domain is its issuer evidence: the vehicle-history PDF
         // names "Laird Assessors" as a dealer without being a Laird report.

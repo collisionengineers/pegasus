@@ -100,6 +100,67 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Fact]
+    public void AConnexusTotalLossReportFillsEveryOriginalReportCell()
+    {
+        var reading = Cells(ConnexusTotalLossCatS);
+
+        Assert.Equal("Connexus Vehicle Assessors", reading.Assessor);
+        Assert.Equal("2026-12-03", reading.ReportDate);
+        Assert.Equal("unroadworthy", reading.Roadworthiness);
+        Assert.Equal("total_loss", reading.Outcome);
+        Assert.False(reading.OutcomeUnreadable);
+    }
+
+    [Fact]
+    public void TheTotalLossTitleCarriesItsSalvageCategory()
+    {
+        // The salvage paragraph's own category worded away, the title alone
+        // carries it, and the row keeps the title's printed words.
+        var result = Read(ConnexusTotalLossCatS.Replace(
+            "this is Category S, (Structural damage) and can be sold as repairable salvage",
+            "this is recorded in the report's title and can be sold as repairable salvage",
+            StringComparison.Ordinal));
+        var row = Row(result, ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("S", row.NormalizedValue);
+        Assert.Equal("Total Loss Report - Cat S", row.RawValue);
+    }
+
+    [Fact]
+    public void AReportWhoseHistoryRecordsAnEarlierCategoryKeepsTheCurrentOne()
+    {
+        var result = Read(ConnexusTotalLossCatN);
+
+        Assert.Equal("total_loss", Cells(ConnexusTotalLossCatN).Outcome);
+        Assert.Equal("N", Value(result, ThirdPartyReportFields.SalvageCategory, string.Empty));
+    }
+
+    [Fact]
+    public void TheExclusiveTotalLossReportFillsItsCellsAndCategory()
+    {
+        var reading = Cells(ExclusiveTotalLossCatN);
+
+        // The assessor cell records the family's own issuer name; the
+        // letterhead without "Vehicle" is the raw evidence beside it.
+        Assert.Equal("Exclusive Vehicle Assessors", reading.Assessor);
+        Assert.Equal("2026-12-03", reading.ReportDate);
+        Assert.Equal("total_loss", reading.Outcome);
+        Assert.Equal(
+            "N",
+            Value(Read(ExclusiveTotalLossCatN), ThirdPartyReportFields.SalvageCategory, string.Empty));
+    }
+
+    [Fact]
+    public void ARepairableReportCitingAnEarlierTotalLossReportStaysRepairable()
+    {
+        var reading = Cells(ConnexusHeader + EarlierTotalLossCitation);
+
+        Assert.Equal("repairable", reading.Outcome);
+        Assert.False(reading.OutcomeUnreadable);
+    }
+
+    [Fact]
     public void TheExclusiveNarrativeFillsEveryOriginalReportCell()
     {
         var reading = Cells(ExclusiveErehrHeader);
