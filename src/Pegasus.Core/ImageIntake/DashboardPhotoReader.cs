@@ -34,8 +34,6 @@ public sealed class DashboardPhotoReader(
     IIntakeArtifactStore artifacts,
     IDashboardMileageCandidateSink? candidateSink = null)
 {
-    public bool Enabled => gate.Enabled;
-
     public async Task ReadAsync(IntakeReceipt receipt, IntakeAssetRecord asset, CancellationToken cancellationToken)
     {
         if (!gate.Enabled) return;
@@ -68,7 +66,7 @@ public sealed class DashboardPhotoReader(
 
         var reading = new DashboardMileageReading(receipt.Id, asset.Id, asset.ContentHash, labelled,
             result.Read?.Figure, result.Read?.Unit ?? DashboardMileageUnit.Unknown, result.Read?.Line.Confidence,
-            result.DeclineReason, "1", $"dashboard:{receipt.Id:N}:{asset.Id:N}");
+            result.DeclineReason, DashboardMileageReading.CurrentEngineVersion, DashboardMileageReading.KeyFor(receipt.Id, asset.Id));
         var recorded = await store.RecordAsync(reading, cancellationToken);
         if (candidateSink is not null) await candidateSink.OfferAsync(receipt, recorded, cancellationToken);
     }

@@ -586,13 +586,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 break;
 
             case ExternalWorkKinds.DashboardPhoto:
-                if (work.CaseId is { } photoCaseId
-                    && EfDashboardPhotoWorkStore.TryParseKey(work.OperationKey, out var keyCaseId, out var photoAssetId)
-                    && keyCaseId == photoCaseId)
-                    await EfDashboardPhotoWorkStore.RecordFailureAsync(context, photoCaseId, photoAssetId,
-                        Pegasus.Core.ImageIntake.DashboardDeclineReason.RecognitionFailure, cancellationToken);
-                CompletePoisonReplay(work, failedAtUtc);
-                work.ExternalReceipt = "queue_poisoned";
+                await CompleteDashboardFailureAsync(context, work, failedAtUtc, "queue_poisoned", cancellationToken);
                 break;
 
             default:
@@ -760,13 +754,7 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
                 break;
 
             case ExternalWorkKinds.DashboardPhoto:
-                if (work.CaseId is { } photoCaseId
-                    && EfDashboardPhotoWorkStore.TryParseKey(work.OperationKey, out var keyCaseId, out var photoAssetId)
-                    && keyCaseId == photoCaseId)
-                    await EfDashboardPhotoWorkStore.RecordFailureAsync(context, photoCaseId, photoAssetId,
-                        Pegasus.Core.ImageIntake.DashboardDeclineReason.RecognitionFailure, cancellationToken);
-                CompletePoisonReplay(work, failedAtUtc);
-                work.ExternalReceipt = failureCode;
+                await CompleteDashboardFailureAsync(context, work, failedAtUtc, failureCode, cancellationToken);
                 break;
 
             default:
@@ -868,6 +856,18 @@ OperationKey = $"{work.OperationKey}:poisoned:{beforeAuditVersion}",
         work.FailureCode = failureCode;
         work.FailureReason = failureReason;
         return true;
+    }
+
+    private static async Task CompleteDashboardFailureAsync(PegasusDbContext context, ExternalWorkItemEntity work,
+        DateTimeOffset completedAtUtc, string receipt, CancellationToken cancellationToken)
+    {
+        if (work.CaseId is { } photoCaseId
+            && EfDashboardPhotoWorkStore.TryParseKey(work.OperationKey, out var keyCaseId, out var photoAssetId)
+            && keyCaseId == photoCaseId)
+            await EfDashboardPhotoWorkStore.RecordFailureAsync(context, photoCaseId, photoAssetId,
+                Pegasus.Core.ImageIntake.DashboardDeclineReason.RecognitionFailure, cancellationToken);
+        CompletePoisonReplay(work, completedAtUtc);
+        work.ExternalReceipt = receipt;
     }
 
     private static void CompletePoisonReplay(

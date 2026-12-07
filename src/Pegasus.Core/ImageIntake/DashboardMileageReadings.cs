@@ -13,7 +13,11 @@ public sealed record DashboardMileageReading(
     double? Confidence,
     DashboardDeclineReason? DeclineReason,
     string EngineVersion,
-    string OperationKey);
+    string OperationKey)
+{
+    public const string CurrentEngineVersion = "1";
+    public static string KeyFor(Guid receiptId, Guid assetId) => $"dashboard:{receiptId:N}:{assetId:N}";
+}
 
 public interface IDashboardMileageReadingStore
 {
@@ -25,11 +29,4 @@ public interface IDashboardMileageReadingStore
 public interface IDashboardMileageCandidateSink
 {
     Task OfferAsync(IntakeReceipt receipt, DashboardMileageReading reading, CancellationToken cancellationToken);
-}
-
-/// <summary>The ladder can read a stored per-picture result without initiating recognition.</summary>
-public sealed class GetDashboardMileageReading(IDashboardMileageReadingStore store)
-{
-    public Task<DashboardMileageReading?> ExecuteAsync(Guid intakeAssetId, CancellationToken cancellationToken) =>
-        store.FindByAssetAsync(intakeAssetId, cancellationToken);
 }
