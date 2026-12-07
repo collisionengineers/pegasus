@@ -8,6 +8,12 @@ namespace Pegasus.Infrastructure.Persistence;
 public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     : IdentityDbContext<PegasusIdentityUser, IdentityRole<Guid>, Guid>(options)
 {
+    /// <summary>
+    /// The binary collation of columns compared byte for byte, never
+    /// case-folded: provider ids, Graph item identities and JIDs.
+    /// </summary>
+    internal const string BinaryCollation = "Latin1_General_100_BIN2";
+
     internal DbSet<OrganizationEntity> Organizations => Set<OrganizationEntity>();
     internal DbSet<OrganizationAdministrationOperationEntity> OrganizationAdministrationOperations =>
         Set<OrganizationAdministrationOperationEntity>();
