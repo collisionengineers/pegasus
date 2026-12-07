@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/16";
+    public const string ProfileVersion = "third-party-report-extraction/17";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -323,10 +323,13 @@ public static class ThirdPartyReportExtraction
     /// <see cref="ThirdPartySections.Read"/> draws: a blank line, a footer
     /// line, or a section heading printed in capitals. The heading is matched
     /// case-sensitively, so an ordinary wrapped continuation line ("Under the
-    /// current") is not a heading and the paragraph keeps it.
+    /// current") is not a heading and the paragraph keeps it. The line's own
+    /// indentation is consumed once, before the alternatives; the blank
+    /// alternative is the bare end of the line, so an indented line's padding
+    /// is never split between two scans.
     /// </summary>
     private const string SalvageParagraphStop =
-        @"[ \t]*(?:(?-i:[A-Z][A-Z0-9 '/&()-]{4,39})[ \t]*$|[ \t]*$|(?:Email|Tel|Telephone|VAT|Web|Page)\b\s*:)";
+        @"[ \t]*(?:(?-i:[A-Z][A-Z0-9 '/&()-]{4,39})[ \t]*$|$|(?:Email|Tel|Telephone|VAT|Web|Page)\b\s*:)";
 
     /// <summary>
     /// One wrap inside the salvage paragraph's matched phrase: one space or
