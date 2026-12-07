@@ -487,6 +487,18 @@ public sealed class WorkMileagePolicyTests
         Assert.Equal(newer.Id, WorkMileagePolicy.Decide(new(older, false, false, "AA11AAA"), [newer], Agree).Standing?.Id);
     }
 
+    [Theory]
+    [InlineData("null-miles-reread", null, VehicleMileageUnit.Miles, true, true)]
+    [InlineData("miles-null-reread", VehicleMileageUnit.Miles, null, true, true)]
+    [InlineData("null-km-reread", null, VehicleMileageUnit.Kilometres, true, false)]
+    [InlineData("strict-null-miles", null, VehicleMileageUnit.Miles, false, false)]
+    public void UnitComparisonKeepsStrictAndUnitlessMilesRulesDistinct(
+        string scenario, VehicleMileageUnit? left, VehicleMileageUnit? right, bool unitlessIsMiles, bool expected)
+    {
+        _ = scenario;
+        Assert.Equal(expected, WorkMileagePolicy.SameUnit(left, right, unitlessIsMiles));
+    }
+
     [Fact]
     public void APickOnlyReadingNeverStands()
     {
