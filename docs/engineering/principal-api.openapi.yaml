@@ -97,8 +97,8 @@ info:
     | Field group | Requirement |
     | --- | --- |
     | `caseType`, `vehicle.registration` | **Required.** Omitting either returns `400` and nothing is stored. |
-    | `claimNumber`, `claimant.name`, `vehicle.make`, `vehicle.model`, `vehicle.mileage`, `incident.dateOfIncident`, `incident.circumstances`, `inspection.location` | **Recommended.** If omitted, the Case is still created and given a `caseReference`, but work waits until the missing details are supplied. |
-    | All other fields and `files` | **Optional.** Recorded when supplied; an instruction with zero files is accepted for every `caseType`. |
+    | `claimNumber`, `claimant.name`, `vehicle.make`, `vehicle.model`, `vehicle.mileage`, `incident.dateOfIncident`, `inspection.location` | **Recommended.** If omitted, the Case is still created and given a `caseReference`, but work waits until the missing details are supplied. |
+    | `incident.circumstances`, all other fields and `files` | **Optional.** Recorded when supplied; an instruction with zero files is accepted for every `caseType`. |
 
     Fields are recorded from your JSON payload rather than extracted from
     attached documents. The sole exception is an `audit`'s `originalReport`,

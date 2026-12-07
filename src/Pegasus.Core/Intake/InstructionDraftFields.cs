@@ -61,8 +61,10 @@ public static class InstructionDraftFields
         new("Vehicle mileage", CaseDataFieldNames.VehicleMileage,
             draft => draft.VehicleMileage?.ToString(CultureInfo.InvariantCulture),
             Required: true, StaffKeyed: true),
+        // Accident circumstances stay a Case field (extracted, shown, editable,
+        // exported) without blocking instruction completeness or readiness.
         new("Accident circumstances", CaseDataFieldNames.AccidentCircumstances, draft => draft.AccidentCircumstances,
-            Required: true, StaffKeyed: true),
+            StaffKeyed: true),
         new("Date of incident", CaseDataFieldNames.IncidentDate, draft => Date(draft.DateOfIncident),
             Required: true, StaffKeyed: true),
         new("Inspection address", CaseDataFieldNames.InspectionAddress, draft => draft.InspectionAddress,

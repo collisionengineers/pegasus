@@ -558,6 +558,130 @@ public sealed partial class CaseCreateWebTests
     }
 
     /// <summary>
+    /// A Case created without accident circumstances has a complete instruction
+    /// and enters Review as soon as its images are complete.
+    /// </summary>
+    [Fact]
+    public async Task ManualCaseWithoutAccidentCircumstancesEntersReviewWithImages()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+
+        var form = await OpenManualCaseScreenAsync(client);
+        var fields = KeyedFields();
+        fields.Remove("AccidentCircumstances");
+        fields["VehicleMileageUnit"] = "miles";
+        using var response = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(response);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        Assert.True(await context.Cases.AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => item.InstructionComplete)
+            .SingleAsync());
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
+            .SingleAsync(item => item.WorkId == caseId);
+        Assert.Empty(CaseInstructionCompleteness.Missing(snapshot));
+        using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
+        {
+            var html = await record.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
+        }
+
+        var workflowVersion = await context.CaseWorkflows.AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.Version)
+            .SingleAsync();
+        var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, workflowVersion, StaffActor, Guid.NewGuid().ToString("N")) { TakeOver = true },
+            CancellationToken.None);
+        var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(caseId, lease.Version, StaffActor, "no-circumstances-images", null, lease.Token)
+            {
+                Completeness = new(null, true)
+            },
+            CancellationToken.None);
+
+        Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
+        Assert.Equal(
+            nameof(CaseLifecycleState.Review),
+            (await context.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).State);
+    }
+
+    /// <summary>
+    /// A Case created without a claim number and without accident circumstances
+    /// names only the claim number as missing and moves to Review once the
+    /// claim number is saved (with images complete) while circumstances stay blank.
+    /// </summary>
+    [Fact]
+    public async Task ManualCaseMissingClaimNumberAndCircumstancesEntersReviewWhenClaimNumberIsSaved()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+
+        var form = await OpenManualCaseScreenAsync(client);
+        var fields = KeyedFields();
+        fields.Remove("ClaimNumber");
+        fields.Remove("AccidentCircumstances");
+        fields["VehicleMileageUnit"] = "miles";
+        using var response = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(response);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        Assert.False(await context.Cases.AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => item.InstructionComplete)
+            .SingleAsync());
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
+            .SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal("Claim number", Assert.Single(CaseInstructionCompleteness.Missing(snapshot)));
+        using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
+        {
+            var html = await record.Content.ReadAsStringAsync();
+            Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
+            Assert.Contains("Case requirements &#xB7; Claim number<", html, StringComparison.Ordinal);
+        }
+
+        var workflowVersion = await context.CaseWorkflows.AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.Version)
+            .SingleAsync();
+        var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, workflowVersion, StaffActor, Guid.NewGuid().ToString("N")) { TakeOver = true },
+            CancellationToken.None);
+        var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(caseId, lease.Version, StaffActor, "supply-claim-number-only", null, lease.Token)
+            {
+                Overview = new(
+                    fields["ClaimantName"],
+                    null,
+                    null,
+                    "HK-2031-001",
+                    new DateOnly(2031, 3, 4),
+                    null,
+                    null,
+                    null,
+                    null),
+                Completeness = new(null, true)
+            },
+            CancellationToken.None);
+
+        Assert.True(saved.Completeness.Values.InstructionComplete);
+        Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
+        Assert.True(await context.Cases.AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => item.InstructionComplete)
+            .SingleAsync());
+        Assert.Equal(
+            nameof(CaseLifecycleState.Review),
+            (await context.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).State);
+    }
+
+    /// <summary>
     /// A one-off may be a standalone Audit, referenced <c>a.</c> and its
     /// registration on the repeat it shares with the vehicle's other one-offs.
     /// </summary>
