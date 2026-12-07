@@ -146,7 +146,8 @@ internal sealed class WorkMileageLedger(
             .OrderByDescending(item => Latest(item.Id)!.DecidedAtUtc)
             .ThenByDescending(item => item.ObservedAtUtc).FirstOrDefault();
         return latest is not null && latest.Value == picked.Value
-            && WorkMileageWriter.ParseUnit(latest.Unit) == WorkMileageWriter.ParseUnit(picked.Unit) ? latest : picked;
+            && (latest.Unit is null ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(latest.Unit))
+                == (picked.Unit is null ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(picked.Unit)) ? latest : picked;
     }
 
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
