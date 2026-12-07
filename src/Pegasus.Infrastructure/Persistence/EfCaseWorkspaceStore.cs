@@ -118,6 +118,11 @@ public sealed class EfCaseWorkspaceStore(
         // state is the Audit's (operator, 2 October 2026).
         var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
         var workId = request.Work == CaseWorkSelector.Primary ? request.CaseId : currentWorkId;
+        AssessmentPolicy.RequireOriginalReportScope(
+            CaseWorkspacePolicy.AssessmentFields(request).Keys,
+            CaseTypeCodes.Parse(workflow.Case.Type),
+            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
+            workId == request.CaseId ? CaseWorkKind.Primary : CaseWorkKind.Audit);
         var movesCase = currentWorkId == request.CaseId;
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken)
