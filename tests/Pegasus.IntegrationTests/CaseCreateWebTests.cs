@@ -1641,14 +1641,16 @@ public sealed partial class CaseCreateWebTests
         await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
         await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, "AB12CDE", now, default);
         await context.SaveChangesAsync();
+        await using var verificationScope = factory.Services.CreateAsyncScope();
+        var persisted = verificationScope.ServiceProvider.GetRequiredService<PegasusDbContext>();
         var sameCar = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:same-car");
-        var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == sameCar.Id)
+        var latest = await persisted.WorkMileageDecisions.AsNoTracking().Where(item => item.CandidateId == sameCar.Id)
             .OrderByDescending(item => item.Sequence).FirstAsync();
         Assert.Equal("Withdrawn", latest.Decision);
         var otherCar = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:other-car");
-        Assert.Equal("ZZ99ZZZ", (await context.WorkMileageCandidates.SingleAsync(item => item.Id == otherCar.Id)).Registration);
+        Assert.Equal("ZZ99ZZZ", (await persisted.WorkMileageCandidates.AsNoTracking().SingleAsync(item => item.Id == otherCar.Id)).Registration);
         var noPlate = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:no-plate");
-        Assert.Null((await context.WorkMileageCandidates.SingleAsync(item => item.Id == noPlate.Id)).Registration);
+        Assert.Null((await persisted.WorkMileageCandidates.AsNoTracking().SingleAsync(item => item.Id == noPlate.Id)).Registration);
     }
 
     [Fact]
