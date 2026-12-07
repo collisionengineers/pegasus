@@ -295,7 +295,9 @@ the first evaluation and reused on every replay.
 ### What each profile reads
 
 Only rules a Principal's own letters need are listed; the label grammar is
-in each policy.
+in each policy. Profiles that read accident circumstances (including QDOS and
+PCH) extract them when supplied and record no missing-field finding when they
+are absent.
 
 - **Abrahams Solicitors (ABRAHAMS).** The attached letter headed "URGENT
   VEHICLE INSPECTION REQUIRED" gives the firm's reference, the client and
@@ -541,7 +543,8 @@ the same Case.
   one registration, the mileage carries that registration; a mileage carrying
   another registration than the Case's never fills ([mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)).
 - Accident circumstances are the paragraph after the letter's consistency
-  prompt, up to the next block; Audit letters carry none.
+  prompt, up to the next block; Audit letters carry none, and no missing-field
+  finding is recorded when they are absent.
 - Subject facts rank below every document: "Our Ref", "RTA on DD_MM_YYYY" or
   "PL on DD_MM_YYYY", the client name, the vehicle and the "Vehicle
   Registration" label in any of its recorded spacings, validated as a UK
