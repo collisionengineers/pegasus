@@ -802,7 +802,7 @@ public sealed class CreateAuditPersistenceTests
     [Fact]
     public async Task LateMarkAsOriginalReportOnAPairedStandaloneAuditWritesAndStalesPrimaryOnly()
     {
-        await using var harness = await Harness.CreateAsync();
+        await using var harness = await Harness.CreateAsync(withDocumentStorage: true);
         await harness.ConvertToStandaloneAuditAsync("PCH", "a.PCH31012-p");
         var created = await harness.CreateAudit.ExecuteAsync(
             await harness.RequestAsync("pair-before-late-mark"), default);
@@ -1879,19 +1879,34 @@ public sealed class CreateAuditPersistenceTests
                 .SingleAsync());
         }
 
+        private string? ArtifactRoot { get; init; }
+
         public async ValueTask DisposeAsync()
         {
             await scope.DisposeAsync();
             await database.DisposeAsync();
+            if (ArtifactRoot is not null && Directory.Exists(ArtifactRoot))
+            {
+                Directory.Delete(ArtifactRoot, recursive: true);
+            }
         }
 
-        public static async Task<Harness> CreateAsync()
+        /// <summary>
+        /// <paramref name="withDocumentStorage"/> composes the document custody
+        /// surface (Mark as original report) over a local artifact root that
+        /// the harness removes when it is disposed.
+        /// </summary>
+        public static async Task<Harness> CreateAsync(bool withDocumentStorage = false)
         {
-            var database = await LocalDbTestDatabase.CreateAsync();
+            var artifactRoot = withDocumentStorage
+                ? Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"))
+                : null;
+            var database = await LocalDbTestDatabase.CreateAsync(
+                localArtifactRootFactory: artifactRoot is null ? null : _ => artifactRoot);
             try
             {
                 var seed = await SeedAsync(database);
-                return new(database, database.CreateAsyncScope(), seed);
+                return new(database, database.CreateAsyncScope(), seed) { ArtifactRoot = artifactRoot };
             }
             catch
             {
