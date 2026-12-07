@@ -4372,10 +4372,14 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RereadOfPickedDocumentResolvesItsLineAndRegistration(bool sameFigure)
+    [InlineData("same-miles", true, false, false)]
+    [InlineData("changed-miles", false, false, false)]
+    [InlineData("unitless-to-miles", true, true, false)]
+    [InlineData("miles-to-unitless", true, false, true)]
+    public async Task RereadOfPickedDocumentResolvesItsLineAndRegistration(
+        string scenario, bool sameFigure, bool oldUnitless, bool newUnitless)
     {
+        _ = scenario;
         await using var harness = await Harness.CreateAsync(database);
         var documentId = Guid.NewGuid();
         await using (var seed = await harness.Factory.CreateDbContextAsync())
@@ -4385,7 +4389,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 Id = documentId, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
                 Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.Document), SourceIdentity = "reread-report",
                 DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "report.pdf", Occurrence = "reader:1",
-                Value = Harness.FixtureMileage, Unit = nameof(VehicleMileageUnit.Miles), RawText = "41,200 miles",
+                Value = Harness.FixtureMileage, Unit = oldUnitless ? null : nameof(VehicleMileageUnit.Miles), RawText = "41,200 miles",
                 ObservedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1),
                 Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = null, PolicyKey = "reader", PolicyVersion = 1
             });
@@ -4407,7 +4411,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var now = DateTimeOffset.UtcNow;
             await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
                 new WorkMileageOffer(MileageCandidateSource.Document, sameFigure ? Harness.FixtureMileage : Harness.FixtureMileage + 1000,
-                    VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence, "reread-report", "report.pdf", "reader", 1,
+                    newUnitless ? null : VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence, "reread-report", "report.pdf", "reader", 1,
                     now, "AB12CDE", RawText: sameFigure ? "41200 miles" : "42200 miles",
                     ReaderVersion: "2", Check: MileageCheckOutcome.Passed), default);
             await context.SaveChangesAsync();
