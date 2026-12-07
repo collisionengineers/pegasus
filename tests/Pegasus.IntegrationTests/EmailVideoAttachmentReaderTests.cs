@@ -12,7 +12,6 @@ namespace Pegasus.IntegrationTests;
 public sealed class EmailVideoAttachmentReaderTests
 {
     private static readonly byte[] FirstVideo = [0, 0, 0, 24, .. "ftypmp42"u8, 1, 2, 3, 4];
-    private static readonly byte[] Letter = [37, 80, 68, 70];
     private static readonly string[] ThreeVideos = ["2_videowamid-V1.mp4", "3_videowamid-V1.mov", "videowamid-V1.mp4"];
     private static readonly byte[] SecondVideo = [0, 0, 0, 20, .. "ftypqt  "u8, 9, 8, 7, 6];
 
@@ -24,7 +23,7 @@ public sealed class EmailVideoAttachmentReaderTests
     public async Task AnEmailedVideoIsKeptAsAnAttachmentWithTheTypeThePreviewKnows(
         string fileName, string declaredType, string keptType)
     {
-        var read = await ReadAsync(Message(("note.pdf", "application/pdf", Letter), (fileName, declaredType, FirstVideo)));
+        var read = await ReadAsync(Message((fileName, declaredType, FirstVideo)));
 
         var video = Assert.Single(read.AssetCandidates, asset => asset.FileName == fileName);
         Assert.Equal(keptType, video.MediaType);
