@@ -4046,6 +4046,37 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task StaffClearRetiresAHeldStaffPickBeforeRegistrationCorrection()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var staff = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Staff),
+            SourceIdentity = harness.StaffActor.SubjectId, Occurrence = "earlier-pick", Value = 50000, Unit = "Miles",
+            ObservedAtUtc = DateTimeOffset.UtcNow, Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = "staff"
+        };
+        context.WorkMileageCandidates.Add(staff);
+        context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = staff.Id, Sequence = 1,
+            CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" });
+        var clear = new CaseDataFieldEntity
+        {
+            WorkId = harness.CaseId, FieldName = CaseDataFieldNames.VehicleMileage, ValueKind = CaseDataCodes.Confirmed,
+            ValueType = CaseDataCodes.Integer, Value = string.Empty, SourceKind = CaseDataCodes.StaffCorrection,
+            SourceIdentity = harness.StaffActor.SubjectId, SourceLabel = "staff", PolicyKey = CaseDataPolicy.EditPolicyKey,
+            PolicyVersion = CaseDataPolicy.EditPolicyVersion, ConfirmedByActor = harness.StaffActor.SubjectId
+        };
+        context.CaseDataFields.Add(clear);
+        if (!snapshot.Fields.Contains(clear)) snapshot.Fields.Add(clear);
+        await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, harness.StaffActor, "clear-held-pick", DateTimeOffset.UtcNow, default);
+        var latest = context.WorkMileageDecisions.Local.Where(item => item.CandidateId == staff.Id)
+            .OrderByDescending(item => item.Sequence).First();
+        Assert.Equal("Replaced", latest.Decision);
+        Assert.Equal(nameof(MileageDecisionReason.StaffCleared), latest.DecisionReason);
+    }
+
+    [Fact]
     public async Task SameReceiptAndFigureInDifferentUnitsKeepsTheAcceptedReadingStanding()
     {
         await using var harness = await Harness.CreateAsync(database);
