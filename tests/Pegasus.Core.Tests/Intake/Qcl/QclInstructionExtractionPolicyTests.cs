@@ -32,16 +32,17 @@ public sealed class QclInstructionExtractionPolicyTests
     [InlineData("  ", "Extrapolated", "Extrapolated")]
     [InlineData("\t", "Extrapolated", "Extrapolated")]
     [InlineData(" : ", "Extrapolated", "Extrapolated")]
-    [InlineData(" ", "researched", "researched")]
-    [InlineData("  ", "researched", "researched")]
-    [InlineData("\t", "researched", "researched")]
-    [InlineData(" : ", "researched", "researched")]
+    [InlineData(" ", "researched on the MOT website", "researched on the MOT website")]
+    [InlineData("  ", "researched on the MOT website", "researched on the MOT website")]
+    [InlineData("\t", "researched on the MOT website", "researched on the MOT website")]
+    [InlineData(" : ", "researched on the MOT website", "researched on the MOT website")]
     [InlineData(" ", "Not Viewed", "Not Viewed")]
     [InlineData("  ", "Not Viewed", "Not Viewed")]
     [InlineData(" (", "estimated)", "estimated")]
     [InlineData(" [", "Extrapolated]", "Extrapolated")]
     [InlineData("\t", "estimated\tRepair cost: 1,200", "estimated")]
     [InlineData(" ", "estimated.", "estimated")]
+    [InlineData(" ", "estimated by the claimant", "estimated by the claimant")]
     public void AQualifierRightAfterAPrintedMileageIsKeptAndNeverFills(
         string separator, string wording, string kept)
     {
@@ -73,7 +74,6 @@ public sealed class QclInstructionExtractionPolicyTests
     [InlineData("Mileage: 45000 Estimated Repair Cost: 1,200", "45000")]
     [InlineData("Mileage: 45000 Estimate No: 123", "45000")]
     [InlineData("Mileage: 45000 Research: 3 hours", "45000")]
-    [InlineData("Mileage: 48,000 km researched on the MOT website", "48,000 km")]
     [InlineData("Mileage: 45000 | Date: 12 May 2026", "45000")]
     public void AnythingElseAfterAPrintedMileageStaysThePlainFigureItAlwaysWas(string line, string stored)
     {

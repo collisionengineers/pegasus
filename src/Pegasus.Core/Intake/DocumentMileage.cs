@@ -99,19 +99,22 @@ public static partial class DocumentMileage
             Qualifier(value, text, notReading));
     }
 
+    private static readonly char[] ClosingPunctuation = [')', ']', '.', ',', ';', '!', ' '];
+
     /// <summary>
     /// The text an instruction reader stores for a mileage line, from the
     /// figure it matched (<paramref name="value"/>, with its unit) and the rest
     /// of that line. After any spaces, tabs, pipes, colons and opening
     /// brackets, a qualifier the shared rule names (estimated, extrapolated,
-    /// researched, or "Not Viewed") that starts the rest and ends what is said
-    /// about the figure (only the end of the line, closing punctuation or a
-    /// column boundary follows it: another word or a colon makes it a label,
-    /// as in "Estimated Repair Cost: 1,200") is stored with the figure, so the figure
-    /// does not parse and fills nothing, and the Create Case list judges it by
-    /// <see cref="ReadPrinted"/>. Anything else after the figure (nothing,
-    /// "Viewed", "Provided by", another column, a date, any other wording) is
-    /// not read here: the figure is stored alone, as it always was.
+    /// researched, or "Not Viewed") that starts the rest is stored with the
+    /// figure, with the words that follow it up to the end of the line or the
+    /// next column (a tab, a pipe or two spaces), so the figure does not parse
+    /// and fills nothing, and the Create Case list judges it by
+    /// <see cref="ReadPrinted"/>. A colon before that end makes the words a
+    /// label ("Estimated Repair Cost: 1,200", "Research: 3 hours"), and
+    /// anything else after the figure (nothing, "Viewed", "Provided by",
+    /// another column, a date, any other wording) is not read here: the
+    /// figure is stored alone, as it always was.
     /// </summary>
     internal static string LineText(string value, string? restOfLine)
     {
@@ -123,9 +126,13 @@ public static partial class DocumentMileage
         }
 
         var qualifier = LeadingQualifierRegex().Match(rest, start);
-        return qualifier.Success
-            ? $"{value} {string.Join(' ', qualifier.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))}"
-            : value;
+        if (!qualifier.Success)
+        {
+            return value;
+        }
+
+        var phrase = qualifier.Groups["phrase"].Value.TrimEnd(ClosingPunctuation);
+        return $"{value} {string.Join(' ', phrase.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))}";
     }
 
     /// <summary>
@@ -196,8 +203,8 @@ public static partial class DocumentMileage
     private static partial Regex TrailingUnitRegex();
 
     [GeneratedRegex(
-        @"\G(?:not\s+viewed\b|(?:" + ExtrapolatedStem + "|" + ResearchedStem + "|" + EstimatedStem + @")[a-z]*)"
-            + @"(?=[)\].,;!]*(?:\s*$|[\t|]|\s{2,}))",
+        @"\G(?<phrase>(?:not\s+viewed\b|(?:" + ExtrapolatedStem + "|" + ResearchedStem + "|" + EstimatedStem + @")[a-z]*)"
+            + @"(?:(?!\t|\||\s{2})[^:\r\n])*)(?=\s*$|[\t|]|\s{2,})",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex LeadingQualifierRegex();
 
