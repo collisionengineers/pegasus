@@ -257,15 +257,15 @@ internal sealed class EfVehicleLookupWorkStore(
         var beforeVehicle = ReportVehicleDependencies(caseDataFields);
         var priorEmptyStates = context.WorkMileageEmptyStates.Local.ToHashSet();
         if (expected.Estimate is { } estimate
-            && CollisionEngineers.MotMileage.VehicleMileagePolicy.FillMiles(estimate, MotMileagePackage.WidestRangeMiles) is { } mileage)
+            && MotMileagePackage.FillMiles(estimate) is { } mileage)
         {
             await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, caseDataFields,
                 new WorkMileageOffer(
-                    estimate.MethodKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey ? MileageCandidateSource.ExactMot : MileageCandidateSource.MotEstimate,
+                    MotMileagePackage.IsExactReading(estimate.MethodKey) ? MileageCandidateSource.ExactMot : MileageCandidateSource.MotEstimate,
                     mileage, VehicleMileageUnit.Miles, CaseDataCodes.VehicleLookup, observationId.ToString("D"),
                     $"{result.Provider}/{result.ProviderVersion}", estimate.MethodKey, estimate.MethodVersion,
                     result.RetrievedAtUtc, result.Registration, RecordedAtUtc: recordedAtUtc,
-                    Check: estimate.MethodKey == CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey
+                    Check: MotMileagePackage.IsExactReading(estimate.MethodKey)
                         ? MileageCheckOutcome.Passed : MileageCheckOutcome.NotCheckedYet), cancellationToken,
                 offeredLookup: result, offeredObservationId: observationId);
         }
@@ -384,7 +384,7 @@ internal sealed class EfVehicleLookupWorkStore(
             Reason = result.Failure?.Code,
             BeforeJson = null,
             AfterJson = resultJson,
-            PolicyVersion = $"{CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey}/v{CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodVersion}"
+            PolicyVersion = $"{MotMileagePackage.ExactReadingMethodKey}/v{MotMileagePackage.ExactReadingMethodVersion}"
         });
 
         await context.SaveChangesAsync(cancellationToken);
@@ -697,7 +697,7 @@ internal sealed class EfVehicleLookupWorkStore(
 
     /// <summary>Why the estimate fills no Case mileage, under the rules in force when it is recorded.</summary>
     private static MotMileageNoFillReason? NoFillReasonOf(MotMileageEstimate? estimate) =>
-        CollisionEngineers.MotMileage.VehicleMileagePolicy.NoFillReason(estimate, MotMileagePackage.WidestRangeMiles);
+        MotMileagePackage.NoFillReason(estimate);
 
     private static string? SerializeEstimate(
         MotMileageEstimate? estimate,

@@ -48,9 +48,13 @@ internal static class GuideValuationFetchModelConfiguration
     {
         builder.Entity<GuideValuationFetchEntity>(entity =>
         {
+            // Typed market research is never asked of a provider, so the
+            // ledger's sources stop at the ones it held before it.
             var sources = string.Join(
                 ", ",
-                Enum.GetNames<ValuationSource>().Select(name => $"'{name}'"));
+                Enum.GetValues<ValuationSource>()
+                    .Where(source => source != ValuationSource.ManualMarketResearch)
+                    .Select(source => $"'{source}'"));
             entity.ToTable("GuideValuationFetches", table =>
             {
                 table.HasCheckConstraint(

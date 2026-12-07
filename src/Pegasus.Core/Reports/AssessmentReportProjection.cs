@@ -82,7 +82,10 @@ public sealed record AssessmentReportProjectionInput(
     bool IncludeVehicleImages = true,
     string? VatNumber = null,
     UlaInvoiceSnapshot? PrincipalInvoice = null,
-    bool InitialReport = false);
+    bool InitialReport = false,
+    bool ReportFaoTheCourt = true,
+    bool FeeNoteFaoTheCourt = false,
+    bool TypedAddressee = false);
 
 /// <summary>
 /// Either a snapshot ready to render, or the enumerated reasons it is not —
@@ -247,7 +250,10 @@ public static class AssessmentReportProjection
             // An initial report has no invoice: the invoice comes with the
             // report after the repairer's invoice.
             PrincipalInvoice: input.InitialReport ? null : input.PrincipalInvoice,
-            InitialReport: input.InitialReport);
+            InitialReport: input.InitialReport,
+            ReportFaoTheCourt: input.ReportFaoTheCourt,
+            FeeNoteFaoTheCourt: input.FeeNoteFaoTheCourt,
+            TypedAddressee: input.TypedAddressee);
 
         return new(snapshot, []);
     }

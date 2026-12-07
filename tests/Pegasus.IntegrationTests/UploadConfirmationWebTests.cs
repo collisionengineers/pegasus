@@ -728,7 +728,8 @@ public sealed class UploadConfirmationWebTests
             StringComparison.Ordinal);
 
         var report = IntakeTestEvidence.CreatePdf(
-            "Engineer Repairable Report Our Ref: 00077570/PK Roadworthy: No Connexus Vehicle Assessors");
+            "Engineer Repairable Report",
+            "Our Ref: 00077570/PK Roadworthy: No Connexus Vehicle Assessors");
         var upload = await IntakeWebDriver.UploadAsync(
             client, "connexus-report.pdf", "application/pdf", report,
             declaredCaseId: fromTheCase ? caseId : null);

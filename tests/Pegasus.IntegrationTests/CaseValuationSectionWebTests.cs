@@ -206,6 +206,257 @@ public sealed partial class CaseValuationSectionWebTests
         }
     }
 
+    /// <summary>
+    /// Market research has a Manual / AI switch in its card's corner
+    /// (operator, 5 December 2026). Each side is a card of its own in the
+    /// same place. As served, before any script, both cards stand and the
+    /// switch is not shown (the scripts-off Save path keeps both usable); the
+    /// script shows the switch on the side the section opens on, AI unless
+    /// the typed card is the chosen basis. While editing, the Manual card's
+    /// one box, its Retail, belongs to the Case form as a guide card's boxes
+    /// do; there is no Trade, month or Get valuation on it. The AI card that
+    /// carries the switch has no AI tag of its own.
+    /// </summary>
+    [Fact]
+    public async Task MarketResearchHasAManualAndAnAiSideBehindOneSwitch()
+    {
+        // The Engineer's Value holds the recorded calculation's figure (below).
+        var store = new RecordingCaseDetailsStore { EngineerValue = "13965.00" };
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.AddGuide(ValuationSource.AiMarketResearch, 12_100m, null);
+
+        using (var workspace = await EnterEngineerEditModeAsync(store, valuation.Register))
+        {
+            var edit = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+            var manual = EntryCard(edit, "market-research");
+            Assert.Contains("data-valuation-research-side=\"manual\"", manual, StringComparison.Ordinal);
+            Assert.Contains("data-valuation-typing-chooses", manual, StringComparison.Ordinal);
+            Assert.DoesNotContain("hidden", OpeningTag(manual), StringComparison.Ordinal);
+            Assert.Contains(
+                $"name=\"guideEntries[{GuideSources.Length}].Source\" value=\"{nameof(ValuationSource.ManualMarketResearch)}\" form=\"case-edit-form\"",
+                manual,
+                StringComparison.Ordinal);
+            var retail = InputTag(manual, $"guideEntries[{GuideSources.Length}].RetailValue", "data-valuation-retail");
+            Assert.Contains("form=\"case-edit-form\"", retail, StringComparison.Ordinal);
+            Assert.DoesNotContain("TradeValue", manual, StringComparison.Ordinal);
+            Assert.DoesNotContain("GuideMonth", manual, StringComparison.Ordinal);
+            Assert.DoesNotContain("<button", manual, StringComparison.Ordinal);
+            Assert.Contains("tabindex=\"0\"", manual, StringComparison.Ordinal);
+            AssertResearchSwitch(manual, "ai");
+
+            var ai = ResearchSide(edit, "ai");
+            Assert.DoesNotContain("hidden", OpeningTag(ai), StringComparison.Ordinal);
+            Assert.DoesNotContain("src-tag--ai", ai, StringComparison.Ordinal);
+            AssertResearchSwitch(ai, "ai");
+        }
+
+        // Reading, with the typed card the recorded basis, the switch opens on
+        // Manual; both cards still stand until the script puts AI away.
+        var typed = valuation.AddTypedResearch(13_000m);
+        valuation.SetApplied(typed, valuation.AddPreset("Tow bar", 150m), 175m);
+        var read = await ReadValuationAsync(store, valuation);
+        var shown = EntryCard(read, "market-research");
+        Assert.DoesNotContain("hidden", OpeningTag(shown), StringComparison.Ordinal);
+        Assert.DoesNotContain("guideEntries[", shown, StringComparison.Ordinal);
+        Assert.Contains(ValuationCalculationPolicy.FormatMoney(13_000m), WebUtility.HtmlDecode(shown), StringComparison.Ordinal);
+        Assert.Matches("data-valuation-chosen-word>Selected<", shown);
+        AssertResearchSwitch(shown, "manual");
+        var readAi = ResearchSide(read, "ai");
+        Assert.DoesNotContain("hidden", OpeningTag(readAi), StringComparison.Ordinal);
+        AssertResearchSwitch(readAi, "manual");
+    }
+
+    /// <summary>
+    /// Typing a figure on the Manual side is the decision to use it
+    /// (operator, 5 December 2026: "if the user enters a market research
+    /// value here that goes in the engineers value (with any deductions or
+    /// additions etc)"). A save that records a typed figure with no card
+    /// chosen by a click, as every save without script is, takes the typed
+    /// card as its basis even while another card was the recorded one, when
+    /// the Engineer's Value box holds a figure: without script that box is
+    /// typed, so one left blank stays blank and no calculation is recorded
+    /// into it. A click on another card in the same save is that save's
+    /// decision.
+    /// </summary>
+    [Fact]
+    public async Task ASavedTypedMarketResearchFigureIsTheBasisUnlessACardWasClicked()
+    {
+        var store = new RecordingCaseDetailsStore { AcceptWorkspaceSaves = true };
+        var valuation = new RecordingValuationSection(store.CaseId);
+        var glasses = valuation.AddGuide(ValuationSource.Glasses, 12_500m, 10_250m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        var opening = WebUtility.HtmlDecode(InputValue(html, "selection.Opening"));
+        var typedSource = (Name: $"guideEntries[{GuideSources.Length}].Source", Value: nameof(ValuationSource.ManualMarketResearch));
+        var typedRetail = $"guideEntries[{GuideSources.Length}].RetailValue";
+        var engineerValue = CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer);
+        async Task<SaveCaseWorkspaceRequest> SaveAsync(params (string, string)[] fields)
+        {
+            using var response = await workspace.Client.PostAsync(
+                $"/Cases/{store.CaseId:D}?handler=Save",
+                workspace.MutationForm(
+                    Guid.NewGuid().ToString("D"),
+                    "Typed market research",
+                    [("selection.Opening", opening), ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), .. GuideCardsAsPosted(), .. fields]));
+            AssertPrg(response, store.CaseId);
+            return store.Saves[^1];
+        }
+
+        var typed = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, "13000"));
+        var adoption = Assert.IsType<ValuationCalculationSelection>(typed.Valuation!.Adoption);
+        Assert.Equal(Guid.Empty, adoption.GuideValuationId);
+        Assert.Equal(ValuationSource.ManualMarketResearch, adoption.GuideSource);
+        Assert.False(adoption.Use);
+        var card = Assert.Single(typed.Valuation.GuideEntries!);
+        Assert.Equal(ValuationSource.ManualMarketResearch, card.Source);
+        Assert.Equal(13_000m, card.RetailValue);
+
+        // The Engineer's Value left blank: the typed card is recorded, and no
+        // calculation is chosen to fill the box.
+        var blank = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, ""));
+        // Glass's posts as the calculator opened on it, so nothing is chosen.
+        Assert.Null(blank.Valuation!.Adoption);
+        Assert.Equal(ValuationSource.ManualMarketResearch, Assert.Single(blank.Valuation.GuideEntries!).Source);
+
+        var clicked = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, "13000"), ("selection.Use", "true"));
+        Assert.Equal(glasses.ValuationId, Assert.IsType<ValuationCalculationSelection>(clicked.Valuation!.Adoption).GuideValuationId);
+    }
+
+    /// <summary>
+    /// A Manual figure typed and cleared again in one edit leaves the save as
+    /// if the box had never been touched: no typed card, no change of basis
+    /// and no refusal, even when the save still carries the choice the typing
+    /// made (a save sent before the page put the calculator back).
+    /// </summary>
+    [Fact]
+    public async Task AManualFigureTypedAndClearedAgainLeavesTheSaveUntouched()
+    {
+        var store = new RecordingCaseDetailsStore { AcceptWorkspaceSaves = true };
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.AddGuide(ValuationSource.Glasses, 12_500m, 10_250m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        var opening = WebUtility.HtmlDecode(InputValue(html, "selection.Opening"));
+
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=Save",
+            workspace.MutationForm(
+                DetailsModelOperationKey,
+                "Typed and cleared",
+                [
+                    .. GuideCardsAsPosted(),
+                    ("selection.Opening", opening),
+                    ("selection.GuideSource", nameof(ValuationSource.ManualMarketResearch)),
+                    ("selection.Use", "true"),
+                    ($"guideEntries[{GuideSources.Length}].Source", nameof(ValuationSource.ManualMarketResearch)),
+                    ($"guideEntries[{GuideSources.Length}].RetailValue", ""),
+                    (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer), ""),
+                ]));
+
+        AssertPrg(response, store.CaseId);
+        var saved = Assert.Single(store.Saves);
+        Assert.Null(saved.Valuation?.Adoption);
+        Assert.Empty(saved.Valuation?.GuideEntries ?? []);
+    }
+
+    /// <summary>
+    /// Once a typed card is recorded on the Case, a save whose typed choice
+    /// (still carried from before the section was drawn afresh) meets a
+    /// cleared Manual box takes the recorded card's path, as a recorded guide
+    /// card does: a chosen card with no retail is refused, not ignored.
+    /// </summary>
+    [Fact]
+    public async Task AClearedManualBoxWithATypedCardRecordedTakesTheRecordedCardPath()
+    {
+        var store = new RecordingCaseDetailsStore { AcceptWorkspaceSaves = true };
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.AddGuide(ValuationSource.Glasses, 12_500m, 10_250m);
+        valuation.AddTypedResearch(13_000m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        var opening = WebUtility.HtmlDecode(InputValue(html, "selection.Opening"));
+
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=Save",
+            workspace.MutationForm(
+                DetailsModelOperationKey,
+                "Typed, saved and cleared",
+                [
+                    .. GuideCardsAsPosted(),
+                    ("selection.Opening", opening),
+                    ("selection.GuideSource", nameof(ValuationSource.ManualMarketResearch)),
+                    ("selection.Use", "true"),
+                    ($"guideEntries[{GuideSources.Length}].Source", nameof(ValuationSource.ManualMarketResearch)),
+                    ($"guideEntries[{GuideSources.Length}].RetailValue", ""),
+                    (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer), "13000"),
+                ]));
+
+        Assert.Empty(store.Saves);
+        var answered = await response.Content.ReadAsStringAsync()
+            + await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        Assert.Contains("Enter the retail value on the card you chose to use.", WebUtility.HtmlDecode(answered), StringComparison.Ordinal);
+    }
+
+    // The five guide cards' boxes as the edit page posts them ahead of the
+    // Manual card's (a form binds guideEntries from index 0): Glass's with
+    // its recorded figures, the rest blank.
+    private static (string, string)[] GuideCardsAsPosted() =>
+    [
+        ("guideEntries[0].Source", "Glasses"),
+        ("guideEntries[0].GuideMonth", "2031-05"),
+        ("guideEntries[0].RetailValue", "12500.00"),
+        ("guideEntries[0].TradeValue", "10250.00"),
+        ("guideEntries[1].Source", "Brego"),
+        ("guideEntries[2].Source", "SuperCap"),
+        ("guideEntries[3].Source", "Cap"),
+        ("guideEntries[4].Source", "Cazana"),
+    ];
+
+    private static string OpeningTag(string card) => card[..card.IndexOf('>', StringComparison.Ordinal)];
+
+    // The research card on one side of the switch, from its opening tag to the next card or the calculation.
+    private static string ResearchSide(string html, string side)
+    {
+        var hook = html.IndexOf($"data-valuation-research-side=\"{side}\"", StringComparison.Ordinal);
+        Assert.True(hook >= 0, $"The Valuation section must render the {side} market research card.");
+        var start = html.LastIndexOf("<div", hook, StringComparison.Ordinal);
+        var next = html.IndexOf("class=\"valuation-card ", hook, StringComparison.Ordinal);
+        var calc = html.IndexOf("data-valuation-calc", hook, StringComparison.Ordinal);
+        var end = new[] { next, calc }.Where(index => index > hook).DefaultIfEmpty(html.Length).Min();
+        return html[start..end];
+    }
+
+    private static void AssertResearchSwitch(string card, string opens)
+    {
+        var start = card.IndexOf("data-valuation-research-switch", StringComparison.Ordinal);
+        Assert.True(start >= 0, "The market research card must carry the Manual / AI switch.");
+        // The switch is the last thing in the card's head.
+        var group = card[card.LastIndexOf("<span", start, StringComparison.Ordinal)..];
+        group = group[..group.IndexOf("valuation-card-figs", StringComparison.Ordinal)];
+        Assert.Contains("class=\"case-layout-switch valuation-research-switch\"", group, StringComparison.Ordinal);
+        Assert.Contains("role=\"radiogroup\"", group, StringComparison.Ordinal);
+        // Not shown until the script has put the other side away.
+        Assert.Contains("data-valuation-research-switch hidden", group, StringComparison.Ordinal);
+        Assert.Contains($">{CaseWorkspaceLabels.Valuation.ResearchManual}<", group, StringComparison.Ordinal);
+        Assert.Contains($">{CaseWorkspaceLabels.Valuation.ResearchAi}<", group, StringComparison.Ordinal);
+        Assert.Matches($"value=\"{opens}\" checked=\"checked\"", group);
+        Assert.Single(Regex.Matches(group, "checked=\"checked\"", RegexOptions.CultureInvariant));
+        // The switch only shows one side: it belongs to no form.
+        Assert.DoesNotContain("form=", group, StringComparison.Ordinal);
+    }
+
     private static void AssertRetailOnlyResearchCard(string html, bool recorded)
     {
         var start = html.IndexOf("valuation-card--research", StringComparison.Ordinal);
@@ -1921,6 +2172,22 @@ public sealed partial class CaseValuationSectionWebTests
                 Guid.NewGuid(),
                 caseId,
                 new ValuationDetails(source, new DateOnly(2031, 5, 6), new TimeOnly(9, 30), 42_000, retail, trade, new DateOnly(2031, 5, 1)),
+                Guid.NewGuid().ToString("D"),
+                RecordedAt.AddMinutes(guides.Count));
+            guides.Add(valuation);
+            return valuation;
+        }
+
+        /// <summary>
+        /// Market research typed on the Case as the Case save records it: its
+        /// retail alone, with no guide month and no mileage.
+        /// </summary>
+        public CaseValuation AddTypedResearch(decimal retail)
+        {
+            var valuation = new CaseValuation(
+                Guid.NewGuid(),
+                caseId,
+                new ValuationDetails(ValuationSource.ManualMarketResearch, new DateOnly(2031, 5, 6), new TimeOnly(9, 30), null, retail, null),
                 Guid.NewGuid().ToString("D"),
                 RecordedAt.AddMinutes(guides.Count));
             guides.Add(valuation);

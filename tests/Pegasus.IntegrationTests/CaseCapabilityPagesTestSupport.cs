@@ -1172,7 +1172,8 @@ internal static partial class CaseWebTestSupport
             _now.AddDays(-2))
         {
             HasOpenQuery = workflow.HasOpenQuery,
-            DueAtUtc = SummaryDueAtUtc
+            DueAtUtc = SummaryDueAtUtc,
+            AuditWorkflow = AuditWorkflow
         };
 
         private CaseEditLeaseSnapshot? ActiveLease() => _leaseHolder is null
@@ -1185,7 +1186,9 @@ internal static partial class CaseWebTestSupport
             return new(CreateSummary(workflow), workflow, ActiveLease(), Works: Works)
             {
                 EditRequest = EditRequest,
-                AuditLimit = AuditLimit
+                AuditLimit = AuditLimit,
+                PrimaryOriginalReportOutcome = PrimaryOriginalReportOutcome,
+                PrimaryAssessmentOutcome = PrimaryAssessmentOutcome
             };
         }
 
@@ -1233,7 +1236,7 @@ internal static partial class CaseWebTestSupport
         /// </summary>
         private CaseDataProjection CreateData() =>
             new(
-                new(CaseId, "QDOS", 2031, 42, "QDOS3100042"),
+                new(CaseId, PrincipalCode, 2031, 42, CaseReference),
                 new(
                     Guid.NewGuid(),
                     IntakeSourceChannel.Mailbox,
@@ -1413,7 +1416,7 @@ internal static partial class CaseWebTestSupport
         private CaseWorkflowRecord CreateWorkflow() =>
             new CaseWorkflowRecord(
                 CaseId,
-                new(CaseId, "QDOS", 2031, 42, "QDOS3100042"),
+                new(CaseId, PrincipalCode, 2031, 42, CaseReference),
                 State,
                 AssignedEngineerId,
                 null,
@@ -1430,7 +1433,8 @@ internal static partial class CaseWebTestSupport
                 AssignedEngineerId = AssignedEngineerId,
                 ReportSentEvidence = ReportSentEvidence,
                 HasOpenQuery = HasOpenQuery,
-                Archive = Archive
+                Archive = Archive,
+                AuditWorkflow = AuditWorkflow
             };
 
         Task<CaseDueWork> IRecordManualCaseChase.ExecuteAsync(

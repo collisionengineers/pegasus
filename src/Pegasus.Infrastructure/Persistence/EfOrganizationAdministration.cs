@@ -178,7 +178,7 @@ public sealed class EfOrganizationAdministration(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var requestHash = HashRequest(new
+        var requestMaterial = new
         {
             command = UpdatePrincipalReportSendingKind,
             actor = ActorMaterial(request.Actor),
@@ -186,7 +186,10 @@ public sealed class EfOrganizationAdministration(
             request.ExpectedVersion,
             request.ExpectedContactVersion,
             rules = request.Rules.Canonical()
-        });
+        };
+        var requestHash = request.Addressee is null
+            ? HashRequest(requestMaterial)
+            : HashRequest(new { requestMaterial, request.Addressee });
 
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
@@ -210,8 +213,16 @@ public sealed class EfOrganizationAdministration(
         var result = OrganizationAdministrationPolicy.PlanPrincipalReportSendingUpdate(
             before,
             request.ExpectedVersion,
-            request.Rules);
+            request.Rules,
+            request.Addressee);
 
+        if (request.Addressee is { } addressee)
+        {
+            entity.ReportAddresseeMode = addressee.Mode.ToString();
+            entity.ReportAddresseeLines = addressee.TypedLines;
+            entity.ReportAddresseeReportFao = addressee.ReportFaoTheCourt;
+            entity.ReportAddresseeFeeFao = addressee.FeeNoteFaoTheCourt;
+        }
         entity.ReportSendingRulesJson = ToReportSendingJson(result.ReportSending);
         entity.Version = result.Version;
 
@@ -300,6 +311,10 @@ public sealed class EfOrganizationAdministration(
             DefaultFee = result.DefaultFee,
             SendFromMailbox = result.SendFromMailbox,
             ReportImages = result.ReportImages,
+            ReportAddresseeMode = result.ReportAddressee.Mode.ToString(),
+            ReportAddresseeLines = result.ReportAddressee.TypedLines,
+            ReportAddresseeReportFao = result.ReportAddressee.ReportFaoTheCourt,
+            ReportAddresseeFeeFao = result.ReportAddressee.FeeNoteFaoTheCourt,
             ReportSendingRulesJson = ToReportSendingJson(result.ReportSending),
             InspectionReportNameFirst = result.ReportNames.InspectionFirst,
             InspectionReportNameResend = result.ReportNames.InspectionResend,
@@ -421,7 +436,8 @@ public sealed class EfOrganizationAdministration(
             entity.InvoiceVatNumber,
             entity.InvoicePaymentTerms,
             entity.SendFromMailbox,
-            entity.ReportImages);
+            entity.ReportImages,
+            ReadReportAddressee(entity));
 
     internal static Principal ToPrincipal(PrincipalEntity entity) =>
         new(
@@ -444,7 +460,12 @@ public sealed class EfOrganizationAdministration(
             entity.InvoiceVatNumber,
             entity.InvoicePaymentTerms,
             entity.SendFromMailbox,
-            entity.ReportImages);
+            entity.ReportImages,
+            ReadReportAddressee(entity));
+
+    internal static PrincipalReportAddressee ReadReportAddressee(PrincipalEntity entity) => new(
+        Enum.Parse<PrincipalReportAddresseeMode>(entity.ReportAddresseeMode), entity.ReportAddresseeLines,
+        entity.ReportAddresseeReportFao, entity.ReportAddresseeFeeFao);
 
     /// <summary>A Principal's report names as its five columns hold them.</summary>
     internal static PrincipalReportNames ReadReportNames(PrincipalEntity entity) =>

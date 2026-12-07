@@ -48,20 +48,15 @@ internal static class WorkMileageRejudge
             }
         }
 
-        var stored = await context.WorkMileageCandidates.Where(item => item.WorkId == workId).ToListAsync(cancellationToken);
-        stored.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
-            && !stored.Exists(existing => existing.Id == item.Id)));
+        var stored = await WorkMileageLedger.LoadCandidatesAsync(context, workId, ordered: false, cancellationToken, tracked: true);
         var photoAssets = stored.Where(item => item.SourceKind is nameof(MileageCandidateSource.Dashboard) or nameof(MileageCandidateSource.UnlabelledPhoto))
             .Select(item => Guid.TryParse(item.SourceIdentity, out var id) ? id : Guid.Empty)
             .Where(id => id != Guid.Empty).ToArray();
         var unknownUnitAssets = (await context.DashboardMileageReadings.AsNoTracking()
             .Where(item => photoAssets.Contains(item.IntakeAssetId) && item.Unit == "Unknown")
             .Select(item => item.IntakeAssetId).ToListAsync(cancellationToken)).ToHashSet();
-        var ids = stored.Select(item => item.Id).ToArray();
-        var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => ids.Contains(item.CandidateId))
-            .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
-        history.AddRange(context.WorkMileageDecisions.Local.Where(item => ids.Contains(item.CandidateId)
-            && !history.Exists(existing => existing.Id == item.Id)));
+        var ledger = await WorkMileageLedger.LoadAsync(context, workId, stored, cancellationToken);
+        var history = ledger.Decisions;
         history.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
 
         var candidates = new List<WorkMileageCandidate>();
@@ -74,12 +69,10 @@ internal static class WorkMileageRejudge
         foreach (var item in stored)
         {
             var previous = history.Find(entry => entry.CandidateId == item.Id);
-            if (previous is null || !WorkMileageWriter.EligibleForSelection(previous, includeAfterReportSent: true)
-                || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
-                || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
-                || !Enum.TryParse<MileageCheckOutcome>(previous.CheckOutcome, out var outcome)) continue;
-            var candidate = new WorkMileageCandidate(item.Id, source, item.Value, WorkMileageWriter.ParseUnit(item.Unit),
-                item.ObservedAtUtc, item.Registration, qualifier, outcome, item.ArrivedWithInstruction);
+            if (previous is null || !WorkMileageWriter.EligibleForSelection(previous, includeAfterReportSent: true)) continue;
+            var candidate = WorkMileageLedger.Rebuild(item, previous);
+            if (candidate is null) continue;
+            var source = candidate.Source;
             // An inferred unit belongs to the previous check. Start again from
             // the retained photo's original unit when a lookup changes.
             if (Guid.TryParse(item.SourceIdentity, out var assetId) && unknownUnitAssets.Contains(assetId))
@@ -97,34 +90,23 @@ internal static class WorkMileageRejudge
             if (source is (MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto)
                 && candidate.Value is > 0 && candidate.Unit is null && !unavailable && !notCheckedYet
                 && (string.IsNullOrWhiteSpace(item.Registration) || string.Equals(
-                    string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(), registration, StringComparison.Ordinal)))
+                    WorkMileagePolicy.NormalizeRegistration(item.Registration), registration, StringComparison.Ordinal)))
             {
-                var miles = MotMileagePackage.Check(lookup.MotTests, candidate with { Unit = VehicleMileageUnit.Miles }, lookup.FirstRegisteredOn);
-                var kilometres = MotMileagePackage.Check(lookup.MotTests, candidate with { Unit = VehicleMileageUnit.Kilometres }, lookup.FirstRegisteredOn);
-                var milesPass = miles.Outcome == MotMileageRangeOutcome.Passed;
-                var kilometresPass = kilometres.Outcome == MotMileageRangeOutcome.Passed;
-                var milesFailed = miles.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
-                var kilometresFailed = kilometres.Outcome is MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh;
-                if ((milesPass && kilometresFailed) || (kilometresPass && milesFailed))
+                var inference = MotMileagePackage.InferPhotoUnit(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
+                if (inference.Unit is { } inferred)
                 {
-                    var inferred = milesPass ? VehicleMileageUnit.Miles : VehicleMileageUnit.Kilometres;
                     candidate = candidate with { Unit = inferred };
                     item.Unit = inferred.ToString();
                 }
                 else
                 {
-                    var bothFailed = milesFailed && kilometresFailed;
-                    checks.Add(item.Id, miles);
-                    if (!bothFailed) ambiguousUnitChecks.Add(item.Id);
+                    checks.Add(item.Id, inference.MilesCheck);
+                    if (!inference.BothFailed) ambiguousUnitChecks.Add(item.Id);
                     else failedUnknownUnitChecks.Add(item.Id);
-                    candidate = candidate with { Check = bothFailed ? MileageCheckOutcome.Failed : MileageCheckOutcome.CannotCheck };
+                    candidate = candidate with { Check = inference.BothFailed ? MileageCheckOutcome.Failed : MileageCheckOutcome.CannotCheck };
                 }
             }
-            if (source is (MileageCandidateSource.Staff or MileageCandidateSource.Document or MileageCandidateSource.Dashboard or MileageCandidateSource.UnlabelledPhoto or MileageCandidateSource.PhotoLink or MileageCandidateSource.ExactMot)
-                && candidate.Value is >= 0 && candidate.Unit is not null && qualifier == MileageCandidateQualifier.Reading
-                && (registration is null || source == MileageCandidateSource.Staff || string.IsNullOrWhiteSpace(item.Registration)
-                    || string.Equals(string.Concat(item.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
-                        registration, StringComparison.Ordinal)))
+            if (MotMileagePackage.IsCheckable(candidate, registration, offered: false))
             {
                 if (notCheckedYet)
                 {
@@ -140,12 +122,7 @@ internal static class WorkMileageRejudge
                 {
                     var check = MotMileagePackage.Check(lookup.MotTests, candidate, lookup.FirstRegisteredOn);
                     checks.Add(item.Id, check);
-                    candidate = candidate with { Check = check.Outcome switch
-                    {
-                        MotMileageRangeOutcome.Passed => MileageCheckOutcome.Passed,
-                        MotMileageRangeOutcome.FailedLow or MotMileageRangeOutcome.FailedHigh => MileageCheckOutcome.Failed,
-                        _ => MileageCheckOutcome.CannotCheck
-                    } };
+                    candidate = candidate with { Check = MotMileagePackage.CheckOutcome(check.Outcome) };
                 }
             }
             if (previous.Decision == "RecordedAfterReportSent") recordedAfterSent.Add(candidate);
@@ -176,7 +153,7 @@ internal static class WorkMileageRejudge
         var staffUnit = fields.Find(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && WorkMileageWriter.IsStaffConfirmed(item));
         var estimate = MotMileagePackage.Estimate(lookup.MotTests, DateOnly.FromDateTime(lookup.RetrievedAtUtc.UtcDateTime), lookup.FirstRegisteredOn);
-        var rate = MotMileagePlausibilityPolicy.OwnMilesPerDay(estimate);
+        var rate = MotMileagePackage.OwnMilesPerDay(estimate);
         var protectedStanding = retained is not null && retained.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
             && standing?.Id == retained.Id;
         var decision = WorkMileagePolicy.Decide(new(standing, cleared, sent, registration,
@@ -195,7 +172,7 @@ internal static class WorkMileageRejudge
             var ambiguousUnit = ambiguousUnitChecks.Contains(candidate.Id);
             var failedUnknownUnit = failedUnknownUnitChecks.Contains(candidate.Id);
             var verdict = pending ? null : missingHistory || ambiguousUnit ? MotMileageRangeOutcome.CannotCheck.ToString()
-                : failedUnknownUnit ? "Failed" : check?.Outcome.ToString() ?? previous.CheckVerdict;
+                : failedUnknownUnit ? nameof(MileageCheckOutcome.Failed) : check?.Outcome.ToString() ?? previous.CheckVerdict;
             var reason = pending ? null : missingHistory ? MileageDecisionReason.LookupUnavailable.ToString()
                 : ambiguousUnit || failedUnknownUnit ? Pegasus.Core.ImageIntake.DashboardDeclineReason.AmbiguousUnit.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
             var floor = missingHistory || pending ? null : check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
@@ -204,7 +181,7 @@ internal static class WorkMileageRejudge
                 && previous.CheckOutcome == candidate.Check.ToString()
                 && previous.ObservationId == checkObservation && previous.CheckVerdict == verdict
                 && previous.CheckReason == reason && previous.FloorMiles == floor && previous.CeilingMiles == ceiling) continue;
-            context.WorkMileageDecisions.Add(new()
+            ledger.StageDecision(new()
             {
                 Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = previous.Sequence + 1,
                 CheckOutcome = candidate.Check.ToString(), CheckVerdict = verdict, CheckReason = reason,
@@ -220,8 +197,7 @@ internal static class WorkMileageRejudge
             if (current is null) return;
             Clear(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer);
             if (staffUnit is null) Clear(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text);
-            context.WorkMileageEmptyStates.Add(new() { Id = Guid.NewGuid(), WorkId = workId,
-                Reason = decision.Reason.ToString(), RecordedAtUtc = now });
+            ledger.RecordEmpty(decision.Reason, now);
             return;
         }
         var selected = stored.Find(item => item.Id == decision.Standing.Id);

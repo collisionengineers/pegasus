@@ -346,6 +346,26 @@ public sealed record CaseSectionFrame(
     /// withholds the Audit is <see cref="CaseAuditLimit.Withholds"/>.
     /// </summary>
     public CaseAuditLimit? AuditLimit { get; init; }
+
+    /// <summary>
+    /// The primary work's recorded original-report outcome
+    /// (<see cref="AssessmentVocabulary.OriginalReportOutcome"/>),
+    /// read for an unpaired PCH standalone Audit Case on the Original engineer
+    /// report workflow so
+    /// <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
+    /// runs without loading the assessment section; null otherwise.
+    /// </summary>
+    public string? PrimaryOriginalReportOutcome { get; init; }
+
+    /// <summary>
+    /// The primary work's recorded assessment outcome
+    /// (<see cref="AssessmentVocabulary.Outcome"/>), read for an
+    /// unpaired PCH standalone Audit Case on the Original engineer report
+    /// workflow so
+    /// <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>
+    /// runs without loading the assessment section; null otherwise.
+    /// </summary>
+    public string? PrimaryAssessmentOutcome { get; init; }
 }
 
 /// <summary>

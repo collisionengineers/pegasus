@@ -383,11 +383,14 @@ builder.Services.AddRazorPages()
                 }
             }));
         // A Triage Case has no Case workflow, so the Case workflow sub-routes
-        // are not found for one (the record itself dispatches in Details).
+        // are not found for one (the record itself dispatches in Details). A
+        // primary view is addressed only by its Case type's own key.
         options.Conventions.AddFolderApplicationModelConvention(
             "/Cases",
             model =>
             {
+                model.Filters.Add(new Microsoft.AspNetCore.Mvc.ServiceFilterAttribute(
+                    typeof(Pegasus.Web.Pages.Cases.CaseViewRouteFilter)));
                 if (Pegasus.Web.Pages.Cases.TriageCaseRouteFilter.GuardedPages.Contains(model.ViewEnginePath))
                 {
                     model.Filters.Add(new Microsoft.AspNetCore.Mvc.ServiceFilterAttribute(
@@ -1026,6 +1029,7 @@ builder.Services.AddScoped<Pegasus.Web.Presentation.OneCommandEdit>();
 // answering for it.
 builder.Services.AddScoped<Pegasus.Web.Pages.Cases.TriageCasePorts>();
 builder.Services.AddScoped<Pegasus.Web.Pages.Cases.TriageCaseRouteFilter>();
+builder.Services.AddScoped<Pegasus.Web.Pages.Cases.CaseViewRouteFilter>();
 builder.Services.AddScoped<DiscardIntakeSubmissionGroup>();
 builder.Services.AddScoped<IDeclineImageMatch, DeclineImageMatch>();
 // GetServiceHealth reads the newest Automation activity time through this

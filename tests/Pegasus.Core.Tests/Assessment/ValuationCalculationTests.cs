@@ -476,6 +476,13 @@ public sealed class ValuationCalculationTests
                 new ValuationCalculationSelection(Guid.Empty, false, null, [], 0m) { GuideSource = notGuide },
                 "selection"));
         }
+
+        // Market research typed in the same save is a card staff type, so it
+        // may be that save's basis, as a guide card typed in it may.
+        var typed = ValuationCalculationPolicy.ValidateSelection(
+            new ValuationCalculationSelection(Guid.Empty, false, null, [], 0m) { GuideSource = ValuationSource.ManualMarketResearch },
+            "selection");
+        Assert.Equal(ValuationSource.ManualMarketResearch, typed.GuideSource);
     }
 
     /// <summary>

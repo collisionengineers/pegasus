@@ -267,6 +267,16 @@ and other Case work.
   source's contact, while one named when the Case has no Claim source is
   refused (the Case page ignores its contact boxes in both situations,
   because they belong to the previous source).
+- `create_audit` in `pegasus_case_action` is the staff Create audit under
+  Core's one rule ([cases](cases.md#create-audit)); the result's
+  `auditReference` is the new report's reference and the Case/PO is
+  unchanged. `pegasus_report_list`,
+  `pegasus_report_action`, `pegasus_report_send` and the two report wording
+  tools take `work`: `current` (the default, the Audit once a Case has one),
+  or the first report's own key, `inspection` on an Inspection + Audit Case
+  and `primary` on a standalone Audit Case that has its second Audit. Any
+  other value is refused, naming the Case's own two, and
+  `unlink_sent_evidence` takes `current` only.
 - There is no export tool and no document archive; export is a staff act. A
   Case is never deleted.
 - Tools take staff and Sign-off Engineers by id; `pegasus_vocabulary_get`
@@ -782,6 +792,9 @@ no record means on.
 ### Market research from Pegasus Desktop
 
 - The **AI market research** action stays a request for automated agents.
+  It is the AI side of the market research card's Manual / AI switch;
+  research typed on the Manual side is the Engineer's own figure and starts
+  no job ([findings-and-settlement](findings-and-settlement.md#market-research)).
   Research and its report are made in Pegasus Desktop, whose own agent
   writes the report and files it under the signed-in member of staff.
 - By default the application shows the report for accept or reject before
@@ -887,7 +900,8 @@ plate read of its photographs.
    it an Audit; `Audit` when asked to audit or review another engineering
    firm's original report, attached or not, or auditing a garage's repair for a
    Principal on the garage authorisation & invoice workflow such as ULA;
-   `InspectionAndAudit` when asked for both).
+   `InspectionAndAudit` when asked for both, and for every PCH inspection
+   request).
    - The Principal is never the model's choice: the one the item
      established, else the one active Principal Contact the sender belongs
      to (exact domain, or whole address on a shared mail domain). For a
@@ -975,3 +989,8 @@ Quoted exactly:
   "A confirmed External estimate was filed.", "A confirmed Repair invoice
   was filed."; and the mail
   classification line "The selected ULA instruction is a standalone Audit."
+- `create_audit`'s refusals ([cases](cases.md#create-audit)) include "Only
+  an Inspection + Audit or Audit case can have an audit created from it."
+  and "A garage audit cannot have an audit created from it." On a standalone
+  Audit Case, saving an original report field on the second Audit is refused
+  with "Original report fields can be saved only on the first audit."

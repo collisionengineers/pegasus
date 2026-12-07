@@ -16,7 +16,7 @@ namespace Pegasus.Web.Mcp;
 
 internal sealed record ReportSendToolResult(
     [property: Description("The Case the report was sent for.")] Guid CaseId,
-    [property: Description("current or inspection: the work whose report was sent.")] string Work,
+    [property: Description("current, inspection or primary: the work whose report was sent.")] string Work,
     [property: Description("The report generation sent.")] Guid GenerationId,
     [property: Description("The send operation; replaying the same operation key returns it.")] Guid OperationId,
     [property: Description("The send state: Submitted once the provider accepted it, Sent once the Sent item is observed, Failed with failureCode, Unknown when the provider outcome is not known (never resend; replay the key), or an in-flight state.")] string State,
@@ -78,13 +78,13 @@ internal sealed class SendMcpTools(
         Idempotent = true,
         OpenWorld = true,
         UseStructuredContent = true)]
-    [Description("Sends a Case's generated report to the Principal, as Send report on the Case page does: the work's current confirmed generation (or generationId), the reviewed To and Cc recipients, the companion documents chosen and the covering message. It is a reply to the Case's instruction e-mail; a Case with no instruction e-mail to reply to sends a new message. It leaves from the Outgoing mailbox named by fromMailbox; a reply from another mailbox than the one holding the e-mail is sent as a new message. A Collision Engineers staff forward held in instructions@ is answered as though the original had arrived directly, to the original sender. The Principal's report sending rules apply as on the Case page; this tool ticks no hold and overrides no Stop, so a send the rules hold or stop is refused. The report attaches under its delivery name. The Case must be open in a state its report can be sent in. On a Case that has its Audit, otherReport also attaches the other work's current confirmed report (the Inspection report beside the Audit's, or the Audit's beside the Inspection's) to the same e-mail, under its own delivery name, as the Case page's send form offers it. Needs automation.send and the expected case version. The result is the send's state and attachments, the file names the e-mail carries: report what was sent from attachments, not from what was asked for. Submitted is accepted, not yet Sent; Unknown must never be resent, replay the same operation key instead. An accepted send of a Garage authorisation and invoice Audit's initial report puts the Case on hold awaiting the repair invoice, in the sender's name.")]
+    [Description("Sends a Case's generated report to the Principal, as Send report on the Case page does: the work's current confirmed generation (or generationId), the reviewed To and Cc recipients, the companion documents chosen and the covering message. It is a reply to the Case's instruction e-mail; a Case with no instruction e-mail to reply to sends a new message. It leaves from the Outgoing mailbox named by fromMailbox; a reply from another mailbox than the one holding the e-mail is sent as a new message. A Collision Engineers staff forward held in instructions@ is answered as though the original had arrived directly, to the original sender. The Principal's report sending rules apply as on the Case page; this tool ticks no hold and overrides no Stop, so a send the rules hold or stop is refused. The report attaches under its delivery name. The Case must be open in a state its report can be sent in. On a Case that has its Audit, otherReport also attaches the other work's current confirmed report (the primary report beside the Audit's, or the Audit's beside the primary one) to the same e-mail, under its own delivery name, as the Case page's send form offers it. Needs automation.send and the expected case version. The result is the send's state and attachments, the file names the e-mail carries: report what was sent from attachments, not from what was asked for. Submitted is accepted, not yet Sent; Unknown must never be resent, replay the same operation key instead. An accepted send of a Garage authorisation and invoice Audit's initial report puts the Case on hold awaiting the repair invoice, in the sender's name.")]
     public async Task<ReportSendToolResult> SendReportAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same send without sending again.")] string operationKey,
         [Description("The covering message sent with the report, as written (plain text, line breaks kept).")] string coveringMessage,
-        [Description("current (the default; the Audit once a Case has one) or inspection (the Inspection report of a Case that has its Audit).")] string? work = null,
+        [Description(ReportMcpTools.WorkDescription)] string? work = null,
         [Description("The confirmed generation to send (pegasus_report_list); omit for the work's current generation. Only the work's current generation is sendable.")] Guid? generationId = null,
         [Description("The generation version the caller observed; omit to send the generation as it stands now.")] long? expectedGenerationVersion = null,
         [Description("To recipients, plain e-mail addresses; omit both to and cc for the Principal's suggested recipients.")] string[]? to = null,
@@ -110,7 +110,7 @@ internal sealed class SendMcpTools(
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var actor = context.Actor;
-                var selector = ReportMcpTools.ParseWork(work);
+                var (selector, workName) = await ReportMcpTools.ReadWorkAsync(getCaseHeader, caseId, actor, work, cancellationToken);
                 var kinds = ParseAttach(attach);
                 var names = ParseAttachmentNames(attachmentNames);
                 var fileNames = ParseCaseDocumentNames(caseDocumentNames);
@@ -195,7 +195,7 @@ internal sealed class SendMcpTools(
                     ?? throw new McpException("The case was not found.");
                 return new ReportSendToolResult(
                     caseId,
-                    ReportMcpTools.WorkName(selector),
+                    workName,
                     generation.Id,
                     operation.Id,
                     operation.State.ToString(),

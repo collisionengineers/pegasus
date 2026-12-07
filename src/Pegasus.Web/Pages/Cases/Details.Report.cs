@@ -274,15 +274,15 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// The Original report card's figures (v48 items I–L; operator,
-    /// 4 November 2026): the Inspection report as generated, read from the
-    /// newest Inspection generation's frozen snapshot on the Audit view of an
-    /// Inspection + Audit Case; null where the card is not drawn or no
-    /// Inspection report exists yet.
+    /// 4 November 2026): the primary work's report as generated (the
+    /// Inspection report, or a standalone Audit Case's first Audit), read from
+    /// its newest generation's frozen snapshot on the created Audit's view;
+    /// null where the card is not drawn or that report does not exist yet.
     /// </summary>
     public OriginalReportFigures? OriginalReport { get; private set; }
 
     /// <summary>Whether the aside draws the Original report card: the Audit view once the Audit exists.</summary>
-    public bool DrawsOriginalReport => !IsInspectionView
+    public bool DrawsOriginalReport => !IsPrimaryView
         && Works is { HasAudit: true }
         // A Garage authorisation and invoice Audit has no original report.
         && CurrentSummary?.AuditWorkflow != AuditWorkflowKind.GarageAuthorisationAndInvoice;

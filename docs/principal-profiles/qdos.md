@@ -33,7 +33,7 @@ context, no desk noise) is owned by the Mail pages and
 
 Owner:
 `src/Pegasus.Core/Intake/Classification/PrincipalMailClassificationPolicy.cs`
-(`principal_mail_classification`, Version 10).
+(`principal_mail_classification`, Version 11).
 
 Built **only on operator-guaranteed generated tells**, matched
 case-sensitively (the casing is part of the tell — a human sentence mentioning
@@ -135,9 +135,10 @@ Mapping proved on the corpus: `ENGINEER NOTIFICATION` → Inspection;
 (provable from the instruction letter alone, with no third-party report
 attached to the email — operator-confirmed on EREF10);
 `AUDIT REPORT NOTIFICATION` → Audit. Missing or ambiguous standalone Audit
-evidence withholds the Audit Case/PO allocation. Once the original report and
-its assessment satisfy that gate, the allocated Case/PO uses the `a.` prefix;
-the assessment remains a separate Case fact.
+evidence does not withhold the Audit Case/PO: the type alone gives it the `a.`
+prefix, and the missing original report is a Case requirement
+([cases](../product/cases.md)). Where the mail gives an assessment, it is a
+separate Case fact.
 
 ## 4. Case association — linking mail to an existing case
 

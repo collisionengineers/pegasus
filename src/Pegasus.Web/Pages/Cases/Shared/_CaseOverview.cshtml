@@ -38,7 +38,7 @@
     var incidentDate = incidentDateValue?.Value;
     var received = data?.Instruction.ReceivedDate ?? Pegasus.Core.LondonCalendar.DateAt(summary.ReceivedAtUtc);
     // The Received date is the Case's own, so the Inspection view only reads it once the Audit exists.
-    var mayEditReceived = mayEdit && !Model.IsInspectionView;
+    var mayEditReceived = mayEdit && !Model.IsPrimaryView;
     var dueBy = workflow.DueWork?.DueBy
         ?? Pegasus.Web.Pages.Cases.DetailsModel.Accepted(data?.Inspection.Deadline)?.Value;
     // Overdue beside Due by is the Work Centre's one rule on the persisted due instant, once per render.

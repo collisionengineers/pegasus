@@ -225,6 +225,17 @@ Case's Audit report document.
   document figure sourced to the report, placed by the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); one it fills moves the Case on as a lookup
   would.
+- A total-loss title is the report's own verdict: the Connexus and Exclusive
+  narrative reports that print "Total Loss Report", with its "Cat" annotation,
+  as the report's own heading are engineer reports, and their Original report
+  outcome comes from that title line (operator, 7 December 2026: "we should be
+  reading these reports for outcome, yes") — never from a repair cost, a
+  percentage of pre-accident value, or a body that cites an earlier total-loss
+  report. A document that only mentions a title in prose — an instruction
+  letter awaiting the report — is not the report. The salvage category the
+  title or the SALVAGE paragraph prints is kept on the reading's record of the
+  report; a vehicle history that records or quotes an earlier category is not
+  the report's.
 - A Garage authorisation and invoice Audit has no original report.
 
 ## Custody in Box

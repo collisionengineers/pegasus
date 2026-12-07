@@ -520,9 +520,10 @@ Clear.
   circumstances are read for the selected Case only; while they load the
   preview shows the shared busy word, and a failed read shows
   "Circumstances unavailable." (never "Not recorded").
-- An Inspection + Audit Case with an Audit that matches is listed as two
-  entries: `{Case/PO}`, opening its Inspection view, and `a.{Case/PO}`,
-  opening its Audit view. Paging counts Cases, so a page may hold more
+- A matching Case that has its Audit, Inspection + Audit or standalone
+  Audit, is listed as two entries: `{Case/PO}`, opening its
+  [primary view](case-workspace.md#inspection-and-audit-views), and its
+  [Audit reference](cases.md#create-audit), opening its Audit view. Paging counts Cases, so a page may hold more
   entries than its size.
 - A Triage Case is found by its `t.` Case/PO or registration; its row shows
   the Triage state and opens the Triage Case page.
