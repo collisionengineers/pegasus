@@ -318,7 +318,8 @@ public sealed partial class CaseValuationSectionWebTests
         // The Engineer's Value left blank: the typed card is recorded, and no
         // calculation is chosen to fill the box.
         var blank = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, ""));
-        Assert.NotEqual(ValuationSource.ManualMarketResearch, blank.Valuation!.Adoption?.GuideSource);
+        // Glass's posts as the calculator opened on it, so nothing is chosen.
+        Assert.Null(blank.Valuation!.Adoption);
         Assert.Equal(ValuationSource.ManualMarketResearch, Assert.Single(blank.Valuation.GuideEntries!).Source);
 
         var clicked = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, "13000"), ("selection.Use", "true"));
