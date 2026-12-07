@@ -4317,6 +4317,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var staff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.PickedCandidateId == lookupId);
             var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == staff.Id).OrderByDescending(item => item.Sequence).FirstAsync();
             Assert.Equal("Standing", latest.Decision);
+            Assert.Equal(nameof(MileageDecisionReason.StaffPicked), latest.DecisionReason);
             Assert.Equal(nameof(CaseReportGenerationState.Stale),
                 (await context.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
         }
