@@ -3908,8 +3908,11 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(CaseDataSourceKind.VehicleLookup, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
         Assert.Equal(Harness.FixtureMileage, saved.Data.Vehicle.Mileage.Confirmed?.Value);
         await using var context = await harness.Factory.CreateDbContextAsync();
-        Assert.True(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
-            && item.SourceKind == "Staff"));
+        var staff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff");
+        Assert.Equal(lookupId, staff.PickedCandidateId);
+        var lines = await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        Assert.Equal(lookupId, Assert.Single(lines, line => line.Current).CandidateId);
     }
 
     [Fact]
