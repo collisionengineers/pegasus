@@ -3333,7 +3333,24 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" },
             new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = staff.Id, Sequence = 1,
                 CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Standing", DecisionReason = nameof(MileageDecisionReason.StaffPicked) });
-        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", DateTimeOffset.UtcNow, default);
+        var other = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+            SourceIdentity = "new-car-document", DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "new document",
+            Occurrence = "reader", Value = 60000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = "BB22BBB", PolicyKey = "reader"
+        };
+        context.WorkMileageCandidates.Add(other);
+        context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = other.Id, Sequence = 1,
+            CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" });
+        var now = DateTimeOffset.UtcNow;
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
+        if (withdrawn)
+        {
+            await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, "AB12CDE", now, default);
+            Assert.Equal("Held", context.WorkMileageDecisions.Local.Where(item => item.CandidateId == other.Id)
+                .OrderByDescending(item => item.Sequence).First().Decision);
+        }
         Assert.Equal(withdrawn, CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is null);
         Assert.Equal(withdrawn, context.WorkMileageDecisions.Local.Any(item => item.CandidateId == staff.Id && item.Decision == "Withdrawn"));
         Assert.DoesNotContain(context.WorkMileageEmptyStates.Local, item => item.Reason == nameof(MileageDecisionReason.StaffCleared));
