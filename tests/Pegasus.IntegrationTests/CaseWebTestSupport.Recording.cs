@@ -496,7 +496,7 @@ internal static partial class CaseWebTestSupport
 
         public AuditWorkflowKind AuditWorkflow { get; init; }
 
-        /// <summary>The primary work's outcomes the frame carries for Core's Create audit suggestion.</summary>
+        /// <summary>The primary work's outcomes the frame carries for Core's <see cref="Pegasus.Core.Lifecycle.AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>.</summary>
         public string? PrimaryOriginalReportOutcome { get; init; }
 
         public string? PrimaryAssessmentOutcome { get; init; }

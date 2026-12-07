@@ -1283,71 +1283,205 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// Core's suggestion draws the existing Create audit (operator, 7 December
-    /// 2026) once. An Inspection + Audit Case's stored, unsent report already
-    /// steps to it. A standalone Audit's step stays Send report with the
-    /// suggestion beside it, and once the report is sent the suggestion stands
-    /// alone. Without it a standalone Audit's step is its report alone.
+    /// A PCH total-loss standalone Audit takes the exact Create audit Next
+    /// action step with Send report beside it once its first report is stored
+    /// and unsent (operator, 7 December 2026), just like Inspection + Audit
+    /// (QDOS or PCH), and Claim Source rules do not withhold it. A non-total-loss
+    /// or non-PCH standalone Audit sends its report alone. Once a send is
+    /// accepted (whether Sent evidence is linked or only a Submitted send
+    /// record exists), Next action leaves Create audit behind.
     /// </summary>
     [Theory]
-    [InlineData(CaseType.Audit, "PCH", "total_loss", null, true)]
-    [InlineData(CaseType.Audit, "PCH", null, "total_loss", true)]
-    [InlineData(CaseType.InspectionAndAudit, "PCH", null, "total_loss", true)]
-    [InlineData(CaseType.InspectionAndAudit, "PCH", "total_loss", null, false)]
-    [InlineData(CaseType.Audit, "PCH", "repairable", null, false)]
-    [InlineData(CaseType.Audit, "QDOS", "total_loss", "total_loss", false)]
-    public async Task TheNextActionDrawsCreateAuditWhereCoreSuggestsIt(
-        CaseType caseType, string principal, string? originalOutcome, string? outcome, bool suggested)
+    [InlineData("pch-audit-orig-tl", CaseType.Audit, "PCH", "total_loss", null, false, true)]
+    [InlineData("pch-audit-ce-tl", CaseType.Audit, "PCH", null, "total_loss", false, true)]
+    [InlineData("pch-audit-claim-source-never", CaseType.Audit, "PCH", "total_loss", null, true, true)]
+    [InlineData("pch-audit-repairable", CaseType.Audit, "PCH", "repairable", null, false, false)]
+    [InlineData("qdos-audit-tl", CaseType.Audit, "QDOS", "total_loss", "total_loss", false, false)]
+    [InlineData("pch-ia-repairable", CaseType.InspectionAndAudit, "PCH", null, "repairable", false, true)]
+    [InlineData("pch-ia-tl", CaseType.InspectionAndAudit, "PCH", null, "total_loss", false, true)]
+    public async Task TheNextActionOffersCreateAuditBesideSendReportWhenPchStandaloneAuditTakesTheAuditStep(
+        string scenario,
+        CaseType caseType,
+        string principal,
+        string? originalOutcome,
+        string? outcome,
+        bool claimSourceNever,
+        bool expectsAuditStep)
     {
-        async Task<string> ReadAsync(bool sent)
+        Assert.NotEmpty(scenario);
+        async Task<string> ReadAsync(bool sentEvidence, bool acceptedSend)
         {
             var store = new RecordingCaseDetailsStore
             {
-                State = sent ? CaseLifecycleState.ReportSent : CaseLifecycleState.ReportPreparation,
+                State = sentEvidence ? CaseLifecycleState.ReportSent : CaseLifecycleState.ReportPreparation,
                 SummaryCaseType = caseType,
                 PrincipalCode = principal,
                 AssignedEngineerId = Guid.NewGuid(),
-                ReportSentEvidence = sent ? SentEvidence(InspectionSentAtUtc) : null,
+                ReportSentEvidence = sentEvidence ? SentEvidence(InspectionSentAtUtc) : null,
+                AuditLimit = claimSourceNever
+                    ? new CaseAuditLimit("Hastings Insurance", ClaimSourceAuditReports.Never, false)
+                    : null,
                 PrimaryOriginalReportOutcome = originalOutcome,
                 PrimaryAssessmentOutcome = outcome
             };
             using var host = new ReadingHost(store, services =>
             {
                 Substitute<ICaseReportGenerationStore>(services, new ReportsPerWork(store.CaseId));
+                Substitute<ICaseReportSendHistoryQueries>(
+                    services,
+                    new SendsPerWork { Audit = acceptedSend ? 1 : 0 });
                 Substitute<ICaseReportSnapshotSource>(
                     services,
                     new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
             });
             return await host.ReadAsync($"/Cases/{store.CaseId:D}");
         }
+
         var button =
             $"<button type=\"button\" class=\"btn next-step-go\" data-dialog-open=\"case-create-audit-dialog\" data-next-create-audit>{Frame.CreateAudit}</button>";
 
-        var unsent = NextAction(await ReadAsync(sent: false));
+        var unsent = NextAction(await ReadAsync(sentEvidence: false, acceptedSend: false));
+        Assert.DoesNotContain("data-next-audit-suggestion", unsent, StringComparison.Ordinal);
 
-        var standalone = caseType == CaseType.Audit;
-        Assert.Equal(!standalone || suggested ? 1 : 0, Regex.Count(unsent, "data-next-create-audit"));
-        Assert.Equal(!standalone, unsent.Contains("data-next-audit-or-send", StringComparison.Ordinal));
-        Assert.Equal(standalone && suggested, unsent.Contains("data-next-audit-suggestion", StringComparison.Ordinal));
-        if (standalone)
+        if (expectsAuditStep)
+        {
+            Assert.DoesNotContain("data-next-label", unsent, StringComparison.Ordinal);
+            Assert.Contains("data-next-audit-or-send", unsent, StringComparison.Ordinal);
+            Assert.Equal(1, Regex.Count(unsent, "data-next-create-audit"));
+            Assert.Contains(button, unsent, StringComparison.Ordinal);
+            Assert.Contains("data-next-send-report", unsent, StringComparison.Ordinal);
+        }
+        else
         {
             Assert.Contains(
                 $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.SendReport}</strong>",
                 unsent,
                 StringComparison.Ordinal);
+            Assert.DoesNotContain("data-next-create-audit", unsent, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-next-audit-or-send", unsent, StringComparison.Ordinal);
         }
 
-        var afterSend = await ReadAsync(sent: true);
+        // After Sent evidence is linked, and after an accepted send before Sent evidence is observed.
+        AssertNoNextActionCard(await ReadAsync(sentEvidence: true, acceptedSend: false));
+        AssertNoNextActionCard(await ReadAsync(sentEvidence: false, acceptedSend: true));
+    }
 
-        if (!suggested)
+    /// <summary>
+    /// Before the first report is stored, a PCH total-loss standalone Audit
+    /// never draws Create audit in Next action — whether a blocker stands, no
+    /// generation exists, the generation is stale or the PDF is still being
+    /// stored (operator, 7 December 2026).
+    /// </summary>
+    [Theory]
+    [InlineData("blocker")]
+    [InlineData("no-report")]
+    [InlineData("stale")]
+    [InlineData("being-stored")]
+    public async Task PchTotalLossStandaloneAuditDoesNotShowCreateAuditBeforeItsFirstReportIsStored(string stage)
+    {
+        var store = new RecordingCaseDetailsStore
         {
-            AssertNoNextActionCard(afterSend);
-            return;
+            State = CaseLifecycleState.ReportPreparation,
+            SummaryCaseType = CaseType.Audit,
+            PrincipalCode = "PCH",
+            AssignedEngineerId = Guid.NewGuid(),
+            PrimaryOriginalReportOutcome = "total_loss"
+        };
+        var projection = stage == "blocker"
+            ? AssessmentReportDraftWebTests.ReadyInput(store.CaseId) with { ReportDate = null }
+            : AssessmentReportDraftWebTests.ReadyInput(store.CaseId);
+        var reports = new ReportsPerWork(store.CaseId);
+        if (stage == "no-report")
+        {
+            reports.Audit = null;
         }
-        var next = NextAction(afterSend);
-        Assert.Contains("data-next-audit-suggestion", next, StringComparison.Ordinal);
-        Assert.Contains(button, next, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-next-send-report", next, StringComparison.Ordinal);
+        else if (stage == "stale")
+        {
+            reports.Audit = reports.Audit! with { State = CaseReportGenerationState.Stale };
+        }
+        else if (stage == "being-stored")
+        {
+            var pendingArtifact = reports.Audit!.Artifacts[0] with { Status = CaseReportArtifactStatus.Pending };
+            reports.Audit = reports.Audit with { Artifacts = [pendingArtifact] };
+        }
+
+        using var host = new ReadingHost(store, services =>
+        {
+            Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<ICaseReportSnapshotSource>(
+                services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(projection));
+        });
+
+        var next = NextAction(await host.ReadAsync($"/Cases/{store.CaseId:D}"));
+
+        Assert.DoesNotContain("data-next-create-audit", next, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-next-audit-or-send", next, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-next-audit-suggestion", next, StringComparison.Ordinal);
+        if (stage == "blocker")
+        {
+            Assert.Contains("data-report-blocker", next, StringComparison.Ordinal);
+        }
+        else if (stage == "being-stored")
+        {
+            Assert.Contains(
+                $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.WaitingForStorage}</strong>",
+                next,
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(
+                $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.GenerateReport}</strong>",
+                next,
+                StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Direct <see cref="CaseNextAction.Of"/> checks for standalone Audits:
+    /// a PCH total-loss standalone Audit takes Create audit once stored and
+    /// unsent, leaves it after an accepted send (listing open tasks when any
+    /// exist), and never bypasses garage-audit refusal.
+    /// </summary>
+    [Fact]
+    public void CaseNextActionAuditStepMatchesQdosForPchStandaloneAuditAndProtectsRefusals()
+    {
+        var caseId = Guid.NewGuid();
+        var stored = ReportsPerWork.Generation(caseId, AuditReference, CaseWorkKind.Primary);
+        var workflow = new CaseWorkflowRecord(
+            caseId, new CaseIdentity(caseId, "PCH", 2031, 1, "a.PCH31001"), CaseLifecycleState.ReportPreparation,
+            Guid.NewGuid(), null, null, null, null, null, null, 1)
+        {
+            CaseType = CaseType.Audit,
+            AuditWorkflow = AuditWorkflowKind.OriginalEngineerReport
+        };
+
+        var auditStep = CaseNextAction.Of(
+            workflow, CaseType.Audit, null, null, [], _ => null, stored, reportSent: false, takesAuditStep: true);
+        Assert.NotNull(auditStep);
+        Assert.True(auditStep.OpensCreateAudit);
+        Assert.Equal(Frame.CreateAudit, auditStep.Label);
+
+        var sendOnly = CaseNextAction.Of(
+            workflow, CaseType.Audit, null, null, [], _ => null, stored, reportSent: false, takesAuditStep: false);
+        Assert.NotNull(sendOnly);
+        Assert.False(sendOnly.OpensCreateAudit);
+        Assert.Equal(CaseWorkspaceLabels.ReportDelivery.SendReport, sendOnly.Label);
+
+        Assert.Null(CaseNextAction.Of(
+            workflow, CaseType.Audit, null, null, [], _ => null, stored, reportSent: true, hasOpenTasks: false, takesAuditStep: true));
+        var openTasks = CaseNextAction.Of(
+            workflow, CaseType.Audit, null, null, [], _ => null, stored, reportSent: true, hasOpenTasks: true, takesAuditStep: true);
+        Assert.NotNull(openTasks);
+        Assert.True(openTasks.ListsOpenTasks);
+
+        var garageWorkflow = workflow with { AuditWorkflow = AuditWorkflowKind.GarageAuthorisationAndInvoice };
+        var garageStep = CaseNextAction.Of(
+            garageWorkflow, CaseType.Audit, null, null, [], _ => null, stored, reportSent: false, takesAuditStep: true);
+        Assert.NotNull(garageStep);
+        Assert.False(garageStep.OpensCreateAudit);
+        Assert.Equal(CaseWorkspaceLabels.ReportDelivery.SendReport, garageStep.Label);
     }
 
     [Fact]
