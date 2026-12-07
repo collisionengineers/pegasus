@@ -434,7 +434,7 @@ internal static class WorkMileageWriter
         foreach (var item in candidates.OrderBy(item => item.ObservedAtUtc))
         {
             var last = decisions.Where(entry => entry.CandidateId == item.Id).OrderByDescending(entry => entry.Sequence).FirstOrDefault();
-            if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)
+            if (item.PickOnly || last is null || !EligibleForSelection(last, includeAfterReportSent: true)
                 || item.DataSourceKind is null || item.DataSourceLabel is null
                 || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
