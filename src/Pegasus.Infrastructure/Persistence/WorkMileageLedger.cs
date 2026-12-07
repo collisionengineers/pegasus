@@ -109,8 +109,10 @@ internal sealed class WorkMileageLedger(
 
     internal static bool MatchesAccepted(CaseDataFieldEntity field, VehicleMileageUnit? unit, WorkMileageCandidateEntity row)
     {
+        var rowUnit = row.Unit is null && unit == VehicleMileageUnit.Miles
+            ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(row.Unit);
         if (row.PickOnly || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
-            || row.Value != value || WorkMileageWriter.ParseUnit(row.Unit) != unit) return false;
+            || row.Value != value || rowUnit != unit) return false;
         if (WorkMileageWriter.IsStaffConfirmed(field)) return row.SourceKind == nameof(MileageCandidateSource.Staff);
         return row.SourceIdentity == field.SourceIdentity
             && (row.DataSourceKind is null || row.DataSourceKind == field.SourceKind);
