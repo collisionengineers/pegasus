@@ -171,10 +171,13 @@ public interface IIntakeSubmissionGroupStore
     /// <summary>
     /// Whether any of <paramref name="receiptIds"/> already has a persisted
     /// active manual association, Case link, succeeded allocation attempt, or
-    /// Image intake registration. Used by the upload group page and Automation
-    /// tools to apply the same persisted-destination rule as <see cref="DiscardAsync"/>.
+    /// Image intake registration (either as origin or as a registered member
+    /// of <paramref name="groupId"/>'s Image intake). Used by the upload group
+    /// page and Automation tools to apply the same persisted-destination rule
+    /// as <see cref="DiscardAsync"/>.
     /// </summary>
     Task<bool> HasRecordedReceiptDestinationAsync(
+        Guid groupId,
         IReadOnlyCollection<Guid> receiptIds,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(false);

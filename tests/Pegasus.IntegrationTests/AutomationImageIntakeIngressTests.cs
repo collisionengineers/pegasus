@@ -740,6 +740,7 @@ public sealed class AutomationImageIntakeIngressTests
     [Theory]
     [InlineData("allocation", true)]
     [InlineData("image", true)]
+    [InlineData("image-group-member", true)]
     [InlineData("bare-case-created", false)]
     public async Task FailedSiblingPersistedDestinationRulesGateMcpAttachAndDiscard(
         string scenario,
@@ -748,7 +749,9 @@ public sealed class AutomationImageIntakeIngressTests
         using var factory = new IntakeWebApplicationFactory(
             "Development",
             true,
-            recognitionEngine: new FakeVrmRecognitionEngine());
+            recognitionEngine: scenario == "image-group-member"
+                ? new FakeVrmRecognitionEngine("FD24REG")
+                : new FakeVrmRecognitionEngine());
         using var mcpFactory = WithAutomationMcp(factory);
         using var staff = IntakeWebDriver.CreateClient(mcpFactory);
         using var client = mcpFactory.CreateClient();
@@ -818,6 +821,16 @@ public sealed class AutomationImageIntakeIngressTests
                     RequestFingerprint = new string('b', 64), LifecycleState = "registered", LifecycleVersion = 1
                 });
                 await db.SaveChangesAsync();
+            }
+            else if (scenario == "image-group-member")
+            {
+                // Both photos were registered into one Vehicle images record
+                // (member 0 as origin, member 1 as registered non-origin member)
+                // before member 1 failed on a later pass.
+                var registration = await db.ImageIntakes.AsNoTracking()
+                    .SingleAsync(item => item.SubmissionGroupId == groupId);
+                Assert.Equal(openReceiptId, registration.OriginReceiptId);
+                Assert.NotEqual(failedReceiptId, registration.OriginReceiptId);
             }
             else
             {

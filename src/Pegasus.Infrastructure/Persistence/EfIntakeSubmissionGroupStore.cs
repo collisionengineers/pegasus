@@ -423,7 +423,7 @@ public sealed class EfIntakeSubmissionGroupStore(
             .Select(item => item.ProcessedReceiptId!.Value)
             .Distinct()
             .ToArray();
-        if (await HasRecordedReceiptDestinationCoreAsync(context, allProcessedReceiptIds, cancellationToken)
+        if (await HasRecordedReceiptDestinationCoreAsync(context, group.Id, allProcessedReceiptIds, cancellationToken)
             || await context.ImageIntakes.AnyAsync(
                 item => item.SubmissionGroupId == group.Id,
                 cancellationToken))
@@ -459,6 +459,7 @@ public sealed class EfIntakeSubmissionGroupStore(
     }
 
     public async Task<bool> HasRecordedReceiptDestinationAsync(
+        Guid groupId,
         IReadOnlyCollection<Guid> receiptIds,
         CancellationToken cancellationToken = default)
     {
@@ -470,15 +471,21 @@ public sealed class EfIntakeSubmissionGroupStore(
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        return await HasRecordedReceiptDestinationCoreAsync(context, distinct, cancellationToken);
+        return await HasRecordedReceiptDestinationCoreAsync(context, groupId, distinct, cancellationToken);
     }
 
     private static async Task<bool> HasRecordedReceiptDestinationCoreAsync(
         PegasusDbContext context,
+        Guid groupId,
         Guid[] receiptIds,
-        CancellationToken cancellationToken) =>
-        receiptIds.Length > 0
-        && (await context.IntakeManualAssociations.AnyAsync(
+        CancellationToken cancellationToken)
+    {
+        if (receiptIds.Length == 0)
+        {
+            return false;
+        }
+
+        if (await context.IntakeManualAssociations.AnyAsync(
                 item => receiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
                 cancellationToken)
             || await context.CaseIntakeLinks.AnyAsync(
@@ -489,7 +496,35 @@ public sealed class EfIntakeSubmissionGroupStore(
                 cancellationToken)
             || await context.ImageIntakes.AnyAsync(
                 item => receiptIds.Contains(item.OriginReceiptId),
-                cancellationToken));
+                cancellationToken))
+        {
+            return true;
+        }
+
+        // Check actual registered membership of any Image intake on this group
+        // (EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync): a non-origin
+        // photograph registered into the group's Image intake belongs to that
+        // record even if its work item fails on a later pass, whereas a sibling
+        // that never joined the record is absent from its registered receipts.
+        var groupRegistrations = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.SubmissionGroupId == groupId)
+            .Select(item => new { item.OriginReceiptId, item.SubmissionGroupId })
+            .ToArrayAsync(cancellationToken);
+        foreach (var registration in groupRegistrations)
+        {
+            var registeredIds = await EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync(
+                context,
+                registration.OriginReceiptId,
+                registration.SubmissionGroupId,
+                cancellationToken);
+            if (registeredIds.Any(id => receiptIds.Contains(id)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public async Task DeclineImageMatchAsync(
         Guid groupId,

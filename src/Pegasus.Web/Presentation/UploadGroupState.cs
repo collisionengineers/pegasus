@@ -140,7 +140,7 @@ public sealed record UploadGroupState(
             && allTerminal
             && completed.Length > 0
             && failedReceiptIds.Length > 0
-            && await groups.HasRecordedReceiptDestinationAsync(failedReceiptIds, cancellationToken);
+            && await groups.HasRecordedReceiptDestinationAsync(group.Id, failedReceiptIds, cancellationToken);
         var open = completed
             .Where(member => member.Outcome is { IsOpenDecision: true, Attach: not null })
             .ToArray();
