@@ -4046,6 +4046,74 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task SameReceiptAndFigureInDifferentUnitsKeepsTheAcceptedReadingStanding()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var acceptedId = Guid.NewGuid();
+        var unusedId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+            var field = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+            var unit = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+            field.Value = "50000";
+            unit.Value = "miles";
+            var old = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var ids = old.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => ids.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(old);
+            await context.SaveChangesAsync();
+            foreach (var (id, unitText, pickOnly) in new[] { (acceptedId, "Miles", false), (unusedId, "Kilometres", true) })
+            {
+                context.WorkMileageCandidates.Add(new()
+                {
+                    Id = id, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+                    SourceIdentity = field.SourceIdentity, DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
+                    Occurrence = pickOnly ? "pick-only:0" : field.PolicyKey, Value = 50000, Unit = unitText,
+                    ObservedAtUtc = DateTimeOffset.UtcNow, Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = field.PolicyKey,
+                    PickOnly = pickOnly
+                });
+                context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = id, Sequence = 1,
+                    CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = pickOnly ? "Held" : "Standing" });
+            }
+            await context.SaveChangesAsync();
+        }
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var now = DateTimeOffset.UtcNow;
+            await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.MotEstimate, 50000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.VehicleLookup, "later-estimate", "lookup", "estimate", 1, now, "AB12CDE",
+                    Check: MileageCheckOutcome.Passed), default);
+            await context.SaveChangesAsync();
+        }
+        await AssertStandingAsync();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var now = DateTimeOffset.UtcNow;
+            var lookup = new VehicleLookupResult("AB12CDE", VehicleLookupOutcome.Current, "fixture", "1", "answer",
+                now, now, now, null, [], null);
+            await WorkMileageRejudge.ApplyAsync(context, harness.CaseId, harness.CaseId, fields, lookup, null, now, default);
+            await context.SaveChangesAsync();
+        }
+        await AssertStandingAsync();
+
+        async Task AssertStandingAsync()
+        {
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+            Assert.Equal("miles", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit));
+            var accepted = await context.WorkMileageDecisions.Where(item => item.CandidateId == acceptedId).OrderByDescending(item => item.Sequence).FirstAsync();
+            var unused = await context.WorkMileageDecisions.Where(item => item.CandidateId == unusedId).OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Standing", accepted.Decision);
+            Assert.Equal("Held", unused.Decision);
+        }
+    }
+
+    [Fact]
     public async Task AStaffPickStaysStandingThroughOffersAndLookupRecheck()
     {
         await using var harness = await Harness.CreateAsync(database);
