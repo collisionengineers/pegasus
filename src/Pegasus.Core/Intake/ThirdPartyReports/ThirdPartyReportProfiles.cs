@@ -209,7 +209,7 @@ internal sealed record ThirdPartySourcePage(
 public static class ThirdPartyReportProfiles
 {
     /// <summary>Versioned with the signature table; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-profiles/10";
+    public const string ProfileVersion = "third-party-report-profiles/11";
 
     /// <summary>The document role recorded on a selected report's candidates.</summary>
     public const string ReportDocumentRole = "third-party-engineer-report";
@@ -271,6 +271,17 @@ public static class ThirdPartyReportProfiles
     /// </summary>
     private const string InstructionLetterHeading =
         "^[ \\t]*URGENT\\s+NEW\\s+INSTRUCTION(?:[ \\t]*\\([^)\\n]*\\))?[ \\t]*$";
+
+    /// <summary>
+    /// An actual narrative report: one of the narrative issuers' letterheads
+    /// somewhere in the document, and a narrative report title printed as a
+    /// heading line. The companion roles are denied this and only this, so a
+    /// stand-alone companion that mentions a report, or prints its title as a
+    /// line of its own without the issuer behind it, keeps its own role.
+    /// </summary>
+    private const string NarrativeReportAndTitleHeading =
+        @"(?s)\A(?=.*(?:" + ConnexusIssuer + @"|" + ExclusiveIssuer + @"))(?=.*"
+        + NarrativeReportTitleHeading + ")";
 
     /// <summary>
     /// The printed heading that distinguishes a Laird supplement from a full
@@ -360,12 +371,12 @@ public static class ThirdPartyReportProfiles
         new("audatex-estimate/1", "1", null, null,
             ThirdPartyDocumentRole.Estimate, @"Full\s+Estimate\s+Report",
             [@"Audatex"], [@"Vehicle\s*Assessors", @"laird-assessors\.com"],
-            NegativeHeadings: [NarrativeReportTitleHeading]),
+            NegativeHeadings: [NarrativeReportAndTitleHeading]),
 
         new("motorcheck-vehicle-history/1", "1", null, null,
             ThirdPartyDocumentRole.VehicleHistory, @"Vehicle\s+History\s+Check",
             [@"Major\s+issues", @"Minor\s+issues"], [@"Vehicle\s*Assessors"],
-            NegativeHeadings: [NarrativeReportTitleHeading]),
+            NegativeHeadings: [NarrativeReportAndTitleHeading]),
 
         new("invoice/1", "1", null, null,
             ThirdPartyDocumentRole.Invoice, @"INVOICE",
@@ -374,7 +385,7 @@ public static class ThirdPartyReportProfiles
                 @"Vehicle\s*Assessors", @"laird-assessors\.com",
                 @"Automotive\s+Claims\s+Assessors", @"Montgomery\s*Assessors"
             ],
-            NegativeHeadings: [NarrativeReportTitleHeading]),
+            NegativeHeadings: [NarrativeReportAndTitleHeading]),
 
         // The Laird domain and the Supplementary heading are denied here for
         // the same reason the invoice signature denies them: a report that
@@ -392,7 +403,7 @@ public static class ThirdPartyReportProfiles
                 @"laird-assessors\.com", SupplementaryReportTitle,
                 AudaglassIssuer
             ],
-            NegativeHeadings: [NarrativeReportTitleHeading]),
+            NegativeHeadings: [NarrativeReportAndTitleHeading]),
 
         // Tractable's PDF never prints its own name (its logo is an image),
         // so the layout is the evidence: the preliminary AI estimate or quote

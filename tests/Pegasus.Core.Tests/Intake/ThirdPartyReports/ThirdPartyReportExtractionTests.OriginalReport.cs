@@ -154,6 +154,17 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Equal("total_loss", Cells(text).Outcome);
     }
 
+    /// <summary>
+    /// The pch5 fixture's SALVAGE paragraph, as the salvage tests replace it
+    /// with the shapes they prove.
+    /// </summary>
+    private const string SalvageParagraph = """
+        SALVAGE
+        We are not aware of any outstanding recovery charge nor have we been advised that any storage charges are
+        accruing. Under the current salvage categorisation matrix this would be Category 'N' meaning there was no apparent
+        structural damage evident within the scope of our inspection.
+        """;
+
     [Fact]
     public void AHistoryPrintedStraightAfterTheSalvageSectionDoesNotConflict()
     {
@@ -162,12 +173,7 @@ public sealed partial class ThirdPartyReportExtractionTests
         // section boundary ends the salvage paragraph there, and the title's
         // own category stands.
         var text = ConnexusTotalLossCatN.Replace(
-            """
-            SALVAGE
-            We are not aware of any outstanding recovery charge nor have we been advised that any storage charges are
-            accruing. Under the current salvage categorisation matrix this would be Category 'N' meaning there was no apparent
-            structural damage evident within the scope of our inspection.
-            """,
+            SalvageParagraph,
             """
             SALVAGE
             No assessment made.
@@ -181,6 +187,81 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
         Assert.Equal("N", row.NormalizedValue);
         Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    /// <summary>
+    /// The two shapes the instance's reports print: the matrix sentence starts
+    /// on the first line after the SALVAGE heading (30 of 52) or wraps onto
+    /// the second after an ordinary lowercase continuation line (22 of 52) —
+    /// a continuation line is not a heading, so the paragraph keeps it.
+    /// </summary>
+    [Theory]
+    [InlineData("first line")]
+    [InlineData("wrapped line")]
+    public void TheSalvageParagraphReadsBothPrintedShapes(string shape)
+    {
+        var body = shape is "first line"
+            ? """
+              Under the current salvage categorisation matrix this would be Category 'N' meaning there was no
+              apparent structural damage evident within the scope of our inspection.
+              """
+            : """
+              Under the current
+              salvage categorisation matrix this would be Category 'N' meaning there was no
+              apparent structural damage evident within the scope of our inspection.
+              """;
+        var text = ConnexusTotalLossCatN.Replace(
+            SalvageParagraph,
+            "SALVAGE\n" + body,
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+    }
+
+    [Fact]
+    public void TheSalvageSentenceStopsAtAFooterLine()
+    {
+        // A page footer interrupts the sentence before its category: the
+        // paragraph ends there, so the title's category stands alone rather
+        // than conflicting with an unread one.
+        var text = ConnexusTotalLossCatN.Replace(
+            SalvageParagraph,
+            """
+            SALVAGE
+            Under the current salvage categorisation matrix
+            Page: 2
+            this would be Category 'S'.
+            """,
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+    }
+
+    [Fact]
+    public void TheSalvageSentenceStopsAtABlankLine()
+    {
+        // A blank line breaks the paragraph before its category: the sentence
+        // does not continue past it.
+        var text = ConnexusTotalLossCatN.Replace(
+            SalvageParagraph,
+            """
+            SALVAGE
+            Under the current salvage categorisation matrix
+
+            this would be Category 'S'.
+            """,
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
     }
 
     [Fact]

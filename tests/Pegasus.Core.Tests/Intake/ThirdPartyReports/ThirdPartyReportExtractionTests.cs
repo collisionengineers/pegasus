@@ -724,6 +724,39 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Fact]
+    public void AnInvoiceThatListsTheReportTitleAsALineKeepsItsOwnRole()
+    {
+        // The invoice lists the report as a line of its own, but no narrative
+        // issuer stands behind the title: the suppression needs both, so the
+        // invoice keeps its role.
+        var result = Read("""
+            INVOICE
+            Description
+            Total Loss Report
+            Total Due £125.00
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NonReportDocumentRole, result.Selection.Reason);
+        Assert.Equal(ThirdPartyDocumentRole.Invoice, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void APhotoSheetCaptionedWithTheReportTitleKeepsItsOwnRole()
+    {
+        var result = Read("""
+            Total Loss Report
+            IMG_0001.jpg
+            IMG_0002.jpg
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyDocumentRole.ImageEvidence, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
     public void AReportThatQuotesTheInstructionWordsInProseStaysAReport()
     {
         var text = ConnexusTotalLossCatS + """
