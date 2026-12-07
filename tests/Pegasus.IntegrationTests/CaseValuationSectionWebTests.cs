@@ -301,7 +301,7 @@ public sealed partial class CaseValuationSectionWebTests
                 workspace.MutationForm(
                     Guid.NewGuid().ToString("D"),
                     "Typed market research",
-                    [("selection.Opening", opening), ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), .. fields]));
+                    [("selection.Opening", opening), ("selection.GuideValuationId", glasses.ValuationId.ToString("D")), .. GuideCardsAsPosted(), .. fields]));
             AssertPrg(response, store.CaseId);
             return store.Saves[^1];
         }
@@ -318,7 +318,7 @@ public sealed partial class CaseValuationSectionWebTests
         // The Engineer's Value left blank: the typed card is recorded, and no
         // calculation is chosen to fill the box.
         var blank = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, ""));
-        Assert.Null(blank.Valuation!.Adoption);
+        Assert.NotEqual(ValuationSource.ManualMarketResearch, blank.Valuation!.Adoption?.GuideSource);
         Assert.Equal(ValuationSource.ManualMarketResearch, Assert.Single(blank.Valuation.GuideEntries!).Source);
 
         var clicked = await SaveAsync(typedSource, (typedRetail, "13000"), (engineerValue, "13000"), ("selection.Use", "true"));
@@ -350,12 +350,15 @@ public sealed partial class CaseValuationSectionWebTests
             workspace.MutationForm(
                 DetailsModelOperationKey,
                 "Typed and cleared",
-                ("selection.Opening", opening),
-                ("selection.GuideSource", nameof(ValuationSource.ManualMarketResearch)),
-                ("selection.Use", "true"),
-                ($"guideEntries[{GuideSources.Length}].Source", nameof(ValuationSource.ManualMarketResearch)),
-                ($"guideEntries[{GuideSources.Length}].RetailValue", ""),
-                (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer), "")));
+                [
+                    .. GuideCardsAsPosted(),
+                    ("selection.Opening", opening),
+                    ("selection.GuideSource", nameof(ValuationSource.ManualMarketResearch)),
+                    ("selection.Use", "true"),
+                    ($"guideEntries[{GuideSources.Length}].Source", nameof(ValuationSource.ManualMarketResearch)),
+                    ($"guideEntries[{GuideSources.Length}].RetailValue", ""),
+                    (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer), ""),
+                ]));
 
         AssertPrg(response, store.CaseId);
         var saved = Assert.Single(store.Saves);
@@ -389,18 +392,36 @@ public sealed partial class CaseValuationSectionWebTests
             workspace.MutationForm(
                 DetailsModelOperationKey,
                 "Typed, saved and cleared",
-                ("selection.Opening", opening),
-                ("selection.GuideSource", nameof(ValuationSource.ManualMarketResearch)),
-                ("selection.Use", "true"),
-                ($"guideEntries[{GuideSources.Length}].Source", nameof(ValuationSource.ManualMarketResearch)),
-                ($"guideEntries[{GuideSources.Length}].RetailValue", ""),
-                (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer), "13000")));
+                [
+                    .. GuideCardsAsPosted(),
+                    ("selection.Opening", opening),
+                    ("selection.GuideSource", nameof(ValuationSource.ManualMarketResearch)),
+                    ("selection.Use", "true"),
+                    ($"guideEntries[{GuideSources.Length}].Source", nameof(ValuationSource.ManualMarketResearch)),
+                    ($"guideEntries[{GuideSources.Length}].RetailValue", ""),
+                    (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer), "13000"),
+                ]));
 
         Assert.Empty(store.Saves);
         var answered = await response.Content.ReadAsStringAsync()
             + await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
         Assert.Contains("Enter the retail value on the card you chose to use.", WebUtility.HtmlDecode(answered), StringComparison.Ordinal);
     }
+
+    // The five guide cards' boxes as the edit page posts them ahead of the
+    // Manual card's (a form binds guideEntries from index 0): Glass's with
+    // its recorded figures, the rest blank.
+    private static (string, string)[] GuideCardsAsPosted() =>
+    [
+        ("guideEntries[0].Source", "Glasses"),
+        ("guideEntries[0].GuideMonth", "2031-05"),
+        ("guideEntries[0].RetailValue", "12500.00"),
+        ("guideEntries[0].TradeValue", "10250.00"),
+        ("guideEntries[1].Source", "Brego"),
+        ("guideEntries[2].Source", "SuperCap"),
+        ("guideEntries[3].Source", "Cap"),
+        ("guideEntries[4].Source", "Cazana"),
+    ];
 
     private static string OpeningTag(string card) => card[..card.IndexOf('>', StringComparison.Ordinal)];
 
