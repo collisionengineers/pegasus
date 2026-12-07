@@ -4507,10 +4507,11 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     /// <summary>
-    /// The Mileage source line, and whether the mileage was typed, are part of
-    /// a save's replay identity: the same operation key with the same line
-    /// replays; with another line, none, or the box marked typed, it is a
-    /// reused key, never the first save's result.
+    /// The Mileage source line, whether the mileage was typed and whether the
+    /// box was left as it opened are part of a save's replay identity: the
+    /// same operation key with the same line replays; with another line, none,
+    /// the box marked typed, or not marked unchanged, it is a reused key,
+    /// never the first save's result.
     /// </summary>
     [Fact]
     public async Task TheSameKeyWithAnotherMileageSourceIsNotAReplay()
@@ -4538,6 +4539,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             pick with { MileageSourceId = Guid.NewGuid() }, CancellationToken.None));
         await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.WorkspaceStore.SaveAsync(
             pick with { MileageTyped = true }, CancellationToken.None));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            pick with { MileageUnchangedSinceOpen = false }, CancellationToken.None));
         await using var after = await harness.Factory.CreateDbContextAsync();
         Assert.Equal(1, await after.WorkMileageCandidates.CountAsync(item => item.WorkId == harness.CaseId
             && item.SourceKind == "Staff"));

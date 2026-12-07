@@ -1069,13 +1069,19 @@ public sealed class EfCaseWorkspaceStore(
                 request.Completeness
             },
             JsonOptions);
-        // A posted Mileage source line, and whether the mileage was typed, are
-        // part of the request: the same key with another line, or typed where
-        // it was not, is not a replay. With no line and nothing typed the
-        // material is as it always was, so replays recorded before still match.
+        // A posted Mileage source line, whether the mileage was typed and
+        // whether the box was left as it opened are part of the request: the
+        // same key with any of them changed is not a replay. Each is added only
+        // when it is not its default, so with all three at their defaults the
+        // material is as it always was and replays recorded before still match.
         if (request.MileageTyped)
         {
             material += "|mileageTyped";
+        }
+
+        if (request.MileageUnchangedSinceOpen)
+        {
+            material += "|mileageUnchangedSinceOpen";
         }
 
         if (request.MileageSourceId is { } sourceId)
