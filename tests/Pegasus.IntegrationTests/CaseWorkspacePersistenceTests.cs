@@ -4125,6 +4125,45 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         Assert.Equal(nameof(MileageDecisionReason.StaffCleared), latest.DecisionReason);
     }
 
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("miles", true)]
+    [InlineData("kilometres", false)]
+    public async Task PersistedUnitlessStandingMatchesBlankOrMilesButNotKilometres(string fieldUnit, bool matches)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var candidateId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+            var field = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
+            var unit = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+            field.Value = "50000";
+            unit.Value = fieldUnit;
+            var old = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var oldIds = old.Select(item => item.Id).ToArray();
+            context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => oldIds.Contains(item.CandidateId)).ToListAsync());
+            context.WorkMileageCandidates.RemoveRange(old);
+            context.WorkMileageCandidates.Add(new()
+            {
+                Id = candidateId, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+                SourceIdentity = field.SourceIdentity, DataSourceKind = field.SourceKind, DataSourceLabel = field.SourceLabel,
+                Occurrence = "unitless-fixture", Value = 50000, Unit = null, ObservedAtUtc = DateTimeOffset.UtcNow,
+                Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = field.PolicyKey
+            });
+            context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = candidateId, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Standing" });
+            await context.SaveChangesAsync();
+        }
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var fields = await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        var accepted = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
+        var unitText = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
+        var parsedUnit = string.IsNullOrWhiteSpace(unitText) ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(unitText);
+        var ledger = await WorkMileageLedger.LoadAsync(after, harness.CaseId, default);
+        Assert.Equal(matches ? candidateId : (Guid?)null, ledger.FindStanding(accepted, parsedUnit)?.Id);
+    }
+
     [Fact]
     public async Task SameReceiptAndFigureInDifferentUnitsKeepsTheAcceptedReadingStanding()
     {
