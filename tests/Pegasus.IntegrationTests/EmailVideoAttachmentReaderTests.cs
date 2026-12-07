@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using MimeKit;
 using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Intake;
@@ -78,11 +80,97 @@ public sealed class EmailVideoAttachmentReaderTests
         Assert.Contains(read.AssetCandidates, asset => asset.FileName == "vehicle.jpg" && asset.Content.Length == picture.Length);
     }
 
-    private static Task<IntakeSourceReadResult> ReadAsync(MimeMessage message)
+    /// <summary>
+    /// A video over its limit is refused while it is decoded and not kept; the
+    /// note is recorded and the rest of the message reads complete, whichever
+    /// comes first.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOversizedVideoIsNotKeptAndTheRestOfTheMessageReadsComplete(bool videoFirst)
+    {
+        var video = new byte[2 * 1024 * 1024];
+        FirstVideo.CopyTo(video, 0);
+        var picture = new byte[64 * 1024];
+        picture[0] = 0xFF;
+        picture[1] = 0xD8;
+        picture[2] = 0xFF;
+        (string, string, byte[]) clip = ("long-clip.mp4", "video/mp4", video);
+        (string, string, byte[]) photo = ("vehicle.jpg", "image/jpeg", picture);
+
+        List<(string, string, byte[])> parts = videoFirst ? [clip, photo] : [photo, clip];
+        var read = await ReadAsync(Message([.. parts]), maximumVideoBytes: 1024 * 1024);
+
+        Assert.False(read.IsIncomplete);
+        var note = Assert.Single(read.Issues, issue => issue.Code == "video-too-large");
+        Assert.Contains("long-clip.mp4", note.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(read.AssetCandidates, asset => asset.FileName == "long-clip.mp4");
+        Assert.Contains(read.AssetCandidates, asset => asset.FileName == "vehicle.jpg" && asset.Content.Length == picture.Length);
+    }
+
+    /// <summary>
+    /// A PDF either side of the boundary a 24 MiB video would have crossed
+    /// (24 MiB + 0.5 MiB is under 25 MiB, 24 MiB + 2 MiB is over) is kept and
+    /// read with the video in either order.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 512 * 1024)]
+    [InlineData(false, 512 * 1024)]
+    [InlineData(true, 2 * 1024 * 1024)]
+    [InlineData(false, 2 * 1024 * 1024)]
+    public async Task AVideoNeverCostsAPdfEitherSideOfTheBudget(bool videoFirst, int pdfPadding)
+    {
+        var video = new byte[24 * 1024 * 1024];
+        FirstVideo.CopyTo(video, 0);
+        var pdf = PaddedPdf(pdfPadding);
+        (string, string, byte[]) clip = ("long-clip.mp4", "video/mp4", video);
+        (string, string, byte[]) letter = ("letter.pdf", "application/pdf", pdf);
+
+        List<(string, string, byte[])> parts = videoFirst ? [clip, letter] : [letter, clip];
+        var read = await ReadAsync(Message([.. parts]));
+
+        Assert.DoesNotContain(read.Issues, issue => issue.Code == "intake_limit_exceeded");
+        Assert.Contains(read.AssetCandidates, asset => asset.FileName == "long-clip.mp4" && asset.Content.Length == video.Length);
+        Assert.Contains(read.AssetCandidates, asset => asset.FileName == "letter.pdf" && asset.Content.Length == pdf.Length);
+    }
+
+    private static byte[] PaddedPdf(int padding)
+    {
+        var text = new StringBuilder("%PDF-1.4\n");
+        List<int> offsets = [];
+        void Add(string body)
+        {
+            offsets.Add(text.Length);
+            text.Append(body);
+        }
+
+        Add("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        Add("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        Add("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>\nendobj\n");
+        Add("4 0 obj\n<< /Length " + padding.ToString(CultureInfo.InvariantCulture) + " >>\nstream\n"
+            + new string(' ', padding) + "\nendstream\nendobj\n");
+        var xref = text.Length;
+        text.Append("xref\n0 5\n0000000000 65535 f \n");
+        foreach (var offset in offsets)
+        {
+            text.Append(offset.ToString("D10", CultureInfo.InvariantCulture)).Append(" 00000 n \n");
+        }
+
+        text.Append("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n")
+            .Append(xref.ToString(CultureInfo.InvariantCulture))
+            .Append("\n%%EOF\n");
+        return Encoding.Latin1.GetBytes(text.ToString());
+    }
+
+    private static Task<IntakeSourceReadResult> ReadAsync(MimeMessage message, long? maximumVideoBytes = null)
     {
         using var output = new MemoryStream();
         message.WriteTo(output);
-        return new MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider.System).ReadAsync(
+        var reader = maximumVideoBytes is { } limit
+            ? new MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider.System) { MaximumVideoBytes = limit }
+            : new MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider.System);
+        return reader.ReadAsync(
             new(
                 "instruction.eml",
                 "message/rfc822",

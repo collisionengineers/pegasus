@@ -23,9 +23,11 @@ the Automation Actor all file and read documents through the same rules.
 
 Pegasus reads PDF, DOC, DOCX, EML and MSG files, keeps attached and inline
 images, and keeps MP4 and MOV video, uploaded or attached to an e-mail,
-without reading it. A video attached to an e-mail is kept up to the size of one
-uploaded file and does not count toward the 25 MB the message's other
-attachments may total; a larger one is not kept and the read notes it.
+without reading it. A video attached directly to an e-mail is kept up to the
+size of one uploaded file and does not count toward the 25 MB the message's
+other attachments may total; a larger one is not kept and the read notes it. A
+video inside an attached e-mail or an `.msg` counts toward that 25 MB as any
+attachment does.
 
 - One engine owns each format: PdfPig for PDF, the Open XML SDK for DOCX,
   MimeKit for e-mail, and an in-house compound-file reader for DOC and MSG.

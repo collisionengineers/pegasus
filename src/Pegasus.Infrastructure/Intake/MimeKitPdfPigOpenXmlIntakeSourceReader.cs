@@ -49,6 +49,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     private const long MaximumDocxImageBytes = 25L * 1024 * 1024;
     private const string StaffTransportDomain = "collisionengineers.co.uk";
 
+    /// <summary>
+    /// The most one video attached to an e-mail may be: the size of one uploaded
+    /// file. Tests lower it.
+    /// </summary>
+    internal long MaximumVideoBytes { get; init; } = IntakeEnvelopeLimits.MaximumContentLength;
+
     public async Task<IntakeSourceReadResult> ReadAsync(
         IntakeSource source,
         CancellationToken cancellationToken)
@@ -58,7 +64,10 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 new(IntakeEvidenceSource.FileName, source.FileName),
                 new(IntakeEvidenceSource.MimeType, source.MediaType)
             ],
-            timeProvider);
+            timeProvider)
+        {
+            MaximumVideoBytes = MaximumVideoBytes
+        };
 
         var outcome = await DispatchAsync(
             source.Content,
@@ -1586,12 +1595,24 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         int? decodedCapacity = part.Content.Stream is { CanSeek: true } encoded
             ? (int)Math.Min(
                 part.Content.Encoding == ContentEncoding.Base64 ? encoded.Length * 3 / 4 : encoded.Length,
-                isVideo ? IntakeEnvelopeLimits.MaximumContentLength : MaximumDecodedMimeBytes)
+                isVideo ? result.MaximumVideoBytes : MaximumDecodedMimeBytes)
             : null;
-        await using var decoded = new MemoryStream(decodedCapacity ?? 0);
+        // A video is decoded through a buffer that refuses the byte after its
+        // limit, so an oversized one is never held whole.
+        await using MemoryStream decoded = isVideo
+            ? new VideoBuffer(result.MaximumVideoBytes, decodedCapacity ?? 0)
+            : new MemoryStream(decodedCapacity ?? 0);
         try
         {
             await part.Content.DecodeToAsync(decoded, cancellationToken);
+        }
+        catch (VideoTooLargeException)
+        {
+            result.Issues.Add(new(
+                "video-too-large",
+                $"{sourceLabel}, attachment {fileName} is larger than one uploaded file may be, so it was not kept.",
+                IntakeEvidenceSource.FileName));
+            return;
         }
         catch (Exception exception) when (exception is FormatException or ParseException)
         {
@@ -1604,18 +1625,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         var payload = ContentOf(decoded, decodedCapacity);
         result.DecodedLengths[part] = payload.Length;
-        if (isVideo)
-        {
-            if (payload.Length > IntakeEnvelopeLimits.MaximumContentLength)
-            {
-                result.Issues.Add(new(
-                    "video-too-large",
-                    $"{sourceLabel}, attachment {fileName} is larger than one uploaded file may be, so it was not kept.",
-                    IntakeEvidenceSource.FileName));
-                return;
-            }
-        }
-        else if (!limits.TryAddBytes(payload.Length, result))
+        if (!isVideo && !limits.TryAddBytes(payload.Length, result))
         {
             return;
         }
@@ -1832,6 +1842,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         public MimeLimitState? MimeLimits { get; set; }
 
+        public long MaximumVideoBytes { get; init; }
+
         public PdfLimitState PdfLimits { get; } = new(timeProvider);
 
         public string? FailureCode { get; set; }
@@ -1868,6 +1880,50 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 RootEmail: RootEmail,
                 Pdfs: Pdfs,
                 CarriesWordDocument: CarriesWordDocument);
+    }
+
+    private sealed class VideoTooLargeException : Exception;
+
+    /// <summary>A buffer for a video that refuses any write past its limit.</summary>
+    private sealed class VideoBuffer(long limit, int capacity) : MemoryStream(capacity)
+    {
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Check(count);
+            base.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Check(buffer.Length);
+            base.Write(buffer);
+        }
+
+        public override void WriteByte(byte value)
+        {
+            Check(1);
+            base.WriteByte(value);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Check(count);
+            return base.WriteAsync(buffer, offset, count, cancellationToken);
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Check(buffer.Length);
+            return base.WriteAsync(buffer, cancellationToken);
+        }
+
+        private void Check(int count)
+        {
+            if (Position + count > limit)
+            {
+                throw new VideoTooLargeException();
+            }
+        }
     }
 
     private sealed class MimeLimitState
