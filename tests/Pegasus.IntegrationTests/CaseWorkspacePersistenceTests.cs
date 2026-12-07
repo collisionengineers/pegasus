@@ -3264,8 +3264,15 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
         snapshot.OriginIntakeReceiptId = Guid.NewGuid();
         var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
-        mileage.ValueKind = CaseDataCodes.Confirmed;
-        mileage.ConfirmedByActor = "staff";
+        var confirmation = new CaseDataFieldEntity
+        {
+            WorkId = harness.CaseId, FieldName = mileage.FieldName, ValueKind = CaseDataCodes.Confirmed,
+            ValueType = mileage.ValueType, Value = mileage.Value, SourceKind = mileage.SourceKind,
+            SourceIdentity = mileage.SourceIdentity, SourceLabel = mileage.SourceLabel,
+            PolicyKey = mileage.PolicyKey, PolicyVersion = mileage.PolicyVersion, ConfirmedByActor = "staff"
+        };
+        context.CaseDataFields.Add(confirmation);
+        if (!snapshot.Fields.Contains(confirmation)) snapshot.Fields.Add(confirmation);
         CreationMileageReading[] readings =
         [
             new(CaseDataCodes.IntakeEvidence, "PdfContent:first", 50000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, true),
@@ -3299,8 +3306,15 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         registration.Value = "BB22BBB";
         var mileage = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileage && item.ValueKind == CaseDataCodes.Fact);
         mileage.Value = "50000";
-        mileage.ValueKind = CaseDataCodes.Confirmed;
-        mileage.ConfirmedByActor = "staff";
+        var confirmation = new CaseDataFieldEntity
+        {
+            WorkId = harness.CaseId, FieldName = mileage.FieldName, ValueKind = CaseDataCodes.Confirmed,
+            ValueType = mileage.ValueType, Value = mileage.Value, SourceKind = mileage.SourceKind,
+            SourceIdentity = mileage.SourceIdentity, SourceLabel = mileage.SourceLabel,
+            PolicyKey = mileage.PolicyKey, PolicyVersion = mileage.PolicyVersion, ConfirmedByActor = "staff"
+        };
+        context.CaseDataFields.Add(confirmation);
+        if (!snapshot.Fields.Contains(confirmation)) snapshot.Fields.Add(confirmation);
         var picked = new WorkMileageCandidateEntity
         {
             Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = source.ToString(),
