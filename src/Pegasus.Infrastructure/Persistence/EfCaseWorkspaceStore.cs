@@ -90,10 +90,6 @@ public sealed class EfCaseWorkspaceStore(
         var now = UtcNow();
         CaseMutationGuard.RequireLease(workflow, request.Actor, request.EditLeaseToken, now);
         CaseMutationGuard.RequireWriteVersion(workflow, request.Actor, request.ExpectedVersion);
-        AssessmentPolicy.RequireOriginalReportScope(
-            CaseWorkspacePolicy.AssessmentFields(request).Keys,
-            CaseTypeCodes.Parse(workflow.Case.Type),
-            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow));
         CaseMutationGuard.RequireMutable(workflow);
         // Read the persisted configuration under the same transaction as the
         // guarded Case so the readiness written below is never based on a

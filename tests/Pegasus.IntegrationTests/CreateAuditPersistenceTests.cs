@@ -733,7 +733,7 @@ public sealed class CreateAuditPersistenceTests
 
         var assessmentStore = harness.Services.GetRequiredService<ICaseAssessmentStore>();
         var (v1, t1) = await harness.ClaimAsync("assessment-scope-refused");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => assessmentStore.SaveAsync(
+        var assessmentRefused = await Assert.ThrowsAsync<InvalidOperationException>(() => assessmentStore.SaveAsync(
             new SaveAssessmentRequest(
                 harness.CaseId,
                 v1,
@@ -743,10 +743,11 @@ public sealed class CreateAuditPersistenceTests
                 t1,
                 new Dictionary<string, string?> { [AssessmentVocabulary.OriginalReportOutcome] = "total_loss" }),
             default));
+        Assert.Equal(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly, assessmentRefused.Message);
 
         var workspaceStore = harness.Services.GetRequiredService<ICaseWorkspaceStore>();
         var (v2, t2) = await harness.ClaimAsync("workspace-current-scope-refused");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => workspaceStore.SaveAsync(
+        var workspaceRefused = await Assert.ThrowsAsync<InvalidOperationException>(() => workspaceStore.SaveAsync(
             new SaveCaseWorkspaceRequest(
                 harness.CaseId,
                 v2,
@@ -762,6 +763,7 @@ public sealed class CreateAuditPersistenceTests
                     null)
             },
             default));
+        Assert.Equal(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly, workspaceRefused.Message);
 
         var (v3, t3) = await harness.ClaimAsync("workspace-primary-scope-ok");
         await workspaceStore.SaveAsync(

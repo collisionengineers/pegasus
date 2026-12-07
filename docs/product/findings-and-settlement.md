@@ -46,8 +46,9 @@ valuations from providers) is in
   Audit work, findings, damage, valuation and settlement are recorded on the
   Audit work's values; what a created Audit starts with after its primary
   work is in [cases](cases.md). Third-party original-report fields stay
-  exclusively on a standalone Audit Case's primary work and cannot be saved
-  on its second Audit work.
+  exclusively on a standalone Audit Case's primary work; saving them on its
+  second Audit work is refused with "Original report fields can be saved
+  only on the first audit."
 - Automated or AI-assisted work may propose facts, figures or evidence, but
   only a person or the Automation Actor, through Core, records a finding,
   figure, outcome or value. A skill, prompt or model never becomes valuation
