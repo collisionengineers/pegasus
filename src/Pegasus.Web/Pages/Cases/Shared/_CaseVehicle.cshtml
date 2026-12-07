@@ -50,9 +50,16 @@
     var observation = section?.LatestVehicleObservation;
     var noMotHistory = mileageValue is null
         && Pegasus.Core.Vehicle.VehicleMileagePolicy.HasNoMotHistory(observation, registration);
+    // A history whose newest reading is over 18 months old makes no estimate,
+    // and the empty box says so the same way (operator, 7 December 2026: "No
+    // recent MOT"); the other reasons for no estimate read as empty.
+    var noRecentMot = mileageValue is null && !noMotHistory
+        && Pegasus.Core.Vehicle.VehicleMileagePolicy.HasNoRecentMot(observation, registration);
+    var lookupSaysWhy = noMotHistory || noRecentMot;
     var mileageText = mileageValue is { } odometer
         ? unitWord is null ? odometer.Value.ToString("N0") : $"{odometer.Value:N0} {unitWord}"
-        : noMotHistory ? VehicleLabels.NoMotHistory : null;
+        : noMotHistory ? VehicleLabels.NoMotHistory
+        : noRecentMot ? VehicleLabels.NoRecentMot : null;
     // The figure's own source: a figure staff typed is Custom (operator, 12
     // October 2026), and one the lookup estimated from the MOT history is
     // Estimated (16 October 2026). A figure staff picked from the list names
@@ -218,8 +225,8 @@
                 @* One mileage box, with the provenance the report's source code
                    is read from. *@
                 <div class="fc @Ro(editFields)">
-                    @{ Lbl(editFields, "edit-mileage", VehicleLabels.Mileage, noMotHistory ? OperatorLabels.SourceTagWord.Lookup : OperatorLabels.SourceTag(mileageValue?.Source)); }
-                    <div class="@ValueClass(mileageText) @(noMotHistory ? null : "mono")" data-vehicle-mileage-read>@Value(mileageText)</div>
+                    @{ Lbl(editFields, "edit-mileage", VehicleLabels.Mileage, lookupSaysWhy ? OperatorLabels.SourceTagWord.Lookup : OperatorLabels.SourceTag(mileageValue?.Source)); }
+                    <div class="@ValueClass(mileageText) @(lookupSaysWhy ? null : "mono")" data-vehicle-mileage-read>@Value(mileageText)</div>
                     @if (editFields)
                     {
                         <input type="hidden" name="mileageTyped" value="false" form="case-edit-form" />

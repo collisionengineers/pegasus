@@ -1,4 +1,5 @@
 using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
+using MotMileageNoFillReason = CollisionEngineers.MotMileage.MotMileageNoFillReason;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -267,6 +268,60 @@ public sealed class CaseVehicleWebTests
             StringComparison.Ordinal);
         Assert.Contains("42,000 mi", MileageCell(entered), StringComparison.Ordinal);
         Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.NoMotHistory, entered, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 7 December 2026: an empty box whose lookup made no estimate because the
+    /// newest MOT reading is over 18 months old reads "No recent MOT" with the
+    /// Lookup tag, as "No MOT history" does; that one takes precedence, as any
+    /// figure does, and every other reason for no estimate reads as empty.
+    /// </summary>
+    [Theory]
+    [InlineData("over-18-months", "older", false, CaseWorkspaceLabels.Vehicle.NoRecentMot)]
+    [InlineData("single-reading", "single", false, OperatorLabels.CaseWorkspace.AbsentValue)]
+    [InlineData("no-tests", "none", false, CaseWorkspaceLabels.Vehicle.NoMotHistory)]
+    [InlineData("figure-present", "older", true, "42,000 mi")]
+    public async Task AnEmptyMileageSaysWhyTheLookupGaveNone(
+        string scenario, string history, bool figure, string expected)
+    {
+        _ = scenario;
+        var store = new RecordingCaseDetailsStore
+        {
+            VehicleLookupEvidence = history switch
+            {
+                "older" => NoEstimateEvidence(MotMileageNoFillReason.ReadingOlderThanLimit),
+                "single" => NoEstimateEvidence(MotMileageNoFillReason.SingleReadingLifetimeProjection),
+                _ => NoMotHistoryEvidence()
+            }
+        };
+        if (!figure)
+        {
+            var data = await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None)
+                ?? throw new InvalidOperationException("The vehicle fixture did not return case data.");
+            store.DataOverride = data with
+            {
+                Vehicle = data.Vehicle with { Mileage = new(null, null, null), MileageUnit = new(null, null, null) }
+            };
+        }
+
+        var html = await ReadOnlyVehicleSectionAsync(store);
+
+        Assert.Contains(expected, MileageCell(html), StringComparison.Ordinal);
+        const string lookupLabel =
+            "<span class=\"lbl\">Mileage<span class=\"src-tag src-tag--lookup\" data-provenance-word=\"Lookup\">Lookup</span></span>";
+        if (!figure && history != "single")
+        {
+            Assert.Contains(lookupLabel, html, StringComparison.Ordinal);
+        }
+        if (history == "single")
+        {
+            Assert.Contains("<span class=\"lbl\">Mileage</span>", html, StringComparison.Ordinal);
+            Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.NoRecentMot, html, StringComparison.Ordinal);
+        }
+        if (figure)
+        {
+            Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.NoRecentMot, html, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
@@ -926,6 +981,29 @@ public sealed class CaseVehicleWebTests
     }
 
     /// <summary>DVSA's answer for a vehicle that has not had its first MOT.</summary>
+    /// <summary>A lookup with one MOT test that made no estimate, for the reason given.</summary>
+    private static CaseVehicleEvidence NoEstimateEvidence(MotMileageNoFillReason reason)
+    {
+        var caseId = Guid.NewGuid();
+        var recordedAtUtc = new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero);
+        VehicleLookupObservation answered = new(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            caseId,
+            1,
+            VehicleLookupOutcome.Current,
+            "AB12CDE",
+            new("dvla-ves+dvsa-mot-history", "1", "response-1", recordedAtUtc, null, null),
+            new("Ford", "Transit", 2018, null, "Diesel"),
+            [new(new DateOnly(2028, 1, 10), "PASSED", null, 30_000, VehicleMileageUnit.Miles)],
+            null,
+            null,
+            null,
+            recordedAtUtc,
+            EstimateNoFillReason: reason);
+        return new(caseId, null, answered, [answered]);
+    }
+
     private static CaseVehicleEvidence NoMotHistoryEvidence()
     {
         var caseId = Guid.NewGuid();

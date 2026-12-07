@@ -271,7 +271,11 @@ Our own reports are never read back as a source: no report signature
 
 When the latest lookup for the current registration finds no MOT test at
 all (a vehicle before its first MOT), the Mileage box reads "No MOT history"
-with the Lookup tag until a mileage is entered.
+with the Lookup tag until a mileage is entered. When it gives no estimate
+because the newest usable MOT reading is more than 18 months old, the empty
+box reads "No recent MOT" the same way (operator, 7 December 2026: 'just "no
+recent mot" seems fine?', for "Only the over-18-months case"). Every other
+reason the history gives no estimate leaves the box reading "Not recorded".
 
 ### The MOT estimate
 

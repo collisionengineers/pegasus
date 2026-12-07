@@ -743,6 +743,8 @@ public static class CaseWorkspaceLabels
         public const string Mileage = "Mileage";
         /// <summary>9 October 2026: the mileage box when the lookup found no MOT test to read a mileage from.</summary>
         public const string NoMotHistory = "No MOT history";
+        /// <summary>7 December 2026: an empty mileage whose lookup made no estimate because the newest MOT reading is over 18 months old.</summary>
+        public const string NoRecentMot = "No recent MOT";
         public const string MileageSourceLabel = "Mileage source";
         /// <summary>12 October 2026: the source of a mileage staff typed, and the Mileage source list's first line.</summary>
         public const string MileageSourceCustom = "Custom";
