@@ -489,6 +489,18 @@ internal static partial class CaseWebTestSupport
         /// <summary>The Case type the summary reports; a plain Inspection unless a test says otherwise.</summary>
         public CaseType SummaryCaseType { get; init; } = CaseType.Inspection;
 
+        /// <summary>The workflow's Principal and Case/PO, for a test whose rule reads them.</summary>
+        public string PrincipalCode { get; init; } = "QDOS";
+
+        public string CaseReference { get; init; } = "QDOS3100042";
+
+        public AuditWorkflowKind AuditWorkflow { get; init; }
+
+        /// <summary>The primary work's outcomes the frame carries for Core's Create audit suggestion.</summary>
+        public string? PrimaryOriginalReportOutcome { get; init; }
+
+        public string? PrimaryAssessmentOutcome { get; init; }
+
         /// <summary>The retained standalone Audit evidence, when intake supplied one.</summary>
         public Guid? StandaloneAuditEvidenceId { get; init; }
 

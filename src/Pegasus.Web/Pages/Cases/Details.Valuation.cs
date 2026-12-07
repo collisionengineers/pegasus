@@ -58,7 +58,7 @@ public sealed partial class DetailsModel
     /// <summary>
     /// The market research submitted to the Case from Pegasus Desktop, newest
     /// first: the section's market research space (issue 2166). It is the
-    /// Case's, so both views of an Inspection + Audit Case show it. It is read
+    /// Case's, so both views of a Case with its Audit show it. It is read
     /// where the section's body is drawn, on the page and as a mounted section,
     /// and not for a commit's answer, which draws no section body.
     /// </summary>

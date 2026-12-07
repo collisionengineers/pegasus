@@ -201,7 +201,7 @@ else if (listingImages)
                             <tbody>
                                 @foreach (var row in Model.Rows)
                                 {
-                                    @* An Inspection + Audit Case with its Audit is two
+                                    @* A Case with its Audit is two
                                        entries of the same Case; data-select-view tells
                                        them apart. *@
                                     <tr data-select-href="@row.SelectHref" data-select-id="@row.Item.CaseId" data-select-view="@row.View"

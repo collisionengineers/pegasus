@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.CaseExport;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
@@ -1176,6 +1177,244 @@ public sealed class CaseViewsWebTests
             $"/Cases/{store.CaseId:D}?section=report&view=inspection",
             linked.Headers.Location?.OriginalString);
         Assert.Equal(CaseWorkSelector.Primary, Assert.Single(store.EvidenceLinks).Work);
+    }
+
+    /// <summary>A PCH standalone Audit Case with its second Audit: With Engineer on that Audit.</summary>
+    private static RecordingCaseDetailsStore PairedStandaloneAudit()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            SummaryCaseType = CaseType.Audit,
+            PrincipalCode = "PCH",
+            CaseReference = "a.PCH3100042"
+        };
+        store.GiveAudit(InspectionSentAtUtc);
+        return store;
+    }
+
+    /// <summary>
+    /// A standalone Audit Case's two views are both Audits, each named by its
+    /// reference; the third party's report stays with the primary view and the
+    /// second Audit's view reads the first Audit's figures in the aside.
+    /// </summary>
+    [Fact]
+    public async Task AStandaloneAuditWithItsSecondAuditHasTwoAuditViews()
+    {
+        var store = PairedStandaloneAudit();
+        using var host = new ReadingHost(store);
+
+        var current = await host.ReadAsync($"/Cases/{store.CaseId:D}");
+
+        var card = ViewsCard(current);
+        Assert.Contains(
+            $"<a href=\"/Cases/{store.CaseId:D}?view=primary\">{Frame.AuditView} · a.PCH3100042</a>",
+            ViewRow(card, "primary"),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            $"<span aria-current=\"page\">{Frame.AuditView} · ap.PCH3100042</span>",
+            ViewRow(card, "audit"),
+            StringComparison.Ordinal);
+        Assert.DoesNotContain($"{Frame.InspectionView} · ", card, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"section-original-report\"", current, StringComparison.Ordinal);
+        Assert.Contains("data-original-report>", current, StringComparison.Ordinal);
+
+        var primary = await host.ReadAsync($"/Cases/{store.CaseId:D}?view=primary");
+
+        Assert.Contains(
+            $"<span aria-current=\"page\">{Frame.AuditView} · a.PCH3100042</span>",
+            ViewRow(ViewsCard(primary), "primary"),
+            StringComparison.Ordinal);
+        Assert.Contains("id=\"section-original-report\"", primary, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-original-report>", primary, StringComparison.Ordinal);
+        Assert.Equal(CaseWorkSelector.Primary, store.PageFrameQueries[^1].Work);
+    }
+
+    [Theory]
+    [InlineData(CaseType.Audit, "inspection")]
+    [InlineData(CaseType.InspectionAndAudit, "primary")]
+    public async Task AReadNamingTheOtherTypesViewOpensTheDefaultView(CaseType caseType, string view)
+    {
+        var store = new RecordingCaseDetailsStore { SummaryCaseType = caseType };
+        store.GiveAudit(InspectionSentAtUtc);
+        using var host = new ReadingHost(store, services =>
+            Substitute<IGetCaseKind>(services, new FixedCaseKind(caseType)));
+
+        using var response = await host.Client.GetAsync($"/Cases/{store.CaseId:D}?section=report&view={view}");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal($"/Cases/{store.CaseId:D}?section=report", response.Headers.Location?.OriginalString);
+        Assert.Empty(store.PageFrameQueries);
+    }
+
+    [Fact]
+    public async Task APostNamingTheInspectionViewOfAStandaloneAuditChangesNeitherWork()
+    {
+        var store = PairedStandaloneAudit();
+        using var workspace = await EnterEditModeAsync(store, services =>
+        {
+            Substitute<ILinkReportEvidence>(services, store);
+            Substitute<IGetCaseKind>(services, new FixedCaseKind(CaseType.Audit));
+        });
+
+        using var refused = await workspace.PostAsync(
+            "Tasks?handler=LinkReportEvidence",
+            workspace.MutationForm(
+                "link-evidence",
+                "Report sent",
+                ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("view", "inspection")));
+
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        Assert.Empty(store.EvidenceLinks);
+
+        using var linked = await workspace.PostAsync(
+            "Tasks?handler=LinkReportEvidence",
+            workspace.MutationForm(
+                "link-evidence",
+                "Report sent",
+                ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("view", "primary")));
+
+        Assert.Equal(
+            $"/Cases/{store.CaseId:D}?section=report&view=primary",
+            linked.Headers.Location?.OriginalString);
+        Assert.Equal(CaseWorkSelector.Primary, Assert.Single(store.EvidenceLinks).Work);
+    }
+
+    /// <summary>
+    /// Core's suggestion draws the existing Create audit (operator, 7 December
+    /// 2026) once. An Inspection + Audit Case's stored, unsent report already
+    /// steps to it. A standalone Audit's step stays Send report with the
+    /// suggestion beside it, and once the report is sent the suggestion stands
+    /// alone. Without it a standalone Audit's step is its report alone.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseType.Audit, "PCH", "total_loss", null, true)]
+    [InlineData(CaseType.Audit, "PCH", null, "total_loss", true)]
+    [InlineData(CaseType.InspectionAndAudit, "PCH", null, "total_loss", true)]
+    [InlineData(CaseType.InspectionAndAudit, "PCH", "total_loss", null, false)]
+    [InlineData(CaseType.Audit, "PCH", "repairable", null, false)]
+    [InlineData(CaseType.Audit, "QDOS", "total_loss", "total_loss", false)]
+    public async Task TheNextActionDrawsCreateAuditWhereCoreSuggestsIt(
+        CaseType caseType, string principal, string? originalOutcome, string? outcome, bool suggested)
+    {
+        async Task<string> ReadAsync(bool sent)
+        {
+            var store = new RecordingCaseDetailsStore
+            {
+                State = sent ? CaseLifecycleState.ReportSent : CaseLifecycleState.ReportPreparation,
+                SummaryCaseType = caseType,
+                PrincipalCode = principal,
+                AssignedEngineerId = Guid.NewGuid(),
+                ReportSentEvidence = sent ? SentEvidence(InspectionSentAtUtc) : null,
+                PrimaryOriginalReportOutcome = originalOutcome,
+                PrimaryAssessmentOutcome = outcome
+            };
+            using var host = new ReadingHost(store, services =>
+            {
+                Substitute<ICaseReportGenerationStore>(services, new ReportsPerWork(store.CaseId));
+                Substitute<ICaseReportSnapshotSource>(
+                    services,
+                    new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+            });
+            return await host.ReadAsync($"/Cases/{store.CaseId:D}");
+        }
+        var button =
+            $"<button type=\"button\" class=\"btn next-step-go\" data-dialog-open=\"case-create-audit-dialog\" data-next-create-audit>{Frame.CreateAudit}</button>";
+
+        var unsent = NextAction(await ReadAsync(sent: false));
+
+        var standalone = caseType == CaseType.Audit;
+        Assert.Equal(!standalone || suggested ? 1 : 0, Regex.Count(unsent, "data-next-create-audit"));
+        Assert.Equal(!standalone, unsent.Contains("data-next-audit-or-send", StringComparison.Ordinal));
+        Assert.Equal(standalone && suggested, unsent.Contains("data-next-audit-suggestion", StringComparison.Ordinal));
+        if (standalone)
+        {
+            Assert.Contains(
+                $"<strong data-next-label>{CaseWorkspaceLabels.ReportDelivery.SendReport}</strong>",
+                unsent,
+                StringComparison.Ordinal);
+        }
+
+        var afterSend = await ReadAsync(sent: true);
+
+        if (!suggested)
+        {
+            AssertNoNextActionCard(afterSend);
+            return;
+        }
+        var next = NextAction(afterSend);
+        Assert.Contains("data-next-audit-suggestion", next, StringComparison.Ordinal);
+        Assert.Contains(button, next, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-next-send-report", next, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task APostNamingAPrimaryViewForASecondCaseReachesNoHandler()
+    {
+        var store = PairedStandaloneAudit();
+        using var workspace = await EnterEditModeAsync(store, services =>
+        {
+            Substitute<ILinkReportEvidence>(services, store);
+            Substitute<IGetCaseKind>(services, new FixedCaseKind(CaseType.Audit));
+        });
+
+        using var refused = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}/Tasks?handler=LinkReportEvidence",
+            Form(
+                workspace.AntiforgeryToken,
+                ("id", Guid.NewGuid().ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", "link-other-case"),
+                ("editLeaseToken", store.LeaseToken),
+                ("reason", "Report sent"),
+                ("evidenceId", Guid.NewGuid().ToString("D")),
+                ("view", "primary")));
+
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        Assert.Empty(store.EvidenceLinks);
+    }
+
+    [Fact]
+    public async Task AnExportNamingTheInspectionViewOfAStandaloneAuditIsNotRun()
+    {
+        var store = PairedStandaloneAudit();
+        var export = new CountingExport();
+        using var workspace = await EnterEditModeAsync(store, services =>
+        {
+            Substitute<IExportCaseBundle>(services, export);
+            Substitute<IGetCaseKind>(services, new FixedCaseKind(CaseType.Audit));
+        });
+
+        using var refused = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}/Documents/Export?handler=Bundle",
+            Form(
+                workspace.AntiforgeryToken,
+                ("operationKey", "export-wrong-view"),
+                ("view", "inspection")));
+
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        Assert.Equal(0, export.Calls);
+    }
+
+    private sealed class CountingExport : IExportCaseBundle
+    {
+        public int Calls { get; private set; }
+
+        public Task<ExportCaseBundleResult?> ExecuteAsync(
+            ExportCaseBundleRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult<ExportCaseBundleResult?>(null);
+        }
+    }
+
+    private sealed class FixedCaseKind(CaseType kind) : IGetCaseKind
+    {
+        public Task<CaseType?> ExecuteAsync(Guid caseId, CancellationToken cancellationToken) =>
+            Task.FromResult<CaseType?>(kind);
     }
 
     private static string ViewsCard(string html)
