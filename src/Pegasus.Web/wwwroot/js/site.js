@@ -3542,7 +3542,7 @@ window.pegasusPreferences = (function () {
             notice.appendChild(close);
             region.appendChild(notice);
         }
-        var next = applicable.find(function (value) { return value < seconds - 0.01; }) || 0;
+        var next = applicable.find(function (value) { return value < seconds; }) || 0;
         timer = window.setTimeout(tick, Math.max(1, (seconds - next) * 1000));
     }
     function poll() {
