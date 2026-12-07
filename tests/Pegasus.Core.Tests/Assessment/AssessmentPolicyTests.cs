@@ -28,6 +28,12 @@ public sealed class AssessmentPolicyTests
         Assert.Equal(PrincipalAuditWorkflowPolicy.NoOriginalReport, refused.Message);
         AssessmentPolicy.RequireOriginalReportScope(
             outcomeOnly, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice);
+        // Once a standalone Audit has a second Audit work, original_report.* stays on its primary work only.
+        Assert.Throws<InvalidOperationException>(() =>
+            AssessmentPolicy.RequireOriginalReportScope(
+                paths, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Audit));
+        AssessmentPolicy.RequireOriginalReportScope(
+            outcomeOnly, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Audit);
     }
 
     private static readonly ActionActor Automation = ActionActor.Automation("pegasus-automation");
