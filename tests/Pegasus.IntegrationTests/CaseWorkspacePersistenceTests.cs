@@ -4193,8 +4193,10 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         }
     }
 
-    [Fact]
-    public async Task AStaffPickStaysStandingThroughOffersAndLookupRecheck()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStaffPickStaysStandingThroughOffersAndLookupRecheck(bool clearBeforeCorrection)
     {
         await using var harness = await Harness.CreateAsync(database);
         var lookupId = Guid.NewGuid();
@@ -4249,6 +4251,36 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             await context.SaveChangesAsync();
         }
         await AssertPickAsync();
+
+        if (clearBeforeCorrection)
+        {
+            var beforeClear = await harness.GetRequiredDataAsync();
+            var clearLease = await harness.AcquireLeaseAsync(beforeClear.Version, harness.StaffActor, "pick-clear-lease");
+            var cleared = await harness.WorkspaceStore.SaveAsync(Request(harness, beforeClear.Version, clearLease.Token, "pick-clear") with
+            {
+                MileageTyped = true, Vehicle = new("AB12 CDE", null, null, null, null)
+            }, default);
+            var clearCorrectionLease = await harness.AcquireLeaseAsync(cleared.Version, harness.StaffActor, "pick-clear-correct-lease");
+            await harness.WorkspaceStore.SaveAsync(Request(harness, cleared.Version, clearCorrectionLease.Token, "pick-clear-correct") with
+            {
+                MileageUnchangedSinceOpen = true, Vehicle = new("BB22 BBB", null, null, null, null)
+            }, default);
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            var fields = await context.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            var now = DateTimeOffset.UtcNow;
+            await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
+                new WorkMileageOffer(MileageCandidateSource.Document, 60000, VehicleMileageUnit.Miles,
+                    CaseDataCodes.IntakeEvidence, "after-clear", "document", "reader", 1, now, null,
+                    Check: MileageCheckOutcome.Passed), default);
+            await context.SaveChangesAsync();
+            Assert.Equal("60000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+            var priorStaff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.PickedCandidateId == lookupId);
+            var priorDecision = await context.WorkMileageDecisions.Where(item => item.CandidateId == priorStaff.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Replaced", priorDecision.Decision);
+            Assert.Equal(nameof(MileageDecisionReason.StaffCleared), priorDecision.DecisionReason);
+            return;
+        }
 
         var beforeCorrection = await harness.GetRequiredDataAsync();
         var correctionLease = await harness.AcquireLeaseAsync(beforeCorrection.Version, harness.StaffActor, "pick-after-lookup-correct-lease");
