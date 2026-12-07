@@ -4046,6 +4046,45 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task PickingTheOldRegistrationAndCorrectingItInOneSaveLeavesTheBoxEmpty()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var lookupId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.WorkMileageCandidates.Add(new()
+            {
+                Id = lookupId, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.MotEstimate),
+                Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.MotEstimate), SourceIdentity = Guid.NewGuid().ToString("D"),
+                DataSourceKind = CaseDataCodes.VehicleLookup, DataSourceLabel = "dvsa", Occurrence = "mot-estimate",
+                Value = Harness.FixtureMileage, Unit = nameof(VehicleMileageUnit.Miles), ObservedAtUtc = DateTimeOffset.UtcNow,
+                Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = "AB12CDE", PolicyKey = "mot-estimate", PolicyVersion = 1
+            });
+            context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = lookupId, Sequence = 1,
+                CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" });
+            await context.SaveChangesAsync();
+        }
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "pick-and-correct-lease");
+        await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "pick-and-correct") with
+            {
+                MileageSourceId = lookupId, MileageUnchangedSinceOpen = true,
+                Vehicle = new("BB22 BBB", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            }, CancellationToken.None);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var fields = await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        Assert.Null(CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage));
+        var staff = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == nameof(MileageCandidateSource.Staff) && item.PickedCandidateId == lookupId);
+        var latest = await after.WorkMileageDecisions.Where(item => item.CandidateId == staff.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Withdrawn", latest.Decision);
+        Assert.DoesNotContain(fields, item => item.FieldName == CaseDataFieldNames.VehicleMileage
+            && item.ValueKind == CaseDataCodes.Confirmed && CaseDataFieldValues.IsCleared(item));
+    }
+
+    [Fact]
     public async Task PostingTheLineTheFigureStandsOnIsNoPick()
     {
         await using var harness = await Harness.CreateAsync(database);
