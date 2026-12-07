@@ -1573,6 +1573,85 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Fact]
+    public async Task RepeatedCreateWithTwoReadingsDoesNotDuplicateRetainedRows()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var receipt = await StoreReceiptAsync(factory.Services, TwoReadings("80467 km"), TwoReadingsDraft());
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = "50921";
+        posted["VehicleMileageReading"] = "1";
+        using var first = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(first);
+        using var replay = await PostCreateAsync(client, form, posted);
+        Assert.Equal(caseId, AssertCaseRedirect(replay));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var rows = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal(2, rows.Count(item => item.PickOnly));
+        var staff = Assert.Single(rows, item => item.SourceKind == nameof(MileageCandidateSource.Staff));
+        Assert.Contains(rows, item => item.Id == staff.PickedCandidateId && item.PickOnly);
+    }
+
+    [Fact]
+    public async Task QdosAcceptanceRetainsEachPrintedRegistrationThroughCorrection()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, QdosPrincipal.Code);
+        var draft = new InstructionDraft(QdosPrincipal.Code, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50000, "Circumstances", new DateOnly(2031, 3, 4), null);
+        InstructionReviewField[] fields =
+        [
+            new("Vehicle registration", "AB12CDE",
+            [
+                new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction"),
+                new("AB12CDE", IntakeEvidenceSource.PdfContent, "same-car"),
+                new("ZZ99ZZZ", IntakeEvidenceSource.PdfContent, "other-car")
+            ], false, false),
+            new("Vehicle mileage", "50000",
+            [
+                new("50000", IntakeEvidenceSource.PdfContent, "instruction"),
+                new("60000", IntakeEvidenceSource.PdfContent, "same-car"),
+                new("70000", IntakeEvidenceSource.PdfContent, "other-car"),
+                new("80000", IntakeEvidenceSource.PdfContent, "no-plate")
+            ], false, false)
+        ];
+        var receipt = await StoreReceiptAsync(factory.Services, fields, draft, extractionPolicyKey: QdosInstructionExtractionPolicy.Key);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["PrincipalCode"] = QdosPrincipal.Code;
+        posted["VehicleMileage"] = "50000";
+        posted["VehicleMileageReading"] = "0";
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var rows = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId && item.PickOnly).ToListAsync();
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("AB12CDE", Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:same-car").Registration);
+        Assert.Equal("ZZ99ZZZ", Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:other-car").Registration);
+        Assert.Null(Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:no-plate").Registration);
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == caseId);
+        var registration = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleRegistration)!;
+        registration.Value = "BB22BBB";
+        var now = DateTimeOffset.UtcNow;
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
+        await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, "AB12CDE", now, default);
+        await context.SaveChangesAsync();
+        var sameCar = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:same-car");
+        var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == sameCar.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Withdrawn", latest.Decision);
+        var otherCar = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:other-car");
+        Assert.Equal("ZZ99ZZZ", (await context.WorkMileageCandidates.SingleAsync(item => item.Id == otherCar.Id)).Registration);
+        var noPlate = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:no-plate");
+        Assert.Null((await context.WorkMileageCandidates.SingleAsync(item => item.Id == noPlate.Id)).Registration);
+    }
+
+    [Fact]
     public async Task RepeatedCreateSubmissionWithChangedAcceptanceIntentIsRejected()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -2044,7 +2123,8 @@ public sealed partial class CaseCreateWebTests
         IReadOnlyList<InstructionReviewField> fields,
         InstructionDraft? draft,
         IReadOnlyList<IntakeAssetRecord>? assets = null,
-        MailClassificationResult? classification = null)
+        MailClassificationResult? classification = null,
+        string extractionPolicyKey = "create_screen_test_policy")
     {
         var token = Guid.NewGuid().ToString("N");
         var sourceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
@@ -2070,7 +2150,7 @@ public sealed partial class CaseCreateWebTests
                 null,
                 "create_screen_test_reader",
                 "1",
-                "create_screen_test_policy",
+                extractionPolicyKey,
                 1,
                 assets,
                 MailClassificationDecision: classification),
