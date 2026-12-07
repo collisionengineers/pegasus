@@ -4385,7 +4385,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
                 Id = documentId, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
                 Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.Document), SourceIdentity = "reread-report",
                 DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "report.pdf", Occurrence = "reader:1",
-                Value = Harness.FixtureMileage, Unit = nameof(VehicleMileageUnit.Miles), ObservedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1),
+                Value = Harness.FixtureMileage, Unit = nameof(VehicleMileageUnit.Miles), RawText = "41,200 miles",
+                ObservedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1),
                 Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = null, PolicyKey = "reader", PolicyVersion = 1
             });
             seed.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = documentId, Sequence = 1,
@@ -4407,7 +4408,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             await WorkMileageWriter.OfferAsync(context, harness.CaseId, harness.CaseId, fields,
                 new WorkMileageOffer(MileageCandidateSource.Document, sameFigure ? Harness.FixtureMileage : Harness.FixtureMileage + 1000,
                     VehicleMileageUnit.Miles, CaseDataCodes.IntakeEvidence, "reread-report", "report.pdf", "reader", 1,
-                    now, "AB12CDE", ReaderVersion: "2", Check: MileageCheckOutcome.Passed), default);
+                    now, "AB12CDE", RawText: sameFigure ? "41200 miles" : "42200 miles",
+                    ReaderVersion: "2", Check: MileageCheckOutcome.Passed), default);
             await context.SaveChangesAsync();
             rereadId = (await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
                 && item.SourceIdentity == "reread-report" && item.Occurrence == "reader:2")).Id;
