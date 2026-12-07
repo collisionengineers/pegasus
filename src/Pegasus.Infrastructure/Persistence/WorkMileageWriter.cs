@@ -170,16 +170,9 @@ internal static class WorkMileageWriter
         foreach (var saved in savedCandidates)
         {
             var latest = outcomes.Find(item => item.CandidateId == saved.Id);
-            if (latest is null || !EligibleForSelection(latest)
-                || !Enum.TryParse<MileageCandidateSource>(saved.SourceKind, out var source)
-                || !Enum.TryParse<MileageCandidateQualifier>(saved.Qualifier, out var qualifier)
-                || !Enum.TryParse<MileageCheckOutcome>(latest?.CheckOutcome, out var check))
-            {
-                continue;
-            }
-            var savedUnit = ParseUnit(saved.Unit);
-            all.Add(new(saved.Id, source, saved.Value, savedUnit, saved.ObservedAtUtc,
-                saved.Registration, qualifier, check, saved.ArrivedWithInstruction));
+            if (latest is null || !EligibleForSelection(latest)) continue;
+            var rebuilt = WorkMileageLedger.Rebuild(saved, latest);
+            if (rebuilt is not null) all.Add(rebuilt);
         }
         if (field is not null && standing is not null)
         {

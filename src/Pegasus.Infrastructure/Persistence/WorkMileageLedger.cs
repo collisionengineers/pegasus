@@ -97,6 +97,15 @@ internal sealed class WorkMileageLedger(
     internal void StageCandidate(WorkMileageCandidateEntity candidate) => context.WorkMileageCandidates.Add(candidate);
     internal void StageDecision(WorkMileageDecisionEntity decision) => context.WorkMileageDecisions.Add(decision);
 
+    internal static WorkMileageCandidate? Rebuild(WorkMileageCandidateEntity row, WorkMileageDecisionEntity decision)
+    {
+        if (!Enum.TryParse<MileageCandidateSource>(row.SourceKind, out var source)
+            || !Enum.TryParse<MileageCandidateQualifier>(row.Qualifier, out var qualifier)
+            || !Enum.TryParse<MileageCheckOutcome>(decision.CheckOutcome, out var check)) return null;
+        return new(row.Id, source, row.Value, WorkMileageWriter.ParseUnit(row.Unit), row.ObservedAtUtc,
+            row.Registration, qualifier, check, row.ArrivedWithInstruction);
+    }
+
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
         .Where(item => item.CandidateId == candidateId)
         .OrderByDescending(item => item.Sequence).FirstOrDefault();
