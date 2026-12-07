@@ -990,7 +990,6 @@ Quoted exactly:
   classification line "The selected ULA instruction is a standalone Audit."
 - `create_audit`'s refusals ([cases](cases.md#create-audit)) include "Only
   an Inspection + Audit or Audit case can have an audit created from it."
-  and "A garage audit cannot have an audit created from it." Saving an
-  original report field once a standalone Audit Case has its second Audit is
-  refused with "Original report fields can be saved only on the first
-  audit."
+  and "A garage audit cannot have an audit created from it." On a standalone
+  Audit Case, saving an original report field on the second Audit is refused
+  with "Original report fields can be saved only on the first audit."

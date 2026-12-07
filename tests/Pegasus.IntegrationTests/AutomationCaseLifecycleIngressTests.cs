@@ -5,12 +5,15 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.IntegrationTests.Reports;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
 namespace Pegasus.IntegrationTests;
@@ -534,63 +537,96 @@ public sealed class AutomationCaseLifecycleIngressTests
     }
 
     /// <summary>
-    /// Unlinking has no work of its own. Naming the primary report of a Case
-    /// that has its Audit is refused, so neither report's Sent evidence goes.
+    /// A Case with its Audit has two reports, and the first is named by its Case
+    /// type's own key. That name reads the first report's Sent evidence and
+    /// wording and current reads the Audit's. Unlinking has no work of its own,
+    /// so naming the first report is refused and neither report's evidence goes.
     /// </summary>
-    [Fact]
-    public async Task UnlinkingNamedForThePrimaryReportLeavesBothReportsSentEvidence()
+    [Theory]
+    [InlineData(CaseType.InspectionAndAudit, "inspection")]
+    [InlineData(CaseType.Audit, "primary")]
+    public async Task EachReportKeepsItsOwnSentEvidenceAndWording(CaseType caseType, string firstWork)
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
-        using var mcpFactory = WithAutomationMcp(factory);
-        var caseId = await SeedAcceptedCaseAsync(mcpFactory, caseType: CaseType.InspectionAndAudit);
+        using var automationFactory = WithAutomationMcp(factory);
+        using var mcpFactory = automationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ICaseReportSnapshotSource>();
+            services.AddScoped<ICaseReportSnapshotSource>(provider => new ReadyWithStoredWording(
+                provider.GetRequiredService<EfAssessmentReportProjectionSource>()));
+        }));
+        var caseId = await SeedAcceptedCaseAsync(
+            mcpFactory,
+            caseType: caseType,
+            principalAuditWorkflowCode: caseType == CaseType.Audit
+                ? PrincipalAuditWorkflowPolicy.OriginalEngineerReportCode
+                : null);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
-        await EnsureInReviewAsync(mcpFactory, client, token, caseId);
-        var engineerId = await SeedEngineerAsync(mcpFactory, "unlink-engineer");
-        using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(24, "pegasus_case_action", new
+        var engineerId = await SeedEngineerAsync(mcpFactory, "two-report-engineer");
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {engineerId} WHERE CaseId = {caseId}");
+        using (var created = await PostMcpAsync(client, token, ToolCallPayload(24, "pegasus_case_action", new
         {
             caseId,
             expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId),
-            operationKey = "mcp:unlink-assign",
-            action = "assign_engineer",
-            engineerId,
-        })))
-        {
-            await ReadStructuredContentAsync(assigned);
-        }
-        using (var created = await PostMcpAsync(client, token, ToolCallPayload(25, "pegasus_case_action", new
-        {
-            caseId,
-            expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId),
-            operationKey = "mcp:unlink-create-audit",
+            operationKey = "mcp:two-report-create-audit",
             action = "create_audit",
         })))
         {
             await ReadStructuredContentAsync(created);
         }
 
-        var primaryEvidence = Guid.NewGuid();
+        var firstEvidence = Guid.NewGuid();
         var auditEvidence = Guid.NewGuid();
-        await using var scope = mcpFactory.Services.CreateAsyncScope();
-        await using var db = await scope.ServiceProvider
-            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var auditWorkId = await db.CaseWorks.AsNoTracking()
+            .Where(row => row.CaseId == caseId && row.Id != caseId)
+            .Select(row => row.Id)
+            .SingleAsync();
         db.CaseReportSentEvidence.AddRange(
-            LinkedSentEvidence(primaryEvidence, caseId),
+            LinkedSentEvidence(firstEvidence, caseId),
             LinkedSentEvidence(auditEvidence, caseId));
+        db.CaseReportWordings.AddRange(
+            Paragraph(caseId, "The first report's paragraph."),
+            Paragraph(auditWorkId, "The Audit's paragraph."));
         await db.SaveChangesAsync();
         await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE CaseWorks SET ReportSentEvidenceId = {primaryEvidence} WHERE Id = {caseId}");
+            $"UPDATE CaseWorks SET ReportSentEvidenceId = {firstEvidence} WHERE Id = {caseId}");
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE CaseWorkflows SET ReportSentEvidenceId = {auditEvidence} WHERE CaseId = {caseId}");
         var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
 
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(26, "pegasus_report_action", new
+        foreach (var (work, evidence, paragraph) in new[]
+        {
+            (firstWork, firstEvidence, "The first report's paragraph."),
+            ("current", auditEvidence, "The Audit's paragraph."),
+        })
+        {
+            using (var listed = await PostMcpAsync(client, token, ToolCallPayload(25, "pegasus_report_list", new { caseId, work })))
+            {
+                var list = await ReadStructuredContentAsync(listed);
+                Assert.Equal(work, list.GetProperty("work").GetString());
+                Assert.Equal(evidence, list.GetProperty("sentEvidence").GetProperty("evidenceId").GetGuid());
+            }
+            using var read = await PostMcpAsync(client, token, ToolCallPayload(26, "pegasus_report_wording_get", new { caseId, work }));
+            var wording = await ReadStructuredContentAsync(read);
+            Assert.Equal(work, wording.GetProperty("work").GetString());
+            var manual = Assert.Single(
+                wording.GetProperty("blocks").EnumerateArray(),
+                block => block.GetProperty("manual").GetBoolean());
+            Assert.Equal(paragraph, manual.GetProperty("text").GetString());
+        }
+
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(27, "pegasus_report_action", new
         {
             caseId,
             expectedVersion = version,
-            operationKey = "mcp:unlink-primary",
+            operationKey = "mcp:unlink-first",
             action = "unlink_sent_evidence",
-            work = "inspection",
+            work = firstWork,
             reason = "Linked in error.",
         })))
         {
@@ -604,8 +640,46 @@ public sealed class AutomationCaseLifecycleIngressTests
         var workflow = await db.CaseWorkflows.AsNoTracking().SingleAsync(row => row.CaseId == caseId);
         Assert.Equal(auditEvidence, workflow.ReportSentEvidenceId);
         Assert.Null(workflow.EditLeaseHolder);
-        var primary = await db.CaseWorks.AsNoTracking().SingleAsync(row => row.Id == caseId);
-        Assert.Equal(primaryEvidence, primary.ReportSentEvidenceId);
+        var first = await db.CaseWorks.AsNoTracking().SingleAsync(row => row.Id == caseId);
+        Assert.Equal(firstEvidence, first.ReportSentEvidenceId);
+    }
+
+    private static CaseReportWordingEntity Paragraph(Guid workId, string text) => new()
+    {
+        Id = Guid.NewGuid(),
+        WorkId = workId,
+        BlockKey = "manual:which-report",
+        Title = "Which report",
+        Text = text,
+        Order = 1,
+        Included = true,
+        Manual = true,
+        UpdatedBy = ClientId,
+        UpdatedAtUtc = DateTimeOffset.UtcNow
+    };
+
+    /// <summary>
+    /// The real read of a work's report, made projectable: only the facts a
+    /// report needs before it is ready are stood in for, and the wording is
+    /// the work's own stored wording.
+    /// </summary>
+    private sealed class ReadyWithStoredWording(ICaseReportSnapshotSource inner) : ICaseReportSnapshotSource
+    {
+        public async Task<CaseReportFreezeInputs?> GetAsync(
+            Guid caseId,
+            ActionActor actor,
+            CaseWorkSelector work,
+            ReportProjectionReuse? reuse,
+            CancellationToken cancellationToken) =>
+            await inner.GetAsync(caseId, actor, work, reuse, cancellationToken) is { } read
+                ? read with
+                {
+                    Projection = AssessmentReportDraftWebTests.ReadyInput(caseId) with
+                    {
+                        Wording = read.Projection.Wording
+                    }
+                }
+                : null;
     }
 
     private static CaseReportSentEvidenceEntity LinkedSentEvidence(Guid evidenceId, Guid caseId)
