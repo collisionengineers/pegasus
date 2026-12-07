@@ -120,7 +120,7 @@ public static class IntakeMileageReadings
 /// <param name="Unit">Its unit; a figure printed without one is miles.</param>
 /// <param name="Qualifier">A reading, or the document's word for a figure it did not read.</param>
 /// <param name="Picked">Whether staff picked it on Create Case.</param>
-/// <param name="Registration">
+/// <param name="PrintedRegistration">
 /// The registration this reading's own source prints beside it, judged as the
 /// accepted figure's is; null when its source names none or several, or is
 /// the instruction the Case's registration came from.
@@ -132,4 +132,4 @@ public sealed record CreationMileageReading(
     VehicleMileageUnit Unit,
     MileageCandidateQualifier Qualifier,
     bool Picked,
-    string? Registration);
+    string? PrintedRegistration = null);

@@ -1069,12 +1069,21 @@ public sealed class EfCaseWorkspaceStore(
                 request.Completeness
             },
             JsonOptions);
-        // A posted Mileage source line is part of the request: the same key
-        // with another line is not a replay. Without one the material is as
-        // it always was, so replays recorded before the list still match.
-        return CaseOperationReplay.Hash(request.MileageSourceId is { } sourceId
-            ? $"{material}|mileageSourceId:{sourceId:D}"
-            : material);
+        // A posted Mileage source line, and whether the mileage was typed, are
+        // part of the request: the same key with another line, or typed where
+        // it was not, is not a replay. With no line and nothing typed the
+        // material is as it always was, so replays recorded before still match.
+        if (request.MileageTyped)
+        {
+            material += "|mileageTyped";
+        }
+
+        if (request.MileageSourceId is { } sourceId)
+        {
+            material += $"|mileageSourceId:{sourceId:D}";
+        }
+
+        return CaseOperationReplay.Hash(material);
     }
 
     private static bool IsWorkflowEventVersionCollision(DbUpdateException exception) =>

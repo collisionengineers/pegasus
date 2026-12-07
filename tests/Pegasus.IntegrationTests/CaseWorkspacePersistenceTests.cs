@@ -3502,12 +3502,12 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             CreationReceipt(fields, QdosInstructionExtractionPolicy.Key, acceptedMileage), [], null, "PdfContent:instruction");
 
         Assert.Equal(expected, string.Join(';', readings
-            .Select(item => $"{item.DataSourceLabel["PdfContent:".Length..]}={item.Registration}")
+            .Select(item => $"{item.DataSourceLabel["PdfContent:".Length..]}={item.PrintedRegistration}")
             .Order(StringComparer.Ordinal)));
         Assert.All(
             CaseDataSnapshotFactory.CreationMileageReadings(
                 CreationReceipt(fields, "another_instruction", acceptedMileage), [], null, "PdfContent:instruction"),
-            item => Assert.Null(item.Registration));
+            item => Assert.Null(item.PrintedRegistration));
     }
 
     [Fact]
@@ -4463,9 +4463,54 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     /// <summary>
-    /// The Mileage source line is part of a save's replay identity: the same
-    /// operation key with the same line replays; with another line, or none,
-    /// it is a reused key, never the first save's result.
+    /// Correct the registration, then pick a figure kept for the old plate:
+    /// the line is no longer the car's, so the pick is refused as a changed
+    /// Case and nothing is written.
+    /// </summary>
+    [Fact]
+    public async Task AfterTheRegistrationIsCorrectedAnOldPlateLineIsRefused()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var oldPlate = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            AddHeldMileage(context, harness.CaseId, oldPlate, MileageCandidateSource.MotEstimate,
+                Guid.NewGuid().ToString("D"), "estimate", CaseDataCodes.VehicleLookup, "dvsa", 46000, DateTimeOffset.UtcNow);
+            await context.SaveChangesAsync();
+        }
+
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "correct-then-pick-lease");
+        var corrected = await harness.WorkspaceStore.SaveAsync(
+            Request(harness, initial.Version, lease.Token, "correct-plate") with
+            {
+                MileageUnchangedSinceOpen = true,
+                Vehicle = new("BB22 BBB", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            }, CancellationToken.None);
+        Assert.DoesNotContain(
+            await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default),
+            line => line.CandidateId == oldPlate);
+
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            Request(harness, corrected.Version, lease.Token, "pick-old-plate") with
+            {
+                MileageSourceId = oldPlate,
+                MileageUnchangedSinceOpen = true,
+                Vehicle = new("BB22 BBB", null, null, corrected.Data.Vehicle.Mileage.Current is { } figure
+                    ? new(figure.Value, CaseOdometerUnit.Miles, null) : null, null)
+            }, CancellationToken.None));
+
+        Assert.Equal(corrected.Version, (await harness.GetRequiredDataAsync()).Version);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.False(await after.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff"));
+    }
+
+    /// <summary>
+    /// The Mileage source line, and whether the mileage was typed, are part of
+    /// a save's replay identity: the same operation key with the same line
+    /// replays; with another line, none, or the box marked typed, it is a
+    /// reused key, never the first save's result.
     /// </summary>
     [Fact]
     public async Task TheSameKeyWithAnotherMileageSourceIsNotAReplay()
@@ -4491,6 +4536,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             pick with { MileageSourceId = null }, CancellationToken.None));
         await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.WorkspaceStore.SaveAsync(
             pick with { MileageSourceId = Guid.NewGuid() }, CancellationToken.None));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            pick with { MileageTyped = true }, CancellationToken.None));
         await using var after = await harness.Factory.CreateDbContextAsync();
         Assert.Equal(1, await after.WorkMileageCandidates.CountAsync(item => item.WorkId == harness.CaseId
             && item.SourceKind == "Staff"));

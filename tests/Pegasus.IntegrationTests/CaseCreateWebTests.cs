@@ -224,6 +224,45 @@ public sealed partial class CaseCreateWebTests
             && accepted.SourceKind == CaseDataCodes.IntakeEvidence);
     }
 
+    /// <summary>
+    /// A picked kilometre reading keeps its unit whatever word the document
+    /// prints after it: the new Case's mileage, its unit, the staff row and
+    /// the kept reading all say kilometres.
+    /// </summary>
+    [Theory]
+    [InlineData("estimated", "47,000 km estimated")]
+    [InlineData("extrapolated", "47,000 km Extrapolated")]
+    [InlineData("researched", "47,000 km researched on the MOT website")]
+    [InlineData("viewed", "47,000 km Viewed")]
+    [InlineData("provided-by", "47,000 km Provided by the repairing garage")]
+    public async Task APickedKilometreReadingKeepsItsUnitWhateverWordFollowsIt(string word, string printed)
+    {
+        _ = word;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var receipt = await StoreReceiptAsync(factory.Services, TwoReadings(printed), TwoReadingsDraft());
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = "50921";
+        posted["VehicleMileageReading"] = "1";
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var saved = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+
+        Assert.Equal("47000", CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal("kilometres", CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileageUnit));
+        var staff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceKind == "Staff");
+        Assert.Equal(nameof(VehicleMileageUnit.Kilometres), staff.Unit);
+        var kept = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.PickOnly && item.DataSourceLabel == "PdfContent:report.pdf");
+        Assert.Equal(nameof(VehicleMileageUnit.Kilometres), kept.Unit);
+        Assert.Equal(kept.Id, staff.PickedCandidateId);
+    }
+
     [Fact]
     public async Task AnAcceptanceWhosePickNoLongerNamesTheReadingIsRefused()
     {
