@@ -15,13 +15,27 @@ internal sealed class WorkMileageLedger(
 {
     internal List<WorkMileageCandidateEntity> Candidates { get; } = candidates;
 
+    internal static async Task<List<WorkMileageCandidateEntity>> LoadCandidatesAsync(
+        PegasusDbContext context, Guid workId, bool ordered, CancellationToken cancellationToken)
+    {
+        var query = context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId);
+        if (ordered) query = query.OrderBy(item => item.ObservedAtUtc).ThenBy(item => item.Id);
+        var candidates = await query.ToListAsync(cancellationToken);
+        candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
+            && !candidates.Exists(previous => previous.Id == item.Id)));
+        return candidates;
+    }
+
     internal static async Task<WorkMileageLedger> LoadAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
     {
-        var candidates = await context.WorkMileageCandidates.AsNoTracking()
-            .Where(item => item.WorkId == workId).ToListAsync(cancellationToken);
-        candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
-            && !candidates.Exists(previous => previous.Id == item.Id)));
+        var candidates = await LoadCandidatesAsync(context, workId, ordered: false, cancellationToken);
+        return await LoadAsync(context, workId, candidates, cancellationToken);
+    }
+
+    internal static async Task<WorkMileageLedger> LoadAsync(
+        PegasusDbContext context, Guid workId, List<WorkMileageCandidateEntity> candidates, CancellationToken cancellationToken)
+    {
         var ids = candidates.Select(item => item.Id).ToArray();
         var decisions = await context.WorkMileageDecisions.AsNoTracking().Where(item => ids.Contains(item.CandidateId))
             .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
@@ -29,6 +43,12 @@ internal sealed class WorkMileageLedger(
             && !decisions.Exists(previous => previous.Id == item.Id)));
         return new(context, workId, candidates, decisions);
     }
+
+    internal List<WorkMileageDecisionEntity> Decisions => decisions;
+
+    // Some decisions are made against a fixed snapshot, even as new rows are staged.
+    internal void StageCandidate(WorkMileageCandidateEntity candidate) => context.WorkMileageCandidates.Add(candidate);
+    internal void StageDecision(WorkMileageDecisionEntity decision) => context.WorkMileageDecisions.Add(decision);
 
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
         .Where(item => item.CandidateId == candidateId)

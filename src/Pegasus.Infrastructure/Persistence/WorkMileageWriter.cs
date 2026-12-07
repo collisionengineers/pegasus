@@ -128,12 +128,7 @@ internal static class WorkMileageWriter
                 : null;
         var hadStanding = standing is not null;
         var sent = !treatAsUnsent && await WorkMileageSentBoundary.HasSentReportAsync(context, caseId, workId, cancellationToken);
-        var savedCandidates = await context.WorkMileageCandidates.AsNoTracking()
-            .Where(item => item.WorkId == workId)
-            .OrderBy(item => item.ObservedAtUtc).ThenBy(item => item.Id)
-            .ToListAsync(cancellationToken);
-        savedCandidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
-            && !savedCandidates.Exists(existingCandidate => existingCandidate.Id == item.Id)));
+        var savedCandidates = await WorkMileageLedger.LoadCandidatesAsync(context, workId, ordered: true, cancellationToken);
         // Preserve an unmatched current row when another source arrives. Only a
         // work with no candidate records is a pre-ladder work under D14.
         if (field is not null && standing is not null
@@ -168,13 +163,8 @@ internal static class WorkMileageWriter
             }
             savedCandidates.Add(local);
         }
-        var ids = savedCandidates.Select(item => item.Id).ToArray();
-        var outcomes = await context.WorkMileageDecisions.AsNoTracking()
-            .Where(item => ids.Contains(item.CandidateId))
-            .OrderByDescending(item => item.Sequence)
-            .ToListAsync(cancellationToken);
-        outcomes.AddRange(context.WorkMileageDecisions.Local.Where(item => ids.Contains(item.CandidateId)
-            && !outcomes.Exists(existingOutcome => existingOutcome.Id == item.Id)));
+        var ledger = await WorkMileageLedger.LoadAsync(context, workId, savedCandidates, cancellationToken);
+        var outcomes = ledger.Decisions;
         outcomes.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
         var all = new List<WorkMileageCandidate>();
         foreach (var saved in savedCandidates)
@@ -225,7 +215,7 @@ internal static class WorkMileageWriter
                 {
                     continue;
                 }
-                context.WorkMileageDecisions.Add(new()
+                ledger.StageDecision(new()
                 {
                     Id = Guid.NewGuid(), CandidateId = earlier.Id, Sequence = (last?.Sequence ?? 0) + 1,
                     CheckOutcome = last?.CheckOutcome ?? MileageCheckOutcome.NotCheckedYet.ToString(),
@@ -255,7 +245,7 @@ internal static class WorkMileageWriter
                     || (item.Check == MileageCheckOutcome.Passed && item.Unit is not null))
                 && !MotMileagePackage.Agrees(item, candidate, ownMilesPerDay)).ToArray()
             : [];
-        if (reconsiderCandidateId is null) context.WorkMileageCandidates.Add(new()
+        if (reconsiderCandidateId is null) ledger.StageCandidate(new()
         {
             Id = candidate.Id,
             WorkId = workId,
@@ -276,7 +266,7 @@ internal static class WorkMileageWriter
             PolicyKey = offer.PolicyKey,
             PolicyVersion = offer.PolicyVersion
         });
-        context.WorkMileageDecisions.Add(new()
+        ledger.StageDecision(new()
         {
             Id = Guid.NewGuid(), CandidateId = candidate.Id,
             Sequence = (outcomes.Find(item => item.CandidateId == candidate.Id)?.Sequence ?? 0) + 1,
@@ -294,7 +284,7 @@ internal static class WorkMileageWriter
         {
             var previous = outcomes.Find(item => item.CandidateId == conflicting.Id);
             if (previous is null || previous.Decision == "RecordedAfterReportSent") continue;
-            context.WorkMileageDecisions.Add(new()
+            ledger.StageDecision(new()
             {
                 Id = Guid.NewGuid(), CandidateId = conflicting.Id, Sequence = previous.Sequence + 1,
                 CheckOutcome = previous.CheckOutcome, CheckReason = previous.CheckReason,
@@ -314,7 +304,7 @@ internal static class WorkMileageWriter
                 && chosen.Value is not null && chosen.Unit is not null)
             {
                 var last = outcomes.Find(item => item.CandidateId == chosen.Id);
-                context.WorkMileageDecisions.Add(new()
+                ledger.StageDecision(new()
                 {
                     Id = Guid.NewGuid(), CandidateId = chosen.Id, Sequence = (last?.Sequence ?? 0) + 1,
                     CheckOutcome = chosen.Check.ToString(), Decision = "Standing",
@@ -333,7 +323,7 @@ internal static class WorkMileageWriter
         {
             if (decision.Standing is null)
             {
-                RecordEmpty(context, workId, decision.Reason, offer.RecordedAtUtc ?? offer.ObservedAtUtc);
+                ledger.RecordEmpty(decision.Reason, offer.RecordedAtUtc ?? offer.ObservedAtUtc);
                 if (hadStanding && !sent && !staffCleared)
                 {
                     ClearSystem(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer);
@@ -348,7 +338,7 @@ internal static class WorkMileageWriter
         if (standing is { Id: var previousId } && previousId != Guid.Empty && previousId != decision.Standing?.Id
             && !conflictingPhotos.Any(item => item.Id == previousId))
         {
-            context.WorkMileageDecisions.Add(new()
+            ledger.StageDecision(new()
             {
                 Id = Guid.NewGuid(), CandidateId = previousId,
                 Sequence = (outcomes.Find(item => item.CandidateId == previousId)?.Sequence ?? 0) + 1,
