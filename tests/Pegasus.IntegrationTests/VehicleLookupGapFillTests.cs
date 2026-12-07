@@ -2602,7 +2602,7 @@ public sealed class VehicleLookupGapFillTests
     }
 
     [Theory]
-    [InlineData("no-history", false, "CannotCheck", "CannotCheck", "UncheckedDashboard", null, null, null)]
+    [InlineData("no-history", false, "CannotCheck", "CannotCheck", "NotAReading", null, null, null)]
     [InlineData("both-fail", true, "Failed", "Failed", "LowerRank", 99000L, 100300L, "100000")]
     public async Task UnknownUnitDashboardRetainsItsExactCheckAndCaseState(
         string scenario, bool hasMot, string outcome, string verdict, string reason,
