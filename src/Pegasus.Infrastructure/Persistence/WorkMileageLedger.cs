@@ -107,6 +107,46 @@ internal sealed class WorkMileageLedger(
             row.Registration, qualifier, check, row.ArrivedWithInstruction, row.PickOnly);
     }
 
+    internal static bool MatchesAccepted(CaseDataFieldEntity field, VehicleMileageUnit? unit, WorkMileageCandidateEntity row)
+    {
+        if (row.PickOnly || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+            || row.Value != value || WorkMileageWriter.ParseUnit(row.Unit) != unit) return false;
+        if (WorkMileageWriter.IsStaffConfirmed(field)) return row.SourceKind == nameof(MileageCandidateSource.Staff);
+        return row.SourceIdentity == field.SourceIdentity
+            && (row.DataSourceKind is null || row.DataSourceKind == field.SourceKind);
+    }
+
+    internal WorkMileageCandidateEntity? FindStanding(CaseDataFieldEntity? field, VehicleMileageUnit? unit)
+    {
+        if (field is null) return null;
+        var matches = Candidates.FindAll(row => MatchesAccepted(field, unit, row));
+        if (WorkMileageWriter.IsStaffConfirmed(field))
+        {
+            return matches.Where(row => Latest(row.Id)?.Decision == "Standing")
+                .OrderByDescending(row => Latest(row.Id)!.DecidedAtUtc).FirstOrDefault();
+        }
+        return matches.FindLast(row => Latest(row.Id) is { } latest && WorkMileageWriter.EligibleForSelection(latest))
+            ?? matches.FindLast(static _ => true);
+    }
+
+    // A re-read of the picked document represents the same line only when
+    // its latest figure and unit are unchanged. A changed figure stays separate.
+    internal WorkMileageCandidateEntity? ResolvePickedSource(Guid candidateId)
+    {
+        var picked = Candidates.Find(item => item.Id == candidateId);
+        if (picked is null || picked.SourceKind != nameof(MileageCandidateSource.Document)
+            || picked.PickOnly || Latest(picked.Id) is not { Decision: "Replaced", DecisionReason: "ReaderVersionChanged" }) return picked;
+        var latest = Candidates.Where(item => !item.PickOnly && item.SourceKind == picked.SourceKind
+                && item.SourceIdentity == picked.SourceIdentity && item.PolicyKey == picked.PolicyKey
+                && item.DataSourceLabel == picked.DataSourceLabel
+                && Latest(item.Id) is { } decision && decision.Decision != "Withdrawn"
+                && !(decision.Decision == "Replaced" && decision.DecisionReason == "ReaderVersionChanged"))
+            .OrderByDescending(item => Latest(item.Id)!.DecidedAtUtc)
+            .ThenByDescending(item => item.ObservedAtUtc).FirstOrDefault();
+        return latest is not null && latest.Value == picked.Value
+            && WorkMileageWriter.ParseUnit(latest.Unit) == WorkMileageWriter.ParseUnit(picked.Unit) ? latest : picked;
+    }
+
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
         .Where(item => item.CandidateId == candidateId)
         .OrderByDescending(item => item.Sequence).FirstOrDefault();
@@ -134,8 +174,12 @@ internal sealed class WorkMileageLedger(
     {
         var ledger = new WorkMileageLedger(context, snapshot.WorkId, [], []);
         Guid? pickedId = null;
+        var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var readingIndex = 0;
         foreach (var reading in readings ?? [])
         {
+            var occurrence = string.Create(CultureInfo.InvariantCulture, $"pick-only:{readingIndex++}");
+            if (string.Equals(occurrence, field?.PolicyKey, StringComparison.Ordinal)) occurrence += ":reading";
             var id = Guid.NewGuid();
             if (reading.Picked) pickedId = id;
             var hasExtractionPolicy = !string.IsNullOrWhiteSpace(snapshot.ExtractionPolicyKey)
@@ -148,9 +192,9 @@ internal sealed class WorkMileageLedger(
                 Rank = WorkMileagePolicy.GetRank(MileageCandidateSource.Document),
                 SourceIdentity = snapshot.OriginIntakeReceiptId!.Value.ToString("D"),
                 DataSourceKind = reading.DataSourceKind, DataSourceLabel = reading.DataSourceLabel,
-                Occurrence = policyKey, Value = reading.Value, Unit = reading.Unit.ToString(),
+                Occurrence = occurrence, Value = reading.Value, Unit = reading.Unit.ToString(),
                 ObservedAtUtc = snapshot.OriginReceivedAtUtc ?? now, Qualifier = reading.Qualifier.ToString(),
-                Registration = printedRegistration, ArrivedWithInstruction = true, PickOnly = true,
+                Registration = reading.PrintedRegistration, ArrivedWithInstruction = true, PickOnly = true,
                 PolicyKey = policyKey, PolicyVersion = policyVersion
             });
             ledger.AppendNext(id, new()
@@ -159,7 +203,6 @@ internal sealed class WorkMileageLedger(
                 DecisionReason = MileageDecisionReason.None.ToString(), DecidedAtUtc = now
             });
         }
-        var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         if (field is null || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
         {
             ledger.RecordEmpty(MileageDecisionReason.NoCandidate, now);
@@ -247,7 +290,8 @@ internal sealed class WorkMileageLedger(
         {
             var id = existing.Id;
             var last = ledger.Latest(id);
-            if (last?.Decision != "Standing") continue;
+            if (last?.Decision != "Standing"
+                && !(existing.SourceKind == nameof(MileageCandidateSource.Staff) && last?.Decision == "Held")) continue;
             ledger.AppendNext(id, new()
             {
                 CheckOutcome = last.CheckOutcome,

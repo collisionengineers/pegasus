@@ -63,7 +63,8 @@ internal static class WorkMileageSources
             .Select(item => item.Candidate)
             .FirstOrDefault();
         return standing is null ? null
-            : standing.SourceKind == nameof(MileageCandidateSource.Staff) ? standing.PickedCandidateId
+            : standing.SourceKind == nameof(MileageCandidateSource.Staff)
+                ? standing.PickedCandidateId is { } pickedId ? ledger.ResolvePickedSource(pickedId)?.Id : null
             : standing.Id;
     }
 

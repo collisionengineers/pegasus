@@ -132,12 +132,10 @@ internal static class WorkMileageWriter
         // Preserve an unmatched current row when another source arrives. Only a
         // work with no candidate records is a pre-ladder work under D14.
         if (field is not null && standing is not null
-            && !savedCandidates.Any(item => item.SourceIdentity == field.SourceIdentity
-                && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind)))
+            && !savedCandidates.Any(item => WorkMileageLedger.MatchesAccepted(field, standing.Unit, item)))
         {
             var local = context.WorkMileageCandidates.Local.FirstOrDefault(item => item.WorkId == workId
-                && item.SourceIdentity == field.SourceIdentity && item.Value == standing.Value
-                && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
+                && WorkMileageLedger.MatchesAccepted(field, standing.Unit, item));
             if (local is null)
             {
                 var sourceTime = await ExistingSourceTimeAsync(context, workId, field, offer.RecordedAtUtc ?? offer.ObservedAtUtc, cancellationToken);
@@ -176,14 +174,8 @@ internal static class WorkMileageWriter
         }
         if (field is not null && standing is not null)
         {
-            var matches = savedCandidates.FindAll(item => item.SourceIdentity == field.SourceIdentity
-                && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
-            var retained = matches.FindLast(item => all.Exists(eligible => eligible.Id == item.Id))
-                ?? matches.FindLast(static _ => true);
-            if (retained is not null)
-            {
-                standing = all.Find(item => item.Id == retained.Id);
-            }
+            var retained = ledger.FindStanding(field, standing.Unit);
+            if (retained is not null) standing = all.Find(item => item.Id == retained.Id);
         }
         var staffUnitField = fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && IsStaffConfirmed(item));
@@ -348,7 +340,7 @@ internal static class WorkMileageWriter
         void ClearSystem(string name, string type)
         {
             var confirmed = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
-            if (name == CaseDataFieldNames.VehicleMileageUnit && confirmed is not null && IsStaffConfirmed(confirmed))
+            if (confirmed is not null && IsStaffConfirmed(confirmed))
             {
                 return;
             }
@@ -496,13 +488,18 @@ internal static class WorkMileageWriter
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(
             context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken);
         var acceptedAtCorrection = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var unitAtCorrection = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        var acceptedUnitAtCorrection = string.IsNullOrWhiteSpace(unitAtCorrection) ? VehicleMileageUnit.Miles : ParseUnit(unitAtCorrection);
+        // Resolve a pick before this correction withdraws old-plate candidates.
+        var pickLedger = await WorkMileageLedger.LoadAsync(context, snapshot.WorkId, allCandidates, cancellationToken);
+        var standingAtCorrection = pickLedger.FindStanding(acceptedAtCorrection, acceptedUnitAtCorrection);
+        var pickedAtCorrection = standingAtCorrection?.PickedCandidateId is { } pickedId
+            ? pickLedger.ResolvePickedSource(pickedId) : null;
         foreach (var candidate in candidates)
         {
             if ((sent && acceptedAtCorrection is not null
                     && candidate.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
-                    && candidate.SourceIdentity == acceptedAtCorrection.SourceIdentity
-                    && candidate.Value?.ToString(CultureInfo.InvariantCulture) == acceptedAtCorrection.Value
-                    && (candidate.DataSourceKind is null || candidate.DataSourceKind == acceptedAtCorrection.SourceKind))
+                    && WorkMileageLedger.MatchesAccepted(acceptedAtCorrection, acceptedUnitAtCorrection, candidate))
                 || string.IsNullOrWhiteSpace(candidate.Registration)
                 || !string.Equals(WorkMileagePolicy.NormalizeRegistration(candidate.Registration), WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal))
             {
@@ -531,11 +528,8 @@ internal static class WorkMileageWriter
         // The staff row must not protect a pick for the old car.
         if (staffMileage is not null && !CaseDataFieldValues.IsCleared(staffMileage))
         {
-            var pickLedger = await WorkMileageLedger.LoadAsync(context, snapshot.WorkId, allCandidates, cancellationToken);
-            var staffPick = allCandidates.Find(item => item.SourceKind == nameof(MileageCandidateSource.Staff)
-                && item.PickedCandidateId is not null && pickLedger.Latest(item.Id)?.Decision == "Standing");
-            var picked = staffPick?.PickedCandidateId is { } pickedId
-                ? allCandidates.Find(item => item.Id == pickedId) : null;
+            var staffPick = standingAtCorrection;
+            var picked = pickedAtCorrection;
             if (picked is not null && !string.IsNullOrWhiteSpace(picked.Registration)
                 && string.Equals(WorkMileagePolicy.NormalizeRegistration(picked.Registration),
                     WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal))
@@ -593,9 +587,7 @@ internal static class WorkMileageWriter
         {
             var accepted = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
             WorkMileageCandidateEntity[] matching = accepted is null ? [] : candidates.Where(item =>
-                item.SourceIdentity == accepted.SourceIdentity
-                && item.Value?.ToString(CultureInfo.InvariantCulture) == accepted.Value
-                && (item.DataSourceKind is null || item.DataSourceKind == accepted.SourceKind)).ToArray();
+                WorkMileageLedger.MatchesAccepted(accepted, acceptedUnitAtCorrection, item)).ToArray();
             if (staffMileage is null && matching.Length > 0 && matching.All(item =>
                 !item.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(item.Registration)

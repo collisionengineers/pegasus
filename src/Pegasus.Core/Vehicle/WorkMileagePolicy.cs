@@ -12,6 +12,9 @@ public static class WorkMileagePolicy
         ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(agrees);
 
+        // A reading retained only for selection cannot stand or affect a decision.
+        if (state.Standing?.PickOnly == true) state = state with { Standing = null };
+
         // D15: "If staff deliberately empty the Mileage box, the system does not refill it".
         if (state.StaffCleared && !state.StaffAction)
         {

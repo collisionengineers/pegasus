@@ -65,6 +65,11 @@ internal static class WorkMileageRejudge
         var history = ledger.Decisions;
         history.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
 
+        // Match the accepted figure before rechecking resets inferred photo units.
+        var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
+        var currentUnit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
+        var retained = ledger.FindStanding(current, string.IsNullOrWhiteSpace(currentUnit)
+            ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(currentUnit));
         var candidates = new List<WorkMileageCandidate>();
         var recordedAfterSent = new List<WorkMileageCandidate>();
         var checks = new Dictionary<Guid, MotMileageRangeCheck>();
@@ -135,10 +140,6 @@ internal static class WorkMileageRejudge
             else candidates.Add(candidate);
         }
 
-        var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
-        var currentUnit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
-        var retained = current is null ? null : stored.FindLast(item => item.SourceIdentity == current.SourceIdentity
-            && item.Value?.ToString(CultureInfo.InvariantCulture) == current.Value);
         var standing = retained is null ? null : candidates.Find(item => item.Id == retained.Id);
         // A pre-ladder value has no ledger row to rejudge. Leave it in place
         // until an arriving candidate creates its ledger through OfferAsync.
@@ -173,6 +174,10 @@ internal static class WorkMileageRejudge
             checks.TryGetValue(candidate.Id, out var check);
             var status = previous.Decision == "RecordedAfterReportSent" ? previous.Decision
                 : decision.Standing?.Id == candidate.Id ? "Standing" : "Held";
+            var decisionReason = candidate.Source == MileageCandidateSource.Staff
+                && decision.Standing?.Id == candidate.Id
+                && stored.Find(item => item.Id == candidate.Id)?.PickedCandidateId is not null
+                    ? MileageDecisionReason.StaffPicked.ToString() : decision.Reason.ToString();
             var missingHistory = unavailableChecks.Contains(candidate.Id);
             var pending = pendingChecks.Contains(candidate.Id);
             var checkObservation = missingHistory || pending ? null : check is null ? previous.ObservationId : observationId;
@@ -184,7 +189,7 @@ internal static class WorkMileageRejudge
                 : ambiguousUnit || failedUnknownUnit ? Pegasus.Core.ImageIntake.DashboardDeclineReason.AmbiguousUnit.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
             var floor = missingHistory || pending ? null : check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
             var ceiling = missingHistory || pending ? null : check?.CeilingMiles ?? (check is null ? previous.CeilingMiles : null);
-            if (previous.Decision == status && previous.DecisionReason == decision.Reason.ToString()
+            if (previous.Decision == status && previous.DecisionReason == decisionReason
                 && previous.CheckOutcome == candidate.Check.ToString()
                 && previous.ObservationId == checkObservation && previous.CheckVerdict == verdict
                 && previous.CheckReason == reason && previous.FloorMiles == floor && previous.CeilingMiles == ceiling) continue;
@@ -193,7 +198,7 @@ internal static class WorkMileageRejudge
                 Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = previous.Sequence + 1,
                 CheckOutcome = candidate.Check.ToString(), CheckVerdict = verdict, CheckReason = reason,
                 FloorMiles = floor, CeilingMiles = ceiling, ObservationId = checkObservation,
-                Decision = status, DecisionReason = decision.Reason.ToString(), DecidedAtUtc = now
+                Decision = status, DecisionReason = decisionReason, DecidedAtUtc = now
             });
         }
 
