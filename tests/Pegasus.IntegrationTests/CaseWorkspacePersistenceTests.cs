@@ -3392,6 +3392,11 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var oldRows = snapshot.Fields.Where(item => item.FieldName is CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit).ToArray();
         context.CaseDataFields.RemoveRange(oldRows);
         foreach (var row in oldRows) snapshot.Fields.Remove(row);
+        var oldCandidates = await context.WorkMileageCandidates.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        var oldIds = oldCandidates.Select(item => item.Id).ToArray();
+        context.WorkMileageDecisions.RemoveRange(await context.WorkMileageDecisions.Where(item => oldIds.Contains(item.CandidateId)).ToListAsync());
+        context.WorkMileageCandidates.RemoveRange(oldCandidates);
+        await context.SaveChangesAsync();
         var reading = new WorkMileageCandidateEntity
         {
             Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
