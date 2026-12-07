@@ -11,12 +11,14 @@ using Pegasus.Core.Workflow;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// Creates the Audit work of an Inspection + Audit Case in one transaction
-/// under the Case's workflow lock: the Audit work row, the Inspection report's approval and sent
+/// Creates the Audit work of an Inspection + Audit Case or a standalone Audit
+/// Case (Original engineer report workflow) in one transaction under the Case's
+/// workflow lock: the Audit work row, the primary report's approval and sent
 /// evidence moved onto the primary work, the Case back in Report preparation
-/// with its Engineers, the <c>a.</c> Audit reference, a full copy of the
-/// primary work's data into the Audit work, and the custody work that creates
-/// the Audit's <c>a.</c> folder. Replays return the committed result.
+/// with its Engineers, the <c>a.</c> or <c>ap.</c> Audit reference, a copy of
+/// the primary work's data into the Audit work (excluding third-party
+/// <c>original_report.*</c> fields), and the custody work that creates the
+/// Audit's subfolder. Replays return the committed result.
 /// </summary>
 public sealed class EfCreateAuditStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
@@ -102,19 +104,23 @@ public sealed class EfCreateAuditStore(
             .Where(item => item.CaseId == request.CaseId)
             .ToListAsync(cancellationToken);
         // The one Create audit rule, asked of what this transaction read: never
-        // from Held or a closed disposition, whether the Inspection report
-        // was sent does not matter, and the Claim Source's own rule last.
+        // from Held or a closed disposition, whether the primary report was
+        // sent does not matter, and the Claim Source's own rule last (for
+        // Inspection + Audit Cases only, matching the read-side gate).
+        var caseType = CaseTypeCodes.Parse(caseEntity.Type);
+        var auditWorkflow = PrincipalAuditWorkflowPolicy.Parse(caseEntity.AuditWorkflow);
         var primaryWorkId = works.SingleOrDefault(item => item.Kind == CaseWorkKinds.Primary)?.Id;
-        var limit = primaryWorkId is { } inspectionWorkId
+        var limit = caseType == CaseType.InspectionAndAudit && primaryWorkId is { } inspectionWorkId
             ? await EfCaseAuditLimit.ReadAsync(context, inspectionWorkId, cancellationToken)
             : null;
         if (AuditPolicy.Refusal(
-                CaseTypeCodes.Parse(caseEntity.Type),
+                caseType,
                 Enum.Parse<CaseLifecycleState>(workflow.State),
                 workflow.ArchivedAtUtc is not null,
                 works.Any(item => item.Kind == CaseWorkKinds.Audit),
                 workflow.AssignedEngineerId is not null,
-                limit) is { } refusal)
+                limit,
+                auditWorkflow) is { } refusal)
         {
             throw new AuditCreationException(request.CaseId, refusal, limit);
         }
@@ -170,6 +176,10 @@ public sealed class EfCreateAuditStore(
         var opened = AuditPolicy.OpenedFieldPaths(resets);
 
         await CopyDataAsync(context, primary.Id, auditWork.Id, cancellationToken);
+        var reconsiderMileage = await WorkMileageCandidateCopier.CopyAsync(context, primary.Id, auditWork.Id, cancellationToken);
+        var auditData = context.CaseDataSnapshots.Local.Single(item => item.WorkId == auditWork.Id);
+        await WorkMileageWriter.ReconsiderAsync(context, caseEntity.Id, auditWork.Id, auditData.Fields,
+            reconsiderMileage, now, cancellationToken);
         await CopyAssessmentFieldsAsync(
             context, primary.Id, auditWork.Id, opened, resets.OpenValuation, cancellationToken);
         await CopySpecificationsAsync(context, primary.Id, auditWork.Id, resets.OpenRepairSpec, cancellationToken);
@@ -304,7 +314,8 @@ public sealed class EfCreateAuditStore(
 
     /// <summary>
     /// The assessment fields: fee, damage, decisions and report switches
-    /// included, except the paths the Audit starts without.
+    /// included, except the paths the Audit starts without and third-party
+    /// <c>original_report.*</c> facts (which belong to the primary work alone).
     /// </summary>
     private static async Task CopyAssessmentFieldsAsync(
         PegasusDbContext context,
@@ -317,7 +328,9 @@ public sealed class EfCreateAuditStore(
         var fields = await context.CaseAssessmentFields.AsNoTracking()
             .Where(item => item.WorkId == sourceWorkId)
             .ToListAsync(cancellationToken);
-        foreach (var field in fields.Where(item => !openedPaths.Contains(item.FieldPath)))
+        foreach (var field in fields.Where(item =>
+                     !openedPaths.Contains(item.FieldPath)
+                     && !AssessmentVocabulary.IsOriginalReportPath(item.FieldPath)))
         {
             if (skipValuationCommentaryFill
                 && IsValuationCommentaryFill(field))
@@ -475,6 +488,7 @@ public sealed class EfCreateAuditStore(
                 Mileage = source.Mileage,
                 RetailValue = source.RetailValue,
                 TradeValue = source.TradeValue,
+                PricedAtFetchId = source.PricedAtFetchId,
                 RecordedBy = source.RecordedBy,
                 RecordedAtUtc = source.RecordedAtUtc,
                 LastEditedBy = source.LastEditedBy,

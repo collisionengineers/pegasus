@@ -543,7 +543,7 @@ public sealed class EfCaseQueryStore(
 
         var summary = MapSearchItem(await SearchRows(context)
             .SingleAsync(item => item.CaseId == caseId, cancellationToken), timeProvider.GetUtcNow());
-        return await WithAuditLimitAsync(
+        return await WithAuditFactsAsync(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),
@@ -551,14 +551,47 @@ public sealed class EfCaseQueryStore(
     }
 
     /// <summary>
-    /// The Claim Source's Audit reports rule, for the one Case it can apply to:
-    /// an Inspection + Audit Case with no Audit yet.
+    /// The Claim Source's Audit reports rule (Inspection + Audit Cases with no
+    /// Audit yet) and the primary outcome cells an unpaired PCH standalone
+    /// Audit Case needs for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>.
     /// </summary>
-    private static async Task<CaseSectionFrame> WithAuditLimitAsync(
-        PegasusDbContext context, CaseSectionFrame frame, CancellationToken cancellationToken) =>
-        frame.Summary.CaseType == CaseType.InspectionAndAudit && frame.Works is { HasAudit: false } works
-            ? frame with { AuditLimit = await EfCaseAuditLimit.ReadAsync(context, works.Primary.Id, cancellationToken) }
-            : frame;
+    private static async Task<CaseSectionFrame> WithAuditFactsAsync(
+        PegasusDbContext context, CaseSectionFrame frame, CancellationToken cancellationToken)
+    {
+        if (frame.Works is not { HasAudit: false } works)
+        {
+            return frame;
+        }
+
+        if (frame.Summary.CaseType == CaseType.InspectionAndAudit)
+        {
+            frame = frame with
+            {
+                AuditLimit = await EfCaseAuditLimit.ReadAsync(context, works.Primary.Id, cancellationToken)
+            };
+        }
+
+        if (string.Equals(frame.Summary.Principal, "PCH", StringComparison.OrdinalIgnoreCase)
+            && frame.Summary.CaseType == CaseType.Audit
+            && frame.Workflow.AuditWorkflow == AuditWorkflowKind.OriginalEngineerReport)
+        {
+            var outcomes = await context.CaseAssessmentFields.AsNoTracking()
+                .Where(field => field.WorkId == works.Primary.Id
+                    && (field.FieldPath == AssessmentVocabulary.OriginalReportOutcome
+                        || field.FieldPath == AssessmentVocabulary.Outcome))
+                .Select(field => new { field.FieldPath, field.Value })
+                .ToListAsync(cancellationToken);
+            frame = frame with
+            {
+                PrimaryOriginalReportOutcome = outcomes
+                    .SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.OriginalReportOutcome)?.Value,
+                PrimaryAssessmentOutcome = outcomes
+                    .SingleOrDefault(item => item.FieldPath == AssessmentVocabulary.Outcome)?.Value
+            };
+        }
+
+        return frame;
+    }
 
     /// <summary>
     /// The first-response frame excludes every lazily mounted body. Documents
@@ -630,7 +663,7 @@ public sealed class EfCaseQueryStore(
     {
         var summary = MapSearchItem(await SearchRows(context)
             .SingleAsync(item => item.CaseId == caseId, cancellationToken), timeProvider.GetUtcNow());
-        var frame = await WithAuditLimitAsync(
+        var frame = await WithAuditFactsAsync(
             context,
             CreateSectionFrame(
                 summary, workflow, await CaseWorkScope.LoadSetAsync(context, caseId, cancellationToken)),

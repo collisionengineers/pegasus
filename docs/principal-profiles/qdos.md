@@ -33,7 +33,7 @@ context, no desk noise) is owned by the Mail pages and
 
 Owner:
 `src/Pegasus.Core/Intake/Classification/PrincipalMailClassificationPolicy.cs`
-(`principal_mail_classification`, Version 10).
+(`principal_mail_classification`, Version 11).
 
 Built **only on operator-guaranteed generated tells**, matched
 case-sensitively (the casing is part of the tell — a human sentence mentioning
@@ -135,9 +135,10 @@ Mapping proved on the corpus: `ENGINEER NOTIFICATION` → Inspection;
 (provable from the instruction letter alone, with no third-party report
 attached to the email — operator-confirmed on EREF10);
 `AUDIT REPORT NOTIFICATION` → Audit. Missing or ambiguous standalone Audit
-evidence withholds the Audit Case/PO allocation. Once the original report and
-its assessment satisfy that gate, the allocated Case/PO uses the `a.` prefix;
-the assessment remains a separate Case fact.
+evidence does not withhold the Audit Case/PO: the type alone gives it the `a.`
+prefix, and the missing original report is a Case requirement
+([cases](../product/cases.md)). Where the mail gives an assessment, it is a
+separate Case fact.
 
 ## 4. Case association — linking mail to an existing case
 
@@ -193,13 +194,18 @@ QDOS grammar (policy):
 - **Third-party guard**: `GuardedPrefixes = ["TP"]` on every field — the
   letters' `TP Vehicle:` / `TP Registration:` / `TP Representative Name:` rows
   never feed the claimant's fields.
-- **Report-sourced facts**: a document that names itself a report in its
-  retained file name (`Bodyshopreport…`, `EngineersReport…`) contributes its
-  own grammar, rewritten as labelled lines: the report's `Vehicle:` line (cut
-  at neighbouring `Colour:`/`Speedo:`/`Reg No:`/`Reg:` columns) becomes
-  `Our Client's Vehicle: …`; a `Speedo:` line contributes mileage **only when
-  it carries digits**. Appended after all content, so **the instruction letter
-  always outranks the report**.
+- **Report-sourced facts**: every document sent with the instruction,
+  whatever its file name, contributes its own grammar, rewritten as labelled
+  lines: a `Vehicle:` line (cut at neighbouring `Colour:`/`Speedo:`/`Reg No:`/
+  `Reg:` columns) becomes `Our Client's Vehicle: …`, and a mileage comes from
+  a `Speedo:` column or an `Odometer`, `Mileage:`, `Current Mileage` (the
+  claimant form's own figure, after its other column's `Yes` or `No`) or
+  `Actual Mileage:` line where it is a reading. Our own report contributes no
+  mileage. The rules are owned by
+  [principals](../product/principals.md#mileage-where-it-is-and-how-it-is-identified)
+  and [vehicle checks](../product/vehicle-checks-and-valuations.md#what-fills-the-case-mileage).
+  Appended after all content, so **the instruction letter always outranks the
+  report**.
 - **Accident circumstances**: the paragraph after the letter's prompt line
   ("…check the damage for consistency with the following accident
   circumstances?"), terminated at the next block (`Damage Area`,

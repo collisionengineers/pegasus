@@ -76,7 +76,9 @@ recorded on the receipt.
 - A scanned document page keeps no image and goes to Azure Document
   Intelligence `prebuilt-layout`, called by the Worker only.
 - Photograph pages, readable pages, corrupt, encrypted and non-renderable
-  input are never sent. Ordinary images are never OCR'd.
+  input and ordinary images are never sent for document OCR.
+- The switched-off dashboard reader runs locally in background work for photographs arriving on a Case or linked to it while the reader is enabled; it records a per-picture reading or decline and whether the picture was labelled as a dashboard. Enabling it does not scan photographs already on Cases. It sends no photograph to the document OCR provider.
+- A dashboard photograph has a 60-second reading limit. A native model call cannot be interrupted, so the limit is enforced between stages and when the call returns; an overrun result is discarded and recorded as timed out.
 - Every scanned page on a mailbox, manual-upload or Principal API receipt is
   OCR'd, one operation per retained PDF, whether or not the Principal is
   already known. Automation sources are not OCR'd.
@@ -143,6 +145,10 @@ for it, never from its file name:
 - A document a report signature claims stays Instruction, and an Audatex
   report that prints its assessment number stays Instruction for the Worker
   to type by its header.
+- Recognising an Audaglass report changes no filed type: its signature takes
+  no part in filing, so an Audaglass report that lists its photographs by
+  file name is Other by the photo sheet rule, and any other stays
+  Instruction.
 
 A file imported from where it already sits in Case Files keeps its type.
 
@@ -165,7 +171,8 @@ External estimate, and a header that cannot be read leaves the type as filed.
   "Estimate read: <file>" with the types set in its before and after. It
   waits while a member of staff is editing the Case, and records nothing on a
   closed or archived Case.
-- The same reading fills an empty mileage and VIN; see
+- The same reading fills an empty VIN and offers its mileage to the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); see
   [estimates](estimates.md).
 
 ### Changing a type
@@ -214,10 +221,21 @@ Case's Audit report document.
 - A standalone Audit's original report identified at intake is filed as the
   Audit report when the Case is created.
 - The reading fills the Original report cells
-  ([case-workspace](case-workspace.md)). When the report states a mileage and
-  the Case has none, it is stored as the Case mileage sourced to the report
-  and moves the Case on as a lookup would. A mileage the Case holds is never
-  replaced.
+  ([case-workspace](case-workspace.md)). A mileage the report states is a
+  document figure sourced to the report, placed by the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); one it fills moves the Case on as a lookup
+  would.
+- A total-loss title is the report's own verdict: the Connexus and Exclusive
+  narrative reports that print "Total Loss Report", with its "Cat" annotation,
+  as the report's own heading are engineer reports, and their Original report
+  outcome comes from that title line (operator, 7 December 2026: "we should be
+  reading these reports for outcome, yes") — never from a repair cost, a
+  percentage of pre-accident value, or a body that cites an earlier total-loss
+  report. A document that only mentions a title in prose — an instruction
+  letter awaiting the report — is not the report. The salvage category the
+  title or the SALVAGE paragraph prints is kept on the reading's record of the
+  report; a vehicle history that records or quotes an earlier category is not
+  the report's.
 - A Garage authorisation and invoice Audit has no original report.
 
 ## Custody in Box

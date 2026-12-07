@@ -58,7 +58,7 @@ public sealed partial class DetailsModel
     /// <summary>
     /// The market research submitted to the Case from Pegasus Desktop, newest
     /// first: the section's market research space (issue 2166). It is the
-    /// Case's, so both views of an Inspection + Audit Case show it. It is read
+    /// Case's, so both views of a Case with its Audit show it. It is read
     /// where the section's body is drawn, on the page and as a mounted section,
     /// and not for a commit's answer, which draws no section body.
     /// </summary>
@@ -504,11 +504,43 @@ public sealed partial class DetailsModel
     private static ValuationCalculationSelection? ChosenCalculation(
         ValuationSelectionForm? selection,
         GuideEntryForm[] guideEntries,
-        IReadOnlyList<CaseValuation> recorded)
+        IReadOnlyList<CaseValuation> recorded,
+        string? engineerValueBox)
     {
         if (selection is null)
         {
             return null;
+        }
+
+        // A Manual figure typed and cleared again in one edit, on a Case with
+        // no typed card recorded, is no figure and no decision: the save is as
+        // if the box had never been touched. Once a typed card is recorded, a
+        // cleared box takes the recorded card's path below.
+        if (selection.GuideValuationId == Guid.Empty
+            && selection.GuideSource == ValuationSource.ManualMarketResearch
+            && !recorded.Any(card => card.Details.Source == ValuationSource.ManualMarketResearch)
+            && string.IsNullOrWhiteSpace(
+                guideEntries.FirstOrDefault(entry => entry.Source == ValuationSource.ManualMarketResearch)?.RetailValue))
+        {
+            return null;
+        }
+
+        // Typing a figure on the market research card's Manual side is the
+        // decision to use it (operator, 5 December 2026: "if the user enters a
+        // market research value here that goes in the engineers value (with
+        // any deductions or additions etc)"). A typed figure this save records
+        // is the basis unless a card was chosen by a click in the same save;
+        // without script, no click is posted, so the typed figure is used.
+        // Without script the Engineer's Value is typed: a box left blank stays
+        // blank, so no calculation is recorded into it.
+        if (!selection.Use
+            && !string.IsNullOrWhiteSpace(engineerValueBox)
+            && GuideEntriesToRecord(guideEntries, recorded)
+                .Any(entry => entry.Source == ValuationSource.ManualMarketResearch && entry.RetailValue > 0m))
+        {
+            selection.GuideValuationId = Guid.Empty;
+            selection.GuideSource = ValuationSource.ManualMarketResearch;
+            return selection.ToSelection();
         }
 
         // The basis card: a recorded one by its identity, or the source's
@@ -524,7 +556,7 @@ public sealed partial class DetailsModel
             }
             source = basis.Details.Source;
         }
-        else if (selection.GuideSource is { } chosen && ValuationSources.IsGuide(chosen))
+        else if (selection.GuideSource is { } chosen && ValuationSources.IsTypedCard(chosen))
         {
             source = chosen;
             basis = recorded
@@ -718,6 +750,14 @@ public sealed partial class DetailsModel
         public string? RetailValue { get; set; }
 
         public string? TradeValue { get; set; }
+
+        /// <summary>
+        /// The answered ask Get valuation returned with the figures now in the
+        /// boxes; empty when the figures were typed or not fetched in this edit.
+        /// The save stores it on the card only while the boxes still hold the
+        /// figures that ask gave.
+        /// </summary>
+        public Guid? PricedAtFetchId { get; set; }
     }
 
     /// <summary>
@@ -754,9 +794,13 @@ public sealed partial class DetailsModel
                 null,
                 Box(form.RetailValue, value => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture)),
                 Box(form.TradeValue, value => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture)),
-                ParseGuideMonth(form.GuideMonth));
+                ParseGuideMonth(form.GuideMonth),
+                form.PricedAtFetchId);
             // A card carries no mileage, so one a card recorded earlier is no difference.
-            if (ValuationPolicy.FindReplaced(details, recorded) is { } replaced
+            // A card whose figures a new ask just returned still goes on, so the save
+            // can store which ask priced it.
+            if (form.PricedAtFetchId is null
+                && ValuationPolicy.FindReplaced(details, recorded) is { } replaced
                 && ValuationPolicy.IsUnchanged(details with { Mileage = replaced.Details.Mileage }, replaced.Details))
             {
                 continue;
@@ -862,7 +906,8 @@ public sealed partial class DetailsModel
                     status = "ok",
                     retail = quote.RetailValue.ToString("0.00", CultureInfo.InvariantCulture),
                     trade = quote.TradeValue.ToString("0.00", CultureInfo.InvariantCulture),
-                    guideMonth = quote.GuideMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture)
+                    guideMonth = quote.GuideMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                    answerId = quote.AnswerId
                 });
             }
         }

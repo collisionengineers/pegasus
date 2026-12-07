@@ -5,6 +5,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
+using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -207,6 +208,20 @@ internal static class CaseDataSnapshotFactory
         }
         AddAcceptedDeadline(snapshot, receipt, request, acceptedAtUtc);
         return snapshot;
+    }
+
+    internal static string? PrintedRegistrationForMileage(
+        IReadOnlyList<InstructionReviewField> fields, string mileageSourceLabel, string? caseRegistrationSourceLabel)
+    {
+        // A shared source may be the instruction itself. Its registration is
+        // not evidence that an attached report named that registration.
+        if (string.Equals(mileageSourceLabel, caseRegistrationSourceLabel, StringComparison.Ordinal)) return null;
+        var registrations = fields.Where(item => item.ToCaseDataFieldName() == CaseDataFieldNames.VehicleRegistration)
+            .SelectMany(item => item.Candidates)
+            .Where(candidate => string.Equals($"{candidate.Source}:{candidate.SourceLabel}", mileageSourceLabel, StringComparison.Ordinal))
+            .Select(candidate => WorkMileagePolicy.NormalizeRegistration(candidate.Value)!)
+            .Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        return registrations.Length == 1 ? registrations[0] : null;
     }
 
     /// <summary>
@@ -471,7 +486,7 @@ internal static class CaseDataSnapshotFactory
             field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
         if (draft.VehicleMileageUnit is null
             && mileageField?.SuggestedValue is { } suggestedMileage
-            && HasExplicitMilesUnit(suggestedMileage))
+            && DocumentMileage.UnitOf(suggestedMileage) is { } printedUnit)
         {
             AddExtractedValue(
                 snapshot,
@@ -479,7 +494,7 @@ internal static class CaseDataSnapshotFactory
                 mileageField,
                 CaseDataFieldNames.VehicleMileageUnit,
                 CaseDataCodes.Text,
-                "miles");
+                printedUnit);
         }
     }
 
@@ -998,14 +1013,6 @@ internal static class CaseDataSnapshotFactory
 
     private static string? Date(DateOnly? value) =>
         value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-    private static bool HasExplicitMilesUnit(string value)
-    {
-        var normalized = value.Trim();
-        return normalized.EndsWith(" mi", StringComparison.OrdinalIgnoreCase)
-            || normalized.EndsWith(" mile", StringComparison.OrdinalIgnoreCase)
-            || normalized.EndsWith(" miles", StringComparison.OrdinalIgnoreCase);
-    }
 
     private static void RequirePolicy(string? key, int? version, string source)
     {

@@ -58,7 +58,11 @@ public sealed record MotTestObservation(
     string TestStatus,
     DateOnly? ExpiryDate,
     long? Mileage,
-    VehicleMileageUnit? MileageUnit);
+    VehicleMileageUnit? MileageUnit)
+{
+    public DateTimeOffset? CompletedAtUtc { get; init; }
+    public CollisionEngineers.VehicleLookup.MotOdometerResultType? OdometerResultType { get; init; }
+}
 
 public sealed record VehicleLookupFailure(
     string Code,

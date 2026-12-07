@@ -61,11 +61,12 @@ Create audit copies every live spec, with its lines, into the Audit;
 numbered versions and supplements are not copied. After a Repairable, Cash
 in lieu or Contract repair outcome no copy is Current and staff press **Use
 repair spec** on the Audit; otherwise the Current choice is copied too
-([cases](cases.md)). From then on the Inspection and the Audit each have
-their own Current spec, feeding their own report. The Case page's Audit view
-and every MCP act work on the Audit's specs; the Inspection view still reads
-and writes the Inspection's ([case-workspace](case-workspace.md)), and offers
-no Glass's.
+([cases](cases.md)). From then on the primary work and the created Audit
+work each have their own Current spec, feeding their own report. The Case
+page's Audit view and every MCP act work on the created Audit's specs; the
+primary work's view (Inspection view on Inspection + Audit, primary view on
+a paired standalone Audit) still reads and writes the primary work's
+([case-workspace](case-workspace.md)), and offers no Glass's.
 
 ### What a spec holds
 
@@ -332,18 +333,18 @@ file is newly recognised as an Audatex estimate, the Worker records what it
 states on its Case, on a Case of any type:
 
 - the document type its header gives ([documents](documents.md));
-- its odometer reading in the Case's empty mileage, with its unit (miles when
-  none is printed);
+- its odometer reading as a document mileage, with its unit (miles when none
+  is printed), which the [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage) places;
 - its VIN in the Case's empty VIN.
 
 Rules:
 
 - Page one prints the producing company above the assessment number, and
   the vehicle details print `VIN Number:` and `Odometer:` (a reading with its
-  unit, or `Not Known`). A value is read only from the details' own column,
+  unit, or `Not Known`; zero is no reading). A value is read only from the details' own column,
   never from the Model Specs beside it, and a value printed twice differently
   is not read.
-- Neither value replaces one the Case holds, a lookup's included. A filled
+- The VIN never replaces one the Case holds, a lookup's included. A filled
   mileage moves a Not ready Case waiting only for mileage on to Review, as an
   original report's does ([cases](cases.md)).
 - The type and mileage are one history line, "Estimate read: <file>", with

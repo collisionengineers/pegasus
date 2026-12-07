@@ -36,7 +36,7 @@
     // whatever the Case's state (operator, 1 and 2 October 2026).
     var canConfirmReportSent = mayAct
         && details.AvailableReportSentEvidence.Count > 0
-        && (Model.IsInspectionView || state == CaseLifecycleState.ReportPreparation);
+        && (Model.IsPrimaryView || state == CaseLifecycleState.ReportPreparation);
     // Log query once the report is sent. A colleague editing does not block it.
     var canLogQuery = Model.CanOpenQuery;
     var canReturnToReview = mayActOnCaseData
@@ -455,7 +455,7 @@
                     {
                         @if (Model.CreateAuditCondition is { } createAuditCondition)
                         {
-                            @* Listed on every Inspection + Audit Case; greyed out with
+                            @* Listed on every Inspection + Audit and Audit Case; greyed out with
                                its blocker on hover (operator, 1 October 2026). The
                                wrapper carries the title: a disabled button takes no
                                pointer events. *@

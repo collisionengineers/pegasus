@@ -16,7 +16,8 @@ namespace Pegasus.Core.Intake.ThirdPartyReports;
 /// the photographs inside it are filed as Image on their own.</item>
 /// </list>
 /// Anything else, and any document a report signature claims, has no type
-/// here and is filed as an Instruction.
+/// here and is filed as an Instruction. Recognising Audaglass reports changed
+/// no filed type, so the Audaglass signature takes no part here.
 /// </summary>
 public static class IntakeAttachmentTypePolicy
 {
@@ -42,7 +43,7 @@ public static class IntakeAttachmentTypePolicy
         }
 
         var document = ThirdPartySourcePage.Flatten(documentText);
-        var signatures = ThirdPartyReportProfiles.MatchingSignatures(document);
+        var signatures = ThirdPartyReportProfiles.FilingSignatures(documentText);
         if (signatures.Any(signature => signature.Role is ThirdPartyDocumentRole.EngineerReport
                 or ThirdPartyDocumentRole.VehicleCapture))
         {

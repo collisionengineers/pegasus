@@ -47,10 +47,33 @@ public sealed class CaseReportDeliveryNamingTests
     [InlineData("AB12CDE.2", "AB12CDE.2 Repairable report")]
     [InlineData("AB12CDE-p", "AB12CDE-p Repairable report")]
     [InlineData("a.AB12CDE", "a.AB12CDE Repairable report")]
+    [InlineData("ap.AB12CDE", "ap.AB12CDE Repairable report")]
     public void AOneOffNamesItsReportWithTheRegistrationOnce(string reference, string expected) =>
         Assert.Equal(
             expected,
             CaseReportDeliveryNaming.ReportName(reference, "AB12CDE", "Repairable", 0));
+
+    [Theory]
+    [InlineData(0, "ap.PCH26012-p SL16UPK Total loss report")]
+    [InlineData(1, "ap.PCH26012-p SL16UPK Total loss report.")]
+    public void ASecondAuditReportCarriesItsApReferenceAndResendDots(int sentCount, string expected) =>
+        Assert.Equal(
+            expected,
+            CaseReportDeliveryNaming.ReportName("ap.PCH26012-p", "SL16UPK", "Total loss", sentCount));
+
+    [Fact]
+    public void CombinedSendWithIdenticalCustomAuditNamesNumbersTheSecondAttachment()
+    {
+        var first = ReportAttachment with { FileName = "SL16UPK Audit.pdf" };
+        var second = ReportAttachment with { FileName = "SL16UPK Audit.pdf" };
+
+        var distinct = CaseReportDeliveryNaming.Distinct([first, second], _ => false);
+
+        Assert.Collection(
+            distinct,
+            item => Assert.Equal("SL16UPK Audit.pdf", item.FileName),
+            item => Assert.Equal("SL16UPK Audit (2).pdf", item.FileName));
+    }
 
     [Fact]
     public void ACaseWithNoRegistrationOrOutcomeStillNamesItsReport() =>

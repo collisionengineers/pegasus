@@ -966,7 +966,7 @@ public sealed partial class DetailsModel(
         {
             SendToClaudeCondition = Labels.CaseWorkspace.EngineerSections.NotAvailableForCase;
         }
-        else if (IsInspectionView)
+        else if (IsPrimaryView)
         {
             // The AI draft lands on the current work: the Inspection view
             // offers it once the job names the work it was asked from.
@@ -1496,6 +1496,11 @@ public sealed partial class DetailsModel(
         string? vehicleModel,
         string? vehicleYear,
         long? vehicleMileage,
+        bool mileageTyped,
+        bool mileageScriptRan,
+        bool mileageOpenedPresent,
+        long? mileageOpened,
+        string? mileageUnitOpened,
         string? vehicleMileageUnit,
         string? accidentCircumstances,
         DateOnly? incidentDate,
@@ -1604,7 +1609,11 @@ public sealed partial class DetailsModel(
                     ? await listCaseValuations.ExecuteAsync(id, work, cancellationToken)
                     : [];
                 var adoption = carriesCalculator
-                    ? ChosenCalculation(selection, guideEntries ?? [], recordedCards)
+                    ? ChosenCalculation(
+                        selection,
+                        guideEntries ?? [],
+                        recordedCards,
+                        assessmentFields.GetValueOrDefault(AssessmentVocabulary.ValueEngineer))
                     : null;
                 var preparationSubmitted = preparationEdits is { Length: > 0 };
                 var wordingSubmitted = wordingEdits is { Length: > 0 };
@@ -1680,7 +1689,8 @@ public sealed partial class DetailsModel(
                 AssessmentPolicy.RequireOriginalReportScope(
                     settlementFields.Keys,
                     current.Summary.CaseType,
-                    current.Summary.AuditWorkflow);
+                    current.Summary.AuditWorkflow,
+                    current.Frame.Works?.Select(work).Kind ?? CaseWorkKind.Primary);
                 // The report's three values are Valuation's own boxes (operator,
                 // 26 September 2026), saved like any field.
                 var valuationFields = assessmentFields.Where(field => EditorLabels.Valuation.ContainsKey(field.Key))
@@ -1793,6 +1803,11 @@ public sealed partial class DetailsModel(
                     // Save as you go: the session's lease is kept and its
                     // next token issued inside the save.
                     ContinuesSession = true,
+                    MileageTyped = Posted(nameof(vehicleMileage))
+                        && (mileageTyped || (!mileageScriptRan && mileageOpenedPresent && vehicleMileage != mileageOpened)),
+                    MileageUnchangedSinceOpen = Posted(nameof(vehicleMileage)) && mileageOpenedPresent && !mileageTyped
+                        && (mileageScriptRan || vehicleMileage == mileageOpened)
+                        && string.Equals(vehicleMileageUnit, mileageUnitOpened, StringComparison.OrdinalIgnoreCase),
                     Valuation = guideValuations.Count == 0 && adoption is null && valuationFields.Count == 0
                         ? null
                         : new(guideValuations, adoption, valuationFields.Count == 0 ? null : valuationFields),

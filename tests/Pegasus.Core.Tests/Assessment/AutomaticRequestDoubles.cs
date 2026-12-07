@@ -49,6 +49,9 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
 
     public List<AutomaticRequestKind> TargetsRead { get; } = [];
 
+    /// <summary>The typed reason each settlement was given, in order; null for one with none.</summary>
+    public List<GuideValuationNotValuedReason?> NotValuedReasons { get; } = [];
+
     public Task<IReadOnlyList<AutomaticRequest>> ListDueAutomaticAsync(
         DateTimeOffset nowUtc, int maximumItems, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
@@ -60,30 +63,40 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         return Task.FromResult<AutomaticRequestTarget?>(target);
     }
 
-    public Task DeferAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken)
+    public Task DeferAutomaticAsync(
+        Guid workItemId, DateTimeOffset dueAtUtc, bool isReadingWait, CancellationToken cancellationToken)
     {
-        Steps.Add($"defer:{dueAtUtc:O}");
+        Steps.Add(isReadingWait ? $"defer-reading:{dueAtUtc:O}" : $"defer:{dueAtUtc:O}");
         return Task.CompletedTask;
     }
 
-    public Task<bool> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    /// <summary>The work the request begins on; the Case's current work is not the primary one by default.</summary>
+    public Guid BegunWork { get; set; } = new("c0c0c0c0-0000-0000-0000-000000000001");
+
+    /// <summary>The work each card was recorded on.</summary>
+    public List<Guid> RecordedOn { get; } = [];
+
+    public Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         Steps.Add("begin");
-        return Task.FromResult(begins);
+        return Task.FromResult<Guid?>(begins ? BegunWork : null);
     }
 
     public Task CompleteAutomaticAsync(
         Guid workItemId,
         AutomaticRequestOutcome outcome,
+        GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
         Steps.Add($"complete:{outcome}");
+        NotValuedReasons.Add(notValuedReason);
         return Task.CompletedTask;
     }
 
     public Task<bool> RecordAutomaticAsync(
         Guid caseId,
+        Guid workId,
         ActionActor actor,
         string operationKey,
         ValuationDetails card,
@@ -92,6 +105,7 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
     {
         Steps.Add("record");
         Recorded.Add((actor, card));
+        RecordedOn.Add(workId);
         return Task.FromResult(true);
     }
 }

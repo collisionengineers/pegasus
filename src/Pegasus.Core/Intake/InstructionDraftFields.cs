@@ -31,6 +31,20 @@ public sealed record InstructionDraftField(
 /// </summary>
 public static class InstructionDraftFields
 {
+    /// <summary>Parses a candidate using the instruction mileage parser.</summary>
+    public static long? MileageValue(InstructionFieldCandidate candidate)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        return InstructionFieldEngine.ParseMileage(candidate.Value);
+    }
+
+    /// <summary>Whether the reviewed number matches the selected source.</summary>
+    public static bool MileageMatches(InstructionFieldCandidate candidate, long? mileage)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        return mileage is not null && MileageValue(candidate) == mileage;
+    }
+
     /// <summary>In the order an operator is asked for them.</summary>
     public static readonly IReadOnlyList<InstructionDraftField> All =
     [

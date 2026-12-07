@@ -88,10 +88,6 @@ public sealed class EfCaseAssessmentStore(
             .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken)
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
         CaseMutationGuard.RequireWriteVersion(workflow, request.Actor, request.ExpectedVersion);
-        AssessmentPolicy.RequireOriginalReportScope(
-            request.Fields.Keys,
-            CaseTypeCodes.Parse(workflow.Case.Type),
-            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow));
         var now = UtcNow();
         CaseMutationGuard.RequireLease(workflow, request.Actor, request.EditLeaseToken, now);
         CaseMutationGuard.RequireMutable(workflow);
@@ -104,6 +100,11 @@ public sealed class EfCaseAssessmentStore(
 
         // The save writes the current work, resolved after the guards.
         var workId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
+        AssessmentPolicy.RequireOriginalReportScope(
+            request.Fields.Keys,
+            CaseTypeCodes.Parse(workflow.Case.Type),
+            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
+            workId == request.CaseId ? CaseWorkKind.Primary : CaseWorkKind.Audit);
         if (request.HistoryCheckPreviousTotalLoss is { } historyCheckPreviousTotalLoss)
         {
             var work = await context.CaseWorks.SingleAsync(item => item.Id == workId, cancellationToken);

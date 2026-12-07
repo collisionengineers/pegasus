@@ -72,7 +72,6 @@ public static class CaseReportFreshness
         AssessmentVocabulary.ReportDiscloseGuideSource,
         AssessmentVocabulary.ReportValuationCommentary,
         AssessmentVocabulary.ReportIncludeUnrelatedDamage,
-        AssessmentVocabulary.ReportFaoTheCourt,
         AssessmentVocabulary.ReportIncludeStatementOfTruth,
     };
 

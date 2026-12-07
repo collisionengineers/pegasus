@@ -11,6 +11,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Custody;
 
@@ -1200,10 +1201,8 @@ internal sealed class EfDocumentCustodyStore(
 
         var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
         var filled = await FillMileageAsync(
-            context, workflow, workId, reading.Mileage,
-            snapshot => OriginalReportPrefillWriter.FillMileage(
-                snapshot, reading.Mileage, reading.MileageUnit, version.Id.ToString("D"), version.FileName,
-                FiledEstimateReading.MileagePolicyKey, FiledEstimateReading.MileagePolicyVersion),
+            context, workflow, workId, version, reading.Mileage, reading.MileageUnit, registration: null, reportDate: null, readerVersion: null, rawText: null, notReading: false,
+            FiledEstimateReading.MileagePolicyKey, FiledEstimateReading.MileagePolicyVersion,
             now, cancellationToken);
         if (retyped.Count > 0 || filled.Count > 0)
         {
@@ -1221,12 +1220,12 @@ internal sealed class EfDocumentCustodyStore(
                 JsonSerializer.Serialize(new
                 {
                     Documents = retyped.Select(item => new { item.Id, SemanticRole = item.Before.ToString() }),
-                    Fields = filled.ToDictionary(item => item.Key, _ => (string?)null)
+                    Fields = filled.ToDictionary(item => item.Key, item => item.Value.Before)
                 }),
                 JsonSerializer.Serialize(new
                 {
                     Documents = retyped.Select(item => new { item.Id, SemanticRole = reading.HeaderType.ToString() }),
-                    Fields = filled
+                    Fields = filled.ToDictionary(item => item.Key, item => item.Value.After)
                 }),
                 "filed-estimate-reading-v1",
                 now);
@@ -1279,10 +1278,11 @@ internal sealed class EfDocumentCustodyStore(
         var beforeVersion = workflow.Version;
         var beforeRole = occurrence.SemanticRole;
         occurrence.SemanticRole = DocumentSemanticRole.AuditReport;
-        // The marked document fills the Original report cells staff have not
-        // confirmed (v28 P51). A reading of any other bytes fills nothing from
-        // the report.
-        var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+        // Third-party original-report facts, mileage and inspection date belong
+        // exclusively to the standalone Audit Case's primary work (whose id is
+        // the Case id), even after Create audit adds a second Audit work. A
+        // reading of any other bytes fills nothing from the report.
+        var workId = workflow.CaseId;
         var markedReading = reading is not null
             && string.Equals(reading.Sha256, version.Sha256, StringComparison.OrdinalIgnoreCase)
                 ? reading
@@ -1294,12 +1294,12 @@ internal sealed class EfDocumentCustodyStore(
                 workflow.Case.StandaloneAuditAssessment is { } verdict ? AuditAssessmentCode.Parse(verdict) : null,
                 now,
                 cancellationToken))
-            .ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
-        // The history lists the mileage it filled beside the cells, empty before.
+            .ToDictionary(item => item.Key, item => (Before: item.Value.Before, After: (string?)item.Value.After), StringComparer.Ordinal);
+        // Keep both the previous and resulting mileage beside the report cells.
         foreach (var (fieldName, value) in await FillReportMileageAsync(
                      context, workflow, workId, version, markedReading, now, cancellationToken))
         {
-            filled[fieldName] = (null, value);
+            filled[fieldName] = value;
         }
         // The report's date is the Audit's Inspection date. A generated report
         // prints it, so one made before this date no longer stands.
@@ -1396,7 +1396,7 @@ internal sealed class EfDocumentCustodyStore(
     /// itself when nothing else is missing. Only a Not ready Case is
     /// re-checked, so a Case past it is never sent back.
     /// </summary>
-    private static Task<Dictionary<string, string>> FillReportMileageAsync(
+    private static Task<Dictionary<string, (string? Before, string? After)>> FillReportMileageAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         Guid workId,
@@ -1405,49 +1405,75 @@ internal sealed class EfDocumentCustodyStore(
         DateTimeOffset now,
         CancellationToken cancellationToken) =>
         FillMileageAsync(
-            context, workflow, workId, reading?.Mileage,
-            snapshot => OriginalReportPrefillWriter.FillMileage(
-                snapshot, reading, version.Id.ToString("D"), version.FileName),
+            context, workflow, workId, version, reading?.CandidateMileage ?? reading?.Mileage,
+            reading?.CandidateMileageUnit ?? reading?.MileageUnit, reading?.Registration, reading?.ReportDate,
+            reading?.MileageReaderVersion, reading?.MileageRawText, reading?.MileageNotReading ?? false,
+            OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
             now, cancellationToken);
 
-    /// <summary>
-    /// The fill <paramref name="fill"/> makes on the work's snapshot when the
-    /// document states a <paramref name="reading"/>, with the Not ready
-    /// re-check <see cref="FillReportMileageAsync"/> describes.
-    /// </summary>
-    private static async Task<Dictionary<string, string>> FillMileageAsync(
+    /// <summary>Offers a document's mileage to the work and rechecks readiness.</summary>
+    private static async Task<Dictionary<string, (string? Before, string? After)>> FillMileageAsync(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         Guid workId,
+        DocumentVersionEntity version,
         long? reading,
-        Func<CaseDataSnapshotEntity, Dictionary<string, string>> fill,
+        string? readingUnit,
+        string? registration,
+        string? reportDate,
+        string? readerVersion,
+        string? rawText,
+        bool notReading,
+        string policyKey,
+        int policyVersion,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        if (reading is null)
+        if (reading is null && rawText is null)
         {
-            return new Dictionary<string, string>();
+            return new Dictionary<string, (string? Before, string? After)>();
         }
-
-        // Tracked, so the fields the fill adds join it.
+        var unit = WorkMileageWriter.ParseUnit(readingUnit);
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
         if (snapshot is null)
         {
-            return new Dictionary<string, string>();
+            return new Dictionary<string, (string? Before, string? After)>();
         }
-
-        var filled = fill(snapshot);
-        if (filled.Count > 0
-            && workId == workflow.CaseId
-            && workflow.State == nameof(CaseLifecycleState.NotReady))
+        // The origin receipt's retained bytes identify documents that arrived with the instruction.
+        var originReceipt = snapshot.OriginIntakeReceiptId;
+        var cameWithInstruction = originReceipt is not null && await context.IntakeAssets.AnyAsync(
+            item => item.IntakeReceiptId == originReceipt
+                && EF.Functions.Collate(item.ContentHash, "Latin1_General_100_CI_AS") == version.Sha256,
+            cancellationToken);
+        var observedAt = DateOnly.TryParseExact(reportDate, "yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedDate)
+                ? new DateTimeOffset(parsedDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
+                : version.CreatedAtUtc;
+        var mileageBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var unitBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, reading, unit, CaseDataCodes.IntakeEvidence,
+                version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
+                cameWithInstruction, readingUnit, now, Qualifier: WorkMileageWriter.ReportQualifier(reading, rawText, notReading),
+                RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
+        var filled = applied
+            ? new Dictionary<string, (string? Before, string? After)>(StringComparer.Ordinal)
+            {
+                [CaseDataFieldNames.VehicleMileage] = (mileageBefore, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage)),
+                [CaseDataFieldNames.VehicleMileageUnit] = (unitBefore, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit))
+            }
+            : new Dictionary<string, (string? Before, string? After)>();
+        if (applied)
         {
-            // The mileage is a required instruction item as well.
-            CaseInstructionCompleteness.CompleteIfPresent(snapshot);
-            await CaseInstructionCompleteness.ApplyReadinessAsync(
-                context, workflow, snapshot, now, cancellationToken);
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                context, workflow.CaseId, workId, CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
         }
-
+        if (applied && workId == workflow.CaseId && workflow.State == nameof(CaseLifecycleState.NotReady))
+        {
+            CaseInstructionCompleteness.CompleteIfPresent(snapshot);
+            await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
+        }
         return filled;
     }
 

@@ -106,7 +106,7 @@ internal sealed class VisionModelSet
             ?? throw new VisionModelIntegrityException("The vision model manifest is empty.");
     }
 
-    private static byte[] ReadResource(Assembly assembly, string logicalName)
+    internal static byte[] ReadResource(Assembly assembly, string logicalName)
     {
         using var stream = assembly.GetManifestResourceStream(logicalName)
             ?? throw new VisionModelIntegrityException(

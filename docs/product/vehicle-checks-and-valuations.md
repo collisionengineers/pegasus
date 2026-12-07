@@ -9,18 +9,31 @@ acts. What the Engineer then decides from it (the Engineer's Value, the
 outcome, the settlement) is in
 [findings-and-settlement](findings-and-settlement.md).
 
+## Dashboard reading
+
+The dashboard reader is switched off unless the operator switches it on
+(`Features:DashboardReader`, [configuration](../engineering/configuration.md)).
+When it is on, it reads the photographs that arrive on a Case or are linked to
+it ([documents](documents.md)), every photo on the Case and not only those
+labelled as the dashboard, and records each reading; an explicit dashboard
+label is kept with it. A machine-read figure is not itself a Case mileage: it
+fills only through the [mileage ladder](#what-fills-the-case-mileage), and only
+when it passes the MOT check.
+
 ## In short
 
 - Every Case carries vehicle identity and specification; where the
   instruction omits them, the DVLA/DVSA lookup supplies them. A lookup fills
   only empty fields and never overwrites what the instruction or a person
-  recorded.
-- Any usable MOT reading gives the Case a mileage figure; only readings that
-  disagree with each other give none.
+  recorded; its mileage follows the
+  [mileage ladder](#what-fills-the-case-mileage).
+- The MOT answer can provide an exact or estimated mileage. A qualified
+  range or an abstention does not fill a mileage.
 - Run Experian check writes approved wording into the Vehicle history text,
   which the report prints verbatim.
-- Get valuation asks a paid guide source once per Case, guide month,
-  registration and mileage; Glass's, Brego and Cazana also file their own
+- Get valuation asks a paid guide source once for each registration and
+  mileage, and again at an earlier mileage once the card has moved on to a
+  later answer; Glass's, Brego and Cazana also file their own
   PDF report and fill an empty VIN, CAP files neither.
 - A plate read from a photograph is a suggestion until a person confirms
   it, except a confident unambiguous read at the 0.80 bar.
@@ -47,9 +60,9 @@ suggestion).
 
 **What an answer fills.**
 
-- Make, Model, Year and Mileage fill only where the Case holds neither an
-  extracted fact nor a confirmed value, including an earlier lookup's. They
-  land as working values with Lookup provenance.
+- Make, Model and Year fill only where the Case holds neither an
+  extracted fact nor a confirmed value, including an earlier lookup's.
+  Mileage follows the ladder below. Filled values carry Lookup provenance.
 - Model comes from DVSA's MOT history record (DVLA supplies none). Every
   other described member is DVLA's, else DVSA's.
 - Vehicle type follows [Vehicle type](#vehicle-type) and fills only where
@@ -124,20 +137,137 @@ type the lookup itself recorded; a type anyone else recorded stays.
 
 ### What fills the Case mileage
 
-- A mileage from the instruction, or from a document supplied with it,
-  ranks first ([intake](intake.md)).
-- When a recognised original report on an Audit states a mileage and the
-  Case has none, that figure becomes the Case mileage, sourced to the
-  report, and moves a Not ready Case on as a lookup would. A mileage the Case
-  holds is never replaced.
-- Otherwise an empty Case mileage takes the lookup's MOT answer for the day
-  the lookup was retrieved: the exact reading when an MOT on that day read
-  the odometer, else the estimate below. A qualified range or an abstention
-  fills nothing. The figure is always in miles; a kilometre reading is
-  converted and rounded to the whole mile. The estimate stands for the
-  lookup's retrieval date, so it can be derived again from the kept
-  observation.
-- A mileage already on the Case is never re-derived by a later lookup.
+Each work keeps its mileage candidates, with their source, date, unit and
+check outcome, and fills its mileage from one ladder, “Full ladder, higher
+replaces”:
+
+1. A figure staff typed. The system never replaces it.
+2. Documents: the instruction, the Principal API, the original engineer's
+   report, a filed estimate and a capture PDF. An exact MOT reading for the
+   lookup's own day shares this rung (“With documents”).
+3. A dashboard photo reading, when the dashboard reader is on. It is off
+   unless the operator switches it on.
+4. The customer's typed figure on a photo link.
+5. The MOT estimate.
+
+Before the work's report is sent, a higher-ranked eligible candidate replaces
+a lower one whenever it arrives. Once the work has report-sent evidence, later
+system candidates are kept without changing its mileage. An initial report
+does not close that boundary. Inspection and Audit each have their own ladder
+and evidence.
+
+**Staff.** A figure staff type is always saved. It is checked like any other,
+and a figure below the last MOT reading or outside the range keeps its check
+result and is never refused; Pegasus shows no wording for that result yet.
+Changing only the unit while a mileage is present makes that figure, in the
+chosen unit, the staff figure. An explicit staff clear stays empty: the system
+does not refill it, and the candidates stay recorded.
+
+At intake review (“Unchanged = the document's”), a figure the reviewer left
+alone on the Create Case screen stays the document's figure, checked and
+replaceable; one the reviewer changes becomes the staff figure. The comparison
+is on the number, not the text, so a printed unit is kept. A figure deleted
+there is not a staff clear (“As today: the next source fills”): the lookup's
+MOT estimate or a later document can fill, checked as usual.
+A figure staff enter into a blank Create Case mileage field is the staff
+figure, even if it matches one of the readings (“Always the staff figure”),
+whatever left the field blank: conflicting readings, an earlier correction of
+the draft, or a reading that is not a number (“Yes: typed into a blank is
+staff's”).
+
+**A corrected registration.**
+
+- After a staff clear, every candidate already on the work stays set aside;
+  only figures that arrive afterwards can fill, the new registration's lookup
+  first.
+- Otherwise every system figure recorded for the old registration is
+  withdrawn: its MOT figures and any document that prints it. A document that
+  prints the new registration or none stays, and is checked again against the
+  new registration's history.
+- A staff-typed figure stays, and a work with no candidate records keeps its
+  existing mileage and unit.
+- The customer's typed figure on a photo link prints no registration, so it
+  stays and is checked again against the new registration's history (“It
+  stays and is re-checked”).
+- After the work's report is sent (“Remove the old plate's figure”), the
+  correction still removes a standing figure known to belong to the old
+  registration and marks the report stale; the box then stays empty until
+  staff enter a mileage. A figure from a document that prints the new
+  registration or none, a staff figure and a figure from before the candidate
+  records stay.
+
+**A document's registration.** A document that prints a different
+registration from the Case's is kept as evidence and never fills; one without
+a printed registration can fill (“Yes, unless it names another car”). Where
+the car cannot be told, because a document prints more than one registration
+or its reader supplies none, “It can fill, subject to the MOT check”. The
+filed Audatex estimate reader and the Principal API declaration supply no
+printed registration. A candidate
+identified as estimated, extrapolated, researched, zero or blank is not a
+document reading.
+
+**The MOT check.** The shared MOT package checks each document and photo-link
+figure, and each dashboard reading when the reader is on, against the history
+for its registration at the figure's own date, in its own unit:
+
+- Floor: “last trusted MOT reading less 60 days of the car's own driving
+  (minimum 1,000 miles)”.
+- Ceiling: “reading + 1,000 + days x the larger of 3 x its usual daily mileage
+  or 60. Cap 300 a day.”
+- Between two MOT readings (“Estimate plus the usual allowance”): the
+  interpolated estimate plus the floor's allowance, never above the later
+  reading.
+
+The work keeps the verdict, reason and bounds. When the latest lookup failed or
+was throttled, the figure is checked against the last successful MOT history
+for its registration. With none, the check records “lookup unavailable”, never
+“no MOT history”, and the figure is one the check cannot answer.
+
+**When a check fails or cannot answer.**
+
+- A figure that fails leaves the box empty, and every figure and where it came
+  from is kept (“Leave empty, show both”).
+- With the dashboard reader on, a dashboard reading that passes the check and
+  agrees with one of the figures settles it, and that one fills. A reading
+  that fails settles nothing: when a document and a dashboard reading agree
+  with each other but both fail, “nothing fills, all kept”.
+- When two documents (an exact same-day MOT reading counting as one) give
+  different figures and both pass, the later-dated one fills; if they cannot
+  both be right, nothing fills and both are kept.
+- When the check cannot answer (“Documents yes, dashboard no”), or before the
+  lookup has answered, a document or photo-link figure can fill unchecked by
+  its rung; a dashboard reading stays alongside the box until its check
+  passes.
+
+The work is checked again when an MOT answer arrives and when the registration
+changes or is cleared; a staff value, an active staff clear and the
+report-sent boundary stay protected. A mileage already in the box before the
+work kept candidate records stays even when it fails the check: “the result is
+recorded, and only staff or a later higher-ranked source replaces it.”
+
+An MOT answer for the lookup's day is an exact reading where that day has a
+usable reading, else the estimate below. A qualified range or abstention
+fills nothing. Its miles and unit are stored together. The observation keeps
+the evidence and the estimate's retrieval date.
+
+A figure on a report's mileage line (a recognised engineer report, or a
+  report sent with a QDOS instruction) counts as a reading only when nothing,
+  "Viewed", or "Provided by" (such as by the repairing garage) follows it;
+  those words are kept with it. Any other words after it ("Not Viewed",
+  "Extrapolated", "ESTIMATED", "Based On MOT", "approx", "est.") make it not a
+  reading, and so does a sentence in the document saying the mileage was
+  estimated from the vehicle's MOT, calculated from online MOT data,
+  researched on the MOT website or not accessible, or, in our own report's
+  words, calculated from online data or based on average mileage for the
+  vehicle's age and type. A zero is not a reading. A figure that is not a
+  reading stays on the report's recorded reading as evidence and fills
+  nothing. A number takes a comma or a space between thousands and a trailing
+  `.0`; "approx", "c." and "k" are not read as a number. A printed `km`,
+  `kms` or kilometres is kept as kilometres
+  ([principals](principals.md#mileage-where-it-is-and-how-it-is-identified)).
+Our own reports are never read back as a source: no report signature
+  recognises them, and a QDOS instruction that carries one takes no mileage
+  from it.
 
 When the latest lookup for the current registration finds no MOT test at
 all (a vehicle before its first MOT), the Mileage box reads "No MOT history"
@@ -158,7 +288,7 @@ The estimator keeps every raw test and:
   segment's clean intervals (one clean interval is enough), and uses no
   cohort prior;
 - interpolates between two readings of one segment, and after the latest
-  reading projects it forward at that rate, with no horizon.
+  reading projects it forward at that rate.
 
 With no clean interval (one MOT on record, tests under 90 days apart, or an
 earlier day whose readings disagree), the latest reading of the first
@@ -169,12 +299,29 @@ to the same 90-day and 300-miles-a-day limits. The latest reading stands
 unchanged where no date comes back, the date is not before the reading, the
 interval is set aside, or the reading follows a corroborated odometer drop.
 
-The estimator answers a qualified range or abstains, and so fills nothing,
-only where the history disagrees with itself: two different readings on one
-day, a later reading below the odometer that no test confirms, a date
-between two odometers or before the first reading. It abstains when DVSA
-holds no test or no usable reading. Pegasus shows no mileage range and no
-mileage discrepancy.
+The shared MOT mileage package compares an interior reading with the line
+between its neighbours when their rise is non-negative and at most 300 miles a
+day. A reading above the later neighbour is set aside for a rise over 300 a
+day, at least five times the line, or 1.55–1.67 times it. A reading below the
+earlier neighbour is set aside at at most 0.15 times the line or at
+0.59–0.65 times it. The ratios apply only when the line is at least 1,000
+miles. Neighbouring suspects are retained. A reading set aside is never the
+exact answer on its date. A failed test and retest that cannot both be right are compared with
+neighbouring episodes. Same-day readings are settled by the latest completion
+instant when all usable readings have one and those at that instant agree;
+otherwise differing readings on the latest usable day conflict. An impossible
+latest rise can produce a qualified range.
+
+A qualified range or abstention fills nothing. No MOT history fills nothing:
+"Empty, with the reason". An estimate fills nothing when its last reading is
+more than 18 calendar months old, when it projects a single reading using the
+lifetime rate, or when its own range is wider than 100,000 miles. The rule is
+"Wider than 100,000 miles"; exactly 100,000 is allowed. A reading carried
+forward unchanged remains eligible inside the 18-month limit even when its
+range is wider: "A reading carried forward unchanged still fills while it is
+under 18 months old." The observation stores the package's no-fill reason.
+Existing Case mileage is not rewritten when this method changes. Pegasus shows
+no new mileage range or discrepancy wording.
 
 **Setting an estimate aside.** A save that replaces or clears a mileage the
 estimate filled records the set-aside estimate, the figure entered (none
@@ -309,8 +456,9 @@ CAP, CAP and Cazana. Each card holds a guide month, a retail figure and a
 trade figure, any of which may be typed by hand or left blank; the Case's
 single workspace Save records each changed card. A guide card carries no
 mileage: a valuation uses the Case's own accepted mileage. AI market
-research is not a guide source and is never typed
-([findings-and-settlement](findings-and-settlement.md)).
+research is not a guide source and is never typed; market research typed on
+the Manual side of its card is a source of its own, never fetched
+([findings-and-settlement](findings-and-settlement.md#market-research)).
 
 Glass's, Brego, Cazana and CAP are connected. Super CAP is not. **Get
 valuation** in a connected card's head asks that source's provider for the
@@ -333,22 +481,64 @@ directly.
 - Glass's valuation and Glass's repair estimating are separate systems; the
   valuation source and the estimate import source are never merged.
 
-### Asking once
+### Asking once, and asking again
 
-Each connected source is asked once per Case, guide month, accepted
-registration and accepted mileage, whoever presses, so a repeated press
-costs nothing.
+A source is not asked again for a registration and mileage it has answered,
+whoever presses, so a repeated press costs nothing. The mileage may change in
+any order: asking again at the new mileage is allowed, and so is asking at an
+earlier mileage again once the Case's card has moved on to a later answer (A,
+then B, then A). "We need to make sure this is allowed on valuations as well
+when the mileage changes" (operator, 6 December 2026). An answer nobody saved,
+the answer the card holds, and an ask at a mileage that has not changed (on
+either work) are not asked again, as before.
 
+- The ledger keeps one row for each Case, source, guide month, registration and
+  mileage (as it always has), with its unit and the retail and trade figures
+  that came back. The same mileage is one definition for the ask and for a
+  card's pricing: whole miles, an empty unit being miles, so 50,000 miles with
+  no unit, "Miles" and its 80,467 kilometres are one ask. New rows are kept in
+  whole miles; a row written before keeps its own unit and is still found by
+  its whole miles. Asking a key again takes its row over and replaces its
+  figures; the row is never removed, and a failed ask leaves the old answer.
+- A card is tied to the answer its figures were fetched by: Get valuation
+  returns the ask's id with the figures, the card carries it into the Case
+  save, and the save stores it on the card while the card still holds exactly
+  that ask's figures. Nothing is matched by figures. A key is asked again only
+  once a card of the Case, for the source and month, is tied to a later answer
+  than its own and no card of either work still holds it (an Inspection's card
+  at A stays when its copy on the Audit moves on to B). Every route that
+  records a fetched figure carries the ask: the Case page, the automatic
+  request and the connector's Get valuation. An answer from before the ledger kept the figures is never
+  asked again.
 - A month after the current one counts as the current month's ask, and every
-  CAP ask is the current month's.
+  CAP ask is the current month's; a card of such a month is tied to that ask.
+  The month the provider is asked for is as it always was.
 - Only an answer with figures uses the ask. A source that cannot answer, or
   cannot value the vehicle, may be asked again.
-- A corrected accepted registration or mileage allows each source and month
-  one more ask.
-- Two presses at once ask once: the ask is claimed before the provider is
-  called.
+- Two presses at once ask once: a work's source and month holds one claim at a
+  time, taken before the provider is called and lapsing after ten minutes if
+  its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
   nothing and the card says "{Source} has already been asked for this Case."
+
+### What a card was priced at
+
+A card is tied to the ask that priced it by a link stored on the card when a
+fetched valuation is saved (or recorded by the automatic request): the ask
+Get valuation returned with the figures now on the card. Its mileage and unit are what the card was
+priced at. A card nothing ties is unknown, never assumed current or out of
+date: a card typed by hand or changed after its fetch (changing the figures
+unties it), and a card from before the ledger kept the figures. A work that
+copies its cards (an Audit) copies the link.
+
+A latest card of a source is priced at another mileage when its priced mileage
+and the work's accepted mileage, both in whole miles, differ. This is carried
+on the Case's Next action as the sources to ask again
+(`CaseNextActionStep.ValuationsToAskAgain`); the step offers nothing and says
+nothing yet. "If the mileage changes the next action on the case should be
+advising it and offering a re-lookup" (operator, 6 December 2026): the words,
+and where the entry stands among the other steps, are the operator's to give.
+No second paid ask is ever made automatically.
 
 ### Notices on the card
 
@@ -457,6 +647,31 @@ beside the automatic lookup: one per source per Case, ever.
 - It waits until the Case's registration and mileage are both accepted, so a
   mileage the lookup fills is the one valued, and while anyone holds the
   Case's edit lease. Waiting requests are read again each minute.
+- It also waits for the files that arrived with the Case to be read. While the
+  custody work of the receipt that created the Case has not finished (completed
+  or failed) the request holds, because that work is what files the receipt's
+  attachments as case documents. Once it has, a current version, still filing
+  or filed, of a file of that receipt (found by the hash of its bytes) whose
+  reading outcome is still empty holds it. While the dashboard reader is off, a
+  picture counts as read: nothing waits on it, even for a photograph queued
+  while it was on. With the reader on, a photograph of that receipt whose
+  dashboard reading has not completed or failed holds the request too, and
+  counts toward the same ten checks; a later receipt's picture on the same Case
+  does not. The outcome is the Worker's estimate recognition
+  (`IsRecognisedEstimate`, recorded for every such version whatever the
+  file), and a version is recognised only after what its estimate states (the
+  mileage among it) has been recorded on the Case, so the wait never opens
+  before the mileage is there. "Wait until the documents and pictures that arrived with the Case
+  have been read (minutes, not days), then ask on whatever figure stands"
+  (operator, 6 December 2026). The wait is bounded: "10 minutes": ten one-minute
+  checks, counted in the request's attempt count, then the valuation is asked
+  (operator, 6 December 2026). If a document read later changes the mileage,
+  the valuation is marked as priced at a different mileage. A file that cannot be read never
+  gets an outcome, and a file filed later, such as a late photo link or
+  report, never holds the request.
+- Beginning the request fixes the work it is for. If that work holds no
+  accepted registration and mileage, the request ends as waiting and is not
+  asked.
 - Its card is recorded as system work: the Case version advances and the
   edit lease is left standing. The report and an empty VIN follow as they do
   for staff.
@@ -464,8 +679,11 @@ beside the automatic lookup: one per source per Case, ever.
   of that source, a source that has already answered that month's ask, or a
   source not connected on the host.
 - The provider is asked once; whatever it answers settles the request. A
-  vehicle it cannot value, or a provider that cannot answer, records nothing
-  and shows no notice.
+  vehicle it cannot value, or a provider that cannot answer, records no card
+  and shows no notice. The provider's typed reason for not valuing (no data
+  for the registration, a vehicle too old, a mileage too high or too low, or
+  declined) is stored on the settled request with the work it was made for;
+  any other outcome stores none.
 - It never chooses its card as the basis. Any later valuation is Get
   valuation.
 - A Case created while a switch is off never gets that source's request, and

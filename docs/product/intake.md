@@ -155,6 +155,11 @@ the classifier takes Pegasus's own suggestion when there is one and supplies
 none itself. Nobody may type "Image Based Assessment" as an address; that
 mode comes only from an exact extracted instruction.
 
+**Case type.** An e-mail instruction's type comes from its Principal's tells
+([principals](principals.md#work-type)). Every PCH inspection request is
+Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
+with the original report or without it.
+
 **Other gates.** A Triage needs an established Principal and a known
 registration ([Triage](#triage)). A standalone Audit's missing original
 report is a Case requirement, not a gate ([cases](cases.md)). A Principal API
@@ -627,14 +632,10 @@ disagree on a field.
 
 ### Mileage evidence
 
-Vehicle lookup and valuation are not gates. Mileage evidence ranks: a
-staff-entered value; the instruction's text, including a third-party report
-sent with it; OCR of a scanned instruction; a photo link's typed mileage; the
-DVSA-derived estimate. The estimate fills only when nothing higher exists;
-a photo link mileage replaces the estimate and nothing else; an original
-report or filed Audatex estimate fills only an empty mileage
-([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md),
-[photo-capture](photo-capture.md), [estimates](estimates.md)).
+Mileage is a gate into Review; waiting for the vehicle lookup or a
+valuation is not. The work's accepted mileage and the source ladder are
+owned by [vehicle checks and valuations](vehicle-checks-and-valuations.md).
+The customer photo-link route is in [photo capture](photo-capture.md).
 
 ## Intake log and technical actions
 

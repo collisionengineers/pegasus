@@ -1779,7 +1779,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.ToTable("Cases", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference])");
+                            t.HasCheckConstraint("CK_Cases_AuditReference", "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
 
                             t.HasCheckConstraint("CK_Cases_AuditWorkflow", "[AuditWorkflow] IN ('original_engineer_report', 'garage_authorisation_and_invoice')");
 
@@ -2936,6 +2936,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<long?>("Mileage")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid?>("PricedAtFetchId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<DateTimeOffset>("RecordedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -2965,6 +2968,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("PricedAtFetchId")
+                        .HasFilter("[PricedAtFetchId] IS NOT NULL");
+
                     b.HasIndex("WorkId", "Date", "Time");
 
                     b.ToTable("CaseValuations", null, t =>
@@ -2973,7 +2979,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_CaseValuations_RetailValue", "[RetailValue] >= 0");
 
-                            t.HasCheckConstraint("CK_CaseValuations_Source", "[Source] IN ('Glasses', 'Cazana', 'EngineersValue', 'AiMarketResearch', 'Brego', 'SuperCap', 'Cap')");
+                            t.HasCheckConstraint("CK_CaseValuations_Source", "[Source] IN ('Glasses', 'Cazana', 'EngineersValue', 'AiMarketResearch', 'Brego', 'SuperCap', 'Cap', 'ManualMarketResearch')");
 
                             t.HasCheckConstraint("CK_CaseValuations_TradeValue", "[TradeValue] >= 0");
                         });
@@ -4053,6 +4059,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)");
 
+                    b.Property<Guid?>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CaseId");
@@ -4266,10 +4275,17 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<DateOnly?>("QuotedMonth")
+                        .HasColumnType("date");
+
                     b.Property<string>("Registration")
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
+
+                    b.Property<decimal?>("RetailValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("Source")
                         .IsRequired()
@@ -4280,6 +4296,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal?>("TradeValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.HasKey("Id");
 
@@ -4570,6 +4590,26 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("ImageTags", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.DashboardMileageReadingEntity", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uniqueidentifier");
+                    b.Property<double?>("Confidence").HasColumnType("float");
+                    b.Property<string>("ContentHash").IsRequired().HasMaxLength(64).HasColumnType("nchar(64)").IsFixedLength();
+                    b.Property<string>("DeclineReason").HasMaxLength(40).HasColumnType("nvarchar(40)");
+                    b.Property<string>("EngineVersion").IsRequired().HasMaxLength(40).HasColumnType("nvarchar(40)");
+                    b.Property<int?>("Figure").HasColumnType("int");
+                    b.Property<Guid>("IntakeAssetId").HasColumnType("uniqueidentifier");
+                    b.Property<Guid>("IntakeReceiptId").HasColumnType("uniqueidentifier");
+                    b.Property<bool>("LabelledDashboard").HasColumnType("bit");
+                    b.Property<string>("OperationKey").IsRequired().HasMaxLength(100).HasColumnType("nvarchar(100)");
+                    b.Property<string>("Unit").IsRequired().HasMaxLength(20).HasColumnType("nvarchar(20)");
+                    b.HasKey("Id");
+                    b.HasIndex("IntakeAssetId").IsUnique();
+                    b.HasIndex("IntakeReceiptId");
+                    b.HasIndex("OperationKey").IsUnique();
+                    b.ToTable("DashboardMileageReadings", (string)null);
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.ImageVrmSuggestionEntity", b =>
@@ -7060,6 +7100,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)")
                         .HasDefaultValue("principal_sequence");
+
+                    b.Property<string>("ReportAddresseeMode").IsRequired().ValueGeneratedOnAdd().HasMaxLength(40).HasColumnType("nvarchar(40)").HasDefaultValue("PrincipalNameAndAddress");
+                    b.Property<string>("ReportAddresseeLines").HasMaxLength(1000).HasColumnType("nvarchar(1000)");
+                    b.Property<bool>("ReportAddresseeReportFao").HasColumnType("bit").HasDefaultValue(true);
+                    b.Property<bool>("ReportAddresseeFeeFao").ValueGeneratedOnAdd().HasColumnType("bit").HasDefaultValue(false);
 
                     b.Property<bool>("ReportImages")
                         .HasColumnType("bit")
@@ -10434,6 +10479,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Navigation("ImageIntake");
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.DashboardMileageReadingEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.IntakeAssetEntity", "IntakeAsset").WithMany().HasForeignKey("IntakeAssetId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("Pegasus.Infrastructure.Persistence.IntakeReceiptEntity", "IntakeReceipt").WithMany().HasForeignKey("IntakeReceiptId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.Navigation("IntakeAsset");
+                    b.Navigation("IntakeReceipt");
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.ImageVrmSuggestionEntity", b =>
                 {
                     b.HasOne("Pegasus.Infrastructure.Persistence.IntakeAssetEntity", "IntakeAsset")
@@ -11244,6 +11297,190 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
 
                     b.Navigation("SentEmailEvidence");
                 });
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WorkMileageCandidateEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SourceKind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<int>("Rank")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SourceIdentity")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("DataSourceKind")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("DataSourceLabel")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Occurrence")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<long?>("Value")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("RawText")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTimeOffset>("ObservedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ReadingDateSource")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("Qualifier")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("Registration")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<bool>("ArrivedWithInstruction")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("PolicyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("PolicyVersion")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkId", "SourceKind", "SourceIdentity", "Occurrence").IsUnique();
+
+                    b.ToTable("WorkMileageCandidates", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WorkMileageDecisionEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CheckOutcome")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("CheckReason")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("CheckVerdict")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<long?>("FloorMiles")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("CeilingMiles")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("ObservationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("DecidedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CandidateId", "Sequence").IsUnique();
+
+                    b.ToTable("WorkMileageDecisions", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WorkMileageEmptyStateEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkId");
+
+                    b.ToTable("WorkMileageEmptyStates", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WorkMileageCandidateEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseWorkEntity", null)
+                        .WithMany()
+                        .HasForeignKey("WorkId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WorkMileageDecisionEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.WorkMileageCandidateEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CandidateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WorkMileageEmptyStateEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseWorkEntity", null)
+                        .WithMany()
+                        .HasForeignKey("WorkId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
 #pragma warning restore 612, 618
         }
     }

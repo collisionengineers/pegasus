@@ -222,6 +222,7 @@ public static class WorkerDependencyInjection
 
         services.AddScoped<IProcessQueuedVehicleLookup, ProcessQueuedVehicleLookup>();
         services.AddScoped<IProcessQueuedExternalWork, ProcessQueuedExternalWork>();
+        services.AddScoped<Pegasus.Core.ImageIntake.IProcessDashboardPhoto, Pegasus.Core.ImageIntake.ProcessDashboardPhoto>();
         services.AddScoped<VehicleRegistrationCandidateLookup>();
 
         services.AddSingleton<IIntakeWorkEnqueuer>(serviceProvider =>

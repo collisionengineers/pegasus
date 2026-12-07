@@ -42,6 +42,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Core/Identity/StaffAuthorization.cs", 1, "Casework for both kinds; the management rights are a staff Administrator's alone."),
         ("Pegasus.Core/Intake/AcceptIntake.cs", 1, "Admits both kinds."),
         ("Pegasus.Core/Intake/AnalyzeRetainedInstruction.cs", 1, "Names a system recorder, not a caller."),
+        ("Pegasus.Core/Intake/IntakeAllocation.cs", 1, "Automatic allocation and the Automation Actor make a PCH e-mail Inspection an Inspection + Audit; a member of staff's own choice stands, through their connector too."),
         ("Pegasus.Core/Intake/ReconcileUnidentifiedDestinations.cs", 1, "Names a system recorder, not a caller."),
         ("Pegasus.Core/Intake/RetainedMail.cs", 1, "The kind's prefix in a recorded actor string; a member of staff is written staff."),
         ("Pegasus.Core/Intake/Unidentified/UnidentifiedContracts.cs", 2, "Admits both kinds."),

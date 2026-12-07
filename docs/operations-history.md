@@ -1,10 +1,10 @@
 # Operations history
 
 One line for each dated record that [operations](operations.md) no longer
-holds: Releases 39 to 7.0.0 and the intake wipes, observations, data changes
+holds: Releases 39 to 10.0.0 and the intake wipes, observations, data changes
 and test-instance records between them. Rows from Release 124 onward link to
 their full text at commit `dd1662589` (`docs/operations.md` before it became
-current estate only), Release 6.0.0's to commit `0bc39556c` and Release 7.0.0's to commit `cf712c1ef`; earlier rows
+current estate only), Release 6.0.0's to commit `0bc39556c`, Release 7.0.0's to commit `cf712c1ef`, Release 8.0.0's to commit `050ec01f9`, and Releases 9.0.0 and 10.0.0's, written after the fact, to commit `130277870`; earlier rows
 link to commit `5a7c2b75c` (before the split of 28 October 2026). [Operations](operations.md) keeps the current
 estate and the latest release record. Source is the application source SHA
 the record names; route is the word the record uses, and kind names what an
@@ -12,6 +12,9 @@ observation was.
 
 | Record | Date | Route or kind | Source | Full record |
 | --- | --- | --- | --- | --- |
+| Release 10.0.0 (deployment live) | 7 December 2026 | destructive | `1762df603` | [record](https://github.com/collisionengineers/pegasus/blob/130277870f8a991274f743d4a5b4a4f65c023184/docs/operations.md#release-1000---7-december-2026-deployment-live) |
+| Release 9.0.0 (deployment live) | 7 December 2026 | destructive | `d49fcfc8b` | [record](https://github.com/collisionengineers/pegasus/blob/130277870f8a991274f743d4a5b4a4f65c023184/docs/operations.md#release-900---7-december-2026-deployment-live) |
+| Release 8.0.0 (deployment live) | 4 December 2026 | destructive | `cf712c1ef` | [record](https://github.com/collisionengineers/pegasus/blob/050ec01f987ec446b779e8a62ba888ae633cf6c0/docs/operations.md#release-800---4-december-2026-deployment-live) |
 | Release 7.0.0 (deployment live) | 3 December 2026 | destructive | `0bc39556c` | [record](https://github.com/collisionengineers/pegasus/blob/cf712c1efc9a7986f3db509046702267ff7924c4/docs/operations.md#release-700---3-december-2026-deployment-live) |
 | Release 6.0.0 (deployment live) | 30 November 2026 | destructive | `5335d3d4f` | [record](https://github.com/collisionengineers/pegasus/blob/0bc39556cacdf3e5143cd4408b2998eed0be37a7/docs/operations.md#release-600---30-november-2026-deployment-live) |
 | Page p95 reading (read-only observation) | 30 November 2026 | observation |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#page-p95-reading---30-november-2026-read-only-observation) |
