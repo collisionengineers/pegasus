@@ -634,29 +634,43 @@ public sealed class LogsWebTests
             await context.SaveChangesAsync();
         }
 
-        // Added to Case filter + Principal + Case reference search.
+        // Added to Case filter + Principal + Case reference search (verify each row's exact Case link).
         var addedHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=AddedToCase");
-        Assert.Contains($"data-intake-row=\"{declaredPhotoId:D}\"", addedHtml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"data-intake-row=\"{declaredCorruptId:D}\"", addedHtml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"data-intake-row=\"{linkedMailId:D}\"", addedHtml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"data-intake-row=\"{mergedReceiptId:D}\"", addedHtml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"data-intake-row=\"{relinkedId:D}\"", addedHtml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("<span class=\"status status--green\">Added to Case</span>", addedHtml, StringComparison.Ordinal);
-        Assert.Contains($"href=\"/Cases/{caseId:D}\">QDOS31011</a>", addedHtml, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains($"href=\"/Cases/{otherCaseId:D}\">QDOS31012</a>", addedHtml, StringComparison.OrdinalIgnoreCase);
+        foreach (var expectedOnFirstCase in new[] { declaredPhotoId, declaredCorruptId, linkedMailId, mergedReceiptId })
+        {
+            var row = ExtractIntakeRow(addedHtml, expectedOnFirstCase);
+            Assert.Contains("<span class=\"status status--green\">Added to Case</span>", row, StringComparison.Ordinal);
+            Assert.Contains($"href=\"/Cases/{caseId:D}\">QDOS31011</a>", row, StringComparison.OrdinalIgnoreCase);
+        }
+        var relinkedRow = ExtractIntakeRow(addedHtml, relinkedId);
+        Assert.Contains("<span class=\"status status--green\">Added to Case</span>", relinkedRow, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/Cases/{otherCaseId:D}\">QDOS31012</a>", relinkedRow, StringComparison.OrdinalIgnoreCase);
 
         var filteredByCase = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=AddedToCase&IntakePrincipal=QDOS31011&IntakeText=QDOS31011");
         Assert.Contains($"data-intake-row=\"{declaredPhotoId:D}\"", filteredByCase, StringComparison.OrdinalIgnoreCase);
         Assert.Contains($"data-intake-row=\"{declaredCorruptId:D}\"", filteredByCase, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain($"data-intake-row=\"{relinkedId:D}\"", filteredByCase, StringComparison.OrdinalIgnoreCase);
 
-        // Corrupt declared upload retains its reader evidence in the drawer.
+        // Corrupt declared upload retains its actual reader failure evidence in the drawer.
+        string corruptFailureReason;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var corruptReceipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(declaredCorruptId, CancellationToken.None);
+            Assert.NotNull(corruptReceipt);
+            Assert.False(string.IsNullOrWhiteSpace(corruptReceipt.FailureReason));
+            corruptFailureReason = corruptReceipt.FailureReason;
+        }
         var corruptDrawer = await GetHtmlAsync(client, $"/Administration/Logs?tab=intake&Receipt={declaredCorruptId:D}");
-        Assert.Contains("Processing evidence", corruptDrawer, StringComparison.Ordinal);
+        Assert.Contains(
+            $"<li><strong>Failure</strong><span>{System.Text.Encodings.Web.HtmlEncoder.Default.Encode(corruptFailureReason)}</span></li>",
+            corruptDrawer,
+            StringComparison.Ordinal);
 
         // Case created vs Allocation failed vs No Case Found.
         var createdHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=CaseCreated");
-        Assert.Contains($"data-intake-row=\"{allocationOnlyId:D}\"", createdHtml, StringComparison.OrdinalIgnoreCase);
+        var allocationOnlyRow = ExtractIntakeRow(createdHtml, allocationOnlyId);
+        Assert.Contains($"href=\"/Cases/{caseId:D}\">QDOS31011</a>", allocationOnlyRow, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain($"data-intake-row=\"{supersededId:D}\"", createdHtml, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain($"data-intake-row=\"{reversedId:D}\"", createdHtml, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain($"data-intake-row=\"{relinkedId:D}\"", createdHtml, StringComparison.OrdinalIgnoreCase);
@@ -670,15 +684,26 @@ public sealed class LogsWebTests
         Assert.DoesNotContain($"data-intake-row=\"{linkedMailId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain($"data-intake-row=\"{mergedReceiptId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
 
+        // Recomputing Decision to NeedsSorting after permanent registration still keeps the awaiting record under Vehicle images.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var originEntity = await context.IntakeReceipts.SingleAsync(item => item.Id == groupMemberIds[0]);
+            originEntity.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.NeedsSorting);
+            await context.SaveChangesAsync();
+        }
+
         // Both members of the awaiting two-photo group appear under Vehicle images with the group's Became link.
         var vehicleImagesHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=VehicleImages");
         foreach (var memberId in groupMemberIds)
         {
-            Assert.Contains($"data-intake-row=\"{memberId:D}\"", vehicleImagesHtml, StringComparison.OrdinalIgnoreCase);
+            var memberRow = ExtractIntakeRow(vehicleImagesHtml, memberId);
+            Assert.Contains($"href=\"/VehicleImages/{groupImageRecord.Id:D}\">{groupImageRecord.ImageIntakeReference}</a>", memberRow, StringComparison.OrdinalIgnoreCase);
         }
-        Assert.Contains($"href=\"/VehicleImages/{groupImageRecord.Id:D}\">{groupImageRecord.ImageIntakeReference}</a>", vehicleImagesHtml, StringComparison.OrdinalIgnoreCase);
 
-        // Close the two-photo group: BOTH origin and member #2 move to Closed with closure reason and Became link.
+        // Close the two-photo group and recompute origin Decision to Unsupported: BOTH members stay Closed with closure reason and Became link.
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<IImageIntakeStore>().CloseAsync(
@@ -689,20 +714,38 @@ public sealed class LogsWebTests
                     "Duplicate of photographs uploaded directly on the Case.",
                     groupImageRecord.LifecycleVersion),
                 CancellationToken.None);
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var originEntity = await context.IntakeReceipts.SingleAsync(item => item.Id == groupMemberIds[0]);
+            originEntity.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.Unsupported);
+            await context.SaveChangesAsync();
         }
 
         var closedHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=Closed");
         foreach (var memberId in groupMemberIds)
         {
-            Assert.Contains($"data-intake-row=\"{memberId:D}\"", closedHtml, StringComparison.OrdinalIgnoreCase);
+            var memberRow = ExtractIntakeRow(closedHtml, memberId);
+            Assert.Contains("Duplicate of photographs uploaded directly on the Case.", memberRow, StringComparison.Ordinal);
+            Assert.Contains($"href=\"/VehicleImages/{groupImageRecord.Id:D}\">{groupImageRecord.ImageIntakeReference}</a>", memberRow, StringComparison.OrdinalIgnoreCase);
         }
-        Assert.Contains("Duplicate of photographs uploaded directly on the Case.", closedHtml, StringComparison.Ordinal);
-        Assert.Contains($"href=\"/VehicleImages/{groupImageRecord.Id:D}\">{groupImageRecord.ImageIntakeReference}</a>", closedHtml, StringComparison.OrdinalIgnoreCase);
+        var couldNotBeReadHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=CouldNotBeRead");
+        Assert.DoesNotContain($"data-intake-row=\"{groupMemberIds[0]:D}\"", couldNotBeReadHtml, StringComparison.OrdinalIgnoreCase);
         var vehicleImagesAfterClose = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=VehicleImages");
         foreach (var memberId in groupMemberIds)
         {
             Assert.DoesNotContain($"data-intake-row=\"{memberId:D}\"", vehicleImagesAfterClose, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    private static string ExtractIntakeRow(string html, Guid receiptId)
+    {
+        var match = Regex.Match(
+            html,
+            $"<tr[^>]*data-intake-row=\"{Regex.Escape(receiptId.ToString("D"))}\"[^>]*>.*?</tr>",
+            RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        Assert.True(match.Success, $"Expected Intake log row for receipt {receiptId:D}.");
+        return match.Value;
     }
 
     private static void AssertDangerNotice(string html, string notice) =>
