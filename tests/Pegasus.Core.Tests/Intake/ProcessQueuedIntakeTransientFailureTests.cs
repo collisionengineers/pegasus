@@ -78,6 +78,73 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
         Assert.Same(thrown, logged.Exception);
     }
 
+    [Fact]
+    public async Task AThrowingFailureLogStillPersistsTheRetryAndReturnsRetryScheduled()
+    {
+        var stagedReceiptId = Guid.NewGuid();
+        var workItemId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var (processor, workStore, failureLog) = CreateSut(
+            stagedReceiptId,
+            workItemId,
+            receiptId,
+            attemptCount: 1,
+            new IntakeDependencyUnavailableException("Transient SQL timeout while reading staged intake."));
+        failureLog.ExceptionToThrow = new InvalidOperationException("Logger provider failed.");
+
+        var result = await processor.ProcessAsync(stagedReceiptId, CancellationToken.None);
+
+        Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, result.Outcome);
+        var retry = Assert.Single(workStore.Retries);
+        Assert.Equal(workItemId, retry.WorkItemId);
+        Assert.Equal(FixedUtcNow.Add(ProcessQueuedIntake.RetryDelays[0]), retry.DueAtUtc);
+        Assert.Equal("intake_processing_failure", retry.FailureCode);
+        Assert.False(retry.Terminal);
+    }
+
+    [Fact]
+    public async Task AThrowingFailureLogStillPersistsTheTerminalFailureAndReturnsFailed()
+    {
+        var stagedReceiptId = Guid.NewGuid();
+        var workItemId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var (processor, workStore, failureLog) = CreateSut(
+            stagedReceiptId,
+            workItemId,
+            receiptId,
+            attemptCount: ProcessQueuedIntake.RetryDelays.Length,
+            new IntakeArtifactRetentionException(new IOException("Transient blob unavailability.")));
+        failureLog.ExceptionToThrow = new InvalidOperationException("Logger provider failed.");
+
+        var result = await processor.ProcessAsync(stagedReceiptId, CancellationToken.None);
+
+        Assert.Equal(QueuedIntakeProcessingOutcome.Failed, result.Outcome);
+        var retry = Assert.Single(workStore.Retries);
+        Assert.Equal(workItemId, retry.WorkItemId);
+        Assert.Equal(FixedUtcNow, retry.DueAtUtc);
+        Assert.Equal("artifact_retention_failure", retry.FailureCode);
+        Assert.True(retry.Terminal);
+    }
+
+    [Fact]
+    public async Task ACancellationThrownByTheFailureLogStillPropagatesAfterPersistingRetry()
+    {
+        var stagedReceiptId = Guid.NewGuid();
+        var workItemId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var (processor, workStore, failureLog) = CreateSut(
+            stagedReceiptId,
+            workItemId,
+            receiptId,
+            attemptCount: 1,
+            new IntakeDependencyUnavailableException("Transient SQL timeout."));
+        failureLog.ExceptionToThrow = new OperationCanceledException();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => processor.ProcessAsync(stagedReceiptId, CancellationToken.None));
+        Assert.Single(workStore.Retries);
+    }
+
     private static (
         ProcessQueuedIntake Processor,
         WorkStoreState WorkStore,
@@ -175,6 +242,8 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
     {
         public List<LoggedFailure> Entries { get; } = [];
 
+        public Exception? ExceptionToThrow { get; set; }
+
         public void TransientFailure(
             Guid stagedReceiptId,
             Guid workItemId,
@@ -182,8 +251,15 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
             int maxAttempts,
             string failureCode,
             bool terminal,
-            Exception exception) =>
+            Exception exception)
+        {
+            if (ExceptionToThrow is not null)
+            {
+                throw ExceptionToThrow;
+            }
+
             Entries.Add(new(stagedReceiptId, workItemId, attemptCount, maxAttempts, failureCode, terminal, exception));
+        }
     }
 
     private sealed record LoggedFailure(

@@ -1148,15 +1148,22 @@ public sealed class ProcessQueuedIntake(
         {
             var terminal = workItem.AttemptCount >= RetryDelays.Length;
             var transientCode = TransientFailureCode(exception);
-            failureLog?.TransientFailure(
-                workItem.StagedReceiptId,
-                workItem.Id,
-                workItem.AttemptCount,
-                RetryDelays.Length,
-                transientCode,
-                terminal,
-                exception);
             await FailProcessingAsync(workItem, terminal, transientCode, cancellationToken);
+            try
+            {
+                failureLog?.TransientFailure(
+                    workItem.StagedReceiptId,
+                    workItem.Id,
+                    workItem.AttemptCount,
+                    RetryDelays.Length,
+                    transientCode,
+                    terminal,
+                    exception);
+            }
+            catch (Exception logFailure) when (!cancellationToken.IsCancellationRequested && logFailure is not OperationCanceledException)
+            {
+            }
+
             return new(terminal ? QueuedIntakeProcessingOutcome.Failed : QueuedIntakeProcessingOutcome.RetryScheduled);
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
