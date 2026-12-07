@@ -30,6 +30,7 @@ public sealed class ShutdownStatusWebTests
         Assert.NotNull(body);
         Assert.Equal(id, body.Id);
         Assert.InRange(body.RemainingMilliseconds, 1, 600000);
+        Assert.InRange(body.DurationMilliseconds, 659000, 661000);
         Assert.Equal("no-store", active.Headers.CacheControl?.ToString());
         await db.Database.ExecuteSqlRawAsync("UPDATE dbo.ShutdownSchedule SET EndsAt = DATEADD(hour, -5, SYSUTCDATETIME())");
         using var expired = await client.GetAsync("/maintenance/shutdown-status");
@@ -68,5 +69,5 @@ public sealed class ShutdownStatusWebTests
         Assert.True(check.ShouldRenew);
     }
 
-    private sealed record Status(Guid Id, long RemainingMilliseconds);
+    private sealed record Status(Guid Id, long RemainingMilliseconds, long DurationMilliseconds);
 }

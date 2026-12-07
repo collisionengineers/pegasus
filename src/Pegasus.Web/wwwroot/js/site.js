@@ -3506,7 +3506,7 @@ window.pegasusPreferences = (function () {
     var region = document.querySelector('[data-toast-region]');
     if (!region || typeof window.fetch !== 'function') { return; }
     var marks = [900, 600, 300, 240, 180, 120, 60];
-    var id = null, deadline = 0, shown = null, notice = null, timer = 0, stopped = false;
+    var id = null, deadline = 0, duration = 0, shown = null, notice = null, timer = 0, stopped = false;
     var sequence = 0;
     function remove() {
         if (notice) { notice.remove(); notice = null; }
@@ -3516,12 +3516,13 @@ window.pegasusPreferences = (function () {
         window.clearTimeout(timer);
         var seconds = remaining();
         if (!id || seconds <= 0) { remove(); id = null; return; }
-        // A five-minute interval starts at 15, 10 or 5; all other marks
-        // start at the matching minute.
-        var mark = marks.find(function (value, index) {
-            return seconds <= value && (index === marks.length - 1 || seconds > marks[index + 1]);
-        }) || 900;
-        if (mark !== shown) {
+        // A shorter countdown has only the operator's marks at or below its
+        // original duration. Before its first mark there is nothing to show.
+        var applicable = marks.filter(function (value) { return value * 1000 <= duration; });
+        var mark = applicable.find(function (value, index) {
+            return seconds <= value && (index === applicable.length - 1 || seconds > applicable[index + 1]);
+        });
+        if (mark && mark !== shown) {
             remove();
             shown = mark;
             notice = document.createElement('div');
@@ -3541,7 +3542,7 @@ window.pegasusPreferences = (function () {
             notice.appendChild(close);
             region.appendChild(notice);
         }
-        var next = marks.find(function (value) { return value < seconds - 0.01; }) || 0;
+        var next = applicable.find(function (value) { return value < seconds - 0.01; }) || 0;
         timer = window.setTimeout(tick, Math.max(1, (seconds - next) * 1000));
     }
     function poll() {
@@ -3559,6 +3560,7 @@ window.pegasusPreferences = (function () {
             }).then(function (status) {
                 if (!status || request !== sequence) { return; }
                 if (status.id !== id) { id = status.id; shown = null; }
+                duration = status.durationMilliseconds;
                 deadline = started + status.remainingMilliseconds;
                 tick();
             }).catch(function () { /* A failed poll does not extend the last deadline. */ });
