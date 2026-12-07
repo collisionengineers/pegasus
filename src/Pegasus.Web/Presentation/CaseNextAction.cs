@@ -70,7 +70,7 @@ public static class CaseNextAction
     /// page draws no Next action card for it and the Cases quick detail no
     /// Current work row.
     /// </summary>
-    /// <param name="caseType">The Case's type: Create audit follows the stored report of an Inspection + Audit Case.</param>
+    /// <param name="caseType">The Case's type: Create audit follows the stored report of an Inspection + Audit Case, or of a standalone Audit Case for which <paramref name="takesAuditStep"/> holds.</param>
     /// <param name="works">The Case's works; null reads as the primary work alone.</param>
     /// <param name="firstRequirement">The first outstanding requirement's words, if any; read in Not ready only.</param>
     /// <param name="reportBlockers">The report readiness items; empty when the report is ready or its readiness was not read.</param>

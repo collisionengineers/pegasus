@@ -248,33 +248,15 @@ public static class AuditPolicy
         ArgumentNullException.ThrowIfNull(frame);
         return TakesAuditStep(
             frame.Summary.CaseType,
-            frame.Workflow,
-            frame.Works,
-            frame.AuditLimit,
+            frame.Workflow.State,
+            frame.Workflow.Archive is not null,
+            frame.Works?.HasAudit == true,
+            frame.Workflow.AssignedEngineerId is not null,
+            frame.Workflow.AuditWorkflow,
+            frame.Workflow.Identity.PrincipalCode,
             frame.PrimaryOriginalReportOutcome,
-            frame.PrimaryAssessmentOutcome);
-    }
-
-    public static bool TakesAuditStep(
-        CaseType caseType,
-        CaseWorkflowRecord workflow,
-        CaseWorkSet? works,
-        CaseAuditLimit? limit,
-        string? primaryOriginalReportOutcome,
-        string? primaryAssessmentOutcome)
-    {
-        ArgumentNullException.ThrowIfNull(workflow);
-        return TakesAuditStep(
-            caseType,
-            workflow.State,
-            workflow.Archive is not null,
-            works?.HasAudit == true,
-            workflow.AssignedEngineerId is not null,
-            workflow.AuditWorkflow,
-            workflow.Identity.PrincipalCode,
-            primaryOriginalReportOutcome,
-            primaryAssessmentOutcome,
-            limit);
+            frame.PrimaryAssessmentOutcome,
+            frame.AuditLimit);
     }
 
     public static bool TakesAuditStep(
