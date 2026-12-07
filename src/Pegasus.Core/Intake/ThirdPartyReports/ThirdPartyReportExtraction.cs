@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/9";
+    public const string ProfileVersion = "third-party-report-extraction/10";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -348,9 +348,12 @@ public static class ThirdPartyReportExtraction
 
         new(F.Registration, K.Registration, @"Reg\s+No:[ \t]*(?<v>[A-Z0-9]{1,4} ?[A-Z0-9]{1,4})"),
         new(F.Vin, K.Text, @"Vin\s+No:[ \t]*(?<v>[A-HJ-NPR-Z0-9]{11,17})"),
-        new(F.Mileage, K.Mileage, @"Speedo:[ \t]*(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
+        // The odometer cell prints with or without its colon: the narrative
+        // table prints "Speedo: 105000      Miles", the Exclusive label rows
+        // print "Speedo                         117,467 miles" (report ET588259).
+        new(F.Mileage, K.Mileage, @"Speedo:?[ \t]*(?<v>" + Odometer + @")(?:[ \t]*" + DistanceUnit
             + @")?" + MileageTail(NarrativeLabels), Unit: "miles", RawWholeMatch: true),
-        new(F.MileageUnit, K.Text, @"Speedo:[ \t]*(?:" + Odometer + @")?[ \t]*(?<v>" + DistanceUnit + ")"),
+        new(F.MileageUnit, K.Text, @"Speedo:?[ \t]*(?:" + Odometer + @")?[ \t]*(?<v>" + DistanceUnit + ")"),
         new(F.AccidentDate, K.Date, @"Incident:[ \t]*(?<v>\d{1,2}/\d{1,2}/\d{4})"),
         new(F.Severity, K.Text, @"Damage:[ \t]*(?<v>Light|Moderate|Heavy|Medium|Severe)\b"),
         new(F.DamageZone, K.Text,
