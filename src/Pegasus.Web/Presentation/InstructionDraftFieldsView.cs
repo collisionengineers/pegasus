@@ -57,7 +57,9 @@ public sealed record InstructionDraftFieldsView(
     /// The mileage readings found in the e-mail and its attachments that staff
     /// may pick, each once per document and figure, in the order they were
     /// found: a reading staff typed, a printed zero and one that is no number
-    /// are not offered. <see cref="MileageReading.Position"/> is the reading's
+    /// are not offered. A figure the document marks estimated, extrapolated or
+    /// researched is offered with that word (operator, 7 December 2026); any
+    /// other words after a figure leave it out. <see cref="MileageReading.Position"/> is the reading's
     /// place in the receipt's stored readings, which the server reads the
     /// figure from.
     /// </summary>
@@ -77,13 +79,14 @@ public sealed record InstructionDraftFieldsView(
             {
                 var candidate = mileage.Candidates[position];
                 if (candidate.Source is IntakeEvidenceSource.StaffCorrection or IntakeEvidenceSource.SystemDefault
-                    || InstructionDraftFields.MileageValue(candidate) is not { } value
-                    || value <= 0)
+                    || DocumentMileage.ReadPrinted(candidate.Value) is not { Value: > 0 } printed
+                    || !Offered(candidate, printed.Qualifier))
                 {
                     continue;
                 }
 
-                var unit = DocumentMileage.UnitOf(candidate.Value) == "kilometres"
+                var value = printed.Value;
+                var unit = printed.Unit == "kilometres"
                     ? Pegasus.Core.Vehicle.VehicleMileageUnit.Kilometres
                     : Pegasus.Core.Vehicle.VehicleMileageUnit.Miles;
                 var word = candidate.Source == IntakeEvidenceSource.PrincipalDeclaration
@@ -95,8 +98,8 @@ public sealed record InstructionDraftFieldsView(
                 {
                     continue;
                 }
-                var line = CaseWorkspaceLabels.Vehicle.MileageSourceLine(word, fileName, value, unit);
-                readings.Add(new(position, line, value, CaseWorkspaceLabels.Vehicle.MileageUnitWord(unit)));
+                var line = CaseWorkspaceLabels.Vehicle.MileageSourceLine(word, fileName, value, unit, printed.Qualifier);
+                readings.Add(new(position, line, value, CaseWorkspaceLabels.Vehicle.MileageUnitWord(unit), printed.Qualifier));
             }
             return readings;
         }
@@ -121,9 +124,20 @@ public sealed record InstructionDraftFieldsView(
             var suggested = opened is null ? null : InstructionDraftFields.MileageValue(opened);
             return suggested is null
                 ? null
-                : MileageReadings.FirstOrDefault(reading => reading.Value == suggested)?.Position;
+                : MileageReadings.FirstOrDefault(reading =>
+                    reading.Value == suggested && reading.Qualifier == Pegasus.Core.Vehicle.MileageCandidateQualifier.Reading)?.Position;
         }
     }
+
+    // A plain figure is offered as today. Of the figures with words after
+    // them, only those the document marks estimated, extrapolated or
+    // researched are offered.
+    private static bool Offered(InstructionFieldCandidate candidate, Pegasus.Core.Vehicle.MileageCandidateQualifier qualifier) =>
+        InstructionDraftFields.MileageValue(candidate) is not null
+            ? qualifier == Pegasus.Core.Vehicle.MileageCandidateQualifier.Reading
+            : qualifier is Pegasus.Core.Vehicle.MileageCandidateQualifier.Estimated
+                or Pegasus.Core.Vehicle.MileageCandidateQualifier.Extrapolated
+                or Pegasus.Core.Vehicle.MileageCandidateQualifier.Researched;
 
     private InstructionReviewField? MileageField =>
         ExtractedFields.FirstOrDefault(item => string.Equals(item.Name, MileageFieldName, StringComparison.Ordinal));
@@ -143,4 +157,6 @@ public sealed record InstructionDraftFieldsView(
 /// <param name="Line">The line as the list shows it.</param>
 /// <param name="Value">The figure, put in the mileage box when it is picked.</param>
 /// <param name="Unit">Its unit word.</param>
-public sealed record MileageReading(int Position, string Line, long Value, string Unit);
+/// <param name="Qualifier">A reading, or the document's word for a figure it did not read.</param>
+public sealed record MileageReading(
+    int Position, string Line, long Value, string Unit, Pegasus.Core.Vehicle.MileageCandidateQualifier Qualifier);

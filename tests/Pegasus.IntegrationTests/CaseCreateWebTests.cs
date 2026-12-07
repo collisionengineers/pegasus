@@ -195,7 +195,9 @@ public sealed partial class CaseCreateWebTests
     /// <summary>
     /// The create screen offers each mileage reading found in the e-mail and
     /// its attachments, Custom first (operator, 7 December 2026): one line per
-    /// document and figure, no line for a figure staff typed or a printed zero.
+    /// document and figure, no line for a figure staff typed or a printed zero,
+    /// a figure the document marks estimated with that word, and no line for
+    /// any other words after a figure.
     /// It opens on the reading the field shows, and on Custom when the readings
     /// disagree and the field opens blank.
     /// </summary>
@@ -213,7 +215,10 @@ public sealed partial class CaseCreateWebTests
             new("50,921 miles", IntakeEvidenceSource.PdfContent, mail + ", attachment 1: Instruction.pdf, page 2"),
             new("60000", IntakeEvidenceSource.StaffCorrection, "staff"),
             new("0", IntakeEvidenceSource.PdfContent, mail + ", attachment 3: Old.pdf, page 1"),
-            new("51000", IntakeEvidenceSource.EmailBody, mail + ", message body")
+            new("51000", IntakeEvidenceSource.EmailBody, mail + ", message body"),
+            new("47,000 miles estimated", IntakeEvidenceSource.PdfContent, mail + ", attachment 4: Survey.pdf, page 1"),
+            new("46,000 Viewed", IntakeEvidenceSource.PdfContent, mail + ", attachment 5: Check.pdf, page 1"),
+            new("45,000 approx", IntakeEvidenceSource.PdfContent, mail + ", attachment 6: Quote.pdf, page 1")
         ];
         var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
             "Example Make", "Example Model", 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
@@ -231,6 +236,7 @@ public sealed partial class CaseCreateWebTests
             + "<option value=\"0\" data-value=\"50921\" selected=\"selected\">Extracted · Instruction.pdf · 50,921 miles</option>\\s*"
             + "<option value=\"1\" data-value=\"48000\">Extracted · Report.pdf · 48,000 kilometres</option>\\s*"
             + "<option value=\"5\" data-value=\"51000\">Extracted · 51,000 miles</option>\\s*"
+            + "<option value=\"6\" data-value=\"47000\">Extracted · Survey.pdf · 47,000 miles · estimated</option>\\s*"
             + "</select>",
             text);
 
