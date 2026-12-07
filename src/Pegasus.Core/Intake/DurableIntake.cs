@@ -1137,7 +1137,7 @@ public sealed class ProcessQueuedIntake(
                     terminal,
                     exception);
             }
-            catch (Exception logFailure) when (!cancellationToken.IsCancellationRequested && logFailure is not OperationCanceledException)
+            catch (Exception)
             {
             }
 
