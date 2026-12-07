@@ -22,7 +22,9 @@ Administration rail item is limited to Administrators.
 ## The shell
 
 Every signed-in staff page renders one shell: a rail, a utility bar and the
-page. There is no working set of open records and no strip of record tabs;
+page. A scheduled maintenance shutdown shows a dismissible warning with time
+left. The next scheduled warning appears again; after the shutdown time the
+warning is absent. There is no working set of open records and no strip of record tabs;
 Search and the command palette are how staff get back to a record.
 
 ### The rail
