@@ -993,8 +993,6 @@ public sealed class AssessmentPolicyTests
     [InlineData(AssessmentVocabulary.ReportValuationCommentary, "false", true)]
     [InlineData(AssessmentVocabulary.ReportIncludeUnrelatedDamage, "false", true)]
     [InlineData(AssessmentVocabulary.ReportIncludeUnrelatedDamage, "true", false)]
-    [InlineData(AssessmentVocabulary.ReportFaoTheCourt, "true", true)]
-    [InlineData(AssessmentVocabulary.ReportFaoTheCourt, "false", false)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth, "true", true)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth, "false", false)]
     [InlineData(AssessmentVocabulary.SettlementClaimantVatRegistered, "false", false)]

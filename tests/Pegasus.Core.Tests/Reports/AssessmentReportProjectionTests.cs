@@ -967,26 +967,24 @@ public sealed class AssessmentReportProjectionTests
         Assert.Equal(includeUnrelatedDamage, snapshot.Content.IncludeUnrelatedDamage);
         Assert.False(snapshot.Content.IncludeValuationCommentary);
         Assert.Equal(discloseGuideSource, snapshot.PrintsGuideDisclosure);
-        // The court line and the statement are on with nothing recorded.
-        Assert.True(snapshot.Content.AddressToTheCourt);
+        // The report addressee and statement both start in their default state.
+        Assert.True(snapshot.ReportFaoTheCourt);
         Assert.True(snapshot.Content.IncludeStatementOfTruth);
     }
 
     /// <summary>
-    /// FAO The Court and Include statement of truth are on until the Case
-    /// records "false".
+    /// Include statement of truth is on until the Case records false.
     /// </summary>
     [Theory]
     [InlineData(null, true)]
     [InlineData("true", true)]
     [InlineData("false", false)]
-    public void TheCourtAndStatementSwitchesAreOnUntilRecordedOff(string? recorded, bool on)
+    public void TheStatementSwitchIsOnUntilRecordedOff(string? recorded, bool on)
     {
         var input = ReadyInput();
         var fields = input.Assessment.Fields.ToList();
         if (recorded is not null)
         {
-            fields.Add(Field(AssessmentVocabulary.ReportFaoTheCourt, recorded));
             fields.Add(Field(AssessmentVocabulary.ReportIncludeStatementOfTruth, recorded));
         }
 
@@ -995,7 +993,6 @@ public sealed class AssessmentReportProjectionTests
             Assessment = input.Assessment with { Fields = fields },
         }).Snapshot!;
 
-        Assert.Equal(on, snapshot.Content.AddressToTheCourt);
         Assert.Equal(on, snapshot.Content.IncludeStatementOfTruth);
     }
 

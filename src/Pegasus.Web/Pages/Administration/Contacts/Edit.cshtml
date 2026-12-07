@@ -238,6 +238,18 @@
                 <div class="panel-body stack">
                     @* An open dialog shows its own refusal. *@
                     @if (Model.Dialog == SendingDialog.None) { await PanelMessages(true); }
+                    <section class="sending-block" aria-labelledby="report-addressee-title">
+                        <div class="sending-block-head"><h3 id="report-addressee-title">@Sending.Addressee</h3></div>
+                        <form method="post" asp-page-handler="SaveAddressee" asp-route-id="@Model.ContactId" asp-route-tab="@EditModel.ReportSendingTab" class="stack">
+                            @{ await SendingFormFields(Pegasus.Web.Pages.StaffPageModel.NewOperationKey()); }
+                            <label class="choice"><input type="radio" name="AddresseeMode" value="PrincipalNameAndAddress" checked="@(Model.AddresseeMode == PrincipalReportAddresseeMode.PrincipalNameAndAddress)" /> <span>@Sending.PrincipalAddressee</span></label>
+                            <label class="choice"><input type="checkbox" name="AddresseeReportFao" value="true" checked="@Model.AddresseeReportFao" /> <span>@Sending.ReportFao</span></label>
+                            <label class="choice"><input type="checkbox" name="AddresseeFeeFao" value="true" checked="@Model.AddresseeFeeFao" /> <span>@Sending.FeeFao</span></label>
+                            <label class="choice"><input type="radio" name="AddresseeMode" value="TypedLines" checked="@(Model.AddresseeMode == PrincipalReportAddresseeMode.TypedLines)" /> <span>@Sending.TypedAddressee</span></label>
+                            <div class="field"><label for="addressee-lines">@Sending.TypedAddressee</label><textarea id="addressee-lines" name="AddresseeLines" maxlength="@ContactDirectoryPolicy.MaximumAddressLength">@Model.AddresseeLines</textarea><span asp-validation-for="AddresseeLines"></span></div>
+                            <div class="button-row"><button type="submit" class="btn btn--primary" data-busy-label="@OperatorLabels.Busy.Saving">@Sending.Save</button></div>
+                        </form>
+                    </section>
                     <section class="sending-block" aria-labelledby="every-case-title">
                         <div class="sending-block-head"><h3 id="every-case-title">@Sending.OnEveryCase</h3><a class="btn btn--small" asp-page="Edit" asp-route-id="@Model.ContactId" asp-route-tab="@EditModel.ReportSendingTab" asp-route-every="1">@Sending.Edit</a></div>
                         @if (everyRows.Count == 0)

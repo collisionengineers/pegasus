@@ -72,6 +72,10 @@ internal sealed class EfAssessmentReportProjectionSource(
                 PrincipalName = item.Case.Principal.Organization.Name,
                 PrincipalAddress = item.Case.Principal.Organization.Address,
                 PrincipalPostcode = item.Case.Principal.Organization.Postcode,
+                item.Case.Principal.ReportAddresseeMode,
+                item.Case.Principal.ReportAddresseeLines,
+                item.Case.Principal.ReportAddresseeReportFao,
+                item.Case.Principal.ReportAddresseeFeeFao,
                 // Whether the report carries vehicle images is the Principal's
                 // setting, read with the rest of its row.
                 PrincipalReportImages = item.Case.Principal.ReportImages,
@@ -224,13 +228,15 @@ internal sealed class EfAssessmentReportProjectionSource(
         // Repair costs are never typed here: the projection derives them from
         // the Current estimate (the workspace's accepted specification) through
         // EstimateTotals, and fails closed when there is none.
+        var addressee = new PrincipalReportAddressee(Enum.Parse<PrincipalReportAddresseeMode>(workflow.ReportAddresseeMode),
+            workflow.ReportAddresseeLines, workflow.ReportAddresseeReportFao, workflow.ReportAddresseeFeeFao);
         var projection = new AssessmentReportProjectionInput(
             workspace.Assessment,
             reportReference,
             // The Principal's organisation, or the claimant for a one-off.
             AssessmentReportWording.ReportAddressee(
                 workspace.Assessment.CaseOwned,
-                workflow.PrincipalName, workflow.PrincipalAddress, workflow.PrincipalPostcode),
+                workflow.PrincipalName, workflow.PrincipalAddress, workflow.PrincipalPostcode, addressee),
             ReportDate: null,
             photos,
             sources,
@@ -268,7 +274,12 @@ internal sealed class EfAssessmentReportProjectionSource(
                     workflow.PrincipalInvoiceVatNumber,
                     workflow.PrincipalInvoicePaymentTerms)
                 : null,
-            InitialReport: initialReport);
+            InitialReport: initialReport,
+            ReportFaoTheCourt: workspace.Assessment.CaseOwned.PrivateCustomer ||
+                (addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.ReportFaoTheCourt),
+            FeeNoteFaoTheCourt: !workspace.Assessment.CaseOwned.PrivateCustomer &&
+                addressee.Mode == PrincipalReportAddresseeMode.PrincipalNameAndAddress && addressee.FeeNoteFaoTheCourt,
+            TypedAddressee: !workspace.Assessment.CaseOwned.PrivateCustomer && addressee.Mode == PrincipalReportAddresseeMode.TypedLines);
 
         var readiness = new CaseReportReadinessInput(
             workspace.Assessment,

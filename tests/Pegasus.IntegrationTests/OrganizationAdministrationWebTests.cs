@@ -297,13 +297,53 @@ public sealed partial class OrganizationAdministrationWebTests
             .Select(match => WebUtility.HtmlDecode(match.Groups["label"].Value))
             .ToArray();
         Assert.True(labels.Length >= 4, string.Join(", ", labels));
-        Assert.Equal(["Contact", "Report generation", "Sending rules", "Principal API"], labels[..4]);
+        Assert.Equal(["Contact", "Report generation", "Report sending", "Principal API"], labels[..4]);
         Assert.True(labels.Length == 4 || labels[4..] is ["Photo links"], string.Join(", ", labels));
         Assert.Matches(
-            $"<a class=\"tab\"(?=[^>]*href=\"{Regex.Escape(path + "?tab=report-sending")}\")[^>]*>Sending rules</a>",
+            $"<a class=\"tab\"(?=[^>]*href=\"{Regex.Escape(path + "?tab=report-sending")}\")[^>]*>Report sending</a>",
             html);
         Assert.DoesNotContain("default-inspection-location", html, StringComparison.Ordinal);
-        Assert.DoesNotContain(">Report sending<", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Sending rules<", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("principal", "PrincipalNameAndAddress", "", true, false)]
+    [InlineData("typed", "TypedLines", " FAO The Court ", false, false)]
+    public async Task ReportSendingTabSavesItsAddressee(string scenario, string mode, string lines, bool reportFao, bool feeFao)
+    {
+        _ = scenario;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (principalId, path, _) = await SendingRulesPrincipalAsync(factory, "ADDR" + scenario);
+        var html = await EditContactAsync(client, path, "report-sending");
+        Assert.Contains("Addressee", html, StringComparison.Ordinal);
+        Assert.Contains("The Principal's name and address", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+        Assert.Contains("Typed lines", html, StringComparison.Ordinal);
+        using var response = await client.PostAsync($"{path}?handler=SaveAddressee&tab=report-sending", SendingForm(html,
+        [
+            new("AddresseeMode", mode), new("AddresseeLines", lines),
+            new("AddresseeReportFao", reportFao.ToString()), new("AddresseeFeeFao", feeFao.ToString())
+        ]));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var details = await scope.ServiceProvider.GetRequiredService<IGetPrincipal>().ExecuteAsync(Administrator, principalId, default);
+        Assert.Equal(mode, details!.Principal.ReportAddressee.Mode.ToString());
+        Assert.Equal(mode == "TypedLines" ? "FAO The Court" : null, details.Principal.ReportAddressee.TypedLines);
+        Assert.Equal(reportFao, details.Principal.ReportAddressee.ReportFaoTheCourt);
+        Assert.Equal(feeFao, details.Principal.ReportAddressee.FeeNoteFaoTheCourt);
+    }
+
+    [Fact]
+    public async Task ReportSendingRefusesAnEmptyTypedAddressee()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (_, path, _) = await SendingRulesPrincipalAsync(factory, "ADDREMPTY");
+        var html = await EditContactAsync(client, path, "report-sending");
+        using var response = await client.PostAsync($"{path}?handler=SaveAddressee&tab=report-sending", SendingForm(html,
+            [new("AddresseeMode", "TypedLines"), new("AddresseeLines", "   ")]));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(OperatorLabels.PrincipalAdministration.AddresseeRequired, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -340,7 +380,7 @@ public sealed partial class OrganizationAdministrationWebTests
 
         var html = await EditContactAsync(client, path, "report-sending");
 
-        Assert.Contains(">Sending rules</h2>", html, StringComparison.Ordinal);
+        Assert.Contains(">Report sending</h2>", html, StringComparison.Ordinal);
         Assert.Matches(
             $"<a class=\"btn btn--small btn--primary\" href=\"{Regex.Escape(path)}\\?tab=report-sending&amp;rule=new\">",
             html);

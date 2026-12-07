@@ -154,12 +154,11 @@ public sealed class CaseReportFreshnessTests
     }
 
     /// <summary>
-    /// FAO The Court and Include statement of truth are on until recorded
+    /// Include statement of truth is on until recorded
     /// off, so a save that records "true" for one the Case never
     /// recorded changes nothing the report prints.
     /// </summary>
     [Theory]
-    [InlineData(AssessmentVocabulary.ReportFaoTheCourt)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth)]
     public void RecordingADefaultOnSwitchAsOnLeavesTheReportCurrent(string path)
     {
@@ -180,7 +179,6 @@ public sealed class CaseReportFreshnessTests
     /// what the report prints, whether the Case recorded it before or not.
     /// </summary>
     [Theory]
-    [InlineData(AssessmentVocabulary.ReportFaoTheCourt)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth)]
     public void TurningADefaultOnSwitchOffMakesTheReportStale(string path)
     {

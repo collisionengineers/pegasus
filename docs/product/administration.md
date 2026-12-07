@@ -108,7 +108,7 @@ their effects are in [principals](principals.md).
 ### A Contact's page
 
 The page shows the type read-only and only that type's sections. An active
-Principal has the tabs **Contact**, **Report generation**, **Sending rules**
+Principal has the tabs **Contact**, **Report generation**, **Report sending**
 and **Principal API**, each its own address (`?tab=`) so each works without
 script; while photo capture is on, any Contact also has **Photo links**. A
 tab's save returns to that tab with its notice; **Save contact** returns to
@@ -147,7 +147,9 @@ the Contacts list.
   Pause or Resume, Replace link, Retire link), its saved addresses and its
   link defaults ([photo-capture](photo-capture.md)).
 
-### Sending rules
+### Report sending
+
+The addressee is the Principal's name and address or typed lines. The Principal mode has separate FAO The Court ticks for the report (on by default) and fee note (off by default). Typed lines print as entered, with blank lines removed. The image pack never adds an FAO line. The setting has its own save above the sending rules.
 
 The tab edits a Principal's report sending rules; what each fact and action
 means at send is in [reports-and-sending](reports-and-sending.md).

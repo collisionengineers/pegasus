@@ -223,7 +223,6 @@ public static class CaseWorkspaceLabels
             [AssessmentVocabulary.ReportValuationCommentary] = "PAV commentary",
             [AssessmentVocabulary.ReportValuationCommentaryText] = "PAV commentary text",
             [AssessmentVocabulary.ReportIncludeUnrelatedDamage] = "Include unrelated damage",
-            [AssessmentVocabulary.ReportFaoTheCourt] = "FAO The Court",
             [AssessmentVocabulary.ReportIncludeStatementOfTruth] = "Include statement of truth"
         };
 
@@ -437,7 +436,6 @@ public static class CaseWorkspaceLabels
         public const string UnrelatedDamage = "Unrelated damage";
 
         /// <summary>The two switches that are on until turned off.</summary>
-        public const string FaoTheCourt = "FAO The Court";
         public const string IncludeStatementOfTruth = "Include statement of truth";
         public const string ReviewedRecipients = "Reviewed recipients";
         public const string AddTo = "Add To recipient";

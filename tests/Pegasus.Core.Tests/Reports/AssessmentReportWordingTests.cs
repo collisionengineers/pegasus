@@ -549,13 +549,46 @@ public sealed class AssessmentReportWordingTests
         {
             ReportFor = ["QDOS Assistance", "3rd Floor, Crown House", "SK9 1BH"],
         };
-        var off = sample with { Content = sample.Content with { AddressToTheCourt = false } };
+        var off = sample with { ReportFaoTheCourt = false };
 
         Assert.Equal("FAO The Court", AssessmentReportWording.FaoTheCourt);
         Assert.Equal(
             ["FAO The Court", "QDOS Assistance", "3rd Floor, Crown House", "SK9 1BH"],
             AssessmentReportWording.ReportForBlock(sample));
         Assert.Equal(["QDOS Assistance", "3rd Floor, Crown House", "SK9 1BH"], AssessmentReportWording.ReportForBlock(off));
+    }
+
+    [Theory]
+    [InlineData("report-only", true, false)]
+    [InlineData("fee-only", false, true)]
+    [InlineData("both", true, true)]
+    [InlineData("neither", false, false)]
+    public void PrincipalFaoTicksApplyToTheirOwnDocument(string scenario, bool report, bool fee)
+    {
+        _ = scenario;
+        var snapshot = Sample(AssessmentReportOutcome.TotalLoss) with
+        {
+            ReportFor = ["Principal", "Town"], ReportFaoTheCourt = report, FeeNoteFaoTheCourt = fee
+        };
+        Assert.Equal(report, AssessmentReportWording.ReportForBlock(snapshot)[0] == "FAO The Court");
+        Assert.Equal(fee, AssessmentReportWording.FeeNoteBillTo(snapshot)[0] == "FAO The Court");
+        Assert.Equal("Principal", snapshot.ReportFor[0]);
+    }
+
+    [Fact]
+    public void TypedAddresseeIsTrimmedAndCanBeOnlyTheCourtLine()
+    {
+        var setting = PrincipalReportAddressee.Normalize(new(PrincipalReportAddresseeMode.TypedLines, "  FAO The Court \r\n   \n"));
+        Assert.Equal("FAO The Court", setting.TypedLines);
+        Assert.Throws<ArgumentException>(() => PrincipalReportAddressee.Normalize(new(PrincipalReportAddresseeMode.TypedLines, " \n  ")));
+        var snapshot = Sample(AssessmentReportOutcome.TotalLoss) with
+        {
+            ReportFor = [setting.TypedLines!], ReportFaoTheCourt = false, FeeNoteFaoTheCourt = false, TypedAddressee = true
+        };
+        Assert.Equal("FAO The Court", Assert.Single(AssessmentReportWording.ReportForBlock(snapshot)));
+        Assert.Equal("FAO The Court", Assert.Single(AssessmentReportWording.FeeNoteBillTo(snapshot)));
+        var multiple = snapshot with { ReportFor = ["Court", "First line", "Second line"] };
+        Assert.Equal(multiple.ReportFor, AssessmentReportWording.FeeNoteBillTo(multiple));
     }
 
     /// <summary>
@@ -738,6 +771,10 @@ public sealed class AssessmentReportWordingTests
         Assert.Equal(
             ["QDOS Assistance", "Wilmslow", "SK9 1BH"],
             AssessmentReportWording.ReportAddressee(owned, "QDOS Assistance", "Wilmslow", "SK9 1BH"));
+        var typed = new PrincipalReportAddressee(PrincipalReportAddresseeMode.TypedLines, "FAO The Court");
+        Assert.Equal(["FAO The Court"], AssessmentReportWording.ReportAddressee(owned, "QDOS Assistance", "Wilmslow", "SK9 1BH", typed));
+        Assert.Equal(["Pat Private", "1 Private Lane", "Exampleton", "EX1 2AB"],
+            AssessmentReportWording.ReportAddressee(owned with { PrivateCustomer = true }, "QDOS Assistance", "Wilmslow", "SK9 1BH", typed));
     }
 
     /// <summary>

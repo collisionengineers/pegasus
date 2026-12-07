@@ -22,6 +22,34 @@ public sealed class OrganizationAdministrationPersistenceTests
         new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task PrincipalAddresseeDefaultsAndSaveRoundTrip()
+    {
+        using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var row = await context.Principals.AsNoTracking().Where(item => item.Code == QdosPrincipal.Code)
+            .Select(item => new { item.Id, item.Version, ContactVersion = item.Organization.Version,
+                item.ReportAddresseeMode, item.ReportAddresseeLines, item.ReportAddresseeReportFao, item.ReportAddresseeFeeFao })
+            .SingleAsync();
+        Assert.Equal("PrincipalNameAndAddress", row.ReportAddresseeMode);
+        Assert.Null(row.ReportAddresseeLines);
+        Assert.True(row.ReportAddresseeReportFao);
+        Assert.False(row.ReportAddresseeFeeFao);
+        var get = services.GetRequiredService<IGetPrincipal>();
+        var before = await get.ExecuteAsync(Administrator, row.Id, default);
+        var update = services.GetRequiredService<IUpdatePrincipalReportSending>();
+        var saved = await update.ExecuteAsync(new(row.Id, row.Version, Administrator, "principal:addressee:test",
+            before!.Principal.ReportSending, row.ContactVersion,
+            new(PrincipalReportAddresseeMode.TypedLines, "  FAO The Court \n ")), default);
+        Assert.Equal("FAO The Court", saved.ReportAddressee.TypedLines);
+        Assert.Equal(row.Version + 1, saved.Version);
+        var after = await get.ExecuteAsync(Administrator, row.Id, default);
+        Assert.Equal(saved.ReportAddressee, after!.Principal.ReportAddressee);
+    }
+
+    [Fact]
     public async Task ExistingPrincipalSettingsAdvanceAndCheckTheOwningContactVersion()
     {
         using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
