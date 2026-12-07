@@ -594,6 +594,32 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal(1, await AllocationTestData.AllocationEventCountAsync(factory.Services));
     }
 
+    /// <summary>
+    /// Operator, 7 December 2026: "Automated routes only". A stored PCH e-mail
+    /// classified Inspection is created as Inspection + Audit, and its attempt
+    /// records the type the Case was created with.
+    /// </summary>
+    [Fact]
+    public async Task APchInspectionFromEmailIsCreatedAsInspectionAndAudit()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services,
+            CaseType.Inspection,
+            "PCH");
+
+        IntakeAllocationResult? result;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            result = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+                .AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, Guid.NewGuid());
+        }
+
+        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, result?.State.Status);
+        Assert.Equal(CaseType.InspectionAndAudit, result?.State.AttemptedCaseType);
+        Assert.Equal("inspection_and_audit", await AllocationTestData.CaseTypeAsync(factory.Services));
+    }
+
     [Fact]
     public async Task UniqueExistingCaseAssociationBypassesNewAllocationExactlyOnce()
     {

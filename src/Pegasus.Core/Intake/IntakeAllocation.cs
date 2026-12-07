@@ -46,8 +46,9 @@ public enum IntakeAllocationProjectionStatus
 
 /// <summary>
 /// The immutable business command that an allocation attempt executes. A staff
-/// retry reuses these values exactly and adds only its own actor, reason and
-/// operation identity.
+/// retry reuses these values and adds only its own actor, reason and operation
+/// identity; its one change is the PCH work type of an automated e-mail
+/// command (<see cref="AllocateIntake"/>).
 /// </summary>
 public sealed record IntakeAllocationCommand(
     Guid ReceiptId,
@@ -283,15 +284,18 @@ public sealed class AllocateIntake(
                 ? null
                 : (await standaloneAuditEvidenceQueries.GetForReceiptAsync(receipt.Id, cancellationToken))?.Id)
             : null;
-        var command = new IntakeAllocationCommand(
-            receipt.Id,
-            receipt.Version,
-            caseType,
-            principalCode,
-            AutomaticCompleteness(receipt),
-            StandaloneAuditEvidenceId: standaloneAuditEvidenceId,
-            receipt.InstructionDraft?.InspectionDate);
         var actor = ActionActor.SystemWorker(SystemActor);
+        var command = WithPchWorkType(
+            new(
+                receipt.Id,
+                receipt.Version,
+                caseType,
+                principalCode,
+                AutomaticCompleteness(receipt),
+                StandaloneAuditEvidenceId: standaloneAuditEvidenceId,
+                receipt.InstructionDraft?.InspectionDate),
+            actor,
+            receipt);
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.Automatic,
             command,
@@ -390,7 +394,8 @@ public sealed class AllocateIntake(
     {
         ArgumentNullException.ThrowIfNull(request);
         RequireCaseworkActor(request.Actor);
-        if (await receiptQueries.GetAsync(request.ReceiptId, cancellationToken) is { } receipt)
+        var receipt = await receiptQueries.GetAsync(request.ReceiptId, cancellationToken);
+        if (receipt is not null)
         {
             IntakeChannelPolicy.RequireSortableBy(request.Actor, receipt.SourceIdentity);
         }
@@ -403,6 +408,10 @@ public sealed class AllocateIntake(
             request.Completeness,
             request.StandaloneAuditEvidenceId,
             request.AcceptedInspectionDeadline);
+        if (receipt is not null)
+        {
+            command = WithPchWorkType(command, request.Actor, receipt);
+        }
         return await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffCreate,
             command,
@@ -467,9 +476,15 @@ public sealed class AllocateIntake(
             throw new IntakeAllocationConcurrencyException();
         }
 
+        // The work type is whoever chose it, not who retries: a command an
+        // automated route made is held to the PCH rule, a member of staff's
+        // choice stands, and an earlier retry has already settled it.
+        var retryCommand = current.Kind == IntakeAllocationAttemptKind.StaffRetry
+            ? current.Command
+            : WithPchWorkType(current.Command, current.Actor, receipt);
         var result = await ExecuteAsync(
             IntakeAllocationAttemptKind.StaffRetry,
-            current.Command,
+            retryCommand,
             request.Actor,
             request.OperationKey,
             request.Reason,
@@ -478,6 +493,27 @@ public sealed class AllocateIntake(
         await WritePrincipalNoteAsync(receipt, result, cancellationToken);
         return result;
     }
+
+    /// <summary>
+    /// Operator, 7 December 2026: "Automated routes only". A PCH inspection
+    /// from e-mail is Inspection + Audit: neither automatic allocation nor the
+    /// Automation Actor creates it as a plain Inspection. A member of staff's
+    /// own choice stands, as does the type the Principal API declares ("Keep
+    /// PCH's declared type"). An existing Case is never retyped.
+    /// </summary>
+    private static IntakeAllocationCommand WithPchWorkType(
+        IntakeAllocationCommand command,
+        ActionActor chosenBy,
+        IntakeReceipt receipt) =>
+        command.CaseType == CaseType.Inspection
+        && chosenBy.Kind is ActorKind.SystemWorker or ActorKind.Automation
+        && receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
+        && string.Equals(
+            command.PrincipalCode,
+            PchInstructionExtractionPolicy.SupportedPrincipalCode,
+            StringComparison.OrdinalIgnoreCase)
+            ? command with { CaseType = CaseType.InspectionAndAudit }
+            : command;
 
     private async Task<IntakeAllocationResult> ExecuteAsync(
         IntakeAllocationAttemptKind kind,

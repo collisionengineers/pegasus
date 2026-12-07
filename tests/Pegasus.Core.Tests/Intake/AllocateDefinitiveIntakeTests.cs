@@ -421,6 +421,118 @@ public sealed class AllocateDefinitiveIntakeTests
         Assert.True(Assert.Single(accept.Requests).Completeness.ImagesComplete);
     }
 
+    // Operator, 7 December 2026: "Automated routes only". A PCH Inspection from
+    // e-mail becomes Inspection + Audit on an automated route.
+    [Theory]
+    [InlineData("PCH", CaseType.Inspection, CaseType.InspectionAndAudit)]
+    [InlineData("PCH", CaseType.Audit, CaseType.Audit)]
+    [InlineData("QDOS", CaseType.Inspection, CaseType.Inspection)]
+    public async Task AutomaticAllocationHoldsAPchInspectionToInspectionAndAudit(
+        string principalCode, CaseType classified, CaseType created)
+    {
+        var receipt = Receipt(classified, principalCode);
+        var store = new RecordingAllocationStore();
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+
+        var result = await sut.AttemptAutomaticAsync(receipt, Guid.NewGuid());
+
+        Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
+        Assert.Equal(created, result?.State.AttemptedCaseType);
+        Assert.Equal(created, store.Current?.Command.CaseType);
+    }
+
+    [Theory]
+    [InlineData(ActorKind.Automation, IntakeSourceChannel.Mailbox, CaseType.InspectionAndAudit)]
+    [InlineData(ActorKind.Staff, IntakeSourceChannel.Mailbox, CaseType.Inspection)]
+    [InlineData(ActorKind.Automation, IntakeSourceChannel.ManualUpload, CaseType.Inspection)]
+    public async Task AnAcceptedPchInspectionKeepsOnlyAStaffChoice(
+        ActorKind kind, IntakeSourceChannel channel, CaseType created)
+    {
+        var receipt = Receipt(CaseType.Inspection, "PCH") with
+        {
+            SourceIdentity = new(channel, "source-token")
+        };
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(
+            new ReceiptQueries(receipt), new RecordingAllocationStore(), accept, TimeProvider.System);
+
+        await sut.AttemptStaffCreateAsync(new(
+            receipt.Id,
+            receipt.Version,
+            Chooser(kind),
+            "create:pch",
+            CaseType.Inspection,
+            "pch",
+            new(InstructionComplete: true, ImagesComplete: false)));
+
+        Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
+    }
+
+    // "Keep PCH's declared type": the Principal API states its own.
+    [Fact]
+    public async Task APchPrincipalApiInspectionKeepsItsDeclaredType()
+    {
+        var receipt = Receipt(CaseType.Inspection, "PCH") with
+        {
+            SourceIdentity = new(IntakeSourceChannel.PrincipalApi, "submission-token")
+        };
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(
+            new ReceiptQueries(receipt),
+            new RecordingAllocationStore(),
+            accept,
+            TimeProvider.System,
+            principalSubmissionBindings: new Bindings(receipt.SourceIdentity, Guid.NewGuid(), "Declared."));
+
+        await sut.AttemptAutomaticAsync(receipt, Guid.NewGuid());
+
+        Assert.Equal(CaseType.Inspection, Assert.Single(accept.Requests).CaseType);
+    }
+
+    // The attempts seeded here recorded a plain Inspection, as one made before
+    // the rule did. The retry takes the rule of whoever chose the type.
+    [Theory]
+    [InlineData(IntakeAllocationAttemptKind.Automatic, ActorKind.SystemWorker, ActorKind.Staff, CaseType.InspectionAndAudit)]
+    [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Automation, ActorKind.Automation, CaseType.InspectionAndAudit)]
+    [InlineData(IntakeAllocationAttemptKind.StaffCreate, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
+    [InlineData(IntakeAllocationAttemptKind.StaffRetry, ActorKind.Staff, ActorKind.Automation, CaseType.Inspection)]
+    public async Task ARetriedPchInspectionFollowsWhoeverChoseItsType(
+        IntakeAllocationAttemptKind kind, ActorKind chosenBy, ActorKind retriedBy, CaseType created)
+    {
+        var receipt = Receipt(CaseType.Inspection, "PCH");
+        var store = new RecordingAllocationStore();
+        var failed = store.SeedFailed(
+            kind,
+            new(
+                receipt.Id,
+                receipt.Version,
+                CaseType.Inspection,
+                "PCH",
+                new(InstructionComplete: true, ImagesComplete: false),
+                null,
+                null),
+            Chooser(chosenBy));
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(new ReceiptQueries(receipt), store, accept, TimeProvider.System);
+        var request = new RetryIntakeAllocationRequest(
+            receipt.Id, receipt.Version, failed.Id, Chooser(retriedBy), "retry:pch", "Retry.");
+
+        var retried = await sut.RetryAsync(request);
+        var replayed = await sut.RetryAsync(request);
+
+        Assert.Equal(created, Assert.Single(accept.Requests).CaseType);
+        Assert.Equal(created, retried.State.AttemptedCaseType);
+        Assert.True(replayed.IsReplay);
+    }
+
+    private static ActionActor Chooser(ActorKind kind) => kind switch
+    {
+        ActorKind.Automation => ActionActor.Automation("grant-1"),
+        ActorKind.SystemWorker => ActionActor.SystemWorker("worker"),
+        _ => ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])
+    };
+
     private static IntakeAssetRecord Asset(
         string fileName,
         string mediaType,
@@ -581,6 +693,29 @@ public sealed class AllocateDefinitiveIntakeTests
     private sealed class RecordingAllocationStore : IIntakeAllocationStore
     {
         public IntakeAllocationAttempt? Current { get; private set; }
+
+        public IntakeAllocationAttempt SeedFailed(
+            IntakeAllocationAttemptKind kind,
+            IntakeAllocationCommand command,
+            ActionActor actor) =>
+            Current = new(
+                Guid.NewGuid(),
+                command.ReceiptId,
+                kind,
+                IntakeAllocationAttemptStatus.Failed,
+                command,
+                actor,
+                "seeded:attempt",
+                new string('b', 64),
+                "Seeded.",
+                DateTimeOffset.UtcNow,
+                DateTimeOffset.UtcNow,
+                IntakeAllocationFailureKind.Unexpected,
+                IntakeAllocationRecoveryDisposition.ReloadThenRetry,
+                "The case could not be created. No reference was allocated.",
+                null,
+                null,
+                null);
 
         public Task<IntakeAllocationAttempt?> GetCurrentAsync(
             Guid receiptId,
