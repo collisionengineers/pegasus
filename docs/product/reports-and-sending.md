@@ -312,17 +312,24 @@ An Audit report uses the Inspection report's template, wording and layout;
 only reference and provenance differ ([cases](cases.md) owns references).
 
 - Each report belongs to one work and is generated, staled and sent on its
-  own, with its own fee note and fee; image choices are shared. Both print the
-  Case's [Received date](cases.md#received-date), so changing it stales both.
-- Once the Audit exists, the Inspection report is generated and sent from
-  the Inspection view on its own work, without changing the Case's state,
-  while the Case is Not ready, Review, Report preparation or Report sent.
+  own, with its own fee note (both embedded and separate, named from its
+  reference such as `AP_PCH26012_P_fee_note.pdf`) and fee; image choices are
+  shared. Both print the Case's [Received date](cases.md#received-date), so
+  changing it stales both.
+- Once a created Audit work exists, the primary work's report (the
+  Inspection report on an Inspection + Audit Case, or the first Audit on a
+  paired standalone Audit Case) is generated and sent from its own view on
+  its own work, without changing the Case's state, while the Case is Not
+  ready, Review, Report preparation or Report sent.
 - One e-mail may carry both: either view offers the other work's confirmed
-  report as its own tick, each keeping its own name and send count.
-- On the Audit view the Send report dialog is headed "Report · a.{Case/PO}",
-  and an "Original report" card shows the original repair cost, the salvage
-  value on a total loss and the Engineer's Value with its frozen guide in
-  brackets (an older generation shows its one guide, or no brackets).
+  report as its own tick, each keeping its own name and send count (a
+  custom name collision between the two numbers the later attachment).
+- On the Audit view the Send report dialog is headed with the Audit work's
+  reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
+  standalone Audit), and an "Original report" card shows the primary
+  report's repair cost, salvage value on a total loss and Engineer's Value
+  with its frozen guide in brackets (an older generation shows its one
+  guide, or no brackets).
 - Each report counts once, at its first send ([work-centre](work-centre.md),
   [administration](administration.md)).
 
@@ -331,22 +338,22 @@ only reference and provenance differ ([cases](cases.md) owns references).
 A report's name is fixed at generation and names both the filed copy and the
 attachment.
 
-- **Standard name**: `{Case/PO} {REG} {Outcome} report.pdf`, one dot added
+- **Standard name**: `{Reference} {REG} {Outcome} report.pdf`, one dot added
   per earlier send of that work's report; an initial report's send is not
-  one. The registration prints once: it is dropped whenever the Case/PO
+  one. The registration prints once: it is dropped whenever the reference
   already contains it, so a one-off reads `AB12CDE-p Repairable report.pdf`
-  (likewise its repeats and its `a.` Audit).
+  (likewise its repeats, its `a.` Audit and its `ap.` second Audit).
 - **Initial report**: `{Case/PO} {REG} {Outcome} initial report.pdf`, the
   registration dropped likewise, never dotted.
 - **Principal's names** (Report generation settings): an Inspection and an
   Audit name, each with First send and Re-send patterns, and the Audit an
   Initial pattern for its initial report, using `{REG}`, `{CASE REF}` (the
-  report's Our Ref, `a.` and `-p` included) and `{OUTCOME}` in any case. An
-  empty token leaves nothing; an empty pattern, or one whose tokens are all
-  empty, gives the standard name (the standard initial name for Initial). A
-  report made after its work was sent is filed under Re-send, and the
-  attachment takes Re-send whenever its work was sent before. PCH's Audit
-  report takes the standard name.
+  report's Our Ref, `a.`, `ap.` and `-p` included) and `{OUTCOME}` in any
+  case. An empty token leaves nothing; an empty pattern, or one whose tokens
+  are all empty, gives the standard name (the standard initial name for
+  Initial). A report made after its work was sent is filed under Re-send,
+  and the attachment takes Re-send whenever its work was sent before. PCH's
+  Audit reports (both `a.` and `ap.`) take the standard name.
 - Unfileable characters become `_`; a pattern that could pass 120 characters
   or uses another token is refused on save. The hint reads "Use {REG}, {CASE
   REF} and {OUTCOME}. Empty: the standard name.", the buttons' group
@@ -422,10 +429,11 @@ numbered rules, each "If … Then …". Send from,
   by "and"; a condition is a fact, "is" or "is not", and alternative values.
   Facts: Claim Source, Repairer, Outcome, Case type, Sender (the original
   sender), Reference prefix (letters before the report reference's dot:
-  `a.PCH26118` has `a`; "A reference prefix is letters only.") and Previous
-  job (another Case of the Principal with this registration has a sent
-  report; read "Previous job" or "No previous job") and In hire (the Case's
-  In hire fact, [case-workspace](case-workspace.md): Yes, No or Not told).
+  `a.PCH26118` has `a`, `ap.PCH26118` has `ap`; "A reference prefix is
+  letters only.") and Previous job (another Case of the Principal with this
+  registration has a sent report; read "Previous job" or "No previous job")
+  and In hire (the Case's In hire fact, [case-workspace](case-workspace.md):
+  Yes, No or Not told).
   A Case where staff have not set In hire is Not told, so a condition "In
   hire is Not told" holds for it and "is not Yes" does too.
 - Case type Inspection or Audit reads the report being sent (on an
