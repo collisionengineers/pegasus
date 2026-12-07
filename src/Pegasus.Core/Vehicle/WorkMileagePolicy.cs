@@ -94,7 +94,7 @@ public static class WorkMileagePolicy
                 if (standing is null) reason = MileageDecisionReason.NotAReading;
                 continue;
             }
-            if (!state.StaffAction && state.StaffUnit is { } staffUnit && candidate.Unit != staffUnit)
+            if (!state.StaffAction && state.StaffUnit is { } staffUnit && !SameUnit(candidate.Unit, staffUnit))
             {
                 if (standing is null) reason = MileageDecisionReason.StaffUnit;
                 continue;
@@ -208,6 +208,10 @@ public static class WorkMileagePolicy
         MileageCandidateSource.MotEstimate => 5,
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
+
+    /// <summary>Compares mileage units, optionally treating an unstated unit as miles.</summary>
+    public static bool SameUnit(VehicleMileageUnit? left, VehicleMileageUnit? right, bool unitlessIsMiles = false) =>
+        unitlessIsMiles ? (left ?? VehicleMileageUnit.Miles) == (right ?? VehicleMileageUnit.Miles) : left == right;
 
     private static bool IsDocumentRank(MileageCandidateSource source) =>
         source is MileageCandidateSource.Document or MileageCandidateSource.ExactMot;

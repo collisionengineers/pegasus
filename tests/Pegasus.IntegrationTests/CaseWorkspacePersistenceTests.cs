@@ -4372,18 +4372,25 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Theory]
-    [InlineData("same-miles", true, false, false)]
-    [InlineData("changed-miles", false, false, false)]
-    [InlineData("unitless-to-miles", true, true, false)]
-    [InlineData("miles-to-unitless", true, false, true)]
+    [InlineData("same-miles", true, false, false, false)]
+    [InlineData("changed-miles", false, false, false, false)]
+    [InlineData("unitless-to-miles", true, true, false, false)]
+    [InlineData("miles-to-unitless", true, false, true, false)]
+    [InlineData("staff-miles-over-km", true, false, true, true)]
     public async Task RereadOfPickedDocumentResolvesItsLineAndRegistration(
-        string scenario, bool sameFigure, bool oldUnitless, bool newUnitless)
+        string scenario, bool sameFigure, bool oldUnitless, bool newUnitless, bool staffUnitOverride)
     {
         _ = scenario;
         await using var harness = await Harness.CreateAsync(database);
         var documentId = Guid.NewGuid();
         await using (var seed = await harness.Factory.CreateDbContextAsync())
         {
+            if (staffUnitOverride)
+            {
+                var unitFact = await seed.CaseDataFields.SingleAsync(item => item.WorkId == harness.CaseId
+                    && item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+                unitFact.Value = "kilometres";
+            }
             seed.WorkMileageCandidates.Add(new()
             {
                 Id = documentId, WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
@@ -4404,6 +4411,13 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             MileageSourceId = documentId, MileageUnchangedSinceOpen = true,
             Vehicle = new("AB12 CDE", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
         }, default);
+        if (staffUnitOverride)
+        {
+            await using var pickedContext = await harness.Factory.CreateDbContextAsync();
+            var confirmed = await pickedContext.CaseDataFields.SingleAsync(item => item.WorkId == harness.CaseId
+                && item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Confirmed);
+            Assert.Equal("miles", confirmed.Value);
+        }
         Guid rereadId;
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {

@@ -180,7 +180,7 @@ internal static class WorkMileageWriter
         var staffUnitField = fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && IsStaffConfirmed(item));
         var staffUnit = ParseUnit(staffUnitField?.Value);
-        var superseded = offer.ReaderVersion is null || sent || (staffUnit is not null && candidate.Unit != staffUnit)
+        var superseded = offer.ReaderVersion is null || sent || (staffUnit is not null && !WorkMileagePolicy.SameUnit(candidate.Unit, staffUnit, unitlessIsMiles: true))
             ? Array.Empty<WorkMileageCandidateEntity>()
             : savedCandidates.Where(item => item.SourceKind == nameof(MileageCandidateSource.Document)
                 && item.SourceIdentity == offer.SourceIdentity && item.PolicyKey == offer.PolicyKey

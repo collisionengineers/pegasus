@@ -112,7 +112,7 @@ internal sealed class WorkMileageLedger(
         var rowUnit = row.Unit is null && unit == VehicleMileageUnit.Miles
             ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(row.Unit);
         if (row.PickOnly || !long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
-            || row.Value != value || rowUnit != unit) return false;
+            || row.Value != value || !WorkMileagePolicy.SameUnit(rowUnit, unit)) return false;
         if (WorkMileageWriter.IsStaffConfirmed(field)) return row.SourceKind == nameof(MileageCandidateSource.Staff);
         return row.SourceIdentity == field.SourceIdentity
             && (row.DataSourceKind is null || row.DataSourceKind == field.SourceKind);
@@ -146,8 +146,9 @@ internal sealed class WorkMileageLedger(
             .OrderByDescending(item => Latest(item.Id)!.DecidedAtUtc)
             .ThenByDescending(item => item.ObservedAtUtc).FirstOrDefault();
         return latest is not null && latest.Value == picked.Value
-            && (latest.Unit is null ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(latest.Unit))
-                == (picked.Unit is null ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(picked.Unit)) ? latest : picked;
+            && WorkMileagePolicy.SameUnit(
+                latest.Unit is null ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(latest.Unit),
+                picked.Unit is null ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(picked.Unit)) ? latest : picked;
     }
 
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
@@ -222,7 +223,7 @@ internal sealed class WorkMileageLedger(
             source == MileageCandidateSource.Document && value == 0 ? MileageCandidateQualifier.Zero : MileageCandidateQualifier.Reading,
             MileageCheckOutcome.NotCheckedYet, ArrivedWithInstruction: true);
         var decision = WorkMileagePolicy.Decide(new(null, false, false, registration), [candidate],
-            static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
+            static (left, right) => left.Value == right.Value && WorkMileagePolicy.SameUnit(left.Unit, right.Unit));
         var selected = decision.Standing?.Id == candidate.Id;
         ledger.AddCandidate(new()
         {
@@ -287,7 +288,7 @@ internal sealed class WorkMileageLedger(
             }
         }
         var result = WorkMileagePolicy.Decide(new(null, false, false, registration, StaffAction: true),
-            [candidate], static (left, right) => left.Value == right.Value && left.Unit == right.Unit);
+            [candidate], static (left, right) => left.Value == right.Value && WorkMileagePolicy.SameUnit(left.Unit, right.Unit));
         var ledger = await LoadAsync(context, snapshot.WorkId, cancellationToken);
         foreach (var existing in ledger.Candidates)
         {
