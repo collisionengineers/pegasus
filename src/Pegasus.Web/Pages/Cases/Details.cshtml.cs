@@ -1689,7 +1689,8 @@ public sealed partial class DetailsModel(
                 AssessmentPolicy.RequireOriginalReportScope(
                     settlementFields.Keys,
                     current.Summary.CaseType,
-                    current.Summary.AuditWorkflow);
+                    current.Summary.AuditWorkflow,
+                    current.Frame.Works?.Select(work).Kind ?? CaseWorkKind.Primary);
                 // The report's three values are Valuation's own boxes (operator,
                 // 26 September 2026), saved like any field.
                 var valuationFields = assessmentFields.Where(field => EditorLabels.Valuation.ContainsKey(field.Key))
