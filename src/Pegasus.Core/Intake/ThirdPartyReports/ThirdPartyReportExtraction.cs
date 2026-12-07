@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/10";
+    public const string ProfileVersion = "third-party-report-extraction/11";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -372,16 +372,17 @@ public static class ThirdPartyReportExtraction
             RawWholeMatch: true),
         // The salvage category a narrative total-loss report prints, read
         // where the report states it: the total-loss title's own category, and
-        // the salvage paragraph's categorisation-matrix sentence, which may
-        // wrap across a line break but ends at its own full stop. A vehicle
-        // history that records an earlier category (a MIAFTR "Cat S" beside a
-        // Category 'N' title) matches neither anchor; two anchored readings
-        // that disagree are Conflicting, as any other field's are.
+        // the salvage paragraph's categorisation-matrix sentence, which follows
+        // the SALVAGE heading within a few printed lines and ends at its own
+        // full stop. A section that quotes the sentence for an earlier loss —
+        // a vehicle history recording the old category — is not the SALVAGE
+        // paragraph and matches neither anchor; two anchored readings that
+        // disagree are Conflicting, as any other field's are.
         new(F.SalvageCategory, K.Text,
             @"^[ \t]*Total\s+Loss\s+Report[ \t]*-[ \t]*Cat\.?[ \t]*(?<v>[A-Z])(?![\w/])[ \t]*$",
             RawWholeMatch: true),
         new(F.SalvageCategory, K.Text,
-            @"salvage\s+categorisation\s+matrix[^.]{0,240}?\bCategory\s*'?(?<v>[A-Z])(?![\w/])",
+            @"^[ \t]*SALVAGE[ \t]*\n(?:[^\n]*\n){0,6}?[^\n]*?salvage\s+categorisation\s+matrix[^.]{0,240}?\bCategory\s*'?(?<v>[A-Z])(?![\w/])",
             RawWholeMatch: true),
         new(F.OutcomeReason, K.Text,
             @"not\s+roadworthy\s+at\s+the\s+time\s+of\s+(?:our|my)\s+inspection\s+as\s+a\s+result\s+of\s+the\s+damage\s+sustained\s+due\s+to\s+(?<v>[^\n.]{2,120})\."),

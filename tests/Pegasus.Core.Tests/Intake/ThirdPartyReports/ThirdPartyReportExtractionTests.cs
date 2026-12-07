@@ -287,6 +287,29 @@ public sealed partial class ThirdPartyReportExtractionTests
         """;
 
     /// <summary>
+    /// A cover letter under the assessor's own letterhead that awaits the
+    /// report: it prints the instruction heading and quotes the report's
+    /// title in prose and once as a line of its own, and is still not the
+    /// report.
+    /// </summary>
+    private const string ConnexusCoverLetter = """
+        URGENT NEW INSTRUCTION (Connexus Audit Report)
+
+        Claim Number:    588269
+        Registration No: F11RWC
+
+        We are instructed on this claim and we await the Total Loss Report
+        from the original engineer. The documents we hold are:
+
+        Total Loss Report - 588269
+
+        Please proceed and revert by return.
+
+        Greg Cook
+        Connexus Vehicle Assessors
+        """;
+
+    /// <summary>
     /// The Connexus cost narrative, wrapped mid-sentence exactly as the reader
     /// wraps it. The initial and the agreed labour are both printed and must
     /// both survive as separate amount roles.
@@ -474,6 +497,19 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Single(result.Selection.Matches);
     }
 
+    [Theory]
+    [InlineData("Exclusive Vehicle Assessors")]
+    [InlineData("Exclusive Assessors")]
+    [InlineData("Exclusive VehicleAssessors")]
+    [InlineData("ExclusiveVehicle Assessors")]
+    public void TheExclusiveLetterheadSpacingIsLooseWithOrWithoutVehicle(string letterhead)
+    {
+        var result = Read(ExclusiveErehrHeader.Replace(
+            "Exclusive Vehicle Assessors", letterhead, StringComparison.Ordinal));
+
+        Assert.Equal(ThirdPartyReportFamily.ExclusiveErehr, result.Selection.Family);
+    }
+
     [Fact]
     public void APhotoSheetThatFollowsTheReportIsNotOne()
     {
@@ -505,6 +541,64 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Equal(ThirdPartySelectionReason.NoDocumentSignature, result.Selection.Reason);
         Assert.Null(result.Candidate);
         Assert.False(ThirdPartyReportAnalysis.IsRecordable(result));
+    }
+
+    [Fact]
+    public void ACoverLetterAwaitingTheReportIsNotOne()
+    {
+        var result = Read(ConnexusCoverLetter);
+
+        // The title is quoted in prose and once as a line of its own, but the
+        // letter prints the instruction heading, and a document that only
+        // quotes the report's title is not the report.
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NoDocumentSignature, result.Selection.Reason);
+        Assert.Null(result.Candidate);
+        Assert.False(ThirdPartyReportAnalysis.IsRecordable(result));
+    }
+
+    [Fact]
+    public void ATitleMentionedInProseIsNotAReportHeading()
+    {
+        var result = Read("""
+            Please find the Engineer Repairable Report enclosed with this letter,
+            and the Total Loss Report to follow.
+
+            Connexus Vehicle Assessors
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NoDocumentSignature, result.Selection.Reason);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void AReportCarryingAppendedPhotographFileNamesStaysTheReport()
+    {
+        var result = Read(ExclusiveTotalLossCatN + """
+
+            IMG_0001.jpg
+            IMG_0002.jpg
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.Selected, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyReportFamily.EvaBodyshop, result.Selection.Family);
+        Assert.Single(result.Selection.Matches);
+        Assert.NotNull(result.Candidate);
+    }
+
+    [Fact]
+    public void AReportWithAnEmbeddedFeeInvoiceStaysTheReport()
+    {
+        var result = Read(ExclusiveTotalLossCatN + """
+
+            INVOICE
+            Total Due £866.72
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.Selected, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyReportFamily.EvaBodyshop, result.Selection.Family);
+        Assert.Single(result.Selection.Matches);
     }
 
     [Fact]

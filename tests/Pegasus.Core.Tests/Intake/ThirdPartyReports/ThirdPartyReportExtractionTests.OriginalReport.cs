@@ -137,6 +137,39 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Fact]
+    public void AHistoryThatQuotesTheMatrixSentenceForTheOldCategoryDoesNotConflict()
+    {
+        // The vehicle history quotes the salvage paragraph's own sentence for
+        // the earlier Category S loss, before the SALVAGE section states the
+        // current one: the sentence is read only where the report states it.
+        var text = ConnexusTotalLossCatN.Replace(
+            "An entry exists on the MIAFTR register with a loss dated on 24/10/2025. Cat S Structural Damage - Not Stolen -",
+            "The previous engineer recorded, under the salvage categorisation matrix, that this was Category S.",
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+        Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    [Fact]
+    public void TheSalvageParagraphCarriesTheCategoryWhenTheTitleDoesNot()
+    {
+        // The title's own category annotation worded away, the SALVAGE
+        // paragraph alone states it.
+        var text = ConnexusTotalLossCatS.Replace(
+            "Total Loss Report - Cat S", "Total Loss Report", StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("S", row.NormalizedValue);
+        Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    [Fact]
     public void TheExclusiveTotalLossReportFillsItsCellsAndCategory()
     {
         var reading = Cells(ExclusiveTotalLossCatN);
