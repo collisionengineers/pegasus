@@ -488,13 +488,13 @@ internal static class WorkMileageWriter
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(
             context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken);
         var acceptedAtCorrection = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var unitAtCorrection = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        var acceptedUnitAtCorrection = string.IsNullOrWhiteSpace(unitAtCorrection) ? VehicleMileageUnit.Miles : ParseUnit(unitAtCorrection);
         foreach (var candidate in candidates)
         {
             if ((sent && acceptedAtCorrection is not null
                     && candidate.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
-                    && candidate.SourceIdentity == acceptedAtCorrection.SourceIdentity
-                    && candidate.Value?.ToString(CultureInfo.InvariantCulture) == acceptedAtCorrection.Value
-                    && (candidate.DataSourceKind is null || candidate.DataSourceKind == acceptedAtCorrection.SourceKind))
+                    && WorkMileageLedger.MatchesAccepted(acceptedAtCorrection, acceptedUnitAtCorrection, candidate))
                 || string.IsNullOrWhiteSpace(candidate.Registration)
                 || !string.Equals(WorkMileagePolicy.NormalizeRegistration(candidate.Registration), WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal))
             {
@@ -586,9 +586,7 @@ internal static class WorkMileageWriter
         {
             var accepted = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
             WorkMileageCandidateEntity[] matching = accepted is null ? [] : candidates.Where(item =>
-                item.SourceIdentity == accepted.SourceIdentity
-                && item.Value?.ToString(CultureInfo.InvariantCulture) == accepted.Value
-                && (item.DataSourceKind is null || item.DataSourceKind == accepted.SourceKind)).ToArray();
+                WorkMileageLedger.MatchesAccepted(accepted, acceptedUnitAtCorrection, item)).ToArray();
             if (staffMileage is null && matching.Length > 0 && matching.All(item =>
                 !item.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(item.Registration)
