@@ -4222,7 +4222,16 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             MileageSourceId = lookupId, MileageUnchangedSinceOpen = true,
             Vehicle = new("AB12 CDE", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
         }, default);
+        var expectedReportState = CaseReportGenerationState.Stale;
         await AssertPickAsync();
+        // A later report has been rendered against the picked source.
+        await using (var reset = await harness.Factory.CreateDbContextAsync())
+        {
+            var generation = await reset.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId);
+            generation.State = nameof(CaseReportGenerationState.Confirmed);
+            await reset.SaveChangesAsync();
+        }
+        expectedReportState = CaseReportGenerationState.Confirmed;
         foreach (var (source, check, label) in new[]
         {
             (MileageCandidateSource.Document, MileageCheckOutcome.Failed, "failed-document"),
@@ -4318,7 +4327,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             var latest = await context.WorkMileageDecisions.Where(item => item.CandidateId == staff.Id).OrderByDescending(item => item.Sequence).FirstAsync();
             Assert.Equal("Standing", latest.Decision);
             Assert.Equal(nameof(MileageDecisionReason.StaffPicked), latest.DecisionReason);
-            Assert.Equal(nameof(CaseReportGenerationState.Stale),
+            Assert.Equal(expectedReportState.ToString(),
                 (await context.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
         }
     }
