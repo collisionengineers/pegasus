@@ -316,6 +316,13 @@ public sealed record CaseEditableData(
 public interface ICaseDataQueries
 {
     Task<CaseDataProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The figures kept for the work's car that staff may pick for its
+    /// mileage, in ladder order and newest first within a source.
+    /// </summary>
+    Task<IReadOnlyList<Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+        Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken);
 }
 
 

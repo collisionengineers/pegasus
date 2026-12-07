@@ -741,11 +741,85 @@ public static class CaseWorkspaceLabels
         public const string Mileage = "Mileage";
         /// <summary>9 October 2026: the mileage box when the lookup found no MOT test to read a mileage from.</summary>
         public const string NoMotHistory = "No MOT history";
+        /// <summary>7 December 2026: an empty mileage whose lookup made no estimate because the newest MOT reading is over 18 months old.</summary>
+        public const string NoRecentMot = "No recent MOT";
         public const string MileageSourceLabel = "Mileage source";
-        /// <summary>12 October 2026: the source of a mileage staff typed; nothing is picked.</summary>
+        /// <summary>12 October 2026: the source of a mileage staff typed, and the Mileage source list's first line.</summary>
         public const string MileageSourceCustom = "Custom";
         /// <summary>16 October 2026: the source of a mileage the lookup estimated from the MOT history.</summary>
         public const string MileageSourceEstimated = "Estimated";
+        /// <summary>7 December 2026: the mark on a listed figure that failed the check against the MOT history.</summary>
+        public const string MileageSourceFailedMotCheck = "failed MOT check";
+        private const string MileageSourceSeparator = " · ";
+
+        /// <summary>
+        /// The word a figure's source reads as: Estimated for the lookup's MOT
+        /// estimate, otherwise its source tag word. Null for a figure staff
+        /// typed or one with no source.
+        /// </summary>
+        public static string? MileageSourceWord(CaseDataSource? source) =>
+            CaseVehicleMileageSourcePolicy.IsEstimated(source)
+                ? MileageSourceEstimated
+                : OperatorLabels.SourceTag(source)?.Word;
+
+        /// <summary>A unit as a line of the Mileage source list writes it: miles or kilometres.</summary>
+        public static string MileageUnitWord(Pegasus.Core.Vehicle.VehicleMileageUnit unit) =>
+            unit == Pegasus.Core.Vehicle.VehicleMileageUnit.Kilometres ? "kilometres" : "miles";
+
+        /// <summary>
+        /// One line of the Mileage source list (operator, 7 December 2026): the
+        /// source word, the document's file name where there is one, then the
+        /// figure and unit, as in "Extracted · Instruction.pdf · 50,921 miles"
+        /// and "Lookup · 51,870 miles". A document's own word for a figure it
+        /// estimated, extrapolated or researched follows the figure
+        /// ("Extracted · Report.pdf · 48,000 miles · estimated"), and a figure
+        /// that failed the MOT check carries "failed MOT check".
+        /// </summary>
+        public static string MileageSourceLine(Pegasus.Core.Vehicle.MileageSourceLine line)
+        {
+            ArgumentNullException.ThrowIfNull(line);
+            return MileageSourceLine(
+                MileageSourceWord(line.Source), line.FileName, line.Value, line.Unit, line.Qualifier, line.FailedMotCheck);
+        }
+
+        /// <inheritdoc cref="MileageSourceLine(Pegasus.Core.Vehicle.MileageSourceLine)" />
+        public static string MileageSourceLine(
+            string? word,
+            string? fileName,
+            long value,
+            Pegasus.Core.Vehicle.VehicleMileageUnit unit,
+            Pegasus.Core.Vehicle.MileageCandidateQualifier qualifier = Pegasus.Core.Vehicle.MileageCandidateQualifier.Reading,
+            bool failedMotCheck = false)
+        {
+            List<string> parts = [];
+            if (!string.IsNullOrWhiteSpace(word))
+            {
+                parts.Add(word);
+            }
+            if (!string.IsNullOrWhiteSpace(fileName))
+            {
+                parts.Add(fileName);
+            }
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"{value:N0} {MileageUnitWord(unit)}"));
+            if (QualifierWord(qualifier) is { } said)
+            {
+                parts.Add(said);
+            }
+            if (failedMotCheck)
+            {
+                parts.Add(MileageSourceFailedMotCheck);
+            }
+            return string.Join(MileageSourceSeparator, parts);
+        }
+
+        /// <summary>The document's own word for a figure that is not a plain reading, lower case.</summary>
+        private static string? QualifierWord(Pegasus.Core.Vehicle.MileageCandidateQualifier qualifier) => qualifier switch
+        {
+            Pegasus.Core.Vehicle.MileageCandidateQualifier.Estimated => "estimated",
+            Pegasus.Core.Vehicle.MileageCandidateQualifier.Extrapolated => "extrapolated",
+            Pegasus.Core.Vehicle.MileageCandidateQualifier.Researched => "researched",
+            _ => null
+        };
         public const string PreIncidentCondition = "Pre-incident condition";
         public const string OdometerUnit = "Odometer unit";
         public const string Miles = "Miles";

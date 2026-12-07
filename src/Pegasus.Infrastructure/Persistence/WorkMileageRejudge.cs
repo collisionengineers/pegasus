@@ -23,13 +23,19 @@ internal static class WorkMileageRejudge
             ? new VehicleLookupResult(registration ?? string.Empty, VehicleLookupOutcome.Unavailable, "mileage-check", "1",
                 "lookup-unavailable", now, null, null, null, [], new VehicleLookupFailure("lookup_unavailable", true))
             : WorkMileageHistory.Read(observation);
+        var withdrawnPickIds = context.WorkMileageCandidates.Local
+            .Where(item => item.WorkId == snapshot.WorkId && item.PickedCandidateId is not null)
+            .Select(item => item.Id).ToHashSet();
+        var suppressFill = context.WorkMileageDecisions.Local.Any(item => withdrawnPickIds.Contains(item.CandidateId)
+            && item.Decision == "Withdrawn" && item.DecisionReason == nameof(MileageDecisionReason.DifferentRegistration));
         await ApplyAsync(context, snapshot.Work.CaseId, snapshot.WorkId, snapshot.Fields,
-            lookup, observation?.Id, now, cancellationToken, notCheckedYet: !any);
+            lookup, observation?.Id, now, cancellationToken, notCheckedYet: !any, suppressFill: suppressFill);
     }
 
     internal static async Task ApplyAsync(
         PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
-        VehicleLookupResult lookup, Guid? observationId, DateTimeOffset now, CancellationToken cancellationToken, bool notCheckedYet = false)
+        VehicleLookupResult lookup, Guid? observationId, DateTimeOffset now, CancellationToken cancellationToken,
+        bool notCheckedYet = false, bool suppressFill = false)
     {
         var registration = EfVehicleWorkflowStore.CurrentRegistration(fields
             .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -59,6 +65,11 @@ internal static class WorkMileageRejudge
         var history = ledger.Decisions;
         history.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
 
+        // Match the accepted figure before rechecking resets inferred photo units.
+        var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
+        var currentUnit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
+        var retained = ledger.FindStanding(current, string.IsNullOrWhiteSpace(currentUnit)
+            ? VehicleMileageUnit.Miles : WorkMileageWriter.ParseUnit(currentUnit));
         var candidates = new List<WorkMileageCandidate>();
         var recordedAfterSent = new List<WorkMileageCandidate>();
         var checks = new Dictionary<Guid, MotMileageRangeCheck>();
@@ -129,10 +140,6 @@ internal static class WorkMileageRejudge
             else candidates.Add(candidate);
         }
 
-        var current = CaseDataFieldValues.AcceptedField(fields, CaseDataFieldNames.VehicleMileage);
-        var currentUnit = CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit);
-        var retained = current is null ? null : stored.FindLast(item => item.SourceIdentity == current.SourceIdentity
-            && item.Value?.ToString(CultureInfo.InvariantCulture) == current.Value);
         var standing = retained is null ? null : candidates.Find(item => item.Id == retained.Id);
         // A pre-ladder value has no ledger row to rejudge. Leave it in place
         // until an arriving candidate creates its ledger through OfferAsync.
@@ -159,6 +166,7 @@ internal static class WorkMileageRejudge
         var decision = WorkMileagePolicy.Decide(new(standing, cleared, sent, registration,
             StaffUnit: WorkMileageWriter.ParseUnit(staffUnit?.Value), ProtectStandingFromCheck: protectedStanding),
             candidates, (left, right) => MotMileagePackage.Agrees(left, right, rate));
+        if (suppressFill) decision = new(null, MileageDecisionReason.DifferentRegistration);
 
         foreach (var candidate in candidates.Concat(recordedAfterSent))
         {
@@ -166,6 +174,10 @@ internal static class WorkMileageRejudge
             checks.TryGetValue(candidate.Id, out var check);
             var status = previous.Decision == "RecordedAfterReportSent" ? previous.Decision
                 : decision.Standing?.Id == candidate.Id ? "Standing" : "Held";
+            var decisionReason = candidate.Source == MileageCandidateSource.Staff
+                && decision.Standing?.Id == candidate.Id
+                && stored.Find(item => item.Id == candidate.Id)?.PickedCandidateId is not null
+                    ? MileageDecisionReason.StaffPicked.ToString() : decision.Reason.ToString();
             var missingHistory = unavailableChecks.Contains(candidate.Id);
             var pending = pendingChecks.Contains(candidate.Id);
             var checkObservation = missingHistory || pending ? null : check is null ? previous.ObservationId : observationId;
@@ -177,7 +189,7 @@ internal static class WorkMileageRejudge
                 : ambiguousUnit || failedUnknownUnit ? Pegasus.Core.ImageIntake.DashboardDeclineReason.AmbiguousUnit.ToString() : check?.Reason.ToString() ?? previous.CheckReason;
             var floor = missingHistory || pending ? null : check?.FloorMiles ?? (check is null ? previous.FloorMiles : null);
             var ceiling = missingHistory || pending ? null : check?.CeilingMiles ?? (check is null ? previous.CeilingMiles : null);
-            if (previous.Decision == status && previous.DecisionReason == decision.Reason.ToString()
+            if (previous.Decision == status && previous.DecisionReason == decisionReason
                 && previous.CheckOutcome == candidate.Check.ToString()
                 && previous.ObservationId == checkObservation && previous.CheckVerdict == verdict
                 && previous.CheckReason == reason && previous.FloorMiles == floor && previous.CeilingMiles == ceiling) continue;
@@ -186,11 +198,11 @@ internal static class WorkMileageRejudge
                 Id = Guid.NewGuid(), CandidateId = candidate.Id, Sequence = previous.Sequence + 1,
                 CheckOutcome = candidate.Check.ToString(), CheckVerdict = verdict, CheckReason = reason,
                 FloorMiles = floor, CeilingMiles = ceiling, ObservationId = checkObservation,
-                Decision = status, DecisionReason = decision.Reason.ToString(), DecidedAtUtc = now
+                Decision = status, DecisionReason = decisionReason, DecidedAtUtc = now
             });
         }
 
-        if (sent || cleared || standing?.Source == MileageCandidateSource.Staff
+        if (suppressFill || sent || cleared || standing?.Source == MileageCandidateSource.Staff
             || (decision.Standing is not null && decision.Standing.Id == standing?.Id)) return;
         if (decision.Standing is null)
         {

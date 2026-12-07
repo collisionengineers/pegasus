@@ -12,6 +12,9 @@ public static class WorkMileagePolicy
         ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(agrees);
 
+        // A reading retained only for selection cannot stand or affect a decision.
+        if (state.Standing?.PickOnly == true) state = state with { Standing = null };
+
         // D15: "If staff deliberately empty the Mileage box, the system does not refill it".
         if (state.StaffCleared && !state.StaffAction)
         {
@@ -33,7 +36,8 @@ public static class WorkMileagePolicy
         // The lead's provisional rule: labelled dashboards take precedence over
         // unlabelled photos, and same-kind readings must agree with each other.
         // Every source remains a separate retained candidate for provenance.
-        var allCandidates = candidates.ToList();
+        // D47: a reading stored only to be picked never fills, corroborates or conflicts.
+        var allCandidates = candidates.Where(item => !item.PickOnly).ToList();
         if (state.Standing is { } prior && IsPhoto(prior.Source) && allCandidates.All(item => item.Id != prior.Id))
             allCandidates.Add(prior);
         var photos = allCandidates.Where(item => IsPhoto(item.Source) && item.Value is > 0
@@ -90,7 +94,7 @@ public static class WorkMileagePolicy
                 if (standing is null) reason = MileageDecisionReason.NotAReading;
                 continue;
             }
-            if (!state.StaffAction && state.StaffUnit is { } staffUnit && candidate.Unit != staffUnit)
+            if (!state.StaffAction && state.StaffUnit is { } staffUnit && !SameUnit(candidate.Unit, staffUnit))
             {
                 if (standing is null) reason = MileageDecisionReason.StaffUnit;
                 continue;
@@ -205,6 +209,10 @@ public static class WorkMileagePolicy
         _ => throw new ArgumentOutOfRangeException(nameof(source))
     };
 
+    /// <summary>Compares mileage units, optionally treating an unstated unit as miles.</summary>
+    public static bool SameUnit(VehicleMileageUnit? left, VehicleMileageUnit? right, bool unitlessIsMiles = false) =>
+        unitlessIsMiles ? (left ?? VehicleMileageUnit.Miles) == (right ?? VehicleMileageUnit.Miles) : left == right;
+
     private static bool IsDocumentRank(MileageCandidateSource source) =>
         source is MileageCandidateSource.Document or MileageCandidateSource.ExactMot;
 
@@ -217,7 +225,7 @@ public static class WorkMileagePolicy
         ? null
         : string.Concat(value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
-    private static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
+    public static bool IsForWork(WorkMileageCandidate candidate, string? registration) =>
         ((candidate.Source is MileageCandidateSource.Document or MileageCandidateSource.PhotoLink || IsPhoto(candidate.Source))
             && string.IsNullOrWhiteSpace(candidate.Registration))
         || string.Equals(NormalizeRegistration(candidate.Registration), NormalizeRegistration(registration), StringComparison.Ordinal);

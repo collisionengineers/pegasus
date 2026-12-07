@@ -1,6 +1,13 @@
 namespace Pegasus.Core.Vehicle;
 
 /// <summary>One independently sourced figure for one work.</summary>
+/// <remarks>
+/// <see cref="PickOnly"/> marks a reading the instruction printed that was
+/// kept on the Case only so staff can pick it from the Mileage source list
+/// (operator, 7 December 2026: readings not used are stored on the Case,
+/// listed, and never fill). The ladder never stands on it, and it neither
+/// corroborates nor conflicts.
+/// </remarks>
 public sealed record WorkMileageCandidate(
     Guid Id,
     MileageCandidateSource Source,
@@ -10,7 +17,8 @@ public sealed record WorkMileageCandidate(
     string? Registration,
     MileageCandidateQualifier Qualifier,
     MileageCheckOutcome Check,
-    bool ArrivedWithInstruction = false);
+    bool ArrivedWithInstruction = false,
+    bool PickOnly = false);
 
 public enum MileageCandidateSource
 {
@@ -68,7 +76,8 @@ public enum MileageDecisionReason
     SingleReadingLifetimeProjection,
     RangeWiderThanLimit,
     LowerRank,
-    Selected
+    Selected,
+    StaffPicked
 }
 
 public sealed record WorkMileageState(

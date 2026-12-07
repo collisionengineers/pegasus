@@ -151,12 +151,10 @@ internal static class WorkMileageWriter
         // Preserve an unmatched current row when another source arrives. Only a
         // work with no candidate records is a pre-ladder work under D14.
         if (field is not null && standing is not null
-            && !savedCandidates.Any(item => item.SourceIdentity == field.SourceIdentity
-                && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind)))
+            && !savedCandidates.Any(item => WorkMileageLedger.MatchesAccepted(field, standing.Unit, item)))
         {
             var local = context.WorkMileageCandidates.Local.FirstOrDefault(item => item.WorkId == workId
-                && item.SourceIdentity == field.SourceIdentity && item.Value == standing.Value
-                && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
+                && WorkMileageLedger.MatchesAccepted(field, standing.Unit, item));
             if (local is null)
             {
                 var sourceTime = await ExistingSourceTimeAsync(context, workId, field, offer.RecordedAtUtc ?? offer.ObservedAtUtc, cancellationToken);
@@ -195,19 +193,13 @@ internal static class WorkMileageWriter
         }
         if (field is not null && standing is not null)
         {
-            var matches = savedCandidates.FindAll(item => item.SourceIdentity == field.SourceIdentity
-                && item.Value == standing.Value && (item.DataSourceKind is null || item.DataSourceKind == field.SourceKind));
-            var retained = matches.FindLast(item => all.Exists(eligible => eligible.Id == item.Id))
-                ?? matches.FindLast(static _ => true);
-            if (retained is not null)
-            {
-                standing = all.Find(item => item.Id == retained.Id);
-            }
+            var retained = ledger.FindStanding(field, standing.Unit);
+            if (retained is not null) standing = all.Find(item => item.Id == retained.Id);
         }
         var staffUnitField = fields.SingleOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && IsStaffConfirmed(item));
         var staffUnit = ParseUnit(staffUnitField?.Value);
-        var superseded = offer.ReaderVersion is null || sent || (staffUnit is not null && candidate.Unit != staffUnit)
+        var superseded = offer.ReaderVersion is null || sent || (staffUnit is not null && !WorkMileagePolicy.SameUnit(candidate.Unit, staffUnit, unitlessIsMiles: true))
             ? Array.Empty<WorkMileageCandidateEntity>()
             : savedCandidates.Where(item => item.SourceKind == nameof(MileageCandidateSource.Document)
                 && item.SourceIdentity == offer.SourceIdentity && item.PolicyKey == offer.PolicyKey
@@ -367,7 +359,7 @@ internal static class WorkMileageWriter
         void ClearSystem(string name, string type)
         {
             var confirmed = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
-            if (name == CaseDataFieldNames.VehicleMileageUnit && confirmed is not null && IsStaffConfirmed(confirmed))
+            if (confirmed is not null && IsStaffConfirmed(confirmed))
             {
                 return;
             }
@@ -453,7 +445,7 @@ internal static class WorkMileageWriter
         foreach (var item in candidates.OrderBy(item => item.ObservedAtUtc))
         {
             var last = decisions.Where(entry => entry.CandidateId == item.Id).OrderByDescending(entry => entry.Sequence).FirstOrDefault();
-            if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)
+            if (item.PickOnly || last is null || !EligibleForSelection(last, includeAfterReportSent: true)
                 || item.DataSourceKind is null || item.DataSourceLabel is null
                 || !Enum.TryParse<MileageCandidateSource>(item.SourceKind, out var source)
                 || !Enum.TryParse<MileageCandidateQualifier>(item.Qualifier, out var qualifier)
@@ -515,13 +507,18 @@ internal static class WorkMileageWriter
         var sent = await WorkMileageSentBoundary.HasSentReportAsync(
             context, snapshot.Work.CaseId, snapshot.WorkId, cancellationToken);
         var acceptedAtCorrection = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var unitAtCorrection = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        var acceptedUnitAtCorrection = string.IsNullOrWhiteSpace(unitAtCorrection) ? VehicleMileageUnit.Miles : ParseUnit(unitAtCorrection);
+        // Resolve a pick before this correction withdraws old-plate candidates.
+        var pickLedger = await WorkMileageLedger.LoadAsync(context, snapshot.WorkId, allCandidates, cancellationToken);
+        var standingAtCorrection = pickLedger.FindStanding(acceptedAtCorrection, acceptedUnitAtCorrection);
+        var pickedAtCorrection = standingAtCorrection?.PickedCandidateId is { } pickedId
+            ? pickLedger.ResolvePickedSource(pickedId) : null;
         foreach (var candidate in candidates)
         {
             if ((sent && acceptedAtCorrection is not null
                     && candidate.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
-                    && candidate.SourceIdentity == acceptedAtCorrection.SourceIdentity
-                    && candidate.Value?.ToString(CultureInfo.InvariantCulture) == acceptedAtCorrection.Value
-                    && (candidate.DataSourceKind is null || candidate.DataSourceKind == acceptedAtCorrection.SourceKind))
+                    && WorkMileageLedger.MatchesAccepted(acceptedAtCorrection, acceptedUnitAtCorrection, candidate))
                 || string.IsNullOrWhiteSpace(candidate.Registration)
                 || !string.Equals(WorkMileagePolicy.NormalizeRegistration(candidate.Registration), WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal))
             {
@@ -546,6 +543,37 @@ internal static class WorkMileageWriter
             && IsStaffConfirmed(item));
         var staffUnit = snapshot.Fields.FirstOrDefault(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit
             && IsStaffConfirmed(item));
+        // A staff pick inherits the selected source's registration on correction.
+        // The staff row must not protect a pick for the old car.
+        if (staffMileage is not null && !CaseDataFieldValues.IsCleared(staffMileage))
+        {
+            var staffPick = standingAtCorrection;
+            var picked = pickedAtCorrection;
+            if (picked is not null && !string.IsNullOrWhiteSpace(picked.Registration)
+                && string.Equals(WorkMileagePolicy.NormalizeRegistration(picked.Registration),
+                    WorkMileagePolicy.NormalizeRegistration(before), StringComparison.Ordinal))
+            {
+                var last = pickLedger.Latest(staffPick!.Id)!;
+                pickLedger.StageDecision(new()
+                {
+                    Id = Guid.NewGuid(), CandidateId = staffPick!.Id, Sequence = last.Sequence + 1,
+                    CheckOutcome = last.CheckOutcome, Decision = "Withdrawn",
+                    DecisionReason = MileageDecisionReason.DifferentRegistration.ToString(), DecidedAtUtc = now
+                });
+                var mileageFields = snapshot.Fields.Where(item => item.FieldName is
+                    CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit).ToArray();
+                foreach (var field in mileageFields)
+                {
+                    context.CaseDataFields.Remove(field);
+                    snapshot.Fields.Remove(field);
+                }
+                pickLedger.RecordEmpty(MileageDecisionReason.DifferentRegistration, now);
+                if (sent)
+                    await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, snapshot.Work.CaseId, snapshot.WorkId,
+                        CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+                return;
+            }
+        }
         var wasStaffCleared = staffMileage is not null && CaseDataFieldValues.IsCleared(staffMileage);
         if (wasStaffCleared)
         {
@@ -578,9 +606,7 @@ internal static class WorkMileageWriter
         {
             var accepted = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
             WorkMileageCandidateEntity[] matching = accepted is null ? [] : candidates.Where(item =>
-                item.SourceIdentity == accepted.SourceIdentity
-                && item.Value?.ToString(CultureInfo.InvariantCulture) == accepted.Value
-                && (item.DataSourceKind is null || item.DataSourceKind == accepted.SourceKind)).ToArray();
+                WorkMileageLedger.MatchesAccepted(accepted, acceptedUnitAtCorrection, item)).ToArray();
             if (staffMileage is null && matching.Length > 0 && matching.All(item =>
                 !item.Occurrence.StartsWith("legacy-protected:", StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(item.Registration)
@@ -724,17 +750,6 @@ internal static class WorkMileageWriter
         CaseOdometer.TryParseUnit(value, out var parsed)
             ? parsed == CaseOdometerUnit.Kilometres ? VehicleMileageUnit.Kilometres : VehicleMileageUnit.Miles
             : null;
-
-    public static MileageCandidateQualifier ReportQualifier(long? value, string? raw, bool notReading)
-    {
-        if (value == 0) return MileageCandidateQualifier.Zero;
-        if (value is null) return MileageCandidateQualifier.Blank;
-        if (!notReading) return MileageCandidateQualifier.Reading;
-        if (raw?.Contains("extrapolat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
-        if (raw?.Contains("research", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
-        if (raw?.Contains("estimat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
-        return MileageCandidateQualifier.NotReading;
-    }
 
     // Retired evidence is never selected again, including after later plate
     // corrections. Report-sent evidence may be rechecked but not selected.
