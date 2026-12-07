@@ -4429,6 +4429,25 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var staff = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId && item.PickedCandidateId == documentId);
         var last = await after.WorkMileageDecisions.Where(item => item.CandidateId == staff.Id).OrderByDescending(item => item.Sequence).FirstAsync();
         Assert.Equal(sameFigure ? "Withdrawn" : "Standing", last.Decision);
+        if (!sameFigure)
+        {
+            Assert.Equal(nameof(MileageDecisionReason.StaffPicked), last.DecisionReason);
+            var beforeSecond = await harness.GetRequiredDataAsync();
+            var secondLease = await harness.AcquireLeaseAsync(beforeSecond.Version, harness.StaffActor, "no-plate-second-correct-lease");
+            await harness.WorkspaceStore.SaveAsync(Request(harness, beforeSecond.Version, secondLease.Token, "no-plate-second-correct") with
+            {
+                MileageUnchangedSinceOpen = true,
+                Vehicle = new("CC33 CCC", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+            }, default);
+            await using var final = await harness.Factory.CreateDbContextAsync();
+            var finalFields = await final.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+            Assert.Equal(Harness.FixtureMileage.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                CaseDataFieldValues.Accepted(finalFields, CaseDataFieldNames.VehicleMileage));
+            var finalDecision = await final.WorkMileageDecisions.Where(item => item.CandidateId == staff.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("Standing", finalDecision.Decision);
+            Assert.Equal(nameof(MileageDecisionReason.StaffPicked), finalDecision.DecisionReason);
+        }
     }
 
     [Fact]
