@@ -3250,7 +3250,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             registrations.Add(new(reportRegistration, IntakeEvidenceSource.PdfContent, "companion"));
         InstructionReviewField[] fields = [new("Vehicle registration", "AB12CDE", registrations, false, false)];
         var printed = CaseDataSnapshotFactory.PrintedRegistrationForMileage(fields, mileage.SourceLabel, "PdfContent:instruction");
-        WorkMileageWriter.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, printed);
+        WorkMileageLedger.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, printed);
         Assert.Equal(fills, CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage) is not null);
         var candidate = context.WorkMileageCandidates.Local.Last(item => item.WorkId == harness.CaseId);
         Assert.Equal(reportRegistration, candidate.Registration);
@@ -3286,7 +3286,7 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         var unit = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
         unit.Value = "m";
         var mileage = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
-        WorkMileageWriter.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow);
+        WorkMileageLedger.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow);
         Assert.Equal(mileage, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
         Assert.Equal("m", CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit));
     }
