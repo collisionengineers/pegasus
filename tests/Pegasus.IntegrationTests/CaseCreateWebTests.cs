@@ -195,11 +195,11 @@ public sealed partial class CaseCreateWebTests
     /// <summary>
     /// The create screen offers each mileage reading found in the e-mail and
     /// its attachments, Custom first (operator, 7 December 2026): one line per
-    /// document and figure, no line for a figure staff typed or a printed zero,
-    /// a figure the document marks estimated with that word, and no line for
-    /// any other words after a figure.
-    /// It opens on the reading the field shows, and on Custom when the readings
-    /// disagree and the field opens blank.
+    /// document and figure, named by the document's own file name. A reading
+    /// with "Viewed" after it is a reading; a figure the document marks
+    /// estimated carries that word; a figure staff typed, a zero and other
+    /// words are not offered. The same figure in another unit, or in another
+    /// document of the same name, is its own line.
     /// </summary>
     [Fact]
     public async Task TheCreateScreenListsTheMileageReadingsFound()
@@ -207,29 +207,15 @@ public sealed partial class CaseCreateWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         await SeedPrincipalAsync(factory.Services, PrincipalCode);
-        var mail = "Instruction from QDOS";
-        IReadOnlyList<InstructionFieldCandidate> readings =
-        [
-            new("50921 Miles", IntakeEvidenceSource.PdfContent, mail + ", attachment 1: Instruction.pdf, page 1"),
-            new("48,000 km", IntakeEvidenceSource.PdfContent, mail + ", attachment 2: Report.pdf, page 3"),
-            new("50,921 miles", IntakeEvidenceSource.PdfContent, mail + ", attachment 1: Instruction.pdf, page 2"),
-            new("60000", IntakeEvidenceSource.StaffCorrection, "staff"),
-            new("0", IntakeEvidenceSource.PdfContent, mail + ", attachment 3: Old.pdf, page 1"),
-            new("51000", IntakeEvidenceSource.EmailBody, mail + ", message body"),
-            new("47,000 miles estimated", IntakeEvidenceSource.PdfContent, mail + ", attachment 4: Survey.pdf, page 1"),
-            new("46,000 Viewed", IntakeEvidenceSource.PdfContent, mail + ", attachment 5: Check.pdf, page 1"),
-            new("45,000 approx", IntakeEvidenceSource.PdfContent, mail + ", attachment 6: Quote.pdf, page 1")
-        ];
+        var (readings, assets) = MileageReadingsFound();
         var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
             "Example Make", "Example Model", 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
 
         var agreed = await StoreReceiptAsync(factory.Services,
-            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft);
-        var form = await OpenCreateScreenAsync(client, agreed.Id);
-        var text = WebUtility.HtmlDecode(form.Html);
+            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft, assets);
+        var text = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, agreed.Id)).Html);
 
         Assert.Contains("<label for=\"draft-vehicle-mileage-source\">Mileage source</label>", text, StringComparison.Ordinal);
-        Assert.Contains("<input type=\"hidden\" name=\"VehicleMileageReadingOpened\" value=\"0\" />", text, StringComparison.Ordinal);
         Assert.Matches(
             "<select id=\"draft-vehicle-mileage-source\" name=\"VehicleMileageReading\" data-mileage-reading-list data-mileage-box=\"draft-vehicle-mileage\">\\s*"
             + "<option value=\"\">Custom</option>\\s*"
@@ -237,16 +223,101 @@ public sealed partial class CaseCreateWebTests
             + "<option value=\"1\" data-value=\"48000\">Extracted · Report.pdf · 48,000 kilometres</option>\\s*"
             + "<option value=\"5\" data-value=\"51000\">Extracted · 51,000 miles</option>\\s*"
             + "<option value=\"6\" data-value=\"47000\">Extracted · Survey.pdf · 47,000 miles · estimated</option>\\s*"
+            + "<option value=\"7\" data-value=\"46000\">Extracted · Check.pdf · 46,000 miles</option>\\s*"
+            + "<option value=\"9\" data-value=\"48000\">Extracted · Report.pdf · 48,000 miles</option>\\s*"
+            + "<option value=\"10\" data-value=\"52000\">Extracted · Report, page 2.pdf · 52,000 miles</option>\\s*"
+            + "<option value=\"11\" data-value=\"48000\">Extracted · Report.pdf · 48,000 kilometres</option>\\s*"
             + "</select>",
             text);
+        Assert.DoesNotContain("name=\"VehicleMileageReadingOpened\"", text, StringComparison.Ordinal);
 
         var disagreed = await StoreReceiptAsync(factory.Services,
-            [new("Vehicle mileage", null, readings, false, true)], draft with { VehicleMileage = null });
+            [new("Vehicle mileage", null, readings, false, true)], draft with { VehicleMileage = null }, assets);
         var blank = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, disagreed.Id)).Html);
 
-        Assert.Contains("<input type=\"hidden\" name=\"VehicleMileageReadingOpened\" />", blank, StringComparison.Ordinal);
         Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", blank, StringComparison.Ordinal);
         Assert.Contains("<option value=\"0\" data-value=\"50921\">Extracted · Instruction.pdf · 50,921 miles</option>", blank, StringComparison.Ordinal);
+
+        // A draft whose mileage was cleared opens on Custom, though the
+        // receipt's suggestion still names a reading.
+        var cleared = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft with { VehicleMileage = null }, assets);
+        var clearedHtml = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, cleared.Id)).Html);
+
+        Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", clearedHtml, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A post the screen refuses shows the list as it was posted: Custom stays
+    /// Custom though the box opened on a document's reading, and a picked
+    /// reading stays picked.
+    /// </summary>
+    [Theory]
+    [InlineData("custom", "", "12345")]
+    [InlineData("picked", "1", "48000")]
+    public async Task ARefusedPostKeepsTheMileageSourceItSent(string scenario, string posted, string figure)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var (readings, assets) = MileageReadingsFound();
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft, assets);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var fields = KeyedFields();
+        fields["PrincipalCode"] = string.Empty;
+        fields["VehicleMileage"] = figure;
+        fields["VehicleMileageReading"] = posted;
+
+        using var response = await PostCreateAsync(client, form, fields);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var text = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+        if (scenario == "custom")
+        {
+            Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", text, StringComparison.Ordinal);
+            Assert.Contains("<option value=\"0\" data-value=\"50921\">Extracted", text, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("<option value=\"\">Custom</option>", text, StringComparison.Ordinal);
+            Assert.Contains("<option value=\"1\" data-value=\"48000\" selected=\"selected\">Extracted", text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The mileage readings of one e-mail and its attachments, with the
+    /// receipt's assets that name their documents: two attachments both named
+    /// Report.pdf, and one whose name contains ", page ".
+    /// </summary>
+    private static (IReadOnlyList<InstructionFieldCandidate> Readings, IReadOnlyList<IntakeAssetRecord> Assets) MileageReadingsFound()
+    {
+        const string mail = "uploaded mail.eml";
+        string[] files = ["Instruction.pdf", "Report.pdf", "Old.pdf", "Survey.pdf", "Check.pdf", "Quote.pdf", "Report, page 2.pdf", "Report.pdf"];
+        IReadOnlyList<IntakeAssetRecord> assets = files.Select((file, index) => new IntakeAssetRecord(
+            Guid.NewGuid(), $"{mail}, attachment {index + 1}: {file}", file, "application/pdf",
+            IntakeAssetKind.Attachment, IntakeAssetDisposition.Attachment, 1024,
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{index}:{file}"))),
+            $"test-attachment-{index + 1}", null, null, null, null)).ToArray();
+        string Page(int attachment, int page) => $"{assets[attachment - 1].SourceLabel}, page {page}";
+        IReadOnlyList<InstructionFieldCandidate> readings =
+        [
+            new("50921 Miles", IntakeEvidenceSource.PdfContent, Page(1, 1)),
+            new("48,000 km", IntakeEvidenceSource.PdfContent, Page(2, 3)),
+            new("50,921 miles", IntakeEvidenceSource.PdfContent, Page(1, 2)),
+            new("60000", IntakeEvidenceSource.StaffCorrection, "staff"),
+            new("0", IntakeEvidenceSource.PdfContent, Page(3, 1)),
+            new("51000", IntakeEvidenceSource.EmailBody, mail + ", message body"),
+            new("47,000 miles estimated", IntakeEvidenceSource.PdfContent, Page(4, 1)),
+            new("46,000 Viewed", IntakeEvidenceSource.PdfContent, Page(5, 1)),
+            new("45,000 approx", IntakeEvidenceSource.PdfContent, Page(6, 1)),
+            new("48,000 miles", IntakeEvidenceSource.PdfContent, Page(2, 4)),
+            new("52,000", IntakeEvidenceSource.PdfContent, Page(7, 1)),
+            new("48,000 km", IntakeEvidenceSource.PdfContent, Page(8, 1))
+        ];
+        return (readings, assets);
     }
 
     [Theory]

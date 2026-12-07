@@ -456,10 +456,9 @@ public sealed class CaseVehicleWebTests
             "<div class=\"fc\" data-mileage-source data-mileage-opened=\"49089\"",
             html);
         Assert.Contains("<label for=\"edit-mileage-source\">Mileage source</label>", html, StringComparison.Ordinal);
-        Assert.Contains(
-            $"<input type=\"hidden\" name=\"mileageSourceOpened\" value=\"{lookupId:D}\" form=\"case-edit-form\" />",
-            html,
-            StringComparison.Ordinal);
+        // The list posts the line it stands on with every save; no page-held
+        // "opened" value decides whether it is a pick.
+        Assert.DoesNotContain("mileageSourceOpened", html, StringComparison.Ordinal);
         Assert.Matches(
             "<select id=\"edit-mileage-source\" class=\"fi\" name=\"mileageSourceId\" form=\"case-edit-form\">\\s*"
             + "<option value=\"\" data-typed-choice>Custom</option>\\s*"
@@ -507,7 +506,6 @@ public sealed class CaseVehicleWebTests
                 + $"<option value=\"\" selected hidden>{Regex.Escape(OperatorLabels.CaseWorkspace.AbsentValue)}</option>\\s*"
                 + "<option value=\"\" data-typed-choice>Custom</option>",
                 System.Net.WebUtility.HtmlDecode(emptyHtml));
-            Assert.Contains("<input type=\"hidden\" name=\"mileageSourceOpened\" form=\"case-edit-form\" />", emptyHtml, StringComparison.Ordinal);
         }
 
         var staffStore = new RecordingCaseDetailsStore();
@@ -980,7 +978,6 @@ public sealed class CaseVehicleWebTests
         return new(caseId, null, notFound, [notFound]);
     }
 
-    /// <summary>DVSA's answer for a vehicle that has not had its first MOT.</summary>
     /// <summary>A lookup with one MOT test that made no estimate, for the reason given.</summary>
     private static CaseVehicleEvidence NoEstimateEvidence(MotMileageNoFillReason reason)
     {
@@ -1004,6 +1001,7 @@ public sealed class CaseVehicleWebTests
         return new(caseId, null, answered, [answered]);
     }
 
+    /// <summary>DVSA's answer for a vehicle that has not had its first MOT.</summary>
     private static CaseVehicleEvidence NoMotHistoryEvidence()
     {
         var caseId = Guid.NewGuid();

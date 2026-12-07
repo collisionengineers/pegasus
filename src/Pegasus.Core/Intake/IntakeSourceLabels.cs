@@ -1,38 +1,35 @@
 namespace Pegasus.Core.Intake;
 
 /// <summary>
-/// Reads the file a reading came from out of the label the intake reader gave
-/// its fragment: <c>uploaded {file}</c> for the file read, and
-/// <c>{parent}, attachment {n}: {file}</c> for a file attached to an e-mail,
-/// either followed by where in the file (<c>, page 2</c>, <c>, table 1 row 3
-/// column 2</c>, <c>, form field Mileage</c>). The Mileage source list names
-/// a figure by its document's file name (operator, 7 December 2026).
+/// The document a reading was read from: one of the receipt's own assets. The
+/// Mileage source list names a figure by its document's file name (operator,
+/// 7 December 2026), and a figure read twice from one document is one line.
 /// </summary>
+/// <remarks>
+/// The reader labels a reading's fragment with its document's label, then
+/// where in the document (<c>, page 2</c>, <c>, table 1 row 3 column 2</c>).
+/// Every attached file's asset records that same document label, and the
+/// uploaded source's fragments are labelled <c>uploaded {file}</c> after the
+/// source asset's file name. So the document is the asset whose label the
+/// reading's label begins with, the longest when a message nests another, and
+/// its name is the asset's own: a file name containing ", page " or
+/// ", attachment " is never cut at it.
+/// </remarks>
 public static class IntakeSourceLabels
 {
-    private const string AttachmentMarker = ", attachment ";
     private const string UploadedPrefix = "uploaded ";
 
-    // Where in a file a fragment was read: never part of the file's name.
-    private static readonly string[] PlaceSuffixes =
-    [
-        ", page ",
-        ", table ",
-        ", form field ",
-        ", embedded image ",
-        ", attached message ",
-        ", message body",
-        ", quoted history",
-        ", inline forwarded-message header"
-    ];
-
     /// <summary>
-    /// The file name behind a reading, or null when the reading came from no
-    /// file (the e-mail's body or subject, its sender, a Principal's
-    /// declaration, a person) or its label has no shape this reads.
+    /// The asset a reading was read from, or null when it came from no file
+    /// (the e-mail's body or subject, its sender, a Principal's declaration, a
+    /// person) or its label names none of the receipt's assets.
     /// </summary>
-    public static string? FileName(IntakeEvidenceSource source, string? label)
+    public static IntakeAssetRecord? DocumentOf(
+        IReadOnlyList<IntakeAssetRecord> assets,
+        IntakeEvidenceSource source,
+        string? label)
     {
+        ArgumentNullException.ThrowIfNull(assets);
         if (string.IsNullOrWhiteSpace(label)
             || source is not (IntakeEvidenceSource.PdfContent or IntakeEvidenceSource.DocumentContent
                 or IntakeEvidenceSource.ImageContent or IntakeEvidenceSource.FileName))
@@ -40,38 +37,38 @@ public static class IntakeSourceLabels
             return null;
         }
 
-        string rest;
-        var attachment = label.LastIndexOf(AttachmentMarker, StringComparison.Ordinal);
-        if (attachment >= 0)
+        IntakeAssetRecord? document = null;
+        var longest = 0;
+        foreach (var asset in assets)
         {
-            rest = label[(attachment + AttachmentMarker.Length)..];
-            var colon = rest.IndexOf(": ", StringComparison.Ordinal);
-            if (colon <= 0 || !rest[..colon].All(char.IsAsciiDigit))
+            // A picture cut out of a page belongs to the page's document. The
+            // uploaded source's label is made from its file name as the
+            // reader makes it.
+            if (asset.Kind == IntakeAssetKind.EmbeddedImage)
             {
-                return null;
+                continue;
             }
-            rest = rest[(colon + 2)..];
-        }
-        else if (label.StartsWith(UploadedPrefix, StringComparison.Ordinal))
-        {
-            rest = label[UploadedPrefix.Length..];
-        }
-        else
-        {
-            return null;
-        }
 
-        var end = rest.Length;
-        foreach (var suffix in PlaceSuffixes)
-        {
-            var at = rest.IndexOf(suffix, StringComparison.Ordinal);
-            if (at >= 0 && at < end)
+            var documentLabel = asset.Kind == IntakeAssetKind.Source
+                ? UploadedPrefix + Path.GetFileName(asset.FileName)
+                : asset.SourceLabel;
+            if (documentLabel.Length > longest
+                && label.StartsWith(documentLabel, StringComparison.Ordinal)
+                && (label.Length == documentLabel.Length
+                    || label.AsSpan(documentLabel.Length).StartsWith(", ", StringComparison.Ordinal)))
             {
-                end = at;
+                document = asset;
+                longest = documentLabel.Length;
             }
         }
 
-        var name = rest[..end].Trim();
-        return name.Length == 0 ? null : name;
+        return document;
     }
+
+    /// <summary>The file name of the document a reading was read from, as its asset records it, or null.</summary>
+    public static string? FileName(
+        IReadOnlyList<IntakeAssetRecord> assets,
+        IntakeEvidenceSource source,
+        string? label) =>
+        DocumentOf(assets, source, label)?.FileName;
 }

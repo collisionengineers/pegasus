@@ -242,12 +242,11 @@
                     <div class="@ValueClass(mileageSourceWord)">@Value(mileageSourceWord)</div>
                     @if (picksSource)
                     {
-                        @* A pick posts the figure's candidate; the server takes the
-                           figure and unit from it. Only a pick that differs from
-                           the one the box opened on is sent as a pick. Custom
-                           says a figure will be typed, so choosing it saves
-                           nothing (data-typed-choice). *@
-                        <input type="hidden" name="mileageSourceOpened" value="@currentSource?.CandidateId" form="case-edit-form" />
+                        @* The list posts the line it stands on with every save;
+                           the server takes the figure and unit from that
+                           candidate, and one the figure already stands on is
+                           no pick. Custom says a figure will be typed, so
+                           choosing it saves nothing (data-typed-choice). *@
                         <select id="edit-mileage-source" class="fi" name="mileageSourceId" form="case-edit-form">
                             @if (currentSource is null && !typedSource)
                             {

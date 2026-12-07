@@ -204,10 +204,6 @@ public sealed partial class CreateModel(
     [BindProperty]
     public int? VehicleMileageReading { get; set; }
 
-    /// <summary>The reading the list opened on; leaving it there is no pick.</summary>
-    [BindProperty]
-    public int? VehicleMileageReadingOpened { get; set; }
-
     [BindProperty]
     public string? AccidentCircumstances { get; set; }
 
@@ -260,7 +256,9 @@ public sealed partial class CreateModel(
         IncludePrincipalCode: false,
         IncludeInspectionAddress: false,
         OffersMileageReadings: true,
-        PickedMileageReading: VehicleMileageReading);
+        PickedMileageReading: VehicleMileageReading,
+        MileageReadingPosted: Request.HasFormContentType && Request.Form.ContainsKey(nameof(VehicleMileageReading)),
+        Assets: Receipt.AssetRecords);
 
     /// <summary>
     /// The resolution state in words. The persisted enum name is not an
@@ -421,10 +419,10 @@ public sealed partial class CreateModel(
                     reason,
                     IntakeResolutionKind.CorrectDraft,
                     postedDraft,
-                    // A reading picked from the Mileage source list is sent
-                    // only when it is not the one the field opened with: that
-                    // one left in place stays the document's figure.
-                    VehicleMileageReading is { } reading && reading != VehicleMileageReadingOpened ? reading : null),
+                    // The reading the Mileage source list stands on, always:
+                    // the store decides against the receipt whether it is a
+                    // pick or the reading the suggestion already stands on.
+                    VehicleMileageReading),
                 cancellationToken);
             // A correction replay returns the current receipt snapshot, which
             // can include later steps in this same page operation. The next

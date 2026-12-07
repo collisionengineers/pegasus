@@ -1502,7 +1502,6 @@ public sealed partial class DetailsModel(
         long? mileageOpened,
         string? mileageUnitOpened,
         Guid? mileageSourceId,
-        Guid? mileageSourceOpened,
         string? vehicleMileageUnit,
         string? accidentCircumstances,
         DateOnly? incidentDate,
@@ -1794,25 +1793,21 @@ public sealed partial class DetailsModel(
                 List<ValuationDetails> guideValuations = guideEntries is { Length: > 0 }
                     ? GuideEntriesToRecord(guideEntries, recordedCards)
                     : [];
-                // A figure picked from the Mileage source list is sent only
-                // when it is not the source the box opened on, so a later
-                // save of another field does not pick it again.
-                var pickedSource = mileageSourceId is { } pickedId && pickedId != mileageSourceOpened ? pickedId : (Guid?)null;
                 var workspaceSave = await saveCaseWorkspace.ExecuteAsync(new(id, expectedVersion, actor, operationKey, reason, editLeaseToken)
                 {
                     Work = work,
                     // Save as you go: the session's lease is kept and its
                     // next token issued inside the save.
                     ContinuesSession = true,
-                    // A picked source is an explicit edit of the mileage, even
-                    // when the box still shows the figure the page opened with.
                     MileageTyped = Posted(nameof(vehicleMileage))
-                        && (mileageTyped || pickedSource is not null
-                            || (!mileageScriptRan && mileageOpenedPresent && vehicleMileage != mileageOpened)),
+                        && (mileageTyped || (!mileageScriptRan && mileageOpenedPresent && vehicleMileage != mileageOpened)),
                     MileageUnchangedSinceOpen = Posted(nameof(vehicleMileage)) && mileageOpenedPresent && !mileageTyped
                         && (mileageScriptRan || vehicleMileage == mileageOpened)
                         && string.Equals(vehicleMileageUnit, mileageUnitOpened, StringComparison.OrdinalIgnoreCase),
-                    MileageSourceId = pickedSource,
+                    // The source the Mileage source list stands on, always: the
+                    // store decides against the work's own figures whether it
+                    // is a pick or the source the figure already stands on.
+                    MileageSourceId = mileageSourceId,
                     Valuation = guideValuations.Count == 0 && adoption is null && valuationFields.Count == 0
                         ? null
                         : new(guideValuations, adoption, valuationFields.Count == 0 ? null : valuationFields),

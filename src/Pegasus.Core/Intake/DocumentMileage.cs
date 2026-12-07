@@ -65,12 +65,6 @@ public static partial class DocumentMileage
     }
 
     /// <summary>
-    /// Whether the words printed after the figure on its own line make it not
-    /// a reading. Only nothing, "Viewed", or "Provided by" (such as by the
-    /// repairing garage) leave it a reading; any other words ("Not Viewed",
-    /// "Extrapolated", "ESTIMATED", "approx", "est.") make it evidence only.
-    /// </summary>
-    /// <summary>
     /// Reads a value printed as a figure, its unit where printed, and any
     /// words after them, such as an instruction's mileage field kept whole
     /// ("48,000 miles estimated"). The words are judged by the same rule as a
@@ -118,6 +112,12 @@ public static partial class DocumentMileage
         return MileageCandidateQualifier.NotReading;
     }
 
+    /// <summary>
+    /// Whether the words printed after the figure on its own line make it not
+    /// a reading. Only nothing, "Viewed", or "Provided by" (such as by the
+    /// repairing garage) leave it a reading; any other words ("Not Viewed",
+    /// "Extrapolated", "ESTIMATED", "approx", "est.") make it evidence only.
+    /// </summary>
     internal static bool QualifierSaysNotAReading(string? qualifier) =>
         !string.IsNullOrWhiteSpace(qualifier)
         && !ReadingQualifierRegex().IsMatch(qualifier.Trim());

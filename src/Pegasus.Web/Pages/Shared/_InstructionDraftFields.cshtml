@@ -12,8 +12,7 @@
 @{
     var draft = Model.Draft;
     var mileageReadings = Model.MileageReadings;
-    var openedReading = Model.OpenedMileageReading;
-    var pickedReading = Model.PickedMileageReading ?? openedReading;
+    var pickedReading = Model.SelectedMileageReading;
 
     Microsoft.AspNetCore.Html.IHtmlContent Tag(string fieldName) =>
         Model.IsExtracted(fieldName)
@@ -63,12 +62,12 @@
     @if (mileageReadings.Count > 0)
     {
         @* Each reading found, Custom first (operator, 7 December 2026). The
-           list opens on the reading the field shows, and leaving it there
-           keeps that figure the document's; choosing another reading posts
-           its place and the server takes the figure from it. *@
+           list opens on the reading the box shows. It always posts the place
+           of the reading it stands on: the server takes the figure from that
+           reading, and one the receipt's own suggestion stands on is no pick,
+           so the figure stays the document's. *@
         <div class="field">
             <label for="draft-vehicle-mileage-source">@Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle.MileageSourceLabel</label>
-            <input type="hidden" name="VehicleMileageReadingOpened" value="@openedReading" />
             <select id="draft-vehicle-mileage-source" name="VehicleMileageReading" data-mileage-reading-list data-mileage-box="draft-vehicle-mileage">
                 <option value="" selected="@(pickedReading is null)">@Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle.MileageSourceCustom</option>
                 @foreach (var reading in mileageReadings)

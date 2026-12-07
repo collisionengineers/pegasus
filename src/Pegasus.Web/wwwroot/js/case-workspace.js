@@ -650,6 +650,12 @@
     document.addEventListener('change', function (event) {
         var control = event.target;
         if (!editorFor(control)) { return; }
+        // A pick from the Mileage source list and a change of unit change the
+        // mileage as typing does: a save that lands after it must not take
+        // the boxes as what it sent.
+        if (control.name === 'mileageSourceId' || control.name === 'vehicleMileageUnit') {
+            mileageRevision += 1;
+        }
         if (typedChoice(control)) { return; }
         if (compositeOf(control)) { scheduleCommit(); return; }
         // A simple cell commits as it is left. A value the browser cannot
@@ -1681,11 +1687,6 @@
                     var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
                     if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
                     if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
-                    // A landed pick is the source the box now stands on, so the
-                    // next commit does not send it as a pick again.
-                    var pickedSource = mileageForm.elements.namedItem('mileageSourceId');
-                    var openedSource = mileageForm.elements.namedItem('mileageSourceOpened');
-                    if (pickedSource && openedSource) { openedSource.value = pickedSource.value; }
                 }
             }
             if (command.wording && command.wording.panel.isConnected) {

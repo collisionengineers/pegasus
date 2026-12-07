@@ -415,10 +415,12 @@ public sealed record SaveCaseWorkspaceRequest(
     public bool MileageUnchangedSinceOpen { get; init; }
 
     /// <summary>
-    /// The figure staff picked from the Mileage source list: a candidate of
-    /// this work (<see cref="Vehicle.MileageSourceLine.CandidateId"/>), or null for
-    /// Custom. The server takes the figure and unit from the candidate, never
-    /// from the post (operator, 7 December 2026).
+    /// The line the Mileage source list stands on: a candidate of this work
+    /// (<see cref="Vehicle.MileageSourceLine.CandidateId"/>), or null for Custom
+    /// or no list. Every save from the list sends it; the store decides against
+    /// the work's own figures whether it is the source the figure already
+    /// stands on (nothing to do) or a pick, and takes the figure and unit from
+    /// the candidate, never from the post (operator, 7 December 2026).
     /// </summary>
     public Guid? MileageSourceId { get; init; }
 
