@@ -1,6 +1,22 @@
 using System.Text.RegularExpressions;
+using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Intake;
+
+/// <summary>
+/// A printed mileage value read by <see cref="DocumentMileage.ReadPrinted"/>.
+/// </summary>
+/// <param name="Value">The figure printed at the start of the value.</param>
+/// <param name="Unit">"kilometres" or "miles" where a unit was printed after it, else null.</param>
+/// <param name="Words">The words printed after the figure and its unit, or null.</param>
+/// <param name="NotReading">Whether those words make the figure not a reading.</param>
+/// <param name="Qualifier">The figure's qualifier, as the work's mileage records it.</param>
+public sealed record PrintedMileage(
+    long Value,
+    string? Unit,
+    string? Words,
+    bool NotReading,
+    MileageCandidateQualifier Qualifier);
 
 /// <summary>
 /// How a document prints the vehicle's odometer reading: the number, the unit
@@ -46,6 +62,54 @@ public static partial class DocumentMileage
         return match.Groups["unit"].Value.StartsWith('k') || match.Groups["unit"].Value.StartsWith('K')
             ? "kilometres"
             : "miles";
+    }
+
+    /// <summary>
+    /// Reads a value printed as a figure, its unit where printed, and any
+    /// words after them, such as an instruction's mileage field kept whole
+    /// ("48,000 miles estimated"). The words are judged by the same rule as a
+    /// report's mileage line (<see cref="QualifierSaysNotAReading"/>), and the
+    /// qualifier is <see cref="Qualifier"/>'s. Null when the value does not
+    /// start with a figure.
+    /// </summary>
+    public static PrintedMileage? ReadPrinted(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var match = LeadingPrintedValueRegex().Match(text);
+        if (!match.Success || InstructionFieldEngine.ParseMileage(match.Groups["value"].Value) is not { } value)
+        {
+            return null;
+        }
+
+        var words = match.Groups["words"].Value.Trim();
+        var notReading = QualifierSaysNotAReading(words);
+        return new(
+            value,
+            UnitOf(match.Groups["value"].Value),
+            words.Length == 0 ? null : words,
+            notReading,
+            Qualifier(value, text, notReading));
+    }
+
+    /// <summary>
+    /// The qualifier the work's mileage records for a document figure: a zero
+    /// or no figure, a reading, or for a figure that is not a reading the
+    /// document's own word, extrapolated, researched or estimated, where its
+    /// printed text says one.
+    /// </summary>
+    public static MileageCandidateQualifier Qualifier(long? value, string? raw, bool notReading)
+    {
+        if (value == 0) return MileageCandidateQualifier.Zero;
+        if (value is null) return MileageCandidateQualifier.Blank;
+        if (!notReading) return MileageCandidateQualifier.Reading;
+        if (raw?.Contains("extrapolat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Extrapolated;
+        if (raw?.Contains("research", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Researched;
+        if (raw?.Contains("estimat", StringComparison.OrdinalIgnoreCase) == true) return MileageCandidateQualifier.Estimated;
+        return MileageCandidateQualifier.NotReading;
     }
 
     /// <summary>
@@ -97,6 +161,10 @@ public static partial class DocumentMileage
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         100)]
     private static partial Regex TrailingUnitRegex();
+
+    [GeneratedRegex(@"^\s*(?<value>" + PrintedValuePattern + @")(?<words>.*)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline, 100)]
+    private static partial Regex LeadingPrintedValueRegex();
 
     [GeneratedRegex(@"^(?:Viewed|Provided\s+by(?:\s+.*)?)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]

@@ -11,6 +11,8 @@
 *@
 @{
     var draft = Model.Draft;
+    var mileageReadings = Model.MileageReadings;
+    var pickedReading = Model.SelectedMileageReading;
 
     Microsoft.AspNetCore.Html.IHtmlContent Tag(string fieldName) =>
         Model.IsExtracted(fieldName)
@@ -56,6 +58,25 @@
         <label for="draft-vehicle-mileage">Vehicle mileage @Tag("Vehicle mileage")</label>
         <input id="draft-vehicle-mileage" name="VehicleMileage" type="number" min="0" value="@draft?.VehicleMileage" />
     </div>
+
+    @if (mileageReadings.Count > 0)
+    {
+        @* Each reading found, Custom first (operator, 7 December 2026). The
+           list opens on the reading the box shows. It always posts the place
+           of the reading it stands on: the server takes the figure from that
+           reading, and one the receipt's own suggestion stands on is no pick,
+           so the figure stays the document's. *@
+        <div class="field">
+            <label for="draft-vehicle-mileage-source">@Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle.MileageSourceLabel</label>
+            <select id="draft-vehicle-mileage-source" name="VehicleMileageReading" data-mileage-reading-list data-mileage-box="draft-vehicle-mileage">
+                <option value="" selected="@(pickedReading is null)">@Pegasus.Web.Presentation.CaseWorkspaceLabels.Vehicle.MileageSourceCustom</option>
+                @foreach (var reading in mileageReadings)
+                {
+                    <option value="@reading.Position" data-value="@reading.Value" selected="@(reading.Position == pickedReading)">@reading.Line</option>
+                }
+            </select>
+        </div>
+    }
 
     <div class="field field-wide">
         <label for="draft-accident-circumstances">Accident circumstances @Tag("Accident circumstances")</label>

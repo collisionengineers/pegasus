@@ -985,6 +985,9 @@ internal static partial class CaseWebTestSupport
 
         public List<SaveCaseWorkspaceRequest> Saves { get; } = [];
         public CaseDataProjection? DataOverride { get; set; }
+
+        /// <summary>The figures the Case page offers for the mileage; none unless a test sets them.</summary>
+        public IReadOnlyList<MileageSourceLine> MileageSources { get; set; } = [];
         public CaseWorkspaceClaimSource? ClaimSource { get; set; }
 
         /// <summary>The directory Repairer the Case is linked to, as the Case copied it.</summary>
@@ -1087,7 +1090,8 @@ internal static partial class CaseWebTestSupport
                 query.Frame ?? FocusedFrame(),
                 query.AssessmentWorkspace?.Data ?? query.Data ?? DataOverride ?? CreateData(),
                 query.AssessmentWorkspace?.LatestVehicleObservation ?? VehicleLookupEvidence?.LatestObservation,
-                sectionAssessment));
+                sectionAssessment,
+                MileageSources));
         }
 
         Task<CaseValuationSection?> IGetCaseValuationSection.ExecuteAsync(
@@ -1195,6 +1199,10 @@ internal static partial class CaseWebTestSupport
         /// </summary>
         public Task<CaseDataProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             Task.FromResult<CaseDataProjection?>(caseId == CaseId ? DataOverride ?? CreateData() : null);
+
+        public Task<IReadOnlyList<MileageSourceLine>> GetMileageSourcesAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult(caseId == CaseId ? MileageSources : (IReadOnlyList<MileageSourceLine>)[]);
 
         Task<CaseWorkflowRecord?> ICaseWorkflowQueries.GetAsync(
             Guid caseId,

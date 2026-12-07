@@ -2,7 +2,7 @@
 // 1497), report wording the Case refused (issues 1814 and 2043), wording blocks left as drawn (issue
 // 2042), what the redraw after a save keeps (issue 2110), the Case alert check before Generate report
 // and Send report (v61), and pinned notes' pin, Undo and double-press guard with Record chase in Actions
-// (v60). Runs the production case-workspace.js against
+// (v60), and a Mileage source pick made while a save is in flight (PR 2461). Runs the production case-workspace.js against
 // a fixture Case page and scripted local answers in an isolated headless Chrome, Chromium or Edge
 // profile. On demand, not in CI; it makes no request beyond its own local server.
 // Usage: node scripts/Test-CasePageBrowser.mjs [absolute-path-to-browser]
@@ -105,9 +105,27 @@ function fixture() {
             + '<input name="operationKey" type="hidden" value="save-' + state.version + '" data-carry-forward>'
             + '<input id="reference" name="reference" value="' + state.reference + '"></form>';
     }
+    // The Vehicle section's mileage while editing, as _CaseVehicle draws it: the box with the opened
+    // pair and the typed flag, the unit, and the Mileage source list standing on the looked-up figure.
+    function mileage() {
+        return '<div class="fc" data-mileage-source data-mileage-opened="49089" data-source-word="Lookup" data-custom-word="Custom" data-absent-word="Not recorded">'
+            + '<div class="fv">Lookup</div><select id="edit-mileage-source" class="fi" name="mileageSourceId" form="case-edit-form">'
+            + '<option value="" data-typed-choice>Custom</option>'
+            + '<option value="c-lookup" selected data-value="49089" data-unit="miles" data-word="Lookup">Lookup</option>'
+            + '<option value="c-a" data-value="50921" data-unit="miles" data-word="Extracted">A</option>'
+            + '<option value="c-b" data-value="80467" data-unit="kilometres" data-word="Extracted">B</option></select></div>'
+            + '<input type="hidden" name="mileageTyped" value="false" form="case-edit-form">'
+            + '<input type="hidden" name="mileageOpenedPresent" value="true" form="case-edit-form">'
+            + '<input type="hidden" name="mileageOpened" value="49089" form="case-edit-form">'
+            + '<input type="hidden" name="mileageUnitOpened" value="miles" form="case-edit-form">'
+            + '<input id="edit-mileage" class="fi mono" name="vehicleMileage" type="number" form="case-edit-form" value="49089">'
+            + '<select id="edit-mileage-unit" class="fi" name="vehicleMileageUnit" form="case-edit-form" data-typed-with="edit-mileage">'
+            + '<option value="miles" selected>Miles</option><option value="kilometres">Kilometres</option></select>';
+    }
     function body(key) {
         var inside = '';
         if (key === 'overview' && editing) { inside = saveForm(); }
+        if (key === 'vehicle' && editing) { inside = mileage(); }
         if (key === 'claim') {
             inside = '<div class="cell cell--top" data-field="claim-number">Claim number</div>'
                 + '<div class="cell cell--deep" data-field="incident-date">Incident date</div>';
@@ -347,6 +365,10 @@ function fixture() {
             key = 'release'; editing = false; text = page();
         } else if (url.indexOf('handler=Save') >= 0) {
             key = 'save'; entry.save = true;
+            if (options.body.has('vehicleMileage')) {
+                entry.mileage = { typed: options.body.get('mileageTyped'), source: options.body.get('mileageSourceId'),
+                    value: options.body.get('vehicleMileage'), unit: options.body.get('vehicleMileageUnit') };
+            }
             entry.wording = Array.from(options.body.keys()).some(function (name) { return name.indexOf('wordingEdits[') === 0; });
             // What the commit sent for each block's heading and wording, as the Save reads it, by the
             // key posted beside them.
@@ -466,6 +488,7 @@ function fixture() {
     Element.prototype.scrollIntoView = function () { trace.push({ type: 'scroll', by: 'scrollIntoView' }); return realIntoView.apply(this, arguments); };
     function drag(top) { realScrollTo.call(window, { top: top, behavior: 'instant' }); }
     function press(selector) { document.querySelector(selector).click(); }
+    function pick(id) { var list = document.getElementById('edit-mileage-source'); list.value = id; list.dispatchEvent(new Event('change', { bubbles: true })); }
     function edit(value) { var input = document.getElementById('reference'); input.value = value; input.dispatchEvent(new Event('change', { bubbles: true })); }
     // A wording block's heading or wording, found by its block: its ids follow the slot it is drawn in.
     function wordingControl(key, part) {
@@ -877,6 +900,34 @@ try {
     // end, so a run against the scripts before the fix records every part of it.
     const stored = "state.lines.map(function (line) { return line.text; })";
     const removeWing = "press('[data-estimate-grid-body] tr[data-estimate-line]:nth-child(2) button[name=\"removeLine\"]')";
+
+    await scenario('A Mileage source pick made while a save is in flight is sent as a pick (PR 2461)', async () => {
+        const mileageSent = "saved().map(function (entry) { return entry.mileage; })";
+        // A second pick while the first is saving.
+        await open('editing=1');
+        await evaluate("holding.save = true; holding.page = true; pick('c-a')");
+        await waitFor('(held.save || []).length === 1');
+        await evaluate("pick('c-b'); release('save')");
+        await waitFor('saved().length === 2'); await delay(600);
+        const second = await evaluate(mileageSent);
+        assert.deepEqual(second[0], { typed: 'false', source: 'c-a', value: '50921', unit: 'miles' });
+        assert.deepEqual(second[1], { typed: 'false', source: 'c-b', value: '80467', unit: 'kilometres' },
+            'The second save carries the second pick, its figure and unit');
+        const cell = await evaluate("(function (c) { return { opened: c.getAttribute('data-mileage-opened'), word: c.getAttribute('data-source-word'), opened2: document.querySelector('[name=\"mileageOpened\"]').value, unit2: document.querySelector('[name=\"mileageUnitOpened\"]').value }; })(document.querySelector('[data-mileage-source]'))");
+        assert.deepEqual(cell, { opened: '80467', word: 'Extracted', opened2: '80467', unit2: 'kilometres' },
+            'Once the second save lands, the cell and the opened pair describe what was saved');
+        // A pick while an unrelated save is in flight.
+        await open('editing=1');
+        await evaluate("holding.save = true; holding.page = true; edit('CL-2')");
+        await waitFor('(held.save || []).length === 1');
+        await evaluate("pick('c-a'); release('save')");
+        await waitFor('saved().length === 2'); await delay(600);
+        const unrelated = await evaluate(mileageSent);
+        assert.deepEqual(unrelated[0], { typed: 'false', source: 'c-lookup', value: '49089', unit: 'miles' });
+        assert.deepEqual(unrelated[1], { typed: 'false', source: 'c-a', value: '50921', unit: 'miles' },
+            'The pick made during another save is sent with its figure');
+        return { second, unrelated };
+    });
 
     await scenario('Undo puts back an Estimate line, or every line, whose removal has saved (2110 item 1)', async seen => {
         // The removal saved and the catch up drew the Repair Spec afresh.

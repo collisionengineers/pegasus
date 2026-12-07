@@ -650,6 +650,12 @@
     document.addEventListener('change', function (event) {
         var control = event.target;
         if (!editorFor(control)) { return; }
+        // A pick from the Mileage source list and a change of unit change the
+        // mileage as typing does: a save that lands after it must not take
+        // the boxes as what it sent.
+        if (control.name === 'mileageSourceId' || control.name === 'vehicleMileageUnit') {
+            mileageRevision += 1;
+        }
         if (typedChoice(control)) { return; }
         if (compositeOf(control)) { scheduleCommit(); return; }
         // A simple cell commits as it is left. A value the browser cannot
@@ -1681,6 +1687,16 @@
                     var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
                     if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
                     if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
+                    // The Mileage source cell describes what was saved: the
+                    // figure it opened on and the word it read, so editing
+                    // back to an earlier figure reads Custom.
+                    var sourceCell = mileageBox && mileageBox.closest('[data-section="vehicle"]')
+                        ? mileageBox.closest('[data-section="vehicle"]').querySelector('[data-mileage-source]') : null;
+                    var sourceRead = sourceCell ? sourceCell.querySelector('.fv') : null;
+                    if (sourceCell && sourceRead) {
+                        sourceCell.setAttribute('data-mileage-opened', mileageBox.value);
+                        sourceCell.setAttribute('data-source-word', sourceRead.classList.contains('empty') ? '' : sourceRead.textContent);
+                    }
                 }
             }
             if (command.wording && command.wording.panel.isConnected) {
@@ -3124,6 +3140,14 @@
 // staff typed is Custom. It reads Custom as soon as the box differs from the
 // figure the section opened with, or once a typed figure has been sent; the
 // server renders the same after the save.
+//
+// While the record edits, the Mileage source is a list of the figures kept for
+// this car, Custom first (operator, 7 December 2026). Picking one puts its
+// figure and unit in the boxes and the change commits as any choice does; the
+// server takes the figure from the posted line, so a post without this script
+// still picks it. A pick is not typing (mileageTyped stays as it was). Typing
+// in the box, or changing the unit, makes it Custom. Once a save lands, the
+// cell's opened figure and word are what was saved.
 (function () {
     'use strict';
 
@@ -3136,7 +3160,40 @@
             }
             box.dataset.mileageSourceBound = 'true';
             var read = cell.querySelector('.fv');
-            box.addEventListener('input', function () {
+            var picker = cell.querySelector('#edit-mileage-source');
+            var unit = section.querySelector('#edit-mileage-unit');
+            var custom = picker ? picker.querySelector('option[data-typed-choice]') : null;
+            if (picker) {
+                picker.addEventListener('change', function () {
+                    var option = picker.options[picker.selectedIndex];
+                    var figure = option ? option.getAttribute('data-value') : null;
+                    if (figure === null) {
+                        // Custom: the figure is the one staff type next.
+                        box.focus();
+                        return;
+                    }
+                    box.value = figure;
+                    if (unit && option.getAttribute('data-unit')) {
+                        unit.value = option.getAttribute('data-unit');
+                    }
+                    // A pick is not typing: the posted line says it is a pick,
+                    // and the server takes the figure from that line.
+                    var word = option.getAttribute('data-word') || '';
+                    read.textContent = word || cell.getAttribute('data-absent-word');
+                    read.classList.toggle('empty', !word);
+                });
+                if (unit) {
+                    unit.addEventListener('change', function (event) {
+                        if (!event.isTrusted || !custom) { return; }
+                        custom.selected = true;
+                        var word = box.value === '' ? '' : cell.getAttribute('data-custom-word');
+                        read.textContent = word || cell.getAttribute('data-absent-word');
+                        read.classList.toggle('empty', !word);
+                    });
+                }
+            }
+            box.addEventListener('input', function (event) {
+                if (custom && event.isTrusted) { custom.selected = true; }
                 var opened = cell.getAttribute('data-mileage-opened') || '';
                 var unchanged = box.value === opened && box.defaultValue === opened;
                 var word = box.value === '' ? ''

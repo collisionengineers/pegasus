@@ -19,6 +19,24 @@ public sealed class EfCaseDataStore(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>
+    /// The figures staff may pick for the work's mileage. None until the
+    /// ledger read lands with the storage consolidation: the Case page then
+    /// offers Custom alone, as it shows the figure's own source today.
+    /// </summary>
+    public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+        Guid caseId,
+        CaseWorkSelector work,
+        CancellationToken cancellationToken)
+    {
+        if (caseId == Guid.Empty)
+        {
+            throw new ArgumentException("A case identifier is required.", nameof(caseId));
+        }
+
+        return Task.FromResult<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>>([]);
+    }
+
     public async Task<CaseDataProjection?> GetAsync(
         Guid caseId,
         CaseWorkSelector work,

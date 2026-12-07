@@ -1147,7 +1147,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                 candidate.Locator,
                 candidate.RawValue)).ToArray(),
             field.IsDefaulted,
-            field.HasConflict)).ToArray());
+            field.HasConflict,
+            field.PickedCandidate)).ToArray());
 
     internal static InstructionReviewField[] DeserializeFields(string json) =>
         (DeserializeEnvelope<IReadOnlyList<PersistedField>>(json) ?? [])
@@ -1161,7 +1162,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                 candidate.Locator,
                 candidate.RawValue)).ToArray(),
             field.IsDefaulted,
-            field.HasConflict))
+            field.HasConflict,
+            field.PickedCandidate))
         .ToArray();
 
     internal static string SerializeEnvelope<T>(T data) =>
@@ -1395,12 +1397,16 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         string Detail,
         string? MatcherKey = null,
         int? MatcherVersion = null);
+    // A field nobody picked a reading on is written as before.
     private sealed record PersistedField(
         string Name,
         string? SuggestedValue,
         IReadOnlyList<PersistedFieldCandidate> Candidates,
         bool IsDefaulted,
-        bool HasConflict);
+        bool HasConflict,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        int? PickedCandidate = null);
     private sealed record PersistedFieldCandidate(
         string Value,
         string Source,
