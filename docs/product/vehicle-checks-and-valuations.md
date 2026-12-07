@@ -169,6 +169,9 @@ replaceable; one the reviewer changes becomes the staff figure. The comparison
 is on the number, not the text, so a printed unit is kept. A figure deleted
 there is not a staff clear (“As today: the next source fills”): the lookup's
 MOT estimate or a later document can fill, checked as usual.
+When conflicting readings leave the Create Case mileage blank, the figure
+staff enter is the staff figure, even if it matches one of the readings
+(“Always the staff figure”).
 
 **A corrected registration.**
 
@@ -181,6 +184,12 @@ MOT estimate or a later document can fill, checked as usual.
   new registration's history.
 - A staff-typed figure stays, and a work with no candidate records keeps its
   existing mileage and unit.
+- After the work's report is sent (“Remove the old plate's figure”), the
+  correction still removes a standing figure known to belong to the old
+  registration and marks the report stale; the box then stays empty until
+  staff enter a mileage. A figure from a document that prints the new
+  registration or none, a staff figure and a figure from before the candidate
+  records stay.
 
 **A document's registration.** A document that prints a different
 registration from the Case's is kept as evidence and never fills; one without
