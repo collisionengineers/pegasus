@@ -208,7 +208,7 @@ internal sealed record ThirdPartySourcePage(
 public static class ThirdPartyReportProfiles
 {
     /// <summary>Versioned with the signature table; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-profiles/8";
+    public const string ProfileVersion = "third-party-report-profiles/9";
 
     /// <summary>The document role recorded on a selected report's candidates.</summary>
     public const string ReportDocumentRole = "third-party-engineer-report";
@@ -257,7 +257,7 @@ public static class ThirdPartyReportProfiles
     /// </summary>
     private const string NarrativeReportTitleHeading =
         "^[ \\t]*(?:(?:Engineer\\s+Repairable\\s+Report|" + RepairableReportTitle + "|"
-        + TotalLossReportTitle + @")(?:[ \\t]*-[ \\t]*[^\\n]*)?)[ \\t]*$";
+        + TotalLossReportTitle + ")(?:[ \\t]*-[ \\t]*[^\\n]*)?)[ \\t]*$";
 
     /// <summary>
     /// The heading an instruction letter prints when it commissions the work.

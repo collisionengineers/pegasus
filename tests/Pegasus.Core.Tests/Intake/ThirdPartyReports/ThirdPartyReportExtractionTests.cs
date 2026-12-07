@@ -510,6 +510,37 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Equal(ThirdPartyReportFamily.ExclusiveErehr, result.Selection.Family);
     }
 
+    /// <summary>
+    /// The annotated heading shapes the instance's own documents print: each
+    /// title with its dash-suffixed annotations is read whole, whatever
+    /// letters the annotations carry, and the report keeps its verdict.
+    /// </summary>
+    [Theory]
+    [InlineData("Amended Report")]
+    [InlineData("Supplementary Report")]
+    [InlineData("Cat N")]
+    [InlineData("Cat N - Supplementary Report")]
+    [InlineData("Cat S - Amended Report")]
+    public void EveryAnnotatedNarrativeHeadingTheInstancePrintsIsRead(string annotation)
+    {
+        var heading = annotation is "Amended Report"
+            ? "REPAIRABLE REPORT - " + annotation
+            : annotation is "Supplementary Report"
+                ? "Engineer Repairable Report - " + annotation
+                : "TOTAL LOSS REPORT - " + annotation;
+        var text = ConnexusTotalLossCatS.Replace(
+            "Total Loss Report - Cat S", heading, StringComparison.Ordinal);
+
+        var result = Read(text);
+
+        Assert.Equal(ThirdPartyReportFamily.Connexus, result.Selection.Family);
+        // A total-loss title carries its category; a repairable title names
+        // its own outcome.
+        Assert.Equal(
+            annotation.StartsWith("Cat", StringComparison.Ordinal) ? "total_loss" : "repairable",
+            Cells(text).Outcome);
+    }
+
     [Fact]
     public void APhotoSheetThatFollowsTheReportIsNotOne()
     {
