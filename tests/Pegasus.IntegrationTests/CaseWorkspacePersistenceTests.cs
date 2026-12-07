@@ -3384,6 +3384,37 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
     }
 
     [Fact]
+    public async Task PickOnlyReadingDoesNotFillOnRecheckOrCorrection()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == harness.CaseId);
+        var oldRows = snapshot.Fields.Where(item => item.FieldName is CaseDataFieldNames.VehicleMileage or CaseDataFieldNames.VehicleMileageUnit).ToArray();
+        context.CaseDataFields.RemoveRange(oldRows);
+        foreach (var row in oldRows) snapshot.Fields.Remove(row);
+        var reading = new WorkMileageCandidateEntity
+        {
+            Id = Guid.NewGuid(), WorkId = harness.CaseId, SourceKind = nameof(MileageCandidateSource.Document),
+            SourceIdentity = "document", DataSourceKind = CaseDataCodes.IntakeEvidence, DataSourceLabel = "document",
+            Occurrence = "reader", Value = 90000, Unit = "Miles", ObservedAtUtc = DateTimeOffset.UtcNow,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), PolicyKey = "reader", PickOnly = true
+        };
+        context.WorkMileageCandidates.Add(reading);
+        context.WorkMileageDecisions.Add(new() { Id = Guid.NewGuid(), CandidateId = reading.Id, Sequence = 1,
+            CheckOutcome = nameof(MileageCheckOutcome.NotCheckedYet), Decision = "Held" });
+        var now = DateTimeOffset.UtcNow;
+        var lookup = new VehicleLookupResult("AB12CDE", VehicleLookupOutcome.Current, "fixture", "1", "answer",
+            now, now, now, null, [], null);
+        await WorkMileageRejudge.ApplyAsync(context, harness.CaseId, harness.CaseId, snapshot.Fields, lookup, null, now, default);
+        Assert.Null(CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+        var registration = snapshot.Fields.Single(item => item.FieldName == CaseDataFieldNames.VehicleRegistration && item.ValueKind == CaseDataCodes.Fact);
+        registration.Value = "BB22BBB";
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
+        await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, "AB12CDE", now, default);
+        Assert.Null(CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Fact]
     public async Task CopyPreservesPickOnlyAndRemapsTheStaffPick()
     {
         await using var harness = await Harness.CreateAsync(database);
