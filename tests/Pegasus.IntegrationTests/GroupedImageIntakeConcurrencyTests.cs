@@ -879,7 +879,9 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 await raceScope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>().GetAsync(g2Member0ReceiptId));
             var processIntake = CreateProcessIntakeWithHolding(raceScope.ServiceProvider, holdingSpy);
             var registerUnidentified = raceScope.ServiceProvider.GetRequiredService<IRegisterUnidentified>();
-            var registered = await new RegisterUnidentifiedSubmissionGroup(processIntake, registerUnidentified)
+            var imageIntakeStore = raceScope.ServiceProvider.GetRequiredService<IImageIntakeStore>();
+            var registered = await new RegisterUnidentifiedSubmissionGroup(
+                    processIntake, registerUnidentified, imageIntakeStore)
                 .ExecuteAsync(
                     group.Channel,
                     ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
@@ -894,6 +896,76 @@ public sealed class GroupedImageIntakeConcurrencyTests
     }
 
     [Fact]
+    public async Task TwoFreshManualGroupsWithTheSamePlateRegisterConcurrentlyWithoutDeadlock()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var workerActor = ActionActor.SystemWorker(ImageIntakeAutomation.ActorId);
+
+        const int pairCount = 4;
+        var expectedReferences = new HashSet<string>(StringComparer.Ordinal);
+        for (var pair = 0; pair < pairCount; pair++)
+        {
+            byte[] photoLeft = [.. TinyPngBytes, (byte)(80 + (pair * 2))];
+            byte[] photoRight = [.. TinyPngBytes, (byte)(81 + (pair * 2))];
+
+            var formLeft = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+            var uploadLeft = await IntakeWebDriver.PostUploadManyAsync(
+                client, formLeft.AntiforgeryToken, formLeft.ExternalReceiptToken,
+                [($"same-plate-l1-{pair}.png", "image/png", photoLeft), ($"same-plate-l2-{pair}.png", "image/png", photoLeft)]);
+            var groupLeft = Guid.Parse(uploadLeft.Location!.OriginalString.Split('/').Last());
+            var receiptLeft = await DrainFirstMemberReceiptAsync(factory, groupLeft);
+            var originLeft = await ResolveOriginAsync(factory, receiptLeft);
+
+            var formRight = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+            var uploadRight = await IntakeWebDriver.PostUploadManyAsync(
+                client, formRight.AntiforgeryToken, formRight.ExternalReceiptToken,
+                [($"same-plate-r1-{pair}.png", "image/png", photoRight), ($"same-plate-r2-{pair}.png", "image/png", photoRight)]);
+            var groupRight = Guid.Parse(uploadRight.Location!.OriginalString.Split('/').Last());
+            var receiptRight = await DrainFirstMemberReceiptAsync(factory, groupRight);
+            var originRight = await ResolveOriginAsync(factory, receiptRight);
+
+            using var startGate = new ManualResetEventSlim(false);
+            var leftTask = Task.Run(async () =>
+            {
+                startGate.Wait();
+                var store = new EfImageIntakeStore(contextFactory);
+                return await store.RegisterOrSettleAsync(
+                    new RegisterImageIntakeRequest(
+                        originLeft, "SP26CON", workerActor, $"same-plate-left:{groupLeft:N}",
+                        SubmissionGroupId: groupLeft, AllowManualDuplicateSettlement: true),
+                    CancellationToken.None);
+            });
+            var rightTask = Task.Run(async () =>
+            {
+                startGate.Wait();
+                var store = new EfImageIntakeStore(contextFactory);
+                return await store.RegisterOrSettleAsync(
+                    new RegisterImageIntakeRequest(
+                        originRight, "SP26CON", workerActor, $"same-plate-right:{groupRight:N}",
+                        SubmissionGroupId: groupRight, AllowManualDuplicateSettlement: true),
+                    CancellationToken.None);
+            });
+
+            startGate.Set();
+            var outcomes = await Task.WhenAll(leftTask, rightTask);
+            Assert.All(outcomes, outcome =>
+            {
+                Assert.False(outcome.Suppressed);
+                Assert.NotNull(outcome.Record);
+                Assert.True(expectedReferences.Add(outcome.Record!.ImageIntakeReference));
+            });
+        }
+
+        Assert.Equal(pairCount * 2, expectedReferences.Count);
+        Assert.Equal(pairCount * 2, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+    }
+
+    [Fact]
     public async Task CaseEvidenceConcurrencySerializesCompetingUnlinkAndLinkWithRegistrationInBothCommitOrders()
     {
         using var factory = new IntakeWebApplicationFactory(
@@ -905,8 +977,9 @@ public sealed class GroupedImageIntakeConcurrencyTests
             factory, client, "CC26 SER", "CONC-SER-01");
         var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         var workerActor = ActionActor.SystemWorker(ImageIntakeAutomation.ActorId);
+        var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
 
-        // --- Commit Order 1: Competing unlink commits BEFORE RegisterOrSettleAsync ---
+        // --- Commit Order 1: Real ReverseLinkAsync wins the VRM app lock before RegisterOrSettleAsync ---
         byte[] photoA = [.. TinyPngBytes, 61];
         var bareFormA = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         var bareUploadA = await IntakeWebDriver.PostUploadManyAsync(
@@ -923,33 +996,50 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 client, caseFormA.AntiforgeryToken, "conc-a.png", "image/png", photoA,
                 caseFormA.ExternalReceiptToken, declaredCaseId: caseId)));
 
-        await using (var unlinkDb = await contextFactory.CreateDbContextAsync())
-        await using (var unlinkTx = await unlinkDb.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted))
+        var lease = await ClaimLeaseAsync(factory, caseId, staffActor, "conc-lease");
+        var caseVersionA = await CaseVersionAsync(factory, caseId);
+        var caseReceiptAVersion = await ReceiptVersionAsync(factory, caseReceiptA);
+        var unlinkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowUnlinkCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unlinkPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<IntakeManualAssociationEntity>()
+                .Any(entry => entry.Entity.IntakeReceiptId == caseReceiptA && !entry.Entity.IsActive),
+            unlinkPaused,
+            allowUnlinkCommit);
+
+        var unlinkTask = Task.Run(async () =>
         {
-            Assert.Equal(1, await unlinkDb.IntakeManualAssociations
-                .Where(item => item.IntakeReceiptId == caseReceiptA && item.IsActive)
-                .ExecuteUpdateAsync(update => update.SetProperty(item => item.IsActive, false)));
+            var mutations = new EfIntakeMutationStore(unlinkPausingFactory);
+            await mutations.ReverseLinkAsync(
+                new ReverseIntakeLinkRequest(
+                    caseReceiptA, caseId, caseReceiptAVersion, caseVersionA, lease.Token,
+                    staffActor, $"conc-reverse-a:{caseReceiptA:N}", "Competing staff unlink commits first."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+        await unlinkPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            var registerTask = Task.Run(async () =>
-            {
-                var store = new EfImageIntakeStore(contextFactory);
-                return await store.RegisterOrSettleAsync(
-                    new RegisterImageIntakeRequest(
-                        originA, "CC26SER", workerActor, $"conc-order1:{groupA:N}",
-                        SubmissionGroupId: groupA, AllowManualDuplicateSettlement: true),
-                    CancellationToken.None);
-            });
+        var registerTaskA = Task.Run(async () =>
+        {
+            var store = new EfImageIntakeStore(contextFactory);
+            return await store.RegisterOrSettleAsync(
+                new RegisterImageIntakeRequest(
+                    originA, "CC26SER", workerActor, $"conc-order1:{groupA:N}",
+                    SubmissionGroupId: groupA, AllowManualDuplicateSettlement: true),
+                CancellationToken.None);
+        });
 
-            await Task.Delay(150);
-            Assert.False(registerTask.IsCompleted, "Serializable coverage check must wait for the competing unlink to commit.");
+        await Task.Delay(150);
+        Assert.False(registerTaskA.IsCompleted, "VRM application lock must hold RegisterOrSettleAsync until ReverseLinkAsync commits.");
 
-            await unlinkTx.CommitAsync();
-            var outcomeA = await registerTask;
-            Assert.False(outcomeA.Suppressed);
-            Assert.NotNull(outcomeA.Record);
-        }
+        allowUnlinkCommit.TrySetResult();
+        await unlinkTask.WaitAsync(TimeSpan.FromSeconds(10));
+        var outcomeA = await registerTaskA.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(outcomeA.Suppressed);
+        Assert.NotNull(outcomeA.Record);
 
-        // --- Commit Order 2: Competing Case link commits BEFORE negative-lookup RegisterOrSettleAsync ---
+        // --- Commit Order 2: Real LinkAsync wins the VRM app lock before negative-lookup RegisterOrSettleAsync ---
         byte[] photoB = [.. TinyPngBytes, 62];
         var caseFormB = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         var caseReceiptB = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(
@@ -966,42 +1056,47 @@ public sealed class GroupedImageIntakeConcurrencyTests
         var bareReceiptB = await DrainFirstMemberReceiptAsync(factory, groupB);
         var originB = await ResolveOriginAsync(factory, bareReceiptB);
 
-        await using (var linkDb = await contextFactory.CreateDbContextAsync())
-        await using (var linkTx = await linkDb.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted))
+        var caseVersionB = await CaseVersionAsync(factory, caseId);
+        var caseReceiptBVersion = await ReceiptVersionAsync(factory, caseReceiptB);
+        var linkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowLinkCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var linkPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<IntakeManualAssociationEntity>()
+                .Any(entry => entry.Entity.IntakeReceiptId == caseReceiptB && entry.Entity.IsActive),
+            linkPaused,
+            allowLinkCommit);
+
+        var linkTask = Task.Run(async () =>
         {
-            linkDb.IntakeManualAssociations.Add(new IntakeManualAssociationEntity
-            {
-                IntakeReceiptId = caseReceiptB,
-                CaseId = caseId,
-                IsActive = true,
-                ActorKind = nameof(ActorKind.Staff),
-                ActorSubjectId = DevelopmentOfflineIdentity.AdministratorId,
-                ActorRolesJson = "[\"Administrator\"]",
-                Reason = "Competing link commits first.",
-                LastOperationKey = $"conc-link-b:{caseReceiptB:N}",
-                LinkedAtUtc = DateTimeOffset.UtcNow,
-                Version = 0
-            });
-            await linkDb.SaveChangesAsync();
+            var mutations = new EfIntakeMutationStore(linkPausingFactory);
+            await mutations.LinkAsync(
+                new LinkIntakeRequest(
+                    caseReceiptB, caseId, caseReceiptBVersion, caseVersionB, lease.Token,
+                    staffActor, $"conc-link-b:{caseReceiptB:N}", "Competing staff link commits first."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+        await linkPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            var registerTask = Task.Run(async () =>
-            {
-                var store = new EfImageIntakeStore(contextFactory);
-                return await store.RegisterOrSettleAsync(
-                    new RegisterImageIntakeRequest(
-                        originB, "CC26SER", workerActor, $"conc-order2:{groupB:N}",
-                        SubmissionGroupId: groupB, AllowManualDuplicateSettlement: true),
-                    CancellationToken.None);
-            });
+        var registerTaskB = Task.Run(async () =>
+        {
+            var store = new EfImageIntakeStore(contextFactory);
+            return await store.RegisterOrSettleAsync(
+                new RegisterImageIntakeRequest(
+                    originB, "CC26SER", workerActor, $"conc-order2:{groupB:N}",
+                    SubmissionGroupId: groupB, AllowManualDuplicateSettlement: true),
+                CancellationToken.None);
+        });
 
-            await Task.Delay(150);
-            Assert.False(registerTask.IsCompleted, "Serializable negative lookup must wait for the competing Case link to commit.");
+        await Task.Delay(150);
+        Assert.False(registerTaskB.IsCompleted, "VRM application lock must hold negative-lookup RegisterOrSettleAsync until LinkAsync commits.");
 
-            await linkTx.CommitAsync();
-            var outcomeB = await registerTask;
-            Assert.True(outcomeB.Suppressed);
-            Assert.Null(outcomeB.Record);
-        }
+        allowLinkCommit.TrySetResult();
+        await linkTask.WaitAsync(TimeSpan.FromSeconds(10));
+        var outcomeB = await registerTaskB.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(outcomeB.Suppressed);
+        Assert.Null(outcomeB.Record);
 
         await using (var verifyB = factory.Services.CreateAsyncScope())
         {
@@ -1010,7 +1105,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             Assert.NotNull(group.Discard);
         }
 
-        // --- Commit Order 3: RegisterOrSettleAsync discard holds Case-side locks until commit ---
+        // --- Commit Order 3: RegisterOrSettleAsync discard wins the VRM app lock before real ReverseLinkAsync ---
         byte[] photoC = [.. TinyPngBytes, 63];
         var bareFormC = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         var bareUploadC = await IntakeWebDriver.PostUploadManyAsync(
@@ -1027,14 +1122,20 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 client, caseFormC.AntiforgeryToken, "conc-c.png", "image/png", photoC,
                 caseFormC.ExternalReceiptToken, declaredCaseId: caseId)));
 
+        var caseVersionC = await CaseVersionAsync(factory, caseId);
+        var caseReceiptCVersion = await ReceiptVersionAsync(factory, caseReceiptC);
         var discardPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allowDiscardCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var pausingFactory = new PauseBeforeGroupDiscardFactory(
-            contextFactory, groupC, discardPaused, allowDiscardCommit);
+        var discardPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<IntakeSubmissionGroupEntity>()
+                .Any(entry => entry.Entity.Id == groupC && entry.Entity.DiscardedAtUtc is not null),
+            discardPaused,
+            allowDiscardCommit);
 
         var discardTask = Task.Run(async () =>
         {
-            var store = new EfImageIntakeStore(pausingFactory);
+            var store = new EfImageIntakeStore(discardPausingFactory);
             return await store.RegisterOrSettleAsync(
                 new RegisterImageIntakeRequest(
                     originC, "CC26SER", workerActor, $"conc-order3:{groupC:N}",
@@ -1044,21 +1145,24 @@ public sealed class GroupedImageIntakeConcurrencyTests
 
         await discardPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        // While the Serializable discard holds its locks on Case C's evidence,
-        // a competing unlink on Case C must block until the discard commits.
+        // While the discard holds the VRM application lock, a competing real
+        // ReverseLinkAsync on Case C must block until the discard commits.
         var competingUnlinkTask = Task.Run(async () =>
         {
-            await using var db = await contextFactory.CreateDbContextAsync();
-            await db.IntakeManualAssociations
-                .Where(item => item.IntakeReceiptId == caseReceiptC && item.IsActive)
-                .ExecuteUpdateAsync(update => update.SetProperty(item => item.IsActive, false));
+            var mutations = new EfIntakeMutationStore(contextFactory);
+            await mutations.ReverseLinkAsync(
+                new ReverseIntakeLinkRequest(
+                    caseReceiptC, caseId, caseReceiptCVersion, caseVersionC, lease.Token,
+                    staffActor, $"conc-reverse-c:{caseReceiptC:N}", "Competing unlink waits on discard lock."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
         });
 
         await Task.Delay(150);
-        Assert.False(competingUnlinkTask.IsCompleted, "Competing unlink must block while Serializable discard holds Case-side evidence locks.");
+        Assert.False(competingUnlinkTask.IsCompleted, "Real ReverseLinkAsync must block while RegisterOrSettleAsync holds the VRM application lock.");
 
         allowDiscardCommit.TrySetResult();
-        var outcomeC = await discardTask;
+        var outcomeC = await discardTask.WaitAsync(TimeSpan.FromSeconds(10));
         await competingUnlinkTask.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.True(outcomeC.Suppressed);
@@ -1216,9 +1320,44 @@ public sealed class GroupedImageIntakeConcurrencyTests
             inner.ListImagesAsync(imageIntakeIds, cancellationToken);
     }
 
-    private sealed class PauseBeforeGroupDiscardFactory(
+    private static async Task<CaseEditLease> ClaimLeaseAsync(
+        IntakeWebApplicationFactory factory,
+        Guid caseId,
+        ActionActor actor,
+        string operationKey)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var workflows = scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>();
+        var leases = scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>();
+        var workflow = await workflows.GetAsync(caseId, CancellationToken.None);
+        return await leases.ClaimAsync(
+            new ClaimCaseEditLeaseRequest(caseId, workflow!.Version, actor, operationKey),
+            CancellationToken.None);
+    }
+
+    private static async Task<long> CaseVersionAsync(
+        IntakeWebApplicationFactory factory,
+        Guid caseId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>()
+            .GetAsync(caseId, CancellationToken.None);
+        return workflow!.Version;
+    }
+
+    private static async Task<long> ReceiptVersionAsync(
+        IntakeWebApplicationFactory factory,
+        Guid receiptId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+        return receipt!.Version;
+    }
+
+    private sealed class PauseBeforeSavingFactory(
         IDbContextFactory<PegasusDbContext> inner,
-        Guid groupId,
+        Func<PegasusDbContext, bool> shouldPause,
         TaskCompletionSource paused,
         TaskCompletionSource allowCommit) : IDbContextFactory<PegasusDbContext>
     {
@@ -1227,8 +1366,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var context = inner.CreateDbContext();
             context.SavingChanges += (_, _) =>
             {
-                if (context.ChangeTracker.Entries<IntakeSubmissionGroupEntity>().Any(entry =>
-                        entry.Entity.Id == groupId && entry.Entity.DiscardedAtUtc is not null))
+                if (shouldPause(context))
                 {
                     paused.TrySetResult();
                     allowCommit.Task.GetAwaiter().GetResult();

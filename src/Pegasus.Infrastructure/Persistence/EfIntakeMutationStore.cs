@@ -163,7 +163,20 @@ internal sealed class EfIntakeMutationStore(
         }));
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Declared Case uploads can change manual duplicate coverage on this
+        // Case's registration: acquire the registration application lock FIRST,
+        // before the Case/receipt lock or any table lock.
+        var caseVrm = await EfImageIntakeStore.FindNormalizedCaseRegistrationAsync(
+            context, request.CaseId, cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (caseVrm is not null)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(
+                transaction,
+                EfImageIntakeStore.ManualSettlementVrmLockResource(caseVrm),
+                "The manual image intake settlement could not be serialized.",
+                cancellationToken);
+        }
         await AcquireCaseQueryLockAsync(
             context, transaction, request.CaseId, request.ReceiptId, cancellationToken);
         await EfIntakeReceiptStore.LockAsync(context, request.ReceiptId, cancellationToken);
@@ -998,7 +1011,24 @@ internal sealed class EfIntakeMutationStore(
         operationKey = operationKey.Trim();
         reason = reason?.Trim();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var isCoverageAssociationMutation = expectedCaseId.HasValue
+            && eventType is "intake_case_linked" or "intake_case_link_reversed";
+        // Staff Link and ReverseLink can change manual duplicate coverage on
+        // this Case's registration: acquire the registration application lock
+        // FIRST, before the Case/receipt lock or any table lock.
+        var caseVrm = isCoverageAssociationMutation
+            ? await EfImageIntakeStore.FindNormalizedCaseRegistrationAsync(
+                context, expectedCaseId!.Value, cancellationToken)
+            : null;
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (caseVrm is not null)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(
+                transaction,
+                EfImageIntakeStore.ManualSettlementVrmLockResource(caseVrm),
+                "The manual image intake settlement could not be serialized.",
+                cancellationToken);
+        }
         if (expectedCaseId is { } lockedCaseId)
         {
             await AcquireCaseQueryLockAsync(
@@ -1256,47 +1286,17 @@ internal sealed class EfIntakeMutationStore(
             .AsSplitQuery()
             .SingleOrDefaultAsync(item => item.Id == receiptId, cancellationToken);
 
-    internal static async Task AcquireCaseQueryLockAsync(
+    internal static Task AcquireCaseQueryLockAsync(
         PegasusDbContext context,
         IDbContextTransaction transaction,
         Guid caseId,
         Guid receiptId,
-        CancellationToken cancellationToken)
-    {
-        var connection = context.Database.GetDbConnection();
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction.GetDbTransaction();
-        command.CommandTimeout = context.Database.GetCommandTimeout() ?? command.CommandTimeout;
-        command.CommandText = """
-            DECLARE @result int;
-            EXEC @result = sp_getapplock
-                @Resource = @resource,
-                @LockMode = 'Exclusive',
-                @LockOwner = 'Transaction',
-                @LockTimeout = @lockTimeout;
-            SELECT @result;
-            """;
-        AddParameter(command, "@resource", $"case-query:{caseId:N}:{receiptId:N}");
-        AddParameter(command, "@lockTimeout", checked(command.CommandTimeout * 1000));
-        var result = Convert.ToInt32(
-            await command.ExecuteScalarAsync(cancellationToken),
-            CultureInfo.InvariantCulture);
-        if (result < 0)
-        {
-            throw new InvalidOperationException("The query association could not be serialized.");
-        }
-    }
-
-    private static void AddParameter(
-        System.Data.Common.DbCommand command,
-        string name,
-        object value)
-    {
-        var parameter = command.CreateParameter();
-        parameter.ParameterName = name;
-        parameter.Value = value;
-        command.Parameters.Add(parameter);
-    }
+        CancellationToken cancellationToken) =>
+        context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            $"case-query:{caseId:N}:{receiptId:N}",
+            "The query association could not be serialized.",
+            cancellationToken);
 
     private static Task<Guid?> AcceptedCaseIdAsync(
         PegasusDbContext context,

@@ -61,14 +61,21 @@ public sealed class EfImageIntakeStore(
         var requestFingerprint = RegisterFingerprint(request, vrm);
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // Serializable when checking manual duplicate coverage: Case-side
-        // evidence (matching receipts by SourceHash, their current
-        // associations, Case archive status, and DocumentVersions removal
-        // status) is held consistent through commit for both discard and
-        // negative-lookup registration decisions.
-        await using var transaction = request.AllowManualDuplicateSettlement
-            ? await context.Database.BeginSerializableAsync(cancellationToken)
-            : await context.Database.BeginReadCommittedAsync(cancellationToken);
+        // Read committed with an exclusive transaction-scoped application lock
+        // keyed on the normalized registration as the VERY FIRST lock when
+        // manual duplicate settlement is active: serializes settle-vs-register
+        // decisions, same-plate manual registrations, and staff Link/Unlink/
+        // declared-upload mutations on that registration without Serializable
+        // range-lock deadlocks.
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (request.AllowManualDuplicateSettlement)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(
+                transaction,
+                ManualSettlementVrmLockResource(vrm),
+                "The manual image intake settlement could not be serialized.",
+                cancellationToken);
+        }
         // The submission group (for both multi-member and single-member manual
         // uploads), then the originating receipt, are the first locks, so a
         // concurrent registration, Leave, or discard serializes cleanly.
@@ -374,6 +381,111 @@ public sealed class EfImageIntakeStore(
         return new(Map(entity) with { PendingExternalWorkId = custodyWorkId });
     }
 
+    internal static string ManualSettlementVrmLockResource(string normalizedVrm) =>
+        $"manual-image-settlement:vrm:{normalizedVrm.Trim().ToUpperInvariant()}";
+
+    internal static string ManualSettlementGroupLockResource(Guid groupId) =>
+        $"manual-image-settlement:group:{groupId:N}";
+
+    /// <summary>
+    /// Reads a Case's canonical normalized vehicle registration (from
+    /// <c>CaseMatchIndex</c>, falling back to <c>CaseDataFields</c>) so
+    /// Case-side association writers can acquire the matching settlement
+    /// application lock before any other lock.
+    /// </summary>
+    internal static async Task<string?> FindNormalizedCaseRegistrationAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
+        var indexed = await context.CaseMatchIndex.AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.NormalizedVrm)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (!string.IsNullOrWhiteSpace(indexed))
+        {
+            return indexed.Trim().ToUpperInvariant();
+        }
+
+        var raw = await context.CaseDataFields.AsNoTracking()
+            .Where(item => item.WorkId == caseId && item.FieldName == "vehicle_registration")
+            .Select(item => item.Value)
+            .FirstOrDefaultAsync(cancellationToken);
+        var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(raw);
+        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
+    }
+
+    /// <summary>
+    /// Pre-reads whether the group's immutable member hashes map to a single
+    /// normalized vehicle registration on a non-archived Case so settlement
+    /// paths without a read plate share the Case's VRM application lock; falls
+    /// back to null (group-id application lock) when no single registration is
+    /// identified.
+    /// </summary>
+    internal static async Task<string?> FindCandidateCoverageVrmAsync(
+        PegasusDbContext context,
+        Guid groupId,
+        CancellationToken cancellationToken)
+    {
+        var groupHashes = await context.IntakeSubmissionGroupMembers.AsNoTracking()
+            .Where(member => member.GroupId == groupId && member.SourceHash != "")
+            .Select(member => member.SourceHash)
+            .Distinct()
+            .ToArrayAsync(cancellationToken);
+        if (groupHashes.Length == 0)
+        {
+            return null;
+        }
+
+        var memberReceiptIds = (await ResolveGroupMemberReceiptsAsync(context, groupId, cancellationToken))
+            .Select(pair => pair.ProcessedReceiptId)
+            .Distinct()
+            .ToArray();
+        var linkedReceiptIds = CurrentIntakeAssociations.LinkedReceiptIds(context);
+        var matchingReceiptIds = await context.IntakeReceipts.AsNoTracking()
+            .Where(item => groupHashes.Contains(item.SourceHash)
+                && !memberReceiptIds.Contains(item.Id)
+                && linkedReceiptIds.Contains(item.Id))
+            .Select(item => item.Id)
+            .ToArrayAsync(cancellationToken);
+        if (matchingReceiptIds.Length == 0)
+        {
+            return null;
+        }
+
+        var associations = await CurrentIntakeAssociations.ReadAsync(context, matchingReceiptIds, cancellationToken);
+        var candidateCaseIds = associations.Current.Values
+            .Select(item => item.CaseId)
+            .Distinct()
+            .ToArray();
+        if (candidateCaseIds.Length == 0)
+        {
+            return null;
+        }
+
+        var archivedIds = (await context.CaseWorkflows.AsNoTracking()
+            .Where(workflow => candidateCaseIds.Contains(workflow.CaseId) && workflow.ArchivedAtUtc != null)
+            .Select(workflow => workflow.CaseId)
+            .ToArrayAsync(cancellationToken))
+            .ToHashSet();
+        var activeCaseIds = candidateCaseIds.Where(id => !archivedIds.Contains(id)).ToArray();
+        if (activeCaseIds.Length == 0)
+        {
+            return null;
+        }
+
+        var vrms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var caseId in activeCaseIds)
+        {
+            if (await FindNormalizedCaseRegistrationAsync(context, caseId, cancellationToken) is { } vrm)
+            {
+                vrms.Add(vrm);
+            }
+        }
+
+        return vrms.Count == 1 ? vrms.First() : null;
+    }
+
     public async Task<bool> TrySettleManualUploadAsync(
         IntakeSourceIdentity sourceIdentity,
         ActionActor actor,
@@ -392,10 +504,6 @@ public sealed class EfImageIntakeStore(
         var parentTokens = GroupedIntakeMemberToken.ParentTokenCandidates(sourceIdentity.ExternalReceiptToken.Trim())
             .ToArray();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // Serializable: Case-side coverage evidence is held consistent through
-        // commit so a competing unlink, archive, or document removal cannot
-        // commit between the coverage read and the group discard.
-        await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
         var groupId = await context.IntakeSubmissionGroups.AsNoTracking()
             .Where(item => item.SourceChannel == manualChannel && parentTokens.Contains(item.SubmissionToken))
             .Select(item => (Guid?)item.Id)
@@ -405,6 +513,19 @@ public sealed class EfImageIntakeStore(
             return false;
         }
 
+        var candidateVrm = await FindCandidateCoverageVrmAsync(context, groupId.Value, cancellationToken);
+        var lockResource = candidateVrm is not null
+            ? ManualSettlementVrmLockResource(candidateVrm)
+            : ManualSettlementGroupLockResource(groupId.Value);
+
+        // Read committed under one exclusive transaction-scoped application
+        // lock taken FIRST, before any table lock, re-reading coverage under it.
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            lockResource,
+            "The manual image intake settlement could not be serialized.",
+            cancellationToken);
         await context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [IntakeSubmissionGroups] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {groupId.Value}",
             cancellationToken);

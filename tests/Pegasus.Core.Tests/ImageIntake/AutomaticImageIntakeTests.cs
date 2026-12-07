@@ -2275,16 +2275,19 @@ public sealed class AutomaticImageIntakeTests
         var harness = new GroupHarness(memberCount: 2, sourceChannel: IntakeSourceChannel.ManualUpload);
         var probe = new HoldingProbe(harness);
         var group = harness.GroupStore.Group!;
-        var register = new SuppressingRegisterUnidentified();
+        var register = new CountingRegisterUnidentified();
+        harness.ImageIntakeQueries.OnTrySettleManualUpload = (_, _) => Task.FromResult(true);
 
-        var registered = await new RegisterUnidentifiedSubmissionGroup(probe.ProcessIntake, register).ExecuteAsync(
-            group.Channel,
-            ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(group, "group_processing_incomplete"),
-            harness.Receipts,
-            CancellationToken.None);
+        var registered = await new RegisterUnidentifiedSubmissionGroup(
+                probe.ProcessIntake, register, harness.ImageIntakeQueries)
+            .ExecuteAsync(
+                group.Channel,
+                ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(group, "group_processing_incomplete"),
+                harness.Receipts,
+                CancellationToken.None);
 
         Assert.False(registered);
-        Assert.Equal(1, register.Calls);
+        Assert.Equal(0, register.Calls);
         Assert.Empty(probe.Held);
     }
 
@@ -2516,24 +2519,6 @@ public sealed class AutomaticImageIntakeTests
         public ProcessIntake ProcessIntake { get; }
 
         public List<IntakeSourceIdentity> Held { get; } = [];
-    }
-
-    private sealed class SuppressingRegisterUnidentified : Pegasus.Core.Intake.Unidentified.IRegisterUnidentified
-    {
-        public int Calls { get; private set; }
-
-        public Task<Pegasus.Core.Intake.Unidentified.UnidentifiedRegisterResult> ExecuteAsync(
-            Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest request,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<Pegasus.Core.Intake.Unidentified.UnidentifiedRegistrationAttempt> ExecuteIfEligibleAsync(
-            Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest request,
-            CancellationToken cancellationToken = default)
-        {
-            Calls++;
-            return Task.FromResult(new Pegasus.Core.Intake.Unidentified.UnidentifiedRegistrationAttempt(null, Suppressed: true));
-        }
     }
 
     private sealed class CountingRegisterUnidentified : Pegasus.Core.Intake.Unidentified.IRegisterUnidentified

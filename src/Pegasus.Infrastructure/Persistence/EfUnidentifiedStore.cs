@@ -74,14 +74,23 @@ public sealed class EfUnidentifiedStore(
             return new(await RegisterAsync(request, cancellationToken));
         }
 
-        // Serializable: rechecks discard, staff association, and Case-side
-        // coverage under the submission group's lock before locking
-        // UnidentifiedSequences so a competing discard, staff decision, or
-        // Case upload cannot lose a race to U-reference allocation. An
-        // existing Unidentified row for this operation or origin replays
-        // cleanly so a retry after a transient Box holding failure completes
-        // holding without allocating a second U-reference.
-        await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
+        var candidateVrm = await EfImageIntakeStore.FindCandidateCoverageVrmAsync(
+            context, manualGroupId.Value, cancellationToken);
+        var lockResource = candidateVrm is not null
+            ? EfImageIntakeStore.ManualSettlementVrmLockResource(candidateVrm)
+            : EfImageIntakeStore.ManualSettlementGroupLockResource(manualGroupId.Value);
+
+        // Read committed under the exclusive settlement application lock taken
+        // FIRST, before the submission group lock or UnidentifiedSequences, so
+        // a competing discard, staff decision, or Case upload serializes
+        // cleanly without Serializable range-lock deadlocks. An existing
+        // Unidentified row for this operation or origin replays cleanly.
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            lockResource,
+            "The manual image intake settlement could not be serialized.",
+            cancellationToken);
         await context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [IntakeSubmissionGroups] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {manualGroupId.Value}",
             cancellationToken);

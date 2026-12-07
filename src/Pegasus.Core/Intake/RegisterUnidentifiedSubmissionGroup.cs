@@ -1,3 +1,5 @@
+using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake.Unidentified;
 
 namespace Pegasus.Core.Intake;
@@ -15,14 +17,17 @@ namespace Pegasus.Core.Intake;
 /// </summary>
 public sealed class RegisterUnidentifiedSubmissionGroup(
     ProcessIntake processIntake,
-    IRegisterUnidentified registerUnidentified)
+    IRegisterUnidentified registerUnidentified,
+    IImageIntakeStore? imageIntakeStore = null)
 {
     /// <summary>
-    /// Holds each of <paramref name="members"/> that holding requires, then
-    /// registers <paramref name="request"/>. An unconfirmed hand-over throws
-    /// before anything is registered, so the caller's retry runs both again.
-    /// Returns whether the group was registered: one from a
-    /// <paramref name="channel"/> that never becomes Unidentified is not.
+    /// For a manual upload, checks the settled/superseded state under the
+    /// settlement lock before any Box holding call; then holds each of
+    /// <paramref name="members"/> that holding requires (confirmed custody
+    /// before publishing a U-item); then registers <paramref name="request"/>
+    /// through the guarded Unidentified writer. An unconfirmed hand-over
+    /// throws before anything is registered, so the caller's retry runs both
+    /// again. Returns whether the group was registered.
     /// </summary>
     public async Task<bool> ExecuteAsync(
         IntakeSourceChannel channel,
@@ -37,31 +42,24 @@ public sealed class RegisterUnidentifiedSubmissionGroup(
             return false;
         }
 
-        if (channel == IntakeSourceChannel.ManualUpload)
+        var memberList = members as IReadOnlyList<IntakeReceipt> ?? members.ToArray();
+        if (channel == IntakeSourceChannel.ManualUpload
+            && imageIntakeStore is not null
+            && memberList.Count > 0)
         {
-            // For manual uploads, the guarded Unidentified write runs BEFORE
-            // any Box holding call: a concurrent discard, staff decision, or
-            // Case upload settles the group without uploading duplicates to
-            // Box holding. If holding fails afterwards, a retry replays the
-            // already-committed Unidentified item idempotently and finishes
-            // holding.
-            if ((await registerUnidentified.ExecuteIfEligibleAsync(request, cancellationToken)).Suppressed)
+            var requireFullGroupCoverage = request.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup
+                && string.Equals(request.SafeDetail.Trim(), "group_processing_incomplete", StringComparison.Ordinal);
+            if (await imageIntakeStore.TrySettleManualUploadAsync(
+                memberList[0].SourceIdentity,
+                ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+                requireFullGroupCoverage,
+                cancellationToken))
             {
                 return false;
             }
-
-            foreach (var member in members)
-            {
-                if (ProcessIntake.RequiresHolding(member, AutomaticCaseEvidencePromotionOutcome.NotApplicable))
-                {
-                    await processIntake.HoldAssetsAsync(member, cancellationToken);
-                }
-            }
-
-            return true;
         }
 
-        foreach (var member in members)
+        foreach (var member in memberList)
         {
             if (ProcessIntake.RequiresHolding(member, AutomaticCaseEvidencePromotionOutcome.NotApplicable))
             {

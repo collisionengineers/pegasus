@@ -833,7 +833,8 @@ public sealed class ProcessQueuedIntake(
     ICaseStaffNotifier? caseNotifier = null,
     PromoteAssociatedIntakeCaseEvidence? promoteAssociatedCaseEvidence = null,
     IIntakeMutationStore? mutationStore = null,
-    PhotoCapture.IPhotoCaptureStore? photoCaptures = null) : IProcessQueuedIntake
+    PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
+    Pegasus.Core.ImageIntake.IImageIntakeStore? imageIntakeStore = null) : IProcessQueuedIntake
 {
     private const string SystemActor = "system-worker:intake-processing";
 
@@ -1275,22 +1276,26 @@ public sealed class ProcessQueuedIntake(
                 var members = (imageOutcome.GroupReading?.Receipts ?? [])
                     .Where(member => member.Id != receipt.Id)
                     .Prepend(receipt);
-                await new RegisterUnidentifiedSubmissionGroup(processIntake, registerUnidentified).ExecuteAsync(
-                    receipt.SourceIdentity.Channel,
-                    unidentifiedGroup,
-                    members,
-                    cancellationToken);
+                await new RegisterUnidentifiedSubmissionGroup(
+                        processIntake, registerUnidentified, imageIntakeStore)
+                    .ExecuteAsync(
+                        receipt.SourceIdentity.Channel,
+                        unidentifiedGroup,
+                        members,
+                        cancellationToken);
                 return receipt;
             }
 
             receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
             // The caller has already held this receipt; its siblings are held
             // from the receipts the automation pass read.
-            await new RegisterUnidentifiedSubmissionGroup(processIntake, registerUnidentified).ExecuteAsync(
-                receipt.SourceIdentity.Channel,
-                unidentifiedGroup,
-                (imageOutcome.GroupReading?.Receipts ?? []).Where(member => member.Id != receipt.Id),
-                cancellationToken);
+            await new RegisterUnidentifiedSubmissionGroup(
+                    processIntake, registerUnidentified, imageIntakeStore)
+                .ExecuteAsync(
+                    receipt.SourceIdentity.Channel,
+                    unidentifiedGroup,
+                    (imageOutcome.GroupReading?.Receipts ?? []).Where(member => member.Id != receipt.Id),
+                    cancellationToken);
             return receipt;
         }
 
@@ -1307,14 +1312,15 @@ public sealed class ProcessQueuedIntake(
             && !(ProcessIntake.IsTriageRequest(receipt)
                 && triage is not TriageCreationOutcome.NotQualifying))
         {
-            if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload)
+            if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
+                && imageIntakeStore is not null
+                && await imageIntakeStore.TrySettleManualUploadAsync(
+                    receipt.SourceIdentity,
+                    ActionActor.SystemWorker(Pegasus.Core.ImageIntake.ImageIntakeAutomation.ActorId),
+                    requireFullGroupCoverage: false,
+                    cancellationToken))
             {
-                var attempt = await registerUnidentified.ExecuteIfEligibleAsync(
-                    ProcessIntake.BuildUnidentifiedRegistrationRequest(receipt),
-                    cancellationToken);
-                return attempt.Suppressed
-                    ? receipt
-                    : await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
+                return receipt;
             }
 
             receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
