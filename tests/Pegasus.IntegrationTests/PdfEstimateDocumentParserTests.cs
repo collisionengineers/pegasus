@@ -94,20 +94,18 @@ public sealed class PdfEstimateDocumentParserTests
     [Fact]
     public void NonGlassPdfWithWordStraddlingColumnGapPlacesIdenticallyToDev()
     {
-        var builder = new PdfDocumentBuilder();
-        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
-        var page = builder.AddPage(PageSize.A4);
-        page.AddText("Audatex System", 9, new PdfPoint(28, 760), font);
-        // Helvetica 9 pt "Part" at x=182.5 ends at x=199.01, leaving a 1.19 pt gap before "Code" at x=200.2.
-        page.AddText("Part", 9, new PdfPoint(182.5, 720), font);
-        page.AddText("Code", 9, new PdfPoint(200.2, 720), font);
+        var pdf = AudatexWithGapWordPdf();
 
-        var (rows, glass) = PdfEstimateDocumentParser.ExtractRows(builder.Build());
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+        var (rows, glass) = PdfEstimateDocumentParser.ExtractRows(pdf);
+        var devEquivalent = AudatexEstimatePdfParser.Parse(rows);
 
         Assert.False(glass);
-        var row = Assert.Single(rows, item => Math.Abs(item.Y - 720) < 1);
-        var word = Assert.Single(row.Words);
-        Assert.Equal("PartCode", word.Text);
+        Assert.Equal(RepairSpecificationSourceRoute.Audatex, parsed.Route);
+        Assert.Equal("PartCode", parsed.Lines[0].Description);
+        Assert.Equal(
+            devEquivalent.Lines.Select(line => (line.Type, line.Description, line.WorkUnits, line.Price)),
+            parsed.Lines.Select(line => (line.Type, line.Description, line.WorkUnits, line.Price)));
     }
 
     [Fact]
@@ -126,10 +124,76 @@ public sealed class PdfEstimateDocumentParserTests
             };
         });
 
+        var (rows, glass) = PdfEstimateDocumentParser.ExtractRows(pdf);
         var parsed = new PdfEstimateDocumentParser().Parse(pdf);
 
+        Assert.True(glass);
+        Assert.Contains(rows[0].Words, word => word.Text == "Information");
         Assert.Equal(RepairSpecificationSourceRoute.Glasses, parsed.Route);
         Assert.Equal("Glass's", parsed.ProviderName);
+    }
+
+    private static byte[] AudatexWithGapWordPdf()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var page = builder.AddPage(PageSize.A4);
+        void Text(double x, double y, string text) => page.AddText(text, 9, new PdfPoint(x, y), font);
+
+        Text(20, 700, "Assessment Number:");
+        Text(167, 700, "TEST01");
+        Text(20, 688, "Version:");
+        Text(80, 688, "V1/1");
+
+        Text(20, 660, "LABOUR");
+        Text(291, 660, "Time Basis 10 WU = 1 HR. Price = £80.00/HR");
+        Text(20, 648, "Number");
+        Text(159, 648, "Description");
+        Text(485, 648, "Work");
+        Text(518, 648, "Units");
+        Text(20, 636, "12 34 567");
+        // Helvetica 9 pt "Part" at x=182.5 ends at x=199.01, leaving a 1.19 pt gap before "Code" at x=200.2.
+        Text(182.5, 636, "Part");
+        Text(200.2, 636, "Code");
+        Text(522, 635, "9.0");
+        Text(259, 600, "Total");
+        Text(291, 600, "Work");
+        Text(324, 600, "Units");
+        Text(515, 600, "9.0");
+
+        Text(20, 580, "PAINT WORK");
+        Text(291, 580, "Time Basis 10 WU = 1 HR. Price = £80.00/HR");
+        Text(20, 568, "Number");
+        Text(159, 568, "Description");
+        Text(485, 568, "Work");
+        Text(518, 568, "Units");
+        Text(20, 556, "283");
+        Text(159, 556, "FRONT BUMPER NEW PART PAINT");
+        Text(522, 555, "16.2");
+        Text(259, 544, "Total");
+        Text(291, 544, "Work");
+        Text(324, 544, "Units");
+        Text(515, 544, "16.2");
+
+        Text(20, 520, "PARTS");
+        Text(20, 508, "Guide");
+        Text(56, 508, "No.");
+        Text(103, 508, "Description");
+        Text(242, 508, "Part");
+        Text(269, 508, "Number");
+        Text(353, 508, "Bet.");
+        Text(519, 508, "Price");
+        Text(20, 496, "283");
+        Text(103, 496, "FRONT BUMPER");
+        Text(242, 496, "51 11");
+        Text(353, 496, "0%");
+        Text(501, 495, "£100.00");
+        Text(214, 472, "Sub");
+        Text(239, 472, "Total");
+        Text(490, 472, "£100.00");
+
+        Text(20, 22, "Audatex System Using Manufacturer Times");
+        return builder.Build();
     }
 
     private static byte[] CalculationSheetPdf(

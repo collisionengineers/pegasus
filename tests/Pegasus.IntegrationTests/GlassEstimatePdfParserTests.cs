@@ -609,9 +609,30 @@ public sealed class GlassEstimatePdfParserTests
     }
 
     [Fact]
+    public void AnUnnumberedPartWithATightColumnCrossingGapReadsAsUnnumberedIdenticallyToDev()
+    {
+        // Helvetica 9 pt "Wind" at x=183.2 ends at x=203.70, leaving a 1.30 pt gap before "screen" at x=205.
+        var pdf = SingleWordAcrossColumnPdf(
+            mainName: "Windscreen",
+            amount: "100.00",
+            (183.2, "Wind"),
+            (205, "screen"));
+
+        var (rows, glass) = PdfEstimateDocumentParser.ExtractRows(pdf);
+        Assert.True(glass);
+        Assert.Contains(rows, row => row.Words.Any(word => word.Text == "Windscreen" && word.X < 200));
+
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+
+        var line = Assert.Single(parsed.Lines, item => item.Description == "Windscreen");
+        Assert.Null(line.PartNumber);
+        Assert.Equal(100.00m, line.Price);
+    }
+
+    [Fact]
     public void AMixedCaseWordEndingPrintedAcrossTheColumnBoundaryInAPdfIsRefused()
     {
-        var pdf = SingleWordAcrossColumnPdf(mainName: "Wheel", word: "WheelARCH", wordX: 190, amount: "100.00");
+        var pdf = SingleWordAcrossColumnPdf(mainName: "Wheel", amount: "100.00", (190, "WheelARCH"));
 
         var refusal = Assert.Throws<EstimateParseRejectedException>(
             () => new PdfEstimateDocumentParser().Parse(pdf));
@@ -1217,7 +1238,10 @@ public sealed class GlassEstimatePdfParserTests
         return builder.Build();
     }
 
-    private static byte[] SingleWordAcrossColumnPdf(string mainName, string word, double wordX, string amount)
+    private static byte[] SingleWordAcrossColumnPdf(
+        string mainName,
+        string amount,
+        params (double X, string Text)[] partsWords)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -1264,7 +1288,7 @@ public sealed class GlassEstimatePdfParserTests
         Put(5, (28, "Repair costs incl. VAT"), (505.5, "216.00"));
 
         Put(5, (28, "Part name"), (205, "Part no."), (334, "Previous part no."), (478, "Material costs"));
-        Put(9, (wordX, word), (528, amount));
+        Put(9, [.. partsWords, (528, amount)]);
         Put(5, (28, "Total Parts"), (509.5, amount));
 
         Put(5, (28, "Part name"), (205, "Position no."));

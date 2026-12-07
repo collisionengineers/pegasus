@@ -189,7 +189,7 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
 
     private static bool IsColumnGap(Letter previous, Letter current, double columnX) =>
         previous.BoundingBox.Right < columnX
-        && current.BoundingBox.Left >= columnX - 0.5
+        && current.BoundingBox.Left >= columnX
         && current.BoundingBox.Left - previous.BoundingBox.Right >= 1.0;
 
     private static PlacedWord FromLetters(IReadOnlyList<Letter> letters, int start, int end)

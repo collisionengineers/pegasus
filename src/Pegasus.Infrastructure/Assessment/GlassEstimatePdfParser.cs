@@ -435,12 +435,6 @@ internal static class GlassEstimatePdfParser
             if (partsTotal is not null) throw Reject("Unexpected text after the parts total");
             var number = Cell(row, 200, 330);
             var description = Cell(row, 0, 200);
-            if (number.Length == 0 && partNumberColumnX is { } columnX && splitPartsRowAt is not null)
-            {
-                row = splitPartsRowAt(row, columnX);
-                number = Cell(row, 200, 330);
-                description = Cell(row, 0, 200);
-            }
             // A name that ends where the number column starts is printed as one word with the number.
             if (number.Length == 0 && row.Words.Any(word => word.X >= 200)
                 && TrySplitGlued(description, out var name, out var glued))
@@ -457,7 +451,15 @@ internal static class GlassEstimatePdfParser
             }
             if (number.Length == 0)
             {
-                if (parts.Count == 0 || row.Words.Any(word => word.X >= 200)) throw Reject("An appendix part has no identity");
+                if (parts.Count == 0 || row.Words.Any(word => word.X >= 200))
+                {
+                    if (TrySplitAtColumnGap(row, out var splitDescription, out var splitNumber, out var splitAmount))
+                    {
+                        parts.Add((splitDescription, splitNumber, splitAmount));
+                        return;
+                    }
+                    throw Reject("An appendix part has no identity");
+                }
                 var previous = parts[^1];
                 parts[^1] = (previous.Description + " " + description, previous.Part, previous.Amount);
                 return;
@@ -465,6 +467,39 @@ internal static class GlassEstimatePdfParser
             if (Cell(row, 330, 475).Length != 0) throw Reject("A previous part number requires source review");
             parts.Add((description, number, AmountCell(row, 475, 580, true)!.Value));
         }
+
+        private bool TrySplitAtColumnGap(
+            VisualRow row,
+            out string description,
+            out string number,
+            out decimal amount)
+        {
+            description = string.Empty;
+            number = string.Empty;
+            amount = 0;
+            if (partNumberColumnX is not { } columnX || splitPartsRowAt is null) return false;
+            var splitRow = splitPartsRowAt(row, columnX);
+            if (ReferenceEquals(splitRow, row)) return false;
+            var candidateNumber = Cell(splitRow, 200, 330);
+            var candidateDescription = Cell(splitRow, 0, 200);
+            if (!IsPlausiblePartCode(candidateNumber)
+                || Cell(splitRow, 330, 475).Length != 0
+                || AmountCell(splitRow, 475, 580) is not { } candidateAmount
+                || !UnpositionedRows().Any(item => item.Fit(candidateDescription) >= 0))
+            {
+                return false;
+            }
+            description = candidateDescription;
+            number = candidateNumber;
+            amount = candidateAmount;
+            return true;
+        }
+
+        private static bool IsPlausiblePartCode(string code) =>
+            code.Length > 0
+            && code.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '-')
+            && (code.Any(char.IsAsciiDigit)
+                || (code.Length >= 3 && code.All(char.IsAsciiLetterUpper)));
 
         private void ReadPosition(VisualRow row)
         {
