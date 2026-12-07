@@ -190,29 +190,60 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     /// <summary>
-    /// The two shapes the instance's reports print: the matrix sentence starts
-    /// on the first line after the SALVAGE heading (30 of 52) or wraps onto
-    /// the second after an ordinary lowercase continuation line (22 of 52) —
-    /// a continuation line is not a heading, so the paragraph keeps it.
+    /// The shapes the instance's reports print, each with the title's own
+    /// category worded away so the paragraph is the category's only reader:
+    /// the matrix sentence starts on the first line after the SALVAGE heading
+    /// (30 of 52) or wraps onto the second (22 of 52), and the wrap may fall
+    /// inside the matched phrase itself. An ordinary lowercase continuation
+    /// line is not a heading, so the paragraph keeps it.
     /// </summary>
     [Theory]
     [InlineData("first line")]
     [InlineData("wrapped line")]
+    [InlineData("phrase wrap")]
     public void TheSalvageParagraphReadsBothPrintedShapes(string shape)
     {
-        var body = shape is "first line"
-            ? """
-              Under the current salvage categorisation matrix this would be Category 'N' meaning there was no
-              apparent structural damage evident within the scope of our inspection.
-              """
-            : """
-              Under the current
-              salvage categorisation matrix this would be Category 'N' meaning there was no
-              apparent structural damage evident within the scope of our inspection.
-              """;
+        var body = shape switch
+        {
+            "first line" => """
+                Under the current salvage categorisation matrix this would be Category 'N' meaning there was no
+                apparent structural damage evident within the scope of our inspection.
+                """,
+            "wrapped line" => """
+                Under the current
+                salvage categorisation matrix this would be Category 'N' meaning there was no
+                apparent structural damage evident within the scope of our inspection.
+                """,
+            _ => """
+                Under the current salvage
+                categorisation matrix this would be Category 'N' meaning there was no
+                apparent structural damage evident within the scope of our inspection.
+                """
+        };
+        var text = ConnexusTotalLossCatN
+            .Replace("Total Loss Report - Cat N", "Total Loss Report", StringComparison.Ordinal)
+            .Replace(SalvageParagraph, "SALVAGE\n" + body, StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+    }
+
+    [Fact]
+    public void ABreakInsideTheMatchedPhraseIsNotCrossed()
+    {
+        // A blank line breaks the paragraph inside the matched phrase itself:
+        // the phrase does not cross it, so the title's category stands without
+        // a false conflict against an unread one.
         var text = ConnexusTotalLossCatN.Replace(
             SalvageParagraph,
-            "SALVAGE\n" + body,
+            """
+            SALVAGE
+            Under the current salvage categorisation
+
+            matrix this would be Category 'S'.
+            """,
             StringComparison.Ordinal);
 
         var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);

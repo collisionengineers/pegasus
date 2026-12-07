@@ -296,7 +296,7 @@ internal static class ThirdPartySections
 public static class ThirdPartyReportExtraction
 {
     /// <summary>Versioned with the rule tables; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-extraction/14";
+    public const string ProfileVersion = "third-party-report-extraction/15";
 
     // Printed money is not always two decimals — Laird prints "£1686.7" — and
     // a two-decimal-only pattern silently dropped the tenth, which is exactly
@@ -327,6 +327,16 @@ public static class ThirdPartyReportExtraction
     /// </summary>
     private const string SalvageParagraphStop =
         @"[ \t]*(?:(?-i:[A-Z][A-Z0-9 '/&()-]{4,39})[ \t]*$|[ \t]*$|(?:Email|Tel|Telephone|VAT|Web|Page)\b\s*:)";
+
+    /// <summary>
+    /// One wrap inside the salvage paragraph's matched phrase: a same-line
+    /// space, or a line break whose next line is still inside the paragraph —
+    /// not the blank, footer or heading line that ends it. Every wrap the
+    /// phrase itself matches is bounded this way, so a paragraph break inside
+    /// the phrase is not crossed.
+    /// </summary>
+    private const string SalvageParagraphWrap =
+        @"(?:[ \t]+|\n(?!" + SalvageParagraphStop + @"))";
 
     /// <summary>
     /// The Connexus, Exclusive EREHR and EVA bodyshop reports share one printed
@@ -395,7 +405,10 @@ public static class ThirdPartyReportExtraction
             @"^[ \t]*Total\s+Loss\s+Report[ \t]*-[ \t]*Cat\.?[ \t]*(?<v>[A-Z])(?![\w/])(?:[ \t]*-[ \t]*(?:Amended\s+Report|Supplementary\s+Report))?[ \t]*$",
             RawWholeMatch: true),
         new(F.SalvageCategory, K.Text,
-            @"^[ \t]*SALVAGE[ \t]*\n(?:[ \t]*\n)*(?:(?!" + SalvageParagraphStop + @")[^\n]*\n){0,6}?[^\n]*?salvage\s+categorisation\s+matrix(?:[^.\n]|\n(?!" + SalvageParagraphStop + @")){0,240}?\bCategory\s*'?(?<v>[A-Z])(?![\w/])",
+            @"^[ \t]*SALVAGE[ \t]*\n(?:[ \t]*\n)*(?:(?!" + SalvageParagraphStop + @")[^\n]*\n){0,6}?[^\n]*?salvage"
+            + SalvageParagraphWrap + @"+categorisation" + SalvageParagraphWrap
+            + @"+matrix(?:[^.\n]|\n(?!" + SalvageParagraphStop + @")){0,240}?\bCategory"
+            + SalvageParagraphWrap + @"*'?(?<v>[A-Z])(?![\w/])",
             RawWholeMatch: true),
         new(F.OutcomeReason, K.Text,
             @"not\s+roadworthy\s+at\s+the\s+time\s+of\s+(?:our|my)\s+inspection\s+as\s+a\s+result\s+of\s+the\s+damage\s+sustained\s+due\s+to\s+(?<v>[^\n.]{2,120})\."),
