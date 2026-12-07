@@ -23,13 +23,19 @@ internal static class WorkMileageRejudge
             ? new VehicleLookupResult(registration ?? string.Empty, VehicleLookupOutcome.Unavailable, "mileage-check", "1",
                 "lookup-unavailable", now, null, null, null, [], new VehicleLookupFailure("lookup_unavailable", true))
             : WorkMileageHistory.Read(observation);
+        var withdrawnPickIds = context.WorkMileageCandidates.Local
+            .Where(item => item.WorkId == snapshot.WorkId && item.PickedCandidateId is not null)
+            .Select(item => item.Id).ToHashSet();
+        var suppressFill = context.WorkMileageDecisions.Local.Any(item => withdrawnPickIds.Contains(item.CandidateId)
+            && item.Decision == "Withdrawn" && item.DecisionReason == nameof(MileageDecisionReason.DifferentRegistration));
         await ApplyAsync(context, snapshot.Work.CaseId, snapshot.WorkId, snapshot.Fields,
-            lookup, observation?.Id, now, cancellationToken, notCheckedYet: !any);
+            lookup, observation?.Id, now, cancellationToken, notCheckedYet: !any, suppressFill: suppressFill);
     }
 
     internal static async Task ApplyAsync(
         PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
-        VehicleLookupResult lookup, Guid? observationId, DateTimeOffset now, CancellationToken cancellationToken, bool notCheckedYet = false)
+        VehicleLookupResult lookup, Guid? observationId, DateTimeOffset now, CancellationToken cancellationToken,
+        bool notCheckedYet = false, bool suppressFill = false)
     {
         var registration = EfVehicleWorkflowStore.CurrentRegistration(fields
             .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -159,6 +165,7 @@ internal static class WorkMileageRejudge
         var decision = WorkMileagePolicy.Decide(new(standing, cleared, sent, registration,
             StaffUnit: WorkMileageWriter.ParseUnit(staffUnit?.Value), ProtectStandingFromCheck: protectedStanding),
             candidates, (left, right) => MotMileagePackage.Agrees(left, right, rate));
+        if (suppressFill) decision = new(null, MileageDecisionReason.DifferentRegistration);
 
         foreach (var candidate in candidates.Concat(recordedAfterSent))
         {
@@ -190,7 +197,7 @@ internal static class WorkMileageRejudge
             });
         }
 
-        if (sent || cleared || standing?.Source == MileageCandidateSource.Staff
+        if (suppressFill || sent || cleared || standing?.Source == MileageCandidateSource.Staff
             || (decision.Standing is not null && decision.Standing.Id == standing?.Id)) return;
         if (decision.Standing is null)
         {
