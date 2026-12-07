@@ -638,7 +638,8 @@ a work time limit) is settled when the window next asks:
 
 - If Pegasus's reader refuses the export, the session is Failed
   (`glass.export.unreadable`) and the downloaded XML is kept on the Case first
-  as a rejected Glass's export. The host log names the refused position or
+  as a rejected Glass's export (a custody failure storing the rejected XML is
+  logged and does not hide the refusal). The host log names the refused position or
   field without the registration, a token or a URL. An export refused for
   another vehicle's registration, mileage or type number, or for carrying no
   estimate, is kept the same way. The kept XML is a generated file and is not
@@ -655,8 +656,10 @@ a work time limit) is settled when the window next asks:
   own codes and offers Fetch again; once downloaded, a sheet Pegasus's reader
   refuses, or refuses for another vehicle's registration, mileage or type
   number or for carrying no estimate, is kept on the Case first as a rejected
-  calculation sheet PDF the same way a rejected XML export is kept. Whatever
-  stops its proof or start leaves the session Unknown.
+  calculation sheet PDF the same way a rejected XML export is kept (a custody
+  failure storing the rejected PDF is logged and does not hide the refusal, in
+  which case the file is not on the Case). Whatever stops its proof or start
+  leaves the session Unknown.
 - A relay answered by a redirect (the sign-in page) may have been acted on,
   so the session is Unknown, and continuing looks the export up without
   relaying again.

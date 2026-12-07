@@ -430,7 +430,7 @@ internal static class GlassEstimatePdfParser
             var description = Cell(row, 0, 200);
             // A name that ends where the number column starts is printed as one word with the number.
             if (number.Length == 0 && row.Words.Any(word => word.X >= 200)
-                && TrySplitGlued(description, out var name, out var glued))
+                && TrySplitGlued(row, description, out var name, out var glued))
             {
                 description = name;
                 number = glued;
@@ -463,7 +463,7 @@ internal static class GlassEstimatePdfParser
             {
                 if (codes is not null) throw Reject("The position appendix is ambiguous");
                 var combined = pending + " " + description;
-                if (TrySplitGlued(combined, out var wrappedName, out var wrappedCodes))
+                if (TrySplitGlued(row, combined, out var wrappedName, out var wrappedCodes))
                 {
                     positionDescription = wrappedName; positionCodes = wrappedCodes;
                 }
@@ -472,7 +472,7 @@ internal static class GlassEstimatePdfParser
             else
             {
                 FlushPosition();
-                if (codes is null && TrySplitGlued(description, out var name, out var glued))
+                if (codes is null && TrySplitGlued(row, description, out var name, out var glued))
                 {
                     description = name; codes = glued;
                 }
@@ -512,29 +512,48 @@ internal static class GlassEstimatePdfParser
         /// the rest is the number. A text that is already a name, or whose
         /// prefixes are none, is not split and refuses as before.
         /// </summary>
-        private bool TrySplitGlued(string text, out string name, out string glued)
+        private bool TrySplitGlued(VisualRow row, string text, out string name, out string glued)
         {
             name = text; glued = string.Empty;
             if (UnpositionedRows().Any(item => item.Fit(text) >= 0)) return false;
+            var lastWord = row.Words.LastOrDefault(word => word.X < 200);
+            if (lastWord is { Right: > 0 and < 200 }) return false;
             var wordStart = text.LastIndexOf(' ') + 1;
+            (string Name, string Glued)? match = null;
+            var matches = 0;
             for (var cut = text.Length - 1; cut > wordStart; cut--)
             {
-                var rest = text[cut..];
-                if (!IsGluedCode(rest))
-                    continue;
                 var head = text[..cut];
+                var rest = text[cut..];
+                if (!IsGluedCode(rest, head, lastWord))
+                    continue;
                 if (!UnpositionedRows().Any(item => item.Fit(head) >= 0)) continue;
-                name = head; glued = rest;
-                return true;
+                match ??= (head, rest);
+                matches++;
             }
-            return false;
+            // Overlapping main-row names within one word make the split ambiguous; refuse rather than guess.
+            if (matches != 1 || match is not { } only) return false;
+            name = only.Name; glued = only.Glued;
+            return true;
         }
 
-        private static bool IsGluedCode(string rest) =>
-            rest.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '-')
-            && (rest.Any(char.IsAsciiDigit)
-                || rest.All(character => char.IsAsciiLetterUpper(character) || character is '+' or '-')
-                    && rest.Any(char.IsAsciiLetterUpper));
+        private static bool IsGluedCode(string rest, string head, PlacedWord? lastWord)
+        {
+            if (!rest.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '-'))
+                return false;
+            if (rest.Any(char.IsAsciiDigit))
+                return true;
+            // A letters-only code (such as QDOS26225-p's KET) must reach the number column
+            // (x >= 200), hold at least three uppercase ASCII letters, and mark a boundary
+            // after a non-uppercase character so ordinary all-caps English suffixes (PANELS,
+            // MOUNTING) are never split off an overlapping prefix.
+            var reachesNumberColumn = lastWord is not null && (lastWord.Right >= 200
+                || (lastWord.Right == 0 && lastWord.X + lastWord.Text.Length * 4.5 >= 200));
+            return reachesNumberColumn
+                && rest.Length >= 3
+                && rest.All(char.IsAsciiLetterUpper)
+                && !char.IsAsciiLetterUpper(head[^1]);
+        }
 
         private void FlushPosition()
         {

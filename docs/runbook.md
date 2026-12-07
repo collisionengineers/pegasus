@@ -1592,8 +1592,10 @@ it stopped.
   settles `Failed` with the same code and cannot be continued.
 - `glass.export.unreadable`: the reader refused the export or calculation
   sheet. The warning names the position or field, the rejected XML or rejected
-  calculation sheet PDF is on the Case in Files, and **Fetch again** reads the
-  same estimate once the reader is fixed. An unseen
+  calculation sheet PDF is kept on the Case in Files unless custody failed
+  (when custody fails, its error is logged just before the settlement warning
+  and no rejected file is on the Case), and **Fetch again** reads the same
+  estimate once the reader is fixed. An unseen
   repair kind does not refuse an export; it lands as an Other line that names
   it. A position type that begins with none of `Part_`, `Free_` and `Paint_`
   does, and the warning names the type.
@@ -1601,7 +1603,8 @@ it stopped.
   `glass.identity.natcode` and `glass.export.empty`: the export or sheet came
   back for another vehicle or with no estimate in it. The downloaded file is
   kept on the Case in Files as a rejected export or rejected calculation sheet
-  PDF, and there is no **Fetch again**.
+  PDF unless custody failed (logged just before the settlement warning), and
+  there is no **Fetch again**.
 - `glass.export.request`, `glass.export.ambiguous`, `glass.export.off_origin`,
   `glass.download.request` and `glass.download.oversize` (`Failed`): the
   relay succeeded but the export could not be fetched, for example a sign-in

@@ -44,7 +44,7 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
             foreach (var page in document.GetPages())
             {
                 var words = page.GetWords().Select(word =>
-                    (Y: word.BoundingBox.Bottom, Word: new PlacedWord(word.BoundingBox.Left, word.Text)));
+                    (Y: word.BoundingBox.Bottom, Word: new PlacedWord(word.BoundingBox.Left, word.Text, word.BoundingBox.Right)));
                 foreach (var group in words.GroupBy(word => Math.Round(word.Y, 1)).OrderByDescending(group => group.Key))
                 {
                     var placed = group.Select(word => word.Word).OrderBy(word => word.X).ToArray();
@@ -72,6 +72,6 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
     private static bool IsGlassProvider(string text) =>
         text is "Glass's Information Services" or "Glass`s Information Services";
 
-    internal sealed record PlacedWord(double X, string Text);
+    internal sealed record PlacedWord(double X, string Text, double Right = 0);
     internal sealed record VisualRow(int Page, double Y, IReadOnlyList<PlacedWord> Words, string JoinedText);
 }

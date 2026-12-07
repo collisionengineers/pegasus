@@ -2358,7 +2358,7 @@ public sealed partial class GlassRepairEstimateGateway(
             // Operator, 4 December 2026: "the pdf should be kept on the case
             // same as the xml".
             results.RejectedPdf = await KeepRejectedSheetAsync(
-                actor, session, ereId, sheet, cancellationToken);
+                actor, session, ereId, sheet, cancellationToken) ?? results.RejectedPdf;
             return await SettleAsync(
                 session, UnreadableExport(rejection, provider), provider, callbackDigest, results, cancellationToken);
         }
@@ -2368,7 +2368,7 @@ public sealed partial class GlassRepairEstimateGateway(
                 or GlassFailure.IdentityNatCode or GlassFailure.ExportEmpty)
             {
                 results.RejectedPdf = await KeepRejectedSheetAsync(
-                    actor, session, ereId, sheet, cancellationToken);
+                    actor, session, ereId, sheet, cancellationToken) ?? results.RejectedPdf;
             }
 
             return await SettleAsync(
@@ -2433,7 +2433,7 @@ public sealed partial class GlassRepairEstimateGateway(
             actor,
             session,
             RejectedPdfOccurrenceIdentity(session.Id),
-            $"{session.OperationKey}:rejected-pdf",
+            $"{session.OperationKey}:rejected-pdf:{Convert.ToHexStringLower(SHA256.HashData(sheet))[..16]}",
             $"glass-estimate-{ereId}-rejected.pdf",
             "application/pdf",
             sheet,

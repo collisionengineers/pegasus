@@ -584,15 +584,19 @@ public sealed class GlassEstimatePdfParserTests
     /// <summary>
     /// On QDOS26225-p (4 December 2026), an unnumbered repair/fastening kit
     /// carried Glass's letters-only code <c>KET</c> printed with no gap after
-    /// the wrapped name (<c>KitKET</c> before x 200). An uppercase letters-only
-    /// code splits at its main row's name, while a lowercase suffix still refuses.
+    /// the wrapped name (<c>KitKET</c>, reaching past x 200) right below an
+    /// overlapping <c>Bonnet Insulation</c> main row. Both rows parse, while
+    /// lowercase suffixes, uppercase ordinary-word endings (even crossing
+    /// x 200), letters-only suffixes wholly before x 200, and ambiguous
+    /// overlapping main-row prefixes refuse.
     /// </summary>
     [Fact]
     public void ALettersOnlyGluedPartCodeSplitsAtItsMainRowsName()
     {
         var parsed = GlassEstimatePdfParser.Parse(GluedLettersSheet("KET"));
 
-        var kit = parsed.Lines[0];
+        Assert.Equal("51487112684", parsed.Lines[0].PartNumber);
+        var kit = parsed.Lines[1];
         Assert.Equal("new_part", kit.Type);
         Assert.Equal("Bonnet Insulation Repair/Fastening Kit", kit.Description);
         Assert.Equal("KET", kit.PartNumber);
@@ -605,6 +609,38 @@ public sealed class GlassEstimatePdfParserTests
     {
         var refusal = Assert.Throws<EstimateParseRejectedException>(
             () => GlassEstimatePdfParser.Parse(GluedLettersSheet("s")));
+
+        Assert.Contains("no identity", refusal.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("short-plural", "PANEL", "PANELS", 0.00)]
+    [InlineData("wide-plural", "Repair/Fastening PANEL", "Repair/Fastening PANELS", 185.00)]
+    [InlineData("wide-ing", "Repair/Fastening MOUNT", "Repair/Fastening MOUNTING", 185.00)]
+    public void AnUppercaseOrdinaryWordEndingOnAnAppendixRowIsRefused(
+        string name, string mainName, string appendixName, double lastWordX)
+    {
+        Assert.NotEmpty(name);
+        var refusal = Assert.Throws<EstimateParseRejectedException>(
+            () => GlassEstimatePdfParser.Parse(UnmatchedUpperWordSheet(mainName, appendixName, lastWordX)));
+
+        Assert.Contains("no identity", refusal.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALettersOnlySuffixWhollyBeforeTheNumberColumnIsRefused()
+    {
+        var refusal = Assert.Throws<EstimateParseRejectedException>(
+            () => GlassEstimatePdfParser.Parse(PreColumnLettersSheet("Bonnet Clip", "Bonnet ClipKET")));
+
+        Assert.Contains("no identity", refusal.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnAmbiguousOverlappingMainNameGluedSplitIsRefused()
+    {
+        var refusal = Assert.Throws<EstimateParseRejectedException>(
+            () => GlassEstimatePdfParser.Parse(OverlappingGluedSheet()));
 
         Assert.Contains("no identity", refusal.Message, StringComparison.Ordinal);
     }
@@ -861,7 +897,8 @@ public sealed class GlassEstimatePdfParserTests
         void Put(params (double X, string Text)[] words)
         {
             y -= 11;
-            rows.Add(new(1, y, [.. words.Select(word => new PdfEstimateDocumentParser.PlacedWord(word.X, word.Text))],
+            rows.Add(new(1, y, [.. words.Select(word =>
+                new PdfEstimateDocumentParser.PlacedWord(word.X, word.Text, word.X + word.Text.Length * 4.5))],
                 string.Join(' ', words.Select(word => word.Text))));
         }
 
@@ -1061,17 +1098,64 @@ public sealed class GlassEstimatePdfParserTests
         [new PositionRow("Windscreen (Heat Reflecting & Heated)", "768101", Glued: true)]);
 
     /// <summary>
-    /// The <c>NN</c> kit row from QDOS26225-p whose wrapped name meets its
-    /// code with no gap before the part-number column, and no position number.
+    /// The <c>NN</c> kit row from QDOS26225-p right below overlapping
+    /// <c>Bonnet Insulation</c>, whose wrapped name meets its code with no gap
+    /// crossing into the part-number column, and no position number.
     /// </summary>
     private static PdfEstimateDocumentParser.VisualRow[] GluedLettersSheet(string gluedCode) => Sheet(
         [new SectionRows("Body",
+            new SheetRow("5148001", "Bonnet Insulation", "RP", 0.00m, 0m, 186.82m),
             new SheetRow("NN", "Bonnet Insulation", "RP", 0.00m, 0m, 0.00m,
                 Wrapped: ["Repair/Fastening Kit"]))],
         [new PaintRow("Prep. metal (on vehicle without pre-painting)", "200", null, 1.00m, 0.00m)],
         [],
-        [new PartRow("Bonnet Insulation Repair/Fastening Kit", gluedCode, 0.00m, Glued: true)],
-        [new PositionRow("Bonnet Insulation Repair/Fastening Kit", null)]);
+        [new PartRow("Bonnet Insulation", "51487112684", 186.82m),
+         new PartRow("Bonnet Insulation Repair/Fastening Kit", gluedCode, 0.00m, Glued: true)],
+        [new PositionRow("Bonnet Insulation", "5148001"),
+         new PositionRow("Bonnet Insulation Repair/Fastening Kit", null)]);
+
+    private static PdfEstimateDocumentParser.VisualRow[] UnmatchedUpperWordSheet(
+        string mainName, string appendixName, double lastWordX)
+    {
+        var parts = appendixName.Split(' ');
+        var sheet = Sheet(
+            [new SectionRows("Body", new SheetRow("1001", mainName, "RP", 0.00m, 0m, 50.00m))],
+            [new PaintRow("Prep. metal (on vehicle without pre-painting)", "200", null, 1.00m, 0.00m)],
+            [],
+            [new PartRow(appendixName, string.Empty, 50.00m)],
+            [new PositionRow(mainName, "1001")]);
+        if (lastWordX <= 0) return sheet;
+        var last = parts[^1];
+        for (var i = 0; i < sheet.Length; i++)
+        {
+            if (sheet[i].Words.Any(word => word.Text == last) && sheet[i].Words.Any(word => word.X >= 500))
+            {
+                var updated = sheet[i].Words.Select(word => word.Text == last
+                    ? new PdfEstimateDocumentParser.PlacedWord(lastWordX, word.Text, lastWordX + word.Text.Length * 4.5)
+                    : word).ToArray();
+                sheet[i] = sheet[i] with { Words = updated };
+            }
+        }
+        return sheet;
+    }
+
+    private static PdfEstimateDocumentParser.VisualRow[] PreColumnLettersSheet(string mainName, string appendixText) => Sheet(
+        [new SectionRows("Body", new SheetRow("NN", mainName, "RP", 0.00m, 0m, 0.23m))],
+        [new PaintRow("Prep. metal (on vehicle without pre-painting)", "200", null, 1.00m, 0.00m)],
+        [],
+        [new PartRow(appendixText, string.Empty, 0.23m)],
+        [new PositionRow(mainName, null)]);
+
+    private static PdfEstimateDocumentParser.VisualRow[] OverlappingGluedSheet() => Sheet(
+        [new SectionRows("Body",
+            new SheetRow("1001", "Front Bumper Inner Repair/Fastening 1", "RP", 0.00m, 0m, 10.00m),
+            new SheetRow("1002", "Front Bumper Inner Repair/Fastening 1A", "RP", 0.00m, 0m, 20.00m))],
+        [new PaintRow("Prep. metal (on vehicle without pre-painting)", "200", null, 1.00m, 0.00m)],
+        [],
+        [new PartRow("Front Bumper Inner Repair/Fastening 1", "PN-1", 10.00m),
+         new PartRow("Front Bumper Inner Repair/Fastening 1A", "123", 20.00m, Glued: true)],
+        [new PositionRow("Front Bumper Inner Repair/Fastening 1", "1001"),
+         new PositionRow("Front Bumper Inner Repair/Fastening 1A", "1002")]);
 
     /// <summary>
     /// Body, Paint and Additional costs at the Glass's rate of 83.28 an hour,
