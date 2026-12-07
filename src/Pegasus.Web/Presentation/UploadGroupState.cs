@@ -36,10 +36,13 @@ public sealed record UploadGroupState(
         "This submission changed or is still being processed. Refresh and try again.";
 
     /// <summary>
-    /// The whole upload awaits its one decision: every file is ready for one
-    /// attach and none is decided yet.
+    /// The whole upload awaits its one decision: every file is terminal, at
+    /// least one completed, every completed file is ready for one attach, and
+    /// none of them is decided yet.
     /// </summary>
-    public bool AwaitsDecision => ReadyForAttachment && OpenMemberReceiptIds.Count == Group.Members.Count;
+    public bool AwaitsDecision => ReadyForAttachment
+        && OpenMemberReceiptIds.Count > 0
+        && OpenMemberReceiptIds.Count == GroupMemberReceiptIds.Count;
 
     /// <summary>Each file as Leave reads it: whether its outcome is a possible match, and its receipt.</summary>
     public IReadOnlyList<ImageMatchLeaveFile> LeaveFiles => Members
@@ -110,38 +113,48 @@ public sealed record UploadGroupState(
         // A registered image group is reported once but AwaitingInstruction still
         // has one submission-level destination decision. Its Image record's origin
         // is lifecycle data, not the posted receipt for every member.
-        var open = members
+        // Once every member is terminal (Complete or Failed) and at least one
+        // completed, the completed members can be attached together while any
+        // failed original stays unlinked and marked Not processed.
+        var allTerminal = group.Members.Count == group.ExpectedMemberCount
+            && group.Members.Count > 0
+            && members.All(member => member.Status is
+                { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed });
+        var completed = members
+            .Where(member => member.Status is { Status: QueuedIntakeStatusKind.Complete })
+            .ToArray();
+        var open = completed
             .Where(member => member.Outcome is { IsOpenDecision: true, Attach: not null })
             .ToArray();
         var readyForAttachment = group.Channel == IntakeSourceChannel.ManualUpload
-            && group.Members.Count == group.ExpectedMemberCount
-            && group.Members.Count > 0
-            && members.All(member => member.Status is { Status: QueuedIntakeStatusKind.Complete }
-                && member.Outcome is not null
+            && allTerminal
+            && completed.Length > 0
+            && completed.All(member => member.Outcome is not null
                 && (member.Outcome.Attach is not null
                     || member.Outcome.Kind is UploadOutcomeKind.Attached or UploadOutcomeKind.Resolved)
                 && !member.Outcome.IsStillWorking);
-        var groupMemberReceiptIds = members
+        var groupMemberReceiptIds = completed
             .Select(member => member.Status?.ProcessedReceiptId ?? member.Status?.StagedReceiptId)
             .Where(receiptId => receiptId is not null)
             .Select(receiptId => receiptId!.Value)
             .ToArray();
 
-        // Discard is offered only after every member has completed. The
+        // Discard is offered once every member is terminal and at least one
+        // completed, closing the whole group including any failed file. The
         // serializable store is still authoritative for associations,
         // allocations, registrations, and a changed durable roster.
         var discardVersions = new Dictionary<Guid, long>();
         var canDiscard = false;
         if (actor is not null && group.Discard is null && group.Channel == IntakeSourceChannel.ManualUpload
-            && group.Members.Count == group.ExpectedMemberCount
-            && members.All(member => member.Status is { Status: QueuedIntakeStatusKind.Complete,
-                ProcessedReceiptId: not null } && member.Receipt is not null))
+            && allTerminal
+            && completed.Length > 0
+            && completed.All(member => member.Status is { ProcessedReceiptId: not null } && member.Receipt is not null))
         {
-            var receipts = members.Select(member => member.Receipt!).ToArray();
-            if (receipts.Select(receipt => receipt.Id).Distinct().Count() == group.Members.Count)
+            var receipts = completed.Select(member => member.Receipt!).ToArray();
+            if (receipts.Select(receipt => receipt.Id).Distinct().Count() == completed.Length)
             {
                 discardVersions = receipts.ToDictionary(receipt => receipt.Id, receipt => receipt.Version);
-                canDiscard = discardVersions.Count == group.Members.Count;
+                canDiscard = discardVersions.Count == completed.Length;
             }
         }
 
@@ -171,7 +184,8 @@ public sealed record UploadGroupState(
         out IReadOnlyList<Guid> roster)
     {
         roster = [];
-        if (receiptVersions is null || receiptVersions.Count == 0
+        if (!ReadyForAttachment
+            || receiptVersions is null || receiptVersions.Count == 0
             || receiptVersions.Any(pair => pair.Key == Guid.Empty || pair.Value < 0))
         {
             return false;

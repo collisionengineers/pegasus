@@ -36,19 +36,48 @@ public static class UploadStatusRefresh
 
 /// <summary>
 /// What an upload status page's script asks between reloads: whether anything
-/// is still moving, how long to wait before asking again, and each file's
-/// queue state. The one answer both status pages return from their Status
+/// is still moving, how long to wait before asking again, the current page
+/// phase, processed/retrying counts, and each file's queue state and rendered
+/// state label. The one answer both status pages return from their Status
 /// handler.
 /// </summary>
-public sealed record UploadStatusAnswer(bool Moving, int? NextDelayMs, IReadOnlyList<UploadStatusAnswerMember> Members)
+public sealed record UploadStatusAnswer(
+    bool Moving,
+    int? NextDelayMs,
+    IReadOnlyList<UploadStatusAnswerMember> Members,
+    string? Phase = null,
+    int ProcessedCount = 0,
+    int RetryingCount = 0)
 {
-    public static UploadStatusAnswer Of(int? nextDelayMs, IEnumerable<UploadStatusAnswerMember> members) =>
-        new(nextDelayMs is not null, nextDelayMs, members.ToArray());
+    public static UploadStatusAnswer Of(
+        int? nextDelayMs,
+        IEnumerable<UploadStatusAnswerMember> members,
+        string? phase = null)
+    {
+        var list = members.ToArray();
+        var processed = list.Count(item => item.State is "complete" or "failed");
+        var retrying = list.Count(item => item.Retrying);
+        return new(nextDelayMs is not null, nextDelayMs, list, phase, processed, retrying);
+    }
 }
 
-/// <summary>One file's queue state, lower case; a file with no status row yet is received.</summary>
-public sealed record UploadStatusAnswerMember(Guid Id, string State)
+/// <summary>
+/// One file's queue state, lower case, with the rendered state label and tone
+/// produced by the hosting page's own file-state rule; a file with no status
+/// row yet is received.
+/// </summary>
+public sealed record UploadStatusAnswerMember(
+    Guid Id,
+    string State,
+    string? Label = null,
+    string? Tone = null,
+    bool Retrying = false)
 {
-    public static UploadStatusAnswerMember Of(Guid id, QueuedIntakeStatusKind? status) =>
-        new(id, (status ?? QueuedIntakeStatusKind.Received).ToString().ToLowerInvariant());
+    public static UploadStatusAnswerMember Of(
+        Guid id,
+        QueuedIntakeStatusKind? status,
+        string? label = null,
+        string? tone = null,
+        bool retrying = false) =>
+        new(id, (status ?? QueuedIntakeStatusKind.Received).ToString().ToLowerInvariant(), label, tone, retrying);
 }

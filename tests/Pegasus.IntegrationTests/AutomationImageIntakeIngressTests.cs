@@ -1,12 +1,14 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
@@ -596,6 +598,96 @@ public sealed class AutomationImageIntakeIngressTests
                 .GetAsync(groupId, CancellationToken.None);
             Assert.NotNull(stored!.Discard);
             Assert.Equal(ClientId, stored.Discard.ActorSubjectId);
+        }
+    }
+
+    /// <summary>
+    /// Automation upload-group tools follow the same partial-failure rule as
+    /// the upload group page: once every file is terminal and at least one
+    /// completed, <c>canAttach</c> and <c>canDiscard</c> are offered over the
+    /// completed receipt roster; <c>attach</c> adds the completed files while
+    /// leaving the failed original unlinked.
+    /// </summary>
+    [Fact]
+    public async Task TheActorCanAttachCompletedMembersOfATerminalGroupWithAFailedSibling()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            mcpFactory, staff, "MP24 GRP", "MCP-PARTIAL-01");
+        var png = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            staff,
+            form.AntiforgeryToken,
+            form.ExternalReceiptToken,
+            [("good.png", "image/png", png), ("failed.png", "image/png", png)]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(mcpFactory, upload);
+        Guid completedReceiptId;
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+            var storedGroup = (await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .GetAsync(groupId, CancellationToken.None))!;
+            var status0 = (await scope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>()
+                .GetAsync(storedGroup.Members[0].StagedReceiptId, CancellationToken.None))!;
+            completedReceiptId = status0.ProcessedReceiptId!.Value;
+            var failedStagedId = storedGroup.Members[1].StagedReceiptId;
+            await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE IntakeWorkItems SET State = {"failed"}, ProcessedReceiptId = NULL, FailureCode = {"processing_failed"} WHERE StagedReceiptId = {failedStagedId}");
+        }
+
+        var token = await RequestTokenAsync(client, "automation.intake");
+        var group = await GetGroupAsync(client, token, groupId, rpcId: 1);
+        Assert.True(group.GetProperty("canAttach").GetBoolean());
+        Assert.True(group.GetProperty("canDiscard").GetBoolean());
+        var attachVersions = group.GetProperty("attachVersions").EnumerateArray()
+            .Select(item => new
+            {
+                receiptId = item.GetProperty("receiptId").GetGuid(),
+                version = item.GetProperty("version").GetInt64()
+            })
+            .ToArray();
+        var singleAttach = Assert.Single(attachVersions);
+        Assert.Equal(completedReceiptId, singleAttach.receiptId);
+        var discardVersions = group.GetProperty("discardVersions").EnumerateArray().ToArray();
+        Assert.Single(discardVersions);
+
+        long caseVersion;
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>()
+                .GetAsync(caseId, CancellationToken.None);
+            caseVersion = workflow!.Version;
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_upload_group_action", new
+        {
+            groupId,
+            action = "attach",
+            caseId,
+            expectedCaseVersion = caseVersion,
+            receiptVersions = attachVersions,
+            operationKey = "mcp:upload-attach-with-failed-sibling"
+        })))
+        {
+            var attached = await ReadStructuredContentAsync(response);
+            Assert.Equal(caseId, attached.GetProperty("caseId").GetGuid());
+        }
+
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(completedReceiptId, CancellationToken.None);
+            Assert.Equal(caseId, receipt!.CurrentCaseId);
         }
     }
 

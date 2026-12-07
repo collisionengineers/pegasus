@@ -120,6 +120,30 @@ public sealed class UploadGroupStatusPollingWebTests
         {
             using var retryDueClient = IntakeWebDriver.CreateClient(retryDue);
             await AssertStatusEqualsThePageAsync(retryDueClient, groupId, 30000);
+
+            using var statusResponse = await retryDueClient.GetAsync(StatusAddress(groupId));
+            Assert.Equal(HttpStatusCode.OK, statusResponse.StatusCode);
+            using var statusJson = JsonDocument.Parse(await statusResponse.Content.ReadAsStringAsync());
+            var root = statusJson.RootElement;
+            Assert.Equal("pending", root.GetProperty("phase").GetString());
+            Assert.Equal(1, root.GetProperty("processedCount").GetInt32());
+            Assert.Equal(1, root.GetProperty("retryingCount").GetInt32());
+            var statusMembers = root.GetProperty("members").EnumerateArray().ToArray();
+            var retryingMember = Assert.Single(statusMembers, item => item.GetProperty("id").GetGuid() == member);
+            Assert.Equal(OperatorLabels.Upload.StateRetrying, retryingMember.GetProperty("label").GetString());
+            Assert.Equal("is-running", retryingMember.GetProperty("tone").GetString());
+            Assert.True(retryingMember.GetProperty("retrying").GetBoolean());
+            var readyMember = Assert.Single(statusMembers, item => item.GetProperty("id").GetGuid() != member);
+            Assert.Equal(OperatorLabels.Upload.StateReady, readyMember.GetProperty("label").GetString());
+            Assert.Equal(string.Empty, readyMember.GetProperty("tone").GetString());
+            Assert.False(readyMember.GetProperty("retrying").GetBoolean());
+
+            var retryPage = await IntakeWebDriver.GetHtmlAsync(retryDueClient, $"/Upload/Group/{groupId:D}");
+            Assert.Contains("<details class=\"up-files\" open", retryPage, StringComparison.Ordinal);
+            Assert.Contains(
+                OperatorLabels.Upload.PendingProgressSentence(1, 2, 1),
+                retryPage,
+                StringComparison.Ordinal);
         }
     }
 
@@ -194,6 +218,9 @@ public sealed class UploadGroupStatusPollingWebTests
         var answer = await GetStatusAsync(client, groupId);
 
         Assert.False(answer.Moving);
+        Assert.Equal("decision", answer.Phase);
+        Assert.Equal(3, answer.ProcessedCount);
+        Assert.Equal(0, answer.RetryingCount);
         Assert.Equal(3, counter.WholeReceiptReads());
     }
 
@@ -229,7 +256,12 @@ public sealed class UploadGroupStatusPollingWebTests
             delay.ValueKind == JsonValueKind.Null ? null : delay.GetInt32(),
             answer.GetProperty("members").EnumerateArray()
                 .Select(member => member.GetProperty("state").GetString()!)
-                .ToArray());
+                .ToArray(),
+            answer.TryGetProperty("phase", out var phaseProp) && phaseProp.ValueKind == JsonValueKind.String
+                ? phaseProp.GetString()
+                : null,
+            answer.GetProperty("processedCount").GetInt32(),
+            answer.GetProperty("retryingCount").GetInt32());
     }
 
     private static async Task AssertStatusEqualsThePageAsync(HttpClient client, Guid groupId, int expectedDelay)
@@ -241,7 +273,13 @@ public sealed class UploadGroupStatusPollingWebTests
         Assert.Contains($"data-auto-refresh=\"{expectedDelay}\"", page, StringComparison.Ordinal);
     }
 
-    private sealed record StatusAnswer(bool Moving, int? NextDelayMs, IReadOnlyList<string> States);
+    private sealed record StatusAnswer(
+        bool Moving,
+        int? NextDelayMs,
+        IReadOnlyList<string> States,
+        string? Phase,
+        int ProcessedCount,
+        int RetryingCount);
 
     /// <summary>One member's group-level outcome is still resolving; the rest await a staff decision.</summary>
     private sealed class OneMemberWorking(Guid workingStagedReceiptId) : IUploadOutcomeQueries

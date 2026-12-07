@@ -1,0 +1,40 @@
+@*
+    Status of recent manual uploads declared for this Case or Triage Case
+    (Add evidence -> /Upload?caseId=...). Drawn inside #section-files on both
+    ordinary Cases and Triage Cases; site.js polls data-declared-uploads-url
+    while any file is still processing and refreshes once settled.
+*@
+@model (Guid CaseId, Pegasus.Core.Intake.DeclaredCaseUploadStatus Status)
+@using Labels = Pegasus.Web.Presentation.OperatorLabels.Upload
+@{
+    var status = Model.Status;
+}
+@if (status.HasNotice)
+{
+    <div class="stack"
+         data-declared-uploads
+         data-declared-uploads-pending="@status.PendingCount"
+         data-declared-uploads-url="@Url.Page("/Cases/Details", "DeclaredUploads", new { id = Model.CaseId })">
+        @if (status.PendingCount > 0)
+        {
+            <div class="notice mb-2" role="status" data-declared-uploads-processing>
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-upload")" /></svg>
+                <span>@Labels.DeclaredUploadsPending(status.PendingCount)</span>
+            </div>
+        }
+        @if (status.RetainedUnlinkedCount > 0)
+        {
+            <div class="notice notice--warning mb-2" role="status" data-declared-uploads-unlinked>
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                <span>@Labels.DeclaredUploadsRetainedUnlinked(status.RetainedUnlinkedCount)</span>
+            </div>
+        }
+        @if (status.FailedCount > 0)
+        {
+            <div class="notice notice--danger mb-2" role="alert" data-declared-uploads-failed>
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-circle")" /></svg>
+                <span>@Labels.DeclaredUploadsFailed(status.FailedCount)</span>
+            </div>
+        }
+    </div>
+}

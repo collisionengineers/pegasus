@@ -140,9 +140,14 @@ public sealed class UploadStatusModel(
                 new(status.ProcessedReceiptId ?? status.StagedReceiptId, actor), cancellationToken);
         }
 
+        var refresh = AutomaticRefreshMilliseconds;
+        var retrying = IsRetrying(status);
+        var (label, tone) = FileStatePresentation(unreadable: false);
+        var phase = refresh is not null ? UploadReviewPhase.Pending.ToString().ToLowerInvariant() : null;
         return new JsonResult(UploadStatusAnswer.Of(
-            AutomaticRefreshMilliseconds,
-            [UploadStatusAnswerMember.Of(status.StagedReceiptId, status.Status)]));
+            refresh,
+            [UploadStatusAnswerMember.Of(status.StagedReceiptId, status.Status, label, tone, retrying)],
+            phase));
     }
 
     /// <summary>
@@ -283,6 +288,8 @@ public sealed class UploadStatusModel(
             Report = report,
             Confirmation = ReviewConfirmation(UploadCaseConfirmation, known),
             CouldNotBeReadCount = unreadable ? 1 : 0,
+            ProcessedCount = Status.Status is QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed ? 1 : 0,
+            RetryingCount = IsRetrying(Status) ? 1 : 0,
             LeaveDeclinesImageMatch = ImageMatchLeave.IsOffered(
                 phase == UploadReviewPhase.Decision, [LeaveFile(Outcome, Receipt)]),
             SingleReceiptId = attachReceiptId,
@@ -304,18 +311,35 @@ public sealed class UploadStatusModel(
     private static ImageMatchLeaveFile LeaveFile(UploadOutcomeView? outcome, IntakeReceipt? receipt) =>
         new(outcome is { Kind: UploadOutcomeKind.PossibleMatch }, receipt);
 
-    private UploadReviewFile ReviewFile(bool unreadable)
+    private static bool IsRetrying(QueuedIntakeStatus status) =>
+        status is { Status: QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing, RetryDueAtUtc: not null };
+
+    private (string Label, string Tone) FileStatePresentation(bool unreadable)
     {
-        var (label, tone) = (Status.Status, Outcome?.Kind) switch
+        if (IsRetrying(Status))
         {
-            (QueuedIntakeStatusKind.Received, _) => (Labels.StateReceived, "is-running"),
-            (QueuedIntakeStatusKind.Processing, _) => (Labels.StateProcessing, "is-running"),
-            (QueuedIntakeStatusKind.Failed, _) => (Labels.StateFailed, "is-error"),
-            (_, null or UploadOutcomeKind.Working) => (Labels.StateProcessing, "is-running"),
-            (_, UploadOutcomeKind.Attached) => (Labels.StateAdded, "is-done"),
+            return (Labels.StateRetrying, "is-running");
+        }
+
+        return (Status.Status, Outcome?.Kind, Receipt?.CurrentCaseId, Receipt?.Decision) switch
+        {
+            (QueuedIntakeStatusKind.Received, _, _, _) => (Labels.StateReceived, "is-running"),
+            (QueuedIntakeStatusKind.Processing, _, _, _) => (Labels.StateProcessing, "is-running"),
+            (QueuedIntakeStatusKind.Failed, _, _, _) => (Labels.StateFailed, "is-error"),
+            (_, UploadOutcomeKind.Working, _, _) => (Labels.StateProcessing, "is-running"),
+            (_, UploadOutcomeKind.Attached, _, _) => (Labels.StateAdded, "is-done"),
+            (_, null, not null, _) => (Labels.StateAdded, "is-done"),
+            (_, null, null, IntakeDecision.Unsupported or IntakeDecision.TechnicalFailure) => (Labels.StateCouldNotBeRead, "is-error"),
+            (_, null, null, null) => (Labels.StateProcessing, "is-running"),
+            (_, null, null, _) => (Labels.StateReady, string.Empty),
             _ when unreadable => (Labels.StateCouldNotBeRead, "is-error"),
             _ => (Labels.StateReady, string.Empty)
         };
+    }
+
+    private UploadReviewFile ReviewFile(bool unreadable)
+    {
+        var (label, tone) = FileStatePresentation(unreadable);
         // The staged file's media type is known before processing has read it.
         var mediaType = Receipt?.MediaType ?? Status.MediaType;
         return new UploadReviewFile(

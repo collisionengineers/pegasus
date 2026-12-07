@@ -153,6 +153,67 @@ public sealed class DiscardIntakeSubmissionGroupTests
         Assert.DoesNotContain(harness.ReceiptId, pending);
     }
 
+    [Fact]
+    public async Task GroupWithTerminallyFailedSiblingDiscardsWholeGroupAndRefusesWhileProcessing()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var secondStagedId = Guid.NewGuid();
+        await using (var context = await harness.Database.CreateContextAsync())
+        {
+            var group = await context.IntakeSubmissionGroups.SingleAsync(item => item.Id == harness.GroupId);
+            group.ExpectedMemberCount = 2;
+            group.Version = 2;
+            context.AddRange(
+                new IntakeStagedReceiptEntity
+                {
+                    Id = secondStagedId, SourceFileName = "failed-member.pdf", MediaType = "application/pdf",
+                    SourceLength = 5, SourceHash = new string('c', 64), SourceChannel = "manual_upload",
+                    ExternalReceiptToken = "discard-test:1", ReceivedAtUtc = DateTimeOffset.UtcNow,
+                    Actor = "staff:test", StorageKey = "manual/failed-member", StagedAtUtc = DateTimeOffset.UtcNow
+                },
+                new IntakeSubmissionGroupMemberEntity
+                {
+                    Id = Guid.NewGuid(), GroupId = harness.GroupId, Ordinal = 1, StagedReceiptId = secondStagedId,
+                    SourceFileName = "failed-member.pdf", SourceHash = new string('c', 64), AddedAtUtc = DateTimeOffset.UtcNow
+                },
+                new IntakeWorkItemEntity
+                {
+                    Id = Guid.NewGuid(), StagedReceiptId = secondStagedId, OperationKey = "manual-upload:discard-test:1",
+                    State = "processing", AttemptCount = 2, DueAtUtc = DateTimeOffset.UtcNow.AddMinutes(5),
+                    ProcessedReceiptId = null
+                });
+            await context.SaveChangesAsync();
+        }
+
+        // Still processing/retrying: discard is refused.
+        var whileProcessing = await harness.DiscardAsync(expectedGroupVersion: 2);
+        Assert.False(whileProcessing.Succeeded);
+        await harness.AssertActionableAsync();
+
+        await using (var context = await harness.Database.CreateContextAsync())
+        {
+            var work = await context.IntakeWorkItems.SingleAsync(item => item.StagedReceiptId == secondStagedId);
+            work.State = "failed";
+            work.FailureCode = "processing_failed";
+            await context.SaveChangesAsync();
+        }
+
+        // Terminal (one completed, one failed): discard closes the whole group and replays cleanly.
+        var result = await harness.DiscardAsync(expectedGroupVersion: 2);
+        var replay = await harness.DiscardAsync(expectedGroupVersion: 2);
+
+        Assert.True(result.Succeeded);
+        Assert.False(result.IsReplay);
+        Assert.True(replay.Succeeded);
+        Assert.True(replay.IsReplay);
+        await using (var context = await harness.Database.CreateContextAsync())
+        {
+            var group = await context.IntakeSubmissionGroups.SingleAsync(item => item.Id == harness.GroupId);
+            Assert.NotNull(group.DiscardedAtUtc);
+            Assert.Equal(2, await context.IntakeStagedReceipts.CountAsync());
+        }
+    }
+
     private sealed class Harness : IAsyncDisposable
     {
         private Harness(LocalDbTestDatabase database, IDbContextFactory<PegasusDbContext> factory)

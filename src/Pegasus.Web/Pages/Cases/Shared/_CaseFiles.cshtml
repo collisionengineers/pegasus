@@ -97,6 +97,7 @@
         </div>
     </div>
     <div class="panel-body stack">
+        <partial name="Cases/Shared/_CaseDeclaredUploads" model="@((filesWorkflow.CaseId, Model.DeclaredUploads))" />
         <div class="tabs" role="tablist" aria-label="@OperatorLabels.CaseWorkspace.FilesPanel" data-file-tabs hidden>
             <button type="button" class="tab" role="tab" aria-selected="true" aria-controls="case-files-documents" data-file-tab="documents">@TagLabels.DocumentsTab · @documentCount</button>
             <button type="button" class="tab" role="tab" aria-selected="false" aria-controls="case-files-images" data-file-tab="images">@TagLabels.ImagesTab · @imageCount</button>

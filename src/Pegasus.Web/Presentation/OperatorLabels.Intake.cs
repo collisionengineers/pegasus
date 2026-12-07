@@ -96,12 +96,18 @@ public static partial class OperatorLabels
         // File states.
         public const string StateReceived = "Received";
         public const string StateProcessing = "Processing";
+        public const string StateRetrying = "Retrying";
         public const string StateReady = "Ready";
         public const string StateCouldNotBeRead = "Could not be read";
         public const string StateAdded = "Added to Case";
         public const string StateAddedUnreadable = "Added · unreadable";
         public const string StateDiscarded = "Discarded";
         public const string StateFailed = "Not processed";
+
+        // Transfer, processing and declared-upload notices.
+        public const string SavingUpload = "Saving upload…";
+        public const string UploadConnectionUncertain =
+            "We could not confirm whether the server received your upload. Your files are still selected — click Upload again to retry safely without creating a duplicate.";
 
         public static string Files(int count) => count == 1 ? "1 file" : string.Create(CultureInfo.InvariantCulture, $"{count} files");
 
@@ -122,6 +128,28 @@ public static partial class OperatorLabels
         public static string AttachedSentence(int count) => $"{Files(count)} added to the confirmed destination. {AppearUnderFiles}";
 
         public static string PendingSentence(int count) => $"All {Files(count)} are stored. The outcome will appear here when processing finishes.";
+
+        public static string PendingProgressSentence(int done, int total, int retrying)
+        {
+            var sentence = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{done} of {Files(total)} processed. All {Files(total)} are stored; the outcome will appear here when processing finishes.");
+            return retrying > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{sentence} {retrying} retrying in the background.")
+                : sentence;
+        }
+
+        public static string DeclaredUploadsPending(int count) => count == 1
+            ? "1 uploaded file is still being processed and will appear here automatically."
+            : string.Create(CultureInfo.InvariantCulture, $"{count} uploaded files are still being processed and will appear here automatically.");
+
+        public static string DeclaredUploadsRetainedUnlinked(int count) => count == 1
+            ? "1 uploaded file was retained but could not be added to this Case."
+            : string.Create(CultureInfo.InvariantCulture, $"{count} uploaded files were retained but could not be added to this Case.");
+
+        public static string DeclaredUploadsFailed(int count) => count == 1
+            ? "1 uploaded file could not be processed. Check the file and try uploading it again."
+            : string.Create(CultureInfo.InvariantCulture, $"{count} uploaded files could not be processed. Check the files and try uploading them again.");
 
         public static string DiscardSentence(int count) => $"Discard all {Files(count)} in this upload. The source files and processing record will be retained.";
 

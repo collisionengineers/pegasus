@@ -64,8 +64,12 @@
         var choose = form.querySelector('[data-select-choose]');
         var actions = form.querySelector('[data-select-actions]');
         var summary = form.querySelector('[data-select-summary]');
+        var progressBar = form.querySelector('[data-select-progress]');
         var submit = form.querySelector('[data-select-submit]');
         var submitLabel = form.querySelector('[data-select-submit-label]');
+        var savingLabel = select.getAttribute('data-saving-label') || 'Saving upload…';
+        var uncertainError = select.getAttribute('data-uncertain-error')
+            || 'We could not confirm whether the server received your upload. Your files are still selected — click Upload again to retry safely without creating a duplicate.';
         var errors = form.querySelector('[data-select-errors]');
         var errorList = form.querySelector('[data-select-error-list]');
         var panel = select.querySelector('[data-select-files]');
@@ -184,6 +188,7 @@
         };
 
         var addFiles = function (additions) {
+            if (uploading) { return; }
             var current = Array.from(store.files);
             var all = current.concat(additions.filter(function (file) {
                 return !current.some(function (existing) {
@@ -278,38 +283,121 @@
             }
         });
 
-        // One POST stores the whole batch, so every row enters Uploading
-        // together and no row is ticked before the response proves it. A
-        // redirect is that proof; anything else is re-submitted natively so
-        // the server's own validation page is what the operator reads. Only
-        // the Upload sheet opts in: Create case posts natively under its own
-        // busy label.
-        if (form.hasAttribute('data-upload-fetch') && typeof fetch === 'function' && typeof FormData === 'function') {
+        // One POST stores the whole batch. XHR sends X-Upload-Progress: 1 so
+        // UploadModel returns JSON { redirectUrl } without fetch following a
+        // 302 and consuming TempData["CaseStatus"], and reports real byte
+        // transfer progress. On error or lost response, selection, types and
+        // ExternalReceiptToken stay intact for a safe same-token retry.
+        if (form.hasAttribute('data-upload-fetch') && typeof XMLHttpRequest === 'function' && typeof FormData === 'function') {
+            var setRowUploadingState = function (active) {
+                list.querySelectorAll('.up-file').forEach(function (row, index) {
+                    var currentTail = row.querySelector('[data-remove], .up-file-state');
+                    if (!currentTail) { return; }
+                    if (active) {
+                        var state = document.createElement('span');
+                        state.className = 'up-file-state is-running';
+                        state.append(glyph('upload'), document.createTextNode('Uploading'));
+                        currentTail.replaceWith(state);
+                    } else {
+                        var file = store.files[index];
+                        var removeButton = document.createElement('button');
+                        removeButton.type = 'button';
+                        removeButton.className = 'up-remove';
+                        removeButton.setAttribute('data-remove', String(index));
+                        removeButton.setAttribute('aria-label', 'Remove ' + (file ? file.name : 'file'));
+                        removeButton.appendChild(glyph('x'));
+                        currentTail.replaceWith(removeButton);
+                    }
+                });
+            };
+            var restoreAfterError = function (messages) {
+                uploading = false;
+                if (window.pegasusBusy) { window.pegasusBusy.end(form); }
+                form.querySelectorAll('button[type="reset"], select[name^="DocumentTypes["]').forEach(function (control) { control.disabled = false; });
+                if (input) { input.disabled = false; }
+                if (progressBar) {
+                    progressBar.hidden = true;
+                    progressBar.classList.add('up-progress--determinate');
+                    progressBar.style.removeProperty('--up-progress');
+                    progressBar.setAttribute('aria-valuenow', '0');
+                }
+                setRowUploadingState(false);
+                var chosen = Array.from(store.files);
+                var total = chosen.reduce(function (sum, file) { return sum + file.size; }, 0);
+                if (summary) { summary.textContent = chosen.length ? files(chosen.length) + ' · ' + fileSize(total) : ''; }
+                showErrors(messages);
+            };
             form.addEventListener('submit', function (event) {
                 if (uploading || store.files.length === 0) {
                     return;
                 }
                 event.preventDefault();
                 uploading = true;
-                render();
+                showErrors([]);
+                // Build FormData before disabling any input or type select:
+                // HTML FormData omits disabled controls.
+                var body = new FormData(form);
+                setRowUploadingState(true);
                 // The shared busy state (site.js pegasusBusy) carries the
                 // button's Uploading word until the response lands.
                 if (window.pegasusBusy) { window.pegasusBusy.start(submit, form); }
-                form.querySelectorAll('button[type="reset"]').forEach(function (button) { button.disabled = true; });
-                fetch(form.getAttribute('action') || window.location.href, {
-                    method: 'POST',
-                    body: new FormData(form)
-                }).then(function (response) {
-                    if (response.redirected) {
-                        window.location.assign(response.url);
+                form.querySelectorAll('button[type="reset"], select[name^="DocumentTypes["]').forEach(function (control) { control.disabled = true; });
+                if (input) { input.disabled = true; }
+                if (progressBar) {
+                    progressBar.hidden = false;
+                    progressBar.classList.add('up-progress--determinate');
+                    progressBar.style.setProperty('--up-progress', '0%');
+                    progressBar.setAttribute('aria-valuenow', '0');
+                }
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', form.getAttribute('action') || window.location.href, true);
+                xhr.setRequestHeader('X-Upload-Progress', '1');
+                xhr.setRequestHeader('Accept', 'application/json');
+                xhr.upload.addEventListener('progress', function (progress) {
+                    if (progress.lengthComputable && progress.total > 0) {
+                        var percent = Math.min(100, Math.round((progress.loaded / progress.total) * 100));
+                        if (progressBar) {
+                            progressBar.classList.add('up-progress--determinate');
+                            progressBar.style.setProperty('--up-progress', percent + '%');
+                            progressBar.setAttribute('aria-valuenow', String(percent));
+                        }
+                        if (summary) {
+                            summary.textContent = percent >= 100
+                                ? savingLabel
+                                : 'Uploading · ' + fileSize(progress.loaded) + ' of ' + fileSize(progress.total) + ' (' + percent + '%)';
+                        }
+                    } else {
+                        if (progressBar) {
+                            progressBar.classList.remove('up-progress--determinate');
+                            progressBar.removeAttribute('aria-valuenow');
+                        }
+                        if (summary) { summary.textContent = 'Uploading…'; }
+                    }
+                });
+                xhr.upload.addEventListener('load', function () {
+                    if (progressBar) {
+                        progressBar.classList.add('up-progress--determinate');
+                        progressBar.style.setProperty('--up-progress', '100%');
+                        progressBar.setAttribute('aria-valuenow', '100');
+                    }
+                    if (summary) { summary.textContent = savingLabel; }
+                });
+                xhr.addEventListener('load', function () {
+                    var payload = null;
+                    try { payload = JSON.parse(xhr.responseText || 'null'); } catch (error) { payload = null; }
+                    if (xhr.status >= 200 && xhr.status < 300 && payload && typeof payload.redirectUrl === 'string' && payload.redirectUrl) {
+                        window.location.assign(payload.redirectUrl);
                         return;
                     }
-                    uploading = false;
-                    form.submit();
-                }).catch(function () {
-                    uploading = false;
-                    form.submit();
+                    var serverErrors = payload && Array.isArray(payload.errors) && payload.errors.length
+                        ? payload.errors
+                        : [uncertainError];
+                    restoreAfterError(serverErrors);
                 });
+                xhr.addEventListener('error', function () { restoreAfterError([uncertainError]); });
+                xhr.addEventListener('abort', function () { restoreAfterError([uncertainError]); });
+                xhr.addEventListener('timeout', function () { restoreAfterError([uncertainError]); });
+                xhr.send(body);
             });
         }
 
@@ -483,6 +571,41 @@
                 }
             });
         }
+
+        review.addEventListener('pegasus:upload-status', function (event) {
+            var state = event.detail;
+            if (!state || !Array.isArray(state.members)) { return; }
+            state.members.forEach(function (member) {
+                if (!member || !member.id || !member.label) { return; }
+                var row = review.querySelector('[data-upload-file="' + member.id + '"]');
+                if (!row) { return; }
+                var cell = row.querySelector('[data-upload-file-state]');
+                if (!cell) { return; }
+                var tone = member.tone || '';
+                cell.className = tone ? 'up-file-state ' + tone : 'up-file-state';
+                cell.replaceChildren();
+                if (tone === 'is-error') {
+                    cell.appendChild(glyph('alert-circle'));
+                } else if (tone === 'is-done' || member.label === 'Ready') {
+                    cell.appendChild(glyph('check'));
+                }
+                cell.appendChild(document.createTextNode(member.label));
+            });
+            var pendingCopy = review.querySelector('[data-upload-pending-copy]');
+            var total = Number(review.getAttribute('data-upload-total')) || state.members.length;
+            if (pendingCopy && total > 0 && typeof state.processedCount === 'number') {
+                var retrying = Number(state.retryingCount) || 0;
+                if (total > 1 || retrying > 0) {
+                    var copy = state.processedCount + ' of ' + files(total)
+                        + ' processed. All ' + files(total)
+                        + ' are stored; the outcome will appear here when processing finishes.';
+                    if (retrying > 0) {
+                        copy += ' ' + retrying + ' retrying in the background.';
+                    }
+                    pendingCopy.textContent = copy;
+                }
+            }
+        });
 
         var error = review.querySelector('[data-upload-error]');
         if (error) {

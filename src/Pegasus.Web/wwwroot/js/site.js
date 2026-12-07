@@ -183,7 +183,11 @@
                         if (typeof state.moving !== 'boolean') { throw new Error('The status is not understood.'); }
                         // A tab hidden meanwhile asks again when it is shown.
                         if (document.hidden) { return; }
-                        if (state.moving) {
+                        autoRefresh.dispatchEvent(new CustomEvent('pegasus:upload-status', { detail: state }));
+                        var phaseHost = autoRefresh.querySelector('[data-upload-phase]');
+                        var currentPhase = phaseHost ? phaseHost.getAttribute('data-upload-phase') : null;
+                        var phaseChanged = Boolean(currentPhase && state.phase && state.phase !== currentPhase);
+                        if (state.moving && !phaseChanged) {
                             var wait = Number(state.nextDelayMs);
                             schedule(poll, Number.isFinite(wait) && wait > 0 ? wait : delay);
                         } else {
@@ -211,6 +215,74 @@
             }
         }
     }
+
+    // Declared Case/Triage uploads: while files uploaded via Add evidence are
+    // still processing, poll their Case-scoped status endpoint and reload once
+    // none are pending (deferring while editing or a dialog/viewer is open).
+    var declaredUploadsBound = new WeakSet();
+    function bindDeclaredUploads(root) {
+        if (!root || !root.querySelectorAll) { return; }
+        root.querySelectorAll('[data-declared-uploads]').forEach(function (host) {
+            if (declaredUploadsBound.has(host)) { return; }
+            var pending = Number(host.getAttribute('data-declared-uploads-pending'));
+            var url = host.getAttribute('data-declared-uploads-url');
+            if (!Number.isFinite(pending) || pending <= 0 || !url) { return; }
+            declaredUploadsBound.add(host);
+            var timer = 0;
+            var asking = false;
+            var scheduleCheck = function () {
+                window.clearTimeout(timer);
+                timer = window.setTimeout(check, 2000);
+            };
+            var canRefreshNow = function () {
+                var record = document.querySelector('[data-case-record]');
+                if (record && record.getAttribute('data-case-editing') === 'true') { return false; }
+                if (document.querySelector('.dialog-backdrop:not([hidden])')) { return false; }
+                return true;
+            };
+            var check = function () {
+                if (asking || !host.isConnected) { return; }
+                if (document.hidden) { return; }
+                asking = true;
+                window.clearTimeout(timer);
+                timer = 0;
+                fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'application/json' } })
+                    .then(function (response) {
+                        if (!response.ok) { throw new Error('Declared upload status unavailable.'); }
+                        return response.json();
+                    })
+                    .then(function (state) {
+                        asking = false;
+                        if (document.hidden || !host.isConnected) { return; }
+                        if (typeof state.pending === 'number' && state.pending > 0) {
+                            scheduleCheck();
+                        } else if (canRefreshNow()) {
+                            window.location.reload();
+                        } else {
+                            scheduleCheck();
+                        }
+                    })
+                    .catch(function () {
+                        asking = false;
+                        if (!document.hidden && host.isConnected) { scheduleCheck(); }
+                    });
+            };
+            document.addEventListener('visibilitychange', function () {
+                if (!host.isConnected) { return; }
+                if (document.hidden) {
+                    window.clearTimeout(timer);
+                    timer = 0;
+                } else {
+                    check();
+                }
+            });
+            if (!document.hidden) {
+                scheduleCheck();
+            }
+        });
+    }
+    bindDeclaredUploads(document);
+    (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bindDeclaredUploads);
 
     // Manual refresh feedback. The label change is the signal; the spin is
     // decoration on top of it, so the feedback still reads correctly under

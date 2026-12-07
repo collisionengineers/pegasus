@@ -99,7 +99,8 @@ public sealed partial class DetailsModel(
     Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null,
     Pegasus.Core.WhatsApp.ReadCaseWhatsApp? readCaseWhatsApp = null,
     Pegasus.Core.WhatsApp.LinkWhatsAppMessagesToCase? linkWhatsAppMessagesToCase = null,
-    Pegasus.Core.WhatsApp.UnlinkWhatsAppMessageFromCase? unlinkWhatsAppMessageFromCase = null) : CaseMutationPageModel(logger)
+    Pegasus.Core.WhatsApp.UnlinkWhatsAppMessageFromCase? unlinkWhatsAppMessageFromCase = null,
+    Pegasus.Core.Intake.IQueuedIntakeStatusQueries? queuedIntakeStatuses = null) : CaseMutationPageModel(logger)
 {
     /// <summary>Inputs the Repair Spec grid binds to the Case form for each line (<c>_CaseEstimate.cshtml</c>).</summary>
     internal const int EstimateLineInputs = 9;
@@ -377,6 +378,9 @@ public sealed partial class DetailsModel(
     public CaseNotesSection? NotesSection { get; private set; }
     public CaseTasksSection? TasksSection { get; private set; }
     public CaseFilesSection? FilesSection { get; private set; }
+
+    public Pegasus.Core.Intake.DeclaredCaseUploadStatus DeclaredUploads { get; private set; } =
+        Pegasus.Core.Intake.DeclaredCaseUploadStatus.None;
     public CaseQueriesSection? QueriesSection { get; private set; }
 
     /// <summary>
@@ -996,6 +1000,39 @@ public sealed partial class DetailsModel(
     /// lookups, such as the assigned Engineer's display name, are deliberately
     /// not repeated for a mounted body that cannot render them.
     /// </summary>
+    public async Task<IActionResult> OnGetDeclaredUploadsAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out _))
+        {
+            return Forbid();
+        }
+        if (id == Guid.Empty)
+        {
+            return NotFound();
+        }
+
+        var status = await ReadDeclaredUploadsAsync(id, cancellationToken);
+        Response.Headers.CacheControl = "no-store";
+        return new JsonResult(new
+        {
+            pending = status.PendingCount,
+            retainedUnlinked = status.RetainedUnlinkedCount,
+            failed = status.FailedCount
+        });
+    }
+
+    private Task<Pegasus.Core.Intake.DeclaredCaseUploadStatus> ReadDeclaredUploadsAsync(
+        Guid caseId,
+        CancellationToken cancellationToken) =>
+        queuedIntakeStatuses is null
+            ? Task.FromResult(Pegasus.Core.Intake.DeclaredCaseUploadStatus.None)
+            : queuedIntakeStatuses.GetDeclaredCaseUploadsAsync(
+                caseId,
+                clock.GetUtcNow().AddHours(-1),
+                cancellationToken);
+
     public async Task<IActionResult> OnGetSectionAsync(
         Guid id,
         string? section,

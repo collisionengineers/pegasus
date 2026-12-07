@@ -383,13 +383,21 @@ public sealed class EfIntakeSubmissionGroupStore(
             .Where(item => stagedReceiptIds.Contains(item.StagedReceiptId))
             .ToArrayAsync(cancellationToken);
         if (workItems.Length != stagedReceiptIds.Length
-            || workItems.Any(item => item.State != "completed" || item.ProcessedReceiptId is null))
+            || workItems.Any(item => item.State is not ("completed" or "failed")
+                || (item.State == "completed" && item.ProcessedReceiptId is null)))
         {
             return DiscardIntakeSubmissionGroupResult.Conflict(
                 "This submission is still being processed. Wait for every file to finish.");
         }
 
-        var receiptIds = workItems.Select(item => item.ProcessedReceiptId!.Value).Order().ToArray();
+        var completedWorkItems = workItems.Where(item => item.State == "completed").ToArray();
+        if (completedWorkItems.Length == 0)
+        {
+            return DiscardIntakeSubmissionGroupResult.Conflict(
+                "This submission changed after it was reviewed. Refresh and try again.");
+        }
+
+        var receiptIds = completedWorkItems.Select(item => item.ProcessedReceiptId!.Value).Order().ToArray();
         if (receiptIds.Distinct().Count() != receiptIds.Length
             || request.ExpectedReceiptVersions.Count != receiptIds.Length)
         {

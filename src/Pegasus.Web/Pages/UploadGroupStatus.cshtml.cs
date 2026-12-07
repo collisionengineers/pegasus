@@ -158,14 +158,25 @@ public sealed class UploadGroupStatusModel(
     /// <summary>What the page draws.</summary>
     public UploadReviewView Review { get; private set; } = null!;
 
-    private static SubmissionDecision? DecideSubmission(UploadOutcomeView?[] outcomes)
+    private static SubmissionDecision? DecideSubmission(IReadOnlyList<UploadGroupMemberState> members)
     {
-        if (outcomes.Length == 0 || outcomes.Any(outcome => outcome is null || outcome.IsStillWorking))
+        if (members.Count == 0
+            || members.Any(member => member.Status is not
+                { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed }))
         {
             return null;
         }
 
-        var settled = outcomes.Select(outcome => outcome!).ToArray();
+        var completed = members
+            .Where(member => member.Status is { Status: QueuedIntakeStatusKind.Complete })
+            .ToArray();
+        if (completed.Length == 0
+            || completed.Any(member => member.Outcome is null || member.Outcome.IsStillWorking))
+        {
+            return null;
+        }
+
+        var settled = completed.Select(member => member.Outcome!).ToArray();
         var first = settled[0];
         var oneDestination = settled.Select(outcome => outcome.PrimaryAction?.Url).Distinct().Count() == 1;
         if (!oneDestination)
@@ -237,10 +248,22 @@ public sealed class UploadGroupStatusModel(
             return notFound;
         }
 
+        var refresh = AutomaticRefreshMilliseconds;
+        var phase = CurrentPhase(refresh).ToString().ToLowerInvariant();
         return new JsonResult(UploadStatusAnswer.Of(
-            AutomaticRefreshMilliseconds,
-            Group.Members.Select(member => UploadStatusAnswerMember.Of(
-                member.StagedReceiptId, Statuses.GetValueOrDefault(member.StagedReceiptId)?.Status))));
+            refresh,
+            Group.Members.OrderBy(member => member.Ordinal).Select(member =>
+            {
+                var status = Statuses.GetValueOrDefault(member.StagedReceiptId);
+                var (label, tone, retrying) = FileStatePresentation(member);
+                return UploadStatusAnswerMember.Of(
+                    member.StagedReceiptId,
+                    status?.Status,
+                    label,
+                    tone,
+                    retrying);
+            }),
+            phase));
     }
 
     public async Task<IActionResult> OnPostAttachGroupAsync(
@@ -436,22 +459,26 @@ public sealed class UploadGroupStatusModel(
         Outcomes = state.Members.ToDictionary(member => member.Member.StagedReceiptId, member => member.Outcome);
         Receipts = state.Members.ToDictionary(member => member.Member.StagedReceiptId, member => member.Receipt);
         var outcomes = state.Members.Select(member => member.Outcome).ToArray();
-        Decision = DecideSubmission(outcomes);
+        Decision = DecideSubmission(state.Members);
         UnidentifiedItemId = outcomes
             .Select(outcome => outcome?.UnidentifiedItemId)
             .OfType<Guid>()
             .Distinct()
             .ToArray() is [var item] ? item : null;
-        if (outcomes.Length > 1
-            && outcomes.All(outcome => outcome is { Kind: UploadOutcomeKind.ImageCaseRegistered })
-            && outcomes.Select(outcome => outcome!.PrimaryAction?.Url).Distinct().Count() == 1)
+        var completedOutcomes = state.Members
+            .Where(member => member.Status is { Status: QueuedIntakeStatusKind.Complete })
+            .Select(member => member.Outcome)
+            .ToArray();
+        if (completedOutcomes.Length > 1
+            && completedOutcomes.All(outcome => outcome is { Kind: UploadOutcomeKind.ImageCaseRegistered })
+            && completedOutcomes.Select(outcome => outcome!.PrimaryAction?.Url).Distinct().Count() == 1)
         {
-            GroupRegistrationOutcome = outcomes[0];
+            GroupRegistrationOutcome = completedOutcomes[0];
         }
 
         _groupReadyForAttachment = state.ReadyForAttachment;
         OpenGroupDecision = _groupReadyForAttachment
-            && (state.OpenMemberReceiptIds.Count == state.Group.Members.Count
+            && (state.AwaitsDecision
                 || (GroupConfirmationReceiptVersions is not null && UploadCaseConfirmation is not null));
         OpenMemberReceiptIds = state.OpenMemberReceiptIds;
         GroupMemberReceiptIds = state.GroupMemberReceiptIds;
@@ -569,6 +596,9 @@ public sealed class UploadGroupStatusModel(
             Report = report,
             Confirmation = ReviewConfirmation(UploadCaseConfirmation, known),
             CouldNotBeReadCount = CouldNotBeReadCount,
+            ProcessedCount = Statuses.Values.Count(status =>
+                status is { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed }),
+            RetryingCount = Statuses.Values.Count(IsRetrying),
             CanDiscard = CanDiscard,
             // The page's Decision phase also waits for every file's custody,
             // so it, not the upload's own AwaitsDecision, is what the page asks.
@@ -582,17 +612,45 @@ public sealed class UploadGroupStatusModel(
         };
     }
 
-    private UploadReviewFile ReviewFile(IntakeSubmissionGroupMember member)
+    private UploadReviewPhase CurrentPhase(int? autoRefreshMilliseconds)
+    {
+        if (Group.Discard is not null)
+        {
+            return UploadReviewPhase.Discarded;
+        }
+        if (autoRefreshMilliseconds is not null)
+        {
+            return UploadReviewPhase.Pending;
+        }
+        if (Group.Members.Count != Group.ExpectedMemberCount || Statuses.Values.Any(status => status is null))
+        {
+            return UploadReviewPhase.Report;
+        }
+        if (OpenGroupDecision)
+        {
+            return UploadReviewPhase.Decision;
+        }
+        if (Decision is { Label: var label } && label == OperatorLabels.UploadDecision.Attached)
+        {
+            return UploadReviewPhase.Attached;
+        }
+
+        return UploadReviewPhase.Report;
+    }
+
+    private static bool IsRetrying(QueuedIntakeStatus? status) =>
+        status is { Status: QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing, RetryDueAtUtc: not null };
+
+    private (string Label, string Tone, bool Retrying) FileStatePresentation(IntakeSubmissionGroupMember member)
     {
         var status = Statuses.GetValueOrDefault(member.StagedReceiptId);
         var outcome = Outcomes.GetValueOrDefault(member.StagedReceiptId);
-        var receipt = Receipts.GetValueOrDefault(member.StagedReceiptId);
         var unreadable = member.CouldNotBeRead == true;
-        // The staged file's media type is known before processing has read it.
-        var mediaType = receipt?.MediaType ?? status?.MediaType;
+        var retrying = Group.Discard is null && IsRetrying(status);
         var (label, tone) = (Group.Discard, status?.Status, outcome?.Kind) switch
         {
             (not null, _, _) => (Labels.StateDiscarded, string.Empty),
+            _ when retrying => (Labels.StateRetrying, "is-running"),
             (_, null or QueuedIntakeStatusKind.Received, _) => (Labels.StateReceived, "is-running"),
             (_, QueuedIntakeStatusKind.Processing, _) => (Labels.StateProcessing, "is-running"),
             (_, QueuedIntakeStatusKind.Failed, _) => (Labels.StateFailed, "is-error"),
@@ -601,6 +659,17 @@ public sealed class UploadGroupStatusModel(
             _ when unreadable => (Labels.StateCouldNotBeRead, "is-error"),
             _ => (Labels.StateReady, string.Empty)
         };
+        return (label, tone, retrying);
+    }
+
+    private UploadReviewFile ReviewFile(IntakeSubmissionGroupMember member)
+    {
+        var status = Statuses.GetValueOrDefault(member.StagedReceiptId);
+        var receipt = Receipts.GetValueOrDefault(member.StagedReceiptId);
+        var unreadable = member.CouldNotBeRead == true;
+        // The staged file's media type is known before processing has read it.
+        var mediaType = receipt?.MediaType ?? status?.MediaType;
+        var (label, tone, _) = FileStatePresentation(member);
         return new UploadReviewFile(
             member.Ordinal,
             member.StagedReceiptId,

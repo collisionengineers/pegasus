@@ -913,6 +913,7 @@ public sealed partial class DetailsModel
 
         var view = new TriageCaseView(triage);
         TriageCase = view;
+        DeclaredUploads = await ReadDeclaredUploadsAsync(id, cancellationToken);
         if (WhatsAppConfigured)
         {
             WhatsAppLinkedCount = await readCaseWhatsApp!.CountAsync(actor, id, cancellationToken);
