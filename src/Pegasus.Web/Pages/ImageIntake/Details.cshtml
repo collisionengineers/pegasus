@@ -408,7 +408,7 @@
                                             <span>@contact.Name</span>
                                             <span class="photo-link-sub">@OperatorLabels.Contacts.Type(contact.Role)</span>
                                         }
-                                        <span class="photo-link-sub">@(imageSource.ChatName)@(imageSource.Senders.Count == 0 ? null : " · " + string.Join(" · ", imageSource.Senders))</span>
+                                        <span class="photo-link-sub">@imageSource.ChatName@if (imageSource.Senders.Count > 0) {<text> · </text>}@string.Join(", ", imageSource.Senders)</span>
                                     </dd>
                                 </div>
                                 @if (imageSource.SuggestedPrincipals.Count > 0)
