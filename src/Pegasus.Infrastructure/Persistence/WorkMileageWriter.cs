@@ -565,6 +565,7 @@ internal static class WorkMileageWriter
         PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
         IReadOnlyCollection<Guid> candidateIds, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        if (candidateIds.Count == 0) return false;
         var candidates = await context.WorkMileageCandidates.Where(item => candidateIds.Contains(item.Id))
             .ToListAsync(cancellationToken);
         candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => candidateIds.Contains(item.Id)
@@ -636,6 +637,11 @@ internal static class WorkMileageWriter
         // mileage and unit alone when the registration is corrected.
         if (allCandidates.Count == 0) return;
         var candidates = allCandidates.Where(item => item.SourceKind != nameof(MileageCandidateSource.Staff)).ToList();
+        var candidateIds = candidates.Select(item => item.Id).ToArray();
+        List<WorkMileageDecisionEntity> storedDecisions = candidateIds.Length == 0 ? []
+            : await context.WorkMileageDecisions.AsNoTracking()
+                .Where(item => candidateIds.Contains(item.CandidateId))
+                .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
         foreach (var candidate in candidates)
         {
             if (string.IsNullOrWhiteSpace(candidate.Registration)
@@ -643,7 +649,7 @@ internal static class WorkMileageWriter
             {
                 continue;
             }
-            var last = await LatestDecisionAsync(candidate.Id);
+            var last = LatestDecision(candidate.Id);
             if (last?.Decision == "Withdrawn") continue;
             context.WorkMileageDecisions.Add(new()
             {
@@ -668,7 +674,7 @@ internal static class WorkMileageWriter
             foreach (var candidate in candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
                 || !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)))
             {
-                var last = await LatestDecisionAsync(candidate.Id);
+                var last = LatestDecision(candidate.Id);
                 if (last is null || !EligibleForSelection(last, includeAfterReportSent: true)) continue;
                 context.WorkMileageDecisions.Add(new()
                 {
@@ -699,9 +705,7 @@ internal static class WorkMileageWriter
             var remaining = candidates.Where(item => string.IsNullOrWhiteSpace(item.Registration)
                 || !string.Equals(Normalize(item.Registration), Normalize(before), StringComparison.Ordinal)).ToArray();
             var ids = remaining.Select(item => item.Id).ToArray();
-            var decisions = await context.WorkMileageDecisions.AsNoTracking()
-                .Where(item => ids.Contains(item.CandidateId)).OrderByDescending(item => item.Sequence)
-                .ToListAsync(cancellationToken);
+            var decisions = storedDecisions.Where(item => ids.Contains(item.CandidateId)).ToList();
             decisions.AddRange(context.WorkMileageDecisions.Local.Where(item => ids.Contains(item.CandidateId)
                 && !decisions.Exists(existing => existing.Id == item.Id)));
             decisions.Sort((left, right) => right.Sequence.CompareTo(left.Sequence));
@@ -759,11 +763,9 @@ internal static class WorkMileageWriter
             ApplySelected(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, chosen.Unit!);
         }
 
-        async Task<WorkMileageDecisionEntity?> LatestDecisionAsync(Guid candidateId)
+        WorkMileageDecisionEntity? LatestDecision(Guid candidateId)
         {
-            var stored = await context.WorkMileageDecisions.AsNoTracking()
-                .Where(item => item.CandidateId == candidateId)
-                .OrderByDescending(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
+            var stored = storedDecisions.Find(item => item.CandidateId == candidateId);
             var local = context.WorkMileageDecisions.Local.Where(item => item.CandidateId == candidateId)
                 .OrderByDescending(item => item.Sequence).FirstOrDefault();
             return local is not null && (stored is null || local.Sequence > stored.Sequence) ? local : stored;
