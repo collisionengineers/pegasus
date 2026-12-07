@@ -252,7 +252,7 @@ public sealed partial class CaseValuationSectionWebTests
 
         // Reading, with the typed card the recorded basis, the switch opens on
         // Manual; both cards still stand until the script puts AI away.
-        var typed = valuation.AddGuide(ValuationSource.ManualMarketResearch, 13_000m, null);
+        var typed = valuation.AddTypedResearch(13_000m);
         valuation.SetApplied(typed, valuation.AddPreset("Tow bar", 150m), 175m);
         var read = await ReadValuationAsync(store, valuation);
         var shown = EntryCard(read, "market-research");
@@ -361,6 +361,45 @@ public sealed partial class CaseValuationSectionWebTests
         var saved = Assert.Single(store.Saves);
         Assert.Null(saved.Valuation?.Adoption);
         Assert.Empty(saved.Valuation?.GuideEntries ?? []);
+    }
+
+    /// <summary>
+    /// Once a typed card is recorded on the Case, a save whose typed choice
+    /// (still carried from before the section was drawn afresh) meets a
+    /// cleared Manual box takes the recorded card's path, as a recorded guide
+    /// card does: a chosen card with no retail is refused, not ignored.
+    /// </summary>
+    [Fact]
+    public async Task AClearedManualBoxWithATypedCardRecordedTakesTheRecordedCardPath()
+    {
+        var store = new RecordingCaseDetailsStore { AcceptWorkspaceSaves = true };
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.AddGuide(ValuationSource.Glasses, 12_500m, 10_250m);
+        valuation.AddTypedResearch(13_000m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        var opening = WebUtility.HtmlDecode(InputValue(html, "selection.Opening"));
+
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=Save",
+            workspace.MutationForm(
+                DetailsModelOperationKey,
+                "Typed, saved and cleared",
+                ("selection.Opening", opening),
+                ("selection.GuideSource", nameof(ValuationSource.ManualMarketResearch)),
+                ("selection.Use", "true"),
+                ($"guideEntries[{GuideSources.Length}].Source", nameof(ValuationSource.ManualMarketResearch)),
+                ($"guideEntries[{GuideSources.Length}].RetailValue", ""),
+                (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ValueEngineer), "13000")));
+
+        Assert.Empty(store.Saves);
+        var answered = await response.Content.ReadAsStringAsync()
+            + await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+        Assert.Contains("Enter the retail value on the card you chose to use.", WebUtility.HtmlDecode(answered), StringComparison.Ordinal);
     }
 
     private static string OpeningTag(string card) => card[..card.IndexOf('>', StringComparison.Ordinal)];
@@ -2111,6 +2150,22 @@ public sealed partial class CaseValuationSectionWebTests
                 Guid.NewGuid(),
                 caseId,
                 new ValuationDetails(source, new DateOnly(2031, 5, 6), new TimeOnly(9, 30), 42_000, retail, trade, new DateOnly(2031, 5, 1)),
+                Guid.NewGuid().ToString("D"),
+                RecordedAt.AddMinutes(guides.Count));
+            guides.Add(valuation);
+            return valuation;
+        }
+
+        /// <summary>
+        /// Market research typed on the Case as the Case save records it: its
+        /// retail alone, with no guide month and no mileage.
+        /// </summary>
+        public CaseValuation AddTypedResearch(decimal retail)
+        {
+            var valuation = new CaseValuation(
+                Guid.NewGuid(),
+                caseId,
+                new ValuationDetails(ValuationSource.ManualMarketResearch, new DateOnly(2031, 5, 6), new TimeOnly(9, 30), null, retail, null),
                 Guid.NewGuid().ToString("D"),
                 RecordedAt.AddMinutes(guides.Count));
             guides.Add(valuation);

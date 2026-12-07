@@ -293,7 +293,8 @@ corner (operator, 5 December 2026: "Market Research should just have a toggle sw
   deductions and additions at once and in the save. Clearing a figure typed
   into a card that has not been recorded yet puts the calculator back as it
   stood, and the save is as if the box had never been touched; that is the
-  only undo. A Manual card that is already recorded (selected before the
+  only undo, and it lasts only until a save carrying the figure lands or the
+  Engineer chooses another card or turns the switch. A Manual card that is already recorded (selected before the
   edit, or recorded by a save after typing) is a recorded card: clearing its
   figure behaves exactly as clearing the figure on a recorded guide card
   does, refusal included. No committed save is undone. A click chooses the card too while it

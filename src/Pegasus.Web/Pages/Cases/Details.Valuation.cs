@@ -512,10 +512,13 @@ public sealed partial class DetailsModel
             return null;
         }
 
-        // A Manual figure typed and cleared again in one edit is no figure and
-        // no decision: the save is as if the box had never been touched.
+        // A Manual figure typed and cleared again in one edit, on a Case with
+        // no typed card recorded, is no figure and no decision: the save is as
+        // if the box had never been touched. Once a typed card is recorded, a
+        // cleared box takes the recorded card's path below.
         if (selection.GuideValuationId == Guid.Empty
             && selection.GuideSource == ValuationSource.ManualMarketResearch
+            && !recorded.Any(card => card.Details.Source == ValuationSource.ManualMarketResearch)
             && string.IsNullOrWhiteSpace(
                 guideEntries.FirstOrDefault(entry => entry.Source == ValuationSource.ManualMarketResearch)?.RetailValue))
         {

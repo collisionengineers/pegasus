@@ -1594,7 +1594,8 @@
         var written = parsed.querySelector('[data-estimate-written]');
         var detail = {
             estimateRows: command && command.estimateRows ? command.estimateRows : null,
-            written: written ? written.value : ''
+            written: written ? written.value : '',
+            sent: command && command.sent ? command.sent : null
         };
         var owned = '#' + id + ' [data-carry-forward], [data-carry-forward][form="' + id + '"]';
         Array.prototype.forEach.call(parsed.querySelectorAll(owned), function (input) {
@@ -4038,6 +4039,9 @@
             // Save. A card with no retail has no figure to use, so it says so
             // on its own card instead.
             function use(card) {
+                // A later choice of another card is the Engineer's: clearing
+                // the earlier typed Manual figure no longer puts anything back.
+                if (manualTyped && card !== manualTyped.card) { manualTyped = null; }
                 lastDecision = card;
                 if (!useInput) {
                     return;
@@ -4078,6 +4082,11 @@
 
             section.addEventListener('change', function (event) {
                 var control = event.target;
+                // Turning the market research switch is a later choice too.
+                if (control && control.closest && control.closest('[data-valuation-research-switch]')) {
+                    manualTyped = null;
+                    return;
+                }
                 if (control && control.matches && control.matches('[data-valuation-basis]') && control.checked) {
                     // A Basis radio reached from the keyboard is the same decision.
                     use(control.closest('[data-valuation-card]'));
@@ -4097,6 +4106,15 @@
             });
             section.addEventListener('pegasus:carried-forward', function (event) {
                 if (event.target === savedInput) { paintSaved(true); }
+                // A landed save that carried the typed Manual figure recorded
+                // its card: from then on it clears as a recorded card does.
+                if (event.target === savedInput && manualTyped && event.detail && event.detail.sent) {
+                    var typedBox = manualTyped.card.querySelector('[data-valuation-retail]');
+                    var carried = event.detail.sent.some(function (state) {
+                        return state.control === typedBox && parseFloat(state.value) > 0;
+                    });
+                    if (carried) { manualTyped = null; }
+                }
             });
             section.addEventListener('input', function (event) {
                 var typed = event.target;
