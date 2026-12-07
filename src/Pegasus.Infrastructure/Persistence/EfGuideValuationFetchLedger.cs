@@ -274,7 +274,7 @@ internal sealed class EfGuideValuationFetchLedger(
             .ThenByDescending(row => row.ClaimExpiresAtUtc)
             .FirstOrDefault();
         return same is null
-            ? (key, null)
+            ? (key, (Guid?)null)
             : (key with { Mileage = same.Mileage, MileageUnit = same.MileageUnit }, same.Id);
     }
 
