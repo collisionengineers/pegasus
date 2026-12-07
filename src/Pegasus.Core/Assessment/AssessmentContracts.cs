@@ -120,18 +120,9 @@ public static class AssessmentVocabulary
     public const string OriginalReportOutcome = "original_report.outcome";
 
     /// <summary>
-    /// The third-party original-report fields that belong exclusively to a
-    /// standalone Audit Case's primary work (never cloned into its second Audit
-    /// work and never edited there).
+    /// Whether <paramref name="path"/> is one of the third-party original-report
+    /// fields belonging exclusively to a standalone Audit Case's primary work.
     /// </summary>
-    public static IReadOnlySet<string> OriginalReportPaths { get; } = new HashSet<string>(StringComparer.Ordinal)
-    {
-        OriginalReportAssessor,
-        OriginalReportDate,
-        OriginalReportRoadworthiness,
-        OriginalReportOutcome
-    };
-
     public static bool IsOriginalReportPath(string path)
     {
         ArgumentNullException.ThrowIfNull(path);

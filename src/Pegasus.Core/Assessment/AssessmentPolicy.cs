@@ -135,7 +135,7 @@ public static class AssessmentPolicy
         IEnumerable<string> paths,
         CaseType caseType,
         AuditWorkflowKind auditWorkflow,
-        CaseWorkKind workKind = CaseWorkKind.Primary)
+        CaseWorkKind workKind)
     {
         ArgumentNullException.ThrowIfNull(paths);
         if (!paths.Any(AssessmentVocabulary.IsOriginalReportPath))
@@ -152,10 +152,10 @@ public static class AssessmentPolicy
             throw new InvalidOperationException(PrincipalAuditWorkflowPolicy.NoOriginalReport);
         }
         // Once a standalone Audit Case has a second Audit work, third-party
-        // original-report facts stay exclusively on its primary work.
+        // original-report facts stay exclusively on its first Audit (primary work).
         if (workKind != CaseWorkKind.Primary)
         {
-            throw new InvalidOperationException("Original report fields can be saved only on an Audit Case's primary work.");
+            throw new InvalidOperationException(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly);
         }
     }
 

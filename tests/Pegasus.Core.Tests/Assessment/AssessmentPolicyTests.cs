@@ -16,18 +16,27 @@ public sealed class AssessmentPolicyTests
         var paths = new[] { AssessmentVocabulary.OriginalReportAssessor };
         Assert.Throws<InvalidOperationException>(() =>
             AssessmentPolicy.RequireOriginalReportScope(
-                paths, CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport));
-        AssessmentPolicy.RequireOriginalReportScope(paths, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport);
+                paths, CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Primary));
+        AssessmentPolicy.RequireOriginalReportScope(
+            paths, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Primary);
         var outcomeOnly = new[] { AssessmentVocabulary.Outcome };
         AssessmentPolicy.RequireOriginalReportScope(
-            outcomeOnly, CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport);
+            outcomeOnly, CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Primary);
         // A Garage authorisation and invoice Audit has no original report.
         var refused = Assert.Throws<InvalidOperationException>(() =>
             AssessmentPolicy.RequireOriginalReportScope(
-                paths, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice));
+                paths, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, CaseWorkKind.Primary));
         Assert.Equal(PrincipalAuditWorkflowPolicy.NoOriginalReport, refused.Message);
         AssessmentPolicy.RequireOriginalReportScope(
-            outcomeOnly, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice);
+            outcomeOnly, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, CaseWorkKind.Primary);
+        // Once a standalone Audit has a second Audit work, original_report.* stays on its first Audit only.
+        var secondAuditRefused = Assert.Throws<InvalidOperationException>(() =>
+            AssessmentPolicy.RequireOriginalReportScope(
+                paths, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Audit));
+        Assert.Equal(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly, secondAuditRefused.Message);
+        Assert.Equal("Original report fields can be saved only on the first audit.", secondAuditRefused.Message);
+        AssessmentPolicy.RequireOriginalReportScope(
+            outcomeOnly, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Audit);
     }
 
     private static readonly ActionActor Automation = ActionActor.Automation("pegasus-automation");
