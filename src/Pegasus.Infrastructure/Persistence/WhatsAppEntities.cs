@@ -185,7 +185,7 @@ internal sealed class WhatsAppMessageCaseLinkEntity
 internal static class WhatsAppModelConfiguration
 {
     // Provider ids and JIDs are compared byte for byte, never case-folded.
-    private const string BinaryCollation = "Latin1_General_100_BIN2";
+    private const string BinaryCollation = PegasusDbContext.BinaryCollation;
 
     public static void Configure(ModelBuilder builder)
     {
