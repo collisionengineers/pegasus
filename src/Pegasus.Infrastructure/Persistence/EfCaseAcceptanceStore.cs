@@ -315,7 +315,8 @@ public sealed class EfCaseAcceptanceStore(
                     .ToListAsync(cancellationToken))
                     .Select(EfIntakeReceiptStore.MapAsset)
                     .ToList(),
-                mileageField.PickedCandidate);
+                mileageField.PickedCandidate,
+                CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleRegistration)?.SourceLabel);
         WorkMileageLedger.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration, mileageReadings);
         // The mileage the original report states fills the accepted data's
         // empty mileage before the gate reads it, and the report's date is the

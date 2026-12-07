@@ -73,8 +73,20 @@ internal static class WorkMileageSources
         Guid workId,
         string? registration,
         CancellationToken cancellationToken)
+        => await ReadAsync(
+            context, await WorkMileageLedger.LoadAsync(context, workId, cancellationToken), registration, cancellationToken);
+
+    /// <summary>
+    /// The lines over a loaded ledger: the list the page shows and the only
+    /// lines a posted pick may name.
+    /// </summary>
+    internal static async Task<List<MileageSourceLine>> ReadAsync(
+        PegasusDbContext context,
+        WorkMileageLedger ledger,
+        string? registration,
+        CancellationToken cancellationToken)
     {
-        var ledger = await WorkMileageLedger.LoadAsync(context, workId, cancellationToken);
+        ArgumentNullException.ThrowIfNull(ledger);
         var current = Standing(ledger);
         var listed = ledger.Candidates
             .Select(candidate => (Candidate: candidate, Latest: ledger.Latest(candidate.Id)))

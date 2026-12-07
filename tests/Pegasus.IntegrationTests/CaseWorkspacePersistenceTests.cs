@@ -3275,8 +3275,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         if (!snapshot.Fields.Contains(confirmation)) snapshot.Fields.Add(confirmation);
         CreationMileageReading[] readings =
         [
-            new(CaseDataCodes.IntakeEvidence, "PdfContent:first", 50000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, true),
-            new(CaseDataCodes.IntakeEvidence, "PdfContent:second", 70000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, false)
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:first", 50000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, true, null),
+            new(CaseDataCodes.IntakeEvidence, "PdfContent:second", 70000, VehicleMileageUnit.Miles, MileageCandidateQualifier.Reading, false, null)
         ];
         WorkMileageLedger.RecordAtCreation(context, snapshot, DateTimeOffset.UtcNow, readings: readings);
         var candidates = context.WorkMileageCandidates.Local.Where(item => item.WorkId == harness.CaseId).ToArray();
@@ -3459,6 +3459,51 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             [new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction")], false, false)];
         Assert.Null(CaseDataSnapshotFactory.PrintedRegistrationForMileage(fields,
             "PdfContent:instruction", "PdfContent:instruction"));
+    }
+
+    /// <summary>
+    /// Each reading a new Case keeps carries the registration its own source
+    /// prints, by the rule the accepted figure's follows: another car's report
+    /// keeps that car's plate, this car's report this plate, and a source
+    /// naming no plate or several, or the instruction the Case's registration
+    /// came from, none. It holds when the accepted mileage is empty, and only
+    /// QDOS instructions print a plate beside a reading.
+    /// </summary>
+    [Theory]
+    [InlineData(50000L, "new-report=AB12CDE;no-plate=;old-report=ZZ99ZZZ;two-plates=")]
+    [InlineData(null, "instruction=;new-report=AB12CDE;no-plate=;old-report=ZZ99ZZZ;two-plates=")]
+    public void EachCreationReadingCarriesItsOwnSourcesRegistration(long? acceptedMileage, string expected)
+    {
+        InstructionReviewField[] fields =
+        [
+            new("Vehicle registration", "AB12CDE",
+            [
+                new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction"),
+                new("ZZ99ZZZ", IntakeEvidenceSource.PdfContent, "old-report"),
+                new("AB12CDE", IntakeEvidenceSource.PdfContent, "new-report"),
+                new("AA11AAA", IntakeEvidenceSource.PdfContent, "two-plates"),
+                new("BB22BBB", IntakeEvidenceSource.PdfContent, "two-plates")
+            ], false, true),
+            new("Vehicle mileage", acceptedMileage is null ? null : "50000",
+            [
+                new("50000", IntakeEvidenceSource.PdfContent, "instruction"),
+                new("70000", IntakeEvidenceSource.PdfContent, "old-report"),
+                new("60000", IntakeEvidenceSource.PdfContent, "new-report"),
+                new("55000", IntakeEvidenceSource.PdfContent, "no-plate"),
+                new("65000", IntakeEvidenceSource.PdfContent, "two-plates")
+            ], false, acceptedMileage is null)
+        ];
+
+        var readings = CaseDataSnapshotFactory.CreationMileageReadings(
+            CreationReceipt(fields, QdosInstructionExtractionPolicy.Key, acceptedMileage), [], null, "PdfContent:instruction");
+
+        Assert.Equal(expected, string.Join(';', readings
+            .Select(item => $"{item.DataSourceLabel["PdfContent:".Length..]}={item.Registration}")
+            .Order(StringComparer.Ordinal)));
+        Assert.All(
+            CaseDataSnapshotFactory.CreationMileageReadings(
+                CreationReceipt(fields, "another_instruction", acceptedMileage), [], null, "PdfContent:instruction"),
+            item => Assert.Null(item.Registration));
     }
 
     [Fact]
@@ -4126,6 +4171,98 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
             }, CancellationToken.None));
     }
 
+    /// <summary>
+    /// A posted line the list no longer shows is refused although its row is
+    /// still kept for this car: an older MOT estimate once a newer one has
+    /// arrived, and an older read folded into its document's line. Nothing is
+    /// written; the lines the list does show are picked.
+    /// </summary>
+    [Fact]
+    public async Task ALineTheListNoLongerShowsIsRefusedAndNothingIsWritten()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var now = DateTimeOffset.UtcNow;
+        var olderEstimate = Guid.NewGuid();
+        var newerEstimate = Guid.NewGuid();
+        var olderRead = Guid.NewGuid();
+        var newerRead = Guid.NewGuid();
+        var report = Guid.NewGuid().ToString("D");
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            AddHeldMileage(context, harness.CaseId, olderEstimate, MileageCandidateSource.MotEstimate,
+                Guid.NewGuid().ToString("D"), "estimate", CaseDataCodes.VehicleLookup, "dvsa", 42000, now.AddDays(-2));
+            AddHeldMileage(context, harness.CaseId, newerEstimate, MileageCandidateSource.MotEstimate,
+                Guid.NewGuid().ToString("D"), "estimate", CaseDataCodes.VehicleLookup, "dvsa", 43000, now.AddDays(-1));
+            AddHeldMileage(context, harness.CaseId, olderRead, MileageCandidateSource.Document,
+                report, "reader-1", CaseDataCodes.IntakeEvidence, "report.pdf", 44000, now.AddDays(-2));
+            AddHeldMileage(context, harness.CaseId, newerRead, MileageCandidateSource.Document,
+                report, "reader-2", CaseDataCodes.IntakeEvidence, "report.pdf", 44000, now.AddDays(-1));
+            await context.SaveChangesAsync();
+        }
+
+        var lines = await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default);
+        Assert.Contains(lines, line => line.CandidateId == newerEstimate);
+        Assert.Contains(lines, line => line.CandidateId == newerRead);
+        Assert.DoesNotContain(lines, line => line.CandidateId == olderEstimate || line.CandidateId == olderRead);
+
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "unshown-line-lease");
+        (Guid Id, string Key)[] unshown = [(olderEstimate, "older-estimate"), (olderRead, "folded-read")];
+        foreach (var (id, key) in unshown)
+        {
+            await Assert.ThrowsAsync<CaseVersionConflictException>(() => harness.WorkspaceStore.SaveAsync(
+                PickRequest(harness, initial.Version, lease.Token, key, id), CancellationToken.None));
+        }
+
+        var refused = await harness.GetRequiredDataAsync();
+        Assert.Equal(initial.Version, refused.Version);
+        Assert.Equal(initial.Vehicle.Mileage.Confirmed, refused.Vehicle.Mileage.Confirmed);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            Assert.False(await context.WorkMileageCandidates.AnyAsync(item => item.WorkId == harness.CaseId
+                && item.SourceKind == "Staff"));
+        }
+
+        var saved = await harness.WorkspaceStore.SaveAsync(
+            PickRequest(harness, initial.Version, lease.Token, "newer-estimate", newerEstimate), CancellationToken.None);
+        Assert.Equal(43000L, saved.Data.Vehicle.Mileage.Confirmed?.Value);
+        Assert.Equal(CaseDataSourceKind.VehicleLookup, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
+    }
+
+    /// <summary>
+    /// The Mileage source line is part of a save's replay identity: the same
+    /// operation key with the same line replays; with another line, or none,
+    /// it is a reused key, never the first save's result.
+    /// </summary>
+    [Fact]
+    public async Task TheSameKeyWithAnotherMileageSourceIsNotAReplay()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var lookupId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            AddHeldMileage(context, harness.CaseId, lookupId, MileageCandidateSource.ExactMot,
+                Guid.NewGuid().ToString("D"), "mot-test", CaseDataCodes.VehicleLookup, "dvsa", 45000, DateTimeOffset.UtcNow);
+            await context.SaveChangesAsync();
+        }
+
+        var initial = await harness.GetRequiredDataAsync();
+        var lease = await harness.AcquireLeaseAsync(initial.Version, harness.StaffActor, "replayed-pick-lease");
+        var pick = PickRequest(harness, initial.Version, lease.Token, "replayed-pick", lookupId);
+        var first = await harness.WorkspaceStore.SaveAsync(pick, CancellationToken.None);
+        var again = await harness.WorkspaceStore.SaveAsync(pick, CancellationToken.None);
+
+        Assert.False(first.WasReplay);
+        Assert.True(again.WasReplay);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            pick with { MileageSourceId = null }, CancellationToken.None));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.WorkspaceStore.SaveAsync(
+            pick with { MileageSourceId = Guid.NewGuid() }, CancellationToken.None));
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(1, await after.WorkMileageCandidates.CountAsync(item => item.WorkId == harness.CaseId
+            && item.SourceKind == "Staff"));
+    }
+
     [Fact]
     public async Task ExplicitlyTypingTheExistingMileageMakesItAStaffValue()
     {
@@ -4618,6 +4755,52 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
         null,
         null,
         null);
+
+    /// <summary>A save that posts a Mileage source line and leaves the box as it opened.</summary>
+    private static SaveCaseWorkspaceRequest PickRequest(
+        Harness harness, long expectedVersion, string leaseToken, string operationKey, Guid? sourceId) =>
+        Request(harness, expectedVersion, leaseToken, operationKey) with
+        {
+            MileageSourceId = sourceId,
+            MileageUnchangedSinceOpen = true,
+            Vehicle = new("AB12 CDE", null, null, new(Harness.FixtureMileage, CaseOdometerUnit.Miles, null), null)
+        };
+
+    /// <summary>A kept, held reading for this car, as a lookup or a document adds one.</summary>
+    private static void AddHeldMileage(
+        PegasusDbContext context, Guid workId, Guid id, MileageCandidateSource source, string sourceIdentity,
+        string occurrence, string dataSourceKind, string dataSourceLabel, long value, DateTimeOffset observedAt)
+    {
+        context.WorkMileageCandidates.Add(new()
+        {
+            Id = id, WorkId = workId, SourceKind = source.ToString(), Rank = WorkMileagePolicy.GetRank(source),
+            SourceIdentity = sourceIdentity, DataSourceKind = dataSourceKind, DataSourceLabel = dataSourceLabel,
+            Occurrence = occurrence, Value = value, Unit = nameof(VehicleMileageUnit.Miles), ObservedAtUtc = observedAt,
+            Qualifier = nameof(MileageCandidateQualifier.Reading), Registration = "AB12CDE",
+            PolicyKey = "mileage-test", PolicyVersion = 1
+        });
+        context.WorkMileageDecisions.Add(new()
+        {
+            Id = Guid.NewGuid(), CandidateId = id, Sequence = 1, CheckOutcome = "Passed",
+            Decision = "Held", DecisionReason = "LowerRank", DecidedAtUtc = observedAt
+        });
+    }
+
+    /// <summary>An intake receipt holding these review fields, under an extraction policy.</summary>
+    private static IntakeReceiptEntity CreationReceipt(
+        InstructionReviewField[] fields, string extractionPolicyKey, long? draftMileage)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new()
+        {
+            Id = Guid.NewGuid(), SourceFileName = "instruction.eml", MediaType = "message/rfc822", SourceLength = 1,
+            SourceHash = new string('1', 64), SourceChannel = "manual_upload", ExternalReceiptToken = "creation-readings",
+            ReceivedAtUtc = now, ProcessedAtUtc = now, SourceReaderKey = "creation-readings", SourceReaderVersion = "1",
+            Decision = "case_created", DecisionReason = "Creation readings fixture.", EvidenceJson = "[]",
+            FieldsJson = EfIntakeReceiptStore.SerializeFields(fields), OcrCandidatesJson = "[]",
+            ExtractionPolicyKey = extractionPolicyKey, InstructionDraft = new() { VehicleMileage = draftMileage }
+        };
+    }
 
     private static SaveCaseWorkspaceRequest Request(
         Harness harness,
