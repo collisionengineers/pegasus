@@ -45,6 +45,20 @@ internal sealed class WorkMileageLedger(
         return new(context, workId, candidates, decisions);
     }
 
+    internal static async Task<WorkMileageLedger> LoadForIdsAsync(
+        PegasusDbContext context, Guid workId, IReadOnlyCollection<Guid> candidateIds, CancellationToken cancellationToken)
+    {
+        var candidates = await context.WorkMileageCandidates.Where(item => candidateIds.Contains(item.Id))
+            .ToListAsync(cancellationToken);
+        candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => candidateIds.Contains(item.Id)
+            && !candidates.Exists(existing => existing.Id == item.Id)));
+        var decisions = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
+            .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
+        decisions.AddRange(context.WorkMileageDecisions.Local.Where(item => candidateIds.Contains(item.CandidateId)
+            && !decisions.Exists(existing => existing.Id == item.Id)));
+        return new(context, workId, candidates, decisions);
+    }
+
     internal static async Task<WorkMileageLedger> LoadStoredDecisionsAsync(
         PegasusDbContext context, Guid workId, List<WorkMileageCandidateEntity> candidates,
         Guid[] candidateIds, CancellationToken cancellationToken)

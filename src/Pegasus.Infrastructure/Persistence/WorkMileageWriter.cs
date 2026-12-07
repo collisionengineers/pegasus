@@ -434,14 +434,9 @@ internal static class WorkMileageWriter
         IReadOnlyCollection<Guid> candidateIds, DateTimeOffset now, CancellationToken cancellationToken)
     {
         if (candidateIds.Count == 0) return false;
-        var candidates = await context.WorkMileageCandidates.Where(item => candidateIds.Contains(item.Id))
-            .ToListAsync(cancellationToken);
-        candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => candidateIds.Contains(item.Id)
-            && !candidates.Exists(existing => existing.Id == item.Id)));
-        var decisions = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
-            .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
-        decisions.AddRange(context.WorkMileageDecisions.Local.Where(item => candidateIds.Contains(item.CandidateId)
-            && !decisions.Exists(existing => existing.Id == item.Id)));
+        var ledger = await WorkMileageLedger.LoadForIdsAsync(context, workId, candidateIds, cancellationToken);
+        var candidates = ledger.Candidates;
+        var decisions = ledger.Decisions;
         var changed = false;
         foreach (var item in candidates.OrderBy(item => item.ObservedAtUtc))
         {
