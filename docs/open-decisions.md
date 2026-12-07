@@ -223,9 +223,9 @@ once its answer is written into the doc that owns it.
   setting on a Claim Source's Contact
   ([contacts and access](product/contacts-and-access.md)).
 - **Decision needed**: the setting's three choices and the line "Audit not
-  produced — {Claim Source} rule (…)"; whether a standalone Audit is limited
-  too (it is not); and that Total loss means the recorded outcome Total loss
-  only.
+  produced — {Claim Source} rule (…)"; and that Total loss means the
+  recorded outcome Total loss only. (Claim Source limits apply to
+  Inspection + Audit Cases only.)
 
 ## Intake: the Principals given a route from their own instructions
 

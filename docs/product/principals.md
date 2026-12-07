@@ -551,12 +551,17 @@ facts are fixed for particular Principals:
 - **OAK.** The placeholder Claim Source "Paul Mandy / instructed garages" is
   inactive. Each Introducer OAK instructions have named is a Claim Source
   linked to OAK, spelt as Oakwood spells it.
-- **PCH.** The contact is "PCH / Connexus". Its rule reads the Repairer
-  iRevolution Repair Network, a Repairer linked to PCH: it copies
+- **PCH.** The contact is "PCH / Connexus". Its repairable rule reads the
+  Repairer iRevolution Repair Network, a Repairer linked to PCH: it copies
   repairs@irevolutionrepairnetwork.co.uk, holds the send until the estimate
   has been checked against the Connexus Repair Rate Card ("Check the
   report's estimate against the Connexus Repair Rate Card.") and adds the
-  Case task to authorise the garage.
+  Case task to authorise the garage. Its second rule withholds
+  repairs@irevolutionrepairnetwork.co.uk from Cc whenever the report
+  reference starts with prefix `a` or `ap` (covering both a standalone
+  Audit's `a.` primary report and its `ap.` second Audit report, as well as
+  an Inspection + Audit Case's `a.` Audit report) or a previous report has
+  been sent for another PCH Case of the same registration.
 - **QCL.** Notes on every Case carry the Quick Reference's Hackney note word
   for word (73% when Hackney is not involved; Hackney must say on every job
   whether the vehicle is in hire and where it is; 74% in hire, 79% not, noted
