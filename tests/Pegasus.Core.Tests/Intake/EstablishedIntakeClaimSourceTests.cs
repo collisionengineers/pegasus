@@ -21,6 +21,9 @@ public sealed class EstablishedIntakeClaimSourceTests
     private static readonly ContactChoice BridgeClaims = Source("Bridge Claims", null, "QDOS");
     private static readonly ContactChoice Bodyshop = Source("M A Bodyshop", null, "OAK");
     private static readonly ContactChoice Recovery = Source("RTA Recovery & Storage", null, "OAK");
+    private static readonly ContactChoice Connexus = Source("Connexus", null, "PCH");
+    private static readonly ContactChoice EnsuranceClaims = Source("Ensurance Claims", "desk@ensurance-claims.example", "PCH");
+    private static readonly ContactChoice Albans = Source("St.Albans Garage", null, "PCH");
     private static readonly ContactChoice Sons = Source("Smith and Sons Limited", null, "OAK");
 
     [Theory]
@@ -174,6 +177,59 @@ public sealed class EstablishedIntakeClaimSourceTests
         Assert.Same(CarClaims, established.ClaimSource);
         Assert.Equal(IntakeClaimSourceOrigin.InstructionText, established.Origin);
         Assert.Null(established.Field);
+    }
+
+    /// <summary>
+    /// A PCH instruction named Connexus and carried the sender's e-mail
+    /// domain (ensurance-claims.co.uk), whose letters read as the linked
+    /// contact "Ensurance Claims": two contacts named, so none was filled.
+    /// An address names no contact; the name beside it still does.
+    /// </summary>
+    [Theory]
+    [InlineData("email", "Introduced by Connexus. Reply to desk@ensurance-claims.co.uk")]
+    [InlineData("web-address", "Introduced by Connexus. See https://www.ensurance-claims.co.uk/claims")]
+    [InlineData("www", "Introduced by Connexus (www.ensurance-claims.co.uk).")]
+    [InlineData("bare-domain", "Introduced by Connexus, ensurance-claims.co.uk")]
+    [InlineData("capitals", "INTRODUCED BY CONNEXUS. DESK@ENSURANCE-CLAIMS.CO.UK")]
+    public void AnAddressInTheTextNamesNoClaimSourceBesideTheOneItNames(string row, string text)
+    {
+        Assert.NotEmpty(row);
+
+        var established = EstablishedIntakeClaimSource.For(
+            [], null, null, [Connexus, EnsuranceClaims], "PCH", text);
+
+        Assert.NotNull(established);
+        Assert.Same(Connexus, established.ClaimSource);
+        Assert.Equal(IntakeClaimSourceOrigin.InstructionText, established.Origin);
+    }
+
+    [Theory]
+    [InlineData("email", "Please reply to desk@ensurance-claims.co.uk")]
+    [InlineData("web-address", "https://www.ensurance-claims.co.uk/claims")]
+    [InlineData("bare-domain", "From ensurance-claims.co.uk.")]
+    public void AnAddressAloneInTheTextNamesNoClaimSource(string row, string text)
+    {
+        Assert.NotEmpty(row);
+
+        Assert.Null(EstablishedIntakeClaimSource.For([], null, null, [EnsuranceClaims], "PCH", text));
+    }
+
+    [Fact]
+    public void AClaimSourceNamedInWordsStillCountsBesideItsOwnAddress()
+    {
+        var established = EstablishedIntakeClaimSource.For(
+            [], null, null, [Connexus, EnsuranceClaims], "PCH", "Ensurance Claims, desk@ensurance-claims.co.uk");
+
+        Assert.Same(EnsuranceClaims, established?.ClaimSource);
+    }
+
+    [Fact]
+    public void ANameWithAStopInItIsNotTakenForAnAddress()
+    {
+        var established = EstablishedIntakeClaimSource.For(
+            [], null, null, [Albans, Connexus], "PCH", "Introduced by St.Albans Garage, desk@st-albans.co.uk");
+
+        Assert.Same(Albans, established?.ClaimSource);
     }
 
     [Fact]

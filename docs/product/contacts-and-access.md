@@ -174,6 +174,13 @@ A name key is a name's letters and digits in capitals, with "&" read as
 Bodyshop" and "MA BODYSHOP LIMITED" share one key, as do "Smith & Sons" and
 "Smith and Sons".
 
+An e-mail address or web address in the text names no contact, in either
+fill: "desk@ensurance-claims.co.uk", "www.ensurance-claims.co.uk" and
+"ensurance-claims.co.uk" are where a business is reached, so they are read
+out of the text before it is compared. A bare address is one ending in
+co.uk, org.uk, uk, com, net, org, eu, ie or info; a name with a stop in it
+("M.a Bodyshop", "St.Albans Garage") is still a name.
+
 Its Repairer is, in order:
 
 1. the active Repairer whose name equals the instruction's repairer name,

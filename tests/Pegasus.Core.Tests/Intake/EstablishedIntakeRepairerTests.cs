@@ -108,6 +108,19 @@ public sealed class EstablishedIntakeRepairerTests
         Assert.Null(established.Field);
     }
 
+    [Theory]
+    [InlineData("email", "At Pro Paint Bodyshop. Reply to desk@quaysidemotors.co.uk")]
+    [InlineData("web-address", "At Pro Paint Bodyshop. See https://www.quaysidemotors.co.uk/")]
+    [InlineData("bare-domain", "At Pro Paint Bodyshop, quaysidemotors.com")]
+    public void AnAddressInTheTextNamesNoRepairerBesideTheOneItNames(string row, string text)
+    {
+        Assert.NotEmpty(row);
+
+        var established = EstablishedIntakeRepairer.For([], [ProPaint, Quayside], "AX", text);
+
+        Assert.Same(ProPaint, established?.Repairer);
+    }
+
     [Fact]
     public void TwoLinkedRepairersTheTextNamesGiveNone()
     {

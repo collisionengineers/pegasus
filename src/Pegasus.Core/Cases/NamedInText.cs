@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Pegasus.Core.Cases;
 
 /// <summary>
@@ -7,9 +9,11 @@ namespace Pegasus.Core.Cases;
 /// <see cref="Compact"/>, where capitals and spaces are ignored, so "Car
 /// Claims" names the contact "CarClaims"; the Claim Source fill in
 /// <see cref="NameKey"/>, which also ignores punctuation, "&amp;"/"and" and
-/// Ltd/Limited. Report sending rules do not read the instruction's text.
+/// Ltd/Limited. Neither reads an e-mail address or a web address in the text
+/// (<see cref="WithoutAddresses"/>). Report sending rules do not read the
+/// instruction's text.
 /// </summary>
-public static class NamedInText
+public static partial class NamedInText
 {
     /// <summary>
     /// The policy identity a contact filled from the instruction's text
@@ -17,8 +21,12 @@ public static class NamedInText
     /// </summary>
     public const string PolicyKey = "intake-contact-named-in-text";
 
-    /// <summary>The version of <see cref="PolicyKey"/>: 2 since the Claim Source fill compares in <see cref="NameKey"/>.</summary>
-    public const int PolicyVersion = 2;
+    /// <summary>
+    /// The version of <see cref="PolicyKey"/>: 2 since the Claim Source fill
+    /// compares in <see cref="NameKey"/>; 3 since an e-mail address or web
+    /// address in the text names no contact.
+    /// </summary>
+    public const int PolicyVersion = 3;
 
     /// <summary>
     /// <paramref name="value"/> without its whitespace and in capitals: the
@@ -28,6 +36,23 @@ public static class NamedInText
     {
         ArgumentNullException.ThrowIfNull(value);
         return string.Concat(value.Where(character => !char.IsWhiteSpace(character))).ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> with its e-mail addresses and web addresses
+    /// replaced by a space: "desk@ensurance-claims.co.uk",
+    /// "https://www.ensurance-claims.co.uk/x", "www.ensurance-claims.co.uk"
+    /// and "ensurance-claims.co.uk" are where a business is reached, not a
+    /// contact the instruction names, but their letters read as one once
+    /// punctuation is ignored. A bare address is one ending in a common
+    /// domain suffix (co.uk, org.uk, uk, com, net, org, eu, ie, info), so a
+    /// name with a stop in it ("M.a Bodyshop", "St.Albans Garage") stays a
+    /// name.
+    /// </summary>
+    public static string WithoutAddresses(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return AddressRegex().Replace(text, " ");
     }
 
     /// <summary>
@@ -82,11 +107,19 @@ public static class NamedInText
             return null;
         }
 
-        var keyedText = key(text);
+        var keyedText = key(WithoutAddresses(text));
         var named = activeContacts
             .Where(contact => contact.IsLinkedTo(principalCode) && Names(keyedText, contact.Name, key))
             .Take(2)
             .ToArray();
         return named.Length == 1 ? named[0] : null;
     }
+
+    [GeneratedRegex(
+        @"[^\s@<>()\[\]""',;:]+@[^\s@<>()\[\]""',;]+\.[A-Za-z]{2,}"
+            + @"|(?:https?://|www\.)[^\s<>()\[\]""',;]+"
+            + @"|(?<![\p{L}\p{N}@.\-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}\-]*[\p{L}\p{N}])?\.)+(?:co\.uk|org\.uk|uk|com|net|org|eu|ie|info)(?![\p{L}\p{N}\-])(?:/[^\s<>()\[\]""',;]*)?",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        100)]
+    private static partial Regex AddressRegex();
 }
