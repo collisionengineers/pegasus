@@ -187,13 +187,13 @@ public sealed record GuideValuationAnswer(
 /// is asked; it is marked answered, with the figures that came back, when
 /// figures come back and released when none do, so only an answer with figures
 /// uses the ask. A claim that is neither (its host stopped mid-ask) lapses at
-/// its expiry. A key is one row, as it has always been: asking it again takes
+/// its expiry. A key is one row: asking it again takes
 /// the row over, which is allowed once a card of the Case for the source and
 /// month holds a later answer and no card of any work still holds it (a card
 /// holds an answer from the moment its fetched figures are saved), so the cards
 /// have moved on, and never for an
 /// answer from before the ledger kept the figures. An answer nobody saved, or
-/// the one the card holds, is not asked again, as before.
+/// the one the card holds, is not asked again.
 /// </summary>
 public interface IGuideValuationFetchLedger
 {

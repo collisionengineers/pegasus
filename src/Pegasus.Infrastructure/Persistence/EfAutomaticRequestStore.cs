@@ -150,14 +150,12 @@ internal sealed class EfAutomaticRequestStore(
                 && item.State == ExternalWorkStatePersistence.Pending);
         // A wait for the Case's files to be read is counted in AttemptCount,
         // which nothing else raises before the request starts.
-        await (isReadingWait
-            ? waiting.ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(item => item.DueAtUtc, dueAtUtc)
-                    .SetProperty(item => item.AttemptCount, item => item.AttemptCount + 1),
-                cancellationToken)
-            : waiting.ExecuteUpdateAsync(
-                setters => setters.SetProperty(item => item.DueAtUtc, dueAtUtc), cancellationToken));
+        var counted = isReadingWait ? 1 : 0;
+        await waiting.ExecuteUpdateAsync(
+            setters => setters
+                .SetProperty(item => item.DueAtUtc, dueAtUtc)
+                .SetProperty(item => item.AttemptCount, item => item.AttemptCount + counted),
+            cancellationToken);
     }
 
     public async Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)

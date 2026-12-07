@@ -403,9 +403,7 @@ public sealed class RunAutomaticRequest(
         // Beginning pinned the work the request is for, which is not always the
         // one readiness was read on: its own facts decide whether it can be asked.
         var begunData = await _caseData.GetAsync(
-            request.CaseId,
-            begunWork == request.CaseId ? CaseWorkSelector.Primary : CaseWorkSelector.Current,
-            cancellationToken);
+            request.CaseId, WorkSelectorOf(request.CaseId, begunWork), cancellationToken);
         if (begunData is null || !AutomaticRequestPolicy.HasFacts(request.Kind, begunData))
         {
             // Processing is never picked again, so the request ends as it does
@@ -421,6 +419,10 @@ public sealed class RunAutomaticRequest(
             request.WorkItemId, outcome, notValuedReason, _timeProvider.GetUtcNow(), cancellationToken);
         return outcome;
     }
+
+    /// <summary>The selector of a work of the Case: the primary work's id is the Case's.</summary>
+    private static CaseWorkSelector WorkSelectorOf(Guid caseId, Guid workId) =>
+        workId == caseId ? CaseWorkSelector.Primary : CaseWorkSelector.Current;
 
     private async Task<(AutomaticRequestOutcome Outcome, GuideValuationNotValuedReason? NotValuedReason)> AskAsync(
         AutomaticRequest request,
@@ -446,9 +448,8 @@ public sealed class RunAutomaticRequest(
                     source,
                     new DateOnly(today.Year, today.Month, 1))
                 {
-                    // The work the request began on, whichever is current now:
-                    // the primary work's id is the Case's.
-                    Work = workId == request.CaseId ? CaseWorkSelector.Primary : CaseWorkSelector.Current,
+                    // The work the request began on, whichever is current now.
+                    Work = WorkSelectorOf(request.CaseId, workId),
                 },
                 cancellationToken);
         }

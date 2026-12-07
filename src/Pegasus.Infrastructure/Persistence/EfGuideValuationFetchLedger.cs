@@ -7,7 +7,7 @@ namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// One paid ask of a guide provider for a Case: its key is unique, so a key
-/// is one row, as it has always been. A row is <c>Asking</c> while its first
+/// is one row. A row is <c>Asking</c> while its first
 /// claim runs and <c>Answered</c> once figures came back, with the figures; an
 /// ask that answered no figures leaves no row. Asking a key again takes its
 /// row over while it stays <c>Answered</c> (its old figures stand until the new
