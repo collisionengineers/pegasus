@@ -4037,8 +4037,8 @@ public sealed class CaseWorkspacePersistenceTests(CaseWorkspaceDatabase database
 
         Assert.Equal(CaseDataSourceKind.VehicleLookup, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
         Assert.Equal(Harness.FixtureMileage, saved.Data.Vehicle.Mileage.Confirmed?.Value);
-        await using var context = await harness.Factory.CreateDbContextAsync();
-        var staff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var staff = await after.WorkMileageCandidates.SingleAsync(item => item.WorkId == harness.CaseId
             && item.SourceKind == "Staff");
         Assert.Equal(lookupId, staff.PickedCandidateId);
         var lines = await harness.DataStore.GetMileageSourcesAsync(harness.CaseId, CaseWorkSelector.Current, default);
