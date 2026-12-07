@@ -747,10 +747,150 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
                     group, "group_processing_incomplete"),
                 CancellationToken.None);
-            Assert.Null(outcome);
+            Assert.True(outcome.Suppressed);
+            Assert.Null(outcome.Result);
         }
 
         await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, groupId);
+    }
+
+    [Fact]
+    public async Task HoldingCallsStayZeroWhenCoverageTimesOutBeforeRetryOrWhenCaseCoverageWinsRaceBeforeUnidentified()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "HD26 ZER", "HOLD-GUARD-01");
+
+        // Part 1: Already-covered no-read manual group hits a transient
+        // TimeoutException during coverage check on attempt 1, then retries on
+        // attempt 2. External Box holding calls (CaseId is null) must stay 0
+        // across both attempts.
+        byte[] photoOne = [.. TinyPngBytes, 71];
+        byte[] photoTwo = [.. TinyPngBytes, 72];
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "hold-1.png", "image/png", photoOne,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+        var c2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c2.AntiforgeryToken, "hold-2.png", "image/png", photoTwo,
+            c2.ExternalReceiptToken, declaredCaseId: caseId));
+
+        var g1Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g1Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g1Form.AntiforgeryToken, g1Form.ExternalReceiptToken,
+            [("hold-1.png", "image/png", photoOne), ("hold-2.png", "image/png", photoTwo)]);
+        var g1Id = Guid.Parse(g1Upload.Location!.OriginalString.Split('/').Last());
+
+        Guid[] g1Staged;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g1Id));
+            g1Staged = group.Members.OrderBy(member => member.Ordinal).Select(member => member.StagedReceiptId).ToArray();
+        }
+
+        // Dispatch both members to ready-to-claim state without processing yet.
+        await using (var dispatchScope = factory.Services.CreateAsyncScope())
+        {
+            var dispatcher = new DispatchPendingIntakeWork(
+                dispatchScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                dispatchScope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+
+        // Attempt 1 on member 0: TrySettleManualUploadAsync throws TimeoutException.
+        var failOnce = new FailFirstSettlementImageIntakeStore(
+            factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            factory.Services.GetRequiredService<TimeProvider>());
+        var holdingSpy = new CountingHoldingCustody(
+            factory.Services.GetRequiredService<ICaseArtifactCustody>());
+
+        await using (var attempt1Scope = factory.Services.CreateAsyncScope())
+        {
+            var processor1 = CreateProcessorWithCustomStoreAndHolding(
+                attempt1Scope.ServiceProvider, failOnce, holdingSpy);
+            var firstOutcome = await processor1.ProcessAsync(g1Staged[0], CancellationToken.None);
+            Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, firstOutcome.Outcome);
+        }
+        Assert.Equal(0, holdingSpy.HoldingCalls);
+        await using (var checkScope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Empty(await checkScope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+
+        // Make retry immediately due and re-dispatch, then run attempt 2.
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == g1Staged[0])
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.DueAtUtc, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        }
+        await using (var dispatchScope = factory.Services.CreateAsyncScope())
+        {
+            var dispatcher = new DispatchPendingIntakeWork(
+                dispatchScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                dispatchScope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+        await using (var attempt2Scope = factory.Services.CreateAsyncScope())
+        {
+            var processor2 = CreateProcessorWithCustomStoreAndHolding(
+                attempt2Scope.ServiceProvider, failOnce, holdingSpy);
+            var secondOutcome = await processor2.ProcessAsync(g1Staged[0], CancellationToken.None);
+            Assert.Equal(QueuedIntakeProcessingOutcome.Completed, secondOutcome.Outcome);
+        }
+        Assert.Equal(0, holdingSpy.HoldingCalls);
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, g1Id);
+
+        // Part 2: Competing Case coverage arrives right before
+        // RegisterUnidentifiedSubmissionGroup runs (escape/Unidentified race).
+        // The guarded Unidentified writer must suppress and discard BEFORE any
+        // external Box holding call starts.
+        byte[] photoThree = [.. TinyPngBytes, 73];
+        byte[] photoFour = [.. TinyPngBytes, 74];
+        var g2Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g2Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g2Form.AntiforgeryToken, g2Form.ExternalReceiptToken,
+            [("race-hold-1.png", "image/png", photoThree), ("race-hold-2.png", "image/png", photoFour)]);
+        var g2Id = Guid.Parse(g2Upload.Location!.OriginalString.Split('/').Last());
+        var g2Member0ReceiptId = await DrainFirstMemberReceiptAsync(factory, g2Id);
+
+        // Now competing Case uploads arrive for both files.
+        var c3 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c3.AntiforgeryToken, "race-hold-1.png", "image/png", photoThree,
+            c3.ExternalReceiptToken, declaredCaseId: caseId));
+        var c4 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c4.AntiforgeryToken, "race-hold-2.png", "image/png", photoFour,
+            c4.ExternalReceiptToken, declaredCaseId: caseId));
+
+        await using (var raceScope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await raceScope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g2Id));
+            var member0 = Assert.IsType<IntakeReceipt>(
+                await raceScope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>().GetAsync(g2Member0ReceiptId));
+            var processIntake = CreateProcessIntakeWithHolding(raceScope.ServiceProvider, holdingSpy);
+            var registerUnidentified = raceScope.ServiceProvider.GetRequiredService<IRegisterUnidentified>();
+            var registered = await new RegisterUnidentifiedSubmissionGroup(processIntake, registerUnidentified)
+                .ExecuteAsync(
+                    group.Channel,
+                    ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                        group, "group_processing_incomplete"),
+                    [member0],
+                    CancellationToken.None);
+            Assert.False(registered);
+        }
+
+        Assert.Equal(0, holdingSpy.HoldingCalls);
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, g2Id);
     }
 
     [Fact]
@@ -972,6 +1112,108 @@ public sealed class GroupedImageIntakeConcurrencyTests
         var origin = await scope.ServiceProvider.GetRequiredService<IImageIntakeOriginResolver>()
             .ResolveOriginAsync(receiptId, CancellationToken.None);
         return Assert.IsType<ImageIntakeOrigin>(origin);
+    }
+
+    private static ProcessIntake CreateProcessIntakeWithHolding(
+        IServiceProvider services,
+        ICaseArtifactCustody custody) =>
+        ActivatorUtilities.CreateInstance<ProcessIntake>(
+            services,
+            new RetainIncomingArtifact(
+                custody,
+                services.GetRequiredService<IIncomingArtifactRetentionStore>()));
+
+    private static ProcessQueuedIntake CreateProcessorWithCustomStoreAndHolding(
+        IServiceProvider services,
+        IImageIntakeStore imageIntakeStore,
+        ICaseArtifactCustody custody)
+    {
+        var processIntake = CreateProcessIntakeWithHolding(services, custody);
+        var automation = ActivatorUtilities.CreateInstance<ImageIntakeAutomation>(
+            services,
+            imageIntakeStore);
+        return ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+            services,
+            processIntake,
+            (IImageIntakeAutomation)automation);
+    }
+
+    private sealed class CountingHoldingCustody(ICaseArtifactCustody inner) : ICaseArtifactCustody
+    {
+        private int holdingCalls;
+
+        public int HoldingCalls => Volatile.Read(ref holdingCalls);
+
+        public Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (request.CaseId is null)
+            {
+                Interlocked.Increment(ref holdingCalls);
+            }
+
+            return inner.RetainAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class FailFirstSettlementImageIntakeStore(
+        IDbContextFactory<PegasusDbContext> contextFactory,
+        TimeProvider timeProvider) : IImageIntakeStore
+    {
+        private readonly EfImageIntakeStore inner = new(contextFactory, timeProvider);
+        private int failedOnce;
+
+        public Task<bool> TrySettleManualUploadAsync(
+            IntakeSourceIdentity sourceIdentity,
+            ActionActor actor,
+            bool requireFullGroupCoverage = false,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref failedOnce, 1) == 0)
+            {
+                throw new TimeoutException("Synthetic SQL timeout during manual duplicate coverage check.");
+            }
+
+            return inner.TrySettleManualUploadAsync(sourceIdentity, actor, requireFullGroupCoverage, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<ImageIntakeSummary>> ListPendingPairingAsync(int maximumItems, Guid? caseId, CancellationToken cancellationToken) =>
+            inner.ListPendingPairingAsync(maximumItems, caseId, cancellationToken);
+        public Task<ImageIntakeOperationReplay?> ProbeRegisterReplayAsync(RegisterImageIntakeRequest request, CancellationToken cancellationToken) =>
+            inner.ProbeRegisterReplayAsync(request, cancellationToken);
+        public Task<ImageIntakeRecord> RegisterAsync(RegisterImageIntakeRequest request, CancellationToken cancellationToken) =>
+            inner.RegisterAsync(request, cancellationToken);
+        public Task<RegisterImageIntakeOutcome> RegisterOrSettleAsync(RegisterImageIntakeRequest request, CancellationToken cancellationToken) =>
+            inner.RegisterOrSettleAsync(request, cancellationToken);
+        public Task EnsureRegisteredReceiptDecisionAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
+            inner.EnsureRegisteredReceiptDecisionAsync(intakeReceiptId, cancellationToken);
+        public Task<ImageIntakeRecord> CorrectRegistrationAsync(CorrectImageIntakeRegistrationRequest request, CancellationToken cancellationToken) =>
+            inner.CorrectRegistrationAsync(request, cancellationToken);
+        public Task<ImageIntakeRecord> MergeAsync(MergeImageInitiatedCaseRequest request, CancellationToken cancellationToken) =>
+            inner.MergeAsync(request, cancellationToken);
+        public Task<ImageIntakeRecord> CloseAsync(CloseImageInitiatedCaseRequest request, CancellationToken cancellationToken) =>
+            inner.CloseAsync(request, cancellationToken);
+        public Task<IReadOnlyList<ImageIntakeSummary>> ListAsync(bool? associated, ImageInitiatedCaseState? state, CancellationToken cancellationToken) =>
+            inner.ListAsync(associated, state, cancellationToken);
+        public Task<ImageIntakeDetail?> GetAsync(Guid id, CancellationToken cancellationToken) =>
+            inner.GetAsync(id, cancellationToken);
+        public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken) =>
+            inner.ExistsAsync(id, cancellationToken);
+        public Task<ImageIntakeDetail?> GetByReferenceAsync(string imageIntakeReference, CancellationToken cancellationToken) =>
+            inner.GetByReferenceAsync(imageIntakeReference, cancellationToken);
+        public Task<ImageIntakeDetail?> GetByOriginReceiptAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
+            inner.GetByOriginReceiptAsync(intakeReceiptId, cancellationToken);
+        public Task<ImageIntakeRecord?> GetRecordByOriginReceiptAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
+            inner.GetRecordByOriginReceiptAsync(intakeReceiptId, cancellationToken);
+        public Task<IReadOnlyList<ImageIntakeSummary>> ListForCaseAsync(Guid caseId, CancellationToken cancellationToken) =>
+            inner.ListForCaseAsync(caseId, cancellationToken);
+        public Task<IReadOnlyList<ImageIntakeSummary>> SearchByRegistrationAsync(string normalizedVehicleRegistration, CancellationToken cancellationToken) =>
+            inner.SearchByRegistrationAsync(normalizedVehicleRegistration, cancellationToken);
+        public Task<IReadOnlyList<ImageIntakeImage>> ListImagesAsync(Guid imageIntakeId, CancellationToken cancellationToken) =>
+            inner.ListImagesAsync(imageIntakeId, cancellationToken);
+        public Task<IReadOnlyDictionary<Guid, IReadOnlyList<ImageIntakeImage>>> ListImagesAsync(IReadOnlyCollection<Guid> imageIntakeIds, CancellationToken cancellationToken) =>
+            inner.ListImagesAsync(imageIntakeIds, cancellationToken);
     }
 
     private sealed class PauseBeforeGroupDiscardFactory(

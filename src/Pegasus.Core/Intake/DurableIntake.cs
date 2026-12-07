@@ -960,11 +960,9 @@ public sealed class ProcessQueuedIntake(
                 // from what this pass read, if the window closes first.
                 return new(QueuedIntakeProcessingOutcome.RetryScheduled, replayImageOutcome);
             }
-            completedReceipt = await RetainHoldingIfRequiredAsync(
-                replayImageOutcome.Receipt, replayPromotion, cancellationToken);
-
-            await SynchronizeUnidentifiedAsync(
-                completedReceipt,
+            completedReceipt = await HoldAndSynchronizeUnidentifiedAsync(
+                replayImageOutcome.Receipt,
+                replayPromotion,
                 replayTriage,
                 replayImageOutcome,
                 cancellationToken);
@@ -1081,15 +1079,12 @@ public sealed class ProcessQueuedIntake(
             }
             processed = imageOutcome.GroupPending || imageOutcome.Suppressed
                 ? imageOutcome.Receipt
-                : await RetainHoldingIfRequiredAsync(imageOutcome.Receipt, promotion, cancellationToken);
-            if (!imageOutcome.GroupPending && !imageOutcome.Suppressed)
-            {
-                await SynchronizeUnidentifiedAsync(
-                    processed,
+                : await HoldAndSynchronizeUnidentifiedAsync(
+                    imageOutcome.Receipt,
+                    promotion,
                     triage,
                     imageOutcome,
                     cancellationToken);
-            }
 
             // A pending image group has its own durable group reconciliation owner.
             // All writes for this evaluation must succeed before acknowledging work.
@@ -1260,17 +1255,35 @@ public sealed class ProcessQueuedIntake(
     }
 
     /// <summary>
-    /// Persists the one holding outcome after destination automation, or resolves
-    /// an existing receipt holding item to its now-established destination.
+    /// Persists the one holding outcome after destination automation and
+    /// synchronizes Unidentified routing. For a manual upload entering an
+    /// Unidentified route, the guarded Unidentified write runs BEFORE any Box
+    /// holding call so a concurrent discard, staff association, or Case upload
+    /// cannot leave duplicate files in Box holding.
     /// </summary>
-    private async Task SynchronizeUnidentifiedAsync(
+    private async Task<IntakeReceipt> HoldAndSynchronizeUnidentifiedAsync(
         IntakeReceipt receipt,
+        AutomaticCaseEvidencePromotionOutcome promotion,
         TriageCreationOutcome triage,
         Pegasus.Core.ImageIntake.ImageIntakeAutomationOutcome imageOutcome,
         CancellationToken cancellationToken)
     {
         if (imageOutcome.UnidentifiedGroup is { } unidentifiedGroup && registerUnidentified is not null)
         {
+            if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload)
+            {
+                var members = (imageOutcome.GroupReading?.Receipts ?? [])
+                    .Where(member => member.Id != receipt.Id)
+                    .Prepend(receipt);
+                await new RegisterUnidentifiedSubmissionGroup(processIntake, registerUnidentified).ExecuteAsync(
+                    receipt.SourceIdentity.Channel,
+                    unidentifiedGroup,
+                    members,
+                    cancellationToken);
+                return receipt;
+            }
+
+            receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
             // The caller has already held this receipt; its siblings are held
             // from the receipts the automation pass read.
             await new RegisterUnidentifiedSubmissionGroup(processIntake, registerUnidentified).ExecuteAsync(
@@ -1278,7 +1291,7 @@ public sealed class ProcessQueuedIntake(
                 unidentifiedGroup,
                 (imageOutcome.GroupReading?.Receipts ?? []).Where(member => member.Id != receipt.Id),
                 cancellationToken);
-            return;
+            return receipt;
         }
 
         // A receipt that already has its Case — a declared destination the
@@ -1294,19 +1307,30 @@ public sealed class ProcessQueuedIntake(
             && !(ProcessIntake.IsTriageRequest(receipt)
                 && triage is not TriageCreationOutcome.NotQualifying))
         {
+            if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload)
+            {
+                var attempt = await registerUnidentified.ExecuteIfEligibleAsync(
+                    ProcessIntake.BuildUnidentifiedRegistrationRequest(receipt),
+                    cancellationToken);
+                return attempt.Suppressed
+                    ? receipt
+                    : await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
+            }
+
+            receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
             await registerUnidentified.ExecuteIfEligibleAsync(
                 ProcessIntake.BuildUnidentifiedRegistrationRequest(receipt),
                 cancellationToken);
-
-            return;
+            return receipt;
         }
 
-        if (unidentifiedDestinations is null)
+        receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
+        if (unidentifiedDestinations is not null)
         {
-            return;
+            await unidentifiedDestinations.SynchronizeForReceiptAsync(receipt, cancellationToken);
         }
 
-        await unidentifiedDestinations.SynchronizeForReceiptAsync(receipt, cancellationToken);
+        return receipt;
     }
 
     /// <summary>

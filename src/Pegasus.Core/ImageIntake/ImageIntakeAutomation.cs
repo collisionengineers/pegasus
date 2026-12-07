@@ -198,9 +198,14 @@ public sealed class ImageIntakeAutomation(
                 VrmRecognitionOutcomeKind.TechnicalFailure
                 or VrmRecognitionOutcomeKind.Unavailable))
         {
-            if (await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken))
+            var settlement = await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken);
+            if (settlement == ManualSettlementCheck.Settled)
             {
                 return new(receipt, Suppressed: true);
+            }
+            if (settlement == ManualSettlementCheck.Deferred)
+            {
+                return new(receipt, GroupPending: true);
             }
             // A single PDF can carry several photographs. A readable plate
             // on one does not make a failed recognition on another harmless:
@@ -212,9 +217,14 @@ public sealed class ImageIntakeAutomation(
         var confidentRegistrations = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(suggestions);
         if (confidentRegistrations.Length > VrmRecognitionProvisionalBar.RequiredDistinctRegistrations)
         {
-            if (await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken))
+            var settlement = await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken);
+            if (settlement == ManualSettlementCheck.Settled)
             {
                 return new(receipt, Suppressed: true);
+            }
+            if (settlement == ManualSettlementCheck.Deferred)
+            {
+                return new(receipt, GroupPending: true);
             }
             // A standalone PDF is still a set of photographs. Conflicting
             // confident reads must be visible as an identification conflict,
@@ -225,9 +235,14 @@ public sealed class ImageIntakeAutomation(
         if (confidentRegistrations.Length
             != VrmRecognitionProvisionalBar.RequiredDistinctRegistrations)
         {
-            if (await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken))
+            var settlement = await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken);
+            if (settlement == ManualSettlementCheck.Settled)
             {
                 return new(receipt, Suppressed: true);
+            }
+            if (settlement == ManualSettlementCheck.Deferred)
+            {
+                return new(receipt, GroupPending: true);
             }
             return new(receipt);
         }
@@ -436,10 +451,17 @@ public sealed class ImageIntakeAutomation(
                 cancellationToken);
             if (memberReceipt is null)
             {
-                if (group.Channel == IntakeSourceChannel.ManualUpload
-                    && await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: true, cancellationToken))
+                if (group.Channel == IntakeSourceChannel.ManualUpload)
                 {
-                    return new(receipt, Suppressed: true);
+                    var settlement = await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: true, cancellationToken);
+                    if (settlement == ManualSettlementCheck.Settled)
+                    {
+                        return new(receipt, Suppressed: true);
+                    }
+                    if (settlement == ManualSettlementCheck.Deferred)
+                    {
+                        return new(receipt, GroupPending: true);
+                    }
                 }
 
                 return new(receipt, GroupPending: true, GroupReading: new(group, receipts, members[(index + 1)..]));
@@ -523,10 +545,17 @@ public sealed class ImageIntakeAutomation(
         if (routing.Decision is ImageIntakeGroupRoutingDecision.WaitingForMembers
             or ImageIntakeGroupRoutingDecision.WaitingForRecognition)
         {
-            if (group.Channel == IntakeSourceChannel.ManualUpload
-                && await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: true, cancellationToken))
+            if (group.Channel == IntakeSourceChannel.ManualUpload)
             {
-                return new(receipt, Suppressed: true);
+                var settlement = await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: true, cancellationToken);
+                if (settlement == ManualSettlementCheck.Settled)
+                {
+                    return new(receipt, Suppressed: true);
+                }
+                if (settlement == ManualSettlementCheck.Deferred)
+                {
+                    return new(receipt, GroupPending: true);
+                }
             }
 
             // Recognition has not finished for every member yet. Retriable,
@@ -547,10 +576,17 @@ public sealed class ImageIntakeAutomation(
             or ImageIntakeGroupRoutingDecision.TechnicalFailure
             || routing.NormalizedRegistration is null)
         {
-            if (group.Channel == IntakeSourceChannel.ManualUpload
-                && await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken))
+            if (group.Channel == IntakeSourceChannel.ManualUpload)
             {
-                return new(receipt, Suppressed: true);
+                var settlement = await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken);
+                if (settlement == ManualSettlementCheck.Settled)
+                {
+                    return new(receipt, Suppressed: true);
+                }
+                if (settlement == ManualSettlementCheck.Deferred)
+                {
+                    return new(receipt, GroupPending: true);
+                }
             }
 
             // No accepted VRM is available for ImageIntake registration. This
@@ -609,14 +645,29 @@ public sealed class ImageIntakeAutomation(
     /// matched at its settle with its Principal and typed date, which this
     /// path does not see, so it registers and its record pairs by those.
     /// </remarks>
-    private async Task<bool> TrySettleManualUploadAsync(
+    private enum ManualSettlementCheck
+    {
+        NotCovered,
+        Settled,
+        Deferred
+    }
+
+    /// <summary>
+    /// Runs the duplicate/discard/staff-decision settlement check for a manual
+    /// upload. Never treats a failed check as "not covered": transient
+    /// failures propagate so the work item or sweep retries without holding in
+    /// Box or registering Unidentified, and non-transient recoverable failures
+    /// defer cleanly without a group reading so the escape window cannot hold
+    /// or allocate a U-reference either.
+    /// </summary>
+    private async Task<ManualSettlementCheck> TrySettleManualUploadAsync(
         IntakeReceipt receipt,
         bool requireFullGroupCoverage,
         CancellationToken cancellationToken)
     {
         if (receipt.SourceIdentity.Channel != IntakeSourceChannel.ManualUpload)
         {
-            return false;
+            return ManualSettlementCheck.NotCovered;
         }
 
         try
@@ -625,11 +676,17 @@ public sealed class ImageIntakeAutomation(
                 receipt.SourceIdentity,
                 ActionActor.SystemWorker(ActorId),
                 requireFullGroupCoverage,
-                cancellationToken);
+                cancellationToken)
+                ? ManualSettlementCheck.Settled
+                : ManualSettlementCheck.NotCovered;
+        }
+        catch (Exception exception) when (IntakeExceptionPolicy.IsTransientFailure(exception))
+        {
+            throw;
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            return false;
+            return ManualSettlementCheck.Deferred;
         }
     }
 

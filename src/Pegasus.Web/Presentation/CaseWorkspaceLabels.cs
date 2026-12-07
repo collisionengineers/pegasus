@@ -96,7 +96,7 @@ public static class CaseWorkspaceLabels
         public const string Details = "Details";
         public const string ReturnToReview = "Return to Review";
         public const string ReturnToEngineer = "Return to Engineer";
-        /// <summary>Draft Case-page banner wording for matching unassigned Vehicle images (pending operator approval).</summary>
+        /// <summary>Case-page banner wording for matching unassigned Vehicle images.</summary>
         public const string MatchingUnassignedVehicleImages =
             "Unassigned vehicle images match this registration — Review and link to this Case.";
         // The garage authorisation milestone of a Garage authorisation and

@@ -1912,6 +1912,17 @@ public sealed class AutomaticImageIntakeTests
             CancellationToken cancellationToken) =>
             Task.FromResult<ImageIntakeOperationReplay?>(null);
 
+        public Func<IntakeSourceIdentity, bool, Task<bool>>? OnTrySettleManualUpload { get; set; }
+
+        public Task<bool> TrySettleManualUploadAsync(
+            IntakeSourceIdentity sourceIdentity,
+            ActionActor actor,
+            bool requireFullGroupCoverage = false,
+            CancellationToken cancellationToken = default) =>
+            OnTrySettleManualUpload is null
+                ? Task.FromResult(false)
+                : OnTrySettleManualUpload(sourceIdentity, requireFullGroupCoverage);
+
         public Task<ImageIntakeRecord> RegisterAsync(
             RegisterImageIntakeRequest request,
             CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -2222,6 +2233,61 @@ public sealed class AutomaticImageIntakeTests
         Assert.Equal(1, register.Calls);
     }
 
+    [Fact]
+    public async Task CoverageTimeoutOrFailureNeverFallsThroughToHoldingOrUnidentified()
+    {
+        // A transient TimeoutException during duplicate coverage check must
+        // propagate so ProcessQueuedIntake retries without holding in Box or
+        // registering Unidentified; a non-transient recoverable failure must
+        // defer as GroupPending without a GroupReading (blocking escape too).
+        var groupHarness = new GroupHarness(memberCount: 2);
+        groupHarness.Engine.Enqueue(NoReadableResult());
+        groupHarness.Engine.Enqueue(NoReadableResult());
+        groupHarness.ImageIntakeQueries.OnTrySettleManualUpload =
+            (_, _) => Task.FromException<bool>(new TimeoutException("Synthetic SQL timeout."));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => groupHarness.ApplyAsync(triggerOrdinal: 0));
+
+        groupHarness.ImageIntakeQueries.OnTrySettleManualUpload =
+            (_, _) => Task.FromException<bool>(new InvalidOperationException("Synthetic store error."));
+        var deferredGroup = await groupHarness.ApplyAsync(triggerOrdinal: 0);
+        Assert.True(deferredGroup.GroupPending);
+        Assert.Null(deferredGroup.GroupReading);
+        Assert.Null(deferredGroup.UnidentifiedGroup);
+
+        var singleHarness = new Harness(sourceChannel: IntakeSourceChannel.ManualUpload);
+        singleHarness.Engine.Enqueue(NoReadableResult());
+        singleHarness.ImageIntakeQueries.OnTrySettleManualUpload =
+            (_, _) => Task.FromException<bool>(new TimeoutException("Synthetic SQL timeout."));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => singleHarness.ApplyAsync());
+
+        singleHarness.ImageIntakeQueries.OnTrySettleManualUpload =
+            (_, _) => Task.FromException<bool>(new InvalidOperationException("Synthetic store error."));
+        var deferredSingle = await singleHarness.ApplyAsync();
+        Assert.True(deferredSingle.GroupPending);
+        Assert.Null(deferredSingle.UnidentifiedGroup);
+    }
+
+    [Fact]
+    public async Task SuppressedUnidentifiedWriteSkipsBoxHoldingForManualGroup()
+    {
+        var harness = new GroupHarness(memberCount: 2, sourceChannel: IntakeSourceChannel.ManualUpload);
+        var probe = new HoldingProbe(harness);
+        var group = harness.GroupStore.Group!;
+        var register = new SuppressingRegisterUnidentified();
+
+        var registered = await new RegisterUnidentifiedSubmissionGroup(probe.ProcessIntake, register).ExecuteAsync(
+            group.Channel,
+            ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(group, "group_processing_incomplete"),
+            harness.Receipts,
+            CancellationToken.None);
+
+        Assert.False(registered);
+        Assert.Equal(1, register.Calls);
+        Assert.Empty(probe.Held);
+    }
+
     /// <summary>
     /// A photo link's group is never Unidentified: handed to the
     /// hold owner it holds nothing and registers nothing.
@@ -2450,6 +2516,24 @@ public sealed class AutomaticImageIntakeTests
         public ProcessIntake ProcessIntake { get; }
 
         public List<IntakeSourceIdentity> Held { get; } = [];
+    }
+
+    private sealed class SuppressingRegisterUnidentified : Pegasus.Core.Intake.Unidentified.IRegisterUnidentified
+    {
+        public int Calls { get; private set; }
+
+        public Task<Pegasus.Core.Intake.Unidentified.UnidentifiedRegisterResult> ExecuteAsync(
+            Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<Pegasus.Core.Intake.Unidentified.UnidentifiedRegistrationAttempt> ExecuteIfEligibleAsync(
+            Pegasus.Core.Intake.Unidentified.RegisterUnidentifiedRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new Pegasus.Core.Intake.Unidentified.UnidentifiedRegistrationAttempt(null, Suppressed: true));
+        }
     }
 
     private sealed class CountingRegisterUnidentified : Pegasus.Core.Intake.Unidentified.IRegisterUnidentified

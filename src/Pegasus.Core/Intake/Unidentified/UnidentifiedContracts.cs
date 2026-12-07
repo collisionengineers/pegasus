@@ -304,6 +304,10 @@ public sealed record UnidentifiedResolveResult(UnidentifiedItem Item, Unidentifi
 
 public sealed record UnidentifiedReopenResult(UnidentifiedItem Item, UnidentifiedHistoryEntry History, bool IsReplay);
 
+public sealed record UnidentifiedRegistrationAttempt(
+    UnidentifiedRegisterResult? Result,
+    bool Suppressed = false);
+
 public interface IUnidentifiedStore
 {
     Task<UnidentifiedRegisterResult> RegisterAsync(
@@ -314,12 +318,13 @@ public interface IUnidentifiedStore
     /// Registers the Unidentified item unless its origin is a manual upload
     /// submission group that is already discarded, staff-touched, or superseded
     /// by an existing non-archived Case (discarding the group when fully
-    /// covered and returning null without allocating a U-reference).
+    /// covered and returning <c>Suppressed: true</c> without allocating a
+    /// U-reference).
     /// </summary>
-    async Task<UnidentifiedRegisterResult?> RegisterIfEligibleAsync(
+    async Task<UnidentifiedRegistrationAttempt> RegisterIfEligibleAsync(
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default) =>
-        await RegisterAsync(request, cancellationToken);
+        new(await RegisterAsync(request, cancellationToken));
 
     Task<UnidentifiedResolveResult> ResolveAsync(
         ResolveUnidentifiedRequest request,
@@ -511,10 +516,10 @@ public interface IRegisterUnidentified
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default);
 
-    async Task<UnidentifiedRegisterResult?> ExecuteIfEligibleAsync(
+    async Task<UnidentifiedRegistrationAttempt> ExecuteIfEligibleAsync(
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default) =>
-        await ExecuteAsync(request, cancellationToken);
+        new(await ExecuteAsync(request, cancellationToken));
 }
 
 public interface IResolveUnidentified
@@ -534,7 +539,7 @@ public sealed class RegisterUnidentified(IUnidentifiedStore store) : IRegisterUn
         return await store.RegisterAsync(request, cancellationToken);
     }
 
-    public async Task<UnidentifiedRegisterResult?> ExecuteIfEligibleAsync(
+    public async Task<UnidentifiedRegistrationAttempt> ExecuteIfEligibleAsync(
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default)
     {

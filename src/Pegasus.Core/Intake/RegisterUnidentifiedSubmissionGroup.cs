@@ -37,6 +37,30 @@ public sealed class RegisterUnidentifiedSubmissionGroup(
             return false;
         }
 
+        if (channel == IntakeSourceChannel.ManualUpload)
+        {
+            // For manual uploads, the guarded Unidentified write runs BEFORE
+            // any Box holding call: a concurrent discard, staff decision, or
+            // Case upload settles the group without uploading duplicates to
+            // Box holding. If holding fails afterwards, a retry replays the
+            // already-committed Unidentified item idempotently and finishes
+            // holding.
+            if ((await registerUnidentified.ExecuteIfEligibleAsync(request, cancellationToken)).Suppressed)
+            {
+                return false;
+            }
+
+            foreach (var member in members)
+            {
+                if (ProcessIntake.RequiresHolding(member, AutomaticCaseEvidencePromotionOutcome.NotApplicable))
+                {
+                    await processIntake.HoldAssetsAsync(member, cancellationToken);
+                }
+            }
+
+            return true;
+        }
+
         foreach (var member in members)
         {
             if (ProcessIntake.RequiresHolding(member, AutomaticCaseEvidencePromotionOutcome.NotApplicable))
@@ -45,6 +69,6 @@ public sealed class RegisterUnidentifiedSubmissionGroup(
             }
         }
 
-        return await registerUnidentified.ExecuteIfEligibleAsync(request, cancellationToken) is not null;
+        return !(await registerUnidentified.ExecuteIfEligibleAsync(request, cancellationToken)).Suppressed;
     }
 }

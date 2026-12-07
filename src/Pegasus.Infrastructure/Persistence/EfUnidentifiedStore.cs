@@ -32,7 +32,7 @@ public sealed class EfUnidentifiedStore(
         return result;
     }
 
-    public async Task<UnidentifiedRegisterResult?> RegisterIfEligibleAsync(
+    public async Task<UnidentifiedRegistrationAttempt> RegisterIfEligibleAsync(
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -71,17 +71,42 @@ public sealed class EfUnidentifiedStore(
 
         if (manualGroupId is null)
         {
-            return await RegisterAsync(request, cancellationToken);
+            return new(await RegisterAsync(request, cancellationToken));
         }
 
         // Serializable: rechecks discard, staff association, and Case-side
         // coverage under the submission group's lock before locking
         // UnidentifiedSequences so a competing discard, staff decision, or
-        // Case upload cannot lose a race to U-reference allocation.
+        // Case upload cannot lose a race to U-reference allocation. An
+        // existing Unidentified row for this operation or origin replays
+        // cleanly so a retry after a transient Box holding failure completes
+        // holding without allocating a second U-reference.
         await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
         await context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [IntakeSubmissionGroups] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {manualGroupId.Value}",
             cancellationToken);
+        var existingByOp = await context.Set<UnidentifiedItemEntity>().SingleOrDefaultAsync(
+            item => item.RegistrationOperationKey == operationKey, cancellationToken);
+        if (existingByOp is not null)
+        {
+            EnsureRegistrationReplay(existingByOp, request);
+            return new(new(Map(existingByOp), true));
+        }
+
+        var originKind = request.Origin.Kind.ToString();
+        var existingByOrigin = await context.Set<UnidentifiedItemEntity>().SingleOrDefaultAsync(
+            item => item.OriginKind == originKind && item.OriginId == request.Origin.Id,
+            cancellationToken);
+        if (existingByOrigin is not null)
+        {
+            if (!string.Equals(existingByOrigin.RegistrationFingerprint, fingerprint, StringComparison.Ordinal))
+            {
+                throw new UnidentifiedOperationConflictException();
+            }
+
+            return new(new(Map(existingByOrigin), true));
+        }
+
         var lockedGroup = await context.IntakeSubmissionGroups
             .Include(item => item.Members)
             .SingleOrDefaultAsync(item => item.Id == manualGroupId.Value, cancellationToken);
@@ -101,12 +126,12 @@ public sealed class EfUnidentifiedStore(
             {
                 await context.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
-                return null;
+                return new(null, Suppressed: true);
             }
 
             if (settlement == EfImageIntakeStore.ManualGroupSettlementOutcome.Suppressed)
             {
-                return null;
+                return new(null, Suppressed: true);
             }
         }
 
@@ -118,7 +143,7 @@ public sealed class EfUnidentifiedStore(
             await transaction.CommitAsync(cancellationToken);
         }
 
-        return result;
+        return new(result);
     }
 
     private static async Task<UnidentifiedRegisterResult> RegisterInTransactionAsync(

@@ -76,6 +76,7 @@ public sealed partial class DetailsModel(
     IHostApplicationLifetime hostLifetime,
     IInspectionAddressChoicesQueries inspectionAddressChoicesQueries,
     IContactDirectoryQueries contactDirectory,
+    IImageIntakeQueries imageIntakeQueries,
     IReadImageTagVocabulary readImageTagVocabulary,
     IListCaseValuations listCaseValuations,
     IDescribeCaseEditAuthorityHolder describeEditAuthorityHolder,
