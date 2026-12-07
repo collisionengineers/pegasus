@@ -102,9 +102,12 @@ public static partial class DocumentMileage
     /// <summary>
     /// The text an instruction reader stores for a mileage line, from the
     /// figure it matched (<paramref name="value"/>, with its unit) and the rest
-    /// of that line. After any spaces, tabs, pipes and colons, a qualifier the
-    /// shared rule names (estimated, extrapolated, researched, or "Not
-    /// Viewed") that starts the rest is stored with the figure, so the figure
+    /// of that line. After any spaces, tabs, pipes, colons and opening
+    /// brackets, a qualifier the shared rule names (estimated, extrapolated,
+    /// researched, or "Not Viewed") that starts the rest and ends what is said
+    /// about the figure (only the end of the line, closing punctuation or a
+    /// column boundary follows it: another word or a colon makes it a label,
+    /// as in "Estimated Repair Cost: 1,200") is stored with the figure, so the figure
     /// does not parse and fills nothing, and the Create Case list judges it by
     /// <see cref="ReadPrinted"/>. Anything else after the figure (nothing,
     /// "Viewed", "Provided by", another column, a date, any other wording) is
@@ -114,7 +117,7 @@ public static partial class DocumentMileage
     {
         var rest = restOfLine ?? string.Empty;
         var start = 0;
-        while (start < rest.Length && (char.IsWhiteSpace(rest[start]) || rest[start] is '|' or ':'))
+        while (start < rest.Length && (char.IsWhiteSpace(rest[start]) || rest[start] is '|' or ':' or '(' or '['))
         {
             start++;
         }
@@ -193,7 +196,8 @@ public static partial class DocumentMileage
     private static partial Regex TrailingUnitRegex();
 
     [GeneratedRegex(
-        @"\G(?:not\s+viewed\b|(?:" + ExtrapolatedStem + "|" + ResearchedStem + "|" + EstimatedStem + @")[a-z]*)",
+        @"\G(?:not\s+viewed\b|(?:" + ExtrapolatedStem + "|" + ResearchedStem + "|" + EstimatedStem + @")[a-z]*)"
+            + @"(?=[)\].,;!]*(?:\s*$|[\t|]|\s{2,}))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 100)]
     private static partial Regex LeadingQualifierRegex();
 

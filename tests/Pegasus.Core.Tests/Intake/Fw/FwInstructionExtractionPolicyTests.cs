@@ -176,12 +176,16 @@ public sealed class FwInstructionExtractionPolicyTests
     [InlineData("  ", "Extrapolated", "Extrapolated")]
     [InlineData("\t", "Extrapolated", "Extrapolated")]
     [InlineData(" : ", "Extrapolated", "Extrapolated")]
-    [InlineData(" ", "researched on the MOT website", "researched")]
-    [InlineData("  ", "researched on the MOT website", "researched")]
-    [InlineData("\t", "researched on the MOT website", "researched")]
-    [InlineData(" : ", "researched on the MOT website", "researched")]
+    [InlineData(" ", "researched", "researched")]
+    [InlineData("  ", "researched", "researched")]
+    [InlineData("\t", "researched", "researched")]
+    [InlineData(" : ", "researched", "researched")]
     [InlineData(" ", "Not Viewed", "Not Viewed")]
     [InlineData("  ", "Not Viewed", "Not Viewed")]
+    [InlineData(" (", "estimated)", "estimated")]
+    [InlineData(" [", "Extrapolated]", "Extrapolated")]
+    [InlineData("\t", "estimated\tRepair cost: 1,200", "estimated")]
+    [InlineData(" ", "estimated.", "estimated")]
     public void AQualifierRightAfterAPrintedMileageIsKeptAndNeverFills(
         string separator, string wording, string kept)
     {
@@ -214,6 +218,10 @@ public sealed class FwInstructionExtractionPolicyTests
     [InlineData("Mileage: 45000 Colour: Red", "45000")]
     [InlineData("Mileage: 45000    Colour: Red", "45000")]
     [InlineData("Mileage: 45000 12/05/2026", "45000")]
+    [InlineData("Mileage: 45000 Estimated Repair Cost: 1,200", "45000")]
+    [InlineData("Mileage: 45000 Estimate No: 123", "45000")]
+    [InlineData("Mileage: 45000 Research: 3 hours", "45000")]
+    [InlineData("Mileage: 48,000 km researched on the MOT website", "48,000 km")]
     [InlineData("Mileage: 45000 | Date: 12 May 2026", "45000")]
     public void AnythingElseAfterAPrintedMileageStaysThePlainFigureItAlwaysWas(string line, string stored)
     {

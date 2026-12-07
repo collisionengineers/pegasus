@@ -266,11 +266,13 @@ A figure on a report's mileage line (a recognised engineer report, or a
   `kms` or kilometres is kept as kilometres
   ([principals](principals.md#mileage-where-it-is-and-how-it-is-identified)).
   An FW or QC Law instruction's Mileage line applies the rule in part: a
-  figure immediately followed (after spaces, tabs, pipes or colons) by
-  "estimated", "extrapolated", "researched" or "Not Viewed" is stored with that
-  word, fills nothing and, for the first three, is listed with its word; any
-  other text after the figure (nothing, "Viewed", "Provided by", another
-  column, a date, other wording) leaves it stored and filled as the plain
+  figure immediately followed (after spaces, tabs, pipes, colons or an opening
+  bracket) by "estimated", "extrapolated", "researched" or "Not Viewed", with
+  nothing after that word but the end of the line, closing punctuation or a
+  column boundary, is stored with that word, fills nothing and, for the first
+  three, is listed with its word; any other text after the figure (nothing,
+  "Viewed", "Provided by", another column or a label such as "Estimated Repair
+  Cost:", a date, other wording) leaves it stored and filled as the plain
   figure it always was.
 Our own reports are never read back as a source: no report signature
   recognises them, and a QDOS instruction that carries one takes no mileage
