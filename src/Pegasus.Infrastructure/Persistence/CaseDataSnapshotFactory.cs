@@ -5,6 +5,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
+using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -219,7 +220,7 @@ internal static class CaseDataSnapshotFactory
         var registrations = fields.Where(item => item.ToCaseDataFieldName() == CaseDataFieldNames.VehicleRegistration)
             .SelectMany(item => item.Candidates)
             .Where(candidate => string.Equals($"{candidate.Source}:{candidate.SourceLabel}", mileageSourceLabel, StringComparison.Ordinal))
-            .Select(candidate => string.Concat(candidate.Value.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant())
+            .Select(candidate => WorkMileagePolicy.NormalizeRegistration(candidate.Value)!)
             .Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         return registrations.Length == 1 ? registrations[0] : null;
     }

@@ -56,7 +56,7 @@ public static class MotMileagePackage
 
         return (!offered && (registration is null || candidate.Source == MileageCandidateSource.Staff))
             || string.IsNullOrWhiteSpace(candidate.Registration)
-            || string.Equals(string.Concat(candidate.Registration.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant(),
+            || string.Equals(WorkMileagePolicy.NormalizeRegistration(candidate.Registration),
                 registration, StringComparison.Ordinal);
     }
 

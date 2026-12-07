@@ -16,9 +16,10 @@ internal sealed class WorkMileageLedger(
     internal List<WorkMileageCandidateEntity> Candidates { get; } = candidates;
 
     internal static async Task<List<WorkMileageCandidateEntity>> LoadCandidatesAsync(
-        PegasusDbContext context, Guid workId, bool ordered, CancellationToken cancellationToken)
+        PegasusDbContext context, Guid workId, bool ordered, CancellationToken cancellationToken, bool tracked = false)
     {
-        var query = context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId);
+        var query = context.WorkMileageCandidates.Where(item => item.WorkId == workId);
+        if (!tracked) query = query.AsNoTracking();
         if (ordered) query = query.OrderBy(item => item.ObservedAtUtc).ThenBy(item => item.Id);
         var candidates = await query.ToListAsync(cancellationToken);
         candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => item.WorkId == workId
@@ -44,6 +45,39 @@ internal sealed class WorkMileageLedger(
         return new(context, workId, candidates, decisions);
     }
 
+    internal static async Task<WorkMileageLedger> LoadForIdsAsync(
+        PegasusDbContext context, Guid workId, IReadOnlyCollection<Guid> candidateIds, CancellationToken cancellationToken)
+    {
+        var candidates = await context.WorkMileageCandidates.Where(item => candidateIds.Contains(item.Id))
+            .ToListAsync(cancellationToken);
+        candidates.AddRange(context.WorkMileageCandidates.Local.Where(item => candidateIds.Contains(item.Id)
+            && !candidates.Exists(existing => existing.Id == item.Id)));
+        var decisions = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
+            .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
+        decisions.AddRange(context.WorkMileageDecisions.Local.Where(item => candidateIds.Contains(item.CandidateId)
+            && !decisions.Exists(existing => existing.Id == item.Id)));
+        return new(context, workId, candidates, decisions);
+    }
+
+    internal static async Task<WorkMileageLedger> LoadStoredDecisionsAsync(
+        PegasusDbContext context, Guid workId, List<WorkMileageCandidateEntity> candidates,
+        Guid[] candidateIds, CancellationToken cancellationToken)
+    {
+        List<WorkMileageDecisionEntity> decisions = candidateIds.Length == 0 ? []
+            : await context.WorkMileageDecisions.AsNoTracking()
+                .Where(item => candidateIds.Contains(item.CandidateId))
+                .OrderByDescending(item => item.Sequence).ToListAsync(cancellationToken);
+        return new(context, workId, candidates, decisions);
+    }
+
+    internal WorkMileageDecisionEntity? LatestStoredOrLocal(Guid candidateId)
+    {
+        var stored = decisions.Find(item => item.CandidateId == candidateId);
+        var local = context.WorkMileageDecisions.Local.Where(item => item.CandidateId == candidateId)
+            .OrderByDescending(item => item.Sequence).FirstOrDefault();
+        return local is not null && (stored is null || local.Sequence > stored.Sequence) ? local : stored;
+    }
+
     // Snapshot copies read committed source rows only, in the original query order.
     internal static async Task<WorkMileageLedger> LoadPersistedAsync(
         PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
@@ -62,6 +96,15 @@ internal sealed class WorkMileageLedger(
     // Some decisions are made against a fixed snapshot, even as new rows are staged.
     internal void StageCandidate(WorkMileageCandidateEntity candidate) => context.WorkMileageCandidates.Add(candidate);
     internal void StageDecision(WorkMileageDecisionEntity decision) => context.WorkMileageDecisions.Add(decision);
+
+    internal static WorkMileageCandidate? Rebuild(WorkMileageCandidateEntity row, WorkMileageDecisionEntity decision)
+    {
+        if (!Enum.TryParse<MileageCandidateSource>(row.SourceKind, out var source)
+            || !Enum.TryParse<MileageCandidateQualifier>(row.Qualifier, out var qualifier)
+            || !Enum.TryParse<MileageCheckOutcome>(decision.CheckOutcome, out var check)) return null;
+        return new(row.Id, source, row.Value, WorkMileageWriter.ParseUnit(row.Unit), row.ObservedAtUtc,
+            row.Registration, qualifier, check, row.ArrivedWithInstruction);
+    }
 
     internal WorkMileageDecisionEntity? Latest(Guid candidateId) => decisions
         .Where(item => item.CandidateId == candidateId)
@@ -135,7 +178,8 @@ internal sealed class WorkMileageLedger(
 
     internal static async Task RecordStaffActionAsync(
         PegasusDbContext context, CaseDataSnapshotEntity snapshot,
-        Pegasus.Core.Identity.ActionActor actor, string operationKey, DateTimeOffset now, CancellationToken cancellationToken)
+        Pegasus.Core.Identity.ActionActor actor, string operationKey, DateTimeOffset now, CancellationToken cancellationToken,
+        Guid? pickedCandidateId = null)
     {
         var field = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var value = field is not null && long.TryParse(field.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
