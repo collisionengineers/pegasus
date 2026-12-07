@@ -800,6 +800,23 @@ public sealed class DispatchPendingIntakeWork(
 }
 
 /// <summary>
+/// Records the cause when <see cref="ProcessQueuedIntake"/> catches a
+/// transient failure and schedules a retry or fails once retries are
+/// exhausted.
+/// </summary>
+public interface IIntakeProcessingFailureLog
+{
+    void TransientFailure(
+        Guid stagedReceiptId,
+        Guid workItemId,
+        int attemptCount,
+        int maxAttempts,
+        string failureCode,
+        bool terminal,
+        Exception exception);
+}
+
+/// <summary>
 /// One staged receipt's durable processing entry point. The interface exists
 /// so <see cref="ReconcileGroupedImageIntake"/> can re-drive an
 /// already-completed receipt (the safe replay branch of
@@ -833,7 +850,8 @@ public sealed class ProcessQueuedIntake(
     ICaseStaffNotifier? caseNotifier = null,
     PromoteAssociatedIntakeCaseEvidence? promoteAssociatedCaseEvidence = null,
     IIntakeMutationStore? mutationStore = null,
-    PhotoCapture.IPhotoCaptureStore? photoCaptures = null) : IProcessQueuedIntake
+    PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
+    IIntakeProcessingFailureLog? failureLog = null) : IProcessQueuedIntake
 {
     private const string SystemActor = "system-worker:intake-processing";
 
@@ -1106,7 +1124,16 @@ public sealed class ProcessQueuedIntake(
         catch (Exception exception) when (IntakeExceptionPolicy.IsTransientFailure(exception))
         {
             var terminal = workItem.AttemptCount >= RetryDelays.Length;
-            await FailProcessingAsync(workItem, terminal, TransientFailureCode(exception), cancellationToken);
+            var transientCode = TransientFailureCode(exception);
+            failureLog?.TransientFailure(
+                workItem.StagedReceiptId,
+                workItem.Id,
+                workItem.AttemptCount,
+                RetryDelays.Length,
+                transientCode,
+                terminal,
+                exception);
+            await FailProcessingAsync(workItem, terminal, transientCode, cancellationToken);
             return new(terminal ? QueuedIntakeProcessingOutcome.Failed : QueuedIntakeProcessingOutcome.RetryScheduled);
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))

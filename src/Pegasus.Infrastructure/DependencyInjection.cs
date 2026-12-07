@@ -119,6 +119,8 @@ public static class DependencyInjection
         services.AddScoped<IActionHistoryWriter>(provider => provider.GetRequiredService<EfIdentityAuditStore>());
         services.AddScoped<EfIntakeWorkStore>();
         services.AddScoped<IIntakeWorkStore>(provider => provider.GetRequiredService<EfIntakeWorkStore>());
+        services.AddSingleton<IIntakeProcessingFailureLog>(provider => new IntakeProcessingFailureLog(
+            provider.GetService<ILogger<IntakeProcessingFailureLog>>() ?? NullLogger<IntakeProcessingFailureLog>.Instance));
         services.AddScoped<IStagedArtifactAuthority>(provider => provider.GetRequiredService<EfIntakeWorkStore>());
         services.AddScoped<DispatchPendingIntakeWork>();
         services.AddScoped<ICommittedIntakeWorkPublisher>(provider => provider.GetRequiredService<DispatchPendingIntakeWork>());
