@@ -274,8 +274,9 @@ and other Case work.
   `pegasus_report_action`, `pegasus_report_send` and the two report wording
   tools take `work`: `current` (the default, the Audit once a Case has one),
   or the first report's own key, `inspection` on an Inspection + Audit Case
-  and `primary` on a standalone Audit Case that has its second Audit. The
-  other type's key is refused.
+  and `primary` on a standalone Audit Case that has its second Audit. Any
+  other value is refused, naming the Case's own two, and
+  `unlink_sent_evidence` takes `current` only.
 - There is no export tool and no document archive; export is a staff act. A
   Case is never deleted.
 - Tools take staff and Sign-off Engineers by id; `pegasus_vocabulary_get`

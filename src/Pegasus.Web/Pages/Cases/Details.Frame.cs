@@ -438,8 +438,7 @@ public sealed partial class DetailsModel
             OpenTasks.Count > 0,
             details.AuditLimit,
             nextReportIsInitial: NextReportIsInitial,
-            takeoverTask: details.TakeoverTask,
-            suggestsCreateAudit: SuggestsCreateAudit);
+            takeoverTask: details.TakeoverTask);
         return next is { Blocker: not null } && AssessmentIsReadOnly
             ? new(CaseWorkspaceLabels.Report.NotReady, "report")
             : next;

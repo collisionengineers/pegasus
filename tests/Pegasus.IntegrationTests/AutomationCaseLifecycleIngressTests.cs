@@ -533,6 +533,110 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(sha256, approval.GetProperty("artifactSha256").GetString());
     }
 
+    /// <summary>
+    /// Unlinking has no work of its own. Naming the primary report of a Case
+    /// that has its Audit is refused, so neither report's Sent evidence goes.
+    /// </summary>
+    [Fact]
+    public async Task UnlinkingNamedForThePrimaryReportLeavesBothReportsSentEvidence()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory, caseType: CaseType.InspectionAndAudit);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        await EnsureInReviewAsync(mcpFactory, client, token, caseId);
+        var engineerId = await SeedEngineerAsync(mcpFactory, "unlink-engineer");
+        using (var assigned = await PostMcpAsync(client, token, ToolCallPayload(24, "pegasus_case_action", new
+        {
+            caseId,
+            expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId),
+            operationKey = "mcp:unlink-assign",
+            action = "assign_engineer",
+            engineerId,
+        })))
+        {
+            await ReadStructuredContentAsync(assigned);
+        }
+        using (var created = await PostMcpAsync(client, token, ToolCallPayload(25, "pegasus_case_action", new
+        {
+            caseId,
+            expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId),
+            operationKey = "mcp:unlink-create-audit",
+            action = "create_audit",
+        })))
+        {
+            await ReadStructuredContentAsync(created);
+        }
+
+        var primaryEvidence = Guid.NewGuid();
+        var auditEvidence = Guid.NewGuid();
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        db.CaseReportSentEvidence.AddRange(
+            LinkedSentEvidence(primaryEvidence, caseId),
+            LinkedSentEvidence(auditEvidence, caseId));
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE CaseWorks SET ReportSentEvidenceId = {primaryEvidence} WHERE Id = {caseId}");
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE CaseWorkflows SET ReportSentEvidenceId = {auditEvidence} WHERE CaseId = {caseId}");
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(26, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = version,
+            operationKey = "mcp:unlink-primary",
+            action = "unlink_sent_evidence",
+            work = "inspection",
+            reason = "Linked in error.",
+        })))
+        {
+            Assert.Contains(
+                "unlink_sent_evidence acts on the current work only.",
+                await ReadErrorTextAsync(refused),
+                StringComparison.Ordinal);
+        }
+
+        Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+        var workflow = await db.CaseWorkflows.AsNoTracking().SingleAsync(row => row.CaseId == caseId);
+        Assert.Equal(auditEvidence, workflow.ReportSentEvidenceId);
+        Assert.Null(workflow.EditLeaseHolder);
+        var primary = await db.CaseWorks.AsNoTracking().SingleAsync(row => row.Id == caseId);
+        Assert.Equal(primaryEvidence, primary.ReportSentEvidenceId);
+    }
+
+    private static CaseReportSentEvidenceEntity LinkedSentEvidence(Guid evidenceId, Guid caseId)
+    {
+        var sentAtUtc = DateTimeOffset.UtcNow.AddDays(-1);
+        return new()
+        {
+            Id = evidenceId,
+            CaseId = caseId,
+            MailboxIdentity = "instructions@collisionengineers.co.uk",
+            SentFolderIdentity = "sent-items",
+            ImmutableItemIdentity = $"item-{evidenceId:N}",
+            InternetMessageIdentity = $"message-{evidenceId:N}",
+            ConversationIdentity = $"conversation-{evidenceId:N}",
+            ReplyChainIdentity = $"reply-chain-{evidenceId:N}",
+            SourceOccurrenceIdentity = $"occurrence-{evidenceId:N}",
+            SourceSha256 = new string('d', 64),
+            MimeSha256 = new string('e', 64),
+            SentAtUtc = sentAtUtc,
+            DiscoveredAtUtc = sentAtUtc,
+            DiscoveredByKind = nameof(ActorKind.SystemWorker),
+            DiscoveredBySubjectId = "approved-mailbox-evidence-ingestion",
+            RetentionOperationKey = $"retain-{evidenceId:N}",
+            RetentionRequestHash = new string('f', 64),
+            LinkedAtUtc = sentAtUtc,
+            LinkedByKind = nameof(ActorKind.SystemWorker),
+            LinkedBySubjectId = "approved-mailbox-sent-poll",
+            LinkedByRolesJson = "[]"
+        };
+    }
+
     [Fact]
     public async Task ImageTagThroughDocumentActionIsAppliedAndRemovedAsTheAutomationActor()
     {

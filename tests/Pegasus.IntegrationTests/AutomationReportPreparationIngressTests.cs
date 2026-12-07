@@ -148,6 +148,10 @@ public sealed class AutomationReportPreparationIngressTests
         {
             Assert.Contains("The work must be current or inspection.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_report_wording_get", new { caseId, work = "other" })))
+        {
+            Assert.Contains("The work must be current or inspection.", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
 
         // An unknown key and a key named twice are refused before any lease.
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_report_wording_save", new

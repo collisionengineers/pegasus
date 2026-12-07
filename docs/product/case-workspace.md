@@ -132,9 +132,8 @@ report's own, a Held Case included; otherwise the first that applies:
    be stored" while it files to Box. It reads Generate initial report while
    the report the Case would make next is an
    [initial report](reports-and-sending.md#the-initial-report).
-8. Stored, not sent: on an Inspection + Audit Case with no Audit, or where
-   [Create audit is suggested](cases.md#create-audit), Create audit with Send
-   report beside it; otherwise Send report, which reads Send
+8. Stored, not sent: on an Inspection + Audit Case with no Audit, Create
+   audit with Send report beside it; otherwise Send report, which reads Send
    initial report while the stored report is one. While editing
    Send report opens its dialog; reading, it jumps to Report. Where the
    Case's Claim Source withholds the Audit ([cases](cases.md#create-audit)),
@@ -144,10 +143,10 @@ report's own, a Held Case included; otherwise the first that applies:
 9. Once a send is accepted (Pegasus's own send record, not the Sent poll):
    none.
 
-- A suggested Create audit is the same control, with no words of its own.
-  While the step is anything else, a blocker included, or there is none, it
-  stands beside that step; it is never drawn twice and never on the primary
-  view.
+- [Create audit suggested](cases.md#create-audit) is the same control, with
+  no words of its own. While the step is anything else (a blocker, or a
+  standalone Audit's Send report), or there is none, it stands beside that
+  step; it is never drawn twice and never on the primary view.
 - A requirement or blocker step shows what is missing, its source and why,
   with one control to where it is cleared. A blocker naming one field
   outlines it and focuses it while editing.

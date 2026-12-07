@@ -59,8 +59,7 @@ public static class CaseNextAction
     /// 2026). With Engineer, while the report is not ready, it names the first
     /// blocker at the section that clears it, and at the Report section when
     /// that blocker has none, and carries that blocker. Once the report is
-    /// stored, an Inspection + Audit Case without its Audit, or a Case for which
-    /// Core suggests Create audit, offers Create audit
+    /// stored, an Inspection + Audit Case without its Audit offers Create audit
     /// with Send report beside it, until the report is sent (operator, 5
     /// November 2026); any other Case sends the report. On a Garage
     /// authorisation and invoice Audit the generate and send steps name the
@@ -72,7 +71,6 @@ public static class CaseNextAction
     /// Current work row.
     /// </summary>
     /// <param name="caseType">The Case's type: Create audit follows the stored report of an Inspection + Audit Case.</param>
-    /// <param name="suggestsCreateAudit">Core's suggestion (<see cref="AuditPolicy.ShouldSuggestCreateAudit(CaseSectionFrame)"/>): Create audit then follows a standalone Audit's stored report too.</param>
     /// <param name="works">The Case's works; null reads as the primary work alone.</param>
     /// <param name="firstRequirement">The first outstanding requirement's words, if any; read in Not ready only.</param>
     /// <param name="reportBlockers">The report readiness items; empty when the report is ready or its readiness was not read.</param>
@@ -106,8 +104,7 @@ public static class CaseNextAction
         CaseAuditLimit? auditLimit = null,
         bool nextReportIsInitial = false,
         CaseOpenTask? takeoverTask = null,
-        IReadOnlyList<ValuationSource>? valuationsToAskAgain = null,
-        bool suggestsCreateAudit = false)
+        IReadOnlyList<ValuationSource>? valuationsToAskAgain = null)
     {
         var step = StepOf(
             workflow,
@@ -121,8 +118,7 @@ public static class CaseNextAction
             hasOpenTasks,
             auditLimit,
             nextReportIsInitial,
-            takeoverTask,
-            suggestsCreateAudit);
+            takeoverTask);
         return step is not null && valuationsToAskAgain is { Count: > 0 }
             ? step with { ValuationsToAskAgain = valuationsToAskAgain }
             : step;
@@ -140,8 +136,7 @@ public static class CaseNextAction
         bool hasOpenTasks,
         CaseAuditLimit? auditLimit,
         bool nextReportIsInitial,
-        CaseOpenTask? takeoverTask,
-        bool suggestsCreateAudit)
+        CaseOpenTask? takeoverTask)
     {
         ArgumentNullException.ThrowIfNull(workflow);
         ArgumentNullException.ThrowIfNull(reportBlockers);
@@ -181,11 +176,12 @@ public static class CaseNextAction
                 nextReportIsInitial)
             ?? (workflow.ReportSentEvidence is not null || reportSent
                 ? AfterTheSend(hasOpenTasks)
-                : AuditStep(workflow, caseType, works, auditLimit, suggestsCreateAudit, DeliveryStep(currentReport)));
+                : AuditStep(workflow, caseType, works, auditLimit, DeliveryStep(currentReport)));
     }
 
     /// <summary>
-    /// Whether Create audit is drawn beside the step because Core suggests it:
+    /// Whether Create audit is drawn beside the step because Core suggests it
+    /// (<see cref="AuditPolicy.ShouldSuggestCreateAudit(CaseSectionFrame)"/>):
     /// whatever the step, a blocker among them, and with no step at all, unless
     /// the step already is Create audit.
     /// </summary>
@@ -333,8 +329,9 @@ public static class CaseNextAction
 
     // What follows the stored, unsent report of an Inspection + Audit Case that
     // has no Audit yet: Create audit, with Send report beside it for a Case
-    // that needs no Audit (operator, 5 November 2026). A standalone Audit Case
-    // does so only where Core suggests its Audit. A Case without an
+    // that needs no Audit (operator, 5 November 2026). A standalone Audit
+    // Case sends its report: Create audit reaches it only as Core's suggestion
+    // beside the step (SuggestsBeside). A Case without an
     // Engineer is handed on first (BeforeTheReport). Any other Case sends its
     // report, and one whose Claim Source withholds the Audit says so beneath.
     private static CaseNextActionStep AuditStep(
@@ -342,10 +339,9 @@ public static class CaseNextAction
         CaseType caseType,
         CaseWorkSet? works,
         CaseAuditLimit? limit,
-        bool suggested,
         CaseNextActionStep delivery)
     {
-        if (caseType != CaseType.InspectionAndAudit && !suggested)
+        if (caseType != CaseType.InspectionAndAudit)
         {
             return delivery;
         }

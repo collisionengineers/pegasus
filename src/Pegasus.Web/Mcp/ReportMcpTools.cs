@@ -118,6 +118,8 @@ internal sealed class ReportMcpTools(
     internal const string WorkDescription =
         "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection + Audit Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
 
+    private const string UnlinkCurrentWorkOnly = "unlink_sent_evidence acts on the current work only.";
+
     private static readonly string[] Actions =
     [
         "generate_report", "generate_repair_spec", "generate_image_pack",
@@ -199,7 +201,7 @@ internal sealed class ReportMcpTools(
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same outcome without rendering again.")] string operationKey,
         [Description("The act: generate_report, generate_repair_spec, generate_image_pack, record_approval, link_sent_evidence or unlink_sent_evidence.")] string action,
-        [Description(WorkDescription + " unlink_sent_evidence acts on the current work only.")] string? work = null,
+        [Description(WorkDescription + " " + UnlinkCurrentWorkOnly)] string? work = null,
         [Description("generate_repair_spec and generate_image_pack: the confirmed generation the companion document extends; omit for the work's current generation.")] Guid? generationId = null,
         [Description("record_approval: the stored generated artifact approved (pegasus_report_list).")] Guid? artifactId = null,
         [Description("link_sent_evidence: the retained report-Sent evidence to link; unlink_sent_evidence: the linked evidence, defaulting to the one linked now.")] Guid? evidenceId = null,
@@ -220,6 +222,12 @@ internal sealed class ReportMcpTools(
                     throw new McpException("The action must be one of: " + string.Join(", ", Actions) + ".");
                 }
                 var (selector, _) = await ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                // Unlinking has no work of its own: refused before the current
+                // work's evidence is read or a lease is taken.
+                if (verb == "unlink_sent_evidence" && selector != CaseWorkSelector.Current)
+                {
+                    throw new McpException(UnlinkCurrentWorkOnly);
+                }
                 var result = verb switch
                 {
                     "generate_report" => await GenerateAsync(
@@ -476,10 +484,6 @@ internal sealed class ReportMcpTools(
         if (named is null or "" or "current")
         {
             return (CaseWorkSelector.Current, "current");
-        }
-        if (named is not (DetailsModel.InspectionViewKey or DetailsModel.PrimaryViewKey))
-        {
-            throw new McpException("The work must be current or inspection.");
         }
         var header = await getCaseHeader.ExecuteAsync(new(caseId, actor), cancellationToken)
             ?? throw new McpException("The case was not found.");

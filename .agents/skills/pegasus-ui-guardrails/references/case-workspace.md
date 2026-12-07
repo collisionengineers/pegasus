@@ -69,10 +69,10 @@ first report's: the Inspection, or a standalone Audit Case's first Audit.
 - The Next action is the viewed work's: the primary view states
   that report's own step and lists its blockers, nothing once a send of that report
   is accepted; the Audit view states the Audit's. Once the report is stored and unsent on an
-  Inspection + Audit Case with no Audit, or where Core suggests the Audit, the step is Create
-  audit with the Actions menu's own control (`data-dialog-open` or the `.menu-gated` span with
-  its reason) and Send report beside it. Send report ends at the accepted send (Submitted), not
-  at the observed Sent item.
+  Inspection + Audit Case with no Audit, the step is Create audit with the Actions menu's own
+  control (`data-dialog-open` or the `.menu-gated` span with its reason) and Send report beside
+  it. A standalone Audit's step stays Send report, suggested or not. Send report ends at the
+  accepted send (Submitted), not at the observed Sent item.
 - A suggested Create audit (`AuditPolicy.ShouldSuggestCreateAudit`) adds no words, card or
   highlight: where the step is anything else, or there is none, the same control stands beside it
   (`data-next-audit-suggestion`). Draw it once, never on the primary view, and never decide the
