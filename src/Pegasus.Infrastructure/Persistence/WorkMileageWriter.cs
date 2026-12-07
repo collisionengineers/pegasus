@@ -340,7 +340,7 @@ internal static class WorkMileageWriter
         void ClearSystem(string name, string type)
         {
             var confirmed = fields.SingleOrDefault(item => item.FieldName == name && item.ValueKind == CaseDataCodes.Confirmed);
-            if (name == CaseDataFieldNames.VehicleMileageUnit && confirmed is not null && IsStaffConfirmed(confirmed))
+            if (confirmed is not null && IsStaffConfirmed(confirmed))
             {
                 return;
             }
