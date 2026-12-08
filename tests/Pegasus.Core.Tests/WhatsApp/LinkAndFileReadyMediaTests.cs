@@ -17,11 +17,11 @@ namespace Pegasus.Core.Tests.WhatsApp;
 public sealed class LinkAndFileReadyMediaTests
 {
     private static readonly Guid CaseId = new("00000000-0000-0000-0000-00000000000a");
-    private static readonly Guid Pdf = new("00000000-0000-0000-0000-0000000000101");
-    private static readonly Guid Photo = new("00000000-0000-0000-0000-0000000000102");
-    private static readonly Guid Uncollected = new("00000000-0000-0000-0000-0000000000103");
-    private static readonly Guid OffCase = new("00000000-0000-0000-0000-0000000000104");
-    private static readonly Guid FiledBefore = new("00000000-0000-0000-0000-0000000000105");
+    private static readonly Guid Pdf = new("00000000-0000-0000-0000-000000000101");
+    private static readonly Guid Photo = new("00000000-0000-0000-0000-000000000102");
+    private static readonly Guid Uncollected = new("00000000-0000-0000-0000-000000000103");
+    private static readonly Guid OffCase = new("00000000-0000-0000-0000-000000000104");
+    private static readonly Guid FiledBefore = new("00000000-0000-0000-0000-000000000105");
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
     private static readonly byte[] Content = [1, 2, 3];
     private const string Token = "lease-token-from-the-page";
