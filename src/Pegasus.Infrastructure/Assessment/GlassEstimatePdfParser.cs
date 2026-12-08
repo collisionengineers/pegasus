@@ -462,6 +462,7 @@ internal static class GlassEstimatePdfParser
             {
                 if (totals.Count != 0 || rows.Count != 0
                     || totalHours is not 0m || totalLabour is not 0m || totalMaterial is not 0m
+                    || sundryItems is > 0m
                     || vat is not 0m || vatPercent is null || net is not null || gross is not null
                     || LastAmount(row) != 0m)
                 {
@@ -698,7 +699,7 @@ internal static class GlassEstimatePdfParser
                 if (registration is null || vin is null || date is null || database is null
                     || unitDivisor is null || !pounds || totalHours is not 0m || totalLabour is not 0m
                     || totalMaterial is not 0m || vat is not 0m || vatPercent is null || totals.Count != 0
-                    || rows.Count != 0 || parts.Count != 0 || partsTotal is > 0m
+                    || rows.Count != 0 || parts.Count != 0 || partsTotal is > 0m || sundryItems is > 0m
                     || !emptyAdditionalFields || !emptyPartIndex)
                 {
                     throw Reject("The source identity, units or complete tables are missing");

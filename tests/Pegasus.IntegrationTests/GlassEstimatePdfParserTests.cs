@@ -1608,6 +1608,15 @@ public sealed class GlassEstimateEmptySheetParserTests
     }
 
     [Fact]
+    public void ANonzeroSundryAmountRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(sundryItems: 37.27m)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AZeroPartsAppendixTotalWithoutRowsKeepsTheEmptySheet()
     {
         var parsed = new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalParts: 0m));
@@ -1634,7 +1643,8 @@ public sealed class GlassEstimateEmptySheetParserTests
         bool duplicateTotalLabour = false,
         bool includePartIndex = true,
         decimal? totalParts = null,
-        bool includePricedPart = false)
+        bool includePricedPart = false,
+        decimal? sundryItems = null)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -1663,6 +1673,11 @@ public sealed class GlassEstimateEmptySheetParserTests
         }
 
         Put((28, "Summary"), (230, "Labour rate"), (349, "Labour costs"));
+        if (sundryItems is { } sundryAmount)
+        {
+            Put((28, "Sundry items"), (91, "(2.00"), (119, "%)"),
+                (529, sundryAmount.ToString("0.00", CultureInfo.InvariantCulture)));
+        }
         Put((28, "Total Labour"), (393, "0.00"), (463, "0.00"));
         if (duplicateTotalLabour) Put((28, "Total Labour"), (393, "0.00"), (463, "0.00"));
         if (includeTotalMaterial) Put((28, "Total Material"), (533, "0.00"));
