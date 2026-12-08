@@ -8,7 +8,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// Keeps on a message's Case link the Case file its file became. It is set
 /// once; the same value again is a no-op and a different one is refused. A
 /// chase or a query made from a message is kept on its link by the command
-/// that made it, in that command's own transaction (WhatsAppCaseLinkClaims).
+/// that made it, in that command's own transaction (EfWhatsAppCaseActionLocks).
 /// </summary>
 internal sealed class EfWhatsAppCaseActionLinks(IDbContextFactory<PegasusDbContext> contextFactory)
     : IWhatsAppCaseActionLinks
