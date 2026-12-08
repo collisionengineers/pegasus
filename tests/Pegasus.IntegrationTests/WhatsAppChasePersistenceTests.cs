@@ -64,11 +64,11 @@ public sealed class WhatsAppChasePersistenceTests
         Assert.Equal(chaseId, (await LinkOfAsync(database, caseId, talk))!.CaseManualChaseId);
 
         // A message whose link ended has no link to keep a chase: refused, nothing saved.
-        var third = await store.ClaimAsync(new(caseId, 1, Staff, "claim-wa-chase-3"), CancellationToken.None);
+        // The refused chase left the current edit lease active.
         Assert.Equal(
             WhatsAppCaseLinkError.LinkNotFound,
             (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(
-                () => chase.ExecuteAsync(Record(third, "wa-chase-3", gone), CancellationToken.None))).Error);
+                () => chase.ExecuteAsync(Record(again, "wa-chase-3", gone), CancellationToken.None))).Error);
         Assert.Single(await ChaseIdsAsync(database, caseId));
         Assert.Equal(1, await HistoryCountAsync(database));
         Assert.Equal(1L, await database.ScalarAsync<long>($"SELECT Version FROM CaseDueWork WHERE CaseId = '{caseId:D}'"));
