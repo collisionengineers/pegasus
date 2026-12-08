@@ -373,11 +373,11 @@ public sealed class IndexModel(
         return RedirectToCurrent();
     }
 
-    private async Task<bool> AreSelectedChatMessagesAsync(ActionActor actor, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    private async Task<bool> AreSelectedChatMessagesAsync(ActionActor actor, Guid[] ids, CancellationToken cancellationToken)
     {
-        if (ChatId is null || ChatId == Guid.Empty || ids.Count == 0) return false;
+        if (ChatId is null || ChatId == Guid.Empty || ids.Length == 0) return false;
         var found = await readChats.ActionTargetsAsync(actor, ids, cancellationToken);
-        return found.Count == ids.Count && found.All(item => item.ChatId == ChatId);
+        return found.Count == ids.Length && found.All(item => item.ChatId == ChatId);
     }
 
     public async Task<IActionResult> OnPostMarkMessagesAsync(
@@ -1349,7 +1349,7 @@ public sealed class IndexModel(
         bool isWarning,
         string noticeText,
         Guid? retryCaseId,
-        IReadOnlyList<Guid> retryIds,
+        List<Guid> retryIds,
         CancellationToken cancellationToken)
     {
         var serializedRetry = retryCaseId is not null && retryIds.Count > 0
@@ -1397,7 +1397,7 @@ public sealed class IndexModel(
     {
         if (exception is CaseEditLeaseConflictException)
         {
-            var frame = await getCasePageFrame.ExecuteAsync(new GetCaseQuery(caseId, actor), cancellationToken);
+            var frame = await getCasePageFrame.ExecuteAsync(new GetCaseSectionQuery(caseId, actor), cancellationToken);
             if (frame?.ActiveEditLease is { } activeLease)
             {
                 var isSelf = CaseEditAuthority.IsHolder(activeLease.HolderKind, activeLease.Holder, actor);
@@ -1430,7 +1430,7 @@ public sealed class IndexModel(
         || string.Equals(message, RecordManualCaseChase.NoDueWorkRefusal, StringComparison.Ordinal)
         || string.Equals(message, RecordManualCaseChase.NotScheduledRefusal, StringComparison.Ordinal);
 
-    private static IReadOnlyList<Guid> ParseRetryIds(string? raw)
+    private static List<Guid> ParseRetryIds(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {
