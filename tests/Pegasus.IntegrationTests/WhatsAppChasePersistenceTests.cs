@@ -83,6 +83,42 @@ public sealed class WhatsAppChasePersistenceTests
     }
 
     [Fact]
+    public async Task TheSameKeyThroughTheWhatsAppCommandReplaysTheChaseAndAnotherKeyIsRefused()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await SeedScheduledDueWorkAsync(database, caseId);
+        await ApplyAsync(database, Outbound("talk", At, "Chasing the garage"));
+        var talk = await MessageIdAsync(database, "talk");
+        await LinkAsync(database, caseId, talk);
+        var store = new EfCaseWorkflowStore(Factory(database), new FixedTime(At));
+        var command = new RecordWhatsAppCaseChase(
+            new EfWhatsAppCaseActionLinks(Factory(database)),
+            new RecordManualCaseChase(store, store, new FixedTime(At)));
+        var lease = await store.ClaimAsync(new(caseId, 0, Staff, "claim-wa-command"), CancellationToken.None);
+        var chase = new ManualChaseRecord(caseId, lease.Version, lease.Token, Staff, "wa-command-1", "Phone", "Oakwood", At, "Spoke to the garage");
+
+        // The command refuses nothing itself for a chase already kept: the same key is the store's replay.
+        var first = await command.ExecuteAsync(new(talk, chase), CancellationToken.None);
+        var again = await command.ExecuteAsync(new(talk, chase), CancellationToken.None);
+
+        Assert.Equal(first, again);
+        Assert.Single(await ChaseIdsAsync(database, caseId));
+        Assert.Equal(1, await HistoryCountAsync(database));
+        Assert.NotNull((await LinkOfAsync(database, caseId, talk))!.CaseManualChaseId);
+
+        // Another key reaches the lock and is refused: the link keeps the first.
+        var next = await store.ClaimAsync(new(caseId, 1, Staff, "claim-wa-command-2"), CancellationToken.None);
+        Assert.Equal(
+            WhatsAppCaseLinkError.AlreadyRecorded,
+            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(
+                new(talk, chase with { OperationKey = "wa-command-2", ExpectedCaseVersion = next.Version, EditLeaseToken = next.Token }),
+                CancellationToken.None))).Error);
+        Assert.Single(await ChaseIdsAsync(database, caseId));
+        Assert.Equal(1, await HistoryCountAsync(database));
+    }
+
+    [Fact]
     public async Task AMessageRevokedAfterThePageReadItRefusesTheChaseAndAdvancesNothing()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
