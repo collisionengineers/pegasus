@@ -27,6 +27,23 @@ internal sealed class EfWhatsAppPartyFillStore(
 {
     public const string EventType = "whatsapp_party_filled";
 
+    /// <summary>
+    /// Whether the contact is linked to the Principal, read under an update
+    /// lock held until the caller's transaction ends: a delete of the link
+    /// made while the fill runs waits for the fill to commit.
+    /// </summary>
+    internal static Task<bool> HoldsPrincipalLinkAsync(
+        PegasusDbContext context,
+        Guid organizationId,
+        Guid principalId,
+        CancellationToken cancellationToken) =>
+        context.Set<ContactPrincipalLinkEntity>()
+            .FromSqlInterpolated(
+                $@"SELECT * FROM [ContactPrincipalLinks] WITH (UPDLOCK, HOLDLOCK)
+                   WHERE [OrganizationId] = {organizationId} AND [PrincipalId] = {principalId}")
+            .AsNoTracking()
+            .AnyAsync(cancellationToken);
+
     private const string ClaimSourceRole = "claim_source";
     private const string RepairerRole = "repairer";
 
@@ -169,12 +186,12 @@ internal sealed class EfWhatsAppPartyFillStore(
         }
 
         // A Claim Source linked to the Case's Principal when the candidates were
-        // read may have lost the link since: the write rechecks it, under the
-        // workflow lock, and writes nothing. A Repairer needs no link.
+        // read may have lost the link since. The write holds that exact link
+        // row until it commits, so a contact administrator's delete of the
+        // link waits for the fill that read it, and a link already gone writes
+        // nothing. A Repairer needs no link.
         if (fill.Role == WhatsAppPartyRole.ClaimSource
-            && !await context.Set<ContactPrincipalLinkEntity>().AsNoTracking().AnyAsync(
-                item => item.OrganizationId == organization.Id && item.PrincipalId == workflow.Case.PrincipalId,
-                cancellationToken))
+            && !await HoldsPrincipalLinkAsync(context, organization.Id, workflow.Case.PrincipalId, cancellationToken))
         {
             return false;
         }

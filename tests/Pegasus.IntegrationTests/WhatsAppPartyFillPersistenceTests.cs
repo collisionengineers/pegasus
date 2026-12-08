@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Pegasus.Core.Cases;
@@ -176,6 +177,42 @@ public sealed class WhatsAppPartyFillPersistenceTests
         await LinkToCasesPrincipalAsync(database, insurer);
         Assert.True(await store.FillAsync(new(caseId, WhatsAppPartyRole.ClaimSource, insurer), At, CancellationToken.None));
         Assert.Equal(insurer.ToString("D"), await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceId));
+    }
+
+    /// <summary>
+    /// The write holds the Claim Source's link row until it commits: a contact
+    /// administrator's delete of the link, made while the fill is writing,
+    /// waits for the fill rather than overtaking it.
+    /// </summary>
+    [Fact]
+    public async Task AFillHoldsTheClaimSourcesPrincipalLinkUntilItCommits()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var insurer = await AddContactAsync(database, "Hallam Claims", "claim_source");
+        await LinkToCasesPrincipalAsync(database, insurer);
+        var principalId = await database.ScalarAsync<Guid>(
+            $"SELECT TOP 1 PrincipalId FROM ContactPrincipalLinks WHERE OrganizationId = '{insurer:D}'");
+
+        await using var filling = await database.CreateContextAsync();
+        await using var transaction = await filling.Database.BeginTransactionAsync(CancellationToken.None);
+        Assert.True(await EfWhatsAppPartyFillStore.HoldsPrincipalLinkAsync(
+            filling, insurer, principalId, CancellationToken.None));
+
+        // The administrator's delete waits on the held row: under a short
+        // command timeout it does not get through while the fill holds it.
+        await using (var administrator = await database.CreateContextAsync())
+        {
+            administrator.Database.SetCommandTimeout(TimeSpan.FromSeconds(3));
+            await Assert.ThrowsAnyAsync<SqlException>(() =>
+                administrator.Database.ExecuteSqlAsync($"DELETE FROM ContactPrincipalLinks WHERE OrganizationId = {insurer}"));
+        }
+
+        await transaction.CommitAsync(CancellationToken.None);
+
+        // Released, the same delete goes through.
+        await database.ExecuteAsync($"DELETE FROM ContactPrincipalLinks WHERE OrganizationId = '{insurer:D}'");
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ContactPrincipalLinks WHERE OrganizationId = '{insurer:D}'"));
     }
 
     [Fact]
