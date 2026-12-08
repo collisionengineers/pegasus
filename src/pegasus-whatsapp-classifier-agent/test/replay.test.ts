@@ -1159,9 +1159,10 @@ describe("runReplay", () => {
 
     assert.ok(pdfConflictRule, "Expected PDF conflict rule to remain in WhatsAppSystemPrompt.");
     assert.ok(mixedBurstRule, "Expected MIXED-VEHICLE PHOTO BURST rule in WhatsAppSystemPrompt.");
-    assert.match(mixedBurstRule, /more than one distinct vehicle/i);
+    assert.match(mixedBurstRule, /match two or more different Pegasus Cases/i);
     assert.match(mixedBurstRule, /leave the ENTIRE burst for staff with leave_messages/i);
-    assert.match(mixedBurstRule, /Never link individual photos/i);
+    assert.match(mixedBurstRule, /never link individual photos/i);
+    assert.match(mixedBurstRule, /only ONE plate matches a Pegasus Case.*may be linked to that Case/i);
 
     assert.ok(bareThanksRule, "Expected BARE ACKNOWLEDGEMENT BETWEEN DIFFERENT CASES rule in WhatsAppSystemPrompt.");
     assert.match(bareThanksRule, /"Thanks"/i);
@@ -1183,6 +1184,9 @@ describe("runReplay", () => {
     const burstPhoto1 = "92000000-0000-4000-8000-000000000115";
     const burstPhoto2 = "92000000-0000-4000-8000-000000000116";
     const burstPhoto3 = "92000000-0000-4000-8000-000000000117";
+    const singleCaseBurstPhoto1 = "92000000-0000-4000-8000-000000000118";
+    const singleCaseBurstPhoto2 = "92000000-0000-4000-8000-000000000119";
+    const singleCaseBurstPhoto3 = "92000000-0000-4000-8000-000000000120";
     const thanksBefore = "92000000-0000-4000-8000-000000000121";
     const thanksTarget = "92000000-0000-4000-8000-000000000122";
     const thanksAfter = "92000000-0000-4000-8000-000000000123";
@@ -1247,6 +1251,63 @@ describe("runReplay", () => {
               [burstPhoto1]: { action: "abstain", reasonKind: "mixed_vehicle_burst" },
               [burstPhoto2]: { action: "abstain", reasonKind: "mixed_vehicle_burst" },
               [burstPhoto3]: { action: "abstain", reasonKind: "mixed_vehicle_burst" },
+            },
+          },
+        },
+        {
+          ...baseW01,
+          windowId: "W-MIXED-BURST-ONE-CASE",
+          targetMessageIds: [singleCaseBurstPhoto1, singleCaseBurstPhoto2, singleCaseBurstPhoto3],
+          candidateCases: [caseOne],
+          messages: [
+            {
+              ...tpl,
+              messageId: singleCaseBurstPhoto1,
+              messageType: "image",
+              body: null,
+              caption: null,
+              fileName: "case1.jpg",
+              mimeType: "image/jpeg",
+              registrations: [],
+              plateReads: [{ registration: "AB12CDE", confidence: 0.96, outcome: "Suggested", disposition: "Confirmed" }],
+              photoPlateRead: { registrations: ["AB12CDE"] },
+              timestampUtc: "2026-11-10T10:15:00Z",
+              isTarget: true,
+            },
+            {
+              ...tpl,
+              messageId: singleCaseBurstPhoto2,
+              messageType: "image",
+              body: null,
+              caption: null,
+              fileName: "other-yard-car.jpg",
+              mimeType: "image/jpeg",
+              registrations: [],
+              plateReads: [{ registration: "ZZ99ZZZ", confidence: 0.92, outcome: "Suggested", disposition: "Pending" }],
+              photoPlateRead: { registrations: ["ZZ99ZZZ"] },
+              timestampUtc: "2026-11-10T10:15:04Z",
+              isTarget: true,
+            },
+            {
+              ...tpl,
+              messageId: singleCaseBurstPhoto3,
+              messageType: "image",
+              body: null,
+              caption: null,
+              fileName: "damage-closeup.jpg",
+              mimeType: "image/jpeg",
+              registrations: [],
+              timestampUtc: "2026-11-10T10:15:08Z",
+              isTarget: true,
+            },
+          ],
+          adjudication: {
+            status: "staff_adjudicated",
+            adjudicatedBy: "synthetic-fixture",
+            expected: {
+              [singleCaseBurstPhoto1]: { action: "link_case", caseId: caseOne.caseId, caseReference: caseOne.caseReference },
+              [singleCaseBurstPhoto2]: { action: "link_case", caseId: caseOne.caseId, caseReference: caseOne.caseReference },
+              [singleCaseBurstPhoto3]: { action: "link_case", caseId: caseOne.caseId, caseReference: caseOne.caseReference },
             },
           },
         },
@@ -1357,7 +1418,8 @@ describe("runReplay", () => {
       ],
     };
 
-    let burstDistinctPlateCount = 0;
+    let twoCaseBurstMatchedCases = 0;
+    let oneCaseBurstMatchedCases = 0;
     let vehicleMarkRefusal = "";
 
     const result = await runReplay({
@@ -1369,7 +1431,7 @@ describe("runReplay", () => {
         async run(context) {
           await context.callTool("list_eligible_windows", {});
 
-          // 1) Mixed-vehicle burst: read all photos, verify >1 distinct usable plate, leave entire burst for staff.
+          // 1a) Mixed-vehicle burst whose plates match two different Cases: leave entire burst for staff.
           const burstRead = await context.callTool("read_window", { windowId: "W-MIXED-BURST" });
           assert.equal(burstRead.isError, false);
           const burstPage = JSON.parse(burstRead.text) as WhatsAppWindowReadPage;
@@ -1380,14 +1442,56 @@ describe("runReplay", () => {
                 .map((p) => p.registration as string),
             ),
           );
-          burstDistinctPlateCount = burstPlates.size;
-          assert.equal(burstDistinctPlateCount, 2);
+          const matchedTwoBurstCaseIds = new Set<string>();
+          for (const plate of burstPlates) {
+            const found = await context.callTool("search_cases", { windowId: "W-MIXED-BURST", query: plate });
+            assert.equal(found.isError, false);
+            const hits = (JSON.parse(found.text) as { cases: { caseId: string }[] }).cases;
+            for (const hit of hits) {
+              matchedTwoBurstCaseIds.add(hit.caseId);
+            }
+          }
+          twoCaseBurstMatchedCases = matchedTwoBurstCaseIds.size;
+          assert.equal(twoCaseBurstMatchedCases, 2);
           const leaveBurst = await context.callTool("leave_messages", {
             windowId: "W-MIXED-BURST",
             messageIds: [burstPhoto1, burstPhoto2, burstPhoto3],
-            reason: "Mixed-vehicle photo burst (AB12CDE and CD34EFG); leaving entire burst for staff.",
+            reason: "Mixed-vehicle photo burst matching two different Cases (SYN26001 and SYN26002); leaving entire burst for staff.",
           });
           assert.equal(leaveBurst.isError, false);
+
+          // 1b) Mixed-vehicle burst where only ONE plate matches a Case: link the burst to that Case.
+          const singleCaseBurstRead = await context.callTool("read_window", { windowId: "W-MIXED-BURST-ONE-CASE" });
+          assert.equal(singleCaseBurstRead.isError, false);
+          const singleCaseBurstPage = JSON.parse(singleCaseBurstRead.text) as WhatsAppWindowReadPage;
+          const singleBurstPlates = new Set(
+            singleCaseBurstPage.messages.flatMap((m) =>
+              (m.plateReads ?? [])
+                .filter((p) => p.outcome === "Suggested" && (p.disposition === "Confirmed" || p.disposition === "Pending") && p.registration)
+                .map((p) => p.registration as string),
+            ),
+          );
+          assert.equal(singleBurstPlates.size, 2);
+          const matchedOneBurstCaseIds = new Set<string>();
+          for (const plate of singleBurstPlates) {
+            const found = await context.callTool("search_cases", { windowId: "W-MIXED-BURST-ONE-CASE", query: plate });
+            assert.equal(found.isError, false);
+            const hits = (JSON.parse(found.text) as { cases: { caseId: string }[] }).cases;
+            for (const hit of hits) {
+              matchedOneBurstCaseIds.add(hit.caseId);
+            }
+          }
+          oneCaseBurstMatchedCases = matchedOneBurstCaseIds.size;
+          assert.equal(oneCaseBurstMatchedCases, 1);
+          const [onlyMatchedCaseId] = [...matchedOneBurstCaseIds];
+          assert.ok(onlyMatchedCaseId);
+          const linkSingleCaseBurst = await context.callTool("link_case", {
+            windowId: "W-MIXED-BURST-ONE-CASE",
+            caseId: onlyMatchedCaseId,
+            messageIds: [singleCaseBurstPhoto1, singleCaseBurstPhoto2, singleCaseBurstPhoto3],
+            reason: "Two plates read in burst (AB12CDE, ZZ99ZZZ) but only AB12CDE matches a Pegasus Case (SYN26001); linking burst.",
+          });
+          assert.equal(linkSingleCaseBurst.isError, false);
 
           // 2) Bare "Thanks" between two different Cases: mark NoCaseNeeded.
           const thanksRead = await context.callTool("read_window", { windowId: "W-THANKS-BETWEEN" });
@@ -1428,7 +1532,7 @@ describe("runReplay", () => {
           });
           assert.equal(leaveVehicleThanks.isError, false);
 
-          return { completed: true, outcome: "success", turns: 10, costUsd: 0 };
+          return { completed: true, outcome: "success", turns: 16, costUsd: 0 };
         },
       },
     });
@@ -1436,22 +1540,32 @@ describe("runReplay", () => {
     assert.equal(result.record.error, undefined, `Unexpected replay error: ${result.record.error}`);
     assert.equal(result.record.outcome, "success");
     assert.equal(replayExitCode(result.record), 0);
-    assert.equal(burstDistinctPlateCount, 2);
+    assert.equal(twoCaseBurstMatchedCases, 2);
+    assert.equal(oneCaseBurstMatchedCases, 1);
     assert.match(vehicleMarkRefusal, /carries a vehicle registration and must not be marked NoCaseNeeded/i);
     assert.equal(
       result.record.toolRefusals.some((r) => r.messageId === vehicleThanks && r.code === "vehicle_bearing_no_case"),
       true,
     );
 
-    // Only the bare "Thanks" between Cases is written (as NoCaseNeeded); zero Case links.
-    assert.equal(result.record.writes.length, 1);
-    assert.equal(result.record.writes[0]?.kind, "mark_no_case");
-    assert.equal(result.record.writes[0]?.decision, "NoCaseNeeded");
-    assert.deepEqual(result.record.writes[0]?.messageIds, [thanksTarget]);
-    assert.equal(result.record.scores.staffAdjudicated.targetCount, 6);
+    // Writes: one link_case for the single-Case mixed burst and one mark_no_case for the bare "Thanks".
+    assert.equal(result.record.writes.length, 2);
+    assert.equal(result.record.writes[0]?.kind, "link_case");
+    assert.equal(result.record.writes[0]?.caseId, caseOne.caseId);
+    assert.deepEqual(result.record.writes[0]?.messageIds, [
+      singleCaseBurstPhoto1,
+      singleCaseBurstPhoto2,
+      singleCaseBurstPhoto3,
+    ]);
+    assert.equal(result.record.writes[1]?.kind, "mark_no_case");
+    assert.equal(result.record.writes[1]?.decision, "NoCaseNeeded");
+    assert.deepEqual(result.record.writes[1]?.messageIds, [thanksTarget]);
+    assert.equal(result.record.scores.staffAdjudicated.targetCount, 9);
+    assert.equal(result.record.scores.staffAdjudicated.linkCase.exact, 3);
+    assert.equal(result.record.scores.staffAdjudicated.linkCase.predicted, 3);
+    assert.equal(result.record.scores.staffAdjudicated.linkCase.wrongCaseCount, 0);
     assert.equal(result.record.scores.staffAdjudicated.markNoCase.exact, 1);
     assert.equal(result.record.scores.staffAdjudicated.abstain.exact, 5);
-    assert.equal(result.record.scores.staffAdjudicated.linkCase.predicted, 0);
     assert.deepEqual(result.record.scores.staffAdjudicated.mismatches, []);
 
     const burstAfter = await result.pegasus.getWindow("W-MIXED-BURST");
@@ -1459,6 +1573,13 @@ describe("runReplay", () => {
     for (const msg of burstAfter.messages) {
       assert.equal(msg.triageDisposition, "Undecided");
       assert.deepEqual(msg.linkedCaseIds, []);
+    }
+
+    const singleCaseBurstAfter = await result.pegasus.getWindow("W-MIXED-BURST-ONE-CASE");
+    assert.ok(singleCaseBurstAfter);
+    for (const msg of singleCaseBurstAfter.messages) {
+      assert.equal(msg.triageDisposition, "Undecided");
+      assert.deepEqual(msg.linkedCaseIds, [caseOne.caseId]);
     }
 
     const thanksAfterDetail = await result.pegasus.getWindow("W-THANKS-BETWEEN");

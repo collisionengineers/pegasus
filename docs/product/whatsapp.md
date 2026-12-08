@@ -235,9 +235,12 @@ linking a message to one open Case, marking it `NoCaseNeeded` or
   to a different Case, the two signals disagree and the classifier leaves the
   message undecided for staff rather than linking by either signal or marking
   it.
-- **Mixed-vehicle photo burst.** When a photo burst shows more than one
-  vehicle, the classifier leaves the entire burst undecided for staff rather
-  than linking individual photos whose own plate read matches one Case.
+- **Mixed-vehicle photo burst.** When usable plate reads across a photo burst
+  match two or more different Cases, the classifier leaves the entire burst
+  undecided for staff rather than linking individual photos whose own plate
+  read matches one Case. When multiple plates appear in a burst but only one
+  plate matches a Case, the burst may be linked to that Case subject to the
+  other guardrails.
 - **Bare acknowledgement between different Cases.** A bare "Thanks" (carrying
   no vehicle, Case, or job detail) sitting between messages about two different
   Cases is marked `NoCaseNeeded`, since an acknowledgement needs no Case
