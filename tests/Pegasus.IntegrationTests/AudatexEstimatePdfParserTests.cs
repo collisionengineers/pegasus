@@ -175,6 +175,20 @@ public sealed class AudatexEstimatePdfParserTests
     }
 
     [Fact]
+    public void RejectsAPaintSectionWithAPrintedTotalAndNoLines()
+    {
+        // With no column heading no paint row can be placed, so the section's
+        // Total Work Units of 16.2 has no lines; losing them all is refused,
+        // never imported as a report without paint.
+        var bytes = AudatexEstimateFixture.Build(paintColumnHeading: false);
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The paint lines do not add up to the document's own printed total, so nothing was imported.",
+            rejection.Message);
+    }
+
+    [Fact]
     public void ThePaintAndMaterialTotalSitsOnTheFirstPaintLine()
     {
         var result = Parse(AudatexEstimateFixture.Build(paintMaterials: "£240.55"));
@@ -379,6 +393,191 @@ public sealed class AudatexEstimatePdfParserTests
         Assert.Equal<decimal?>([0.9m, 1.2m], result.Lines.Select(line => line.WorkUnits));
         Assert.Equal(2.1m, result.SourceTotals!.PanelWorkUnits);
     }
+
+    /// <summary>
+    /// The invoice form, the Audatex print with a claim reference and no
+    /// assessment number, reads as a full report does: every line with its
+    /// own units or money across the page breaks, the parts footer, and the
+    /// claim reference and created date as the document's identity.
+    /// </summary>
+    [Fact]
+    public void TheInvoiceFormParsesEveryLineWithItsOwnMoney()
+    {
+        var result = Parse(AudatexEstimateFixture.BuildInvoiceForm());
+
+        Assert.Equal("QX000123 01/12/2026", result.SourceVersion);
+        Assert.Equal(AudatexEstimatePdfParser.ProviderName, result.ProviderName);
+        Assert.Equal(31, result.Lines.Count);
+
+        // "WU=1" printed as one word is the time basis: 10 work units to the hour.
+        var labour = LinesOf(result, "labour");
+        Assert.Equal<decimal?>(
+            [0.3m, 0.8m, 0.2m, 0.4m, 0.1m, 1.2m, 0.5m, 0.8m, 1m, 0.8m, 0.8m, 0.3m],
+            labour.Select(line => line.WorkUnits));
+        Assert.Equal("rnr", labour[0].Type);
+        Assert.Equal("11 22 33 AAA", labour[0].GuideCode);
+        Assert.Equal("DIAGNOSTIC SCAN (BEFORE AND AFTER REPAIR)", labour[0].Description);
+        Assert.Equal("R + R FRONT BUMPER COVER INCLUDES: R + R FOG LAMPS", labour[1].Description);
+        Assert.Equal("NO NUMBER", labour[4].GuideCode);
+        Assert.Equal("repair", labour[5].Type);
+        Assert.Equal("check_labour", labour[11].Type);
+        Assert.All(labour, line => Assert.Null(line.Price));
+
+        // The paint column heading prints the paint type, not "Description".
+        var paint = LinesOf(result, "paint");
+        Assert.Equal<decimal?>([0.8m, 0.3m, 1.4m, 0.2m, 0.4m, 2m], paint.Select(line => line.PaintWorkUnits));
+        Assert.Equal(
+            ["paint_new", "paint_new", "paint_repair", "paint_repair", "paint_repair", "paint_prep"],
+            paint.Select(line => line.Type));
+        Assert.Equal("FRONT LOWER SPOILER NEW PART PAINT", paint[0].Description);
+        Assert.Null(paint[5].GuideCode);
+        Assert.Equal("PREPARATION FOR PRE-PAINTING", paint[5].Description);
+        Assert.All(paint, line => Assert.Null(line.WorkUnits));
+
+        // Sub Total £337.00 less a nil deduction, plus Sundry Parts £11.80,
+        // is the printed Total Parts £348.80.
+        var parts = LinesOf(result, "parts");
+        Assert.Equal<decimal?>(
+            [188.40m, 96.25m, 24.80m, 7.15m, 2.40m, 18.00m, 11.80m],
+            parts.Select(line => line.Price));
+        Assert.Equal("3100", parts[0].GuideCode);
+        Assert.Equal("FRONT LOWER SPOILER", parts[0].Description);
+        Assert.Equal("1AB 807 061 A GRU", parts[0].PartNumber);
+        Assert.Equal("0%", parts[0].Betterment);
+        Assert.Equal("Sundry Parts", parts[6].Description);
+        Assert.Null(result.Discounts);
+
+        var extras = LinesOf(result, "extras");
+        Assert.Equal<decimal?>(
+            [30.00m, 18.50m, 40.00m, 12.25m, 22.00m, 9.75m],
+            extras.Select(line => line.Price));
+        Assert.All(extras, line => Assert.Equal("specialist_fixed", line.Type));
+        Assert.Equal("Compliance Check", extras[0].Description);
+
+        var totals = Assert.IsType<EstimateSourceTotals>(result.SourceTotals);
+        Assert.Equal(7.2m, totals.PanelWorkUnits);
+        Assert.Equal(5.1m, totals.PaintWorkUnits);
+        Assert.Equal(348.80m, totals.Parts);
+        Assert.Equal(132.50m, totals.Specialist);
+        Assert.All(result.Lines, line => Assert.Equal("case", line.EvidenceLabel));
+    }
+
+    /// <summary>
+    /// The invoice form's "Total Paint/Materials Costs", in its Calculation
+    /// block, is the paint and material total, and lands where a full
+    /// report's "Total Paint And Material Cost" does: on the first paint line.
+    /// </summary>
+    [Fact]
+    public void TheInvoiceFormsPaintAndMaterialTotalComesFromItsCalculationBlock()
+    {
+        var result = Parse(AudatexEstimateFixture.BuildInvoiceForm());
+
+        var materials = Assert.Single(result.Lines, line => line.Materials is not null);
+        Assert.Equal("paint:1", materials.SourceRowIdentity);
+        Assert.Equal(412.36m, materials.Materials);
+        Assert.Equal(412.36m, result.SourceTotals!.Materials);
+    }
+
+    /// <summary>
+    /// The invoice form prints no rate. Total Panel/Mechanical £708.84 over
+    /// the labour's 7.2 hours (72.0 WU at 10 to the hour) is £98.45, which
+    /// gives £708.84 back, so it is the labour rate. Total Paintwork £502.10
+    /// over 5.1 hours is £98.45 to the penny, which gives £502.095, £502.10
+    /// to the penny, so it stands in when labour has no rate. £708.85 is a
+    /// penny that no rate to the penny reproduces over 7.2 hours, so labour
+    /// has none; with paint the same, the estimate has none.
+    /// </summary>
+    [Fact]
+    public void TheInvoiceFormsRateIsKeptOnlyWhenItGivesThePrintedMoneyBack()
+    {
+        Assert.Equal(98.45m, Parse(AudatexEstimateFixture.BuildInvoiceForm()).LabourRate);
+        Assert.Equal(
+            100.00m,
+            Parse(AudatexEstimateFixture.BuildInvoiceForm(panelMechanical: "£708.85", paintwork: "£510.00")).LabourRate);
+        Assert.Equal(98.45m, Parse(AudatexEstimateFixture.BuildInvoiceForm(panelMechanical: "£708.85")).LabourRate);
+
+        var neither = Parse(AudatexEstimateFixture.BuildInvoiceForm(panelMechanical: "£708.85", paintwork: "£502.11"));
+        Assert.Null(neither.LabourRate);
+        Assert.Equal(31, neither.Lines.Count);
+    }
+
+    /// <summary>
+    /// Every page of the invoice form repeats its header block down to the
+    /// "Claim Reference: ... Created: ..." row, under the body's top line.
+    /// LABOUR runs across the break from page one to two and Extras from page
+    /// two to three, and that row's date never reads as an amount in them.
+    /// </summary>
+    [Fact]
+    public void TheInvoiceFormsPageFurnitureIsNotReadAsALine()
+    {
+        var result = Parse(AudatexEstimateFixture.BuildInvoiceForm());
+
+        var labour = LinesOf(result, "labour");
+        Assert.Equal(12, labour.Length);
+        Assert.Equal(["CHECK AND ROAD TEST", "CHECK SENSORS PRE REPAIR"], labour[8..10].Select(line => line.Description));
+        Assert.Equal(1m, labour[8].WorkUnits);
+        Assert.Equal(0.8m, labour[9].WorkUnits);
+        Assert.Equal("Compliance Check", LinesOf(result, "extras")[0].Description);
+        Assert.All(result.Lines, line =>
+        {
+            Assert.DoesNotContain("Claim", line.Description, StringComparison.Ordinal);
+            Assert.DoesNotContain("Invoice", line.Description, StringComparison.Ordinal);
+            Assert.DoesNotContain("Repair Centre", line.Description, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void RejectsAnInvoiceFormWithoutItsClaimReference()
+    {
+        var bytes = AudatexEstimateFixture.BuildInvoiceForm(claimReference: null);
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The estimate's assessment number and version could not be read, so nothing was imported.",
+            rejection.Message);
+    }
+
+    [Fact]
+    public void RejectsAnInvoiceFormPaintSectionWithAPrintedTotalAndNoLines()
+    {
+        var bytes = AudatexEstimateFixture.BuildInvoiceForm(paintColumnHeading: false);
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The paint lines do not add up to the document's own printed total, so nothing was imported.",
+            rejection.Message);
+    }
+
+    /// <summary>
+    /// The invoice form prints Total Extras' amount alone a point above the
+    /// label, where a full report prints a line's value just below its line:
+    /// it is the section's total, never a line's value.
+    /// </summary>
+    [Fact]
+    public void TheInvoiceFormsTotalExtrasPrintedAboveItsLabelClosesExtras()
+    {
+        var result = Parse(AudatexEstimateFixture.BuildInvoiceForm());
+
+        Assert.Equal(132.50m, result.SourceTotals!.Specialist);
+        Assert.Equal(132.50m, LinesOf(result, "extras").Sum(line => line.Price));
+    }
+
+    [Fact]
+    public void RejectsAnInvoiceFormWhoseExtrasDoNotAddUpToTotalExtras()
+    {
+        var bytes = AudatexEstimateFixture.BuildInvoiceForm(extrasTotal: "£132.51");
+
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => Parse(bytes));
+        Assert.Equal(
+            "The specialist charges lines do not add up to the document's own printed total, so nothing was imported.",
+            rejection.Message);
+    }
+
+    /// <summary>A section's lines, by the section their row identity names.</summary>
+    private static EstimateLineInput[] LinesOf(ParsedEstimate result, string section) =>
+        result.Lines
+            .Where(line => line.SourceRowIdentity!.StartsWith(section + ":", StringComparison.Ordinal))
+            .ToArray();
 
     /// <summary>
     /// Page one's header, above the assessment number, names the company that
