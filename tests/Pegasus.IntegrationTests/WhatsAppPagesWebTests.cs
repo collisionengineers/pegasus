@@ -3309,14 +3309,18 @@ public sealed class WhatsAppPagesWebTests
             "Filed 1 of 2 files to QDOS26214 before the edit session ended (QDOS26214 is currently being edited by Sarah Patel. Try again once they finish). Retry files only the remaining file.",
             midBatch);
 
+        var caseId = Guid.NewGuid();
         var dueWork = new CaseDueWork(
-            Guid.NewGuid(), "QDOS26214", "Missing items", At.AddDays(3), CaseDueWorkState.Scheduled,
-            null, null, null, null, null, null, 0);
+            CaseId: caseId, Reference: "QDOS26214", MissingMaterialReason: "Missing items",
+            DueBy: DateOnly.FromDateTime(At.UtcDateTime.AddDays(3)), State: CaseDueWorkState.Scheduled,
+            NextChaseAtUtc: null, HeldAtUtc: null, RemainingChaseInterval: null,
+            MostRecentChannel: null, MostRecentOutcome: null, MostRecentNote: null, Version: 0);
         var notReadyWorkflow = new CaseWorkflowRecord(
-            Guid.NewGuid(),
-            new CaseIdentity("QDOS26214", "QDOS", CaseType.Inspection),
-            CaseLifecycleState.NotReady,
-            null, null, null, dueWork, null, 1);
+            CaseId: caseId,
+            Identity: new CaseIdentity(CaseId: caseId, PrincipalCode: "QDOS", Year: 2026, Sequence: 214, Reference: "QDOS26214"),
+            State: CaseLifecycleState.NotReady, AssignedEngineerId: null, ReportApproval: null,
+            ReportSentEvidence: null, DueWork: dueWork, ClosureOutcome: null,
+            OriginalCaseId: null, ReplacementCaseId: null, Version: 1);
         Assert.Equal(
             "QDOS26214 · Not ready (due work scheduled)",
             OperatorLabels.WhatsApp.ChaseCaseOptionLabel("QDOS26214", notReadyWorkflow));
