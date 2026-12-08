@@ -1396,25 +1396,29 @@ public sealed class StructuredIntakeSourceReaderTests
 
     /// <summary>
     /// A one-entry archive whose directory overstates the entry's length by one
-    /// byte, so the bytes read fall short of what it declares.
+    /// byte, so the bytes read fall short of what it declares. The directory is
+    /// found through the end-of-central-directory record, never by a search.
     /// </summary>
     private static byte[] CreateShortReadArchive()
     {
         var archive = CreateArchive(("note.txt", "inside"u8.ToArray()));
-        var header = -1;
-        for (var index = 0; index < archive.Length - 28; index++)
-        {
-            if (archive[index] == 0x50 && archive[index + 1] == 0x4B && archive[index + 2] == 0x01 && archive[index + 3] == 0x02)
-            {
-                header = index;
-                break;
-            }
-        }
-
-        Assert.True(header > 0, "The archive's central directory header was not found.");
+        var end = archive.Length - 22;
+        Assert.Equal((byte)0x50, archive[end]);
+        Assert.Equal((byte)0x4B, archive[end + 1]);
+        Assert.Equal((byte)0x05, archive[end + 2]);
+        Assert.Equal((byte)0x06, archive[end + 3]);
+        var directory = archive[end + 16]
+            | (archive[end + 17] << 8)
+            | (archive[end + 18] << 16)
+            | (archive[end + 19] << 24);
+        Assert.Equal((byte)0x50, archive[directory]);
+        Assert.Equal((byte)0x4B, archive[directory + 1]);
+        Assert.Equal((byte)0x01, archive[directory + 2]);
+        Assert.Equal((byte)0x02, archive[directory + 3]);
         // The central directory header: signature, versions, flags, method,
         // time, date, CRC, compressed size, then the uncompressed size.
-        archive[header + 24] += 1;
+        Assert.Equal((byte)6, archive[directory + 24]);
+        archive[directory + 24] = 7;
         return archive;
     }
 
