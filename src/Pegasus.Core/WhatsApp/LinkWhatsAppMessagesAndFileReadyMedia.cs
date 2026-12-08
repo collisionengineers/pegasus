@@ -114,8 +114,8 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
             new WhatsAppManualCaseLink(request.Actor, request.CaseId, messageIds, request.Reason, request.OperationKey.Trim()),
             cancellationToken);
 
-        // A member of staff's write ends their lease; a connector's write and the Automation's leave it standing.
-        var leaseEnds = request.Actor.Kind != ActorKind.Automation && !request.Actor.ViaConnector;
+        // Whether a write ends the writer's lease is the one rule's to say; the writer is the retained holder.
+        var leaseEnds = CaseEditAuthority.WriteEndsLease(request.Actor.Kind, keepsLease: false, request.Actor.ViaConnector);
         var files = new List<WhatsAppReadyFileOutcome>(messageIds.Count);
         var stop = WhatsAppFilingStop.None;
         var version = request.ExpectedCaseVersion;
@@ -137,9 +137,9 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                 continue;
             }
 
-            if (message.PromotedCaseDocumentId is { } filed)
+            if (message.PromotedCaseDocumentId is { } earlier)
             {
-                files.Add(new(messageId, WhatsAppReadyFileState.AlreadyFiled, null, filed, null));
+                files.Add(new(messageId, WhatsAppReadyFileState.AlreadyFiled, null, earlier, null));
                 continue;
             }
 
@@ -187,7 +187,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
 
             try
             {
-                var filed = await fileMedia.ExecuteAsync(
+                var filing = await fileMedia.ExecuteAsync(
                     new(
                         request.Actor,
                         request.CaseId,
@@ -197,10 +197,10 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                         version,
                         token),
                     cancellationToken);
-                files.Add(filed.AlreadyFiled
-                    ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filed.DocumentOccurrenceId, null)
-                    : new(messageId, WhatsAppReadyFileState.Filed, target, filed.DocumentOccurrenceId, null));
-                if (!filed.AlreadyFiled)
+                files.Add(filing.AlreadyFiled
+                    ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filing.DocumentOccurrenceId, null)
+                    : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null));
+                if (!filing.AlreadyFiled)
                 {
                     writes++;
                 }

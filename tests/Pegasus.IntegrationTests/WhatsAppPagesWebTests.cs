@@ -1365,6 +1365,178 @@ public sealed class WhatsAppPagesWebTests
         Assert.Equal(HttpStatusCode.NotFound, revokedThumbRes.StatusCode);
     }
 
+    private static readonly byte[] PngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    /// <summary>A second ready file on the business chat: a kept image on a message no Case holds.</summary>
+    private static async Task<Guid> SeedReadyImageAsync(IServiceProvider services, string providerId, string hash, string mimeType)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var staging = scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>();
+        var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
+        var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(3);
+        var key = await staging.StoreAsync(hash, new ReadOnlyMemory<byte>(PngBytes), mimeType, CancellationToken.None);
+        var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.ChatJid == BusinessChatJid);
+            context.Add(new RetainedWhatsAppMessageEntity
+            {
+                Id = Guid.NewGuid(),
+                ChatId = chat.Id,
+                ProviderMessageId = providerId,
+                FromMe = false,
+                SenderDisplayName = "Chloe Norris",
+                TimestampUtc = now,
+                MessageType = "image",
+                FileName = "extra.png",
+                MimeType = mimeType,
+                FileSize = PngBytes.Length,
+                FileHash = hash,
+                IsMediaLocallyCached = true,
+                TriageDisposition = "Undecided",
+                RetainedAtUtc = now,
+                UpdatedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await store.RecordStagedMediaAsync("default", providerId, key, hash, PngBytes.Length, now, CancellationToken.None);
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            return await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(item => item.ProviderMessageId == providerId)
+                .Select(item => item.Id)
+                .SingleAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LinkingAndFilingTwoReadyFilesReclaimsAStaffLeaseBetweenThemAndARetryAddsNothing()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        var (inspectionId, _, keptId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var secondId = await SeedReadyImageAsync(factory.Services, "wa-link-file-png", new string('C', 64), "image/png");
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var workflows = scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>();
+        var leases = scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>();
+        var useCase = scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesAndFileReadyMedia>();
+        var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var before = (await workflows.GetAsync(inspectionId, CancellationToken.None))!.Version;
+        var lease = await leases.ClaimAsync(new(inspectionId, before, actor, "wa-link-file-lease-1"), CancellationToken.None);
+
+        // One request links both messages and files both; a member of staff's first write ends the lease, so the
+        // second needs the version read again and the lease claimed again, or the guard would refuse it.
+        var result = await useCase.ExecuteAsync(
+            new(actor, inspectionId, [keptId, secondId], "ready files", "wa-link-file-1", lease.Version, lease.Token),
+            CancellationToken.None);
+
+        Assert.Equal(2, result.Linked);
+        Assert.Equal(0, result.AlreadyLinked);
+        Assert.Equal(WhatsAppFilingStop.None, result.Stop);
+        Assert.Equal([WhatsAppReadyFileState.Filed, WhatsAppReadyFileState.Filed], result.Files.Select(file => file.State).ToArray());
+        Assert.All(result.Files, file => Assert.Equal(WhatsAppFileTarget.Image, file.Target));
+
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            var occurrences = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .Where(item => item.CaseId == inspectionId)
+                .ToListAsync();
+            Assert.Equal(2, occurrences.Count);
+            Assert.Equal(
+                new[] { keptId, secondId }.Select(id => LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(id)).Order(StringComparer.Ordinal).ToArray(),
+                occurrences.Select(item => item.OperationKey).Order(StringComparer.Ordinal).ToArray());
+            var links = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
+                .Where(item => item.CaseId == inspectionId && item.UnlinkedAtUtc == null)
+                .ToListAsync();
+            Assert.Equal(
+                occurrences.Select(item => item.Id).Order().ToArray(),
+                links.Select(item => item.PromotedCaseDocumentId!.Value).Order().ToArray());
+            var workflow = await context.Set<CaseWorkflowEntity>().AsNoTracking().SingleAsync(item => item.CaseId == inspectionId);
+            // Two adds, one version each; the lease the second write ended was the one claimed again before it.
+            Assert.Equal(before + 2, workflow.Version);
+            Assert.Null(workflow.EditLeaseHolder);
+        }
+
+        // The same key again, with a fresh lease: both files already on the Case, nothing added, the version still.
+        var after = (await workflows.GetAsync(inspectionId, CancellationToken.None))!.Version;
+        var fresh = await leases.ClaimAsync(new(inspectionId, after, actor, "wa-link-file-lease-2"), CancellationToken.None);
+        var retry = await useCase.ExecuteAsync(
+            new(actor, inspectionId, [keptId, secondId], "ready files", "wa-link-file-1", fresh.Version, fresh.Token),
+            CancellationToken.None);
+
+        Assert.Equal(0, retry.Linked);
+        Assert.Equal(2, retry.AlreadyLinked);
+        Assert.Equal(WhatsAppFilingStop.None, retry.Stop);
+        Assert.Equal([WhatsAppReadyFileState.AlreadyFiled, WhatsAppReadyFileState.AlreadyFiled], retry.Files.Select(file => file.State).ToArray());
+        Assert.Equal(
+            result.Files.Select(file => file.CaseDocumentId!.Value).ToArray(),
+            retry.Files.Select(file => file.CaseDocumentId!.Value).ToArray());
+        Assert.Equal(after, (await workflows.GetAsync(inspectionId, CancellationToken.None))!.Version);
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            Assert.Equal(2, await context.Set<DocumentOccurrenceEntity>().CountAsync(item => item.CaseId == inspectionId));
+        }
+    }
+
+    [Fact]
+    public async Task TheSameMessageFilesToEachOfTwoLinkedCasesUnderItsOwnKeyWithoutColliding()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        var (firstId, _, keptId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var workflows = scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>();
+        var leases = scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>();
+        var links = scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesToCase>();
+        var useCase = scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesAndFileReadyMedia>();
+        var secondId = (await scope.ServiceProvider.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+            new(actor, "wa-two-cases-b", "QDOS", CaseType.Inspection,
+                new(ClaimantName: "Jane Doe", ClaimNumber: "WA-6", VehicleRegistration: "XY12ZZZ")),
+            CancellationToken.None)).CaseId;
+        await links.ExecuteAsync(new(actor, firstId, [keptId], "both Cases", "wa-two-cases-link-a"), CancellationToken.None);
+        await links.ExecuteAsync(new(actor, secondId, [keptId], "both Cases", "wa-two-cases-link-b"), CancellationToken.None);
+
+        // Filed to each Case in turn, each under that Case's lease.
+        foreach (var caseId in new[] { firstId, secondId })
+        {
+            var version = (await workflows.GetAsync(caseId, CancellationToken.None))!.Version;
+            var lease = await leases.ClaimAsync(new(caseId, version, actor, $"wa-two-cases-lease-{caseId:N}"), CancellationToken.None);
+            var result = await useCase.ExecuteAsync(
+                new(actor, caseId, [keptId], "both Cases", $"wa-two-cases-file-{caseId:N}", lease.Version, lease.Token),
+                CancellationToken.None);
+            // The message already stood on the Case; the action linked nothing new and filed its file.
+            Assert.Equal(0, result.Linked);
+            Assert.Equal(1, result.AlreadyLinked);
+            var filed = Assert.Single(result.Files);
+            Assert.Equal(WhatsAppReadyFileState.Filed, filed.State);
+        }
+
+        // One key for the message, one occurrence on each Case: the key is unique by Case, and history has a row for each filing.
+        var key = LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(keptId);
+        await using var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var occurrences = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            .Where(item => item.OperationKey == key)
+            .ToListAsync();
+        Assert.Equal(2, occurrences.Count);
+        Assert.Equal(2, occurrences.Select(item => item.CaseId).Distinct().Count());
+        Assert.All(occurrences, occurrence => Assert.Equal($"whatsapp:{keptId:N}", occurrence.SourceOccurrenceIdentity));
+        var messageLinks = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
+            .Where(item => item.MessageId == keptId && item.UnlinkedAtUtc == null)
+            .ToListAsync();
+        Assert.Equal(
+            occurrences.Select(item => (item.CaseId, item.Id)).Order().ToArray(),
+            messageLinks.Select(item => (item.CaseId, item.PromotedCaseDocumentId!.Value)).Order().ToArray());
+        var history = await context.Set<ActionHistoryEntity>().AsNoTracking()
+            .Where(item => item.EventKind == "whatsapp_media_filed" && item.CorrelationId == key)
+            .ToListAsync();
+        Assert.Equal(2, history.Count);
+    }
+
     private static WebApplicationFactory<Program> ConfiguredPagesFactory(IntakeWebApplicationFactory factory) =>
         factory.WithWebHostBuilder(builder =>
             builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
