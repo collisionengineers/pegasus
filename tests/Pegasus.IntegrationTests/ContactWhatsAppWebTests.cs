@@ -267,7 +267,7 @@ public sealed class ContactWhatsAppWebTests
     private static async Task<Guid> AddChatAsync(IServiceProvider services, string jid, string name, bool isGroup = false)
     {
         await using var scope = services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),

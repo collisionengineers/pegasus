@@ -258,7 +258,7 @@ public sealed class InspectionAddressChoicesPersistenceTests
             await context.SaveChangesAsync();
         }
 
-        await whatsAppStore.ApplyBatchAsync(
+        await whatsAppStore.ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 2, 3, 0, 0, 0, null, false, at, 1),

@@ -142,7 +142,7 @@ public sealed class ImageIntakeWebTests
         string memberToken;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, at,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
@@ -224,7 +224,7 @@ public sealed class ImageIntakeWebTests
         {
             var services = scope.ServiceProvider;
             var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-            await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, at,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
