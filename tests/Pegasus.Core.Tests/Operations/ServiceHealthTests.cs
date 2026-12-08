@@ -267,6 +267,7 @@ public sealed class ServiceHealthTests
     {
         var reported = FixedUtcNow.AddMinutes(-2);
         var bridge = new FakeBridge(new WhatsAppBridgeState(
+            WhatsAppReaderIds.Default,
             new WhatsAppBridgeHealthReport("OFFICE-PC", true, 41, 12, 0, 0, 0, null, false, reported, null),
             reported,
             reported,
@@ -288,12 +289,13 @@ public sealed class ServiceHealthTests
     {
         var reported = FixedUtcNow.AddMinutes(-1);
         var failing = new FakeBridge(new WhatsAppBridgeState(
+            WhatsAppReaderIds.Default,
             new WhatsAppBridgeHealthReport("OFFICE-PC", true, 41, 12, 2, 0, 0, null, false, reported, null),
             reported,
             reported,
             WhatsAppBridgeHealthPolicy.DecryptFailureCode));
         var failed = await Build(new Sources(), failing).ExecuteAsync(StaffActor(), CancellationToken.None);
-        var silent = await Build(new Sources(), new FakeBridge(null)).ExecuteAsync(StaffActor(), CancellationToken.None);
+        var silent = await Build(new Sources(), new FakeBridge()).ExecuteAsync(StaffActor(), CancellationToken.None);
 
         var failedRow = Assert.Single(failed.Rows, item => item.Area == ServiceHealthArea.WhatsApp);
         Assert.Equal(ServiceHealthState.Failed, failedRow.State);
@@ -303,12 +305,55 @@ public sealed class ServiceHealthTests
         Assert.Null(silentRow.LatestEvidenceAtUtc);
     }
 
-    private sealed class FakeBridge(WhatsAppBridgeState? state) : IWhatsAppBridgeStates
+    private static readonly string[] ConfiguredThreeReaders = ["alex", "office2", "office3"];
+
+    [Fact]
+    public async Task EachConfiguredWhatsAppReaderGetsItsOwnRowIncludingNeverReportedAndPartialReason()
     {
-        public Task<WhatsAppBridgeState?> GetAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(state);
+        var reported = FixedUtcNow.AddMinutes(-1);
+        var bridge = new FakeBridge(
+            new WhatsAppBridgeState(
+                "alex",
+                new WhatsAppBridgeHealthReport("CEALEX-MAY25", true, 41, 12, 0, 0, 0, null, false, reported, null),
+                reported,
+                reported,
+                null),
+            new WhatsAppBridgeState(
+                "office2",
+                new WhatsAppBridgeHealthReport("OFFICE-2", false, 41, 12, 0, 0, 0, null, false, reported, null),
+                reported,
+                reported,
+                null));
+        var directory = new WhatsAppReaderDirectory(ConfiguredThreeReaders);
+
+        var snapshot = await Build(new Sources(), bridge, directory).ExecuteAsync(StaffActor(), CancellationToken.None);
+        var rows = snapshot.Rows.Where(item => item.Area == ServiceHealthArea.WhatsApp).ToList();
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("WhatsApp · alex (CEALEX-MAY25)", rows[0].Service);
+        Assert.Equal(ServiceHealthState.Current, rows[0].State);
+        Assert.Null(rows[0].FailureCode);
+
+        Assert.Equal("WhatsApp · office2 (OFFICE-2)", rows[1].Service);
+        Assert.Equal(ServiceHealthState.Partial, rows[1].State);
+        Assert.Equal(WhatsAppBridgeHealthPolicy.DesktopClosedCode, rows[1].FailureCode);
+
+        Assert.Equal("WhatsApp · office3", rows[2].Service);
+        Assert.Equal(ServiceHealthState.Configured, rows[2].State);
+        Assert.Null(rows[2].LatestEvidenceAtUtc);
+        Assert.Null(rows[2].FailureCode);
+    }
+
+    private sealed class FakeBridge(params WhatsAppBridgeState[] states) : IWhatsAppBridgeStates
+    {
+        public Task<IReadOnlyList<WhatsAppBridgeState>> ListAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<WhatsAppBridgeState>>(states);
+
+        public Task<WhatsAppBridgeState?> GetAsync(string readerId, CancellationToken cancellationToken) =>
+            Task.FromResult(states.FirstOrDefault(item => string.Equals(item.ReaderId, readerId, StringComparison.OrdinalIgnoreCase)));
 
         public Task RecordAsync(
+            string readerId,
             WhatsAppBridgeHealthReport report,
             bool batchAccepted,
             DateTimeOffset nowUtc,
@@ -316,7 +361,10 @@ public sealed class ServiceHealthTests
             throw new NotSupportedException("The snapshot only reads.");
     }
 
-    private static GetServiceHealth Build(Sources sources, IWhatsAppBridgeStates? whatsAppBridge = null) =>
+    private static GetServiceHealth Build(
+        Sources sources,
+        IWhatsAppBridgeStates? whatsAppBridge = null,
+        WhatsAppReaderDirectory? whatsAppReaders = null) =>
         new(
             sources,
             sources,
@@ -326,7 +374,8 @@ public sealed class ServiceHealthTests
             sources,
             sources,
             new FixedTimeProvider(FixedUtcNow),
-            whatsAppBridge);
+            whatsAppBridge,
+            whatsAppReaders);
 
     private static ActionActor StaffActor() =>
         ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);

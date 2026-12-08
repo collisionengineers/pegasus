@@ -262,7 +262,8 @@ public sealed class GetServiceHealth(
     IAutomationIngressStatusQueries automationIngress,
     IAutomationActivityQueries automationActivity,
     TimeProvider timeProvider,
-    IWhatsAppBridgeStates? whatsAppBridge = null)
+    IWhatsAppBridgeStates? whatsAppBridge = null,
+    WhatsAppReaderDirectory? whatsAppReaders = null)
 {
     private readonly IApprovedMailboxPollStatusQueries mailboxPolls =
         mailboxPolls ?? throw new ArgumentNullException(nameof(mailboxPolls));
@@ -281,9 +282,10 @@ public sealed class GetServiceHealth(
     private readonly TimeProvider timeProvider =
         timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
-    // Composed only where the WhatsApp bridge token is configured; without
-    // it the table has no WhatsApp row at all.
+    // Composed only where WhatsApp readers are configured; without them the
+    // table has no WhatsApp row at all.
     private readonly IWhatsAppBridgeStates? whatsAppBridge = whatsAppBridge;
+    private readonly WhatsAppReaderDirectory? whatsAppReaders = whatsAppReaders;
 
     public async Task<ServiceHealthSnapshot> ExecuteAsync(
         ActionActor actor,
@@ -310,7 +312,7 @@ public sealed class GetServiceHealth(
         // PerformCasework reader.
         var newestActivityRead = automationActivity.GetNewestActivityAtUtcAsync(
             cancellationToken);
-        var bridgeRead = whatsAppBridge?.GetAsync(cancellationToken);
+        var bridgeRead = whatsAppBridge?.ListAsync(cancellationToken);
         await Task.WhenAll(
             mailboxPollRead,
             sentPollRead,
@@ -382,17 +384,24 @@ public sealed class GetServiceHealth(
 
         if (bridgeRead is not null)
         {
-            var bridge = await bridgeRead;
-            var bridgeState = WhatsAppBridgeHealthPolicy.State(bridge, nowUtc);
-            rows.Add(new(
-                ServiceHealthArea.WhatsApp,
-                ServiceHealthPolicy.WhatsAppService,
-                bridgeState,
-                bridge?.LastHeartbeatUtc,
-                ServiceHealthDependency.WhatsAppReader,
-                FailureCode: bridge is not null && bridgeState == ServiceHealthState.Failed
-                    ? WhatsAppBridgeHealthPolicy.FailureCode(bridge.Report)
-                    : null));
+            var recorded = await bridgeRead;
+            IReadOnlyList<string> configuredIds = whatsAppReaders?.ReaderIds ?? [];
+            var readers = WhatsAppBridgeHealthPolicy.ResolveReaders(configuredIds, recorded, nowUtc);
+            var usePlainServiceName = configuredIds.Count == 0
+                && readers.Count == 1
+                && string.Equals(readers[0].ReaderId, WhatsAppReaderIds.Default, StringComparison.Ordinal);
+            foreach (var entry in readers)
+            {
+                rows.Add(new(
+                    ServiceHealthArea.WhatsApp,
+                    usePlainServiceName
+                        ? ServiceHealthPolicy.WhatsAppService
+                        : $"{ServiceHealthPolicy.WhatsAppService} · {entry.Label}",
+                    entry.Assessment.State,
+                    entry.State?.LastHeartbeatUtc,
+                    ServiceHealthDependency.WhatsAppReader,
+                    FailureCode: entry.Assessment.ReasonCode));
+            }
         }
 
         return new(nowUtc, rows);
