@@ -233,7 +233,7 @@ public sealed class WhatsAppContactLinkingTests
         Assert.Equal(WhatsAppLinkEvidence.VerifiedBusinessName, directMatch.EvidenceKind);
         Assert.Equal("verified_business_name=OAKWOODREPAIRS", directMatch.EvidenceSummary);
 
-        // Group chat never uses VerifiedBusinessName (held for group-member decision).
+        // Group chat never uses VerifiedBusinessName (direct chats only).
         var group = Chat(ChatId, "Workshop Group", isGroup: true, counterparty: null, NoMembers, verifiedBusinessName: "Oakwood Repairs");
         Assert.Empty(WhatsAppContactMatcher.Suggest(Input(chats: [group], contacts: [oakwood]), Own));
 

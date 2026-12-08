@@ -231,6 +231,7 @@ public sealed class WhatsAppContactLinkPersistenceTests
         var riverdaleId = await AddContactAsync(database, "Riverdale Bodyshop", null, "repairer");
         await AddContactAsync(database, "Inactive Garage", null, "repairer", active: false);
         await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+            "default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -294,6 +295,7 @@ public sealed class WhatsAppContactLinkPersistenceTests
         await AddContactAsync(database, "Oakwood Repairs Ltd", null, "repairer");
         await AddContactAsync(database, "Riverdale Bodyshop", null, "repairer");
         await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+            "default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),

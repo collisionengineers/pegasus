@@ -339,8 +339,7 @@ public static partial class OperatorLabels
         /// <summary>
         /// Operator-facing evidence sentence for a suggested chat-to-contact link.
         /// Audit-seeded evidence words (audit=contact_details|mail|messages|name_only)
-        /// are proposed for operator sign-off in PR P6a ("Waiting for the operator");
-        /// verified business name wording is held for operator sign-off in PR 10a.
+        /// are proposed for operator sign-off in PR P6a ("Waiting for the operator").
         /// </summary>
         public static string SuggestionEvidence(string? kind, string? summary)
         {
