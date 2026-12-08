@@ -52,6 +52,21 @@ public sealed class WhatsAppContactLinkingTests
     }
 
     [Fact]
+    public void SuggestedLinksViewRankOrdersLiveEvidenceBeforeAuditEvidence()
+    {
+        Assert.Equal(0, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Phone, "phone=447700900001"));
+        Assert.Equal(1, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.SharedMembers, "shared_members=3"));
+        Assert.Equal(2, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Name, "name=OAKWOOD"));
+        Assert.Equal(3, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=contact_details"));
+        Assert.Equal(3, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=mail"));
+        Assert.Equal(4, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=messages"));
+        Assert.Equal(5, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=name_only"));
+        Assert.Equal(5, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=other"));
+        Assert.Equal(5, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit));
+        Assert.Equal(6, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Staff));
+    }
+
+    [Fact]
     public void AChatSavedAsAPersonAtAFirmIsKeyedByTheFirmThenByTheWholeName()
     {
         var person = WhatsAppContactMatcher.ChatNameKeys("Paul Mandy (Oakwood Repairs)");

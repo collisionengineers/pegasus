@@ -209,6 +209,131 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var messages = context.Set<RetainedWhatsAppMessageEntity>();
         var links = context.Set<WhatsAppMessageCaseLinkEntity>();
+        var chats = FilterChats(context, query);
+
+        var total = await chats.CountAsync(cancellationToken);
+        var rows = await chats
+            .OrderByDescending(chat => chat.LastActivityUtc)
+            .ThenBy(chat => chat.Id)
+            .Skip(query.Skip)
+            .Take(query.Take)
+            .Select(chat => new
+            {
+                chat.Id,
+                chat.DisplayName,
+                chat.IsGroup,
+                chat.MemberCount,
+                chat.LastActivityUtc,
+                chat.UnreadCount,
+                MessageCount = messages.Count(message => message.ChatId == chat.Id),
+                NeedsCaseCount = messages.Count(message => message.ChatId == chat.Id
+                    && message.RevokedAtUtc == null
+                    && message.TriageDisposition == EfWhatsAppStore.UndecidedDisposition
+                    && !links.Any(link => link.MessageId == message.Id)),
+                Last = messages
+                    .Where(message => message.ChatId == chat.Id)
+                    .OrderByDescending(message => message.TimestampUtc)
+                    .ThenByDescending(message => message.Id)
+                    .Select(message => new
+                    {
+                        message.TimestampUtc,
+                        message.FromMe,
+                        Text = message.Body ?? message.Caption ?? message.FileName
+                    })
+                    .FirstOrDefault()
+            })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+        {
+            return new([], total);
+        }
+
+        var contacts = await ContactChipsAsync(context, [.. rows.Select(row => row.Id)], false, cancellationToken);
+        return new(
+        [
+            .. rows.Select(row => new WhatsAppChatRow(
+                row.Id,
+                row.DisplayName,
+                row.IsGroup,
+                row.MemberCount,
+                row.LastActivityUtc,
+                row.UnreadCount,
+                row.MessageCount,
+                row.NeedsCaseCount,
+                Clip(row.Last?.Text),
+                row.Last?.FromMe,
+                row.Last?.TimestampUtc,
+                contacts[row.Id].ToList()))
+        ], total);
+    }
+
+    public async Task<WhatsAppSuggestedLinkPage> ListSuggestedLinksAsync(
+        WhatsAppChatQuery query,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // The inner join to Suggested links already restricts to chats with a suggestion,
+        // so apply Contact, Category and Search filters once without a duplicate EXISTS.
+        var chats = FilterChats(context, query with { Scope = WhatsAppChatScope.All });
+        var contactLinks = context.Set<WhatsAppChatContactLinkEntity>();
+        var organizations = context.Set<OrganizationEntity>();
+        var suggestions =
+            from link in contactLinks
+            join chat in chats on link.ChatId equals chat.Id
+            join organization in organizations on link.OrganizationId equals organization.Id
+            where link.State == WhatsAppLinkStates.Suggested
+            select new { Link = link, Chat = chat, Organization = organization };
+
+        var total = await suggestions.CountAsync(cancellationToken);
+        if (total == 0)
+        {
+            return new([], 0);
+        }
+
+        // Order matches WhatsAppLinkEvidence.ViewRank: phone, shared_members, name, then audit
+        // (contact_details/mail, messages, name_only/other), then chat name, contact name and link id.
+        var rows = await suggestions
+            .OrderBy(item =>
+                item.Link.EvidenceKind == WhatsAppLinkEvidence.Phone ? 0
+                : item.Link.EvidenceKind == WhatsAppLinkEvidence.SharedMembers ? 1
+                : item.Link.EvidenceKind == WhatsAppLinkEvidence.Name ? 2
+                : item.Link.EvidenceKind == WhatsAppLinkEvidence.Audit
+                    ? (item.Link.EvidenceSummary == "audit=contact_details" || item.Link.EvidenceSummary == "audit=mail" ? 3
+                        : item.Link.EvidenceSummary == "audit=messages" ? 4
+                        : 5)
+                : 6)
+            .ThenBy(item => item.Chat.DisplayName)
+            .ThenBy(item => item.Organization.Name)
+            .ThenBy(item => item.Link.Id)
+            .Skip(query.Skip)
+            .Take(query.Take)
+            .Select(item => new WhatsAppSuggestedLinkRow(
+                item.Link.Id,
+                item.Chat.Id,
+                item.Chat.DisplayName,
+                item.Chat.IsGroup,
+                item.Organization.Id,
+                item.Organization.Name,
+                item.Organization.Role,
+                item.Link.EvidenceKind,
+                item.Link.EvidenceSummary,
+                item.Link.Version,
+                contactLinks.Any(confirmed =>
+                    confirmed.ChatId == item.Link.ChatId
+                    && confirmed.OrganizationId != item.Link.OrganizationId
+                    && confirmed.State == WhatsAppLinkStates.Confirmed
+                    && organizations.Any(org => org.Id == confirmed.OrganizationId && org.Role == item.Organization.Role))))
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+        return new(rows, total);
+    }
+
+    private static IQueryable<WhatsAppChatEntity> FilterChats(PegasusDbContext context, WhatsAppChatQuery query)
+    {
+        var messages = context.Set<RetainedWhatsAppMessageEntity>();
+        var links = context.Set<WhatsAppMessageCaseLinkEntity>();
         var contactLinks = context.Set<WhatsAppChatContactLinkEntity>();
         var chats = context.Set<WhatsAppChatEntity>().AsQueryable();
         chats = query.Scope switch
@@ -292,61 +417,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                                     && member.ParticipantJid == identity.LidJid))))));
         }
 
-        var total = await chats.CountAsync(cancellationToken);
-        var rows = await chats
-            .OrderByDescending(chat => chat.LastActivityUtc)
-            .ThenBy(chat => chat.Id)
-            .Skip(query.Skip)
-            .Take(query.Take)
-            .Select(chat => new
-            {
-                chat.Id,
-                chat.DisplayName,
-                chat.IsGroup,
-                chat.MemberCount,
-                chat.LastActivityUtc,
-                chat.UnreadCount,
-                MessageCount = messages.Count(message => message.ChatId == chat.Id),
-                NeedsCaseCount = messages.Count(message => message.ChatId == chat.Id
-                    && message.RevokedAtUtc == null
-                    && message.TriageDisposition == EfWhatsAppStore.UndecidedDisposition
-                    && !links.Any(link => link.MessageId == message.Id)),
-                Last = messages
-                    .Where(message => message.ChatId == chat.Id)
-                    .OrderByDescending(message => message.TimestampUtc)
-                    .ThenByDescending(message => message.Id)
-                    .Select(message => new
-                    {
-                        message.TimestampUtc,
-                        message.FromMe,
-                        Text = message.Body ?? message.Caption ?? message.FileName
-                    })
-                    .FirstOrDefault()
-            })
-            .AsNoTracking()
-            .ToListAsync(cancellationToken);
-        if (rows.Count == 0)
-        {
-            return new([], total);
-        }
-
-        var contacts = await ContactChipsAsync(context, [.. rows.Select(row => row.Id)], false, cancellationToken);
-        return new(
-        [
-            .. rows.Select(row => new WhatsAppChatRow(
-                row.Id,
-                row.DisplayName,
-                row.IsGroup,
-                row.MemberCount,
-                row.LastActivityUtc,
-                row.UnreadCount,
-                row.MessageCount,
-                row.NeedsCaseCount,
-                Clip(row.Last?.Text),
-                row.Last?.FromMe,
-                row.Last?.TimestampUtc,
-                contacts[row.Id].ToList()))
-        ], total);
+        return chats;
     }
 
     public async Task<IReadOnlyList<WhatsAppContactChat>> ListContactChatsAsync(

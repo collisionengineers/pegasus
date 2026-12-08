@@ -235,6 +235,36 @@ public sealed class WhatsAppReadsTests
     }
 
     [Fact]
+    public async Task TheSuggestedLinksListRequiresStaffAndNormalizesQueryToSuggestedLinksScope()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadWhatsAppChats(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var principal = ActionActor.Principal(Guid.NewGuid());
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.ListSuggestedLinksAsync(principal, null, CancellationToken.None));
+        Assert.Null(reads.SuggestedLinks);
+
+        await read.ListSuggestedLinksAsync(
+            staff,
+            new(WhatsAppChatScope.Groups, "  oakwood  ", -5, 9999, WhatsAppContactFilter.Repairer, "  All "),
+            CancellationToken.None);
+        Assert.Equal(WhatsAppChatScope.SuggestedLinks, reads.SuggestedLinks!.Scope);
+        Assert.Equal("oakwood", reads.SuggestedLinks.Search);
+        Assert.Equal(0, reads.SuggestedLinks.Skip);
+        Assert.Equal(WhatsAppPage.MaximumTake, reads.SuggestedLinks.Take);
+        Assert.Equal(WhatsAppContactFilter.Repairer, reads.SuggestedLinks.Contact);
+        Assert.Equal("All", reads.SuggestedLinks.AuditSeedCategory);
+
+        await read.ListSuggestedLinksAsync(staff, null, CancellationToken.None);
+        Assert.Equal(WhatsAppChatScope.SuggestedLinks, reads.SuggestedLinks.Scope);
+        Assert.Equal(WhatsAppContactFilter.Any, reads.SuggestedLinks.Contact);
+        Assert.Null(reads.SuggestedLinks.Search);
+        Assert.Equal(WhatsAppPage.DefaultTake, reads.SuggestedLinks.Take);
+    }
+
+    [Fact]
     public async Task OnlyAdministratorsSetAChatsFileIntake()
     {
         var commands = new RecordingCommands();
@@ -298,6 +328,7 @@ public sealed class WhatsAppReadsTests
     {
         public WhatsAppPage? Page { get; private set; }
         public WhatsAppChatQuery? Chats { get; private set; }
+        public WhatsAppChatQuery? SuggestedLinks { get; private set; }
         public string? Searched { get; private set; }
         public WhatsAppMediaReference? Media { get; set; }
 
@@ -305,6 +336,13 @@ public sealed class WhatsAppReadsTests
         {
             Chats = query;
             return Task.FromResult(new WhatsAppChatPage([], 0));
+        }
+
+        public Task<WhatsAppSuggestedLinkPage> ListSuggestedLinksAsync(
+            WhatsAppChatQuery query, CancellationToken cancellationToken)
+        {
+            SuggestedLinks = query;
+            return Task.FromResult(new WhatsAppSuggestedLinkPage([], 0));
         }
 
         public Task<WhatsAppChatHeader?> ReadChatAsync(Guid chatId, CancellationToken cancellationToken) =>

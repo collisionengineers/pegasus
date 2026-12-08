@@ -299,6 +299,14 @@ and the Automation actor.
   are left out and chats with no category are kept; asking for a category
   lists the chats of that category, those two included; asking for *All*
   lists every chat.
+- The **Suggested links** listing on `/WhatsApp` reads one row per suggested
+  chat–contact link across the filtered chats (including chats already
+  confirmed to another contact type, so a chat with two suggestions appears
+  twice), ordered strongest evidence first — phone, shared group members,
+  chat name, then audit evidence (`contact_details`/`mail`, `messages`,
+  `name_only`/other) — with deterministic paging and the total count of
+  matching suggested links, while the Automation's `SuggestedLinks` scope
+  keeps its chat-list shape and latest-activity order.
 - A **thread** is a chat's header (its members and contacts) and its messages
   newest first, with the receivers of what Collision Engineers sent.
 - A **window** is one message and up to 20 messages before and after it in
@@ -478,11 +486,24 @@ from the contact of the chats its messages stand linked from.
   link; the eyebrow reads **Administration** and the page keeps the full
   content width without the Administration side navigation so the two-pane
   workbench fits at 1366 px). The left pane offers scope tabs (**All chats**,
-  **Needs Case**, **Unread**, **Groups**, **Direct**), search, and two filters
+  **Needs Case**, **Unread**, **Groups**, **Direct**, **Suggested links**),
+  search, and two filters
   (**Contact** and **Category** with one *Business* entry, which lists the
   chats the audit called Business together with those it gave no category)
   over a compact chat
-  list; an empty deployment shows *No chats yet.* The thread pane shows the
+  list; an empty deployment shows *No chats yet.* **Suggested links** shows
+  one row per suggested contact link across all matching chats (including
+  chats already confirmed to another contact type), ordered strongest
+  evidence first (phone, shared group members, chat name, then audit),
+  showing the chat's name and type, the suggested contact and role, and its
+  evidence sentence. Administrators get **Confirm** and **Dismiss** on each
+  row (the same decision as the **Manage** menu and the contact's own page),
+  or *Unlink existing {role} first.* with **Dismiss** and no **Confirm** where
+  that contact type is already confirmed to the chat; Engineers see *Pending
+  Administrator confirmation* and no decision controls. When no suggestions match, the view
+  reads *No suggested links.* with no footer; otherwise the footer counts
+  suggested links (*Showing 1–1 of 1 suggested link* for one match,
+  *Showing {from}–{to} of {total} suggested links* for more than one). The thread pane shows the
   chat's confirmed contact (linked to its contact page for Administrators,
   without the relationship note), its group description when present, a
   **Select** toggle for linking messages to a Case, and an Administrator-only

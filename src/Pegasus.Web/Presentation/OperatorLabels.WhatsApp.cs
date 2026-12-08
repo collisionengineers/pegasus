@@ -25,6 +25,7 @@ public static partial class OperatorLabels
         public const string SelectChat = "Select a chat to view messages.";
         public const string NoChatsYet = "No chats yet.";
         public const string NoMatchingChats = "No chats match the current filters.";
+        public const string NoSuggestedLinks = "No suggested links.";
         public const string SelectMessages = "Select";
         public const string Manage = "Manage";
         public const string GroupChat = "Group chat";
@@ -230,6 +231,23 @@ public static partial class OperatorLabels
             return skip == 0
                 ? string.Create(CultureInfo.InvariantCulture, $"Showing {shown} of {total} chats")
                 : string.Create(CultureInfo.InvariantCulture, $"Showing {skip + 1}–{skip + shown} of {total} chats");
+        }
+
+        public static string ShowingSuggestedLinksRange(int skip, int shown, int total)
+        {
+            if (shown <= 0 || total <= 0)
+            {
+                return string.Empty;
+            }
+
+            if (total == 1)
+            {
+                return "Showing 1–1 of 1 suggested link";
+            }
+
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"Showing {skip + 1}–{skip + shown} of {total} suggested links");
         }
 
         public static string MembersCount(int count) =>

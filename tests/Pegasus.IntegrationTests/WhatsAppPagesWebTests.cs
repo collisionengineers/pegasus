@@ -2990,6 +2990,253 @@ public sealed class WhatsAppPagesWebTests
         Assert.Equal(expected, OperatorLabels.WhatsApp.SuggestionEvidence(kind, summary));
     }
 
+    [Fact]
+    public void ShowingSuggestedLinksRangeFormatsZeroSingularAndPagedRanges()
+    {
+        Assert.Equal(string.Empty, OperatorLabels.WhatsApp.ShowingSuggestedLinksRange(0, 0, 0));
+        Assert.Equal("Showing 1–1 of 1 suggested link", OperatorLabels.WhatsApp.ShowingSuggestedLinksRange(0, 1, 1));
+        Assert.Equal("Showing 1–6 of 6 suggested links", OperatorLabels.WhatsApp.ShowingSuggestedLinksRange(0, 6, 6));
+        Assert.Equal("Showing 51–62 of 62 suggested links", OperatorLabels.WhatsApp.ShowingSuggestedLinksRange(50, 12, 62));
+    }
+
+    [Fact]
+    public async Task SuggestedLinksTabListsOneRowPerSuggestionStrongestFirstSupportsDecisionsAndEnforcesPermissions()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        // Empty state: sixth tab sits after Direct, shows "No suggested links." and omits the footer entirely.
+        using var emptyRes = await client.GetAsync("/WhatsApp?scope=SuggestedLinks");
+        emptyRes.EnsureSuccessStatusCode();
+        var emptyHtml = await emptyRes.Content.ReadAsStringAsync();
+        var scopeStrip = Regex.Match(emptyHtml, """<nav class="wa-scope-tabs".*?</nav>""", RegexOptions.Singleline).Value;
+        var directIdx = scopeStrip.IndexOf(">Direct</a>", StringComparison.Ordinal);
+        var suggestedIdx = scopeStrip.IndexOf(">Suggested links</a>", StringComparison.Ordinal);
+        Assert.True(directIdx >= 0 && suggestedIdx > directIdx, scopeStrip);
+        Assert.Matches(@"<a\b[^>]*aria-current=""page""[^>]*>Suggested links</a>", scopeStrip);
+        Assert.Contains(OperatorLabels.WhatsApp.NoSuggestedLinks, emptyHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-chat-pager", emptyHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Showing 0", emptyHtml, StringComparison.Ordinal);
+
+        const string broadmoorJid = "120363043077428401@g.us";
+        const string hartwellJid = "120363043077428402@g.us";
+        const string alderJid = "120363043077428403@g.us";
+        const string ppsJid = "447700900420@s.whatsapp.net";
+
+        Guid hartwellChatId;
+        Guid ppsChatId;
+        Guid broadmoorOrgId;
+        Guid hartwellRepairerId;
+        Guid alderCommercialId;
+        Guid premierClaimsId;
+        Guid ppsClaimsId;
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
+            await store.ApplyBatchAsync("default",
+                new(
+                    Guid.NewGuid(), false, At,
+                    new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, At, 1),
+                    null,
+                    [
+                        new WhatsAppChatInput(broadmoorJid, "Collision Engineers | Broadmoor", true, null, null, null, null, null, false, At, 0, 0, null, false, false),
+                        new WhatsAppChatInput(hartwellJid, "Hartwell Motor Group | Repairs", true, null, null, null, null, null, false, At.AddMinutes(3), 0, 0, null, false, false),
+                        new WhatsAppChatInput(alderJid, "Alder Bodyshop / Collision Engineers", true, null, null, null, null, null, false, At.AddMinutes(1), 0, 0, null, false, false),
+                        new WhatsAppChatInput(ppsJid, "PPS Claims", false, null, null, null, null, null, false, At.AddMinutes(2), 0, 0, null, false, false)
+                    ],
+                    null, null, null, null, null),
+                WhatsAppOwnNumbers.None, At, CancellationToken.None);
+
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var principal = await SeededPrincipals.QdosAsync(context);
+            var broadmoorChatId = await context.Set<WhatsAppChatEntity>().Where(c => c.ChatJid == broadmoorJid).Select(c => c.Id).SingleAsync();
+            hartwellChatId = await context.Set<WhatsAppChatEntity>().Where(c => c.ChatJid == hartwellJid).Select(c => c.Id).SingleAsync();
+            var alderChatId = await context.Set<WhatsAppChatEntity>().Where(c => c.ChatJid == alderJid).Select(c => c.Id).SingleAsync();
+            ppsChatId = await context.Set<WhatsAppChatEntity>().Where(c => c.ChatJid == ppsJid).Select(c => c.Id).SingleAsync();
+
+            Guid AddOrg(string name, string role)
+            {
+                var id = Guid.NewGuid();
+                context.Add(new OrganizationEntity { Id = id, Name = name, Role = role, Active = true, Version = 0 });
+                return id;
+            }
+
+            broadmoorOrgId = AddOrg("Broadmoor Law", "claim_source");
+            hartwellRepairerId = AddOrg("Hartwell Repair Centre", "repairer");
+            var alderExistingId = AddOrg("Alder Existing Repairer", "repairer");
+            alderCommercialId = AddOrg("Alder Commercial Ltd", "repairer");
+            premierClaimsId = AddOrg("Premier Claim Services", "claim_source");
+            ppsClaimsId = AddOrg("PPS Claims Ltd", "claim_source");
+            var dismissedOrgId = AddOrg("Dismissed Claims", "claim_source");
+
+            void AddLink(Guid cid, Guid oid, string state, string kind, string? summary, string key) =>
+                context.Add(new WhatsAppChatContactLinkEntity
+                {
+                    Id = Guid.NewGuid(),
+                    ChatId = cid,
+                    OrganizationId = oid,
+                    State = state,
+                    EvidenceKind = kind,
+                    EvidenceSummary = summary,
+                    CreatedAtUtc = At,
+                    OperationKey = key,
+                    Version = 1
+                });
+
+            AddLink(broadmoorChatId, broadmoorOrgId, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Phone, "phone=447700900310", "sl-broadmoor");
+            // Confirmed Principal + suggested Repairer: must appear and offer Confirm + Dismiss.
+            AddLink(hartwellChatId, principal.OrganizationId, WhatsAppLinkStates.Confirmed, WhatsAppLinkEvidence.Staff, null, "sl-hartwell-conf");
+            AddLink(hartwellChatId, hartwellRepairerId, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.SharedMembers, "shared_members=2", "sl-hartwell-sug");
+            // Confirmed Repairer + suggested Repairer: role taken, no Confirm.
+            AddLink(alderChatId, alderExistingId, WhatsAppLinkStates.Confirmed, WhatsAppLinkEvidence.Staff, null, "sl-alder-conf");
+            AddLink(alderChatId, alderCommercialId, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Name, "name=ALDER", "sl-alder-sug");
+            // Two suggestions + one dismissed on the same chat.
+            AddLink(ppsChatId, premierClaimsId, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=contact_details", "sl-pps-1");
+            AddLink(ppsChatId, ppsClaimsId, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=messages", "sl-pps-2");
+            AddLink(ppsChatId, dismissedOrgId, WhatsAppLinkStates.Dismissed, WhatsAppLinkEvidence.Phone, "phone=447700900420", "sl-pps-dis");
+            await context.SaveChangesAsync();
+        }
+
+        // Administrator view: 5 rows, strongest evidence first, two rows for PPS Claims, role-taken conflict without Confirm.
+        using var listRes = await client.GetAsync("/WhatsApp?scope=SuggestedLinks");
+        listRes.EnsureSuccessStatusCode();
+        var listHtml = WebUtility.HtmlDecode(await listRes.Content.ReadAsStringAsync());
+        Assert.Contains("Showing 1–5 of 5 suggested links", listHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Dismissed Claims", listHtml, StringComparison.Ordinal);
+
+        var renderedOrgs = Regex.Matches(listHtml, @"data-wa-suggested-org=""([0-9a-f-]+)""", RegexOptions.IgnoreCase)
+            .Select(m => Guid.Parse(m.Groups[1].Value))
+            .ToArray();
+        Assert.Equal([broadmoorOrgId, hartwellRepairerId, alderCommercialId, premierClaimsId, ppsClaimsId], renderedOrgs);
+        Assert.Equal(2, Regex.Count(listHtml, $@"data-wa-suggested-row=""{ppsChatId:D}"""));
+        Assert.Contains($"data-wa-suggested-confirm=\"{hartwellRepairerId:D}\"", listHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-suggested-dismiss=\"{hartwellRepairerId:D}\"", listHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-wa-suggested-confirm=\"{alderCommercialId:D}\"", listHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-suggested-dismiss=\"{alderCommercialId:D}\"", listHtml, StringComparison.Ordinal);
+        Assert.Contains("Unlink existing Repairer first.", listHtml, StringComparison.Ordinal);
+
+        // Single matching suggestion uses singular footer wording with en dash.
+        using var singleRes = await client.GetAsync("/WhatsApp?scope=SuggestedLinks&search=Broadmoor");
+        singleRes.EnsureSuccessStatusCode();
+        var singleHtml = WebUtility.HtmlDecode(await singleRes.Content.ReadAsStringAsync());
+        Assert.Contains("Showing 1–1 of 1 suggested link", singleHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("1 suggested links", singleHtml, StringComparison.Ordinal);
+
+        // Paging with chatSkip preserves scope and shows Previous + offset range; an out-of-range offset clamps to the last non-empty page.
+        using var pagedRes = await client.GetAsync("/WhatsApp?scope=SuggestedLinks&chatSkip=2");
+        pagedRes.EnsureSuccessStatusCode();
+        var pagedHtml = WebUtility.HtmlDecode(await pagedRes.Content.ReadAsStringAsync());
+        Assert.Contains("Showing 3–5 of 5 suggested links", pagedHtml, StringComparison.Ordinal);
+        Assert.Contains(">Previous</a>", pagedHtml, StringComparison.Ordinal);
+
+        using var staleSkipRes = await client.GetAsync("/WhatsApp?scope=SuggestedLinks&chatSkip=50");
+        staleSkipRes.EnsureSuccessStatusCode();
+        var staleSkipHtml = WebUtility.HtmlDecode(await staleSkipRes.Content.ReadAsStringAsync());
+        Assert.Contains("Showing 1–5 of 5 suggested links", staleSkipHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.WhatsApp.NoSuggestedLinks, staleSkipHtml, StringComparison.Ordinal);
+
+        // Confirm from Suggested links row preserves scope=SuggestedLinks and removes the row.
+        var confirmToken = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var confirmRes = await client.PostAsync(
+            "/WhatsApp?handler=ConfirmContact",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", confirmToken),
+                new KeyValuePair<string, string>("chatId", hartwellChatId.ToString("D")),
+                new KeyValuePair<string, string>("organizationId", hartwellRepairerId.ToString("D")),
+                new KeyValuePair<string, string>("expectedVersion", "1"),
+                new KeyValuePair<string, string>("contactName", "Hartwell Repair Centre"),
+                new KeyValuePair<string, string>("contactRole", "repairer"),
+                new KeyValuePair<string, string>("scope", WhatsAppChatScope.SuggestedLinks.ToString()),
+                new KeyValuePair<string, string>("operationKey", "sl-confirm-hartwell")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, confirmRes.StatusCode);
+        var confirmLocation = confirmRes.Headers.Location?.ToString() ?? string.Empty;
+        Assert.Contains("scope=SuggestedLinks", confirmLocation, StringComparison.OrdinalIgnoreCase);
+
+        using var afterConfirmRes = await client.GetAsync(confirmLocation);
+        afterConfirmRes.EnsureSuccessStatusCode();
+        var afterConfirmHtml = WebUtility.HtmlDecode(await afterConfirmRes.Content.ReadAsStringAsync());
+        Assert.Contains("Confirmed Repairer: Hartwell Repair Centre.", afterConfirmHtml, StringComparison.Ordinal);
+        Assert.Contains("Showing 1–4 of 4 suggested links", afterConfirmHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-wa-suggested-org=\"{hartwellRepairerId:D}\"", afterConfirmHtml, StringComparison.Ordinal);
+
+        // Dismiss the sole row at chatSkip=3 (4→3 total): redirect clamps stale chatSkip back to page 1 rather than showing a false empty state.
+        var dismissToken = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var dismissRes = await client.PostAsync(
+            "/WhatsApp?handler=DismissContact",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", dismissToken),
+                new KeyValuePair<string, string>("chatId", ppsChatId.ToString("D")),
+                new KeyValuePair<string, string>("organizationId", ppsClaimsId.ToString("D")),
+                new KeyValuePair<string, string>("expectedVersion", "1"),
+                new KeyValuePair<string, string>("scope", WhatsAppChatScope.SuggestedLinks.ToString()),
+                new KeyValuePair<string, string>("chatSkip", "3"),
+                new KeyValuePair<string, string>("operationKey", "sl-dismiss-pps")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, dismissRes.StatusCode);
+        var dismissLocation = dismissRes.Headers.Location?.ToString() ?? string.Empty;
+        Assert.Contains("scope=SuggestedLinks", dismissLocation, StringComparison.OrdinalIgnoreCase);
+
+        using var afterDismissRes = await client.GetAsync(dismissLocation);
+        afterDismissRes.EnsureSuccessStatusCode();
+        var afterDismissHtml = WebUtility.HtmlDecode(await afterDismissRes.Content.ReadAsStringAsync());
+        Assert.Contains("Suggested link dismissed.", afterDismissHtml, StringComparison.Ordinal);
+        Assert.Contains("Showing 1–3 of 3 suggested links", afterDismissHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.WhatsApp.NoSuggestedLinks, afterDismissHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-wa-suggested-org=\"{ppsClaimsId:D}\"", afterDismissHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-suggested-org=\"{premierClaimsId:D}\"", afterDismissHtml, StringComparison.Ordinal);
+
+        // Engineer sees Pending Administrator confirmation, no Confirm/Dismiss buttons, and gets AccessDenied on POST.
+        using var engFactory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token");
+            builder.ConfigureServices(services =>
+                services.PostConfigure<PolicySchemeOptions>(
+                    "Pegasus",
+                    options => options.ForwardDefaultSelector = static _ =>
+                        IdentityConstants.ApplicationScheme));
+        });
+        await using (var scope = engFactory.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
+            var user = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "wa-suggested-engineer", IsEnabled = true, MustChangePassword = false };
+            Assert.True((await users.CreateAsync(user, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, StaffRole.Engineer.ToString())).Succeeded);
+        }
+
+        using var engClient = await SignInAsync(engFactory, "wa-suggested-engineer", "Password-1");
+        using var engPage = await engClient.GetAsync("/WhatsApp?scope=SuggestedLinks");
+        engPage.EnsureSuccessStatusCode();
+        var engRawHtml = await engPage.Content.ReadAsStringAsync();
+        var engHtml = WebUtility.HtmlDecode(engRawHtml);
+        Assert.Contains("Showing 1–3 of 3 suggested links", engHtml, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.PendingAdminConfirmation, engHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unlink existing Repairer first.", engHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-suggested-confirm=", engHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-suggested-dismiss=", engHtml, StringComparison.Ordinal);
+
+        var engToken = ExtractAntiforgery(engRawHtml);
+        using var engDismiss = await engClient.PostAsync(
+            "/WhatsApp?handler=DismissContact",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", engToken),
+                new KeyValuePair<string, string>("chatId", ppsChatId.ToString("D")),
+                new KeyValuePair<string, string>("organizationId", premierClaimsId.ToString("D")),
+                new KeyValuePair<string, string>("expectedVersion", "1"),
+                new KeyValuePair<string, string>("scope", WhatsAppChatScope.SuggestedLinks.ToString()),
+                new KeyValuePair<string, string>("operationKey", "sl-eng-dismiss")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, engDismiss.StatusCode);
+        Assert.Contains("/Account/AccessDenied", engDismiss.Headers.Location?.ToString() ?? string.Empty, StringComparison.Ordinal);
+    }
+
     private static async Task SeedChatsAsync(IServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();
