@@ -1675,6 +1675,9 @@ public sealed class GlassEstimateEmptySheetParserTests
         if (includePartIndex)
         {
             Put((28, "Part index"), (205, "100.000"), (246, "%"));
+            Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
+            Put((259, "manufacturers."));
+            Put((286, "-"), (294, "1"), (304, "-"));
         }
         if (totalParts is not null || includePricedPart)
         {
@@ -1685,9 +1688,6 @@ public sealed class GlassEstimateEmptySheetParserTests
             Put((28, "Part name"), (205, "Position no."));
             Put((28, "Abbreviations"), (205, "Description"));
         }
-        Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
-        Put((259, "manufacturers."));
-        Put((286, "-"), (294, "1"), (304, "-"));
         return builder.Build();
     }
 }
