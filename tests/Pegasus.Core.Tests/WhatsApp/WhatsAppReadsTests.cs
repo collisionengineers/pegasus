@@ -164,7 +164,10 @@ public sealed class WhatsAppReadsTests
         Assert.Null(reads.NotRetainedAfter);
 
         await read.UndecidedAsync(staff, null, At, CancellationToken.None);
-        Assert.Equal(At - WhatsAppCaseAssociationPolicy.RecentWindowOverlap, reads.NotRetainedAfter);
+        Assert.Equal(At - ReadWhatsAppChats.YieldToAssociationFor, reads.NotRetainedAfter);
+        Assert.Equal(
+            WhatsAppBurstIntake.FileWait + WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
+            ReadWhatsAppChats.YieldToAssociationFor);
         Assert.Equal(WhatsAppPage.DefaultTake, reads.Page!.Take);
         await read.UndecidedAsync(staff, new WhatsAppPage(At, MessageId, 9999), At, CancellationToken.None);
         Assert.Equal(WhatsAppPage.MaximumTake, reads.Page.Take);

@@ -60,7 +60,7 @@ internal sealed record WhatsAppLinkToolResult(
     [property: Description("query: the query the Case opened.")] Guid? QueryId,
     string OperationKey,
     [property: Description("With eligibleOnly: how many messages were left as ineligible.")] int Left = 0,
-    [property: Description("Each message's outcome, in the order given: linked, already_linked, stands_linked, was_unlinked, decided, revoked, changed, hidden_chat, rule_points_elsewhere or not_found. Filled for every link; the last seven arise with eligibleOnly.")] IReadOnlyList<WhatsAppLinkedMessageToolItem>? Messages = null);
+    [property: Description("Each message's outcome, in the order given: linked, already_linked, stands_linked, was_unlinked, decided, revoked, changed, hidden_chat, rule_points_elsewhere, burst_pending, ineligible_type or not_found. Filled for every link; the last nine arise with eligibleOnly.")] IReadOnlyList<WhatsAppLinkedMessageToolItem>? Messages = null);
 
 /// <summary>One message's outcome in a link, as the tool reports it.</summary>
 internal sealed record WhatsAppLinkedMessageToolItem(Guid MessageId, string Outcome);
@@ -74,7 +74,7 @@ internal sealed record WhatsAppUnlinkToolResult(Guid CaseId, Guid MessageId, boo
 
 internal sealed record WhatsAppMarkedToolItem(
     Guid MessageId,
-    [property: Description("marked, already_marked, already_decided (another decision stands and is never overwritten), stands_linked (linked to a Case, so not chatter) or not_found; with eligibleOnly also was_unlinked (a link of it was ended), revoked, changed (not at the version read), hidden_chat (a chat the chat list hides) or rule_points_elsewhere (the automatic association is about to link it to a Case).")] string Outcome);
+    [property: Description("marked, already_marked, already_decided (another decision stands and is never overwritten), stands_linked (linked to a Case, so not chatter) or not_found; with eligibleOnly also was_unlinked (a link of it was ended), revoked, changed (not at the version read), hidden_chat (a chat the chat list hides), rule_points_elsewhere (the automatic association is about to link it to a Case), burst_pending (a photograph whose burst or intake record is not finished) or ineligible_type (a type that carries nothing a Case can be about).")] string Outcome);
 
 internal sealed record WhatsAppMarkToolResult(
     IReadOnlyList<WhatsAppMarkedToolItem> Messages,
@@ -236,7 +236,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists WhatsApp messages, newest first, in exactly one of four ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; or (undecidedOnly, alone) the undecided messages of every chat the chat list shows, with none of the three identifiers. Each message carries its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
+    [Description("Lists WhatsApp messages, newest first, in exactly one of four ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; or (undecidedOnly, alone) the undecided messages of every chat the chat list shows that the automatic association is finished with, with none of the three identifiers. Each message carries its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
     public async Task<WhatsAppMessageListToolResult> ListMessagesAsync(
         [Description("A chat's identifier: its own messages.")] Guid? chatId = null,
         [Description("A Case's identifier: the messages linked to it.")] Guid? caseId = null,
@@ -245,7 +245,7 @@ internal sealed class WhatsAppMcpTools(
         [Description("With contactOrganizationId: only messages whose text, caption or file name holds this text (at most 100 characters).")] string? text = null,
         [Description("With contactOrganizationId: only messages that name this vehicle registration, as read from the message or the one it quotes; spaces, hyphens and case are ignored.")] string? registration = null,
         [Description("With contactOrganizationId: leave out messages already linked to this Case.")] Guid? notOnCaseId = null,
-        [Description("Alone: the undecided messages the automatic association has already had its chance to link (not revoked, undecided, no Case link in any state, retained more than three minutes ago) across every chat the chat list shows by default, newest first. Give none of chatId, caseId and contactOrganizationId with it.")] bool undecidedOnly = false,
+        [Description("Alone: the undecided messages the automatic association is finished with, across every chat the chat list shows by default, newest first: not revoked, undecided, no Case link in any state, of a type a Case can be about, retained more than an hour and three minutes ago (the longest a burst waits for a file, and the rule's look-back), and, for a photograph, its burst settled or set aside and its intake record merged or closed. Give none of chatId, caseId and contactOrganizationId with it.")] bool undecidedOnly = false,
         [Description(CursorText)] DateTimeOffset? beforeUtc = null,
         [Description(CursorIdText)] Guid? beforeId = null,
         [Description(AutomationToolText.PageSize)] int take = 0,
@@ -435,7 +435,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Links 1 to 100 WhatsApp messages (an album, a run of related messages) to a Case, as staff do from the WhatsApp page: a message already on the Case is left alone, and the Case's history records it. The Case must be open or a Triage Case. Optionally one follow-on, for a single message: fileAs image or document files the message's file on the Case; recordChase records that the Case was chased by WhatsApp about it (needs chaseRecipient and chaseOutcome); openQuery opens a query on the Case from it. Filing and chasing need the expected case version and use the Case's edit lease; a message's link records each of them once, so asking again changes nothing. eligibleOnly, with the version each message read at (expectedVersions), links only what is still as the caller read it: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, and not a message the automatic association is about to link to another Case; every other message is left and reported per message. Nothing is ever sent by WhatsApp.")]
+    [Description("Links 1 to 100 WhatsApp messages (an album, a run of related messages) to a Case, as staff do from the WhatsApp page: a message already on the Case is left alone, and the Case's history records it. The Case must be open or a Triage Case. Optionally one follow-on, for a single message: fileAs image or document files the message's file on the Case; recordChase records that the Case was chased by WhatsApp about it (needs chaseRecipient and chaseOutcome); openQuery opens a query on the Case from it. Filing and chasing need the expected case version and use the Case's edit lease; a message's link records each of them once, so asking again changes nothing. eligibleOnly, with the version each message read at (expectedVersions), links only what is still as the caller read it: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not a message the automatic association is about to link to another Case; every other message is left and reported per message. Nothing is ever sent by WhatsApp.")]
     public async Task<WhatsAppLinkToolResult> LinkCaseAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The messages' identifiers, 1 to 100.")] IReadOnlyList<Guid> messageIds,
@@ -625,7 +625,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Marks 1 to 100 undecided WhatsApp messages as needing no Case: NoCaseNeeded for chatter that belongs to no Case (\"Morning\", \"Cheers\"), or PrePegasusCase for a job dealt with before Pegasus held Cases. Only a message that is undecided and linked to no Case changes; a message that already carries any decision, or stands linked to a Case, is reported as it is and never overwritten. With eligibleOnly and the version each message read at (expectedVersions), a message is also left when a link of it was ended, it is revoked, it is not at the version read, its chat is one the chat list hides, or the automatic association is about to link it to a Case. Each message's outcome is returned.")]
+    [Description("Marks 1 to 100 undecided WhatsApp messages as needing no Case: NoCaseNeeded for chatter that belongs to no Case (\"Morning\", \"Cheers\"), or PrePegasusCase for a job dealt with before Pegasus held Cases. Only a message that is undecided and linked to no Case changes; a message that already carries any decision, or stands linked to a Case, is reported as it is and never overwritten. With eligibleOnly and the version each message read at (expectedVersions), a message is also left when a link of it was ended, it is revoked, it is not at the version read, its chat is one the chat list hides, it is of a type that carries nothing a Case can be about, its photograph's burst or intake record is still settling, or the automatic association is about to link it to a Case. Each message's outcome is returned.")]
     public async Task<WhatsAppMarkToolResult> MarkNoCaseAsync(
         [Description("The messages' identifiers, 1 to 100.")] IReadOnlyList<Guid> messageIds,
         [Description("NoCaseNeeded or PrePegasusCase.")] string decision,
@@ -684,6 +684,8 @@ internal sealed class WhatsAppMcpTools(
         WhatsAppMarkOutcome.Changed => "changed",
         WhatsAppMarkOutcome.HiddenChat => "hidden_chat",
         WhatsAppMarkOutcome.RulePointsElsewhere => "rule_points_elsewhere",
+        WhatsAppMarkOutcome.BurstPending => "burst_pending",
+        WhatsAppMarkOutcome.IneligibleType => "ineligible_type",
         _ => "not_found"
     };
 
@@ -698,6 +700,8 @@ internal sealed class WhatsAppMcpTools(
         WhatsAppLinkMessageOutcome.Changed => "changed",
         WhatsAppLinkMessageOutcome.HiddenChat => "hidden_chat",
         WhatsAppLinkMessageOutcome.RulePointsElsewhere => "rule_points_elsewhere",
+        WhatsAppLinkMessageOutcome.BurstPending => "burst_pending",
+        WhatsAppLinkMessageOutcome.IneligibleType => "ineligible_type",
         _ => "not_found"
     };
 

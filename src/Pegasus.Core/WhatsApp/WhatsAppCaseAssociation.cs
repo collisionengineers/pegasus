@@ -245,6 +245,16 @@ public enum WhatsAppLinkMessageOutcome
     /// <summary>The automatic association's evidence names another Case, which it will link (EligibleOnly only).</summary>
     RulePointsElsewhere,
 
+    /// <summary>
+    /// The message is a photograph whose burst has not settled and been filed,
+    /// or whose intake record may still merge into a Case: the rule may yet
+    /// link it through that Case, so it waits (EligibleOnly only).
+    /// </summary>
+    BurstPending,
+
+    /// <summary>The message is of a type that carries nothing a Case can be about (EligibleOnly only).</summary>
+    IneligibleType,
+
     NotFound
 }
 

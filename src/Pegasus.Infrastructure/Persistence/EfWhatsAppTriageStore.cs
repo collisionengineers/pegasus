@@ -87,6 +87,12 @@ internal sealed class EfWhatsAppTriageStore(
                 outcomes.Add(new(id, WhatsAppMessageEligibility.MarkOutcomeOf(refused)));
             }
             else if (request.EligibleOnly
+                && !await WhatsAppMessageEligibility.RuleFinishedAsync(context, message, cancellationToken))
+            {
+                // A photograph whose burst is still settling, or whose intake record may still merge, is the rule's.
+                outcomes.Add(new(id, WhatsAppMarkOutcome.BurstPending));
+            }
+            else if (request.EligibleOnly
                 && await WhatsAppMessageEligibility.RuleTargetAsync(context, id, cancellationToken) is not null)
             {
                 // The automatic association is about to link it: the rule's link stands.

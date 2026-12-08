@@ -1,6 +1,9 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -475,9 +478,11 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
 
     /// <summary>
     /// The undecided messages the chat list shows, newest first, that were
-    /// retained at or before the cutoff: the automatic association's own queue,
-    /// narrowed to the chats it works for, so a caller acting after the rule
-    /// sees what the rule left.
+    /// retained at or before the cutoff and that the automatic association is
+    /// finished with: its own queue, narrowed to the chats it shows, to the
+    /// types a Case can be about, and to photographs whose burst has settled
+    /// and whose intake record is terminal, so a caller acting after the rule
+    /// sees only what the rule left.
     /// </summary>
     public async Task<IReadOnlyList<WhatsAppMessageRow>> ListUndecidedAsync(
         WhatsAppPage page,
@@ -486,9 +491,45 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var shown = ShownByDefault(context.Set<WhatsAppChatEntity>().AsNoTracking()).Select(chat => chat.Id);
-        var messages = Undecided(context, context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking())
-            .Where(message => message.RetainedAtUtc <= notRetainedAfterUtc && shown.Contains(message.ChatId));
+        var nonContent = WhatsAppContentTypes.NonContent;
+        var messages = RuleFinished(
+                context,
+                Undecided(context, context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking())
+                    .Where(message => message.RetainedAtUtc <= notRetainedAfterUtc && !nonContent.Contains(message.MessageType)))
+            .Where(message => shown.Contains(message.ChatId));
         return await PageAsync(context, messages, page, cancellationToken);
+    }
+
+    /// <summary>
+    /// The messages the automatic association is finished with: every message
+    /// but a photograph, and a photograph only once its burst was set aside as
+    /// unfileable, or once its intake receipt exists and the record it
+    /// originated has merged into a Case or was closed, or, with no record, no
+    /// open Unidentified item holds it. A photograph still in a settling burst,
+    /// or whose record may still merge, stays for the rule.
+    /// </summary>
+    internal static IQueryable<RetainedWhatsAppMessageEntity> RuleFinished(
+        PegasusDbContext context,
+        IQueryable<RetainedWhatsAppMessageEntity> messages)
+    {
+        var records = context.Set<ImageIntakeEntity>().AsNoTracking();
+        var unidentified = context.Set<UnidentifiedItemEntity>().AsNoTracking();
+        var merged = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
+        var closed = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.StaffClosed);
+        var byReceipt = UnidentifiedOriginKind.Receipt.ToString();
+        var open = UnidentifiedState.Open.ToString();
+        var image = WhatsAppContentTypes.Image;
+        var skipped = WhatsAppBurstIntake.SkippedKey;
+        return messages.Where(message => message.MessageType != image
+            || message.MediaBurstKey == skipped
+            || (message.IntakeReceiptId != null
+                && (records.Any(item => item.OriginReceiptId == message.IntakeReceiptId
+                        && (item.LifecycleState == merged || item.LifecycleState == closed))
+                    || (!records.Any(item => item.OriginReceiptId == message.IntakeReceiptId)
+                        && !unidentified.Any(item =>
+                            item.OriginKind == byReceipt
+                            && item.OriginId == message.IntakeReceiptId
+                            && item.State == open)))));
     }
 
     public async Task<WhatsAppMessageWindow?> ReadWindowAsync(

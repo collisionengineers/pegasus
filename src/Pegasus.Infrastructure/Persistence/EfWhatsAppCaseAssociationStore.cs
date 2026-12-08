@@ -365,6 +365,14 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                     continue;
                 }
 
+                // A photograph whose burst is still settling, or whose intake
+                // record may still merge, is the rule's until it is finished.
+                if (!await WhatsAppMessageEligibility.RuleFinishedAsync(context, message, cancellationToken))
+                {
+                    outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.BurstPending));
+                    continue;
+                }
+
                 // The rule's own evidence, read now: the Case it would link
                 // is the only one this link may make; another waits for it.
                 if (await WhatsAppMessageEligibility.RuleTargetAsync(context, messageId, cancellationToken) is { } rule

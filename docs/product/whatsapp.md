@@ -188,13 +188,16 @@ past retention with it and the system never links it again.
   and the rule's own link each hold it in turn, a message is linked or marked
   only while it is still undecided, not revoked, without a Case link in any
   state, in a chat the chat list shows by default, and at the version read;
-  and not while the automatic association's own signals, read again then,
-  name another Case for a link or any Case for a mark. A link to the Case the
-  rule names proceeds, since it is the rule's own effect. Every other message
-  is left and reported: `decided`, `stands_linked`, `was_unlinked`, `revoked`,
-  `changed`, `hidden_chat` or `rule_points_elsewhere`. Such a link asks for no
-  follow-on. The rule's own link reads the decision too, so it never links
-  over a mark made while it was reading.
+  of a type a Case can be about; a photograph only once the rule is finished
+  with it, as the undecided listing reads that; and not while the automatic
+  association's own signals, read again then, name another Case for a link or
+  any Case for a mark. A link to the Case the rule names proceeds, since it
+  is the rule's own effect. Every other message is left and reported:
+  `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
+  `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
+  `ineligible_type`. Such a link asks for no follow-on. The rule's own link
+  reads the decision too, so it never links over a mark made while it was
+  reading.
 - A Vehicle images record made from a chat carries the record's page to the
   messages ([image-intake](image-intake.md#image-intake-records)); once the
   record merges, this sweep links the burst's messages to the Case by the
@@ -263,12 +266,18 @@ and the Automation actor.
   it is undecided or marked as needing no Case or as a pre-Pegasus job, and
   its version, which moves on every edit, reaction, revocation and file
   arrival: a link or mark asked to act only on what the caller read expects it.
-- The **undecided messages** across every chat the list shows are read with
-  `undecidedOnly` on the message list, alone: not revoked, undecided and with
-  no Case link in any state, newest first and paged as the list is, and only
-  those retained for longer than the automatic association's three-minute
-  look-back, so the rule has had its chance to link them. It is the listing a
-  caller that acts after the rule works from.
+- The **undecided messages the automatic association is finished with**,
+  across every chat the list shows, are read with `undecidedOnly` on the
+  message list, alone: not revoked, undecided and with no Case link in any
+  state, newest first and paged as the list is; only those of a type a Case
+  can be about (not album containers, call logs, protocol, system and
+  notification types, or an unknown type); only those retained for longer
+  than a burst waits for a file (one hour) and the rule's three-minute
+  look-back together; and, for a photograph, only once its burst was set
+  aside as unfileable, or its intake record has merged into a Case or was
+  closed, or, with no record, no Unidentified item of its receipt is open. A
+  caller acting after the rule is thereby never offered a message the rule
+  may still link. It is the listing such a caller works from.
 - A page is at most 100 messages, 50 unless asked; the next page is asked for
   by the last message's time and id. A search reads at most 100 characters.
 - A message's **file**, or the small JPEG it carries, can be opened when Pegasus

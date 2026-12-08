@@ -416,9 +416,11 @@ public interface IWhatsAppReads
     /// <summary>
     /// The undecided messages of every chat the chat list shows by default,
     /// newest first and after the page's position: not revoked, undecided and
-    /// with no Case link in any state, retained at or before
-    /// <paramref name="notRetainedAfterUtc"/>, so that the automatic association has had its
-    /// chance to link them. A message decided by staff is not among them.
+    /// with no Case link in any state, of a type a Case can be about,
+    /// retained at or before <paramref name="notRetainedAfterUtc"/>, and, for
+    /// a photograph, with its burst settled or set aside and its intake record
+    /// terminal, so that the automatic association has had its whole chance
+    /// to link them. A message decided by staff is not among them.
     /// </summary>
     Task<IReadOnlyList<WhatsAppMessageRow>> ListUndecidedAsync(
         WhatsAppPage page,
@@ -530,9 +532,11 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
 
     /// <summary>
     /// The undecided messages the chat list shows, newest first, that the
-    /// automatic association has already had its chance to link: those
-    /// retained before <see cref="WhatsAppCaseAssociationPolicy.RecentWindowOverlap"/>
-    /// before <paramref name="nowUtc"/>.
+    /// automatic association has already had its whole chance to link: those
+    /// retained <see cref="WhatsAppBurstIntake.FileWait"/> (the longest a burst
+    /// waits for a file) and <see cref="WhatsAppCaseAssociationPolicy.RecentWindowOverlap"/>
+    /// before <paramref name="nowUtc"/>, so no burst of the listing is still
+    /// settling. A caller acting after the rule never pre-empts it.
     /// </summary>
     public Task<IReadOnlyList<WhatsAppMessageRow>> UndecidedAsync(
         ActionActor actor, WhatsAppPage? page, DateTimeOffset nowUtc, CancellationToken cancellationToken)
@@ -540,9 +544,16 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
         Authorize(actor);
         return reads.ListUndecidedAsync(
             (page ?? WhatsAppPage.Newest).Normalized(),
-            nowUtc - WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
+            nowUtc - WhatsAppBurstIntake.FileWait - WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
             cancellationToken);
     }
+
+    /// <summary>
+    /// How long before now a message must have been retained to be offered
+    /// after the rule: the longest a burst waits for a file, and the rule's
+    /// own look-back.
+    /// </summary>
+    public static TimeSpan YieldToAssociationFor => WhatsAppBurstIntake.FileWait + WhatsAppCaseAssociationPolicy.RecentWindowOverlap;
 
     private static void RequireContact(Guid organizationId)
     {

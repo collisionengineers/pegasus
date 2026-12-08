@@ -1,5 +1,8 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -97,6 +100,11 @@ internal static class WhatsAppMessageEligibility
             return WhatsAppLinkMessageOutcome.Revoked;
         }
 
+        if (WhatsAppContentTypes.IsNonContent(message.MessageType))
+        {
+            return WhatsAppLinkMessageOutcome.IneligibleType;
+        }
+
         if (!string.Equals(message.TriageDisposition, EfWhatsAppStore.UndecidedDisposition, StringComparison.Ordinal))
         {
             return WhatsAppLinkMessageOutcome.Decided;
@@ -110,9 +118,49 @@ internal static class WhatsAppMessageEligibility
         return message.Version == expectedVersion ? null : WhatsAppLinkMessageOutcome.Changed;
     }
 
+    /// <summary>
+    /// Whether the automatic association is finished with the message, as the
+    /// undecided listing reads it (<see cref="EfWhatsAppReads.RuleFinished"/>):
+    /// every message but a photograph, and a photograph once its burst was set
+    /// aside, or once its intake receipt exists and the record it originated
+    /// has merged or was closed, or, with no record, no open Unidentified item
+    /// holds it.
+    /// </summary>
+    internal static async Task<bool> RuleFinishedAsync(
+        PegasusDbContext context,
+        RetainedWhatsAppMessageEntity message,
+        CancellationToken cancellationToken)
+    {
+        if (message.MessageType != WhatsAppContentTypes.Image || message.MediaBurstKey == WhatsAppBurstIntake.SkippedKey)
+        {
+            return true;
+        }
+
+        if (message.IntakeReceiptId is not { } receipt)
+        {
+            return false;
+        }
+
+        var records = context.Set<ImageIntakeEntity>().AsNoTracking().Where(item => item.OriginReceiptId == receipt);
+        var merged = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
+        var closed = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.StaffClosed);
+        var states = await records.Select(item => item.LifecycleState).ToListAsync(cancellationToken);
+        if (states.Count > 0)
+        {
+            return states.All(state => state == merged || state == closed);
+        }
+
+        var byReceipt = UnidentifiedOriginKind.Receipt.ToString();
+        var open = UnidentifiedState.Open.ToString();
+        return !await context.Set<UnidentifiedItemEntity>().AsNoTracking()
+            .AnyAsync(item => item.OriginKind == byReceipt && item.OriginId == receipt && item.State == open, cancellationToken);
+    }
+
     /// <summary>The mark store's name for the same outcome.</summary>
     internal static WhatsAppMarkOutcome MarkOutcomeOf(WhatsAppLinkMessageOutcome outcome) => outcome switch
     {
+        WhatsAppLinkMessageOutcome.BurstPending => WhatsAppMarkOutcome.BurstPending,
+        WhatsAppLinkMessageOutcome.IneligibleType => WhatsAppMarkOutcome.IneligibleType,
         WhatsAppLinkMessageOutcome.Revoked => WhatsAppMarkOutcome.Revoked,
         WhatsAppLinkMessageOutcome.Decided => WhatsAppMarkOutcome.AlreadyDecided,
         WhatsAppLinkMessageOutcome.HiddenChat => WhatsAppMarkOutcome.HiddenChat,

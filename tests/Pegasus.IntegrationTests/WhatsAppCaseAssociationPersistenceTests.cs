@@ -484,7 +484,9 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             Message("stale", At.AddMinutes(5), "stale"),
             Hidden("hidden", At.AddMinutes(6), "hidden"),
             Message("standing", At.AddMinutes(7), "standing"),
-            Message("decided", At.AddMinutes(8), "decided"));
+            Message("decided", At.AddMinutes(8), "decided"),
+            Message("photo", At.AddMinutes(9), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("call", At.AddMinutes(10), null) with { MessageType = "call_log" });
         await database.ExecuteAsync(
             $"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{HiddenChatJid}'");
         var association = new EfWhatsAppCaseAssociationStore(Factory(database));
@@ -502,7 +504,13 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             At.AddMinutes(20),
             CancellationToken.None);
 
-        var named = new[] { "chatter", "revoked", "ended", "rule", "stale", "hidden", "standing", "decided" };
+        // A photograph whose intake record still awaits its Case, and a type that carries nothing a Case can be about.
+        var photoReceipt = await AddReceiptAsync(database);
+        await AddRecordAsync(database, photoReceipt, null);
+        await PointMessageAtReceiptAsync(database, "photo", photoReceipt);
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'wa-member' WHERE ProviderMessageId = N'photo'");
+
+        var named = new[] { "chatter", "revoked", "ended", "rule", "stale", "hidden", "standing", "decided", "photo", "call" };
         var ids = await Task.WhenAll(named.Select(name => MessageIdAsync(database, name)));
         var byId = ids.Select((id, index) => (id, name: named[index])).ToDictionary(item => item.id, item => item.name);
         var versions = ids.ToDictionary(id => id, _ => 1L);
@@ -519,11 +527,11 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             {
                 ("chatter", "Marked"), ("revoked", "Revoked"), ("ended", "WasUnlinked"), ("rule", "RulePointsElsewhere"),
                 ("stale", "Changed"), ("hidden", "HiddenChat"), ("standing", "StandsLinked"), ("decided", "AlreadyDecided"),
-                (missing.ToString("N"), "NotFound")
+                ("photo", "BurstPending"), ("call", "IneligibleType"), (missing.ToString("N"), "NotFound")
             },
             made.Select(item => (byId.GetValueOrDefault(item.MessageId, missing.ToString("N")), item.Outcome.ToString())).ToArray());
         Assert.Equal(
-            ["NoCaseNeeded", "Undecided", "Undecided", "Undecided", "Undecided", "Undecided", "Undecided", "PrePegasusCase"],
+            ["NoCaseNeeded", "Undecided", "Undecided", "Undecided", "Undecided", "Undecided", "Undecided", "PrePegasusCase", "Undecided", "Undecided"],
             await Task.WhenAll(ids.Select(id => database.ScalarAsync<string>(
                 $"SELECT TriageDisposition FROM RetainedWhatsAppMessages WHERE Id = '{id:D}'"))));
         Assert.Equal(
@@ -531,8 +539,8 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             await database.ScalarAsync<int>(
                 $"SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_message_marked' AND CorrelationId = N'eligible-2'"));
 
-        // The rule takes the message it names, as the mark left it for it; the stale and hidden ones it leaves.
-        Assert.Equal(new WhatsAppAssociationSummary(3, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        // The rule takes the message it names, as the mark left it for it; the stale, hidden, photograph and call ones it leaves.
+        Assert.Equal(new WhatsAppAssociationSummary(5, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
         Assert.Equal(rulesCase, Assert.Single(await LinksOfAsync(database, "rule")).CaseId);
     }
 
