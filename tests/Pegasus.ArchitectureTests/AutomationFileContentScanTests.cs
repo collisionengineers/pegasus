@@ -36,7 +36,7 @@ public sealed class AutomationFileContentScanTests
         var continuation = "Pages from 2 were not included; call again with fromPage=2. Fetch contentUrl with this bearer token.";
         var exactBudget = Encoding.UTF8.GetByteCount(header)
             + Encoding.UTF8.GetByteCount(firstPage)
-            + Encoding.UTF8.GetByteCount(firstImage.Data)
+            + Base64Length(firstImage.Data.Length)
             + Encoding.UTF8.GetByteCount(continuation);
 
         var bounded = await DeliverAsync(new PageReader(
@@ -56,7 +56,9 @@ public sealed class AutomationFileContentScanTests
             new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false)), finalPageBudget);
         Assert.Equal(finalPageBudget, EncodedSize(finalPageAtBudget.Blocks));
         Assert.Single(finalPageAtBudget.Blocks.OfType<ImageContentBlock>());
-        Assert.Equal(finalImage.Data, Assert.Single(finalPageAtBudget.Blocks.OfType<ImageContentBlock>()).Data);
+        Assert.Equal(
+            finalImage.Data.ToArray(),
+            Assert.Single(finalPageAtBudget.Blocks.OfType<ImageContentBlock>()).Data.ToArray());
     }
 
     [Fact]
@@ -188,7 +190,7 @@ public sealed class AutomationFileContentScanTests
             AutomationFileContent.InlineLimitNotice(Pdf.Length, "application/pdf", documentLimit),
             document.Notice);
         Assert.Single(document.Blocks.OfType<TextContentBlock>());
-        Assert.DoesNotContain(document.Blocks.OfType<ImageContentBlock>());
+        Assert.Empty(document.Blocks.OfType<ImageContentBlock>());
         Assert.Contains("contentUrl:", Assert.IsType<TextContentBlock>(document.Blocks[0]).Text, StringComparison.Ordinal);
 
         var whatsappReader = new PageReader(
@@ -234,7 +236,7 @@ public sealed class AutomationFileContentScanTests
                 contentUrlAvailable: false),
             whatsapp.Notice);
         Assert.Single(whatsapp.Blocks.OfType<TextContentBlock>());
-        Assert.DoesNotContain(whatsapp.Blocks.OfType<ImageContentBlock>());
+        Assert.Empty(whatsapp.Blocks.OfType<ImageContentBlock>());
         Assert.DoesNotContain("contentUrl", Assert.IsType<TextContentBlock>(whatsapp.Blocks[0]).Text, StringComparison.Ordinal);
     }
 
@@ -259,9 +261,11 @@ public sealed class AutomationFileContentScanTests
     private static int EncodedSize(IEnumerable<ContentBlock> blocks) => blocks.Sum(block => block switch
     {
         TextContentBlock text => Encoding.UTF8.GetByteCount(text.Text),
-        ImageContentBlock image => Encoding.UTF8.GetByteCount(image.Data),
+        ImageContentBlock image => Base64Length(image.Data.Length),
         _ => 0
     });
+
+    private static int Base64Length(int contentLength) => (contentLength + 2) / 3 * 4;
 
     private sealed class PageReader(params PdfPageText[] pages) : IExtractPdfPageText
     {
