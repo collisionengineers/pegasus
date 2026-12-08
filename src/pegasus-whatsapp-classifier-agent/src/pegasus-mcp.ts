@@ -1,5 +1,7 @@
 // Live Pegasus Automation MCP client for the WhatsApp classifier runtime (PR 06),
-// aligned with PR 04's wire contract (plans/04-classifier-mcp.md).
+// aligned byte-for-byte with Pegasus's C# MCP serializers (WhatsAppMcpTools.cs,
+// CaseMcpTools.cs, AutomationFileContent.cs, ClassifierRunMcpTools.cs) and
+// PR 04 (#2520 / #2523).
 //
 // Scopes requested: "automation.whatsapp automation.cases" only.
 // Permitted write calls: pegasus_whatsapp_link_case (with eligibleOnly=true,
@@ -9,7 +11,7 @@
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { WhatsAppClassifierConfig } from "./config.js";
+import { assertSameTestOrigin, type WhatsAppClassifierConfig } from "./config.js";
 import type {
   RunRecord,
   RunRecorded,
@@ -30,7 +32,8 @@ import type {
   WhatsAppWindowMessage,
   WhatsAppWindowSummary,
 } from "./contract.js";
-import { isExcludedAuditCategory, isIneligibleMessageType } from "./guardrails.js";
+import { isExcludedAuditCategory, isIneligibleMessageType, normalizeUniqueMessageIds } from "./guardrails.js";
+import { messageFingerprint } from "./reviewed.js";
 
 export const RequiredWhatsAppScopes = "automation.whatsapp automation.cases";
 
@@ -38,10 +41,25 @@ const WindowHalfSpan = 5;
 const MaxPdfDownloadsPerWindow = 4;
 const MaxCandidateSearchTerms = 4;
 
+const NonTerminalCaseStates: ReadonlySet<string> = new Set([
+  "notready",
+  "held",
+  "review",
+  "reportpreparation",
+  "reportsent",
+]);
+
 export class PegasusUnavailableError extends Error {
   constructor(readonly status: number) {
     super(`The Pegasus token request failed with ${status}.`);
     this.name = "PegasusUnavailableError";
+  }
+}
+
+export class EvidenceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EvidenceUnavailableError";
   }
 }
 
@@ -58,24 +76,58 @@ export interface McpToolInvoker {
   callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResponse>;
 }
 
+export type HttpFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
+
+function isRedirectResponse(response: Response): boolean {
+  return response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400);
+}
+
+function urlOfFetchInput(input: string | URL): URL {
+  return input instanceof URL ? input : new URL(input);
+}
+
 export class StreamableHttpMcpInvoker implements McpToolInvoker {
+  private readonly allowedOrigin: string;
+  private readonly fetchImpl: HttpFetch;
   private token: { value: string; expiresAt: number } | undefined;
   private client: Client | undefined;
 
   constructor(
     private readonly config: Pick<WhatsAppClassifierConfig, "mcpUrl" | "tokenUrl" | "clientId" | "clientSecret">,
-  ) {}
+    fetchImpl: HttpFetch = (input, init) => fetch(input, init),
+  ) {
+    const { mcp } = assertSameTestOrigin(config.mcpUrl, config.tokenUrl);
+    this.allowedOrigin = mcp.origin.toLowerCase();
+    this.fetchImpl = fetchImpl;
+  }
+
+  /** Creates the authorized, redirect-blocking fetch wrapper used by MCP transport requests. */
+  createAuthorizedFetch(): HttpFetch {
+    return async (url, init) => {
+      if (init?.method === "GET") {
+        return new Response(null, { status: 405 });
+      }
+      const target = urlOfFetchInput(url);
+      if (target.origin.toLowerCase() !== this.allowedOrigin) {
+        throw new Error(
+          `Refused Pegasus MCP request to unauthorized origin '${target.origin}' (expected '${this.allowedOrigin}').`,
+        );
+      }
+      const headers = new Headers(init?.headers);
+      headers.set("Authorization", `Bearer ${await this.accessToken()}`);
+      const response = await this.fetchImpl(url, { ...init, headers, redirect: "manual" });
+      if (isRedirectResponse(response)) {
+        throw new Error(
+          `Refused HTTP ${response.status} redirect on Pegasus MCP request to prevent credential leakage.`,
+        );
+      }
+      return response;
+    };
+  }
 
   async connect(): Promise<void> {
     const transport = new StreamableHTTPClientTransport(new URL(this.config.mcpUrl), {
-      fetch: async (url, init) => {
-        if (init?.method === "GET") {
-          return new Response(null, { status: 405 });
-        }
-        const headers = new Headers(init?.headers);
-        headers.set("Authorization", `Bearer ${await this.accessToken()}`);
-        return fetch(url, { ...init, headers });
-      },
+      fetch: this.createAuthorizedFetch(),
     });
     this.client = new Client({ name: "pegasus-whatsapp-classifier-agent", version: "1.0.0" });
     await this.client.connect(transport);
@@ -99,12 +151,19 @@ export class StreamableHttpMcpInvoker implements McpToolInvoker {
     };
   }
 
-  private async accessToken(): Promise<string> {
+  async accessToken(): Promise<string> {
     if (this.token && this.token.expiresAt > Date.now() + 60_000) {
       return this.token.value;
     }
-    const response = await fetch(this.config.tokenUrl, {
+    const target = new URL(this.config.tokenUrl);
+    if (target.origin.toLowerCase() !== this.allowedOrigin) {
+      throw new Error(
+        `Refused Pegasus token request to unauthorized origin '${target.origin}' (expected '${this.allowedOrigin}').`,
+      );
+    }
+    const response = await this.fetchImpl(this.config.tokenUrl, {
       method: "POST",
+      redirect: "manual",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         grant_type: "client_credentials",
@@ -113,24 +172,42 @@ export class StreamableHttpMcpInvoker implements McpToolInvoker {
         scope: RequiredWhatsAppScopes,
       }),
     });
+    if (isRedirectResponse(response)) {
+      throw new Error(
+        `Refused HTTP ${response.status} redirect on Pegasus token request to prevent credential leakage.`,
+      );
+    }
     if (response.status === 403 || response.status === 503) {
       throw new PegasusUnavailableError(response.status);
     }
     if (!response.ok) {
       throw new Error(`The Pegasus token request failed with ${response.status}.`);
     }
-    const body = (await response.json()) as { access_token: string; expires_in: number };
+    const body = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
+    if (
+      typeof body.access_token !== "string"
+      || body.access_token.length === 0
+      || typeof body.expires_in !== "number"
+      || !Number.isFinite(body.expires_in)
+      || body.expires_in <= 0
+    ) {
+      throw new Error("Pegasus token response did not contain a valid access_token and expires_in.");
+    }
     this.token = { value: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
     return this.token.value;
   }
 }
 
-// Wire shapes returned by Pegasus /mcp tools (camelCase, matching PR 04 plans/04-classifier-mcp.md).
+// Exact C# MCP wire shapes (camelCase via AutomationMcpExtensions.ToolJson).
+
+interface WireCursor {
+  beforeUtc: string;
+  beforeId: string;
+}
 
 interface WireMessageRow {
   messageId: string;
   providerMessageId?: string | null;
-  version?: number;
   chatId: string;
   chatName?: string;
   chatIsGroup?: boolean;
@@ -140,115 +217,164 @@ interface WireMessageRow {
   senderPhone?: string | null;
   timestampUtc: string;
   messageType: string;
-  subtype?: string | null;
   body?: string | null;
   caption?: string | null;
   fileName?: string | null;
   mimeType?: string | null;
+  fileSize?: number | null;
+  hasFile?: boolean;
   fileKept?: boolean;
   revoked?: boolean;
-  decision?: string;
-  triageDisposition?: string;
   quotedBody?: string | null;
   quotedStanzaId?: string | null;
   registrations?: string[];
   quotedRegistrations?: string[];
   cases?: { caseId: string; caseReference?: string }[];
   endedLinks?: { caseId: string }[];
+  decision?: string;
+  version?: number;
 }
 
-interface WireMessageListResult {
-  messages?: WireMessageRow[];
-  items?: WireMessageRow[];
-  next?: { beforeUtc: string; beforeId: string } | null;
+interface WireThreadMessage {
+  message: WireMessageRow;
+  receipts?: readonly unknown[];
+}
+
+interface WireMessageListToolResult {
+  messages: WireMessageRow[];
+  next?: WireCursor | null;
+}
+
+interface WireContactChip {
+  linkId?: string;
+  organizationId: string;
+  contactName: string;
+  contactRole: string;
+  state: string;
+}
+
+interface WireChatRow {
+  chatId: string;
+  name: string;
+  isGroup: boolean;
+  contacts?: WireContactChip[];
 }
 
 interface WireChatHeader {
-  chat: {
-    chatId: string;
-    name: string;
-    isGroup: boolean;
-    contacts?: { organizationId: string; contactName: string; contactRole: string; state: string }[];
-  };
+  chat: WireChatRow;
+  version?: number;
+  groupDescription?: string | null;
   auditSeedCategory?: string | null;
+  autoIngestImagesOverride?: boolean | null;
+  members?: readonly unknown[];
 }
 
-interface WireChatGetResult {
-  header: WireChatHeader;
+interface WireChatToolResult {
+  chat: WireChatHeader;
+  messages?: WireThreadMessage[];
+  next?: WireCursor | null;
 }
 
-interface WireMessageWindowResult {
-  chatId?: string;
-  messages: WireMessageRow[];
+interface WireMessageWindow {
+  chatId: string;
+  chatName?: string;
+  targetMessageId?: string;
+  messages: WireThreadMessage[];
   plateReads?: Record<string, WhatsAppPlateReadDetail[]>;
 }
 
-interface WireCaseSearchResult {
-  items?: {
-    caseId?: string;
-    id?: string;
-    reference: string;
-    registration?: string | null;
-    claimant?: string | null;
-    claimNumber?: string | null;
-    principalCode?: string | null;
-    principal?: string | null;
-    caseType?: string | null;
-    state?: string;
-    archived?: boolean;
-    isTriage?: boolean;
-    receivedAtUtc?: string | null;
-  }[];
+interface WireMediaToolResult {
+  messageId: string;
+  fileName: string;
+  mediaType: string;
+  contentLength: number;
+  sha256: string;
+  contentIncluded: boolean;
+  notice?: string | null;
+  correlationId?: string;
 }
 
-interface WireCaseGetResult {
-  summary: {
-    caseId?: string;
-    id?: string;
-    reference: string;
-    registration?: string | null;
-    claimant?: string | null;
-    claimNumber?: string | null;
-    principal?: string | null;
-    principalCode?: string | null;
-    caseType?: string | null;
-    state?: string;
-    archived?: boolean;
-    isTriage?: boolean;
-  };
-}
-
-interface WireLinkCaseResult {
+interface WireCaseSearchToolItem {
   caseId: string;
-  caseReference?: string;
-  linked?: number;
+  reference: string;
+  auditReference?: string | null;
+  caseType: string;
+  principal: string;
+  state: string;
+  engineerId?: string | null;
+  registration?: string | null;
+  claimant?: string | null;
+  claimNumber?: string | null;
+  receivedAtUtc?: string | null;
+  origin?: string;
+  hasOpenQuery?: boolean;
+  archived?: boolean;
+  isTriage?: boolean;
+}
+
+interface WireCaseSearchToolResult {
+  items: WireCaseSearchToolItem[];
+  nextCursor?: string | null;
+  limit?: number;
+  correlationId?: string;
+}
+
+interface WireCaseHistoryToolItem {
+  eventType: string;
+  occurredAtUtc?: string;
+}
+
+interface WireCaseGetToolResult {
+  summary: WireCaseSearchToolItem;
+  recentHistory?: WireCaseHistoryToolItem[];
+}
+
+interface WireLinkedMessageToolItem {
+  messageId: string;
+  outcome: string;
+}
+
+interface WireLinkToolResult {
+  caseId: string;
+  linked: number;
+  alreadyLinked: number;
+  followOn?: string | null;
+  documentOccurrenceId?: string | null;
+  alreadyDone?: boolean | null;
+  queryId?: string | null;
+  operationKey: string;
   left?: number;
-  replayed?: boolean;
-  operationKey: string;
-  messages?: { messageId: string; outcome: string }[];
+  messages?: WireLinkedMessageToolItem[] | null;
 }
 
-interface WireMarkNoCaseResult {
-  items?: { messageId: string; outcome: string }[];
-  marked?: number;
-  markedCount?: number;
-  replayed?: boolean;
+interface WireMarkedToolItem {
+  messageId: string;
+  outcome: string;
+}
+
+interface WireMarkToolResult {
+  messages: WireMarkedToolItem[];
+  marked: number;
   operationKey: string;
 }
 
-interface WindowMembership {
+interface AnchorMembership {
   windowId: string;
   chatId: string;
   anchorMessageId: string;
-  targetMessageIds: string[];
+  headerError?: string;
 }
 
 export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
   private readonly invoker: McpToolInvoker;
   private readonly chatCache = new Map<string, WireChatHeader>();
-  private readonly windowsById = new Map<string, WindowMembership>();
+  private readonly anchorsByWindowId = new Map<string, AnchorMembership>();
 
-  constructor(configOrInvoker: Pick<WhatsAppClassifierConfig, "mcpUrl" | "tokenUrl" | "clientId" | "clientSecret"> | McpToolInvoker) {
+  constructor(
+    configOrInvoker:
+      | Pick<WhatsAppClassifierConfig, "mcpUrl" | "tokenUrl" | "clientId" | "clientSecret">
+      | McpToolInvoker,
+  ) {
     this.invoker = "callTool" in configOrInvoker
       ? configOrInvoker
       : new StreamableHttpMcpInvoker(configOrInvoker);
@@ -262,139 +388,199 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     return this.invoker.close();
   }
 
+  /**
+   * Lists eligible undecided target anchors in strict server keyset order
+   * (timestampUtc DESC, messageId DESC). Never drops eligible rows past limit
+   * while advancing past them: when capped by limit, nextCursor points at the
+   * exact last emitted row so the next page resumes at the immediately following row.
+   */
   async listEligibleWindows(
-    limit = 50,
+    limit = 100,
     cursor?: { beforeUtc: string; beforeId: string } | null,
   ): Promise<WhatsAppEligibleWindowPage> {
-    const raw = await this.call<WireMessageListResult>("pegasus_whatsapp_message_list", {
+    const raw = await this.call<WireMessageListToolResult>("pegasus_whatsapp_message_list", {
       undecidedOnly: true,
       take: 100,
       ...(cursor ? { beforeUtc: cursor.beforeUtc, beforeId: cursor.beforeId } : {}),
     });
 
-    const rows = (raw.messages ?? raw.items ?? []).filter((row) => {
-      if (row.revoked) {
-        return false;
+    if (!Array.isArray(raw.messages)) {
+      throw new Error("pegasus_whatsapp_message_list returned an invalid payload (missing messages array).");
+    }
+    const serverNext = parseOptionalCursor(raw.next, "pegasus_whatsapp_message_list.next");
+
+    const effectiveLimit = Math.max(1, limit);
+    const summaries: WhatsAppWindowSummary[] = [];
+    let eligibleObservedOnPage = 0;
+
+    for (let index = 0; index < raw.messages.length; index++) {
+      const row = assertValidMessageRow(raw.messages[index], `pegasus_whatsapp_message_list.messages[${index}]`);
+      if (row.revoked === true) {
+        continue;
       }
       if (isIneligibleMessageType(row.messageType)) {
-        return false;
+        continue;
       }
-      const disp = normalizeDisposition(row.decision ?? row.triageDisposition);
-      if (disp !== "Undecided") {
-        return false;
+      const disposition = parseDisposition(row.decision, `message ${row.messageId}`);
+      if (disposition !== "Undecided") {
+        continue;
       }
       if ((row.cases?.length ?? 0) > 0 || (row.endedLinks?.length ?? 0) > 0) {
-        return false;
-      }
-      return true;
-    });
-
-    // Group undecided messages from this page by chatId into windows anchored on
-    // each chat's newest undecided target message (chronologically ordered inside).
-    const byChat = new Map<string, WireMessageRow[]>();
-    for (const row of rows) {
-      let list = byChat.get(row.chatId);
-      if (!list) {
-        list = [];
-        byChat.set(row.chatId, list);
-      }
-      list.push(row);
-    }
-
-    const summaries: WhatsAppWindowSummary[] = [];
-    for (const [chatId, chatRows] of byChat.entries()) {
-      if (summaries.length >= limit) {
-        break;
-      }
-      const header = await this.loadChatHeader(chatId);
-      const auditCategory = header?.auditSeedCategory ?? null;
-      if (isExcludedAuditCategory(auditCategory)) {
         continue;
       }
 
-      const ordered = [...chatRows].sort((a, b) => a.timestampUtc.localeCompare(b.timestampUtc));
-      const anchor = ordered[ordered.length - 1];
-      if (!anchor) {
+      let header: WireChatHeader | null = null;
+      let headerError: string | undefined;
+      try {
+        header = await this.loadChatHeader(row.chatId);
+      } catch (error) {
+        headerError = error instanceof Error ? error.message : String(error);
+      }
+
+      if (header && isExcludedAuditCategory(header.auditSeedCategory)) {
         continue;
       }
-      const windowId = `wa:${anchor.messageId}`;
-      const targetIds = ordered.map((r) => r.messageId);
 
-      this.windowsById.set(windowId, {
+      eligibleObservedOnPage++;
+      const windowId = `wa:${row.messageId}`;
+      const anchorCursor = { beforeUtc: row.timestampUtc, beforeId: row.messageId };
+      const anchorFingerprint = messageFingerprint({
+        messageId: row.messageId,
+        version: row.version,
+        triageDisposition: disposition,
+        linkedCaseIds: (row.cases ?? []).map((c) => c.caseId),
+        endedCaseIds: (row.endedLinks ?? []).map((c) => c.caseId),
+        revoked: false,
+      });
+
+      this.anchorsByWindowId.set(windowId, {
         windowId,
-        chatId,
-        anchorMessageId: anchor.messageId,
-        targetMessageIds: targetIds,
+        chatId: row.chatId,
+        anchorMessageId: row.messageId,
+        ...(headerError !== undefined ? { headerError } : {}),
       });
 
       summaries.push({
         windowId,
-        chatId,
-        chatName: header?.chat.name ?? anchor.chatName ?? chatId,
-        chatIsGroup: header?.chat.isGroup ?? anchor.chatIsGroup ?? false,
-        auditCategory,
-        confirmedContacts: confirmedContactsOf(header),
-        targetMessageIds: targetIds,
-        messageCount: targetIds.length,
-        latestTargetUtc: anchor.timestampUtc,
+        chatId: row.chatId,
+        chatName: header?.chat.name ?? row.chatName ?? row.chatId,
+        chatIsGroup: header?.chat.isGroup ?? row.chatIsGroup ?? false,
+        auditCategory: header?.auditSeedCategory ?? null,
+        confirmedContacts: header ? confirmedContactsOf(header) : [],
+        targetMessageIds: [row.messageId],
+        messageCount: 1,
+        latestTargetUtc: row.timestampUtc,
+        anchorCursor,
+        anchorFingerprint,
       });
+
+      if (summaries.length >= effectiveLimit && index < raw.messages.length - 1) {
+        return {
+          items: summaries,
+          awaitingDecisionCount: eligibleObservedOnPage,
+          nextCursor: anchorCursor,
+        };
+      }
     }
 
     return {
       items: summaries,
-      awaitingDecisionCount: rows.length,
-      nextCursor: raw.next ?? null,
+      awaitingDecisionCount: eligibleObservedOnPage,
+      nextCursor: serverNext,
     };
   }
 
   async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
-    const known = this.windowsById.get(windowId);
+    const known = this.anchorsByWindowId.get(windowId);
+    if (known?.headerError) {
+      throw new EvidenceUnavailableError(
+        `Chat header unavailable for window ${windowId}: ${known.headerError}`,
+      );
+    }
+
     const anchorMessageId = known?.anchorMessageId
       ?? (windowId.startsWith("wa:") ? windowId.slice(3) : windowId);
 
-    const win = await this.call<WireMessageWindowResult>("pegasus_whatsapp_message_window", {
+    const win = await this.call<WireMessageWindow>("pegasus_whatsapp_message_window", {
       messageId: anchorMessageId,
       before: WindowHalfSpan,
       after: WindowHalfSpan,
     });
-    if (!win || !Array.isArray(win.messages) || win.messages.length === 0) {
+
+    if (typeof win.chatId !== "string" || win.chatId.trim().length === 0 || !Array.isArray(win.messages)) {
+      throw new EvidenceUnavailableError(
+        `pegasus_whatsapp_message_window returned an invalid shape for ${anchorMessageId}.`,
+      );
+    }
+    if (win.messages.length === 0) {
       return null;
     }
 
-    const firstMsg = win.messages[0];
-    const chatId = known?.chatId ?? win.chatId ?? firstMsg?.chatId ?? "";
-    const header = chatId ? await this.loadChatHeader(chatId) : null;
-    const auditCategory = header?.auditSeedCategory ?? null;
-
-    const targetSet = new Set(
-      (known?.targetMessageIds ?? [anchorMessageId]).map((id) => id.toLowerCase()),
+    // Real C# WhatsAppMessageWindow.Messages entries are WhatsAppThreadMessage: { message, receipts }.
+    const rows: WireMessageRow[] = win.messages.map((entry, idx) =>
+      unwrapThreadMessage(entry, `pegasus_whatsapp_message_window.messages[${idx}]`),
     );
+
+    const firstRow = rows[0]!;
+    const chatId = win.chatId;
+
+    // Fail closed if chat header cannot be read: never act without auditSeedCategory.
+    const header = await this.loadChatHeader(chatId);
+    const auditCategory = header.auditSeedCategory ?? null;
+    if (isExcludedAuditCategory(auditCategory)) {
+      throw new EvidenceUnavailableError(
+        `Chat ${chatId} has excluded audit category '${auditCategory ?? ""}' and cannot be read for classification.`,
+      );
+    }
+
     const plateReadsMap = new Map<string, WhatsAppPlateReadDetail[]>();
-    for (const [mid, reads] of Object.entries(win.plateReads ?? {})) {
-      plateReadsMap.set(mid.toLowerCase(), reads);
-    }
-
-    // Download extracted PDF text for kept PDF documents in the window (bounded).
-    const pdfTexts = new Map<string, string | null>();
-    let pdfDownloads = 0;
-    for (const row of win.messages) {
-      if (pdfDownloads >= MaxPdfDownloadsPerWindow) {
-        break;
+    if (win.plateReads !== undefined && win.plateReads !== null) {
+      if (typeof win.plateReads !== "object" || Array.isArray(win.plateReads)) {
+        throw new EvidenceUnavailableError(
+          `pegasus_whatsapp_message_window returned an invalid plateReads map for ${anchorMessageId}.`,
+        );
       }
-      const isPdf = row.mimeType?.toLowerCase() === "application/pdf"
-        || row.fileName?.toLowerCase().endsWith(".pdf") === true;
-      if (isPdf && row.fileKept && !row.revoked) {
-        pdfDownloads++;
-        pdfTexts.set(row.messageId.toLowerCase(), await this.tryDownloadPdfText(row.messageId));
+      for (const [mid, reads] of Object.entries(win.plateReads)) {
+        if (!Array.isArray(reads)) {
+          throw new EvidenceUnavailableError(
+            `pegasus_whatsapp_message_window returned non-array plateReads for message ${mid}.`,
+          );
+        }
+        plateReadsMap.set(mid.toLowerCase(), reads);
       }
     }
 
-    const messages: WhatsAppWindowMessage[] = win.messages.map((row) => {
+    // Download extracted PDF text for every kept, non-revoked PDF in the window.
+    // Fail closed if any kept PDF is unavailable/unreadable or exceeds the per-window cap.
+    const keptPdfs = rows.filter((row) => isKeptPdfRow(row));
+    if (keptPdfs.length > MaxPdfDownloadsPerWindow) {
+      throw new EvidenceUnavailableError(
+        `Window ${windowId} has ${keptPdfs.length} kept PDFs (exceeds cap ${MaxPdfDownloadsPerWindow}); leaving for staff to avoid missing PDF evidence.`,
+      );
+    }
+    const pdfTexts = new Map<string, string>();
+    for (const pdfRow of keptPdfs) {
+      pdfTexts.set(pdfRow.messageId.toLowerCase(), await this.downloadPdfText(pdfRow.messageId));
+    }
+
+    const messages: WhatsAppWindowMessage[] = rows.map((row) => {
       const lower = row.messageId.toLowerCase();
-      const reads = plateReadsMap.get(lower);
-      const photoRegs = (reads ?? [])
-        .map((r) => r.registration)
-        .filter((r): r is string => r !== null && r.trim().length > 0);
+      const revoked = row.revoked === true;
+      const disposition = parseDisposition(row.decision, `message ${row.messageId}`);
+      const linkedCaseIds = (row.cases ?? []).map((c) => c.caseId);
+      const endedCaseIds = (row.endedLinks ?? []).map((c) => c.caseId);
+
+      // Never synthesize or use OCR for revoked messages, and never treat
+      // Dismissed or non-Suggested OCR readings as usable registration evidence.
+      const rawReads = revoked ? undefined : plateReadsMap.get(lower);
+      const usablePlateRegs = usablePlateRegistrations(rawReads);
+
+      const isEligibleTarget = !revoked
+        && !isIneligibleMessageType(row.messageType)
+        && disposition === "Undecided"
+        && linkedCaseIds.length === 0
+        && endedCaseIds.length === 0;
+
       return {
         messageId: row.messageId,
         ...(row.providerMessageId !== undefined ? { providerMessageId: row.providerMessageId } : {}),
@@ -405,34 +591,34 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
         senderName: row.senderName ?? null,
         senderPhone: row.senderPhone ?? null,
         messageType: row.messageType,
-        ...(row.subtype !== undefined ? { subtype: row.subtype } : {}),
         body: row.body ?? null,
         caption: row.caption ?? null,
         fileName: row.fileName ?? null,
         mimeType: row.mimeType ?? null,
-        revoked: row.revoked === true,
-        triageDisposition: normalizeDisposition(row.decision ?? row.triageDisposition),
-        linkedCaseIds: (row.cases ?? []).map((c) => c.caseId),
-        endedCaseIds: (row.endedLinks ?? []).map((c) => c.caseId),
+        revoked,
+        triageDisposition: disposition,
+        linkedCaseIds,
+        endedCaseIds,
         registrations: [...(row.registrations ?? [])],
         quotedRegistrations: [...(row.quotedRegistrations ?? [])],
         quotedStanzaId: row.quotedStanzaId ?? null,
         quotedBody: row.quotedBody ?? null,
-        ...(reads && reads.length > 0
+        ...(rawReads && rawReads.length > 0
           ? {
-              plateReads: reads.map((r) => ({ ...r })),
+              plateReads: rawReads.map((r) => ({ ...r })),
               photoPlateRead: {
-                registrations: [...new Set(photoRegs)],
-                unreadable: photoRegs.length === 0,
+                registrations: usablePlateRegs,
+                unreadable: usablePlateRegs.length === 0,
               },
             }
           : {}),
-        ...(pdfTexts.has(lower) ? { pdfText: pdfTexts.get(lower) ?? null } : {}),
-        isTarget: targetSet.has(lower),
+        ...(pdfTexts.has(lower) ? { pdfText: pdfTexts.get(lower)! } : {}),
+        isTarget: isEligibleTarget,
       };
     });
 
-    // Discover candidate open Cases by searching unique registrations found in the window.
+    // Discover candidate Cases by searching unique registrations found on
+    // non-revoked messages in the window (excluding dismissed/inapplicable OCR).
     const candidateById = new Map<string, WhatsAppCandidateCase>();
     const searchTerms = collectWindowSearchTerms(messages).slice(0, MaxCandidateSearchTerms);
     for (const term of searchTerms) {
@@ -443,9 +629,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     }
 
     const eligibleTargets = messages
-      .filter((m) => m.isTarget && !m.revoked && m.triageDisposition === "Undecided"
-        && m.linkedCaseIds.length === 0 && m.endedCaseIds.length === 0
-        && !isIneligibleMessageType(m.messageType))
+      .filter((m) => m.isTarget)
       .map((m) => m.messageId);
     const latestTarget = messages.filter((m) => m.isTarget).at(-1);
 
@@ -453,8 +637,8 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       summary: {
         windowId,
         chatId,
-        chatName: header?.chat.name ?? firstMsg?.chatName ?? chatId,
-        chatIsGroup: header?.chat.isGroup ?? firstMsg?.chatIsGroup ?? false,
+        chatName: header.chat.name || win.chatName || firstRow.chatName || chatId,
+        chatIsGroup: header.chat.isGroup,
         auditCategory,
         confirmedContacts: confirmedContactsOf(header),
         targetMessageIds: eligibleTargets,
@@ -471,111 +655,205 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     if (trimmed.length === 0) {
       return [];
     }
-    const raw = await this.call<WireCaseSearchResult>("pegasus_case_search", {
+    const raw = await this.call<WireCaseSearchToolResult>("pegasus_case_search", {
       query: trimmed,
-      pageSize: limit,
+      limit,
     });
-    return (raw.items ?? []).map((item) => ({
-      caseId: item.caseId ?? item.id ?? "",
-      caseReference: item.reference,
-      registration: item.registration ?? null,
-      claimant: item.claimant ?? null,
-      claimNumber: item.claimNumber ?? null,
-      principalCode: item.principalCode ?? item.principal ?? null,
-      caseType: item.caseType ?? null,
-      state: item.state ?? "Unknown",
-      archived: item.archived === true,
-      isTriage: item.isTriage === true || item.caseType?.toLowerCase() === "triage",
-      ...(item.receivedAtUtc !== undefined ? { receivedAtUtc: item.receivedAtUtc } : {}),
-    })).filter((c) => c.caseId.length > 0);
+    if (!Array.isArray(raw.items)) {
+      throw new Error("pegasus_case_search returned an invalid payload (missing items array).");
+    }
+
+    const mapped: WhatsAppCandidateCase[] = [];
+    for (const item of raw.items) {
+      if (typeof item !== "object" || item === null || typeof item.caseId !== "string" || typeof item.reference !== "string") {
+        throw new Error("pegasus_case_search returned a malformed case item.");
+      }
+      const archived = await this.resolveArchiveState(item);
+      mapped.push({
+        caseId: item.caseId,
+        caseReference: item.reference,
+        registration: item.registration ?? null,
+        claimant: item.claimant ?? null,
+        claimNumber: item.claimNumber ?? null,
+        principalCode: item.principal ?? null,
+        caseType: item.caseType ?? null,
+        state: item.state ?? "Unknown",
+        archived,
+        isTriage: item.isTriage === true || item.caseType?.toLowerCase() === "triage",
+        ...(item.receivedAtUtc !== undefined ? { receivedAtUtc: item.receivedAtUtc } : {}),
+      });
+    }
+    return mapped;
   }
 
   async getCase(caseId: string): Promise<WhatsAppCandidateCase | null> {
-    try {
-      const raw = await this.call<WireCaseGetResult>("pegasus_case_get", { caseId, limit: 1 });
-      const s = raw.summary;
-      return {
-        caseId: s.caseId ?? s.id ?? caseId,
-        caseReference: s.reference,
-        registration: s.registration ?? null,
-        claimant: s.claimant ?? null,
-        claimNumber: s.claimNumber ?? null,
-        principalCode: s.principalCode ?? s.principal ?? null,
-        caseType: s.caseType ?? null,
-        state: s.state ?? "Unknown",
-        archived: s.archived === true,
-        isTriage: s.isTriage === true || s.caseType?.toLowerCase() === "triage",
-      };
-    } catch {
-      return null;
+    const result = await this.invoker.callTool("pegasus_case_get", { caseId, limit: 10 });
+    if (result.isError) {
+      const text = errorTextOf(result, "pegasus_case_get");
+      if (text.toLowerCase().includes("not found")) {
+        return null;
+      }
+      throw new Error(text);
     }
+    const raw = assertStructuredObject<WireCaseGetToolResult>(result, "pegasus_case_get");
+    const s = raw.summary;
+    if (typeof s !== "object" || s === null || typeof s.caseId !== "string" || typeof s.reference !== "string") {
+      throw new Error("pegasus_case_get returned an invalid payload (missing summary).");
+    }
+
+    let archived: boolean;
+    if (typeof s.archived === "boolean") {
+      archived = s.archived;
+    } else if (Array.isArray(raw.recentHistory)) {
+      archived = raw.recentHistory.some((h) => h.eventType === "case_archived");
+    } else if (isNonTerminalState(s.state)) {
+      archived = false;
+    } else {
+      // Fail closed on terminal/unknown state when neither archived nor recentHistory is present.
+      archived = true;
+    }
+
+    return {
+      caseId: s.caseId,
+      caseReference: s.reference,
+      registration: s.registration ?? null,
+      claimant: s.claimant ?? null,
+      claimNumber: s.claimNumber ?? null,
+      principalCode: s.principal ?? null,
+      caseType: s.caseType ?? null,
+      state: s.state ?? "Unknown",
+      archived,
+      isTriage: s.isTriage === true || s.caseType?.toLowerCase() === "triage",
+      ...(s.receivedAtUtc !== undefined ? { receivedAtUtc: s.receivedAtUtc } : {}),
+    };
   }
 
   async linkCase(args: WhatsAppLinkCaseArgs): Promise<WhatsAppLinkCaseResult> {
     // Strictly NO follow-ons (fileAs, recordChase, openQuery never passed).
+    const requestedIds = normalizeUniqueMessageIds(args.messageIds);
     const wireArgs: Record<string, unknown> = {
       caseId: args.caseId,
-      messageIds: args.messageIds,
+      messageIds: requestedIds,
       reason: args.reason,
       operationKey: args.operationKey,
       eligibleOnly: args.eligibleOnly ?? true,
       ...(args.expectedVersions !== undefined ? { expectedVersions: args.expectedVersions } : {}),
     };
-    const raw = await this.call<WireLinkCaseResult>("pegasus_whatsapp_link_case", wireArgs);
+    const raw = await this.call<WireLinkToolResult>("pegasus_whatsapp_link_case", wireArgs);
 
+    if (typeof raw.caseId !== "string" || raw.caseId.toLowerCase() !== args.caseId.toLowerCase()) {
+      throw new Error(
+        `pegasus_whatsapp_link_case returned mismatched caseId '${String(raw.caseId)}' (expected '${args.caseId}').`,
+      );
+    }
+    if (!Array.isArray(raw.messages)) {
+      throw new Error(
+        "pegasus_whatsapp_link_case returned no per-message outcomes (messages array missing); refusing to assume success.",
+      );
+    }
+
+    const requestedByLower = new Map(requestedIds.map((id) => [id.toLowerCase(), id]));
+    const seenLower = new Set<string>();
     const linkedMessageIds: string[] = [];
     const alreadyLinkedMessageIds: string[] = [];
     const refusedMessageIds: string[] = [];
     const messageOutcomes: { messageId: string; outcome: WhatsAppLinkMessageOutcome }[] = [];
 
-    if (Array.isArray(raw.messages)) {
-      for (const item of raw.messages) {
-        const outcome = normalizeLinkOutcome(item.outcome);
-        messageOutcomes.push({ messageId: item.messageId, outcome });
-        if (outcome === "linked") {
-          linkedMessageIds.push(item.messageId);
-        } else if (outcome === "already_linked") {
-          alreadyLinkedMessageIds.push(item.messageId);
-        } else {
-          refusedMessageIds.push(item.messageId);
-        }
+    for (const item of raw.messages) {
+      if (typeof item !== "object" || item === null || typeof item.messageId !== "string" || typeof item.outcome !== "string") {
+        throw new Error("pegasus_whatsapp_link_case returned a malformed message outcome entry.");
       }
-    } else if ((raw.left ?? 0) === 0) {
-      linkedMessageIds.push(...args.messageIds);
+      const lower = item.messageId.toLowerCase();
+      if (!requestedByLower.has(lower)) {
+        throw new Error(`pegasus_whatsapp_link_case returned unexpected messageId '${item.messageId}'.`);
+      }
+      if (seenLower.has(lower)) {
+        throw new Error(`pegasus_whatsapp_link_case returned duplicate outcome for messageId '${item.messageId}'.`);
+      }
+      seenLower.add(lower);
+
+      const outcome = parseStrictLinkOutcome(item.outcome);
+      const canonicalId = requestedByLower.get(lower)!;
+      messageOutcomes.push({ messageId: canonicalId, outcome });
+      if (outcome === "linked") {
+        linkedMessageIds.push(canonicalId);
+      } else if (outcome === "already_linked") {
+        alreadyLinkedMessageIds.push(canonicalId);
+      } else {
+        refusedMessageIds.push(canonicalId);
+      }
+    }
+
+    for (const [lower, id] of requestedByLower.entries()) {
+      if (!seenLower.has(lower)) {
+        throw new Error(`pegasus_whatsapp_link_case omitted outcome for requested messageId '${id}'.`);
+      }
     }
 
     return {
-      caseId: raw.caseId ?? args.caseId,
-      caseReference: raw.caseReference ?? args.caseId,
+      caseId: raw.caseId,
+      caseReference: raw.caseId,
       linkedMessageIds,
       alreadyLinkedMessageIds,
       refusedMessageIds,
-      ...(messageOutcomes.length > 0 ? { messageOutcomes } : {}),
-      replayed: raw.replayed === true,
-      operationKey: raw.operationKey ?? args.operationKey,
+      messageOutcomes,
+      replayed: false,
+      operationKey: typeof raw.operationKey === "string" ? raw.operationKey : args.operationKey,
     };
   }
 
   async markNoCase(args: WhatsAppMarkNoCaseArgs): Promise<WhatsAppMarkNoCaseResult> {
+    const requestedIds = normalizeUniqueMessageIds(args.messageIds);
     const wireArgs: Record<string, unknown> = {
-      messageIds: args.messageIds,
+      messageIds: requestedIds,
       decision: args.decision,
       reason: args.reason,
       operationKey: args.operationKey,
       eligibleOnly: args.eligibleOnly ?? true,
       ...(args.expectedVersions !== undefined ? { expectedVersions: args.expectedVersions } : {}),
     };
-    const raw = await this.call<WireMarkNoCaseResult>("pegasus_whatsapp_mark_no_case", wireArgs);
-    const items = (raw.items ?? []).map((item) => ({
-      messageId: item.messageId,
-      outcome: normalizeMarkOutcome(item.outcome),
-    }));
-    const markedCount = raw.markedCount ?? raw.marked ?? items.filter((i) => i.outcome === "Marked").length;
+    const raw = await this.call<WireMarkToolResult>("pegasus_whatsapp_mark_no_case", wireArgs);
+
+    // Real C# WhatsAppMarkToolResult serializes `messages` (NOT `items`).
+    if (!Array.isArray(raw.messages)) {
+      throw new Error(
+        "pegasus_whatsapp_mark_no_case returned no per-message outcomes (messages array missing); refusing to assume success.",
+      );
+    }
+
+    const requestedByLower = new Map(requestedIds.map((id) => [id.toLowerCase(), id]));
+    const seenLower = new Set<string>();
+    const items: { messageId: string; outcome: WhatsAppMarkOutcome }[] = [];
+
+    for (const item of raw.messages) {
+      if (typeof item !== "object" || item === null || typeof item.messageId !== "string" || typeof item.outcome !== "string") {
+        throw new Error("pegasus_whatsapp_mark_no_case returned a malformed message outcome entry.");
+      }
+      const lower = item.messageId.toLowerCase();
+      if (!requestedByLower.has(lower)) {
+        throw new Error(`pegasus_whatsapp_mark_no_case returned unexpected messageId '${item.messageId}'.`);
+      }
+      if (seenLower.has(lower)) {
+        throw new Error(`pegasus_whatsapp_mark_no_case returned duplicate outcome for messageId '${item.messageId}'.`);
+      }
+      seenLower.add(lower);
+
+      const outcome = parseStrictMarkOutcome(item.outcome);
+      items.push({ messageId: requestedByLower.get(lower)!, outcome });
+    }
+
+    for (const [lower, id] of requestedByLower.entries()) {
+      if (!seenLower.has(lower)) {
+        throw new Error(`pegasus_whatsapp_mark_no_case omitted outcome for requested messageId '${id}'.`);
+      }
+    }
+
+    const markedCount = items.filter((i) => i.outcome === "Marked").length;
     return {
       items,
       markedCount,
-      replayed: raw.replayed === true,
-      operationKey: raw.operationKey ?? args.operationKey,
+      replayed: false,
+      operationKey: typeof raw.operationKey === "string" ? raw.operationKey : args.operationKey,
     };
   }
 
@@ -587,74 +865,241 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
         source: "whatsapp",
       },
     };
-    return this.call<RunRecorded>("pegasus_classifier_run_record", wireRecord);
+    const raw = await this.call<RunRecorded>("pegasus_classifier_run_record", wireRecord);
+    if (
+      typeof raw.runId !== "string"
+      || typeof raw.stage !== "string"
+      || typeof raw.isReplay !== "boolean"
+      || typeof raw.startedAtUtc !== "string"
+      || typeof raw.correlationId !== "string"
+    ) {
+      throw new Error("pegasus_classifier_run_record returned a malformed response.");
+    }
+    return raw;
   }
 
-  private async loadChatHeader(chatId: string): Promise<WireChatHeader | null> {
-    const cached = this.chatCache.get(chatId);
+  private async resolveArchiveState(item: WireCaseSearchToolItem): Promise<boolean> {
+    if (typeof item.archived === "boolean") {
+      return item.archived;
+    }
+    if (isNonTerminalState(item.state)) {
+      return false;
+    }
+    // Fail closed if server did not serialize archived on a terminal/unknown Case:
+    // inspect pegasus_case_get history; if unavailable, treat as archived.
+    try {
+      const detail = await this.getCase(item.caseId);
+      return detail ? detail.archived : true;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Loads the chat header via pegasus_whatsapp_chat_get (`result.chat`, a
+   * WhatsAppChatHeader). Fails closed (throws EvidenceUnavailableError) if the
+   * server fails or returns a malformed header.
+   */
+  private async loadChatHeader(chatId: string): Promise<WireChatHeader> {
+    const cached = this.chatCache.get(chatId.toLowerCase());
     if (cached) {
       return cached;
     }
+    let result: WireChatToolResult;
     try {
-      const result = await this.call<WireChatGetResult>("pegasus_whatsapp_chat_get", { chatId, take: 1 });
-      if (result.header) {
-        this.chatCache.set(chatId, result.header);
-        return result.header;
-      }
-      return null;
-    } catch {
-      return null;
+      result = await this.call<WireChatToolResult>("pegasus_whatsapp_chat_get", { chatId, take: 1 });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new EvidenceUnavailableError(`pegasus_whatsapp_chat_get failed for chat ${chatId}: ${message}`);
     }
+
+    const header = result.chat;
+    if (
+      typeof header !== "object"
+      || header === null
+      || typeof header.chat !== "object"
+      || header.chat === null
+      || typeof header.chat.chatId !== "string"
+      || typeof header.chat.name !== "string"
+      || typeof header.chat.isGroup !== "boolean"
+    ) {
+      throw new EvidenceUnavailableError(
+        `pegasus_whatsapp_chat_get returned an invalid chat header for chat ${chatId}.`,
+      );
+    }
+
+    this.chatCache.set(chatId.toLowerCase(), header);
+    return header;
   }
 
-  private async tryDownloadPdfText(messageId: string): Promise<string | null> {
-    try {
-      const res = await this.invoker.callTool("pegasus_whatsapp_media_download", { messageId });
-      if (res.isError) {
-        return null;
-      }
-      const sc = res.structuredContent as { text?: string; pages?: string[] } | undefined;
-      if (typeof sc?.text === "string" && sc.text.trim().length > 0) {
-        return sc.text;
-      }
-      if (Array.isArray(sc?.pages) && sc.pages.length > 0) {
-        return sc.pages.join("\n");
-      }
-      const textBlocks = (res.content ?? [])
-        .filter((b) => b.type === "text" && typeof b.text === "string")
-        .map((b) => b.text ?? "")
-        .join("\n")
-        .trim();
-      return textBlocks.length > 0 ? textBlocks : null;
-    } catch {
-      return null;
+  /**
+   * Downloads inline PDF page text from pegasus_whatsapp_media_download.
+   * Real C# CallToolResult returns:
+   * - structuredContent: WhatsAppMediaToolResult ({ contentIncluded, notice, ... })
+   * - content[0]: metadata header summary block
+   * - content[1..N]: "Page i of N:\n<text>" blocks
+   * - optional trailing block equal to structuredContent.notice if truncated
+   * Fails closed on tool error, invalid metadata, contentIncluded=false, or missing page text.
+   */
+  private async downloadPdfText(messageId: string): Promise<string> {
+    const res = await this.invoker.callTool("pegasus_whatsapp_media_download", { messageId });
+    if (res.isError) {
+      throw new EvidenceUnavailableError(
+        `PDF download failed for message ${messageId}: ${errorTextOf(res, "pegasus_whatsapp_media_download")}`,
+      );
     }
+
+    const meta = assertStructuredObject<WireMediaToolResult>(res, "pegasus_whatsapp_media_download");
+    if (typeof meta.contentIncluded !== "boolean") {
+      throw new EvidenceUnavailableError(
+        `pegasus_whatsapp_media_download returned invalid metadata for message ${messageId} (missing contentIncluded).`,
+      );
+    }
+    if (!meta.contentIncluded) {
+      throw new EvidenceUnavailableError(
+        `PDF text unavailable for message ${messageId}: ${meta.notice ?? "content not included inline"}.`,
+      );
+    }
+
+    const textBlocks = (res.content ?? [])
+      .filter((b): b is { type: "text"; text: string } => b.type === "text" && typeof b.text === "string")
+      .map((b) => b.text);
+
+    // Block 0 is AutomationFileContent's metadata summary line; page text follows in blocks 1..k.
+    const pageBlocks = textBlocks.slice(1);
+    const trimmedNotice = meta.notice?.trim();
+    if (trimmedNotice && pageBlocks.length > 0 && pageBlocks[pageBlocks.length - 1]?.trim() === trimmedNotice) {
+      pageBlocks.pop();
+    }
+
+    const extracted = pageBlocks.join("\n").trim();
+    if (extracted.length === 0) {
+      throw new EvidenceUnavailableError(
+        `pegasus_whatsapp_media_download reported contentIncluded=true for message ${messageId} but returned no PDF page text blocks.`,
+      );
+    }
+    return extracted;
   }
 
   private async call<T>(name: string, args: Record<string, unknown>): Promise<T> {
     const result = await this.invoker.callTool(name, args);
     if (result.isError) {
-      const text = (result.content ?? [])
-        .map((block) => (block.type === "text" ? block.text ?? "" : ""))
-        .join(" ")
-        .trim();
-      throw new Error(text || `${name} failed.`);
+      throw new Error(errorTextOf(result, name));
     }
-    return result.structuredContent as T;
+    return assertStructuredObject<T>(result, name);
   }
 }
 
-function normalizeDisposition(raw: string | undefined): WhatsAppTriageDisposition {
+function errorTextOf(result: McpToolCallResponse, name: string): string {
+  const text = (result.content ?? [])
+    .map((block) => (block.type === "text" ? block.text ?? "" : ""))
+    .join(" ")
+    .trim();
+  return text || `${name} failed.`;
+}
+
+function assertStructuredObject<T>(result: McpToolCallResponse, name: string): T {
+  if (
+    result.structuredContent === undefined
+    || result.structuredContent === null
+    || typeof result.structuredContent !== "object"
+    || Array.isArray(result.structuredContent)
+  ) {
+    throw new Error(`${name} returned no structuredContent object.`);
+  }
+  return result.structuredContent as T;
+}
+
+function assertValidMessageRow(raw: unknown, label: string): WireMessageRow {
+  if (typeof raw !== "object" || raw === null) {
+    throw new EvidenceUnavailableError(`${label} is not an object.`);
+  }
+  const row = raw as Record<string, unknown>;
+  if (
+    typeof row.messageId !== "string"
+    || row.messageId.trim().length === 0
+    || typeof row.chatId !== "string"
+    || row.chatId.trim().length === 0
+    || typeof row.timestampUtc !== "string"
+    || row.timestampUtc.trim().length === 0
+    || typeof row.messageType !== "string"
+  ) {
+    throw new EvidenceUnavailableError(`${label} is missing required WhatsAppMessageRow fields.`);
+  }
+  return raw as WireMessageRow;
+}
+
+function unwrapThreadMessage(raw: unknown, label: string): WireMessageRow {
+  if (typeof raw !== "object" || raw === null || !("message" in raw)) {
+    throw new EvidenceUnavailableError(
+      `${label} is not a WhatsAppThreadMessage ({ message, receipts }).`,
+    );
+  }
+  return assertValidMessageRow((raw as WireThreadMessage).message, `${label}.message`);
+}
+
+function parseOptionalCursor(raw: unknown, label: string): WireCursor | null {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`${label} must be null or { beforeUtc, beforeId }.`);
+  }
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.beforeUtc !== "string"
+    || obj.beforeUtc.length === 0
+    || typeof obj.beforeId !== "string"
+    || obj.beforeId.length === 0
+  ) {
+    throw new Error(`${label} is missing beforeUtc or beforeId.`);
+  }
+  return { beforeUtc: obj.beforeUtc, beforeId: obj.beforeId };
+}
+
+function parseDisposition(raw: string | undefined, label: string): WhatsAppTriageDisposition {
+  if (raw === undefined || raw === "Undecided") {
+    return "Undecided";
+  }
   if (raw === "NoCaseNeeded" || raw === "PrePegasusCase") {
     return raw;
   }
-  return "Undecided";
+  throw new EvidenceUnavailableError(`Unrecognized triage decision '${raw}' on ${label}.`);
 }
 
-function confirmedContactsOf(header: WireChatHeader | null): WhatsAppConfirmedContact[] {
-  if (!header) {
+function isNonTerminalState(state: string | undefined): boolean {
+  return state !== undefined && NonTerminalCaseStates.has(state.trim().toLowerCase());
+}
+
+function isKeptPdfRow(row: WireMessageRow): boolean {
+  if (row.revoked === true || row.fileKept !== true) {
+    return false;
+  }
+  return row.mimeType?.toLowerCase() === "application/pdf"
+    || row.fileName?.toLowerCase().endsWith(".pdf") === true;
+}
+
+function usablePlateRegistrations(reads: readonly WhatsAppPlateReadDetail[] | undefined): string[] {
+  if (!reads || reads.length === 0) {
     return [];
   }
+  const regs: string[] = [];
+  for (const read of reads) {
+    if (read.outcome.trim().toLowerCase() !== "suggested") {
+      continue;
+    }
+    if (read.disposition.trim().toLowerCase() === "dismissed") {
+      continue;
+    }
+    const clean = read.registration?.trim();
+    if (clean && clean.length > 0) {
+      regs.push(clean);
+    }
+  }
+  return [...new Set(regs)];
+}
+
+function confirmedContactsOf(header: WireChatHeader): WhatsAppConfirmedContact[] {
   const contacts: WhatsAppConfirmedContact[] = [];
   for (const item of header.chat.contacts ?? []) {
     if (item.state !== "Confirmed") {
@@ -701,6 +1146,10 @@ function collectWindowSearchTerms(messages: readonly WhatsAppWindowMessage[]): s
     }
   };
   for (const msg of messages) {
+    // Exclude revoked rows completely from candidate term collection.
+    if (msg.revoked) {
+      continue;
+    }
     for (const r of msg.registrations) {
       add(r);
     }
@@ -710,14 +1159,11 @@ function collectWindowSearchTerms(messages: readonly WhatsAppWindowMessage[]): s
     for (const r of msg.photoPlateRead?.registrations ?? []) {
       add(r);
     }
-    for (const r of msg.plateReads ?? []) {
-      add(r.registration);
-    }
   }
   return terms;
 }
 
-function normalizeLinkOutcome(raw: string): WhatsAppLinkMessageOutcome {
+function parseStrictLinkOutcome(raw: string): WhatsAppLinkMessageOutcome {
   switch (raw.trim().toLowerCase()) {
     case "linked":
       return "linked";
@@ -737,41 +1183,44 @@ function normalizeLinkOutcome(raw: string): WhatsAppLinkMessageOutcome {
       return "hidden_chat";
     case "rule_points_elsewhere":
       return "rule_points_elsewhere";
-    default:
+    case "burst_pending":
+      return "burst_pending";
+    case "ineligible_type":
+      return "ineligible_type";
+    case "not_found":
       return "not_found";
+    default:
+      throw new Error(`Unrecognized pegasus_whatsapp_link_case outcome '${raw}'; refusing unknown server result.`);
   }
 }
 
-function normalizeMarkOutcome(raw: string): WhatsAppMarkOutcome {
+function parseStrictMarkOutcome(raw: string): WhatsAppMarkOutcome {
   switch (raw.trim().toLowerCase()) {
     case "marked":
       return "Marked";
-    case "alreadymarked":
     case "already_marked":
       return "AlreadyMarked";
-    case "alreadydecided":
     case "already_decided":
       return "AlreadyDecided";
-    case "alreadylinked":
-    case "already_linked":
-      return "AlreadyLinked";
-    case "standslinked":
     case "stands_linked":
       return "StandsLinked";
-    case "wasunlinked":
     case "was_unlinked":
       return "WasUnlinked";
     case "revoked":
       return "Revoked";
     case "changed":
       return "Changed";
-    case "hiddenchat":
     case "hidden_chat":
       return "HiddenChat";
-    case "rulepointselsewhere":
     case "rule_points_elsewhere":
       return "RulePointsElsewhere";
-    default:
+    case "burst_pending":
+      return "BurstPending";
+    case "ineligible_type":
+      return "IneligibleType";
+    case "not_found":
       return "NotFound";
+    default:
+      throw new Error(`Unrecognized pegasus_whatsapp_mark_no_case outcome '${raw}'; refusing unknown server result.`);
   }
 }

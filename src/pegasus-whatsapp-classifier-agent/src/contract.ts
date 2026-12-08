@@ -90,6 +90,10 @@ export interface WhatsAppWindowSummary {
   targetMessageIds: string[];
   messageCount: number;
   latestTargetUtc: string | null;
+  /** Exact keyset cursor of this anchor row for lossless pagination across pages and sweeps. */
+  anchorCursor?: { beforeUtc: string; beforeId: string };
+  /** Fingerprint of the anchor row from listEligibleWindows so closed anchors skip getWindow. */
+  anchorFingerprint?: string;
 }
 
 /** Full context for one chat window (±5 surrounding messages, plate reads, PDF text, candidate open Cases). */
@@ -134,6 +138,8 @@ export type WhatsAppLinkMessageOutcome =
   | "changed"
   | "hidden_chat"
   | "rule_points_elsewhere"
+  | "burst_pending"
+  | "ineligible_type"
   | "not_found";
 
 export interface WhatsAppLinkCaseResult {
@@ -167,6 +173,8 @@ export type WhatsAppMarkOutcome =
   | "Changed"
   | "HiddenChat"
   | "RulePointsElsewhere"
+  | "BurstPending"
+  | "IneligibleType"
   | "NotFound";
 
 export interface WhatsAppMarkedItem {

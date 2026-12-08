@@ -2,7 +2,8 @@
 // classifier (PR 06, plans/06-classifier-runtime.md).
 //
 // Uses the exact same guardrails, tool allow-list, model prompt/runner and
-// run-record contract as offline replay (PR 03).
+// run-record contract as offline replay (PR 03), aligned with PR 04 (#2520/#2523)
+// wire shapes and ClassifierRunPolicy.OutcomeOf values.
 
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -12,7 +13,7 @@ import {
   type ModelAgentOptions,
   type ModelAgentResult,
 } from "./agent.js";
-import { assertTestEndpointUrl, readWhatsAppConfig, type WhatsAppClassifierConfig } from "./config.js";
+import { assertSameTestOrigin, readWhatsAppConfig, type WhatsAppClassifierConfig } from "./config.js";
 import type {
   WhatsAppClassifierPegasus,
   WhatsAppWindowDetail,
@@ -27,12 +28,14 @@ import {
   messageFingerprint,
   reviewedAt,
   type ReviewedStore,
+  type ScanCursor,
 } from "./reviewed.js";
 import {
   buildRunFacts,
   buildRunItems,
   emptyRun,
   failedRun,
+  messageOf,
   newOutcomes,
   NoVerdict,
   runKey,
@@ -42,13 +45,22 @@ import {
 import { createWhatsAppClassifierServer, type Logger } from "./tools.js";
 
 export const MaxFailedAttempts = 3;
+const ServerListPageSize = 100;
+
+export interface FailedTargetHydration {
+  windowId: string;
+  reason: string;
+  fingerprint?: string;
+}
 
 export interface CollectedWindowBatch {
   batch: Map<string, WhatsAppWindowSummary>;
   details: Map<string, WhatsAppWindowDetail>;
   fingerprints: Map<string, string>;
+  failedTargets: Map<string, FailedTargetHydration>;
   pagesScanned: number;
   awaitingDecisionCount: number;
+  nextCursor: ScanCursor | null;
 }
 
 export interface SweepSummary {
@@ -75,45 +87,111 @@ export interface RunWhatsAppClassifierOptions {
 }
 
 /**
- * Scans undecided window pages across cursors (up to config.scanPages),
- * skipping messages already closed in reviewedStore at their current
- * fingerprint so one unproductive page never starves later undecided work.
+ * Losslessly scans undecided target anchors across cursor pages (up to
+ * config.scanPages), resuming from initialCursor when provided.
+ *
+ * - Busy chats (>11 undecided messages) emit multiple non-overlapping ±5 windows
+ *   by tracking coveredTargets across the batch; anchors already covered by an
+ *   earlier window are skipped without extra getWindow calls.
+ * - Stopping at config.batch mid-page returns the exact anchorCursor of the last
+ *   processed item (NEVER the server's end-of-page cursor), so remaining rows on
+ *   that page are resumed on the next sweep without starvation.
+ * - Per-window hydration errors (e.g. unavailable header or PDF evidence) are
+ *   recorded in failedTargets for recoverable run evidence rather than dropped.
  */
 export async function collectWindowBatch(
   config: Pick<WhatsAppClassifierConfig, "batch" | "scanPages">,
   pegasus: Pick<WhatsAppClassifierPegasus, "listEligibleWindows" | "getWindow">,
   reviewed: ReviewedStore,
+  initialCursor: ScanCursor | null = null,
 ): Promise<CollectedWindowBatch> {
   const batch = new Map<string, WhatsAppWindowSummary>();
   const details = new Map<string, WhatsAppWindowDetail>();
   const fingerprints = new Map<string, string>();
+  const failedTargets = new Map<string, FailedTargetHydration>();
   const seenWindows = new Set<string>();
-  let cursor: { beforeUtc: string; beforeId: string } | null = null;
+  const coveredTargets = new Set<string>();
+
+  let cursor: ScanCursor | null = initialCursor ? { ...initialCursor } : null;
   let pagesScanned = 0;
   let awaitingDecisionCount = 0;
+  let wrappedToHead = false;
 
   for (let page = 0; page < config.scanPages; page++) {
-    const listed = await pegasus.listEligibleWindows(config.batch, cursor);
+    const pageStartCursor = cursor;
+    const listed = await pegasus.listEligibleWindows(ServerListPageSize, cursor);
     pagesScanned++;
     if (page === 0) {
       awaitingDecisionCount = listed.awaitingDecisionCount;
     }
 
-    for (const summary of listed.items) {
+    for (let itemIndex = 0; itemIndex < listed.items.length; itemIndex++) {
+      const summary = listed.items[itemIndex]!;
+      const isLastOnPage = itemIndex === listed.items.length - 1;
+
       if (seenWindows.has(summary.windowId)) {
         continue;
       }
       seenWindows.add(summary.windowId);
 
-      const detail = await pegasus.getWindow(summary.windowId);
-      if (!detail || detail.summary.targetMessageIds.length === 0) {
+      // Skip anchors whose targets were already claimed by an earlier window in this batch.
+      if (
+        summary.targetMessageIds.length > 0
+        && summary.targetMessageIds.every((id) => coveredTargets.has(id.toLowerCase()))
+      ) {
+        continue;
+      }
+
+      // Fast-path skip when listEligibleWindows already supplied the single-anchor fingerprint.
+      if (summary.targetMessageIds.length === 1 && summary.anchorFingerprint) {
+        const onlyId = summary.targetMessageIds[0]!;
+        if (isClosedAt(await reviewed.get(onlyId), summary.anchorFingerprint)) {
+          continue;
+        }
+      }
+
+      let detail: WhatsAppWindowDetail | null;
+      try {
+        detail = await pegasus.getWindow(summary.windowId);
+      } catch (error) {
+        const reason = messageOf(error);
+        for (const targetId of summary.targetMessageIds) {
+          if (coveredTargets.has(targetId.toLowerCase())) {
+            continue;
+          }
+          coveredTargets.add(targetId.toLowerCase());
+          const fp = summary.anchorFingerprint ?? targetId;
+          fingerprints.set(targetId, fp);
+          failedTargets.set(targetId, { windowId: summary.windowId, reason, fingerprint: fp });
+        }
+        continue;
+      }
+
+      if (!detail) {
+        for (const targetId of summary.targetMessageIds) {
+          if (coveredTargets.has(targetId.toLowerCase())) {
+            continue;
+          }
+          coveredTargets.add(targetId.toLowerCase());
+          const fp = summary.anchorFingerprint ?? targetId;
+          fingerprints.set(targetId, fp);
+          failedTargets.set(targetId, {
+            windowId: summary.windowId,
+            reason: `Window ${summary.windowId} was unavailable.`,
+            fingerprint: fp,
+          });
+        }
         continue;
       }
 
       const msgById = new Map(detail.messages.map((m) => [m.messageId.toLowerCase(), m]));
       const unreviewedTargets: string[] = [];
       for (const targetId of detail.summary.targetMessageIds) {
-        const msg = msgById.get(targetId.toLowerCase());
+        const lower = targetId.toLowerCase();
+        if (coveredTargets.has(lower)) {
+          continue;
+        }
+        const msg = msgById.get(lower);
         if (!msg) {
           continue;
         }
@@ -128,29 +206,78 @@ export async function collectWindowBatch(
         continue;
       }
 
+      for (const id of unreviewedTargets) {
+        coveredTargets.add(id.toLowerCase());
+      }
+
+      const targetLowerSet = new Set(unreviewedTargets.map((id) => id.toLowerCase()));
+      const scopedMessages = detail.messages.map((m) => ({
+        ...m,
+        isTarget: targetLowerSet.has(m.messageId.toLowerCase()),
+      }));
+      const latestTarget = scopedMessages.filter((m) => m.isTarget).at(-1);
+
       const narrowedSummary: WhatsAppWindowSummary = {
         ...detail.summary,
         targetMessageIds: unreviewedTargets,
+        latestTargetUtc: latestTarget?.timestampUtc ?? detail.summary.latestTargetUtc,
       };
       batch.set(narrowedSummary.windowId, narrowedSummary);
-      details.set(narrowedSummary.windowId, { ...detail, summary: narrowedSummary });
+      details.set(narrowedSummary.windowId, {
+        ...detail,
+        summary: narrowedSummary,
+        messages: scopedMessages,
+      });
 
       if (batch.size >= config.batch) {
-        return { batch, details, fingerprints, pagesScanned, awaitingDecisionCount };
+        const resumeCursor: ScanCursor | null = isLastOnPage
+          ? (listed.nextCursor ?? null)
+          : (summary.anchorCursor ?? pageStartCursor);
+        return {
+          batch,
+          details,
+          fingerprints,
+          failedTargets,
+          pagesScanned,
+          awaitingDecisionCount,
+          nextCursor: resumeCursor,
+        };
       }
     }
 
     cursor = listed.nextCursor ?? null;
     if (!cursor) {
-      break;
+      // Reached the end of the undecided stream. If we started mid-stream and
+      // found nothing left at the tail, wrap once to the head within scanPages.
+      if (initialCursor !== null && !wrappedToHead && batch.size === 0 && failedTargets.size === 0 && page + 1 < config.scanPages) {
+        wrappedToHead = true;
+        continue;
+      }
+      return {
+        batch,
+        details,
+        fingerprints,
+        failedTargets,
+        pagesScanned,
+        awaitingDecisionCount,
+        nextCursor: null,
+      };
     }
   }
 
-  return { batch, details, fingerprints, pagesScanned, awaitingDecisionCount };
+  return {
+    batch,
+    details,
+    fingerprints,
+    failedTargets,
+    pagesScanned,
+    awaitingDecisionCount,
+    nextCursor: cursor,
+  };
 }
 
 /**
- * Persists per-message reviewed state after a non-dry-run sweep so messages
+ * Persists per-message live reviewed state after a non-dry-run sweep so messages
  * decided (or failing MaxFailedAttempts times unchanged) are not re-read on
  * subsequent ticks unless their state changes.
  */
@@ -182,6 +309,7 @@ export async function recordWindowOutcomes(
       fingerprint: fp,
       outcome: giveUp ? "failed" : "retrying",
       attempts,
+      mode: "live",
     });
     if (giveUp) {
       setAside.add(messageId);
@@ -191,12 +319,27 @@ export async function recordWindowOutcomes(
   return setAside;
 }
 
+function writeLocalRunLog(
+  runLogDir: string | undefined,
+  finishedAt: Date,
+  runId: string,
+  payload: Record<string, unknown>,
+): string | undefined {
+  if (!runLogDir) {
+    return undefined;
+  }
+  mkdirSync(runLogDir, { recursive: true });
+  const stamp = finishedAt.toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
+  const runLogPath = join(runLogDir, `whatsapp-run-${stamp}-${runId.slice(0, 8)}.json`);
+  writeFileSync(runLogPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  return runLogPath;
+}
+
 export async function runWhatsAppClassifier(
   options: RunWhatsAppClassifierOptions = {},
 ): Promise<SweepSummary> {
   const config = options.config ?? readWhatsAppConfig();
-  assertTestEndpointUrl(config.mcpUrl, "PEGASUS_MCP_URL");
-  assertTestEndpointUrl(config.tokenUrl, "PEGASUS_TOKEN_URL");
+  assertSameTestOrigin(config.mcpUrl, config.tokenUrl);
 
   const log: Logger = options.log ?? (() => {});
   const now = options.now ?? (() => new Date());
@@ -204,12 +347,24 @@ export async function runWhatsAppClassifier(
   const runId = options.runId ?? randomUUID();
   const runAgentFn = options.runAgentFn ?? runModelAgent;
 
-  const reviewed: ReviewedStore = options.reviewed
-    ?? (config.dryRun
-      ? new MemoryReviewedStore()
-      : config.reviewedFile
-        ? new FileReviewedStore(config.reviewedFile)
-        : new MemoryReviewedStore());
+  const facts = buildRunFacts({
+    source: "whatsapp",
+    dryRun: config.dryRun,
+    model: config.model,
+    batch: config.batch,
+    scanPages: config.scanPages,
+    maxBudgetUsd: config.maxBudgetUsd,
+  });
+
+  // Dry runs ALWAYS use an isolated in-memory reviewed store so a dry run can
+  // never read, overwrite, or suppress subsequent live write sweeps.
+  const liveReviewed: ReviewedStore = options.reviewed
+    ?? (config.reviewedFile
+      ? new FileReviewedStore(config.reviewedFile)
+      : new MemoryReviewedStore());
+  const activeReviewed: ReviewedStore = config.dryRun
+    ? new MemoryReviewedStore()
+    : liveReviewed;
 
   const ownedClient = options.pegasus === undefined;
   const pegasus = options.pegasus ?? new PegasusWhatsAppClient(config);
@@ -218,8 +373,21 @@ export async function runWhatsAppClassifier(
     try {
       await pegasus.connect();
     } catch (error) {
+      const finishedAt = now();
+      const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
       if (error instanceof PegasusUnavailableError) {
         log("pegasus unavailable", { status: error.status });
+        const unavailableEnding: RunEnding = {
+          ...emptyRun("pegasus unavailable"),
+          error: error.message,
+        };
+        const runLogPath = writeLocalRunLog(config.runLogDir, finishedAt, runId, {
+          runId,
+          recordedAtUtc: finishedAt.toISOString(),
+          facts,
+          result: { ...unavailableEnding, durationMs },
+          refusals: [],
+        });
         return {
           runId,
           dryRun: config.dryRun,
@@ -229,42 +397,105 @@ export async function runWhatsAppClassifier(
           failed: 0,
           outcome: "pegasus unavailable",
           costUsd: 0,
-          durationMs: Math.max(0, now().getTime() - startedAt.getTime()),
+          durationMs,
+          ...(runLogPath !== undefined ? { runLogPath } : {}),
         };
       }
+      const connectFailedEnding = failedRun(error);
+      writeLocalRunLog(config.runLogDir, finishedAt, runId, {
+        runId,
+        recordedAtUtc: finishedAt.toISOString(),
+        facts,
+        result: { ...connectFailedEnding, durationMs },
+        refusals: [],
+      });
       throw error;
     }
   }
 
   try {
-    const facts = buildRunFacts({
-      source: "whatsapp",
-      dryRun: config.dryRun,
-      model: config.model,
-      batch: config.batch,
-      scanPages: config.scanPages,
-      maxBudgetUsd: config.maxBudgetUsd,
-    });
-
-    await pegasus.recordRun({
-      runId,
-      stage: "open",
-      operationKey: runKey("open", runId),
-      facts,
-    });
+    try {
+      await pegasus.recordRun({
+        runId,
+        stage: "open",
+        operationKey: runKey("open", runId),
+        facts,
+      });
+    } catch (openError) {
+      const finishedAt = now();
+      const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
+      writeLocalRunLog(config.runLogDir, finishedAt, runId, {
+        runId,
+        recordedAtUtc: finishedAt.toISOString(),
+        facts,
+        result: { ...failedRun(openError), durationMs },
+        refusals: [],
+      });
+      throw openError;
+    }
 
     const outcomes = newOutcomes();
     let eligibleWindows = 0;
-    let eligibleTargets: string[] = [];
+    let allRunTargets: string[] = [];
     let ending: RunEnding;
 
     try {
-      const collected = await collectWindowBatch(config, pegasus, reviewed);
-      eligibleWindows = collected.batch.size;
-      eligibleTargets = [...collected.batch.values()].flatMap((w) => w.targetMessageIds);
+      const initialCursor = config.dryRun ? null : ((await activeReviewed.getCursor?.()) ?? null);
+      const collected = await collectWindowBatch(config, pegasus, activeReviewed, initialCursor);
 
-      if (eligibleWindows === 0) {
-        ending = emptyRun("nothing_to_do", collected.awaitingDecisionCount);
+      // Seed outcomes with any per-window hydration failures so they are preserved
+      // in recoverable run evidence and never silently omitted.
+      for (const [messageId, failure] of collected.failedTargets.entries()) {
+        outcomes.failed.set(messageId, failure.reason);
+        outcomes.refusals.push({
+          windowId: failure.windowId,
+          messageId,
+          tool: "read_window",
+          code: "evidence_unavailable",
+          message: failure.reason,
+        });
+      }
+
+      eligibleWindows = collected.batch.size;
+      const healthyTargets = [...collected.batch.values()].flatMap((w) => w.targetMessageIds);
+      const failedHydrationTargets = [...collected.failedTargets.keys()];
+      allRunTargets = [...healthyTargets, ...failedHydrationTargets];
+
+      if (eligibleWindows === 0 && failedHydrationTargets.length === 0) {
+        if (!config.dryRun) {
+          await activeReviewed.setCursor?.(collected.nextCursor);
+        }
+        // Aligned with ClassifierRunPolicy.OutcomeOf("nothing eligible") -> NothingToDo.
+        ending = emptyRun("nothing eligible", collected.awaitingDecisionCount);
+      } else if (eligibleWindows === 0 && failedHydrationTargets.length > 0) {
+        const setAside = config.dryRun
+          ? new Set<string>()
+          : await recordWindowOutcomes(
+              allRunTargets,
+              collected.fingerprints,
+              outcomes,
+              false,
+              activeReviewed,
+              log,
+            );
+        if (!config.dryRun) {
+          await activeReviewed.setCursor?.(collected.nextCursor);
+        }
+        const items = buildRunItems(allRunTargets, outcomes, false, setAside);
+        ending = {
+          outcome: "failed: window evidence unavailable",
+          eligible: allRunTargets.length,
+          awaitingDecision: collected.awaitingDecisionCount,
+          candidatesHidden: false,
+          hiddenRuns: 0,
+          verdicts: 0,
+          failed: outcomes.failed.size,
+          deferred: 0,
+          turns: 0,
+          costUsd: 0,
+          error: "One or more windows could not be hydrated due to unavailable header or PDF evidence.",
+          items,
+        };
       } else {
         const server = createWhatsAppClassifierServer({
           runId,
@@ -288,24 +519,27 @@ export async function runWhatsAppClassifier(
         const setAside = config.dryRun
           ? new Set<string>()
           : await recordWindowOutcomes(
-              eligibleTargets,
+              allRunTargets,
               collected.fingerprints,
               outcomes,
               agentResult.completed,
-              reviewed,
+              activeReviewed,
               log,
             );
+        if (!config.dryRun) {
+          await activeReviewed.setCursor?.(collected.nextCursor);
+        }
 
-        const items = buildRunItems(eligibleTargets, outcomes, agentResult.completed, setAside);
+        const items = buildRunItems(allRunTargets, outcomes, agentResult.completed, setAside);
+        // Aligned with ClassifierRunPolicy.OutcomeOf:
+        // "success" -> Completed, "error_max_turns" | "error_max_budget_usd" -> CutShort, else Failed.
         const normalizedOutcome = agentResult.completed
-          ? "completed"
-          : agentResult.outcome === "no result"
-            ? "cut_short"
-            : agentResult.outcome;
+          ? "success"
+          : agentResult.outcome;
 
         ending = {
           outcome: normalizedOutcome,
-          eligible: eligibleTargets.length,
+          eligible: allRunTargets.length,
           awaitingDecision: collected.awaitingDecisionCount,
           candidatesHidden: false,
           hiddenRuns: 0,
@@ -319,9 +553,9 @@ export async function runWhatsAppClassifier(
         };
       }
     } catch (error) {
-      const items = buildRunItems(eligibleTargets, outcomes, false);
+      const items = buildRunItems(allRunTargets, outcomes, false);
       ending = failedRun(error, {
-        eligible: eligibleTargets.length,
+        eligible: allRunTargets.length,
         verdicts: outcomes.verdicts.size,
         failed: outcomes.failed.size,
         deferred: outcomes.deferred.size,
@@ -332,34 +566,40 @@ export async function runWhatsAppClassifier(
     const finishedAt = now();
     const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
 
-    await pegasus.recordRun({
+    let closeError: unknown;
+    try {
+      await pegasus.recordRun({
+        runId,
+        stage: "close",
+        operationKey: runKey("close", runId),
+        facts,
+        result: {
+          ...ending,
+          durationMs,
+        },
+      });
+    } catch (error) {
+      closeError = error;
+    }
+
+    const runLogPath = writeLocalRunLog(config.runLogDir, finishedAt, runId, {
       runId,
-      stage: "close",
-      operationKey: runKey("close", runId),
+      recordedAtUtc: finishedAt.toISOString(),
       facts,
-      result: {
-        ...ending,
-        durationMs,
-      },
+      result: { ...ending, durationMs },
+      refusals: outcomes.refusals,
+      ...(closeError !== undefined ? { closeRecordError: messageOf(closeError) } : {}),
     });
 
-    let runLogPath: string | undefined;
-    if (config.runLogDir) {
-      mkdirSync(config.runLogDir, { recursive: true });
-      const stamp = finishedAt.toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
-      runLogPath = join(config.runLogDir, `whatsapp-run-${stamp}-${runId.slice(0, 8)}.json`);
-      writeFileSync(
-        runLogPath,
-        `${JSON.stringify({ runId, recordedAtUtc: finishedAt.toISOString(), facts, result: { ...ending, durationMs }, refusals: outcomes.refusals }, null, 2)}\n`,
-        "utf8",
-      );
+    if (closeError !== undefined) {
+      throw closeError;
     }
 
     return {
       runId,
       dryRun: config.dryRun,
       eligibleWindows,
-      eligibleTargets: eligibleTargets.length,
+      eligibleTargets: allRunTargets.length,
       verdicts: ending.verdicts,
       failed: ending.failed,
       outcome: ending.outcome,

@@ -3,14 +3,32 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
-import type { WhatsAppClassifierConfig } from "../src/config.js";
+import { AuthorizedHostedTestOrigin, type WhatsAppClassifierConfig } from "../src/config.js";
 import type {
+  RunRecord,
+  RunRecorded,
+  WhatsAppCandidateCase,
+  WhatsAppClassifierPegasus,
   WhatsAppEligibleWindowPage,
   WhatsAppLinkCaseArgs,
   WhatsAppLinkCaseResult,
+  WhatsAppMarkNoCaseArgs,
+  WhatsAppMarkNoCaseResult,
+  WhatsAppWindowDetail,
+  WhatsAppWindowMessage,
+  WhatsAppWindowSummary,
 } from "../src/contract.js";
 import { FixtureWhatsAppPegasus, parseReplayFixture, type ReplayFixture } from "../src/fixture.js";
-import { FileReviewedStore, MemoryReviewedStore, messageFingerprint, reviewedAt } from "../src/reviewed.js";
+import {
+  EvidenceUnavailableError,
+  PegasusUnavailableError,
+} from "../src/pegasus-mcp.js";
+import {
+  FileReviewedStore,
+  MemoryReviewedStore,
+  messageFingerprint,
+  reviewedAt,
+} from "../src/reviewed.js";
 import { collectWindowBatch, runWhatsAppClassifier } from "../src/run.js";
 import { newOutcomes } from "../src/runs.js";
 import { createWhatsAppClassifierTools } from "../src/tools.js";
@@ -23,8 +41,8 @@ function loadSyntheticFixture(): ReplayFixture {
 function testConfig(overrides: Partial<WhatsAppClassifierConfig> = {}): WhatsAppClassifierConfig {
   return {
     anthropicApiKey: "sk-ant-test",
-    mcpUrl: "https://pegasus-test.tailnet.ts.net/mcp",
-    tokenUrl: "https://pegasus-test.tailnet.ts.net/connect/token",
+    mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
+    tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
     clientId: "pegasus-automation",
     clientSecret: "secret",
     model: "claude-sonnet-5-5",
@@ -36,17 +54,214 @@ function testConfig(overrides: Partial<WhatsAppClassifierConfig> = {}): WhatsApp
   };
 }
 
+interface SyntheticStreamRow {
+  messageId: string;
+  chatId: string;
+  chatName: string;
+  timestampUtc: string;
+  body: string;
+  version: number;
+  decided?: boolean;
+  failHydration?: boolean;
+}
+
+/**
+ * In-memory keyset-paginated WhatsApp stream matching the real server's
+ * (timestampUtc DESC, messageId DESC) ordering and ±5 message window reads.
+ */
+class KeysetStreamPegasus implements WhatsAppClassifierPegasus {
+  readonly runRecords: RunRecord[] = [];
+  readonly writtenIds: string[] = [];
+  listCalls = 0;
+  getWindowCalls = 0;
+
+  constructor(
+    readonly rows: SyntheticStreamRow[],
+    private readonly pageSize = 100,
+  ) {}
+
+  private sortedUndecided(): SyntheticStreamRow[] {
+    return this.rows
+      .filter((r) => !r.decided)
+      .sort((a, b) => b.timestampUtc.localeCompare(a.timestampUtc) || b.messageId.localeCompare(a.messageId));
+  }
+
+  async listEligibleWindows(
+    limit = 100,
+    cursor?: { beforeUtc: string; beforeId: string } | null,
+  ): Promise<WhatsAppEligibleWindowPage> {
+    this.listCalls++;
+    const all = this.sortedUndecided();
+    const filtered = cursor
+      ? all.filter(
+          (r) =>
+            r.timestampUtc < cursor.beforeUtc
+            || (r.timestampUtc === cursor.beforeUtc && r.messageId < cursor.beforeId),
+        )
+      : all;
+
+    const take = Math.min(this.pageSize, Math.max(1, limit));
+    const pageRows = filtered.slice(0, take);
+    const hasMore = filtered.length > pageRows.length;
+    const lastRow = pageRows[pageRows.length - 1];
+
+    const items: WhatsAppWindowSummary[] = pageRows.map((row) => ({
+      windowId: `wa:${row.messageId}`,
+      chatId: row.chatId,
+      chatName: row.chatName,
+      chatIsGroup: true,
+      auditCategory: "Business",
+      confirmedContacts: [],
+      targetMessageIds: [row.messageId],
+      messageCount: 1,
+      latestTargetUtc: row.timestampUtc,
+      anchorCursor: { beforeUtc: row.timestampUtc, beforeId: row.messageId },
+      anchorFingerprint: messageFingerprint({
+        messageId: row.messageId,
+        version: row.version,
+        triageDisposition: "Undecided",
+        linkedCaseIds: [],
+        endedCaseIds: [],
+        revoked: false,
+      }),
+    }));
+
+    return {
+      items,
+      awaitingDecisionCount: all.length,
+      nextCursor: hasMore && lastRow ? { beforeUtc: lastRow.timestampUtc, beforeId: lastRow.messageId } : null,
+    };
+  }
+
+  async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
+    this.getWindowCalls++;
+    const anchorId = windowId.startsWith("wa:") ? windowId.slice(3) : windowId;
+    const anchor = this.rows.find((r) => r.messageId === anchorId);
+    if (!anchor) {
+      return null;
+    }
+    if (anchor.failHydration) {
+      throw new EvidenceUnavailableError(`PDF text unavailable for message ${anchor.messageId}`);
+    }
+
+    // Oldest-first chat history, ±5 around anchor (matching server WindowAsync).
+    const chatRows = this.rows
+      .filter((r) => r.chatId === anchor.chatId)
+      .sort((a, b) => a.timestampUtc.localeCompare(b.timestampUtc) || a.messageId.localeCompare(b.messageId));
+    const idx = chatRows.findIndex((r) => r.messageId === anchorId);
+    const slice = chatRows.slice(Math.max(0, idx - 5), Math.min(chatRows.length, idx + 6));
+
+    const messages: WhatsAppWindowMessage[] = slice.map((r) => ({
+      messageId: r.messageId,
+      version: r.version,
+      timestampUtc: r.timestampUtc,
+      fromMe: false,
+      isCollisionEngineersSender: false,
+      senderName: "Workshop",
+      senderPhone: "07700900101",
+      messageType: "chat",
+      body: r.body,
+      caption: null,
+      fileName: null,
+      mimeType: null,
+      revoked: false,
+      triageDisposition: r.decided ? "NoCaseNeeded" : "Undecided",
+      linkedCaseIds: [],
+      endedCaseIds: [],
+      registrations: [],
+      quotedRegistrations: [],
+      quotedStanzaId: null,
+      quotedBody: null,
+      isTarget: !r.decided,
+    }));
+
+    const targets = messages.filter((m) => m.isTarget).map((m) => m.messageId);
+    return {
+      summary: {
+        windowId,
+        chatId: anchor.chatId,
+        chatName: anchor.chatName,
+        chatIsGroup: true,
+        auditCategory: "Business",
+        confirmedContacts: [],
+        targetMessageIds: targets,
+        messageCount: messages.length,
+        latestTargetUtc: messages.filter((m) => m.isTarget).at(-1)?.timestampUtc ?? null,
+      },
+      messages,
+      candidateCases: [],
+    };
+  }
+
+  async searchCases(): Promise<WhatsAppCandidateCase[]> {
+    return [];
+  }
+
+  async getCase(): Promise<WhatsAppCandidateCase | null> {
+    return null;
+  }
+
+  async linkCase(args: WhatsAppLinkCaseArgs): Promise<WhatsAppLinkCaseResult> {
+    for (const id of args.messageIds) {
+      const row = this.rows.find((r) => r.messageId === id);
+      if (row) {
+        row.decided = true;
+      }
+      this.writtenIds.push(id);
+    }
+    return {
+      caseId: args.caseId,
+      caseReference: args.caseId,
+      linkedMessageIds: [...args.messageIds],
+      alreadyLinkedMessageIds: [],
+      refusedMessageIds: [],
+      replayed: false,
+      operationKey: args.operationKey,
+    };
+  }
+
+  async markNoCase(args: WhatsAppMarkNoCaseArgs): Promise<WhatsAppMarkNoCaseResult> {
+    for (const id of args.messageIds) {
+      const row = this.rows.find((r) => r.messageId === id);
+      if (row) {
+        row.decided = true;
+      }
+      this.writtenIds.push(id);
+    }
+    return {
+      items: args.messageIds.map((messageId) => ({ messageId, outcome: "Marked" })),
+      markedCount: args.messageIds.length,
+      replayed: false,
+      operationKey: args.operationKey,
+    };
+  }
+
+  async recordRun(record: RunRecord): Promise<RunRecorded> {
+    this.runRecords.push(structuredClone(record));
+    return {
+      runId: record.runId,
+      stage: record.stage,
+      isReplay: false,
+      startedAtUtc: "2026-12-08T04:00:00Z",
+      finishedAtUtc: record.stage === "close" ? "2026-12-08T04:00:01Z" : null,
+      correlationId: "corr-1",
+    };
+  }
+}
+
 describe("WhatsApp classifier runtime (PR 06)", () => {
-  it("runs a paper-only dry run with actual reads and run recording and zero Pegasus writes", async () => {
+  it("runs a paper-only dry run with aligned ClassifierRunPolicy outcome 'success' and prevents dry-run state from suppressing later writes", async () => {
     const fixture = loadSyntheticFixture();
     const pegasus = new FixtureWhatsAppPegasus(fixture);
     const dir = mkdtempSync(join(tmpdir(), "wa-runtime-dry-"));
     try {
-      const summary = await runWhatsAppClassifier({
-        config: testConfig({ dryRun: true, runLogDir: dir }),
+      const reviewedPath = join(dir, "reviewed.json");
+      const fileReviewed = new FileReviewedStore(reviewedPath);
+      const drySummary = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: true, runLogDir: dir, reviewedFile: reviewedPath }),
         pegasus,
+        reviewed: fileReviewed,
         runAgentFn: async ({ server }) => {
-          // Verify server exposes ONLY the 7 permitted tools, and simulate model deciding W-SYN-01 & W-SYN-03.
           assert.equal(server.name, "whatsapp-classifier");
           return {
             outcome: "success",
@@ -58,78 +273,229 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
         },
       });
 
-      assert.equal(summary.dryRun, true);
-      assert.equal(summary.outcome, "completed");
-      assert.equal(summary.eligibleWindows, 8);
+      assert.equal(drySummary.dryRun, true);
+      // Aligned with ClassifierRunPolicy.OutcomeOf("success") -> Completed.
+      assert.equal(drySummary.outcome, "success");
+      assert.equal(drySummary.eligibleWindows, 8);
       assert.equal(pegasus.writes.length, 0);
       assert.equal(pegasus.runRecords.length, 2);
       assert.equal(pegasus.runRecords[0]?.facts.source, "whatsapp");
       assert.equal(pegasus.runRecords[0]?.facts.dryRun, true);
-      assert.equal(pegasus.runRecords[1]?.stage, "close");
-      assert.ok(summary.runLogPath);
-      const persisted = JSON.parse(readFileSync(summary.runLogPath, "utf8")) as { facts: { source: string } };
-      assert.equal(persisted.facts.source, "whatsapp");
+      assert.equal(pegasus.runRecords[1]?.result?.outcome, "success");
+      assert.ok(drySummary.runLogPath);
+
+      // Even if a dry_run record is present on disk, live mode MUST ignore it and never suppress writes.
+      const w01 = await pegasus.getWindow("W-SYN-01");
+      const firstMsg = w01?.messages[0];
+      assert.ok(firstMsg);
+      await fileReviewed.set(firstMsg.messageId, {
+        fingerprint: messageFingerprint(firstMsg),
+        outcome: "reviewed",
+        attempts: 0,
+        mode: "dry_run",
+      });
+
+      const liveSeenWindows: string[] = [];
+      const liveSummary = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: false, runLogDir: dir, reviewedFile: reviewedPath }),
+        pegasus,
+        reviewed: fileReviewed,
+        runAgentFn: async ({ windowCount }) => {
+          liveSeenWindows.push(String(windowCount));
+          return { outcome: "success", completed: true, costUsd: 0.01, turns: 2, summary: "Live done." };
+        },
+      });
+      assert.equal(liveSummary.dryRun, false);
+      assert.equal(liveSummary.eligibleWindows, 8);
+      assert.deepEqual(liveSeenWindows, ["8"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("paginates past an already-reviewed first page so unproductive pages never starve later windows", async () => {
-    const fixture = loadSyntheticFixture();
-    const inner = new FixtureWhatsAppPegasus(fixture);
-    const w01 = await inner.getWindow("W-SYN-01");
-    const w02 = await inner.getWindow("W-SYN-02");
-    const firstMsg = w01?.messages[0];
-    assert.ok(w01 && w02 && firstMsg);
-    const firstMessageId: string = firstMsg.messageId;
-    const w01Summary = w01.summary;
-    const w02Summary = w02.summary;
+  it("handles lossless resumable pagination across >page budget, one busy chat (>11 messages), many chats (>batch), and repeat sweeps", async () => {
+    // 1. One busy chat with 18 undecided messages (exceeds single ±5 window span) and batch=2.
+    const busyRows: SyntheticStreamRow[] = [];
+    for (let i = 1; i <= 18; i++) {
+      const padded = String(i).padStart(2, "0");
+      busyRows.push({
+        messageId: `40000000-0000-4000-8000-0000000001${padded}`,
+        chatId: "20000000-0000-4000-8000-000000000100",
+        chatName: "Busy Repairer",
+        timestampUtc: `2026-12-05T10:${padded}:00Z`,
+        body: `Message ${i}`,
+        version: 1,
+      });
+    }
+    const busyPegasus = new KeysetStreamPegasus(busyRows, 100);
+    const busyReviewed = new MemoryReviewedStore();
+    const seenBusyTargets = new Set<string>();
 
-    const reviewed = new MemoryReviewedStore();
-    await reviewed.set(firstMessageId, reviewedAt(messageFingerprint(firstMsg)));
+    // Sweep 1: covers 2 non-overlapping ±5 windows (18..13 and 12..7) and saves anchor cursor.
+    const sweep1 = await collectWindowBatch({ batch: 2, scanPages: 5 }, busyPegasus, busyReviewed, null);
+    assert.equal(sweep1.batch.size, 2);
+    for (const w of sweep1.batch.values()) {
+      for (const id of w.targetMessageIds) {
+        assert.equal(seenBusyTargets.has(id), false, `Duplicate target ${id} in busy chat`);
+        seenBusyTargets.add(id);
+        await busyReviewed.set(id, reviewedAt(sweep1.fingerprints.get(id)!));
+      }
+    }
+    assert.equal(seenBusyTargets.size, 12);
+    assert.ok(sweep1.nextCursor !== null);
+    await busyReviewed.setCursor(sweep1.nextCursor);
 
-    let listCalls = 0;
-    const pagedPegasus = {
-      async listEligibleWindows(_limit?: number, cursor?: { beforeUtc: string; beforeId: string } | null): Promise<WhatsAppEligibleWindowPage> {
-        listCalls++;
-        if (!cursor) {
-          return {
-            items: [w01Summary],
-            awaitingDecisionCount: 2,
-            nextCursor: { beforeUtc: "2026-12-05T09:14:00Z", beforeId: firstMessageId },
-          };
+    // Sweep 2: resumes from saved cursor and covers remaining 6 messages (6..1), then clears cursor.
+    const sweep2 = await collectWindowBatch(
+      { batch: 2, scanPages: 5 },
+      busyPegasus,
+      busyReviewed,
+      await busyReviewed.getCursor(),
+    );
+    assert.equal(sweep2.batch.size, 1);
+    for (const w of sweep2.batch.values()) {
+      for (const id of w.targetMessageIds) {
+        assert.equal(seenBusyTargets.has(id), false, `Duplicate target ${id} on sweep 2`);
+        seenBusyTargets.add(id);
+        await busyReviewed.set(id, reviewedAt(sweep2.fingerprints.get(id)!));
+      }
+    }
+    assert.equal(seenBusyTargets.size, 18);
+    assert.equal(sweep2.nextCursor, null);
+
+    // 2. Many chats (>batch) on a single 100-row page: 12 distinct chats with batch=4 across 3 sweeps.
+    const manyChatRows: SyntheticStreamRow[] = [];
+    for (let c = 1; c <= 12; c++) {
+      const pad = String(c).padStart(2, "0");
+      manyChatRows.push({
+        messageId: `40000000-0000-4000-8000-0000000002${pad}`,
+        chatId: `20000000-0000-4000-8000-0000000002${pad}`,
+        chatName: `Chat ${c}`,
+        timestampUtc: `2026-12-05T11:${pad}:00Z`,
+        body: `Hello from chat ${c}`,
+        version: 1,
+      });
+    }
+    const manyPegasus = new KeysetStreamPegasus(manyChatRows, 100);
+    const manyReviewed = new MemoryReviewedStore();
+    const seenManyChats = new Set<string>();
+
+    for (let s = 0; s < 3; s++) {
+      const col = await collectWindowBatch(
+        { batch: 4, scanPages: 5 },
+        manyPegasus,
+        manyReviewed,
+        await manyReviewed.getCursor(),
+      );
+      assert.equal(col.batch.size, 4);
+      for (const w of col.batch.values()) {
+        seenManyChats.add(w.chatId);
+        for (const id of w.targetMessageIds) {
+          await manyReviewed.set(id, reviewedAt(col.fingerprints.get(id)!));
         }
-        return {
-          items: [w02Summary],
-          awaitingDecisionCount: 2,
-          nextCursor: null,
-        };
-      },
-      getWindow: (id: string) => inner.getWindow(id),
-    };
+      }
+      await manyReviewed.setCursor(col.nextCursor);
+    }
+    assert.equal(seenManyChats.size, 12);
+    assert.equal(await manyReviewed.getCursor(), null);
 
-    const collected = await collectWindowBatch({ batch: 10, scanPages: 5 }, pagedPegasus, reviewed);
-    assert.equal(listCalls, 2);
-    assert.equal(collected.pagesScanned, 2);
-    assert.deepEqual([...collected.batch.keys()], ["W-SYN-02"]);
+    // 3. >page budget (3 server pages of 3 rows each, scanPages=2) + repeat sweep picks up page 3 and new arrival.
+    const pagedRows: SyntheticStreamRow[] = [];
+    for (let i = 1; i <= 9; i++) {
+      const pad = String(i).padStart(2, "0");
+      pagedRows.push({
+        messageId: `40000000-0000-4000-8000-0000000003${pad}`,
+        chatId: `20000000-0000-4000-8000-0000000003${pad}`,
+        chatName: `Paged Chat ${i}`,
+        timestampUtc: `2026-12-05T12:${pad}:00Z`,
+        body: `Paged ${i}`,
+        version: 1,
+      });
+    }
+    const pagedPegasus = new KeysetStreamPegasus(pagedRows, 3);
+    const pagedReviewed = new MemoryReviewedStore();
+    // Mark first 6 rows already closed so scanPages=2 scans pages 1 & 2 with 0 eligible, then saves cursor to page 3!
+    for (let i = 4; i <= 9; i++) {
+      const row = pagedRows[i - 1]!;
+      const fp = messageFingerprint({
+        messageId: row.messageId,
+        version: row.version,
+        triageDisposition: "Undecided",
+        linkedCaseIds: [],
+        endedCaseIds: [],
+        revoked: false,
+      });
+      await pagedReviewed.set(row.messageId, reviewedAt(fp));
+    }
+
+    const budgetSweep1 = await collectWindowBatch({ batch: 10, scanPages: 2 }, pagedPegasus, pagedReviewed, null);
+    assert.equal(budgetSweep1.pagesScanned, 2);
+    assert.equal(budgetSweep1.batch.size, 0);
+    assert.ok(budgetSweep1.nextCursor !== null);
+    await pagedReviewed.setCursor(budgetSweep1.nextCursor);
+
+    // New message arrives at head while we resume at page 3.
+    pagedRows.push({
+      messageId: "40000000-0000-4000-8000-000000000399",
+      chatId: "20000000-0000-4000-8000-000000000399",
+      chatName: "Brand New Arrival",
+      timestampUtc: "2026-12-05T12:59:00Z",
+      body: "New message",
+      version: 1,
+    });
+
+    // Sweep 2 resumes at page 3 and collects all 3 older rows (1..3), then clears cursor.
+    const budgetSweep2 = await collectWindowBatch(
+      { batch: 10, scanPages: 2 },
+      pagedPegasus,
+      pagedReviewed,
+      await pagedReviewed.getCursor(),
+    );
+    assert.equal(budgetSweep2.batch.size, 3);
+    assert.equal(budgetSweep2.nextCursor, null);
+    for (const w of budgetSweep2.batch.values()) {
+      for (const id of w.targetMessageIds) {
+        await pagedReviewed.set(id, reviewedAt(budgetSweep2.fingerprints.get(id)!));
+      }
+    }
+    await pagedReviewed.setCursor(budgetSweep2.nextCursor);
+
+    // Sweep 3 starts fresh at head (null) and immediately catches the new arrival!
+    const budgetSweep3 = await collectWindowBatch(
+      { batch: 10, scanPages: 2 },
+      pagedPegasus,
+      pagedReviewed,
+      await pagedReviewed.getCursor(),
+    );
+    assert.equal(budgetSweep3.batch.size, 1);
+    assert.ok(budgetSweep3.batch.has("wa:40000000-0000-4000-8000-000000000399"));
   });
 
-  it("fails safely on stale version changes and retries once with the same operationKey on a lost response", async () => {
+  it("fails safely on stale versions, retries once on lost response (including real already_linked with replayed=false), and preserves caseReference", async () => {
     const fixture = loadSyntheticFixture();
     let linkAttempts = 0;
 
-    class FlakyLinkPegasus extends FixtureWhatsAppPegasus {
+    class FlakyRealShapeLinkPegasus extends FixtureWhatsAppPegasus {
       override async linkCase(args: WhatsAppLinkCaseArgs): Promise<WhatsAppLinkCaseResult> {
         linkAttempts++;
         const res = await super.linkCase(args);
         if (linkAttempts === 1) {
           throw new Error("MCP error -32001: Request timed out");
         }
-        return res;
+        // Real C# WhatsAppLinkToolResult returns already_linked and NO caseReference / replayed flag.
+        return {
+          caseId: res.caseId,
+          caseReference: res.caseId,
+          linkedMessageIds: [],
+          alreadyLinkedMessageIds: [...args.messageIds],
+          refusedMessageIds: [],
+          replayed: false,
+          operationKey: args.operationKey,
+        };
       }
     }
 
-    const pegasus = new FlakyLinkPegasus(fixture);
+    const pegasus = new FlakyRealShapeLinkPegasus(fixture);
     const page = await pegasus.listEligibleWindows();
     const batch = new Map(page.items.map((w) => [w.windowId, w]));
     const outcomes = newOutcomes();
@@ -151,8 +517,6 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       return { text: res.content.map((b) => b.text ?? "").join(""), isError: res.isError === true };
     };
 
-    // Read W-SYN-01, then call link_case: first call times out after server applied it;
-    // second call retries with the exact same operationKey and settles cleanly.
     await call("read_window", { windowId: "W-SYN-01" });
     const linkRes = await call("link_case", {
       windowId: "W-SYN-01",
@@ -162,20 +526,52 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
     });
     assert.equal(linkRes.isError, false);
     assert.equal(linkAttempts, 2);
-    assert.equal(pegasus.writes.length, 1);
-    assert.equal(outcomes.decisions.get("40000000-0000-4000-8000-000000000001")?.action, "link_case");
+    // Preserves human-readable Case reference SYN26001 (NOT overwritten with GUID).
+    assert.equal(outcomes.acts.get("40000000-0000-4000-8000-000000000001")?.caseReference, "SYN26001");
 
-    // Stale version check: mark W-SYN-03 produces act "marked" with category "NoCaseNeeded".
-    await call("read_window", { windowId: "W-SYN-03" });
-    const markRes = await call("mark_no_case", {
-      windowId: "W-SYN-03",
-      messageIds: ["40000000-0000-4000-8000-000000000003"],
-      decision: "NoCaseNeeded",
-      reason: "Pure greeting.",
+    // Non-retry concurrent already_linked is NOT reported as a new classifier link.
+    class ConcurrentAlreadyLinkedPegasus extends FixtureWhatsAppPegasus {
+      override async linkCase(args: WhatsAppLinkCaseArgs): Promise<WhatsAppLinkCaseResult> {
+        return {
+          caseId: args.caseId,
+          caseReference: args.caseId,
+          linkedMessageIds: [],
+          alreadyLinkedMessageIds: [...args.messageIds],
+          refusedMessageIds: [],
+          replayed: false,
+          operationKey: args.operationKey,
+        };
+      }
+    }
+    const concurrentPegasus = new ConcurrentAlreadyLinkedPegasus(fixture);
+    const cPage = await concurrentPegasus.listEligibleWindows();
+    const cOutcomes = newOutcomes();
+    const cTools = createWhatsAppClassifierTools({
+      runId: "concurrent-1",
+      pegasus: concurrentPegasus,
+      batch: new Map(cPage.items.map((w) => [w.windowId, w])),
+      outcomes: cOutcomes,
+      dryRun: false,
+      log: () => {},
     });
-    assert.equal(markRes.isError, false);
-    assert.equal(outcomes.acts.get("40000000-0000-4000-8000-000000000003")?.action, "marked");
-    assert.equal(outcomes.acts.get("40000000-0000-4000-8000-000000000003")?.category, "NoCaseNeeded");
+    const cCall = async (name: string, args: Record<string, unknown>) => {
+      const found = cTools.find((t) => t.name === name);
+      assert.ok(found);
+      const res = await (
+        found.handler as unknown as (a: unknown, e: unknown) => Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>
+      )(args, {});
+      return { text: res.content.map((b) => b.text ?? "").join(""), isError: res.isError === true };
+    };
+    await cCall("read_window", { windowId: "W-SYN-01" });
+    const concurrentRes = await cCall("link_case", {
+      windowId: "W-SYN-01",
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: ["40000000-0000-4000-8000-000000000001"],
+      reason: "Concurrent link.",
+    });
+    assert.equal(concurrentRes.isError, true);
+    assert.equal(cOutcomes.verdicts.size, 0);
+    assert.equal(cOutcomes.failed.size, 1);
 
     // Stale version refusal: version moves from 1 to 2 between read_window and link_case.
     let bumped = false;
@@ -220,56 +616,103 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
     assert.equal(stalePegasus.writes.length, 0);
   });
 
-  it("records nothing_to_do, error_max_budget_usd, and failed runs and persists FileReviewedStore", async () => {
+  it("records aligned outcomes ('nothing eligible', 'error_max_budget_usd', 'failed: ...') and preserves recoverable run evidence on unavailable/hydration failures", async () => {
     const fixture = loadSyntheticFixture();
-    const emptyFixture: ReplayFixture = {
-      ...fixture,
-      windows: fixture.windows.filter((w) => w.windowId === "W-SYN-09"),
-    };
-    const emptyPegasus = new FixtureWhatsAppPegasus(emptyFixture);
-    const emptyRes = await runWhatsAppClassifier({
-      config: testConfig({ dryRun: true }),
-      pegasus: emptyPegasus,
-      runAgentFn: async () => {
-        throw new Error("Should not call model on empty batch");
-      },
-    });
-    assert.equal(emptyRes.outcome, "nothing_to_do");
-    assert.equal(emptyPegasus.runRecords.length, 2);
-
-    const budgetPegasus = new FixtureWhatsAppPegasus(fixture);
-    const budgetRes = await runWhatsAppClassifier({
-      config: testConfig({ dryRun: true }),
-      pegasus: budgetPegasus,
-      runAgentFn: async () => ({
-        outcome: "error_max_budget_usd",
-        completed: false,
-        costUsd: 2.0,
-        turns: 12,
-        summary: undefined,
-      }),
-    });
-    assert.equal(budgetRes.outcome, "error_max_budget_usd");
-    assert.equal(budgetPegasus.runRecords[1]?.result?.outcome, "error_max_budget_usd");
-
-    const crashPegasus = new FixtureWhatsAppPegasus(fixture);
-    const crashRes = await runWhatsAppClassifier({
-      config: testConfig({ dryRun: true }),
-      pegasus: crashPegasus,
-      runAgentFn: async () => {
-        throw new Error("Model API 500");
-      },
-    });
-    assert.match(crashRes.outcome, /^failed: Model API 500/);
-    assert.equal(crashPegasus.runRecords[1]?.result?.error, "Model API 500");
-
-    // FileReviewedStore round-trip
-    const dir = mkdtempSync(join(tmpdir(), "wa-reviewed-"));
+    const dir = mkdtempSync(join(tmpdir(), "wa-evidence-"));
     try {
+      // 1. Empty batch -> "nothing eligible" (matches ClassifierRunPolicy.OutcomeOf).
+      const emptyFixture: ReplayFixture = {
+        ...fixture,
+        windows: fixture.windows.filter((w) => w.windowId === "W-SYN-09"),
+      };
+      const emptyPegasus = new FixtureWhatsAppPegasus(emptyFixture);
+      const emptyRes = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: true, runLogDir: dir }),
+        pegasus: emptyPegasus,
+        runAgentFn: async () => {
+          throw new Error("Should not call model on empty batch");
+        },
+      });
+      assert.equal(emptyRes.outcome, "nothing eligible");
+      assert.equal(emptyPegasus.runRecords[1]?.result?.outcome, "nothing eligible");
+
+      // 2. Budget limit -> "error_max_budget_usd".
+      const budgetPegasus = new FixtureWhatsAppPegasus(fixture);
+      const budgetRes = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: true, runLogDir: dir }),
+        pegasus: budgetPegasus,
+        runAgentFn: async () => ({
+          outcome: "error_max_budget_usd",
+          completed: false,
+          costUsd: 2.0,
+          turns: 12,
+          summary: undefined,
+        }),
+      });
+      assert.equal(budgetRes.outcome, "error_max_budget_usd");
+      assert.equal(budgetPegasus.runRecords[1]?.result?.outcome, "error_max_budget_usd");
+
+      // 3. PegasusUnavailableError on connect still writes recoverable local run evidence!
+      const unavailableRes = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: true, runLogDir: dir }),
+        pegasus: {
+          connect: async () => {
+            throw new PegasusUnavailableError(503);
+          },
+          listEligibleWindows: async () => ({ items: [], awaitingDecisionCount: 0 }),
+          getWindow: async () => null,
+          searchCases: async () => [],
+          getCase: async () => null,
+          linkCase: async () => {
+            throw new Error("unreachable");
+          },
+          markNoCase: async () => {
+            throw new Error("unreachable");
+          },
+          recordRun: async () => {
+            throw new Error("unreachable");
+          },
+        },
+      });
+      assert.equal(unavailableRes.outcome, "pegasus unavailable");
+      assert.ok(unavailableRes.runLogPath);
+      const unavailLog = JSON.parse(readFileSync(unavailableRes.runLogPath, "utf8")) as {
+        result: { outcome: string; error?: string };
+      };
+      assert.equal(unavailLog.result.outcome, "pegasus unavailable");
+      assert.match(unavailLog.result.error ?? "", /503/);
+
+      // 4. Per-window hydration failure is included in close run record items & local log (never silently dropped).
+      const hydrationStream = new KeysetStreamPegasus([
+        {
+          messageId: "40000000-0000-4000-8000-000000000401",
+          chatId: "20000000-0000-4000-8000-000000000401",
+          chatName: "Broken PDF Chat",
+          timestampUtc: "2026-12-05T13:00:00Z",
+          body: "Unreadable PDF",
+          version: 1,
+          failHydration: true,
+        },
+      ]);
+      const hydrationRes = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: false, runLogDir: dir }),
+        pegasus: hydrationStream,
+        runAgentFn: async () => {
+          throw new Error("Should not call model when all windows failed hydration");
+        },
+      });
+      assert.match(hydrationRes.outcome, /^failed:/);
+      assert.equal(hydrationRes.failed, 1);
+      assert.equal(hydrationStream.runRecords[1]?.result?.items.length, 1);
+      assert.equal(hydrationStream.runRecords[1]?.result?.items[0]?.action, "failed");
+      assert.match(hydrationStream.runRecords[1]?.result?.items[0]?.refusal ?? "", /PDF text unavailable/i);
+
+      // 5. FileReviewedStore cursor & live record round-trip.
       const store = new FileReviewedStore(join(dir, "reviewed.json"));
       await store.set("M-1", reviewedAt("fp-1"));
-      const got = await store.get("m-1");
-      assert.deepEqual(got, { fingerprint: "fp-1", outcome: "reviewed", attempts: 0 });
+      await store.setCursor({ beforeUtc: "2026-12-05T10:00:00Z", beforeId: "m-1" });
+      assert.deepEqual(await store.get("m-1"), { fingerprint: "fp-1", outcome: "reviewed", attempts: 0, mode: "live" });
+      assert.deepEqual(await store.getCursor(), { beforeUtc: "2026-12-05T10:00:00Z", beforeId: "m-1" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

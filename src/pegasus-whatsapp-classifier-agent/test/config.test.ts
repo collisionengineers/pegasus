@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { assertTestEndpointUrl, readWhatsAppConfig } from "../src/config.js";
+import {
+  assertSameTestOrigin,
+  assertTestEndpointUrl,
+  AuthorizedHostedTestOrigin,
+  readWhatsAppConfig,
+} from "../src/config.js";
 
 function baseEnv(overrides: Record<string, string | undefined> = {}): Record<string, string | undefined> {
   return {
     ANTHROPIC_API_KEY: "sk-ant-test",
-    PEGASUS_MCP_URL: "https://pegasus-test.tailnet.ts.net/mcp",
-    PEGASUS_TOKEN_URL: "https://pegasus-test.tailnet.ts.net/connect/token",
+    PEGASUS_MCP_URL: `${AuthorizedHostedTestOrigin}/mcp`,
+    PEGASUS_TOKEN_URL: `${AuthorizedHostedTestOrigin}/connect/token`,
     PEGASUS_CLIENT_ID: "pegasus-automation",
     PEGASUS_CLIENT_SECRET: "secret",
     ...overrides,
@@ -14,30 +19,38 @@ function baseEnv(overrides: Record<string, string | undefined> = {}): Record<str
 }
 
 describe("test-instance-only config guardrails", () => {
-  it("accepts Tailscale, localhost, and *.test endpoints and rejects production or Azure URLs", () => {
-    assert.doesNotThrow(() => assertTestEndpointUrl("https://pegasus-test.tailnet.ts.net/mcp", "PEGASUS_MCP_URL"));
-    assert.doesNotThrow(() => assertTestEndpointUrl("http://localhost:5000/mcp", "PEGASUS_MCP_URL"));
-    assert.doesNotThrow(() => assertTestEndpointUrl("http://127.0.0.1:5000/mcp", "PEGASUS_MCP_URL"));
-    assert.doesNotThrow(() => assertTestEndpointUrl("https://pegasus.test/mcp", "PEGASUS_MCP_URL"));
+  it("accepts only the sole authorized hosted test origin and local loopback, rejecting all other hosted origins", () => {
+    assert.doesNotThrow(() => assertTestEndpointUrl(`${AuthorizedHostedTestOrigin}/mcp`, "PEGASUS_MCP_URL"));
+    assert.doesNotThrow(() => assertTestEndpointUrl(`${AuthorizedHostedTestOrigin}/connect/token`, "PEGASUS_TOKEN_URL"));
+    assert.doesNotThrow(() => assertTestEndpointUrl("http://localhost:7139/mcp", "PEGASUS_MCP_URL"));
+    assert.doesNotThrow(() => assertTestEndpointUrl("https://localhost:7139/mcp", "PEGASUS_MCP_URL"));
+    assert.doesNotThrow(() => assertTestEndpointUrl("http://127.0.0.1:7139/mcp", "PEGASUS_MCP_URL"));
+    assert.doesNotThrow(() => assertTestEndpointUrl("http://[::1]:7139/mcp", "PEGASUS_MCP_URL"));
 
     for (const forbidden of [
       "https://pegasus.collisionengineers.co.uk/mcp",
       "https://pegasus-prod.azurewebsites.net/mcp",
       "https://pegasus-web.azurewebsites.net/mcp",
-      "https://prod.pegasus.internal/mcp",
+      "https://other-host.tail432b53.ts.net/mcp",
+      "https://pegasus-test.tailnet.ts.net/mcp",
+      "http://cemattypc-1.tail432b53.ts.net/mcp",
+      "https://cemattypc-1.tail432b53.ts.net:8443/mcp",
+      "https://pegasus.local/mcp",
+      "https://pegasus.test/mcp",
+      "https://user:pass@cemattypc-1.tail432b53.ts.net/mcp",
       "https://unknown-public-host.example.org/mcp",
     ]) {
-      assert.throws(() => assertTestEndpointUrl(forbidden, "PEGASUS_MCP_URL"), /forbidden|not a recognised test-instance host/i);
+      assert.throws(
+        () => assertTestEndpointUrl(forbidden, "PEGASUS_MCP_URL"),
+        /forbidden|credentials/i,
+        `Expected ${forbidden} to be rejected`,
+      );
     }
 
-    // Even setting WA_CLASSIFIER_ALLOWED_TEST_HOST cannot bypass the production domain block.
+    // Mismatched origins between MCP and token URL are rejected.
     assert.throws(
-      () => assertTestEndpointUrl(
-        "https://pegasus.collisionengineers.co.uk/mcp",
-        "PEGASUS_MCP_URL",
-        "pegasus.collisionengineers.co.uk",
-      ),
-      /forbidden production/i,
+      () => assertSameTestOrigin(`${AuthorizedHostedTestOrigin}/mcp`, "http://localhost:7139/connect/token"),
+      /same authorized test origin/i,
     );
   });
 

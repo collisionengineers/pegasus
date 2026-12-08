@@ -1,10 +1,15 @@
 // Test-instance-only runtime configuration for pegasus-whatsapp-classifier-agent.
 //
-// Safety invariants (plans/06-classifier-runtime.md & #2382):
+// Safety invariants (plans/06-classifier-runtime.md, pegasus-test-instance skill & #2382):
 // - Defaults to dryRun = true (reads + run recording only; zero Pegasus writes).
 // - Enabling test writes requires explicit double opt-in:
 //     WA_CLASSIFIER_DRY_RUN=false AND WA_CLASSIFIER_ENABLE_TEST_WRITES=true
-// - Rejects any production / Azure App Service target URL unconditionally.
+// - Accepts ONLY the sole authorized hosted test-instance origin
+//   (https://cemattypc-1.tail432b53.ts.net) or local loopback (localhost /
+//   127.0.0.1 / [::1]). Rejects all other hosted origins, non-HTTPS hosted URLs,
+//   alternate ports (such as :8443), embedded credentials, and cross-origin pairs.
+
+export const AuthorizedHostedTestOrigin = "https://cemattypc-1.tail432b53.ts.net";
 
 export const DefaultModel = "claude-sonnet-5-5";
 export const DefaultBatchWindows = 10;
@@ -28,24 +33,20 @@ export interface WhatsAppClassifierConfig {
   runLogDir?: string;
 }
 
-const ForbiddenProductionHostFragments: readonly string[] = [
-  "azurewebsites.net",
-  "collisionengineers.co.uk",
-  "collisionengineers.com",
-  "pegasus-prod",
-  "prod.pegasus",
-];
+const LoopbackHosts: ReadonlySet<string> = new Set([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "[::1]",
+]);
 
 /**
- * Rejects accidental production target URLs. Only local hosts, Tailscale
- * test-instance hosts (*.ts.net), *.local, *.test, or an explicitly named
- * non-production WA_CLASSIFIER_ALLOWED_TEST_HOST are accepted.
+ * Rejects any endpoint other than the sole authorized hosted Pegasus test
+ * instance origin (https://cemattypc-1.tail432b53.ts.net) or local loopback.
+ * Production, Azure, arbitrary Tailscale hosts, *.local, *.test, and alternate
+ * ports or schemes on the hosted host are refused unconditionally.
  */
-export function assertTestEndpointUrl(
-  rawUrl: string,
-  settingName: string,
-  allowedTestHost?: string,
-): URL {
+export function assertTestEndpointUrl(rawUrl: string, settingName: string): URL {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -57,33 +58,38 @@ export function assertTestEndpointUrl(
     throw new Error(`${settingName} must use http or https (got '${parsed.protocol}').`);
   }
 
-  const host = parsed.hostname.toLowerCase();
-  for (const forbidden of ForbiddenProductionHostFragments) {
-    if (host === forbidden || host.endsWith(`.${forbidden}`) || host.includes(forbidden)) {
-      throw new Error(
-        `${settingName} points at forbidden production/hosted domain '${host}'. The WhatsApp classifier is test-instance-only (#2382).`,
-      );
-    }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error(`${settingName} must not embed credentials in the URL.`);
   }
 
-  const normalizedAllowed = allowedTestHost?.trim().toLowerCase();
-  const isAllowedLocalOrTest =
-    host === "localhost"
-    || host === "127.0.0.1"
-    || host === "::1"
-    || host === "[::1]"
-    || host.endsWith(".ts.net")
-    || host.endsWith(".local")
-    || host.endsWith(".test")
-    || (normalizedAllowed !== undefined && normalizedAllowed.length > 0 && host === normalizedAllowed);
+  const host = parsed.hostname.toLowerCase();
+  if (LoopbackHosts.has(host)) {
+    return parsed;
+  }
 
-  if (!isAllowedLocalOrTest) {
+  if (parsed.origin.toLowerCase() === AuthorizedHostedTestOrigin) {
+    return parsed;
+  }
+
+  throw new Error(
+    `${settingName} origin '${parsed.origin}' is forbidden. The WhatsApp classifier is restricted to the sole authorized hosted test origin (${AuthorizedHostedTestOrigin}) or local loopback (#2382).`,
+  );
+}
+
+/**
+ * Verifies both URLs target the sole authorized hosted test origin or loopback
+ * AND share the exact same origin so bearer tokens or client secrets are never
+ * issued by one origin and presented to another.
+ */
+export function assertSameTestOrigin(mcpUrl: string, tokenUrl: string): { mcp: URL; token: URL } {
+  const mcp = assertTestEndpointUrl(mcpUrl, "PEGASUS_MCP_URL");
+  const token = assertTestEndpointUrl(tokenUrl, "PEGASUS_TOKEN_URL");
+  if (mcp.origin.toLowerCase() !== token.origin.toLowerCase()) {
     throw new Error(
-      `${settingName} host '${host}' is not a recognised test-instance host (localhost, *.ts.net, *.local, *.test, or WA_CLASSIFIER_ALLOWED_TEST_HOST).`,
+      `PEGASUS_MCP_URL (${mcp.origin}) and PEGASUS_TOKEN_URL (${token.origin}) must share the same authorized test origin.`,
     );
   }
-
-  return parsed;
+  return { mcp, token };
 }
 
 function required(env: Readonly<Record<string, string | undefined>>, name: string): string {
@@ -117,11 +123,9 @@ function boundedPositive(
 export function readWhatsAppConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): WhatsAppClassifierConfig {
-  const allowedTestHost = env.WA_CLASSIFIER_ALLOWED_TEST_HOST?.trim() || undefined;
   const mcpUrl = required(env, "PEGASUS_MCP_URL");
   const tokenUrl = required(env, "PEGASUS_TOKEN_URL");
-  assertTestEndpointUrl(mcpUrl, "PEGASUS_MCP_URL", allowedTestHost);
-  assertTestEndpointUrl(tokenUrl, "PEGASUS_TOKEN_URL", allowedTestHost);
+  assertSameTestOrigin(mcpUrl, tokenUrl);
 
   const rawDryRun = env.WA_CLASSIFIER_DRY_RUN?.trim().toLowerCase();
   const wantsWrites = rawDryRun === "false";

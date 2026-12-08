@@ -7,8 +7,8 @@ Sibling package to `src/pegasus-classifier-agent` for `#2507`. **Test-instance-o
 - `src/contract.ts` & `src/tools.ts`: `WhatsAppClassifierPegasus` port and seven-tool MCP allow-list (`list_eligible_windows`, `read_window`, `search_cases`, `read_case`, `link_case` without follow-ons, `mark_no_case`, `leave_messages`).
 - `src/guardrails.ts`: deterministic hard guardrails (`Private`/`CE internal` exclusion, Lead Q3 `IneligibleMessageTypes`, Lead Q1 post-cutover vehicle-bearing `mark_no_case` refusal, unconditional cancellation-wording abstention across body/caption/quote/PDF/filename, stale-version and single-decision protection).
 - `src/agent.ts` & `src/prompt.ts`: single shared model runner (`runModelAgent` via `@anthropic-ai/claude-agent-sdk`) used identically in model replay, test-instance dry run, and test-instance write mode.
-- `src/pegasus-mcp.ts`: live MCP Streamable HTTP client requesting `automation.whatsapp automation.cases` only, passing `undecidedOnly: true`, `eligibleOnly: true`, `expectedVersions`, and `facts.source: "whatsapp"` with act `"marked"`.
-- `src/run.ts` & `src/cli.ts`: bounded sweep runner with per-message fingerprint tracking (`src/reviewed.ts`) across cursor pages, lost-response idempotent retry, and open/close run recording (`pegasus_classifier_run_record`) plus optional local JSON run logs.
+- `src/pegasus-mcp.ts`: live MCP Streamable HTTP client restricted to the sole authorized hosted test origin (`https://cemattypc-1.tail432b53.ts.net`) or local loopback with redirect blocking (`redirect: "manual"`), requesting `automation.whatsapp automation.cases` only, parsing exact C# MCP wire shapes (`WhatsAppThreadMessage`, `WhatsAppChatToolResult`, `CaseSearchToolResult`, `WhatsAppMediaToolResult` + PDF page blocks, `WhatsAppLinkToolResult`, `WhatsAppMarkToolResult`, `ClassifierRunRecordToolResult`), failing closed on unavailable headers/PDFs or unknown write outcomes, and sending `undecidedOnly: true`, `eligibleOnly: true`, `expectedVersions`, and `facts.source: "whatsapp"` with act `"marked"`.
+- `src/run.ts` & `src/cli.ts`: bounded sweep runner with lossless resumable cursor and target-anchor pagination (`src/reviewed.ts`, dry-run isolated from live state), lost-response idempotent retry, aligned `ClassifierRunPolicy.OutcomeOf` outcomes (`success`, `nothing eligible`, `error_max_turns`, `error_max_budget_usd`), and open/close run recording (`pegasus_classifier_run_record`) plus optional local JSON run logs including failed/unavailable attempts.
 - `src/fixture.ts`, `src/scoring.ts`, `src/replay.ts`: blind fixture double, separate `--key` loader with SHA-256 verification, and deterministic scoring separating `staffAdjudicated`, `proposedComparison` (not staff truth), `unadjudicated`, and `exclusions`.
 
 ## Rollout sequence (test instance only)
@@ -24,7 +24,7 @@ Sibling package to `src/pegasus-classifier-agent` for `#2507`. **Test-instance-o
    ```
    `driverKind: "model_replay"` is reported distinctly from `driverKind: "scripted_harness_check"`, and analyst proposals (`staffAdjudicated: false`) are reported distinctly from staff-adjudicated truth.
 3. **Test-instance dry run (default — zero writes to Pegasus):**
-   Copy `.env.example` to `.env`, set the test instance's `PEGASUS_MCP_URL` / `PEGASUS_TOKEN_URL` (Tailscale `*.ts.net` or `localhost`), Automation client credentials (scopes `automation.whatsapp automation.cases`), and `ANTHROPIC_API_KEY`. Keep `WA_CLASSIFIER_DRY_RUN=true`:
+   Copy `.env.example` to `.env`, set the sole authorized hosted test instance's `PEGASUS_MCP_URL` / `PEGASUS_TOKEN_URL` (`https://cemattypc-1.tail432b53.ts.net/mcp` and `https://cemattypc-1.tail432b53.ts.net/connect/token`, or local loopback), Automation client credentials (scopes `automation.whatsapp automation.cases`), and `ANTHROPIC_API_KEY`. Keep `WA_CLASSIFIER_DRY_RUN=true`:
    ```bash
    npm run build && npm start
    ```
