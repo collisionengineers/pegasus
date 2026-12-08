@@ -61,6 +61,15 @@ namespace Pegasus.Infrastructure.Assessment;
 /// <see cref="ParsedEstimate.Header"/>, <see cref="ParsedEstimate.Vin"/> and
 /// <see cref="ParsedEstimate.Mileage"/>, and a VIN or reading the report
 /// prints twice differently is not returned.
+///
+/// The invoice form is the print with a "Claim Reference:" row and no
+/// "Assessment Number:" or "Version:" row. That row closes each page's
+/// header block and, with its "Created:" date, names the document. Its
+/// Calculation block prints the paint and material total ("Total
+/// Paint/Materials Costs") and each section's money ("Total
+/// Panel/Mechanical", "Total Paintwork") where a full report prints a rate;
+/// the rate is worked out from that money and the section's printed hours.
+/// Everything else is read and reconciled as on a full report.
 /// </summary>
 internal static class AudatexEstimatePdfParser
 {
@@ -90,12 +99,15 @@ internal static class AudatexEstimatePdfParser
 
     internal static ParsedEstimate Parse(IReadOnlyList<VisualRow> rows)
     {
+        var invoiceForm = rows.Any(IsClaimReferenceRow)
+            && !rows.Any(IsVersionRow)
+            && !rows.Any(IsAssessmentNumberRow);
         var headerEnds = rows
-            .Where(IsVersionRow)
+            .Where(row => invoiceForm ? IsClaimReferenceRow(row) : IsVersionRow(row))
             .GroupBy(row => row.Page)
             .ToDictionary(group => group.Key, group => group.Max(row => row.Y));
-        var reader = new ReportReader(headerEnds);
-        foreach (var row in rows)
+        var reader = new ReportReader(headerEnds, invoiceForm);
+        foreach (var row in invoiceForm ? WithAmountsOnTheirLabels(rows) : rows)
         {
             reader.Read(row);
         }
@@ -201,6 +213,71 @@ internal static class AudatexEstimatePdfParser
         && row.Words[0].Text == "Version:"
         && row.Words[1].X < 400;
 
+    /// <summary>
+    /// The "Claim Reference:" row that closes each page's repeating header
+    /// block on the invoice form, which prints no "Version:" row.
+    /// </summary>
+    private static bool IsClaimReferenceRow(VisualRow row) =>
+        row.Words.Count > 1
+        && row.Words[0].Text == "Claim"
+        && row.Words[1].Text == "Reference:";
+
+    /// <summary>
+    /// The invoice form prints some totals' amounts alone on a baseline
+    /// about a point above their label ("Total Extras", the Calculation
+    /// block's totals), where a full report prints a line's value one
+    /// baseline below its line. Each such amount is joined to its label's
+    /// row before the rows are read, so it is read as that total's and is
+    /// never matched to a line. Rows arrive top of page first, so the label
+    /// is the next row on the same page.
+    /// </summary>
+    private static List<VisualRow> WithAmountsOnTheirLabels(IReadOnlyList<VisualRow> rows)
+    {
+        var joined = new List<VisualRow>(rows.Count);
+        var index = 0;
+        while (index < rows.Count)
+        {
+            var row = rows[index];
+            var label = index + 1 < rows.Count ? rows[index + 1] : null;
+            if (label is not null
+                && label.Page == row.Page
+                && row.Y - label.Y is > 0d and <= ValuePairingTolerance
+                && row.Words.Count == 1
+                && ParseAmount(row.Words[0].Text) is not null
+                && label.JoinedText.StartsWith("Total ", StringComparison.Ordinal)
+                && label.Words.All(word => ParseAmount(word.Text) is null))
+            {
+                var amount = row.Words[0];
+                joined.Add(label with
+                {
+                    Words = [.. label.Words, amount],
+                    JoinedText = $"{label.JoinedText} {amount.Text}",
+                });
+                index += 2;
+                continue;
+            }
+            joined.Add(row);
+            index++;
+        }
+        return joined;
+    }
+
+    /// <summary>
+    /// Reads a printed amount ("16.2", "£1,843.49") strictly; anything
+    /// else returns null so the caller rejects instead of guessing.
+    /// </summary>
+    private static decimal? ParseAmount(string text)
+    {
+        var cleaned = text.TrimStart('£').Replace(",", "", StringComparison.Ordinal);
+        return decimal.TryParse(
+            cleaned,
+            NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture,
+            out var amount) && amount >= 0
+            ? amount
+            : null;
+    }
+
     private enum Section
     {
         None,
@@ -209,6 +286,9 @@ internal static class AudatexEstimatePdfParser
         Parts,
         Extras,
         Materials,
+
+        /// <summary>The invoice form's Calculation block.</summary>
+        Calculation,
         Ignored,
     }
 
@@ -253,7 +333,7 @@ internal static class AudatexEstimatePdfParser
         public List<decimal> Values { get; } = [];
     }
 
-    private sealed class ReportReader(IReadOnlyDictionary<int, double> headerEnds)
+    private sealed class ReportReader(IReadOnlyDictionary<int, double> headerEnds, bool invoiceForm)
     {
         private readonly Dictionary<Section, SectionState> sections = new()
         {
@@ -276,6 +356,10 @@ internal static class AudatexEstimatePdfParser
         private PendingLine? bare;
         private string? assessmentNumber;
         private string? documentVersion;
+        private string? claimReference;
+        private string? created;
+        private decimal? panelMechanical;
+        private decimal? paintwork;
         private decimal? paintMaterials;
         private decimal? partsDeductionPercent;
         private decimal? partsSundry;
@@ -306,6 +390,11 @@ internal static class AudatexEstimatePdfParser
             if (current == Section.Materials)
             {
                 CaptureMaterials(row);
+                return;
+            }
+            if (current == Section.Calculation)
+            {
+                CaptureCalculation(row);
                 return;
             }
             if (current == Section.Parts && sections[current].Closed)
@@ -350,7 +439,12 @@ internal static class AudatexEstimatePdfParser
                 throw new EstimateParseRejectedException(
                     "This file was not recognized as an Audatex estimate report, so nothing was imported.");
             }
-            if (assessmentNumber is null || documentVersion is null)
+            // The invoice form prints no assessment number or version; its
+            // claim reference and created date name the document instead.
+            var identity = invoiceForm
+                ? (claimReference is null || created is null ? null : $"{claimReference} {created}")
+                : (assessmentNumber is null || documentVersion is null ? null : $"{assessmentNumber} {documentVersion}");
+            if (identity is null)
             {
                 throw new EstimateParseRejectedException(
                     "The estimate's assessment number and version could not be read, so nothing was imported.");
@@ -362,6 +456,8 @@ internal static class AudatexEstimatePdfParser
             var discounts = VerifyPartsFooter();
             VerifySection(Section.Extras, "specialist charges");
             PlaceMaterials();
+            sections[Section.Labour].RatePerHour ??= DerivedRate(Section.Labour, panelMechanical);
+            sections[Section.Paint].RatePerHour ??= DerivedRate(Section.Paint, paintwork);
 
             var lines = sections[Section.Labour].Lines
                 .Concat(sections[Section.Paint].Lines)
@@ -375,7 +471,7 @@ internal static class AudatexEstimatePdfParser
             }
 
             return new ParsedEstimate(
-                $"{assessmentNumber} {documentVersion}",
+                identity,
                 lines,
                 ProviderName,
                 RepairSpecificationSourceRoute.AudatexPdf,
@@ -539,10 +635,62 @@ internal static class AudatexEstimatePdfParser
         /// </summary>
         private void CaptureMaterials(VisualRow row)
         {
-            if (!row.JoinedText.StartsWith("Total Paint And Material Cost", StringComparison.Ordinal))
+            if (row.JoinedText.StartsWith("Total Paint And Material Cost", StringComparison.Ordinal))
             {
-                return;
+                CapturePaintMaterials(row);
             }
+        }
+
+        /// <summary>
+        /// The invoice form's Calculation block, read for three rows only:
+        /// "Total Paint/Materials Costs" is its paint and material total, and
+        /// "Total Panel/Mechanical" and "Total Paintwork" are the money its
+        /// labour and paint rates are worked out from (<see cref="DerivedRate"/>).
+        /// Every other row there, a lone amount included, is not read.
+        /// </summary>
+        private void CaptureCalculation(VisualRow row)
+        {
+            var text = row.JoinedText;
+            if (text.StartsWith("Total Paint/Materials Costs", StringComparison.Ordinal))
+            {
+                CapturePaintMaterials(row);
+            }
+            else if (text.StartsWith("Total Panel/Mechanical", StringComparison.Ordinal))
+            {
+                // An unreadable amount is no rate, never a refusal.
+                panelMechanical ??= ParseAmount(row.Words[^1].Text);
+            }
+            else if (text.StartsWith("Total Paintwork", StringComparison.Ordinal))
+            {
+                paintwork ??= ParseAmount(row.Words[^1].Text);
+            }
+        }
+
+        /// <summary>
+        /// The invoice form prints no rate on its headings. A section's rate is
+        /// its printed money over its printed hours (Total Work Units over its
+        /// time basis), to the penny, and is kept only when it gives that money
+        /// back to the penny; otherwise there is no rate, as for a report that
+        /// prints none.
+        /// </summary>
+        private decimal? DerivedRate(Section section, decimal? money)
+        {
+            var state = sections[section];
+            if (money is not { } printed
+                || state.UnitsPerHour is null
+                || InHours(section, state.PrintedTotal) is not { } hours
+                || hours == 0m)
+            {
+                return null;
+            }
+            var rate = Math.Round(printed / hours, 2, MidpointRounding.AwayFromZero);
+            return rate > 0m && Math.Round(rate * hours, 2, MidpointRounding.AwayFromZero) == printed
+                ? rate
+                : null;
+        }
+
+        private void CapturePaintMaterials(VisualRow row)
+        {
             if (paintMaterials is not null)
             {
                 throw new EstimateParseRejectedException(
@@ -568,23 +716,43 @@ internal static class AudatexEstimatePdfParser
 
         /// <summary>
         /// "Time Basis N WU = 1 HR" on a LABOUR or PAINT WORK heading row;
-        /// anything else is no basis, which rejects the section's lines.
+        /// anything else is no basis, which rejects the section's lines. A
+        /// full report prints the basis as separate words and the invoice form
+        /// prints "WU=1" as one, so the words after "Basis" are joined a word
+        /// at a time until they make the whole basis.
         /// </summary>
         private static int? ReadTimeBasis(VisualRow row)
         {
-            var words = row.Words.Select(word => word.Text).ToArray();
-            for (var index = 0; index + 6 < words.Length; index++)
+            for (var index = 0; index + 2 < row.Words.Count; index++)
             {
-                if (words[index] == "Time" && words[index + 1] == "Basis"
-                    && words[index + 3] == "WU" && words[index + 4] == "=" && words[index + 5] == "1"
-                    && words[index + 6] is "HR" or "HR."
-                    && int.TryParse(words[index + 2], NumberStyles.None, CultureInfo.InvariantCulture, out var units)
-                    && units > 0)
+                if (row.Words[index].Text != "Time" || row.Words[index + 1].Text != "Basis")
                 {
-                    return units;
+                    continue;
+                }
+                var joined = string.Empty;
+                for (var next = index + 2; next < row.Words.Count; next++)
+                {
+                    joined += row.Words[next].Text;
+                    if (TimeBasisOf(joined) is { } units)
+                    {
+                        return units;
+                    }
                 }
             }
             return null;
+        }
+
+        /// <summary>"10WU=1HR" or "10WU=1HR." as 10; anything else is no basis.</summary>
+        private static int? TimeBasisOf(string joined)
+        {
+            const string perHour = "WU=1HR";
+            var at = joined.IndexOf(perHour, StringComparison.Ordinal);
+            return at > 0
+                && joined[(at + perHour.Length)..] is "" or "."
+                && int.TryParse(joined[..at], NumberStyles.None, CultureInfo.InvariantCulture, out var units)
+                && units > 0
+                ? units
+                : null;
         }
 
         /// <summary>
@@ -627,12 +795,19 @@ internal static class AudatexEstimatePdfParser
         /// <summary>
         /// A section that produced lines must carry the document's own total
         /// for those lines, and the parsed values must reproduce it exactly.
+        /// A section that prints a total above zero and produced no lines
+        /// lost them all, which no sum can show, so it rejects the import too.
         /// </summary>
         private void VerifySection(Section section, string name)
         {
             var state = sections[section];
             if (state.Lines.Count == 0)
             {
+                if (state.PrintedTotal is { } printed && printed != 0m)
+                {
+                    throw new EstimateParseRejectedException(
+                        $"The {name} lines do not add up to the document's own printed total, so nothing was imported.");
+                }
                 return;
             }
             if (state.PrintedTotal is null)
@@ -650,6 +825,11 @@ internal static class AudatexEstimatePdfParser
 
         private void CaptureIdentity(VisualRow row)
         {
+            if (invoiceForm && IsClaimReferenceRow(row))
+            {
+                CaptureClaimIdentity(row);
+                return;
+            }
             if (documentVersion is null && IsVersionRow(row))
             {
                 documentVersion = row.Words[1].Text;
@@ -673,6 +853,29 @@ internal static class AudatexEstimatePdfParser
             }
         }
 
+        /// <summary>
+        /// "Claim Reference: &lt;reference&gt; ... Created: &lt;date&gt;". The
+        /// reference is the next word along, left of the Created column; an
+        /// empty reference leaves "Created:" there, which is no reference.
+        /// </summary>
+        private void CaptureClaimIdentity(VisualRow row)
+        {
+            if (claimReference is null
+                && row.Words.Count > 2
+                && row.Words[2].X < 400
+                && row.Words[2].Text != "Created:")
+            {
+                claimReference = row.Words[2].Text;
+            }
+            for (var index = 1; created is null && index < row.Words.Count - 1; index++)
+            {
+                if (row.Words[index].Text == "Created:")
+                {
+                    created = row.Words[index + 1].Text;
+                }
+            }
+        }
+
         private bool TrySwitchSection(VisualRow row)
         {
             if (row.Words[0].X >= 40)
@@ -686,8 +889,10 @@ internal static class AudatexEstimatePdfParser
                 _ when text.StartsWith("LABOUR", StringComparison.Ordinal) => Section.Labour,
                 _ when text.StartsWith("PAINT WORK", StringComparison.Ordinal) => Section.Paint,
                 _ when text.StartsWith("PARTS", StringComparison.Ordinal) => Section.Parts,
-                _ when text.StartsWith("Extras", StringComparison.Ordinal) => Section.Extras,
+                _ when text.StartsWith("Extras", StringComparison.Ordinal)
+                    || text.StartsWith("EXTRAS", StringComparison.Ordinal) => Section.Extras,
                 _ when text.StartsWith("MATERIAL COST", StringComparison.Ordinal) => Section.Materials,
+                _ when invoiceForm && text.StartsWith("Calculation", StringComparison.Ordinal) => Section.Calculation,
                 _ when text.StartsWith("Cost Summary", StringComparison.Ordinal)
                     || text.StartsWith("Calculation", StringComparison.Ordinal)
                     || text.StartsWith("Assessment Notes", StringComparison.Ordinal)
@@ -747,9 +952,12 @@ internal static class AudatexEstimatePdfParser
 
         /// <summary>
         /// The section's column-heading row anchors where each column starts;
-        /// heading rows never carry lines.
+        /// heading rows never carry lines. The invoice form's PAINT WORK
+        /// heading prints the paint type where "Description" stands, so a
+        /// paint heading with "Work Units" and no "Description" takes the
+        /// description column from LABOUR's.
         /// </summary>
-        private static bool TryCaptureColumnAnchors(VisualRow row, SectionState state)
+        private bool TryCaptureColumnAnchors(VisualRow row, SectionState state)
         {
             var description = row.Words.FirstOrDefault(word => word.Text == "Description");
             if (description is not null)
@@ -778,6 +986,10 @@ internal static class AudatexEstimatePdfParser
                 if (row.Words[index].Text == "Work" && row.Words[index + 1].Text == "Units")
                 {
                     state.ValueZoneX ??= row.Words[index].X - 30;
+                    if (current == Section.Paint)
+                    {
+                        state.DescriptionX ??= sections[Section.Labour].DescriptionX;
+                    }
                     return true;
                 }
             }
@@ -1013,21 +1225,5 @@ internal static class AudatexEstimatePdfParser
         /// </summary>
         private static decimal? ParseLineValue(string text) =>
             ParseAmount(text.Length > 1 && text.EndsWith('*') ? text[..^1] : text);
-
-        /// <summary>
-        /// Reads a printed amount ("16.2", "£1,843.49") strictly; anything
-        /// else returns null so the caller rejects instead of guessing.
-        /// </summary>
-        private static decimal? ParseAmount(string text)
-        {
-            var cleaned = text.TrimStart('£').Replace(",", "", StringComparison.Ordinal);
-            return decimal.TryParse(
-                cleaned,
-                NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture,
-                out var amount) && amount >= 0
-                ? amount
-                : null;
-        }
     }
 }
