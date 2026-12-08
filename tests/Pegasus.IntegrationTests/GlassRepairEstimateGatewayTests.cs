@@ -4102,36 +4102,37 @@ public sealed partial class GlassRepairEstimateGatewayTests
     }
 
     /// <summary>
-    /// The export never appears within the wait: the session is Unknown with
-    /// its claim, a restarted host answers the replay from the record, and the
-    /// Engineer's resume looks the export up again — signing in, selecting the
-    /// vehicle, reading — without a second relay or a second estimate.
+    /// A saved export does not yet appear: the session waits for Glass's, a
+    /// restarted host answers the callback replay from the record, and the
+    /// Engineer's resume looks the export up again without a second relay or
+    /// a second estimate.
     /// </summary>
     [Fact]
-    public async Task AnUncertainExportStaysUnknownUntilAResumeLooksItUpAgain()
+    public async Task AnUnpublishedExportWaitsUntilAResumeLooksItUpAgain()
     {
         using var gate = new GatedStore(new MemorySessionStore(new TestClock(StartUtc)));
         var harness = Harness.Create(store: gate);
         var session = await harness.LaunchAsync();
         harness.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.OK, "<div>nothing published yet</div>"));
 
-        var uncertain = await harness.CompleteAsync(session);
+        var waiting = await harness.CompleteAsync(session);
 
-        Assert.Equal(GlassRepairEstimateSessionState.Unknown, uncertain.State);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        Assert.Equal(GlassFailure.ExportNone, waiting.FailureCode);
         Assert.NotNull((await harness.Sessions.GetAsync(session.Id, CancellationToken.None))!.Session.CallbackConsumedAtUtc);
         var relaysBefore = harness.Mva.Count("GET /ere/ere-callback/");
         Assert.Equal(1, relaysBefore);
 
         var restarted = Restarted(harness, gate);
-        var replayed = await restarted.CompleteAsync(uncertain, correlation: harness.CorrelationOf(session.Id));
-        Assert.Equal(GlassRepairEstimateSessionState.Unknown, replayed.State);
+        var replayed = await restarted.CompleteAsync(waiting, correlation: harness.CorrelationOf(session.Id));
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, replayed.State);
         Assert.Equal(1, harness.Mva.Count("GET /ere/ere-callback/"));
 
         harness.Mva.Set("GET /ere/export-vehicle/", new(
             HttpStatusCode.OK, "<a href=\"/ndp_download/export_1.xml\">Download</a>"));
         var completed = await restarted.ResumeAsync(
             new GlassRepairEstimateResumeRequest(
-                restarted.Engineer, session.Id, uncertain.Version, Harness.CaseVersion, Harness.LeaseToken),
+                restarted.Engineer, session.Id, waiting.Version, Harness.CaseVersion, Harness.LeaseToken),
             CancellationToken.None);
 
         Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
