@@ -91,6 +91,28 @@ public sealed class PdfEstimateDocumentParserTests
         Assert.Contains("exactly one supported estimate provider", refusal.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// QDOS26225-p's real sheets (4 December 2026): <c>Kit</c> ends at
+    /// 203.068 on the baseline and <c>KET</c> starts at 205.000, where the
+    /// <c>Part no.</c> heading starts. The sheet's font reports the font's
+    /// whole box for every glyph (<c>t</c> runs to 213.229, <c>K</c> starts
+    /// at 199.960), so measured on the boxes the two letters overlap and no
+    /// gap is found; the gap is the baseline's.
+    /// </summary>
+    [Fact]
+    public void TheColumnGapIsMeasuredOnTheBaselineNotOnTheLetterBoxes()
+    {
+        Assert.True(PdfEstimateDocumentParser.IsColumnGap(previousEnd: 203.068, currentStart: 205.000, columnX: 205.000));
+        // The same two letters by their boxes: no gap, which is why the boxes are not used.
+        Assert.False(PdfEstimateDocumentParser.IsColumnGap(previousEnd: 213.229, currentStart: 199.960, columnX: 205.000));
+        // A letter that follows on with no gap is the same word, whatever column it reaches.
+        Assert.False(PdfEstimateDocumentParser.IsColumnGap(previousEnd: 205.000, currentStart: 205.000, columnX: 205.000));
+        // A gap of under a point is letter spacing, not a column.
+        Assert.False(PdfEstimateDocumentParser.IsColumnGap(previousEnd: 204.300, currentStart: 205.000, columnX: 205.000));
+        // A gap that ends short of the column is two words of the description.
+        Assert.False(PdfEstimateDocumentParser.IsColumnGap(previousEnd: 190.000, currentStart: 193.000, columnX: 205.000));
+    }
+
     [Fact]
     public void NonGlassPdfKeepsPdfPigWordBoundaryAndMatchesAudatexReader()
     {
