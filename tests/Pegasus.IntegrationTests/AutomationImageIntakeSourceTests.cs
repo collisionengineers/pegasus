@@ -148,7 +148,6 @@ public sealed class AutomationImageIntakeSourceTests
             factory, staff, "vehicle.png", "image/png",
             Convert.FromBase64String(MultiFormatFixture.TinyPngBase64), Guid.NewGuid().ToString("N"));
         var receiptId = IntakeWebDriver.ReceiptId(upload);
-        var memberToken = $"wa-{receiptId:N}";
         var form = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
         var groupUpload = await IntakeWebDriver.PostUploadManyAsync(
             staff,
@@ -184,9 +183,7 @@ public sealed class AutomationImageIntakeSourceTests
         var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
         var itemContext = await services.GetRequiredService<GetUnidentifiedItemContext>()
             .ExecuteAsync(staffActor, item.Id, CancellationToken.None);
-        var itemTokens = itemContext!.MemberReceipts
-            .Select(receipt => (receipt.Id, Token: $"wa-{receipt.Id:N}"))
-            .ToArray();
+        var itemReceipts = itemContext!.MemberReceipts.Select(receipt => receipt.Id).ToArray();
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
             new(
                 Guid.NewGuid(), false, At,
@@ -194,10 +191,7 @@ public sealed class AutomationImageIntakeSourceTests
                 null,
                 [new WhatsAppChatInput(ChatJid, "Oakwood Repairs", false, null, null, null, null, null, false, At, 0, 0, null, false, false)],
                 null,
-                [
-                    Message(memberToken, "Sam"),
-                    .. itemTokens.Select(member => Message(member.Token, "Pat"))
-                ],
+                [Message("m-record", "Sam"), Message("m-member-1", "Pat"), Message("m-member-2", "Pat")],
                 null, null, null),
             WhatsAppOwnNumbers.None,
             At,
@@ -205,18 +199,32 @@ public sealed class AutomationImageIntakeSourceTests
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using (var context = await dbFactory.CreateDbContextAsync())
         {
-            foreach (var token in new[] { memberToken }.Concat(itemTokens.Select(member => member.Token)))
+            // The member tokens as production names them: the record's burst and the
+            // item's two-member burst, each from its first message's id.
+            var ids = (await context.Set<RetainedWhatsAppMessageEntity>()
+                    .Where(message => message.ProviderMessageId == "m-record" || message.ProviderMessageId == "m-member-1" || message.ProviderMessageId == "m-member-2")
+                    .Select(message => new { message.ProviderMessageId, message.Id })
+                    .ToListAsync(CancellationToken.None))
+                .ToDictionary(message => message.ProviderMessageId!, message => message.Id);
+            var memberToken = WhatsAppBurstIntake.GroupToken(ids["m-record"]);
+            var itemTokens = new[]
             {
-                await context.Database.ExecuteSqlAsync(
-                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId = {token}");
-            }
+                (Receipt: itemReceipts[0], Token: WhatsAppBurstIntake.GroupToken(ids["m-member-1"])),
+                (Receipt: itemReceipts[1], Token: WhatsAppBurstIntake.MemberToken(ids["m-member-1"], 1))
+            };
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {memberToken} WHERE ProviderMessageId = 'm-record'");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {itemTokens[0].Token} WHERE ProviderMessageId = 'm-member-1'");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {itemTokens[1].Token} WHERE ProviderMessageId = 'm-member-2'");
 
             await context.Database.ExecuteSqlAsync(
                 $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {groupId}");
             foreach (var member in itemTokens)
             {
                 await context.Database.ExecuteSqlAsync(
-                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {member.Token} WHERE Id = {member.Id}");
+                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {member.Token} WHERE Id = {member.Receipt}");
             }
 
             var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(row => row.ChatJid == ChatJid);

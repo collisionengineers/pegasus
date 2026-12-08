@@ -316,24 +316,11 @@ public sealed class UnidentifiedRecordWebTests
             builder.UseSetting("WhatsApp:BridgeToken", "test-unidentified-image-source-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
         var (itemId, first, second) = await SeedGroupedPdfItemAsync(baseFactory);
-        var firstToken = $"wa-{first.ReceiptId:N}";
-        var secondToken = $"wa-{second.ReceiptId:N}";
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.NotNull(item);
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using (var context = await dbFactory.CreateDbContextAsync())
-        {
-            // The group came from a chat: its channel and its members' tokens say so.
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {item.Origin.Id}");
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {firstToken} WHERE Id = {first.ReceiptId}");
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {secondToken} WHERE Id = {second.ReceiptId}");
-        }
-
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
             new(
                 Guid.NewGuid(), false, at,
@@ -341,15 +328,31 @@ public sealed class UnidentifiedRecordWebTests
                 null,
                 [new WhatsAppChatInput(chatJid, "Hallam chat", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
                 null,
-                [Message(firstToken, chatJid, at, "Pat"), Message(secondToken, chatJid, at, "Pat")],
+                [Message("m-member-1", chatJid, at, "Pat"), Message("m-member-2", chatJid, at, "Pat")],
                 null, null, null),
             WhatsAppOwnNumbers.None,
             at,
             CancellationToken.None);
         await using (var context = await dbFactory.CreateDbContextAsync())
         {
+            // The burst's member tokens as production names them, from the first
+            // message's id; the group came from a chat, and its members carry them.
+            var firstMessageId = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "m-member-1")
+                .Select(message => message.Id)
+                .SingleAsync();
+            var firstToken = WhatsAppBurstIntake.GroupToken(firstMessageId);
+            var secondToken = WhatsAppBurstIntake.MemberToken(firstMessageId, 1);
             await context.Database.ExecuteSqlAsync(
-                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId IN ({firstToken}, {secondToken})");
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {firstToken} WHERE ProviderMessageId = 'm-member-1'");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {secondToken} WHERE ProviderMessageId = 'm-member-2'");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {item.Origin.Id}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {firstToken} WHERE Id = {first.ReceiptId}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {secondToken} WHERE Id = {second.ReceiptId}");
             var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(row => row.ChatJid == chatJid);
             var qdos = await SeededPrincipals.QdosAsync(context);
             var insurer = new OrganizationEntity { Id = Guid.NewGuid(), Role = "claim_source", Name = "Hallam Claims", Active = true, Version = 0 };
