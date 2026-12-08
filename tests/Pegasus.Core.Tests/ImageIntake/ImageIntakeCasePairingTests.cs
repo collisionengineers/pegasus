@@ -942,7 +942,7 @@ public sealed class ImageIntakeCasePairingTests
                 .Where(item => item.State == ImageInitiatedCaseState.AwaitingInstruction)
                 .Take(maximumItems).ToArray());
 
-        public IReadOnlyList<ImageIntakeSummary> Unassociated { get; init; } = [];
+        public List<ImageIntakeSummary> Unassociated { get; init; } = [];
 
         public IReadOnlyList<ImageIntakeImage> Images { get; init; } = [];
 
@@ -991,7 +991,11 @@ public sealed class ImageIntakeCasePairingTests
             CancellationToken cancellationToken)
         {
             PrincipalSets.Add(request);
-            var summary = Unassociated.Single(item => item.Id == request.ImageIntakeId);
+            var index = Unassociated.FindIndex(item => item.Id == request.ImageIntakeId);
+            var summary = Unassociated[index];
+            // As the store does, the recorded Principal is kept on the record the
+            // next pass reads, so it is recorded once, not once per pass.
+            Unassociated[index] = summary with { PrincipalId = request.PrincipalId };
             return Task.FromResult(new ImageIntakeRecord(
                 summary.Id,
                 new(summary.OriginReceiptId, new(OriginChannel, "token"), new string('a', 64), Guid.NewGuid()),
