@@ -10,6 +10,7 @@ using Pegasus.Core.Intake.ThirdPartyReports;
 using Pegasus.Infrastructure.Intake;
 using Pegasus.IntegrationTests.DocumentExtraction;
 using SkiaSharp;
+using MimeKit;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
 
@@ -1387,6 +1388,69 @@ public sealed class StructuredIntakeSourceReaderTests
 
         Line("--=_large--");
         return new("large-video.eml", "message/rfc822", output.ToArray());
+    }
+
+    /// <summary>
+    /// The root message's display view takes a part's length from the reader's
+    /// record and never reads the part again: a video the reader has stopped
+    /// decoding at the cap is not decoded again to measure it.
+    /// </summary>
+    [Fact]
+    public void TheDisplayViewUsesARecordedLengthWithoutReadingThePartAgain()
+    {
+        var message = new MimeMessage();
+        message.From.Add(MailboxAddress.Parse("sender@example.invalid"));
+        message.To.Add(MailboxAddress.Parse("intake@example.test"));
+        message.Subject = "Oversized video";
+        var content = new CountingStream();
+        var video = new MimePart("video", "mp4")
+        {
+            Content = new MimeContent(content),
+            ContentDisposition = new ContentDisposition(ContentDisposition.Attachment),
+            FileName = "walkaround.mp4"
+        };
+        content.ResetReads();
+        message.Body = new Multipart("mixed") { new TextPart("plain") { Text = "Body" }, video };
+
+        var display = LocalEmailDisplayReader.Read(
+            message,
+            new Dictionary<MimeEntity, long> { [video] = 100_000_002 });
+
+        var attachment = Assert.Single(display.Attachments!);
+        Assert.Equal("walkaround.mp4", attachment.FileName);
+        Assert.Equal(100_000_002L, attachment.ContentLength);
+        Assert.Equal(0, content.Reads);
+    }
+
+    private sealed class CountingStream() : MemoryStream(new byte[8192])
+    {
+        public int Reads { get; private set; }
+
+        public void ResetReads() => Reads = 0;
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            Reads++;
+            return base.Read(buffer, offset, count);
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            Reads++;
+            return base.Read(buffer);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Reads++;
+            return base.ReadAsync(buffer, offset, count, cancellationToken);
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            return base.ReadAsync(buffer, cancellationToken);
+        }
     }
 
     private static byte[] CreateArchive(params (string Name, byte[] Content)[] entries)
