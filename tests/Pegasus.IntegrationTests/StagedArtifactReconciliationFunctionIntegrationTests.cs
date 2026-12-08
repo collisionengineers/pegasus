@@ -488,9 +488,35 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
 
     private sealed class EmptyWhatsAppBursts : Pegasus.Core.WhatsApp.IWhatsAppBurstStore
     {
+        public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim>> ListPendingClaimsAsync(
+            int maximumClaims,
+            Pegasus.Core.WhatsApp.WhatsAppBurstClaimPosition? after,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim>>([]);
+
         public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurst>> ListSettledAsync(
             DateTimeOffset nowUtc, int maximumBursts, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurst>>([]);
+
+        public Task<Pegasus.Core.WhatsApp.WhatsAppBurstClaim?> ClaimAsync(
+            Pegasus.Core.WhatsApp.WhatsAppBurstClaim claim, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
+
+        public Task CompleteClaimAsync(
+            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
+
+        public Task<bool> TryCompleteCommittedClaimAsync(
+            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
+        public Task DeferPendingClaimAsync(
+            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task AbandonClaimAsSkippedAsync(
+            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
 
         public Task MarkSubmittedAsync(
             IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstMember> members, DateTimeOffset nowUtc,

@@ -73,6 +73,23 @@ public sealed class CiLaneTreeContractTests : IDisposable
     }
 
     [Fact]
+    public void WhatsAppClassifierChangesInvalidateOnlyClassifierTree()
+    {
+        var repository = CreateSeededRepository();
+        var before = GetPlan(repository);
+
+        Commit(repository, "src/pegasus-whatsapp-classifier-agent/src/replay.ts", "export const v = 2;", "whatsapp classifier update");
+        var after = GetPlan(repository, "src/pegasus-whatsapp-classifier-agent/src/replay.ts");
+
+        Assert.Equal(before.CodeTree, after.CodeTree);
+        Assert.Equal(before.InfrastructureTree, after.InfrastructureTree);
+        Assert.NotEqual(before.ClassifierTree, after.ClassifierTree);
+        Assert.False(after.Code);
+        Assert.False(after.Infrastructure);
+        Assert.True(after.Classifier);
+    }
+
+    [Fact]
     public void InfrastructureScriptChangesInvalidateOnlyInfrastructureTree()
     {
         var repository = CreateSeededRepository();
@@ -193,6 +210,7 @@ public sealed class CiLaneTreeContractTests : IDisposable
         WriteFile(repository, "infra/main.bicep", "param location string = 'ukwest'");
         WriteFile(repository, "src/Pegasus.Core/Sample.cs", "class Sample {}");
         WriteFile(repository, "src/pegasus-classifier-agent/src/index.ts", "export const v = 1;");
+        WriteFile(repository, "src/pegasus-whatsapp-classifier-agent/src/replay.ts", "export const v = 1;");
 
         Git(repository, "add", ".");
         Git(repository, "commit", "-m", "seed repository");
