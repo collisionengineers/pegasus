@@ -2930,7 +2930,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
     [InlineData("Active")]
     [InlineData("AwaitingImport")]
     [InlineData("Unknown")]
-    public async Task ResumeRefusesAChangedCaseRegistrationBeforeAnyProviderWorkAndKeepsTheHold(string state)
+    [InlineData("AwaitingGlass")]
+    public async Task ResumeRefusesAChangedCaseRegistrationBeforeAnyProviderWorkAndKeepsTheSession(string state)
     {
         var harness = Harness.Create();
         GlassRepairEstimateSession session;
@@ -2954,6 +2955,12 @@ public sealed partial class GlassRepairEstimateGatewayTests
             }
             else if (state == "Unknown")
             {
+                harness.Mva.Set("GET /ere/ere-callback/", new(
+                    HttpStatusCode.Found, string.Empty, Location: "https://mva.test/login"));
+                session = await harness.CompleteAsync(session);
+            }
+            else if (state == "AwaitingGlass")
+            {
                 harness.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.OK, "<div>nothing published yet</div>"));
                 session = await harness.CompleteAsync(session);
             }
@@ -2969,7 +2976,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(requests, harness.Mva.Requests.Count);
         Assert.Equal(imports, harness.Import.Requests.Count);
         Assert.Equal(beforeResume, await harness.Store.GetAsync(session.Id, default));
-        Assert.True(GlassRepairEstimateSessionPolicy.OccupiesAccount(session.State));
+        Assert.Equal(state != "AwaitingGlass", GlassRepairEstimateSessionPolicy.OccupiesAccount(session.State));
     }
 
     /// <summary>
