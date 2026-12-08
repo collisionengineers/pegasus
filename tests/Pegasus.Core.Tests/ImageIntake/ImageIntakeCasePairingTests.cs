@@ -1011,7 +1011,7 @@ public sealed class ImageIntakeCasePairingTests
             CancellationToken cancellationToken)
         {
             Assert.Null(associated);
-            return Task.FromResult(Unassociated);
+            return Task.FromResult<IReadOnlyList<ImageIntakeSummary>>(Unassociated);
         }
 
         public Task<IReadOnlyList<ImageIntakeImage>> ListImagesAsync(
