@@ -173,7 +173,7 @@ public sealed class InspectionAddressChoicesPersistenceTests
         using var baseFactory = new IntakeWebApplicationFactory(
             "Development", true, useIntegrationTestAuthentication: false, commandInterceptor: counter);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-inspect-at-image-source-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-inspect-at-image-source-token"));
         var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory);
         await SaveInspectionAsync(baseFactory, caseId, "99 Home Street, Leeds");
 

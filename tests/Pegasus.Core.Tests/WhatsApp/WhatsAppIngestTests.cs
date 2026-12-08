@@ -150,19 +150,23 @@ public sealed class WhatsAppIngestTests
         var health = new WhatsAppHealthInput("OFFICE-PC", true, 7, 1, 12, 0, 0, 0, KeyIds, false, Now, 100);
 
         var answer = await new IngestWhatsAppBatch(store, states, WhatsAppOwnNumbers.None, new FixedTimeProvider(Now))
-            .ExecuteAsync("default", Batch(health: health), CancellationToken.None);
+            .ExecuteAsync("Alex", Batch(health: health), CancellationToken.None);
         Assert.Equal(14, answer.RetentionDays);
+        Assert.Equal("alex", states.Last.ReaderId);
         Assert.True(states.Last.BatchAccepted);
         Assert.Equal("[\"4\",\"5\"]", states.Last.Report.UnresolvedKeyIdsJson);
 
-        await new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync(health, CancellationToken.None);
+        await new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync("office2", health, CancellationToken.None);
+        Assert.Equal("office2", states.Last.ReaderId);
         Assert.False(states.Last.BatchAccepted);
 
         await Assert.ThrowsAsync<ArgumentException>(
             () => new IngestWhatsAppBatch(store, states, WhatsAppOwnNumbers.None, new FixedTimeProvider(Now))
                 .ExecuteAsync("default", Batch(health: null), CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(
-            () => new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync(null, CancellationToken.None));
+            () => new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync("default", null, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync("bad.id", health, CancellationToken.None));
     }
 
     [Fact]
@@ -290,16 +294,19 @@ public sealed class WhatsAppIngestTests
 
     private sealed class RecordingStates : IWhatsAppBridgeStates
     {
-        public (WhatsAppBridgeHealthReport Report, bool BatchAccepted) Last { get; private set; }
+        public (string ReaderId, WhatsAppBridgeHealthReport Report, bool BatchAccepted) Last { get; private set; }
 
-        public Task<WhatsAppBridgeState?> GetAsync(CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<WhatsAppBridgeState>> ListAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<WhatsAppBridgeState>>([]);
+
+        public Task<WhatsAppBridgeState?> GetAsync(string readerId, CancellationToken cancellationToken) =>
             Task.FromResult<WhatsAppBridgeState?>(null);
 
         public Task RecordAsync(
-            WhatsAppBridgeHealthReport report, bool batchAccepted, DateTimeOffset nowUtc,
+            string readerId, WhatsAppBridgeHealthReport report, bool batchAccepted, DateTimeOffset nowUtc,
             CancellationToken cancellationToken)
         {
-            Last = (report, batchAccepted);
+            Last = (readerId, report, batchAccepted);
             return Task.CompletedTask;
         }
     }

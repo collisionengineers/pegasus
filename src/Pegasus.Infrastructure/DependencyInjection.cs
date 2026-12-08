@@ -918,9 +918,9 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// The WhatsApp reader's state row. Web composes it only where
-    /// <c>WhatsApp:BridgeToken</c> is configured, so a deployment without the
-    /// reader has no WhatsApp row in Service health.
+    /// The WhatsApp readers' state rows. Web composes this only where
+    /// <c>WhatsApp:Readers:&lt;id&gt;:Token</c> is configured, so a deployment
+    /// without configured readers has no WhatsApp rows in Service health.
     /// </summary>
     public static IServiceCollection AddWhatsAppBridgeState(this IServiceCollection services)
     {

@@ -23,14 +23,11 @@ internal sealed class WhatsAppMediaReaderObservationEntity
 }
 
 /// <summary>
-/// The one row Pegasus keeps about the WhatsApp reader on the office PC: its
-/// last report and when Pegasus received it. Keyed by a constant so every
-/// heartbeat updates the same row.
+/// One row per configured WhatsApp reader: its last report and when Pegasus
+/// received it. Keyed by the reader's stable configured id.
 /// </summary>
 internal sealed class WhatsAppBridgeStateEntity
 {
-    internal const string SingletonId = "default";
-
     public required string Id { get; set; }
     public string? HostMachineName { get; set; }
     public DateTimeOffset? LastHeartbeatUtc { get; set; }

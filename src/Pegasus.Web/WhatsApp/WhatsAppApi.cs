@@ -1,10 +1,11 @@
 namespace Pegasus.Web.WhatsApp;
 
 /// <summary>
-/// Fixed names for the reader's machine surface: one path, one bearer scheme
-/// that accepts the configured token and nothing else, and a rate-limit
-/// policy partitioned by calling address (the limiter runs before
-/// authentication, so a presented token cannot be the partition).
+/// Fixed names for the readers' machine surface: one path, one bearer scheme
+/// that accepts configured reader tokens and nothing else, a claim carrying the
+/// authenticated reader id, and a rate-limit policy partitioned by calling
+/// address (the limiter runs before authentication, so a presented token cannot
+/// be the partition).
 /// </summary>
 public static class WhatsAppApi
 {
@@ -13,6 +14,7 @@ public static class WhatsAppApi
     public const string EndpointPolicy = "WhatsAppBridgeEndpoint";
     public const string RateLimitPolicy = "WhatsAppBridge";
     public const string Realm = "pegasus-whatsapp-bridge";
+    public const string ReaderIdClaimType = "whatsapp_reader_id";
     public const int RequestsPerCallerPerMinute = 120;
 
     public const long IngestRequestLimitBytes = 4L * 1024 * 1024;

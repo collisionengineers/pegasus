@@ -12,7 +12,7 @@ namespace Pegasus.IntegrationTests;
 
 /// <summary>
 /// The WhatsApp panel of a contact's own page and the Contacts list's WhatsApp
-/// column: drawn, and read, only where <c>WhatsApp:BridgeToken</c> is
+/// column: drawn, and read, only where at least one WhatsApp reader is
 /// configured, with the same decisions the WhatsApp page makes.
 /// </summary>
 [Trait("Category", "SqlServer")]
@@ -207,7 +207,7 @@ public sealed class ContactWhatsAppWebTests
     }
 
     private static WebApplicationFactory<Program> Configured(IntakeWebApplicationFactory factory) =>
-        factory.WithWebHostBuilder(builder => builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-contacts-token"));
+        factory.WithWebHostBuilder(builder => builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-contacts-token"));
 
     private static string Path(Guid contactId) => $"/Administration/Contacts/Edit/{contactId:D}";
 
