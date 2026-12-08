@@ -1475,8 +1475,10 @@ public sealed class WhatsAppPagesWebTests
             Assert.Matches(@"wa-reaction-pill"">[^<]*</span>", sent);
             Assert.Single(Regex.Matches(sent, "class=\"wa-reaction-pill\">"));
 
-            // A label beside the sender names the message's chat, its confirmed contact and that contact's role; one dialog serves every receipts button.
-            Assert.Matches(@"wa-tag-pill wa-tag-pill--neutral"">QDOS Desk — [^<]*· Principal", html);
+            // A label beside the sender names the message's chat, its confirmed contact and that contact's role.
+            // The dash is markup and stays as written; the dot comes from a label expression, which the
+            // page encodes as &#xB7; like every other expression's dot.
+            Assert.Matches(@"wa-tag-pill wa-tag-pill--neutral"">QDOS Desk — [^<]*&#xB7; Principal</span>", html);
             Assert.Single(Regex.Matches(html, "id=\"wa-receipts-dialog\""));
             Assert.Contains("data-wa-receipts-body", html, StringComparison.Ordinal);
         }
@@ -1630,8 +1632,8 @@ public sealed class WhatsAppPagesWebTests
         counter.Reset();
         using var page = await client.GetAsync($"/Cases/{caseId:D}?section=files");
         page.EnsureSuccessStatusCode();
-        // A column of another table may carry the name; a WhatsApp table is what is counted.
-        Assert.Equal(0, WhatsAppStatements(counter));
+        // No WhatsApp table is read while no reader is configured; the statements are named if one ever is.
+        Assert.True(WhatsAppStatements(counter) == 0, counter.Describe());
         using var tab = await client.GetAsync($"/Cases/{caseId:D}?handler=WhatsAppTab");
         Assert.Equal(HttpStatusCode.NotFound, tab.StatusCode);
     }
@@ -1703,9 +1705,21 @@ public sealed class WhatsAppPagesWebTests
         }
     }
 
-    /// <summary>Every statement that reads a WhatsApp table, by its bracketed name.</summary>
+    /// <summary>
+    /// Every WhatsApp table, by its bracketed name. A column of another table may
+    /// carry the name too (WorkflowConfigurations holds WhatsAppRetentionDays), so a
+    /// prefix match is not enough.
+    /// </summary>
+    private static readonly string[] WhatsAppTables =
+    [
+        "WhatsAppBridgeStates", "WhatsAppIdentityMappings", "WhatsAppChats", "WhatsAppGroupParticipants",
+        "WhatsAppChatContactLinks", "RetainedWhatsAppMessages", "WhatsAppMessageReaderObservations",
+        "WhatsAppMediaReaderObservations", "WhatsAppMessageReceipts", "WhatsAppMessageCaseLinks"
+    ];
+
+    /// <summary>Every statement that reads a WhatsApp table.</summary>
     private static int WhatsAppStatements(SqlStatementCounter counter) =>
-        counter.CountMentioning("[WhatsApp") + counter.CountMentioning("[RetainedWhatsAppMessages]");
+        counter.CountMatching(text => WhatsAppTables.Any(table => text.Contains($"[{table}]", StringComparison.Ordinal)));
 
     /// <summary>
     /// Chats confirmed to the Principal every test Case names, each with the
