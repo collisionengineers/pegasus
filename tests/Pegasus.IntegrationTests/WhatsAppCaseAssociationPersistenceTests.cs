@@ -404,17 +404,19 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var target = await SeedCaseAsync(database, 63);
         await ApplyAsync(
             database,
+            // Three minutes apart: no two of these are siblings under the rule's 75 seconds, so each
+            // scenario stands on its own evidence once the sweep runs.
             Message("ok", At, "thanks"),
-            Message("same", At.AddMinutes(1), "GH78 IJK is the car"),
-            Message("elsewhere", At.AddMinutes(2), "MN12 OPQ please"),
-            Message("decided", At.AddMinutes(3), "decided"),
-            Message("revoked", At.AddMinutes(4), "revoked") with { RevokedAtUtc = At.AddMinutes(5) },
-            Message("ended", At.AddMinutes(6), "ended"),
-            Message("standing", At.AddMinutes(7), "standing"),
-            Message("stale", At.AddMinutes(8), "stale"),
-            Hidden("hidden", At.AddMinutes(9), "hidden"),
-            Message("oncase", At.AddMinutes(10), "on the Case already"),
-            Message("triage-target", At.AddMinutes(11), "for the Triage"));
+            Message("same", At.AddMinutes(3), "GH78 IJK is the car"),
+            Message("elsewhere", At.AddMinutes(6), "MN12 OPQ please"),
+            Message("decided", At.AddMinutes(9), "decided"),
+            Message("revoked", At.AddMinutes(12), "revoked") with { RevokedAtUtc = At.AddMinutes(13) },
+            Message("ended", At.AddMinutes(15), "ended"),
+            Message("standing", At.AddMinutes(18), "standing"),
+            Message("stale", At.AddMinutes(21), "stale"),
+            Hidden("hidden", At.AddMinutes(24), "hidden"),
+            Message("oncase", At.AddMinutes(27), "on the Case already"),
+            Message("triage-target", At.AddMinutes(30), "for the Triage"));
         await database.ExecuteAsync(
             $"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{HiddenChatJid}'");
         var association = new EfWhatsAppCaseAssociationStore(Factory(database));
@@ -530,18 +532,19 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var rulesCase = await SeedCaseAsync(database, 71, registration: "GH78 IJK");
         await ApplyAsync(
             database,
+            // Three minutes apart, so no message becomes a sibling of the one the rule links.
             Message("chatter", At, "morning"),
-            Message("revoked", At.AddMinutes(1), "revoked") with { RevokedAtUtc = At.AddMinutes(2) },
-            Message("ended", At.AddMinutes(3), "ended"),
-            Message("rule", At.AddMinutes(4), "GH78 IJK thanks"),
-            Message("stale", At.AddMinutes(5), "stale"),
-            Hidden("hidden", At.AddMinutes(6), "hidden"),
-            Message("standing", At.AddMinutes(7), "standing"),
-            Message("decided", At.AddMinutes(8), "decided"),
-            Message("photo", At.AddMinutes(9), null) with { MessageType = "image", MimeType = "image/jpeg" },
-            Message("call", At.AddMinutes(10), null) with { MessageType = "call_log" },
-            Message("photo-processing", At.AddMinutes(11), null) with { MessageType = "image", MimeType = "image/jpeg" },
-            Message("photo-sibling-pending", At.AddMinutes(12), null) with { MessageType = "image", MimeType = "image/jpeg" });
+            Message("revoked", At.AddMinutes(3), "revoked") with { RevokedAtUtc = At.AddMinutes(4) },
+            Message("ended", At.AddMinutes(6), "ended"),
+            Message("rule", At.AddMinutes(9), "GH78 IJK thanks"),
+            Message("stale", At.AddMinutes(12), "stale"),
+            Hidden("hidden", At.AddMinutes(15), "hidden"),
+            Message("standing", At.AddMinutes(18), "standing"),
+            Message("decided", At.AddMinutes(21), "decided"),
+            Message("photo", At.AddMinutes(24), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("call", At.AddMinutes(27), null) with { MessageType = "call_log" },
+            Message("photo-processing", At.AddMinutes(30), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("photo-sibling-pending", At.AddMinutes(33), null) with { MessageType = "image", MimeType = "image/jpeg" });
         await database.ExecuteAsync(
             $"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{HiddenChatJid}'");
         var association = new EfWhatsAppCaseAssociationStore(Factory(database));
