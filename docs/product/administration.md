@@ -327,10 +327,12 @@ stored whatever the host composes. What each does is in
   Glass's starts on; the other four start off. One Save ("Save automatic
   requests") writes only the switches that changed, each as attributed
   history.
-- Where `WhatsApp:BridgeToken` is configured, a **WhatsApp** panel stands
-  below the table with the reader's state chip and an **Open WhatsApp** link
-  opening `/WhatsApp` ([whatsapp](whatsapp.md)). Where WhatsApp is not
-  configured, the panel is absent and nothing is read for it.
+- Where at least one reader is configured under `WhatsApp:Readers:<id>:Token`,
+  a **WhatsApp** panel stands below the table with an overall state chip, one
+  row per configured reader (including readers that have never reported) and an
+  **Open WhatsApp** link opening `/WhatsApp` ([whatsapp](whatsapp.md)). Where
+  no WhatsApp reader is configured, the panel is absent and nothing is read for
+  it.
 
 ### Logins
 
@@ -392,16 +394,18 @@ has no row.
   (Microsoft Graph); Receiving dispatch (Worker); External work, one row per
   retryable failed item named by its kind, or one row for the queue when
   nothing has failed (Box or Worker); AI jobs; Automation clients; and,
-  only where WhatsApp is configured, WhatsApp (the office PC's reader).
+  only where WhatsApp readers are configured, one WhatsApp row per configured
+  reader (named by its configured id and last reported host machine name).
 - State reads **Working**, **Needs attention** or **No recorded activity**.
   A failed poll shows its reason; a completed poll older than the Inbox's
   stale threshold ([mailbox](mailbox.md)) needs attention; Send to AI
   switched off reads No recorded activity; a failed AI job needs attention.
-- WhatsApp reads **Working** while the reader's last report is under five
-  minutes old and it reports no fault, **Needs attention** when it is older
-  or WhatsApp is closed on the office PC, or when the reader reports records
-  it could not decrypt or decode (its reason shows), and **No recorded
-  activity** until it has reported. The row never raises an alert.
+- Each WhatsApp reader row reads **Working** while that reader's last report is
+  under five minutes old, WhatsApp Desktop is open and it reports no fault;
+  **Needs attention** with its reason when it has been silent for five minutes,
+  WhatsApp Desktop is closed on that office PC, or the reader reports records
+  it could not decrypt or decode; and **No recorded activity** until that
+  reader has reported. No WhatsApp row raises an alert.
 - If any read fails, the page shows its unavailable notice instead of the
   table, never an empty or partial table, answers 200 and logs a Warning.
 

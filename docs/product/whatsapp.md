@@ -18,8 +18,9 @@ Case.
   and of messages that stand linked to a Case.
 - A phone number may suggest that a chat belongs to a contact; staff confirm
   or dismiss the suggestion.
-- WhatsApp shows nowhere in Pegasus, and its endpoints answer 404, unless
-  `WhatsApp:BridgeToken` is configured ([configuration](../engineering/configuration.md)).
+- WhatsApp shows nowhere in Pegasus, and its endpoints answer 404, unless at
+  least one reader is configured under `WhatsApp:Readers:<id>:Token`
+  ([configuration](../engineering/configuration.md)).
 
 ## What Pegasus keeps
 
@@ -35,7 +36,10 @@ Case.
   of up to 16 KiB WhatsApp keeps in
   an image or video message, and per-recipient receipts for group messages,
   with the recipient's name.
-  Each message has one provider id, so a batch sent twice stores once.
+  Each message has one provider id, so a batch sent twice stores once. Pegasus
+  records each reader's first and most recent receipt of a message for as long
+  as the message is retained; messages kept before this record existed have no
+  known reader attribution.
 - **Images and documents** from chats whose files are wanted (below) and those
   of messages that stand linked to a Case, held in the intake staging
   container by their SHA-256 until they are filed on a Case or expire.
@@ -43,16 +47,17 @@ Case.
   *Confirmed* or *Dismissed*, with its evidence, who decided it and when.
 - **Case links**, one per message and Case while the link stands, with who
   made it, why and when, and who unlinked it.
-- **The reader's own report**: the machine, whether WhatsApp is open, how
-  many keys it loaded and how many records it could not decrypt or decode,
-  its last report and its last accepted batch.
+- **Each reader's own report**: keyed by its configured reader id, recording
+  the machine name, whether WhatsApp is open, how many keys it loaded and how
+  many records it could not decrypt or decode, its last WAL write time, its
+  last report and its last accepted batch.
 
 ## What the reader sends
 
-The reader presents `WhatsApp:BridgeToken` as a bearer token to four
-endpoints under `/api/whatsapp`; a refused token is a security event, the
-answer is never a redirect to sign-in, and the surface allows 120 calls a
-minute from one address.
+Each configured reader presents its own `WhatsApp:Readers:<id>:Token` as a
+bearer token to four endpoints under `/api/whatsapp`; a refused token is a
+security event, the answer is never a redirect to sign-in, and the surface
+allows 120 calls a minute from one address.
 
 - `GET /api/whatsapp/state` and `POST /api/whatsapp/heartbeat` answer with the
   retention days, the chats whose files Pegasus wants and up to 100 single
@@ -63,7 +68,11 @@ minute from one address.
   messages, receipts, and which files the office PC has cached. A message
   that already exists is updated, never stored twice; an edit, a reaction, a
   delivery state or a revocation changes the stored message, and a revocation
-  or an edit time is never cleared by a later batch; reactions and
+  or an edit time is never cleared by a later batch. A timestamped edit takes
+  precedence over an unversioned one, and a later edit time takes precedence
+  over an earlier one. A reader's missing value leaves a known value in place;
+  a later non-null value replaces it, and a revocation removes message content.
+  Reactions and
   registrations a batch leaves out stay as stored, and a list sent empty
   clears them; a small JPEG, a place, a poll's or an event's name or a
   recipient's name a batch leaves out stays as stored. A small JPEG over 16 KiB,
@@ -75,7 +84,11 @@ minute from one address.
   PDF of up to 25 MiB for a message Pegasus holds, only from a chat whose
   files are wanted or for a message that stands linked to a Case, and only
   when its content matches the SHA-256 the reader names. It is kept once under
-  its hash in the intake staging container; sending it again changes nothing.
+  its hash in the intake staging container. A concurrent expiry removes a
+  staged file only when no retained message names it after the upload is
+  recorded. Pegasus records each successful reader upload, including repeated
+  PUTs, and the number of bytes received. If a local staging file is
+  incomplete, a later upload whose bytes match its hash replaces that file.
 
 A chat's files are wanted when a contact link to it is confirmed and the
 setting that receives photos from linked chats is on, or when staff switched
@@ -335,10 +348,15 @@ from the contact of the chats its messages stand linked from.
   ([case-workspace](case-workspace.md#inspection-details)). The record's own
   rules are [image-intake](image-intake.md#image-intake-records)'s.
 - **Administration › Integrations and the WhatsApp page.** WhatsApp is not in
-  the left rail or command palette. Where `WhatsApp:BridgeToken` is
-  configured, **Administration › Integrations** (Administrators only) shows a
-  **WhatsApp** panel with the reader's state and a link opening `/WhatsApp`;
-  other staff reach `/WhatsApp` from a Case's **Open in WhatsApp** link.
+  the left rail or command palette. Where at least one reader is configured
+  under `WhatsApp:Readers:<id>:Token`, **Administration › Integrations**
+  (Administrators only) shows a **WhatsApp** panel listing every configured
+  reader (named by its configured id and last reported machine name, including
+  readers that have never reported) with its state and last recorded report
+  time, and a link opening `/WhatsApp`; other staff reach `/WhatsApp` from
+  a Case's **Open in WhatsApp** link. On `/WhatsApp`, the header status reads
+  current while any configured reader is current, and shows a warning only when
+  none is current.
   `/WhatsApp` shows under Administration (for Administrators the rail marks
   **Administration** current and the header carries a **Back to Integrations**
   link; the eyebrow reads **Administration** and the page keeps the full
@@ -392,9 +410,10 @@ from the contact of the chats its messages stand linked from.
   inactive contact has no Confirm and no Link a chat. The link's note is not
   shown. The Contacts list has a **WhatsApp** column with the number of chats
   confirmed to each contact. Each is one read, and neither is drawn nor read
-  where `WhatsApp:BridgeToken` is not configured.
+  where no WhatsApp reader is configured.
 - **Administration › Configuration** has a WhatsApp panel with the number of
   days messages not linked to a Case are kept, on its own Save like the other panels. The
-  panel shows only where `WhatsApp:BridgeToken` is configured.
-- **Administration › Health** has a WhatsApp row ([administration](administration.md#service-health)).
-  The row is a report of the reader's last report and raises no alert.
+  panel shows only where at least one WhatsApp reader is configured.
+- **Administration › Health** has one WhatsApp row per configured reader
+  ([administration](administration.md#service-health)).
+  Each row is a report of that reader's last report and raises no alert.

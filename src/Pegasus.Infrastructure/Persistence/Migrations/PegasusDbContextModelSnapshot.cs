@@ -9595,6 +9595,32 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.ToTable("WhatsAppMessageCaseLinks", (string)null);
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppMessageReaderObservationEntity", b =>
+                {
+                    b.Property<Guid>("MessageId").HasColumnType("uniqueidentifier");
+                    b.Property<string>("ReaderId").IsRequired().HasMaxLength(32).HasColumnType("nvarchar(32)").UseCollation("Latin1_General_100_BIN2");
+                    b.Property<DateTimeOffset>("FirstSeenUtc").HasColumnType("datetimeoffset");
+                    b.Property<DateTimeOffset>("LastSeenUtc").HasColumnType("datetimeoffset");
+                    b.Property<long>("Version").IsConcurrencyToken().HasColumnType("bigint");
+                    b.HasKey("MessageId", "ReaderId");
+                    b.HasIndex("ReaderId", "FirstSeenUtc");
+                    b.ToTable("WhatsAppMessageReaderObservations", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppMediaReaderObservationEntity", b =>
+                {
+                    b.Property<Guid>("MessageId").HasColumnType("uniqueidentifier");
+                    b.Property<string>("ReaderId").IsRequired().HasMaxLength(32).HasColumnType("nvarchar(32)").UseCollation("Latin1_General_100_BIN2");
+                    b.Property<string>("Sha256").IsRequired().IsFixedLength().HasMaxLength(64).HasColumnType("nchar(64)").UseCollation("Latin1_General_100_BIN2");
+                    b.Property<DateTimeOffset>("FirstSeenUtc").HasColumnType("datetimeoffset");
+                    b.Property<DateTimeOffset>("LastSeenUtc").HasColumnType("datetimeoffset");
+                    b.Property<long>("PutBytes").HasColumnType("bigint");
+                    b.Property<long>("PutCount").IsConcurrencyToken().HasColumnType("bigint");
+                    b.HasKey("MessageId", "ReaderId", "Sha256");
+                    b.HasIndex("ReaderId", "FirstSeenUtc");
+                    b.ToTable("WhatsAppMediaReaderObservations", (string)null);
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppMessageReceiptEntity", b =>
                 {
                     b.Property<Guid>("MessageId")
@@ -11269,6 +11295,18 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasForeignKey("MessageId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppMessageReaderObservationEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.RetainedWhatsAppMessageEntity", null)
+                        .WithMany().HasForeignKey("MessageId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppMediaReaderObservationEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.RetainedWhatsAppMessageEntity", null)
+                        .WithMany().HasForeignKey("MessageId").OnDelete(DeleteBehavior.Cascade).IsRequired();
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppMessageReceiptEntity", b =>

@@ -19,11 +19,13 @@ internal sealed class EfWhatsAppStore(
     private static readonly JsonSerializerOptions ReactionJson = new(JsonSerializerDefaults.Web);
 
     public async Task<WhatsAppApplyResult> ApplyBatchAsync(
+        string readerId,
         WhatsAppIngestBatch batch,
         WhatsAppOwnNumbers ownNumbers,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(readerId);
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(ownNumbers);
         for (var attempt = 0; ; attempt++)
@@ -31,7 +33,7 @@ internal sealed class EfWhatsAppStore(
             await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
             try
             {
-                var result = await ApplyAsync(context, batch, ownNumbers, nowUtc, cancellationToken);
+                var result = await ApplyAsync(context, readerId, batch, ownNumbers, nowUtc, cancellationToken);
                 await context.SaveChangesAsync(cancellationToken);
                 return result;
             }
@@ -48,6 +50,7 @@ internal sealed class EfWhatsAppStore(
 
     private static async Task<WhatsAppApplyResult> ApplyAsync(
         PegasusDbContext context,
+        string readerId,
         WhatsAppIngestBatch batch,
         WhatsAppOwnNumbers ownNumbers,
         DateTimeOffset nowUtc,
@@ -56,7 +59,7 @@ internal sealed class EfWhatsAppStore(
         var identities = LastWins(batch.Identities, item => item.LidJid!);
         var chatInputs = LastWins(batch.Chats, item => item.ChatJid!);
         var rosters = LastWins(batch.Participants, item => item.GroupChatJid!);
-        var messageInputs = LastWins(batch.Messages, item => item.ProviderMessageId!);
+        var messageInputs = (batch.Messages ?? []).ToList();
         var receiptInputs = (batch.Receipts ?? [])
             .GroupBy(item => (item.ProviderMessageId, item.ReceiverJid))
             .Select(group => group.Last())
@@ -139,6 +142,27 @@ internal sealed class EfWhatsAppStore(
             ApplyMessage(message, input, ownNumbers);
         }
 
+        var retainedMessageIds = messageInputs.Select(item => messages[item.ProviderMessageId!].Id).Distinct().ToList();
+        var observations = await context.Set<WhatsAppMessageReaderObservationEntity>()
+            .Where(item => item.ReaderId == readerId && retainedMessageIds.Contains(item.MessageId))
+            .ToDictionaryAsync(item => item.MessageId, cancellationToken);
+        foreach (var messageId in retainedMessageIds)
+        {
+            if (!observations.TryGetValue(messageId, out var observation))
+            {
+                context.Set<WhatsAppMessageReaderObservationEntity>().Add(new WhatsAppMessageReaderObservationEntity
+                {
+                    MessageId = messageId, ReaderId = readerId, FirstSeenUtc = nowUtc, LastSeenUtc = nowUtc, Version = 1
+                });
+            }
+            else
+            {
+                observation.FirstSeenUtc = observation.FirstSeenUtc < nowUtc ? observation.FirstSeenUtc : nowUtc;
+                observation.LastSeenUtc = observation.LastSeenUtc > nowUtc ? observation.LastSeenUtc : nowUtc;
+                observation.Version++;
+            }
+        }
+
         // The files the office PC has cached are flagged first, on messages
         // this batch adds as well as on stored ones, so the count and the
         // version below see them.
@@ -193,11 +217,11 @@ internal sealed class EfWhatsAppStore(
                 context.Set<WhatsAppIdentityMappingEntity>().Add(identity);
             }
 
-            identity.PhoneJid = WhatsAppIngestPolicy.Clip(input.PhoneJid, WhatsAppIngestPolicy.JidLength);
-            identity.NormalizedUkPhone = WhatsAppIngestPolicy.Clip(input.NormalizedUkPhone, WhatsAppIngestPolicy.PhoneLength);
-            identity.DisplayName = WhatsAppIngestPolicy.Clip(input.DisplayName, WhatsAppIngestPolicy.DisplayNameLength);
-            identity.PushName = WhatsAppIngestPolicy.Clip(input.PushName, WhatsAppIngestPolicy.DisplayNameLength);
-            identity.VerifiedBusinessName = WhatsAppIngestPolicy.Clip(input.VerifiedBusinessName, WhatsAppIngestPolicy.DisplayNameLength);
+            identity.PhoneJid = WhatsAppIngestPolicy.Clip(input.PhoneJid, WhatsAppIngestPolicy.JidLength) ?? identity.PhoneJid;
+            identity.NormalizedUkPhone = WhatsAppIngestPolicy.Clip(input.NormalizedUkPhone, WhatsAppIngestPolicy.PhoneLength) ?? identity.NormalizedUkPhone;
+            identity.DisplayName = WhatsAppIngestPolicy.Clip(input.DisplayName, WhatsAppIngestPolicy.DisplayNameLength) ?? identity.DisplayName;
+            identity.PushName = WhatsAppIngestPolicy.Clip(input.PushName, WhatsAppIngestPolicy.DisplayNameLength) ?? identity.PushName;
+            identity.VerifiedBusinessName = WhatsAppIngestPolicy.Clip(input.VerifiedBusinessName, WhatsAppIngestPolicy.DisplayNameLength) ?? identity.VerifiedBusinessName;
             identity.IsAddressBookContact = input.IsAddressBookContact;
             identity.UpdatedAtUtc = nowUtc;
         }
@@ -213,10 +237,10 @@ internal sealed class EfWhatsAppStore(
             ?? WhatsAppIngestPolicy.Clip(input.GroupSubject, WhatsAppIngestPolicy.DisplayNameLength)
             ?? chat.DisplayName;
         chat.IsGroup = input.IsGroup;
-        chat.CounterpartyPhoneNormalized = WhatsAppIngestPolicy.Clip(input.CounterpartyPhoneNormalized, WhatsAppIngestPolicy.PhoneLength);
-        chat.GroupDescription = WhatsAppIngestPolicy.Clip(input.GroupDescription, WhatsAppIngestPolicy.GroupDescriptionLength);
-        chat.GroupOwnerJid = WhatsAppIngestPolicy.Clip(input.GroupOwnerJid, WhatsAppIngestPolicy.JidLength);
-        chat.MemberCount = input.MemberCount;
+        chat.CounterpartyPhoneNormalized = WhatsAppIngestPolicy.Clip(input.CounterpartyPhoneNormalized, WhatsAppIngestPolicy.PhoneLength) ?? chat.CounterpartyPhoneNormalized;
+        chat.GroupDescription = WhatsAppIngestPolicy.Clip(input.GroupDescription, WhatsAppIngestPolicy.GroupDescriptionLength) ?? chat.GroupDescription;
+        chat.GroupOwnerJid = WhatsAppIngestPolicy.Clip(input.GroupOwnerJid, WhatsAppIngestPolicy.JidLength) ?? chat.GroupOwnerJid;
+        chat.MemberCount = input.MemberCount ?? chat.MemberCount;
         chat.IsAnnounceOnly = input.IsAnnounceOnly;
         chat.LastActivityUtc = input.LastActivityUtc ?? chat.LastActivityUtc;
         chat.UnreadCount = input.UnreadCount;
@@ -248,8 +272,8 @@ internal sealed class EfWhatsAppStore(
                 context.Set<WhatsAppGroupParticipantEntity>().Add(participant);
             }
 
-            participant.DisplayName = WhatsAppIngestPolicy.Clip(input.DisplayName, WhatsAppIngestPolicy.DisplayNameLength);
-            participant.PhoneNormalized = WhatsAppIngestPolicy.Clip(input.PhoneNormalized, WhatsAppIngestPolicy.PhoneLength);
+            participant.DisplayName = WhatsAppIngestPolicy.Clip(input.DisplayName, WhatsAppIngestPolicy.DisplayNameLength) ?? participant.DisplayName;
+            participant.PhoneNormalized = WhatsAppIngestPolicy.Clip(input.PhoneNormalized, WhatsAppIngestPolicy.PhoneLength) ?? participant.PhoneNormalized;
             participant.IsAdmin = input.IsAdmin;
             participant.IsSuperAdmin = input.IsSuperAdmin;
         }
@@ -273,23 +297,33 @@ internal sealed class EfWhatsAppStore(
         WhatsAppMessageInput input,
         WhatsAppOwnNumbers ownNumbers)
     {
-        message.RowId = input.RowId;
+        message.RowId = input.RowId ?? message.RowId;
         message.FromMe = input.FromMe;
-        message.IsCollisionEngineersSender = ownNumbers.IsCollisionEngineers(input.FromMe, input.SenderPhoneNormalized);
-        message.AuthorJid = WhatsAppIngestPolicy.Clip(input.AuthorJid, WhatsAppIngestPolicy.JidLength);
-        message.SenderDisplayName = WhatsAppIngestPolicy.Clip(input.SenderDisplayName, WhatsAppIngestPolicy.DisplayNameLength);
-        message.SenderPhoneNormalized = WhatsAppIngestPolicy.Clip(input.SenderPhoneNormalized, WhatsAppIngestPolicy.PhoneLength);
+        message.AuthorJid = WhatsAppIngestPolicy.Clip(input.AuthorJid, WhatsAppIngestPolicy.JidLength) ?? message.AuthorJid;
+        message.SenderDisplayName = WhatsAppIngestPolicy.Clip(input.SenderDisplayName, WhatsAppIngestPolicy.DisplayNameLength) ?? message.SenderDisplayName;
+        message.SenderPhoneNormalized = WhatsAppIngestPolicy.Clip(input.SenderPhoneNormalized, WhatsAppIngestPolicy.PhoneLength) ?? message.SenderPhoneNormalized;
+        message.IsCollisionEngineersSender = ownNumbers.IsCollisionEngineers(input.FromMe, message.SenderPhoneNormalized);
         message.TimestampUtc = input.TimestampUtc;
         message.MessageType = WhatsAppIngestPolicy.Clip(input.MessageType, WhatsAppIngestPolicy.MessageTypeLength) ?? message.MessageType;
-        message.Subtype = WhatsAppIngestPolicy.Clip(input.Subtype, WhatsAppIngestPolicy.SubtypeLength);
-        message.AckStatus = input.AckStatus;
+        message.Subtype = WhatsAppIngestPolicy.Clip(input.Subtype, WhatsAppIngestPolicy.SubtypeLength) ?? message.Subtype;
+        message.AckStatus = input.AckStatus ?? message.AckStatus;
         message.IsUnreadInChat = input.IsUnreadInChat;
-        message.Body = input.Body;
-        message.Caption = input.Caption;
-        message.FileName = WhatsAppIngestPolicy.Clip(input.FileName, WhatsAppIngestPolicy.FileNameLength);
-        message.MimeType = WhatsAppIngestPolicy.Clip(input.MimeType, WhatsAppIngestPolicy.MimeTypeLength);
-        message.FileSize = input.FileSize;
-        message.FileHash = WhatsAppIngestPolicy.Clip(input.FileHash, WhatsAppIngestPolicy.FileHashLength);
+        // A revocation still removes the message's visible content. Otherwise,
+        // an edit with evidence of a later time wins over an older or unversioned snapshot.
+        var applyContent = input.RevokedAtUtc is not null
+            || (message.RevokedAtUtc is null
+                && (message.LatestEditTimestampUtc is null
+                    || (input.LatestEditTimestampUtc is { } incomingEdit
+                        && incomingEdit > message.LatestEditTimestampUtc)));
+        if (applyContent)
+        {
+            message.Body = input.RevokedAtUtc is null ? input.Body ?? message.Body : null;
+            message.Caption = input.RevokedAtUtc is null ? input.Caption ?? message.Caption : null;
+        }
+        message.FileName = WhatsAppIngestPolicy.Clip(input.FileName, WhatsAppIngestPolicy.FileNameLength) ?? message.FileName;
+        message.MimeType = WhatsAppIngestPolicy.Clip(input.MimeType, WhatsAppIngestPolicy.MimeTypeLength) ?? message.MimeType;
+        message.FileSize = input.FileSize ?? message.FileSize;
+        message.FileHash = WhatsAppIngestPolicy.Clip(input.FileHash, WhatsAppIngestPolicy.FileHashLength) ?? message.FileHash;
         message.IsMediaLocallyCachedOnHost = input.IsMediaLocallyCached || message.IsMediaLocallyCachedOnHost;
         // Set only when it differs, so the same batch sent again changes nothing.
         if (WhatsAppIngestPolicy.Thumbnail(input.InlineThumbnailBase64) is { } thumbnail
@@ -307,13 +341,13 @@ internal sealed class EfWhatsAppStore(
 
         message.PollName = WhatsAppIngestPolicy.Clip(input.PollName, WhatsAppIngestPolicy.DisplayNameLength) ?? message.PollName;
         message.EventName = WhatsAppIngestPolicy.Clip(input.EventName, WhatsAppIngestPolicy.DisplayNameLength) ?? message.EventName;
-        message.ParentAlbumMessageKey = WhatsAppIngestPolicy.Clip(input.ParentAlbumMessageKey, WhatsAppIngestPolicy.AlbumKeyLength);
-        message.QuotedStanzaId = WhatsAppIngestPolicy.Clip(input.QuotedStanzaId, WhatsAppIngestPolicy.ProviderMessageIdLength);
-        message.QuotedParticipantJid = WhatsAppIngestPolicy.Clip(input.QuotedParticipantJid, WhatsAppIngestPolicy.JidLength);
-        message.QuotedBody = WhatsAppIngestPolicy.Clip(input.QuotedBody, WhatsAppIngestPolicy.QuotedBodyLength);
+        message.ParentAlbumMessageKey = WhatsAppIngestPolicy.Clip(input.ParentAlbumMessageKey, WhatsAppIngestPolicy.AlbumKeyLength) ?? message.ParentAlbumMessageKey;
+        message.QuotedStanzaId = WhatsAppIngestPolicy.Clip(input.QuotedStanzaId, WhatsAppIngestPolicy.ProviderMessageIdLength) ?? message.QuotedStanzaId;
+        message.QuotedParticipantJid = WhatsAppIngestPolicy.Clip(input.QuotedParticipantJid, WhatsAppIngestPolicy.JidLength) ?? message.QuotedParticipantJid;
+        message.QuotedBody = WhatsAppIngestPolicy.Clip(input.QuotedBody, WhatsAppIngestPolicy.QuotedBodyLength) ?? message.QuotedBody;
         // A list the reader leaves out (null) is one it does not know in this
         // batch, so the stored one stays; a list it sends, empty or not, replaces it.
-        if (input.FreshRegistrations is not null)
+        if (applyContent && input.FreshRegistrations is not null)
         {
             message.FreshRegistrationsJson = WhatsAppIngestPolicy.JsonList(input.FreshRegistrations, WhatsAppIngestPolicy.RegistrationsLength);
         }
@@ -329,7 +363,11 @@ internal sealed class EfWhatsAppStore(
                 ? JsonSerializer.Serialize(input.Reactions, ReactionJson)
                 : null;
         }
-        message.LatestEditTimestampUtc = input.LatestEditTimestampUtc ?? message.LatestEditTimestampUtc;
+        if (input.LatestEditTimestampUtc is { } edit
+            && (message.LatestEditTimestampUtc is null || edit > message.LatestEditTimestampUtc))
+        {
+            message.LatestEditTimestampUtc = edit;
+        }
         message.RevokedAtUtc = input.RevokedAtUtc ?? message.RevokedAtUtc;
     }
 
@@ -497,9 +535,11 @@ internal sealed class EfWhatsAppStore(
     }
 
     public async Task<bool> RecordStagedMediaAsync(
+        string readerId,
         string providerMessageId,
         string storageKey,
         string sha256,
+        long byteCount,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
@@ -513,23 +553,120 @@ internal sealed class EfWhatsAppStore(
                 return false;
             }
 
-            if (message.StagedBlobKey == storageKey && message.StagedBlobSha256 == sha256)
+            var observation = await context.Set<WhatsAppMediaReaderObservationEntity>()
+                .SingleOrDefaultAsync(item => item.MessageId == message.Id && item.ReaderId == readerId && item.Sha256 == sha256, cancellationToken);
+            if (observation is null)
             {
-                return true;
+                context.Set<WhatsAppMediaReaderObservationEntity>().Add(new WhatsAppMediaReaderObservationEntity
+                {
+                    MessageId = message.Id, ReaderId = readerId, Sha256 = sha256,
+                    FirstSeenUtc = nowUtc, LastSeenUtc = nowUtc, PutBytes = byteCount, PutCount = 1
+                });
             }
-
-            message.StagedBlobKey = storageKey;
-            message.StagedBlobSha256 = sha256;
-            message.UpdatedAtUtc = nowUtc;
-            message.Version++;
+            else
+            {
+                observation.FirstSeenUtc = observation.FirstSeenUtc < nowUtc ? observation.FirstSeenUtc : nowUtc;
+                observation.LastSeenUtc = observation.LastSeenUtc > nowUtc ? observation.LastSeenUtc : nowUtc;
+                observation.PutBytes += byteCount;
+                observation.PutCount++;
+            }
+            if (message.StagedBlobKey != storageKey || message.StagedBlobSha256 != sha256)
+            {
+                message.StagedBlobKey = storageKey;
+                message.StagedBlobSha256 = sha256;
+                message.UpdatedAtUtc = nowUtc;
+                message.Version++;
+            }
             try
             {
                 await context.SaveChangesAsync(cancellationToken);
                 return true;
             }
-            catch (DbUpdateConcurrencyException) when (attempt < 2)
+            catch (DbUpdateException exception)
+                when (attempt < 2 && (exception is DbUpdateConcurrencyException
+                    || exception.GetBaseException() is SqlException { Number: 2601 or 2627 }))
             {
-                // The message changed since it was read (a batch updated it); read it again.
+                // A concurrent request changed the message or observation; read both again.
+            }
+        }
+    }
+
+    public async Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        if (!WhatsAppMediaKeys.IsKey(storageKey))
+        {
+            throw new ArgumentException("The staged WhatsApp file name is not valid.", nameof(storageKey));
+        }
+
+        var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        try
+        {
+            await context.Database.OpenConnectionAsync(cancellationToken);
+            var resource = "pegasus:whatsapp:" + storageKey;
+            await using var command = context.Database.GetDbConnection().CreateCommand();
+            command.CommandTimeout = 0;
+            command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Session', @DbPrincipal = 'public'; SELECT @result;";
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = "@resource";
+            parameter.Value = resource;
+            command.Parameters.Add(parameter);
+            var result = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+            if (result < 0)
+            {
+                throw new InvalidOperationException("Could not acquire the WhatsApp media lease.");
+            }
+
+            return new WhatsAppMediaLease(context, resource);
+        }
+        catch
+        {
+            // A cancelled acquire can have reached SQL before its response was lost.
+            // Discard the physical session rather than returning a possible lock to the pool.
+            if (context.Database.GetDbConnection() is SqlConnection connection)
+            {
+                SqlConnection.ClearPool(connection);
+            }
+            await context.DisposeAsync();
+            throw;
+        }
+    }
+
+    public async Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+            .AnyAsync(item => item.StagedBlobKey == storageKey, cancellationToken);
+    }
+
+    private sealed class WhatsAppMediaLease(PegasusDbContext context, string resource) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await using var command = context.Database.GetDbConnection().CreateCommand();
+                command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_releaseapplock @Resource = @resource, @LockOwner = 'Session', @DbPrincipal = 'public'; SELECT @result;";
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = "@resource";
+                parameter.Value = resource;
+                command.Parameters.Add(parameter);
+                var result = Convert.ToInt32(await command.ExecuteScalarAsync(CancellationToken.None), System.Globalization.CultureInfo.InvariantCulture);
+                if (result < 0)
+                {
+                    throw new InvalidOperationException("Could not release the WhatsApp media lease.");
+                }
+            }
+            catch
+            {
+                if (context.Database.GetDbConnection() is SqlConnection connection)
+                {
+                    SqlConnection.ClearPool(connection);
+                }
+                throw;
+            }
+            finally
+            {
+                await context.DisposeAsync();
             }
         }
     }

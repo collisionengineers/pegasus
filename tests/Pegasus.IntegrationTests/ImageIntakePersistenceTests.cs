@@ -2010,7 +2010,7 @@ public sealed class ImageIntakePersistenceTests
         // The bursts are published: each chat holds its first message, kept and
         // unrevoked, and the sweep has not marked either; the first chat no longer
         // collects files, so it never will.
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
@@ -2139,7 +2139,7 @@ public sealed class ImageIntakePersistenceTests
         await RegisterAsync(services, principaledReceipt, "IJ34KLM", "whatsapp-tie-principaled");
         await RegisterAsync(services, strangerReceipt, "MN56PQR", "whatsapp-tie-stranger");
         var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
@@ -2243,7 +2243,7 @@ public sealed class ImageIntakePersistenceTests
         await RegisterAsync(services, ambiguousReceipt, "QR71STU", "whatsapp-ambiguous-tie");
         await RegisterAsync(services, singleReceipt, "VW82STU", "whatsapp-single-tie");
         var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
@@ -2373,7 +2373,7 @@ public sealed class ImageIntakePersistenceTests
         await RegisterAsync(services, revokedReceipt, "EF71LMN", "whatsapp-revoked-image");
         await RegisterAsync(services, prunedReceipt, "GH82OPQ", "whatsapp-gone-image");
         var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
@@ -2472,7 +2472,7 @@ public sealed class ImageIntakePersistenceTests
         await RegisterAsync(services, behindReceipt, "ST34UVA", "whatsapp-behind");
         var staffReceipt = await UploadImageAsync(factory, client);
         await RegisterAsync(services, staffReceipt, "ST34UVB", "whatsapp-staff");
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),

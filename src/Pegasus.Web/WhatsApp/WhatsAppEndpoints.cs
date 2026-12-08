@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.WhatsApp;
@@ -8,10 +9,11 @@ namespace Pegasus.Web.WhatsApp;
 internal sealed record WhatsAppMediaStoredResponse(string StorageKey);
 
 /// <summary>
-/// Composition for the reader's surface. Nothing here is registered unless
-/// <c>WhatsApp:BridgeToken</c> is configured; the application otherwise maps
-/// no such route and answers 404. The handlers only carry the request to a
-/// Core use case and its answer back.
+/// Composition for the readers' surface. Nothing here is registered unless
+/// at least one <c>WhatsApp:Readers:&lt;id&gt;:Token</c> is configured; the
+/// application otherwise maps no such route and answers 404. The handlers only
+/// carry the authenticated reader id and request to a Core use case and its
+/// answer back.
 /// </summary>
 public static class WhatsAppEndpoints
 {
@@ -72,6 +74,7 @@ public static class WhatsAppEndpoints
 
     private static async Task<IResult> IngestAsync(
         WhatsAppIngestBatch? batch,
+        HttpContext context,
         IngestWhatsAppBatch ingest,
         CancellationToken cancellationToken)
     {
@@ -82,7 +85,7 @@ public static class WhatsAppEndpoints
 
         try
         {
-            return Results.Json(await ingest.ExecuteAsync(batch, cancellationToken));
+            return Results.Json(await ingest.ExecuteAsync(RequireReaderId(context), batch, cancellationToken));
         }
         catch (ArgumentException exception)
         {
@@ -92,12 +95,13 @@ public static class WhatsAppEndpoints
 
     private static async Task<IResult> HeartbeatAsync(
         WhatsAppHealthInput? health,
+        HttpContext context,
         RecordWhatsAppHeartbeat heartbeat,
         CancellationToken cancellationToken)
     {
         try
         {
-            return Results.Json(await heartbeat.ExecuteAsync(health, cancellationToken));
+            return Results.Json(await heartbeat.ExecuteAsync(RequireReaderId(context), health, cancellationToken));
         }
         catch (ArgumentException exception)
         {
@@ -127,6 +131,7 @@ public static class WhatsAppEndpoints
         }
 
         var result = await stage.ExecuteAsync(
+            RequireReaderId(context),
             providerMessageId,
             request.ContentType,
             request.Headers[WhatsAppApi.FileHashHeader].ToString(),
@@ -142,6 +147,10 @@ public static class WhatsAppEndpoints
             _ => Problem(StatusCodes.Status422UnprocessableEntity, "The file's content does not match its hash.")
         };
     }
+
+    private static string RequireReaderId(HttpContext context) =>
+        context.User.FindFirstValue(WhatsAppApi.ReaderIdClaimType)
+        ?? throw new InvalidOperationException("The authenticated WhatsApp reader identity is missing.");
 
     private static IResult Problem(int statusCode, string title) =>
         Results.Problem(statusCode: statusCode, title: title);

@@ -31,7 +31,7 @@ public sealed partial class WorkflowConfigurationWebTests
 
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(
-            builder => builder.UseSetting("WhatsApp:BridgeToken", "retention-test-token"));
+            builder => builder.UseSetting("WhatsApp:Readers:office1:Token", "retention-test-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
         var html = await GetPageAsync(client);
         Assert.Matches("name=\"WhatsAppRetentionDays\"[^>]*min=\"1\"[^>]*max=\"14\"[^>]*value=\"14\"", html);

@@ -271,7 +271,7 @@ public sealed class WhatsAppPartyFillPersistenceTests
         new(new EfWhatsAppPartyFillStore(Factory(database)), new WhatsAppPartyFillCursor(), new FixedTimeProvider(At));
 
     private static async Task ApplyAsync(LocalDbTestDatabase database, params WhatsAppMessageInput[] messages) =>
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
