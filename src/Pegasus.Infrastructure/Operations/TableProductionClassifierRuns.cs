@@ -112,7 +112,8 @@ internal sealed class TableProductionClassifierRuns(HttpClient httpClient, Token
                 Int(entity, "batch") ?? 0,
                 Int(entity, "scanPages") ?? 0,
                 Decimal(entity, "maxBudgetUsd") ?? 0m,
-                Text(entity, "agentVersion") ?? string.Empty),
+                Text(entity, "agentVersion") ?? string.Empty,
+                ClassifierRunPolicy.SourceFromWire(Text(entity, "source")) ?? ClassifierRunSource.Mail),
             Int(entity, "verdicts"),
             Int(entity, "failed"),
             Int(entity, "deferred"),
@@ -200,7 +201,8 @@ internal sealed class TableProductionClassifierRuns(HttpClient httpClient, Token
             Int(entity, "hiddenRuns") ?? 0,
             Decimal(entity, "costUsd"),
             Int(entity, "durationMs"),
-            Counts(Text(entity, "counts")));
+            Counts(Text(entity, "counts")),
+            ClassifierRunPolicy.SourceFromWire(Text(entity, "source")) ?? ClassifierRunSource.Mail);
     }
 
     private static Dictionary<ClassifierRunAction, int> Counts(string? json)

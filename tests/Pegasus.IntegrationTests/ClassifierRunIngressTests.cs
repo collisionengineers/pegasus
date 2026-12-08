@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Operations;
 using Pegasus.Web.Mcp;
 using Pegasus.Web.Presentation;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -116,6 +118,134 @@ public sealed class ClassifierRunIngressTests
     }
 
     [Fact]
+    public async Task AWhatsAppRunIsRecordedFromTheWhatsAppScopeAndItsIdentifierKeepsItsSource()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        using var client = host.CreateClient();
+        var database = await factory.DatabaseAsync;
+        var runId = Guid.NewGuid();
+        var key = runId.ToString("N");
+        var message = Guid.NewGuid();
+
+        // The mail scope alone cannot record a WhatsApp run, the WhatsApp scope alone a mail run, and no other source exists.
+        var mailOnly = await RequestTokenAsync(client, AutomationMcp.MailScope);
+        var whatsappOnly = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        using (var wrongSource = await PostMcpAsync(client, mailOnly, ToolCallPayload(1, Tool, Open(runId, key, "whatsapp"))))
+        {
+            Assert.Contains(
+                "A whatsapp run is recorded by a caller holding the automation.whatsapp scope.",
+                await ReadErrorTextAsync(wrongSource),
+                StringComparison.Ordinal);
+        }
+
+        using (var noSource = await PostMcpAsync(client, whatsappOnly, ToolCallPayload(2, Tool, Open(runId, key, null))))
+        {
+            Assert.Contains(
+                "A mail run is recorded by a caller holding the automation.mail scope.",
+                await ReadErrorTextAsync(noSource),
+                StringComparison.Ordinal);
+        }
+
+        using (var unknown = await PostMcpAsync(client, whatsappOnly, ToolCallPayload(3, Tool, Open(runId, key, "phone"))))
+        {
+            // The result is read as raw JSON, whose apostrophes are escaped.
+            Assert.Contains("\\u0027source\\u0027 must be mail or whatsapp.", await ReadErrorTextAsync(unknown), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ClassifierRuns"));
+
+        // Opened and closed from the WhatsApp scope, with a mark among its acts.
+        using (var opened = await PostMcpAsync(client, whatsappOnly, ToolCallPayload(4, Tool, Open(runId, key, "whatsapp"))))
+        {
+            Assert.False((await ReadStructuredContentAsync(opened)).GetProperty("isReplay").GetBoolean());
+        }
+
+        // The identifier is that run's: a mail close under it is refused, not read as a replay.
+        using (var otherSource = await PostMcpAsync(client, mailOnly, ToolCallPayload(5, Tool, Close(runId, key, message, "mail"))))
+        {
+            Assert.Contains(
+                "The run is already recorded as a whatsapp run, so a mail run cannot use its identifier.",
+                await ReadErrorTextAsync(otherSource),
+                StringComparison.Ordinal);
+        }
+
+        using (var closed = await PostMcpAsync(client, whatsappOnly, ToolCallPayload(6, Tool, Close(runId, key, message, "whatsapp"))))
+        {
+            Assert.False((await ReadStructuredContentAsync(closed)).GetProperty("isReplay").GetBoolean());
+        }
+
+        using (var again = await PostMcpAsync(client, whatsappOnly, ToolCallPayload(7, Tool, Open(runId, key, "whatsapp"))))
+        {
+            Assert.True((await ReadStructuredContentAsync(again)).GetProperty("isReplay").GetBoolean());
+        }
+
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{runId}' AND Source = 'whatsapp' AND FinishedAtUtc IS NOT NULL AND Acted = 1"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{runId}' AND Action = 'Marked' AND Category = 'NoCaseNeeded'"));
+    }
+
+    [Fact]
+    public async Task TwoClosesOfOneRunRaceToOneClosedRunAndAcrossSourcesTheLoserIsRefused()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        await using var scope = host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IClassifierRunStore>();
+        var database = await factory.DatabaseAsync;
+        var at = DateTimeOffset.UtcNow;
+
+        async Task<(ClassifierRunRecorded? Recorded, Exception? Error)> CloseAsync(Guid runId, ClassifierRunSource source, Barrier gate)
+        {
+            await Task.Yield();
+            gate.SignalAndWait(TimeSpan.FromSeconds(30));
+            try
+            {
+                return (await store.CloseAsync(Closing(runId, source, at), CancellationToken.None), null);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException)
+            {
+                return (null, exception);
+            }
+        }
+
+        // Two closes of one mail run, neither open having arrived: one closes, the other reads it closed.
+        var sameId = Guid.NewGuid();
+        var sameGate = new Barrier(2);
+        var same = await Task.WhenAll(CloseAsync(sameId, ClassifierRunSource.Mail, sameGate), CloseAsync(sameId, ClassifierRunSource.Mail, sameGate));
+        Assert.All(same, result => Assert.Null(result.Error));
+        Assert.Contains(same, result => result.Recorded!.IsReplay);
+        Assert.Contains(same, result => !result.Recorded!.IsReplay);
+        Assert.Equal(1, await database.ScalarAsync<int>($"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{sameId}' AND FinishedAtUtc IS NOT NULL"));
+        Assert.Equal(1, await database.ScalarAsync<int>($"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{sameId}'"));
+
+        // The same race across sources: whichever gets there first keeps the identifier, and the other is refused.
+        var acrossId = Guid.NewGuid();
+        var acrossGate = new Barrier(2);
+        var across = await Task.WhenAll(
+            CloseAsync(acrossId, ClassifierRunSource.Mail, acrossGate),
+            CloseAsync(acrossId, ClassifierRunSource.WhatsApp, acrossGate));
+        Assert.Single(across, result => result.Error is null);
+        var refused = Assert.Single(across, result => result.Error is not null);
+        Assert.Contains("cannot use its identifier", refused.Error!.Message, StringComparison.Ordinal);
+        Assert.Equal(1, await database.ScalarAsync<int>($"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{acrossId}' AND FinishedAtUtc IS NOT NULL"));
+    }
+
+    private static ClassifierRunClosing Closing(Guid runId, ClassifierRunSource source, DateTimeOffset at) =>
+        new(
+            runId,
+            new(false, "claude-sonnet-5-5", 20, 10, 2m, "1.0.0", source),
+            "pegasus-automation",
+            at,
+            new("success", 1, 0, false, 0, 1, 0, 0, 4, 0.1m, 1000, null, null,
+            [
+                new ClassifierRunItem(Guid.NewGuid(), ClassifierRunAction.Linked, null, Guid.NewGuid(), "QDOS26002", "Matches.", null, at)
+            ]),
+            ClassifierRunOutcome.Completed,
+            1);
+
+    [Fact]
     public async Task AMemberOfStaffSignedInFromPegasusDesktopIsRefusedTheClassifiersRecord()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
@@ -136,43 +266,59 @@ public sealed class ClassifierRunIngressTests
         Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ClassifierRuns"));
     }
 
-    private static object Facts() => new
-    {
-        dryRun = false,
-        model = "claude-sonnet-5-5",
-        batch = 20,
-        scanPages = 10,
-        maxBudgetUsd = 2,
-        agentVersion = "1.0.0"
-    };
+    private static object Facts(string? source = null) => source is null
+        ? new
+        {
+            dryRun = false,
+            model = "claude-sonnet-5-5",
+            batch = 20,
+            scanPages = 10,
+            maxBudgetUsd = 2,
+            agentVersion = "1.0.0"
+        }
+        : new
+        {
+            dryRun = false,
+            model = "claude-sonnet-5-5",
+            batch = 20,
+            scanPages = 10,
+            maxBudgetUsd = 2,
+            agentVersion = "1.0.0",
+            source
+        };
 
-    private static object Open(Guid runId, string key) => new
+    private static object Open(Guid runId, string key, string? source = null) => new
     {
         runId,
         stage = "open",
         operationKey = $"mcp:run-open:{key}",
-        facts = Facts()
+        facts = Facts(source)
     };
 
-    private static object Close(Guid runId, string key, Guid linkedCaseId) => new
+    private static object Close(Guid runId, string key, Guid linkedCaseId, string? source = null) => new
     {
         runId,
         stage = "close",
         operationKey = $"mcp:run-close:{key}",
-        facts = Facts(),
-        result = Result("success",
-        [
-            new { messageId = Guid.NewGuid(), action = "classified", category = "cancellation", reason = "The sender cancels." },
-            new
-            {
-                messageId = Guid.NewGuid(),
-                action = "linked",
-                caseId = (Guid?)linkedCaseId,
-                caseReference = "QDOS26002",
-                reason = "The registration matches."
-            },
-            new { messageId = Guid.NewGuid(), action = "left", reason = "Already a cancellation." }
-        ])
+        facts = Facts(source),
+        result = source is null
+            ? Result("success",
+            [
+                new { messageId = Guid.NewGuid(), action = "classified", category = "cancellation", reason = "The sender cancels." },
+                new
+                {
+                    messageId = Guid.NewGuid(),
+                    action = "linked",
+                    caseId = (Guid?)linkedCaseId,
+                    caseReference = "QDOS26002",
+                    reason = "The registration matches."
+                },
+                new { messageId = Guid.NewGuid(), action = "left", reason = "Already a cancellation." }
+            ])
+            : Result("success",
+            [
+                new { messageId = linkedCaseId, action = "marked", category = "NoCaseNeeded", reason = "Chatter." }
+            ])
     };
 
     private static object Result(string outcome, object[] items) => new

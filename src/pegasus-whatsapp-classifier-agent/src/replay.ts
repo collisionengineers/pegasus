@@ -1,15 +1,18 @@
 // Offline WhatsApp classifier replay runner and CLI:
-//   npm run build && npm run replay -- <fixture-or-blinded-input.json> [--key <key.json>] [--script <actions.json>] [--dry-run] [--window <id> ...] [--out <record.json>]
+//   npm run build && npm run replay -- <fixture-or-blinded-input.json> [--key <key.json>] [--mode smoke|scripted|model] [--script <actions.json>] [--model <id>] [--max-budget-usd <n>] [--dry-run] [--window <id> ...] [--out <record.json>]
 //
-// Runs strictly offline against FixtureWhatsAppPegasus (nothing reaches Pegasus
-// or any external model API in PR 03; PR 06 adds the model driver). Every run
-// — including completed, nothing_to_do (empty), cut_short, and failed runs —
-// records open/close RunRecords and writes an immutable ReplayRecord JSON file.
+// Runs strictly offline against FixtureWhatsAppPegasus (nothing reaches Pegasus).
+// --mode model calls the exact same runModelAgent + WhatsAppSystemPrompt +
+// createWhatsAppClassifierServer as run.ts and records driverKind="model_replay".
+// Every run — completed, nothing_to_do, cut_short, and failed — records
+// open/close RunRecords and persists an immutable ReplayRecord JSON file.
 
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { runModelAgent, type ModelAgentOptions, type ModelAgentResult } from "./agent.js";
+import { DefaultMaxBudgetUsd, DefaultModel } from "./config.js";
 import type { WhatsAppWindowDetail, WhatsAppWindowSummary } from "./contract.js";
 import {
   combineBlindedInputAndKey,
@@ -37,7 +40,11 @@ import {
   type DriverKind,
   type ReplayRecord,
 } from "./scoring.js";
-import { createWhatsAppClassifierTools, type Logger } from "./tools.js";
+import {
+  createWhatsAppClassifierServer,
+  createWhatsAppClassifierTools,
+  type Logger,
+} from "./tools.js";
 
 export interface ToolCallResult {
   text: string;
@@ -46,11 +53,14 @@ export interface ToolCallResult {
 
 export interface ReplayDriverContext {
   windows: readonly WhatsAppWindowSummary[];
+  server: ReturnType<typeof createWhatsAppClassifierServer>;
+  log: Logger;
   callTool(name: string, args: Record<string, unknown>): Promise<ToolCallResult>;
 }
 
 export interface ReplayDriverOutput {
   completed: boolean;
+  outcome?: string;
   turns: number;
   costUsd: number;
   summary?: string;
@@ -62,6 +72,45 @@ export interface ReplayDriver {
   run(context: ReplayDriverContext): Promise<ReplayDriverOutput>;
 }
 
+export interface ModelReplayDriverOptions {
+  anthropicApiKey: string;
+  model?: string;
+  maxBudgetUsd?: number;
+  runAgentFn?: (options: ModelAgentOptions) => Promise<ModelAgentResult>;
+}
+
+/**
+ * Shared model replay driver: calls the exact same runModelAgent + prompt +
+ * constrained MCP server as run.ts against the frozen blinded fixture double,
+ * tagged driverKind="model_replay" (distinct from scripted_harness_check).
+ */
+export function createModelReplayDriver(options: ModelReplayDriverOptions): ReplayDriver {
+  const model = options.model ?? DefaultModel;
+  const maxBudgetUsd = options.maxBudgetUsd ?? DefaultMaxBudgetUsd;
+  const invoke = options.runAgentFn ?? runModelAgent;
+  return {
+    kind: "model_replay",
+    name: model,
+    async run(context) {
+      const res = await invoke({
+        anthropicApiKey: options.anthropicApiKey,
+        model,
+        maxBudgetUsd,
+        server: context.server,
+        windowCount: context.windows.length,
+        log: context.log,
+      });
+      return {
+        completed: res.completed,
+        outcome: res.outcome,
+        turns: res.turns,
+        costUsd: res.costUsd,
+        summary: res.summary,
+      };
+    },
+  };
+}
+
 export interface ScriptedToolCall {
   tool: string;
   args: Record<string, unknown>;
@@ -70,6 +119,7 @@ export interface ScriptedToolCall {
 export interface ScriptedActionFile {
   calls: ScriptedToolCall[];
   completed?: boolean;
+  outcome?: string;
   summary?: string;
 }
 
@@ -112,6 +162,7 @@ export function createScriptedDriver(
       }
       return {
         completed: script.completed ?? true,
+        ...(script.outcome !== undefined ? { outcome: script.outcome } : {}),
         turns,
         costUsd: 0,
         summary: script.summary ?? `Executed ${turns} scripted tool call(s).`,
@@ -261,9 +312,10 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
 
   if (batch.size === 0) {
     completed = true;
-    ending = emptyRun("nothing_to_do", eligiblePage.awaitingDecisionCount);
+    // Aligned with run.ts and #2523 ClassifierRunPolicy.OutcomeOf.
+    ending = emptyRun("nothing eligible", 0);
   } else {
-    const tools = createWhatsAppClassifierTools({
+    const toolOptions = {
       runId,
       pegasus,
       batch,
@@ -271,7 +323,9 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
       dryRun,
       log,
       now: () => now().toISOString(),
-    });
+    };
+    const tools = createWhatsAppClassifierTools(toolOptions);
+    const server = createWhatsAppClassifierServer(toolOptions);
 
     const callTool = async (name: string, args: Record<string, unknown>): Promise<ToolCallResult> => {
       const found = tools.find((item) => item.name === name);
@@ -293,14 +347,19 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
     try {
       const driverOut = await driver.run({
         windows: [...batch.values()],
+        server,
+        log,
         callTool,
       });
       completed = driverOut.completed;
       const items = buildRunItems(eligibleTargetIds, outcomes, completed);
+      const runOutcome = completed
+        ? "success"
+        : driverOut.outcome ?? "error_max_turns";
       ending = {
-        outcome: completed ? "completed" : "cut_short",
+        outcome: runOutcome,
         eligible: eligibleTargetIds.length,
-        awaitingDecision: eligiblePage.awaitingDecisionCount,
+        awaitingDecision: 0,
         candidatesHidden: false,
         hiddenRuns: 0,
         verdicts: outcomes.verdicts.size,
@@ -380,7 +439,10 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
 export interface ParsedCliArgs {
   fixturePath: string;
   keyPath?: string;
+  mode: "smoke" | "scripted" | "model";
   scriptPath?: string;
+  model?: string;
+  maxBudgetUsd?: number;
   dryRun: boolean;
   windowIds: string[];
   outPath?: string;
@@ -389,7 +451,10 @@ export interface ParsedCliArgs {
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let fixturePath: string | undefined;
   let keyPath: string | undefined;
+  let mode: "smoke" | "scripted" | "model" | undefined;
   let scriptPath: string | undefined;
+  let model: string | undefined;
+  let maxBudgetUsd: number | undefined;
   let dryRun = false;
   const windowIds: string[] = [];
   let outPath: string | undefined;
@@ -407,12 +472,31 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         throw new Error("--key requires a file path.");
       }
       keyPath = next;
+    } else if (arg === "--mode") {
+      const next = argv[++i];
+      if (next !== "smoke" && next !== "scripted" && next !== "model") {
+        throw new Error("--mode must be one of: smoke, scripted, model.");
+      }
+      mode = next;
     } else if (arg === "--script") {
       const next = argv[++i];
       if (!next) {
         throw new Error("--script requires a file path.");
       }
       scriptPath = next;
+    } else if (arg === "--model") {
+      const next = argv[++i];
+      if (!next) {
+        throw new Error("--model requires a model identifier.");
+      }
+      model = next;
+    } else if (arg === "--max-budget-usd") {
+      const next = argv[++i];
+      const parsedBudget = Number(next);
+      if (!next || !Number.isFinite(parsedBudget) || parsedBudget <= 0) {
+        throw new Error("--max-budget-usd must be a positive number.");
+      }
+      maxBudgetUsd = parsedBudget;
     } else if (arg === "--window") {
       const next = argv[++i];
       if (!next) {
@@ -435,13 +519,23 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   }
 
   if (!fixturePath) {
-    throw new Error("Usage: npm run replay -- <fixture-or-input.json> [--key <key.json>] [--script <actions.json>] [--dry-run] [--window <id> ...] [--out <record.json>]");
+    throw new Error(
+      "Usage: npm run replay -- <fixture-or-input.json> [--key <key.json>] [--mode smoke|scripted|model] [--script <actions.json>] [--model <id>] [--max-budget-usd <n>] [--dry-run] [--window <id> ...] [--out <record.json>]",
+    );
+  }
+
+  const resolvedMode = mode ?? (scriptPath ? "scripted" : "smoke");
+  if (resolvedMode === "scripted" && !scriptPath) {
+    throw new Error("--mode scripted requires --script <actions.json>.");
   }
 
   return {
     fixturePath,
     ...(keyPath !== undefined ? { keyPath } : {}),
+    mode: resolvedMode,
     ...(scriptPath !== undefined ? { scriptPath } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
     dryRun,
     windowIds,
     ...(outPath !== undefined ? { outPath } : {}),
@@ -473,9 +567,23 @@ async function main(): Promise<void> {
       )
     : parseReplayFixture(rawJson);
 
-  const driver = parsed.scriptPath
-    ? createScriptedDriver(JSON.parse(readFileSync(parsed.scriptPath, "utf8")) as ScriptedActionFile)
-    : createSmokeCheckDriver();
+  let driver: ReplayDriver;
+  if (parsed.mode === "model") {
+    const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+    if (!apiKey) {
+      console.error("ANTHROPIC_API_KEY is not set.");
+      process.exit(2);
+    }
+    driver = createModelReplayDriver({
+      anthropicApiKey: apiKey,
+      model: parsed.model ?? (process.env.WA_CLASSIFIER_MODEL?.trim() || DefaultModel),
+      maxBudgetUsd: parsed.maxBudgetUsd ?? Number(process.env.WA_CLASSIFIER_MAX_BUDGET_USD?.trim() || String(DefaultMaxBudgetUsd)),
+    });
+  } else if (parsed.mode === "scripted" && parsed.scriptPath) {
+    driver = createScriptedDriver(JSON.parse(readFileSync(parsed.scriptPath, "utf8")) as ScriptedActionFile);
+  } else {
+    driver = createSmokeCheckDriver();
+  }
 
   const runId = randomUUID();
   const started = new Date();

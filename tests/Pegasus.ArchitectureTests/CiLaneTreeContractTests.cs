@@ -90,6 +90,24 @@ public sealed class CiLaneTreeContractTests : IDisposable
     }
 
     [Fact]
+    public void WhatsAppWireFixtureChangesInvalidateBothConsumers()
+    {
+        const string path = "tests/Pegasus.IntegrationTests/Fixtures/Automation/whatsapp-classifier/message-window.json";
+        var repository = CreateSeededRepository();
+        var before = GetPlan(repository);
+
+        Commit(repository, path, "{}", "update shared WhatsApp response");
+        var after = GetPlan(repository, path);
+
+        Assert.NotEqual(before.CodeTree, after.CodeTree);
+        Assert.NotEqual(before.ClassifierTree, after.ClassifierTree);
+        Assert.Equal(before.InfrastructureTree, after.InfrastructureTree);
+        Assert.True(after.Code);
+        Assert.True(after.Classifier);
+        Assert.False(after.Infrastructure);
+    }
+
+    [Fact]
     public void InfrastructureScriptChangesInvalidateOnlyInfrastructureTree()
     {
         var repository = CreateSeededRepository();

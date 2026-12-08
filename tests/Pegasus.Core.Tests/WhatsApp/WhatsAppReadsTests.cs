@@ -23,6 +23,10 @@ public sealed class WhatsAppReadsTests
         var whole = new WhatsAppPage(At, MessageId, 10).Normalized();
         Assert.Equal(At, whole.BeforeUtc);
         Assert.Equal(MessageId, whole.BeforeId);
+        var filter = new WhatsAppMessageListFilter(WhatsAppMessageDirection.Outbound, true, At);
+        var filtered = new WhatsAppPage(null, null, 9999) { MessageFilter = filter }.Normalized();
+        Assert.Equal(filter, filtered.MessageFilter);
+        Assert.Equal(WhatsAppPage.MaximumTake, filtered.Take);
     }
 
     [Fact]
@@ -168,6 +172,33 @@ public sealed class WhatsAppReadsTests
         Assert.Equal((20, 0), reads.Window);
         await read.WindowAsync(staff, MessageId, 0, 7, CancellationToken.None);
         Assert.Equal((0, 7), reads.Window);
+    }
+
+    [Fact]
+    public async Task TheUndecidedListingIsAskedForANormalizedPageAndCutsOffAtTheRulesLookBack()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadWhatsAppChats(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.UndecidedAsync(ActionActor.Principal(Guid.NewGuid()), null, At, CancellationToken.None));
+        Assert.Null(reads.NotRetainedAfter);
+
+        await read.UndecidedAsync(staff, null, At, CancellationToken.None);
+        Assert.Equal(At - ReadWhatsAppChats.YieldToAssociationFor, reads.NotRetainedAfter);
+        Assert.Equal(
+            WhatsAppBurstIntake.FileWait + WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
+            ReadWhatsAppChats.YieldToAssociationFor);
+        Assert.Equal(WhatsAppPage.DefaultTake, reads.Page!.Take);
+        var page = new WhatsAppPage(At, MessageId, 9999)
+        {
+            MessageFilter = new(WhatsAppMessageDirection.Outbound, true, At)
+        };
+        await read.UndecidedAsync(staff, page, At, CancellationToken.None);
+        Assert.Equal(WhatsAppPage.MaximumTake, reads.Page.Take);
+        Assert.Equal(MessageId, reads.Page.BeforeId);
+        Assert.Null(reads.Page.MessageFilter);
     }
 
     [Fact]
@@ -320,6 +351,16 @@ public sealed class WhatsAppReadsTests
             string text, WhatsAppPage page, CancellationToken cancellationToken)
         {
             Searched = text;
+            return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
+        }
+
+        public DateTimeOffset? NotRetainedAfter { get; private set; }
+
+        public Task<IReadOnlyList<WhatsAppMessageRow>> ListUndecidedAsync(
+            WhatsAppPage page, DateTimeOffset notRetainedAfterUtc, CancellationToken cancellationToken)
+        {
+            Page = page;
+            NotRetainedAfter = notRetainedAfterUtc;
             return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
         }
 

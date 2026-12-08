@@ -196,15 +196,80 @@ public sealed class AssociateRetainedWhatsAppWithCase(
     }
 }
 
-/// <summary>Staff linking messages to a Case. Every message goes on it or none does.</summary>
+/// <summary>Staff linking messages to a Case: every message goes on it or none does, unless the request acts only on what it read.</summary>
+/// <param name="EligibleOnly">
+/// True for a caller that acts only on what it read: each message is linked
+/// only while it is still undecided, not revoked, has no link in any state,
+/// sits in a chat the chat list shows by default, is at the version the caller
+/// read, and the automatic association's own evidence does not name another
+/// Case; every other message is left and reported. Nothing else in the request
+/// is acted on.
+/// </param>
+/// <param name="ExpectedVersions">With EligibleOnly, the version each message read at; one per message.</param>
 public sealed record WhatsAppManualCaseLink(
     ActionActor Actor,
     Guid CaseId,
     IReadOnlyList<Guid> MessageIds,
     string? Reason,
-    string OperationKey);
+    string OperationKey,
+    bool EligibleOnly = false,
+    IReadOnlyDictionary<Guid, long>? ExpectedVersions = null);
 
-public sealed record WhatsAppLinkMessagesResult(int Linked, int AlreadyLinked);
+/// <summary>What a link did with one message of its request.</summary>
+public enum WhatsAppLinkMessageOutcome
+{
+    /// <summary>The message was linked to the Case.</summary>
+    Linked,
+
+    /// <summary>The message already stood on this Case, or this key linked it before; nothing changed.</summary>
+    AlreadyLinked,
+
+    /// <summary>The message stands linked to another Case (EligibleOnly only).</summary>
+    StandsLinked,
+
+    /// <summary>A link of the message to a Case was ended, so it is never linked again (EligibleOnly only).</summary>
+    WasUnlinked,
+
+    /// <summary>The message carries a decision already (EligibleOnly only).</summary>
+    Decided,
+
+    /// <summary>The message was revoked (EligibleOnly only).</summary>
+    Revoked,
+
+    /// <summary>The message is not at the version the caller read (EligibleOnly only).</summary>
+    Changed,
+
+    /// <summary>The message's chat is one the chat list hides by default (EligibleOnly only).</summary>
+    HiddenChat,
+
+    /// <summary>The automatic association's evidence names another Case, which it will link (EligibleOnly only).</summary>
+    RulePointsElsewhere,
+
+    /// <summary>
+    /// The message is a photograph whose burst has not settled and been filed,
+    /// or whose intake record may still merge into a Case: the rule may yet
+    /// link it through that Case, so it waits (EligibleOnly only).
+    /// </summary>
+    BurstPending,
+
+    /// <summary>The message is of a type that carries nothing a Case can be about (EligibleOnly only).</summary>
+    IneligibleType,
+
+    NotFound
+}
+
+/// <summary>What one message's link came to.</summary>
+public sealed record WhatsAppLinkMessageResult(Guid MessageId, WhatsAppLinkMessageOutcome Outcome);
+
+/// <summary>
+/// A link request's result: how many messages went on the Case, how many were
+/// already on it, how many were left as ineligible, and each message's outcome
+/// in the order the messages were given.
+/// </summary>
+public sealed record WhatsAppLinkMessagesResult(
+    int Linked,
+    int AlreadyLinked,
+    IReadOnlyList<WhatsAppLinkMessageResult> Messages);
 
 /// <summary>Staff ending one message's link to a Case.</summary>
 public sealed record WhatsAppManualCaseUnlink(
@@ -286,6 +351,7 @@ public interface IWhatsAppCaseAssociationStore
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
+    /// <summary>Staff end one message's link to a Case.</summary>
     Task<WhatsAppUnlinkResult> UnlinkAsync(
         WhatsAppManualCaseUnlink request,
         DateTimeOffset nowUtc,
@@ -319,12 +385,24 @@ public sealed class LinkWhatsAppMessagesToCase(IWhatsAppCaseAssociationStore sto
             throw new ArgumentException("A link needs a Case, 1 to 100 messages and an operation key of at most 60 characters.");
         }
 
+        var versions = request.ExpectedVersions ?? new Dictionary<Guid, long>();
+        if (request.EligibleOnly
+            ? messageIds.Any(id => !versions.ContainsKey(id))
+            : versions.Count > 0)
+        {
+            throw new ArgumentException(
+                request.EligibleOnly
+                    ? "A link acting only on what was read needs the version each message read at."
+                    : "Expected versions belong with a link that acts only on what was read.");
+        }
+
         return store.LinkAsync(
             request with
             {
                 MessageIds = messageIds,
                 Reason = WhatsAppIngestPolicy.Clip(request.Reason?.Trim(), 1000),
-                OperationKey = request.OperationKey.Trim()
+                OperationKey = request.OperationKey.Trim(),
+                ExpectedVersions = request.EligibleOnly ? versions : null
             },
             timeProvider.GetUtcNow(),
             cancellationToken);

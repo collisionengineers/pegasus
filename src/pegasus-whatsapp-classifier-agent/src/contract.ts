@@ -27,9 +27,19 @@ export interface WhatsAppPhotoPlateRead {
   imageIntakeMergedCaseId?: string | null;
 }
 
+/** Per-suggestion plate read from pegasus_whatsapp_message_window.plateReads (PR 04). */
+export interface WhatsAppPlateReadDetail {
+  registration: string | null;
+  confidence: number | null;
+  outcome: string;
+  disposition: string;
+}
+
 export interface WhatsAppWindowMessage {
   messageId: string;
   providerMessageId?: string | null;
+  /** Entity concurrency version from WhatsAppMessageRow.version (PR 04). */
+  version?: number;
   timestampUtc: string;
   fromMe: boolean;
   isCollisionEngineersSender: boolean;
@@ -50,7 +60,10 @@ export interface WhatsAppWindowMessage {
   quotedStanzaId: string | null;
   quotedBody: string | null;
   photoPlateRead?: WhatsAppPhotoPlateRead | null;
+  plateReads?: WhatsAppPlateReadDetail[];
   pdfText?: string | null;
+  /** Optional fixture flag simulating server burst_pending photo gate (#2520). */
+  burstPending?: boolean;
   isTarget: boolean;
 }
 
@@ -79,6 +92,10 @@ export interface WhatsAppWindowSummary {
   targetMessageIds: string[];
   messageCount: number;
   latestTargetUtc: string | null;
+  /** Exact keyset cursor of this anchor row for lossless pagination across pages and sweeps. */
+  anchorCursor?: { beforeUtc: string; beforeId: string };
+  /** Fingerprint of the anchor row from listEligibleWindows so closed anchors skip getWindow. */
+  anchorFingerprint?: string;
 }
 
 /** Full context for one chat window (±5 surrounding messages, plate reads, PDF text, candidate open Cases). */
@@ -88,9 +105,15 @@ export interface WhatsAppWindowDetail {
   candidateCases: WhatsAppCandidateCase[];
 }
 
+export interface WhatsAppExpectedVersion {
+  messageId: string;
+  version: number;
+}
+
 export interface WhatsAppEligibleWindowPage {
   items: WhatsAppWindowSummary[];
   awaitingDecisionCount: number;
+  nextCursor?: { beforeUtc: string; beforeId: string } | null;
 }
 
 /**
@@ -103,7 +126,23 @@ export interface WhatsAppLinkCaseArgs {
   messageIds: string[];
   reason: string;
   operationKey: string;
+  eligibleOnly?: boolean;
+  expectedVersions?: WhatsAppExpectedVersion[];
 }
+
+export type WhatsAppLinkMessageOutcome =
+  | "linked"
+  | "already_linked"
+  | "stands_linked"
+  | "was_unlinked"
+  | "decided"
+  | "revoked"
+  | "changed"
+  | "hidden_chat"
+  | "rule_points_elsewhere"
+  | "burst_pending"
+  | "ineligible_type"
+  | "not_found";
 
 export interface WhatsAppLinkCaseResult {
   caseId: string;
@@ -111,6 +150,7 @@ export interface WhatsAppLinkCaseResult {
   linkedMessageIds: string[];
   alreadyLinkedMessageIds: string[];
   refusedMessageIds: string[];
+  messageOutcomes?: { messageId: string; outcome: WhatsAppLinkMessageOutcome }[];
   replayed: boolean;
   operationKey: string;
 }
@@ -120,14 +160,24 @@ export interface WhatsAppMarkNoCaseArgs {
   decision: WhatsAppTriageDecision;
   reason: string;
   operationKey: string;
+  eligibleOnly?: boolean;
+  expectedVersions?: WhatsAppExpectedVersion[];
 }
 
 export type WhatsAppMarkOutcome =
   | "Marked"
   | "AlreadyMarked"
+  | "AlreadyDecided"
   | "AlreadyLinked"
-  | "NotFound"
-  | "Revoked";
+  | "StandsLinked"
+  | "WasUnlinked"
+  | "Revoked"
+  | "Changed"
+  | "HiddenChat"
+  | "RulePointsElsewhere"
+  | "BurstPending"
+  | "IneligibleType"
+  | "NotFound";
 
 export interface WhatsAppMarkedItem {
   messageId: string;
@@ -142,10 +192,13 @@ export interface WhatsAppMarkNoCaseResult {
 }
 
 // Run recording shapes aligned with Pegasus.Core.Operations.ClassifierRuns
-// and pegasus_classifier_run_record so PR 04 and PR 06 reuse the same recorder.
+// and PR 04a-2 (facts.source = "whatsapp", act = "marked").
+
+export type ClassifierRunSource = "mail" | "whatsapp";
 
 export type RunAction =
   | "classified"
+  | "marked"
   | "linked"
   | "left"
   | "left_for_staff"
@@ -166,6 +219,7 @@ export interface RunItem {
 }
 
 export interface RunFacts {
+  source?: ClassifierRunSource;
   dryRun: boolean;
   model: string;
   batch: number;
@@ -210,7 +264,10 @@ export interface RunRecorded {
 
 /** Port implemented by FixtureWhatsAppPegasus (PR 03) and the live MCP client (PR 06). */
 export interface WhatsAppClassifierPegasus {
-  listEligibleWindows(limit?: number): Promise<WhatsAppEligibleWindowPage>;
+  listEligibleWindows(
+    limit?: number,
+    cursor?: { beforeUtc: string; beforeId: string } | null,
+  ): Promise<WhatsAppEligibleWindowPage>;
   getWindow(windowId: string): Promise<WhatsAppWindowDetail | null>;
   searchCases(query: string, limit?: number): Promise<WhatsAppCandidateCase[]>;
   getCase(caseId: string): Promise<WhatsAppCandidateCase | null>;

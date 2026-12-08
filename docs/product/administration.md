@@ -411,9 +411,12 @@ has no row.
 
 ## Mail classifier
 
-The runs the mail classifier records of itself ([automation](automation.md)).
-The page is "Mail classifier", with the sections "Health" and "Runs"; its
-other words are the classifier-runs labels in the code.
+The runs the mail classifier records of itself ([automation](automation.md)),
+and the WhatsApp classifier's with them: a run keeps which classifier's it
+is, and a WhatsApp run's items show the chat and the sender where a mail
+run's show the subject and the sender. The page is "Mail classifier", with
+the sections "Health" and "Runs"; its other words are the classifier-runs
+labels in the code, which are the mail classifier's for a WhatsApp run too.
 
 - Production shows its own runs. The hosted test instance shows its own
   and, where given the read, production's (read when the page opens, never

@@ -59,8 +59,26 @@ export function newOutcomes(): RunOutcomes {
 
 export const WriteActions: ReadonlySet<RunAction> = new Set<RunAction>([
   "linked",
+  "marked",
   "classified",
 ]);
+
+const NonFailureOutcomes: ReadonlySet<string> = new Set([
+  "success",
+  "nothing eligible",
+  "nothing eligible: candidates hidden",
+  "error_max_turns",
+  "error_max_budget_usd",
+]);
+
+/**
+ * Process exit code aligned with Pegasus ClassifierRunPolicy.OutcomeOf:
+ * 0 for completed, nothing eligible, or bounded cut-short outcomes; 1 for any
+ * failed or unavailable outcome (including "pegasus unavailable" and "failed: ...").
+ */
+export function exitCodeForOutcome(outcome: string): number {
+  return NonFailureOutcomes.has(outcome.trim()) ? 0 : 1;
+}
 
 export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -148,6 +166,7 @@ export function runKey(stage: RunRecord["stage"], runId: string): string {
 }
 
 export function buildRunFacts(input: {
+  source?: RunFacts["source"];
   dryRun: boolean;
   model: string;
   batch: number;
@@ -155,6 +174,7 @@ export function buildRunFacts(input: {
   maxBudgetUsd?: number;
 }): RunFacts {
   return {
+    source: input.source ?? "whatsapp",
     dryRun: input.dryRun,
     model: input.model,
     batch: input.batch,

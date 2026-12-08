@@ -112,6 +112,65 @@ describe("WhatsApp classifier tools", () => {
     assert.equal(pegasus.writes.length, 1);
   });
 
+  it("abstains on terminal-but-unarchived and Triage Case destinations without writing (CS1/CS2)", async () => {
+    const fixture = structuredClone(loadSyntheticFixture());
+    const w01 = fixture.windows.find((w) => w.windowId === "W-SYN-01");
+    assert.ok(w01);
+    const terminalCaseId = "10000000-0000-4000-8000-000000000091";
+    const triageCaseId = "10000000-0000-4000-8000-000000000092";
+    const terminalCase = {
+      caseId: terminalCaseId,
+      caseReference: "SYN26091",
+      registration: "AB12CDE",
+      claimant: "Cancelled Job",
+      claimNumber: "CLM-91",
+      principalCode: "SYN",
+      caseType: "Inspection",
+      state: "PrincipalCancelled",
+      archived: false,
+      isTriage: false,
+    };
+    const triageCase = {
+      caseId: triageCaseId,
+      caseReference: "TRG26092",
+      registration: "AB12CDE",
+      claimant: "Triage Job",
+      claimNumber: null,
+      principalCode: "SYN",
+      caseType: "Triage",
+      state: "Open",
+      archived: false,
+      isTriage: true,
+    };
+    fixture.cases.push(terminalCase, triageCase);
+    w01.candidateCases.push(terminalCase, triageCase);
+
+    const { call, outcomes, pegasus } = await setupTools({ fixture });
+    await call("read_window", { windowId: "W-SYN-01" });
+
+    const terminalRes = await call("link_case", {
+      windowId: "W-SYN-01",
+      caseId: terminalCaseId,
+      messageIds: ["40000000-0000-4000-8000-000000000001"],
+      reason: "Attempt link to terminal unarchived Case.",
+    });
+    assert.equal(terminalRes.isError, true);
+    assert.match(terminalRes.text, /non-linkable state/i);
+    assert.equal(pegasus.writes.length, 0);
+    assert.equal(outcomes.decisions.get("40000000-0000-4000-8000-000000000001")?.action, "abstain");
+    assert.equal(outcomes.acts.get("40000000-0000-4000-8000-000000000001")?.action, "left_for_staff");
+
+    const triageRes = await call("link_case", {
+      windowId: "W-SYN-01",
+      caseId: triageCaseId,
+      messageIds: ["40000000-0000-4000-8000-000000000001"],
+      reason: "Attempt link to Triage Case.",
+    });
+    assert.equal(triageRes.isError, true);
+    assert.match(triageRes.text, /Triage Case/i);
+    assert.equal(pegasus.writes.length, 0);
+  });
+
   it("refuses to overwrite a staff mark or link made concurrently after listing", async () => {
     const { call, pegasus } = await setupTools();
     await call("read_window", { windowId: "W-SYN-03" });

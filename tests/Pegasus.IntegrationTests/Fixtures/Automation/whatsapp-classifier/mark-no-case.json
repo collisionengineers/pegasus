@@ -1,0 +1,10 @@
+{
+  "messages": [
+    {
+      "messageId": "<guid:1>",
+      "outcome": "marked"
+    }
+  ],
+  "marked": 1,
+  "operationKey": "mcp:wa-mark-fixture"
+}
