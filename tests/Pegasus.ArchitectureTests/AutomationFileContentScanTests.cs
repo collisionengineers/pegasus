@@ -171,6 +171,40 @@ public sealed class AutomationFileContentScanTests
         const string documentContinuation = "Pages from 1 were not included; call again with fromPage=1. Fetch contentUrl with this bearer token.";
         var documentBoundary = Encoding.UTF8.GetByteCount(documentHeader)
             + Encoding.UTF8.GetByteCount(documentContinuation);
+
+        var exactOverhead = await DeliverAsync(
+            new PageReader(
+                new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
+                new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false)),
+            documentBoundary);
+
+        Assert.False(exactOverhead.ContentIncluded);
+        Assert.Equal(
+            AutomationFileContent.InlineLimitNotice(Pdf.Length, "application/pdf", documentBoundary),
+            exactOverhead.Notice);
+        Assert.Single(exactOverhead.Blocks.OfType<TextContentBlock>());
+        Assert.Empty(exactOverhead.Blocks.OfType<ImageContentBlock>());
+
+        const int pageHeadingBytes = 57;
+        const int minimumImageDataBytes = 8;
+        var firstPageBudget = documentBoundary + pageHeadingBytes + minimumImageDataBytes;
+
+        // H+100 is the header plus the 100-byte continuation. Page 1 adds its
+        // 57-byte heading and the fake renderer's 6 raw bytes (8 base64 bytes),
+        // so H+165 includes page 1 and still reserves the H+100 continuation.
+        var firstPageFits = await DeliverAsync(
+            new PageReader(
+                new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
+                new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false)),
+            firstPageBudget);
+
+        Assert.True(firstPageFits.ContentIncluded);
+        Assert.Equal(firstPageBudget, EncodedSize(firstPageFits.Blocks));
+        Assert.Single(firstPageFits.Blocks.OfType<ImageContentBlock>());
+        Assert.Contains(firstPageFits.Blocks.OfType<TextContentBlock>(), block =>
+            block.Text.StartsWith("Page 1 of 2", StringComparison.Ordinal));
+        Assert.Contains("fromPage=2", firstPageFits.Notice, StringComparison.Ordinal);
+
         var documentLimit = documentBoundary - 1;
 
         // The header is H bytes and both page notices are 100 ASCII bytes. At H+99,

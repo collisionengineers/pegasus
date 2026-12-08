@@ -344,8 +344,10 @@ content is read. A download returns native MCP content:
 - The budget, `maxInlineBytes`, is 100 KiB by default and 10 MiB at most,
   charged at the encoded size of what is sent.
 - `pegasus_document_download` takes optional `fromPage`, a 1-based page
-  number. Omit it to start at page 1. A page cut short by the budget is named
-  in one line with the next page number to pass and the `contentUrl` fallback.
+  number. Omit it to start at page 1. In scanned-page delivery, a later page
+  cut short by the budget is named in one line with the next page number to
+  pass and the `contentUrl` fallback; if no page from the requested range can
+  be included, the result is withheld with the `contentUrl` fallback.
   `fromPage` on a non-PDF, below 1, or beyond the PDF's page count is refused;
   the last refusal names that count. Batch downloads take no `fromPage` and
   keep their whole-file rule.

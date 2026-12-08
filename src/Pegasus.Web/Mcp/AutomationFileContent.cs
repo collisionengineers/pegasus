@@ -349,6 +349,14 @@ internal static class AutomationFileContent
                 ? fromPage
                 : extracted.Pages[^1].Number + 1;
         }
+        if (!hasDeliveredPage && nextPage == fromPage)
+        {
+            return Withheld(
+                summary,
+                InlineLimitNotice(content.Length, mediaType, inlineLimit),
+                contentUrl);
+        }
+
         var notice = nextPage is { } firstOmitted
             ? ContinuationNotice(firstOmitted)
             : null;
