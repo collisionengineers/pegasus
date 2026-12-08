@@ -284,6 +284,39 @@ public sealed class WhatsAppContactLinkPersistenceTests
                 $"SELECT State FROM WhatsAppChatContactLinks WHERE ChatId = '{lidChatId:D}' AND OrganizationId = '{oakwoodId:D}'"));
     }
 
+    [Fact]
+    public async Task TwoLidsSharingAPhoneWithDifferentVerifiedBusinessNamesHoldDirectChatSuggestions()
+    {
+        const string firstLid = "1010101010@lid";
+        const string secondLid = "2020202020@lid";
+        const string sharedPhoneJid = "447700900777@s.whatsapp.net";
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await AddContactAsync(database, "Oakwood Repairs Ltd", null, "repairer");
+        await AddContactAsync(database, "Riverdale Bodyshop", null, "repairer");
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, At,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
+                [
+                    new WhatsAppIdentityInput(firstLid, sharedPhoneJid, "447700900777", "Paul", null, "Oakwood Repairs", false),
+                    new WhatsAppIdentityInput(secondLid, sharedPhoneJid, "447700900777", "Sam", null, "Riverdale Bodyshop", false)
+                ],
+                [
+                    Chat(firstLid, "Paul", false),
+                    Chat(secondLid, "Sam", false),
+                    Chat(sharedPhoneJid, "Shared Phone", false)
+                ],
+                null, null, null, null, null),
+            Own,
+            At,
+            CancellationToken.None);
+
+        var pass = new SuggestWhatsAppContactLinks(LinksOf(database), Own, new FixedTimeProvider(At));
+
+        Assert.Equal(0, await pass.ExecuteAsync(CancellationToken.None));
+        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppChatContactLinks"));
+    }
+
     private static WhatsAppLinkDecision Decision(
         Guid chatId,
         Guid organizationId,
