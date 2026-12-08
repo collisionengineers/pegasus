@@ -180,11 +180,10 @@ past retention with it and the system never links it again.
   when exactly one Case is left. A registration two Cases share waits for
   staff unless the message's own photograph is on one of them; the chat's
   contact does not narrow it.
-- **A plate read is evidence, not a signal.** A registration Pegasus's plate
-  reader read in a photograph is none of the five signals, so the system
-  links no message from a raw plate read. Staff and the classifier use it as
-  evidence, a term to search Cases with, as a registration written in a
-  message is used; the classifier's own limits on it are under
+- **A plate read is evidence, not a signal.** A raw photographic plate read
+  supplies evidence to staff and the classifier, as a term to search Cases
+  with; the automatic association does not link a message from that read
+  alone. The classifier's own limits on it are under
   [Classifier](#classifier).
 - **Staff** link up to 100 messages to one Case in one request, or end one
   message's link to a Case. A Case that is archived takes no link. A message
@@ -363,12 +362,15 @@ and the Automation actor.
 
 The Automation reads and works these messages through ten tools under its
 own `automation.whatsapp` scope ([automation](automation.md#whatsapp)); none
-sends a message.
+sends a message, and a file reaches the Automation as native content through
+the download tool only: Pegasus offers no URL for a WhatsApp file's original
+bytes.
 
 An Administrator can set, for one chat, whether its files are received into
 Image Intake (on, off, or following the standing setting), from the version
 they read; the setting leaves a history entry and is safe to send twice with
-the same operation key.
+the same operation key. Collection settings are an Administrator's, under
+Administration ([administration](administration.md#integrations)).
 
 ## Work from a message
 
@@ -418,10 +420,9 @@ what they made.
 - **Chase** and **Query**: a chase recorded, or a query opened, from the
   message goes through the Case's own chase and query with the channel
   WhatsApp, and is kept on the link. A message's link keeps one of each.
-  Both are staff actions on a linked message: nothing is recorded, opened,
-  changed or sent because of what a message says. No wording in a chat
-  records a chase, opens a query, notifies an Engineer or moves a Case's
-  chase schedule.
+  Both are staff actions on a linked message: no wording in a chat records
+  a chase, opens a query, notifies an Engineer or moves a Case's chase
+  schedule.
 
 ## Retention
 
