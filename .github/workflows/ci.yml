@@ -253,14 +253,28 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: src/pegasus-classifier-agent/package-lock.json
-      - name: Install
+          cache-dependency-path: |
+            src/pegasus-classifier-agent/package-lock.json
+            src/pegasus-whatsapp-classifier-agent/package-lock.json
+      - name: Install (mail classifier)
         run: npm ci --no-audit --no-fund
-      - name: Typecheck
+      - name: Typecheck (mail classifier)
         run: npm run typecheck
-      - name: Build
+      - name: Build (mail classifier)
         run: npm run build
-      - name: Test
+      - name: Test (mail classifier)
+        run: npm test
+      - name: Install (WhatsApp classifier)
+        working-directory: src/pegasus-whatsapp-classifier-agent
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck (WhatsApp classifier)
+        working-directory: src/pegasus-whatsapp-classifier-agent
+        run: npm run typecheck
+      - name: Build (WhatsApp classifier)
+        working-directory: src/pegasus-whatsapp-classifier-agent
+        run: npm run build
+      - name: Test (WhatsApp classifier)
+        working-directory: src/pegasus-whatsapp-classifier-agent
         run: npm test
       - uses: ./.github/actions/lane-passed
         with:

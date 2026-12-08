@@ -98,6 +98,7 @@ public sealed partial class DetailsModel(
     IConfiguration? configuration = null,
     Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null,
     Pegasus.Core.WhatsApp.ReadCaseWhatsApp? readCaseWhatsApp = null,
+    Pegasus.Core.WhatsApp.IWhatsAppBridgeStates? bridgeStates = null,
     Pegasus.Core.WhatsApp.LinkWhatsAppMessagesToCase? linkWhatsAppMessagesToCase = null,
     Pegasus.Core.WhatsApp.UnlinkWhatsAppMessageFromCase? unlinkWhatsAppMessageFromCase = null,
     Pegasus.Core.Intake.IQueuedIntakeStatusQueries? queuedIntakeStatuses = null) : CaseMutationPageModel(logger)

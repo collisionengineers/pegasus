@@ -155,6 +155,30 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         return await PageAsync(context, messages, page, cancellationToken);
     }
 
+    public async Task<WhatsAppPageDetails> ReadPageDetailsAsync(
+        IReadOnlyList<WhatsAppMessageRow> page,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        if (page.Count == 0)
+        {
+            return new WhatsAppPageDetails(
+                new Dictionary<Guid, IReadOnlyList<WhatsAppReceiptRow>>(),
+                new Dictionary<Guid, IReadOnlyList<WhatsAppContactChip>>());
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // One statement each, whatever the page holds: receipts exist only for
+        // the messages the office account sent, so every message is asked for.
+        var receipts = await ReceiptsAsync(
+            context, page.Select(row => row.MessageId).ToList(), cancellationToken);
+        var contacts = await ContactChipsAsync(
+            context, [.. page.Select(row => row.ChatId).Distinct()], true, cancellationToken);
+        return new WhatsAppPageDetails(
+            receipts,
+            contacts.ToDictionary(group => group.Key, group => (IReadOnlyList<WhatsAppContactChip>)group.ToList()));
+    }
+
     public async Task<WhatsAppMediaReference?> FindMediaAsync(Guid messageId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -306,7 +330,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             return new([], total);
         }
 
-        var contacts = await ContactChipsAsync(context, [.. rows.Select(row => row.Id)], cancellationToken);
+        var contacts = await ContactChipsAsync(context, [.. rows.Select(row => row.Id)], false, cancellationToken);
         return new(
         [
             .. rows.Select(row => new WhatsAppChatRow(
@@ -440,7 +464,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             .Select(item => new WhatsAppMemberRow(
                 item.ParticipantJid, item.DisplayName, item.PhoneNormalized, item.IsAdmin || item.IsSuperAdmin))
             .ToListAsync(cancellationToken);
-        var contacts = await ContactChipsAsync(context, [chatId], cancellationToken);
+        var contacts = await ContactChipsAsync(context, [chatId], false, cancellationToken);
         return new(
             new WhatsAppChatRow(
                 chat.Id,
@@ -700,24 +724,46 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             return [];
         }
 
-        var outbound = rows.Where(row => row.FromMe).Select(row => row.MessageId).ToList();
-        var receipts = outbound.Count == 0
-            ? Array.Empty<WhatsAppMessageReceiptEntity>().ToLookup(item => item.MessageId)
-            : (await context.Set<WhatsAppMessageReceiptEntity>()
-                    .AsNoTracking()
-                    .Where(item => outbound.Contains(item.MessageId))
-                    .OrderBy(item => item.ReceiverJid)
-                    .ToListAsync(cancellationToken))
-                .ToLookup(item => item.MessageId);
+        var receipts = await ReceiptsAsync(
+            context,
+            rows.Where(row => row.FromMe).Select(row => row.MessageId).ToList(),
+            cancellationToken);
         return
         [
             .. rows.Select(row => new WhatsAppThreadMessage(
                 row,
-                [
-                    .. receipts[row.MessageId].Select(item => new WhatsAppReceiptRow(
-                        item.ReceiverJid, item.ReceiverDisplayName, item.DeliveredAtUtc, item.ReadAtUtc, item.PlayedAtUtc))
-                ]))
+                receipts.TryGetValue(row.MessageId, out var messageReceipts)
+                    ? messageReceipts
+                    : Array.Empty<WhatsAppReceiptRow>()))
         ];
+    }
+
+    /// <summary>
+    /// The receipts of the given messages by message, each by receiver. A
+    /// list with no message reads nothing.
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<WhatsAppReceiptRow>>> ReceiptsAsync(
+        PegasusDbContext context,
+        List<Guid> messageIds,
+        CancellationToken cancellationToken)
+    {
+        if (messageIds.Count == 0)
+        {
+            return new Dictionary<Guid, IReadOnlyList<WhatsAppReceiptRow>>();
+        }
+
+        var receipts = await context.Set<WhatsAppMessageReceiptEntity>()
+            .AsNoTracking()
+            .Where(item => messageIds.Contains(item.MessageId))
+            .OrderBy(item => item.ReceiverJid)
+            .ToListAsync(cancellationToken);
+        return receipts
+            .GroupBy(item => item.MessageId)
+            .ToDictionary(
+                group => group.Key,
+                group => (IReadOnlyList<WhatsAppReceiptRow>)group.Select(item => new WhatsAppReceiptRow(
+                    item.ReceiverJid, item.ReceiverDisplayName, item.DeliveredAtUtc, item.ReadAtUtc, item.PlayedAtUtc))
+                    .ToList());
     }
 
     public async Task<IReadOnlyList<WhatsAppMessageRow>> SearchMessagesAsync(
@@ -736,15 +782,25 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             cancellationToken);
     }
 
-    /// <summary>The suggested and confirmed contacts of each chat, confirmed first.</summary>
+    /// <summary>
+    /// The contacts of each chat that are suggested or confirmed, confirmed
+    /// first; only the confirmed ones when <paramref name="confirmedOnly"/> is
+    /// set. A dismissed link is never shown.
+    /// </summary>
     private static async Task<ILookup<Guid, WhatsAppContactChip>> ContactChipsAsync(
         PegasusDbContext context,
         IReadOnlyList<Guid> chatIds,
-        CancellationToken cancellationToken) =>
-        (await (
-                from link in context.Set<WhatsAppChatContactLinkEntity>()
+        bool confirmedOnly,
+        CancellationToken cancellationToken)
+    {
+        var links = context.Set<WhatsAppChatContactLinkEntity>()
+            .Where(link => chatIds.Contains(link.ChatId));
+        links = confirmedOnly
+            ? links.Where(link => link.State == WhatsAppLinkStates.Confirmed)
+            : links.Where(link => link.State != WhatsAppLinkStates.Dismissed);
+        return (await (
+                from link in links
                 join organization in context.Set<OrganizationEntity>() on link.OrganizationId equals organization.Id
-                where chatIds.Contains(link.ChatId) && link.State != WhatsAppLinkStates.Dismissed
                 select new
                 {
                     link.ChatId,
@@ -766,6 +822,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         .ThenBy(item => WhatsAppLinkEvidence.Rank(item.Chip.EvidenceKind, item.Chip.EvidenceSummary))
         .ThenBy(item => item.Chip.ContactName, StringComparer.OrdinalIgnoreCase)
         .ToLookup(item => item.ChatId, item => item.Chip);
+    }
 
     /// <summary>
     /// The digits a phone number is looked for by, without the country code
