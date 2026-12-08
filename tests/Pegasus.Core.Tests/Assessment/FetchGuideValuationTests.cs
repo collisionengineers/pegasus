@@ -712,6 +712,35 @@ public sealed class FetchGuideValuationTests
     }
 
     /// <summary>
+    /// An ask again is for the work the first ask began on: an Audit made
+    /// current between the first failure and the ask again does not move it,
+    /// so its facts are read, Glass's is asked and its card is recorded on the
+    /// Inspection's work.
+    /// </summary>
+    [Fact]
+    public async Task AnAskAgainStaysOnTheInspectionWhenAnAuditBecomesCurrent()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new RecordingAutomaticStore(Open()) { BegunWork = caseId };
+        var caseData = new RecordingCaseData(Valued(caseId, "KY12CAB", 69000));
+        await Automatic(
+                new CountingProvider(new GuideValuationProviderUnavailableException(ValuationSource.Glasses)),
+                caseData,
+                store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+        // The Audit is current now: a first ask would begin on it.
+        store.BegunWork = Guid.NewGuid();
+        var readsBefore = caseData.Selectors.Count;
+
+        var outcome = await Automatic(new CountingProvider(), caseData, store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Recorded, outcome);
+        Assert.Equal(caseId, Assert.Single(store.RecordedOn));
+        Assert.All(caseData.Selectors.Skip(readsBefore), work => Assert.Equal(CaseWorkSelector.Primary, work));
+    }
+
+    /// <summary>
     /// Only Glass's is asked again: Brego not answering settles its request at
     /// once, as every other kind's does.
     /// </summary>
@@ -734,7 +763,9 @@ public sealed class FetchGuideValuationTests
         Assert.False(AutomaticRequestPolicy.AsksAgain(
             AutomaticRequestKind.GlassesValuation, AutomaticRequestOutcome.NotValued, Open()));
         Assert.False(AutomaticRequestPolicy.AsksAgain(
-            AutomaticRequestKind.GlassesValuation, AutomaticRequestOutcome.Unavailable, Open() with { AskedBefore = true }));
+            AutomaticRequestKind.GlassesValuation,
+            AutomaticRequestOutcome.Unavailable,
+            Open() with { AskedBeforeOn = Guid.NewGuid() }));
     }
 
     /// <summary>

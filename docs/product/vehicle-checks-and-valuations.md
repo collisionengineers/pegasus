@@ -741,7 +741,9 @@ beside the automatic lookup: one per source per Case, ever.
   report, never holds the request.
 - Beginning the request fixes the work it is for. If that work holds no
   accepted registration and mileage, the request ends as waiting and is not
-  asked.
+  asked. Glass's ask again is for the same work, whichever work is current by
+  then: its facts, whether it already holds a Glass's card, the ask, the card
+  and the settled request are all that work's.
 - Its card is recorded as system work: the Case version advances and the
   edit lease is left standing. The report and an empty VIN follow as they do
   for staff.

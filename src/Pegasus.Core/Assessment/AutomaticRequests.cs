@@ -55,9 +55,11 @@ public sealed record AutomaticRequest(Guid WorkItemId, Guid CaseId, AutomaticReq
 /// with the Case (a current, confirmed version of a file of the receipt that
 /// created it) has no reading outcome yet (<paramref name="DocumentsUnread"/>),
 /// and how many times the request has waited for one
-/// (<paramref name="ReadingWaits"/>). <paramref name="AskedBefore"/> says the
-/// provider was asked once already and could not answer, so this is the one
-/// ask again (<see cref="AutomaticRequestPolicy.AsksAgain"/>).
+/// (<paramref name="ReadingWaits"/>). <paramref name="AskedBeforeOn"/> is the
+/// work the provider was asked for once already and could not answer, so this
+/// is the one ask again (<see cref="AutomaticRequestPolicy.AsksAgain"/>); the
+/// ask again is for that work, whichever is current, so the answer and the
+/// readiness are read on it. Null on a first ask.
 /// </summary>
 public sealed record AutomaticRequestTarget(
     bool IsOpen,
@@ -66,7 +68,11 @@ public sealed record AutomaticRequestTarget(
     bool AcceptsAssessment,
     bool DocumentsUnread = false,
     int ReadingWaits = 0,
-    bool AskedBefore = false);
+    Guid? AskedBeforeOn = null)
+{
+    /// <summary>Whether the provider was asked once already and could not answer.</summary>
+    public bool AskedBefore => AskedBeforeOn is not null;
+}
 
 /// <summary>
 /// How a Case's automatic request of one kind settled: its outcome and, for
@@ -119,15 +125,17 @@ public interface IAutomaticRequestStore
     /// that stops meanwhile never asks it again, and answers the work it is
     /// asked for: the Case's
     /// current work as it begins, which the ask, its figures and its card then
-    /// keep, whichever work is current after. Null when it no longer waits.
+    /// keep, whichever work is current after. A request asked again is for
+    /// the work its first ask was for. Null when it no longer waits.
     /// </summary>
     Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken);
 
     /// <summary>
     /// Leaves a request the provider could not answer waiting until
     /// <paramref name="dueAtUtc"/> for its one ask again, marked so that the
-    /// target read says so (<see cref="AutomaticRequestTarget.AskedBefore"/>);
-    /// nothing is settled. The ask again is not a wait for the Case's files and
+    /// target read says so, with the work it was asked for
+    /// (<see cref="AutomaticRequestTarget.AskedBeforeOn"/>), which the ask
+    /// again keeps; nothing is settled. The ask again is not a wait for the Case's files and
     /// spends none of <see cref="AutomaticRequestPolicy.ReadingWaitLimit"/>.
     /// </summary>
     Task AskAgainAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken);
@@ -460,7 +468,12 @@ public sealed class RunAutomaticRequest(
             return await SettleAsync(request, AutomaticRequestOutcome.NotNeeded, cancellationToken);
         }
 
-        var data = await _caseData.GetAsync(request.CaseId, CaseWorkSelector.Current, cancellationToken);
+        // A request asked again is for the work its first ask was for, not the
+        // Case's current work: the target was read on it, and so are its facts.
+        var work = target.AskedBeforeOn is { } askedOn
+            ? WorkSelectorOf(request.CaseId, askedOn)
+            : CaseWorkSelector.Current;
+        var data = await _caseData.GetAsync(request.CaseId, work, cancellationToken);
         var now = _timeProvider.GetUtcNow();
         var hasFacts = data is not null && AutomaticRequestPolicy.HasFacts(request.Kind, data);
         if (data is null || AutomaticRequestPolicy.Waits(request.Kind, target, hasFacts, now))

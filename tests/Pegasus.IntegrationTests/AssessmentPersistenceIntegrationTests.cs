@@ -2973,6 +2973,74 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
+    /// An ask again is for the work its first ask began on: an Audit made
+    /// current between the first failure and the ask again, even one already
+    /// holding a Glass's card, does not move it. Its target, its begin, its
+    /// card and its settlement stay on the Inspection's work, and the settled
+    /// read answers it on the Inspection view only.
+    /// </summary>
+    [Fact]
+    public async Task AnAskAgainKeepsTheInspectionWhenAnAuditBecomesCurrent()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-ask-again-audit-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var due = now + AutomaticRequestPolicy.AskAgainAfter;
+        var actor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
+        var card = new ValuationDetails(
+            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, new DateOnly(2031, 5, 1));
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        Assert.Equal(caseId, await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+        await store.AskAgainAutomaticAsync(request.WorkItemId, due, CancellationToken.None);
+
+        var auditId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = auditId,
+                CaseId = caseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId, auditId, actor, "automatic-valuation-ask-again-audit-card", card, now, CancellationToken.None));
+
+        var target = (await store.ReadAutomaticTargetAsync(
+            caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!;
+        Assert.Equal(caseId, target.AskedBeforeOn);
+        Assert.True(AutomaticRequestPolicy.IsNeeded(target));
+        Assert.Equal(caseId, await store.BeginAutomaticAsync(request.WorkItemId, due, CancellationToken.None));
+        Assert.True(await store.RecordAutomaticAsync(
+            caseId, caseId, actor, "automatic-valuation-ask-again-inspection-card", card, due, CancellationToken.None));
+        await store.CompleteAutomaticAsync(
+            request.WorkItemId, AutomaticRequestOutcome.Recorded, null, due, CancellationToken.None);
+
+        await using (var read = await harness.Factory.CreateDbContextAsync())
+        {
+            Assert.Equal(
+                caseId,
+                (await read.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId)).WorkId);
+            var cardWorks = await read.CaseValuations.AsNoTracking().Select(item => item.WorkId).ToListAsync();
+            Assert.Equal(2, cardWorks.Count);
+            Assert.Contains(caseId, cardWorks);
+            Assert.Contains(auditId, cardWorks);
+        }
+
+        Assert.Equal(
+            new AutomaticRequestSettlement(AutomaticRequestOutcome.Recorded, null),
+            await store.ReadSettledAutomaticAsync(
+                caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Primary, CancellationToken.None));
+        Assert.Null(await store.ReadSettledAutomaticAsync(
+            caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Current, CancellationToken.None));
+    }
+
+    /// <summary>
     /// The Case page reads how the automatic Glass's request settled: its
     /// outcome and typed reason, for the work it was made for only, and
     /// nothing while it still waits.
