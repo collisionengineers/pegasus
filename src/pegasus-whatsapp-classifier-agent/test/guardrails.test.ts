@@ -134,6 +134,11 @@ describe("guardrails", () => {
     ]);
     assert.equal(fileNameCancel.matched, true);
 
+    const snakePhraseCancel = detectCancellationWording([
+      makeMessage({ body: null, caption: null, fileName: "do_not_proceed_v2.pdf" }),
+    ]);
+    assert.equal(snakePhraseCancel.matched, true);
+
     const quoted = detectCancellationWording([
       makeMessage({ body: "Ok noted.", quotedBody: "Please stand down the engineer." }),
     ]);

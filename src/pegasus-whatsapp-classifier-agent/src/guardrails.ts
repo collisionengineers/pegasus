@@ -200,8 +200,11 @@ export function detectCancellationWording(
       if (!field) {
         continue;
       }
+      // Treat underscores as word separators so snake_case filenames such as
+      // "Cancellation_Letter.pdf" or "do_not_proceed.pdf" match word boundaries.
+      const normalized = field.replaceAll("_", " ");
       for (const pattern of CancellationPatterns) {
-        const match = pattern.exec(field);
+        const match = pattern.exec(normalized);
         if (match !== null) {
           if (matchedPhrase === null) {
             matchedPhrase = match[0];
