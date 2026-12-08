@@ -436,7 +436,9 @@ from the contact of the chats its messages stand linked from.
   ten minutes apart) with Collision Engineers' office
   account labelled **Collision Engineers** (and colleagues' own numbers
   keeping their name on the outbound side), consecutive images from one sender
-  with the same Case links grouped and selected as an album (a part with only
+  with the same Case links grouped and selected as an album (an album counts as
+  one selected item in the bulk bar while linking still submits every
+  underlying photo message; a part with only
   an inline thumbnail takes its cell in the grid; when every part of an album
   shares one not-held state it is shown once on the album's foot line, and
   otherwise each unheld tile carries its state beneath the preview), quoted replies linking to
