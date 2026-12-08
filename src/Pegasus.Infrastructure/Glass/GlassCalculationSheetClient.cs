@@ -83,14 +83,11 @@ internal sealed partial class GlassCalculationSheetClient(
         await TextAsync(report, frame, "report", cancellationToken);
         var print = new Uri(editor, $"reppdf.php?{session}&dummy={Stamp()}&calcid=0");
         var printed = await TextAsync(print, report, "reppdf", cancellationToken);
-        if (printed.Contains("Error CreateReport", StringComparison.Ordinal))
-        {
-            throw Refused("createreport");
-        }
         var named = GlassMvaClient.Matched(() => SheetAddress().Match(printed), GlassFailure.DownloadRequest);
         if (!named.Success)
         {
-            throw Refused("sheet");
+            throw Refused(
+                printed.Contains("Error CreateReport", StringComparison.Ordinal) ? "createreport" : "sheet");
         }
 
         var sheet = await BytesAsync(

@@ -269,6 +269,10 @@ Both routes land the same spec.
   does the same, 60 being the hour.
 - Parts and position appendices are evidence for existing rows, never extra
   charges. Repeated charges and clipped text stay as printed.
+- A `Sundry items (N %)` Summary row contributes its printed amount to the
+  material-total reconciliation. An amount above zero becomes one parts line
+  named `Sundry items`; zero adds no line. A repeated row, unreadable amount or
+  material total that does not reconcile refuses the sheet.
 - Whole-row, section and document reconciliation is required. Section labour
   must equal the printed rate × section hours, and the Body and Paint rates
   must agree. Additional costs prints no rate, so its labour is checked at the
@@ -665,8 +669,9 @@ a work time limit) is settled when the window next asks:
   their own session and login and cancels other engineers' waits on that Case,
   including waits without a linked specification. The owner's press continues
   their own wait.
-- Glass's report error, a missing sheet address, a non-success export or sheet
-  response, transport failure during retrieval, and a nonempty export grid
+- Glass's report error without a sheet address, a missing sheet address, a
+  non-success export or sheet response, transport failure during retrieval,
+  and a nonempty export grid
   with no link after the wait are retried. Reader and identity refusals, an
   empty estimate, sign-in refusals, an ambiguous or off-origin export, and a
   failure before retrieval are not. The relay is never repeated.

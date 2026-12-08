@@ -1484,6 +1484,30 @@ public sealed partial class GlassRepairEstimateGatewayTests
             (await database.Store.GetAsync(waiting.Id, default))!.Session.State);
     }
 
+    [Theory]
+    [InlineData("marker-first", true)]
+    [InlineData("address-first", false)]
+    public async Task AValidSheetAddressIsUsedWhenPrintResponseAlsoHasCreateReportText(string name, bool markerFirst)
+    {
+        Assert.NotEmpty(name);
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        ScriptEstimator(harness.Mva, CalculationSheet());
+        const string reportError = "Error CreateReport[/ere/aco/reppdf.php], fsockopen: No connection could be made because the target machine actively refused it( 10061 ) !";
+        const string sheetAddress = "<script>var Dummy = new Date(); document.location.replace( '../_tmp//Q0400400001testkey_1_2.pdf?dummy='+Dummy.getTime() );</script>";
+        harness.Mva.Set(EstimatorPrint, new(HttpStatusCode.OK,
+            markerFirst ? reportError + sheetAddress : sheetAddress + reportError));
+
+        var completed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        Assert.Single(harness.Import.Requests);
+        Assert.Contains(harness.Custody.Retained,
+            item => item.OccurrenceIdentity == GlassRepairEstimateGateway.PdfOccurrenceIdentity(session.Id));
+    }
+
     /// <summary>
     /// What the gateway reconciles a sheet by is what its heading prints: the
     /// plate, the national code and, when the line is printed, the mileage. A
@@ -1872,6 +1896,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var waiting = await harness.CompleteAsync(session);
         Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
         Script(harness.Mva);
+        harness.Mva.Set("GET /index/vehicle-details-value/", new(
+            HttpStatusCode.OK, GlassProviderFixture.VehicleDetail(locked: true)));
         harness.Custody.Disposition = CaseArtifactCustodyDisposition.Pending;
         var retry = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
             StartUtc, harness.Engineer, force: true, CancellationToken.None);

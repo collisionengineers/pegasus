@@ -1646,9 +1646,10 @@ it stopped.
   logged just before the settlement warning. There is no **Fetch again**.
 A staff return whose relay succeeded waits for Glass's on a retrieval-stage
 failure: a non-success export or sheet response, a transport failure during
-retrieval, a nonempty export grid with no link after the wait, a missing sheet
-address or Glass's CreateReport error. Pegasus retries every five minutes for
-two hours from the first failure; the host log records the code and detail.
+retrieval, a nonempty export grid with no link after the wait, or a missing
+sheet address, including a Glass's CreateReport error without an address.
+Pegasus retries every five minutes for two hours from the first failure; the
+host log records the code and detail.
 At the deadline it settles `Failed` with the last code and offers **Fetch again**
 when the account is free. A later fetch that still meets a retryable Glass's
 failure starts a fresh two-hour wait. Reader and identity refusals, an empty
@@ -1713,9 +1714,10 @@ retries are unaffected. Glass's break-lock at
   the `answered` id. It is the wrong vehicle or an estimate reset at the
   portal, so the estimator was not opened. Look in the account for an extra
   estimate on the vehicle before closing the session with a reason.
-- Any other code on a reopen of a spec's estimate settles `Failed` and frees
-  the account: that session made nothing at Glass's. Press Glass's on the spec
-  again once the cause is cleared.
+- Any other code before a return on a reopen of a spec's estimate settles
+  `Failed` and frees the account: that session made nothing at Glass's. Press
+  Glass's on the spec again once the cause is cleared. A retrieval failure
+  after a successful relay follows the wait rule above.
 - A `Cancelled` session nobody closed may have been ended by a credential
   change or by a colleague's launch. A launch on the Case cancels another
   engineer's waiting session whether or not it has a linked specification;
@@ -1732,8 +1734,8 @@ retries are unaffected. Glass's break-lock at
   `sheet=` and the page that stopped it (`launch`, `blocked`, `aco`, `aco2`,
   `key`, `frame`, `report`, `reppdf`, `createreport`, `sheet` or `pdf`, with
   the status when there was one). A non-success HTTP status, `sheet=sheet`
-  (missing address) or `sheet=createreport` (Glass's report service error)
-  enters the staff wait above. `sheet=blocked` is Glass's refusing another
+  (missing address) or `sheet=createreport` (Glass's report service error
+  without a sheet address) enters the staff wait above. `sheet=blocked` is Glass's refusing another
   estimator window for the account and settles `Failed` without waiting;
   other sheet-shape refusals also settle immediately. **Fetch again** is
   available after those failures and after the two-hour give-up.
