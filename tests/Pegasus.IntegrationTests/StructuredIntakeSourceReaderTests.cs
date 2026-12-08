@@ -1395,31 +1395,40 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
-    /// A one-entry archive whose directory overstates the entry's length by one
-    /// byte, so the bytes read fall short of what it declares. The directory is
-    /// found through the end-of-central-directory record, never by a search.
+    /// A one-entry archive, stored uncompressed, whose directory overstates the
+    /// entry's length: the bytes to be read are its six stored ones, fewer than
+    /// it declares. The directory is found through the end-of-central-directory
+    /// record, never by a search.
     /// </summary>
     private static byte[] CreateShortReadArchive()
     {
-        var archive = CreateArchive(("note.txt", "inside"u8.ToArray()));
-        var end = archive.Length - 22;
-        Assert.Equal((byte)0x50, archive[end]);
-        Assert.Equal((byte)0x4B, archive[end + 1]);
-        Assert.Equal((byte)0x05, archive[end + 2]);
-        Assert.Equal((byte)0x06, archive[end + 3]);
-        var directory = archive[end + 16]
-            | (archive[end + 17] << 8)
-            | (archive[end + 18] << 16)
-            | (archive[end + 19] << 24);
-        Assert.Equal((byte)0x50, archive[directory]);
-        Assert.Equal((byte)0x4B, archive[directory + 1]);
-        Assert.Equal((byte)0x01, archive[directory + 2]);
-        Assert.Equal((byte)0x02, archive[directory + 3]);
+        using var output = new MemoryStream();
+        using (var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var entry = archive.CreateEntry("note.txt", CompressionLevel.NoCompression).Open();
+            entry.Write("inside"u8);
+        }
+
+        var bytes = output.ToArray();
+        var end = bytes.Length - 22;
+        Assert.Equal((byte)0x50, bytes[end]);
+        Assert.Equal((byte)0x4B, bytes[end + 1]);
+        Assert.Equal((byte)0x05, bytes[end + 2]);
+        Assert.Equal((byte)0x06, bytes[end + 3]);
+        var directory = bytes[end + 16]
+            | (bytes[end + 17] << 8)
+            | (bytes[end + 18] << 16)
+            | (bytes[end + 19] << 24);
+        Assert.Equal((byte)0x50, bytes[directory]);
+        Assert.Equal((byte)0x4B, bytes[directory + 1]);
+        Assert.Equal((byte)0x01, bytes[directory + 2]);
+        Assert.Equal((byte)0x02, bytes[directory + 3]);
         // The central directory header: signature, versions, flags, method,
         // time, date, CRC, compressed size, then the uncompressed size.
-        Assert.Equal((byte)6, archive[directory + 24]);
-        archive[directory + 24] = 7;
-        return archive;
+        Assert.Equal((byte)6, bytes[directory + 20]);
+        Assert.Equal((byte)6, bytes[directory + 24]);
+        bytes[directory + 24] = 10;
+        return bytes;
     }
 
     private static byte[] CreateArchive(params (string Name, byte[] Content)[] entries)
