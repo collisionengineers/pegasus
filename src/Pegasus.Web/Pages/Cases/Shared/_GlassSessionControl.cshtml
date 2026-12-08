@@ -49,10 +49,6 @@
                 <span class="muted" data-glass-build-empty>@GlassLabels.BuildOpenedEmpty</span>
                 <span class="glass-fail" data-glass-build-stopped>@emptyCode</span>
             }
-            @if (lineSession.GlassWaitExpired)
-            {
-                <span class="muted">@GlassLabels.GlassWaitExpiredNotice</span>
-            }
             @if (lineSession.FailureCode is { Length: > 0 } glassFailure)
             {
                 <span class="glass-fail" data-glass-failure>@glassFailure</span>

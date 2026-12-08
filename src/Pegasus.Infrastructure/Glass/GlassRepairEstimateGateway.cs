@@ -1688,8 +1688,8 @@ public sealed partial class GlassRepairEstimateGateway(
         var now = timeProvider.GetUtcNow();
         if (now >= since + GlassRepairEstimateSessionPolicy.GlassRetryWindow)
         {
-            results.WaitExpired = true;
-            session = await WriteAsync(session with { GlassWaitExpired = true },
+            LogGlassWaitExpired(logger, session.Id, session.FailureCode ?? string.Empty, now - since);
+            session = await WriteAsync(session,
                 GlassRepairEstimateSessionPolicy.AfterGlassWait(session.FailureCode),
                 session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
             return new(session, GlassRepairEstimateContinuation.None);
@@ -1726,8 +1726,8 @@ public sealed partial class GlassRepairEstimateGateway(
         if (waiting && results.WaitingSinceUtc is { } since
             && timeProvider.GetUtcNow() >= since + GlassRepairEstimateSessionPolicy.GlassRetryWindow)
         {
-            results.WaitExpired = true;
-            session = await WriteAsync(session with { GlassWaitExpired = true },
+            LogGlassWaitExpired(logger, session.Id, session.FailureCode ?? string.Empty, timeProvider.GetUtcNow() - since);
+            session = await WriteAsync(session,
                 GlassRepairEstimateSessionPolicy.AfterGlassWait(session.FailureCode),
                 session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
             return new(session, GlassRepairEstimateContinuation.None);
@@ -2939,7 +2939,6 @@ public sealed partial class GlassRepairEstimateGateway(
         }
 
         results.WaitingSinceUtc ??= timeProvider.GetUtcNow();
-        results.WaitExpired = false;
         LogSettled(logger, session.Id, session.CaseId, GlassRepairEstimateSessionState.AwaitingGlass,
             failure.FailureCode, failure.Detail ?? string.Empty);
         return WriteAsync(session, GlassRepairEstimateSessionState.AwaitingGlass,
@@ -2973,6 +2972,11 @@ public sealed partial class GlassRepairEstimateGateway(
 
     private Task<T> StageAsync<T>(GlassRepairEstimateSession session, string stage, Func<Task<T>> action) =>
         Positions.StageAsync(session, stage, action);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Glass's session {SessionId} stopped waiting after {Elapsed} with {FailureCode}")]
+    private static partial void LogGlassWaitExpired(
+        ILogger logger, Guid sessionId, string failureCode, TimeSpan elapsed);
 
     [LoggerMessage(Level = LogLevel.Information,
         Message = "Glass's session {SessionId}/{Version} case {CaseId} state {State} code {FailureCode}")]
@@ -3284,7 +3288,6 @@ public sealed partial class GlassRepairEstimateGateway(
     private sealed class Results
     {
         public DateTimeOffset? WaitingSinceUtc { get; set; }
-        public bool WaitExpired { get; set; }
 
         [JsonIgnore]
         public GlassRetryStage AttemptStage { get; set; }

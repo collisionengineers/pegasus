@@ -1573,7 +1573,7 @@ public sealed partial class DetailsModel
         ArgumentNullException.ThrowIfNull(tempData);
         ArgumentNullException.ThrowIfNull(estimateSection);
         tempData[session.State == GlassRepairEstimateSessionState.Completed ? "CaseStatus" : "CaseError"] =
-            session.GlassWaitExpired ? GlassLabels.GlassWaitExpiredNotice : GlassLabels.OutcomeMessage(session.State);
+            GlassLabels.OutcomeMessage(session.State);
         return estimateSection();
     }
 

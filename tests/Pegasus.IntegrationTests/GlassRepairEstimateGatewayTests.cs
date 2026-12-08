@@ -1740,7 +1740,6 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var stopped = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
             harness.Clock.GetUtcNow(), null, force: false, CancellationToken.None);
         Assert.Equal(GlassRepairEstimateSessionState.Unknown, stopped.Session.State);
-        Assert.True(stopped.Session.GlassWaitExpired);
         Assert.Equal(calls, harness.Mva.Requests.Count);
     }
 

@@ -646,6 +646,9 @@ a work time limit) is settled when the window next asks:
   using their current account and the launch credential. This work runs on one
   Web instance. The return lands under the owner's existing edit lease, or a
   fresh lease when the Case is free; otherwise it stays held for the owner.
+  If their staff account is disabled or has no current role, Pegasus makes no
+  attempt and the wait ends at two hours. Another staff member's press uses
+  their own session and login; reopening the same vehicle cancels the wait.
 - Glass's report error, a missing sheet address, a non-success export or sheet
   response, transport failure during retrieval, and a nonempty export grid
   with no link after the wait are retried. Reader and identity refusals, an
@@ -657,7 +660,7 @@ a work time limit) is settled when the window next asks:
   is recorded rather than compared.
 - At two hours the session takes the state of its last retrieval failure;
   a failure that was uncertain stays Unknown and another fails. A staff press
-  before then continues the waiting session instead of making an estimate.
+  by its owner before then continues the waiting session instead of making an estimate.
 
 - If Pegasus's reader refuses the export, the session is Failed
   (`glass.export.unreadable`) and the downloaded XML is kept on the Case first
@@ -766,7 +769,7 @@ Pegasus forgets the window's key.
 | Active | Open | The estimator is open |
 | Importing | Recording | The return is being brought in; cannot be closed |
 | AwaitingImport | Waiting | The return is held until its owner presses Glass's |
-| AwaitingGlass | TODO_GLASS_WAIT_LABEL | A saved return is waiting for Glass's to answer; the account is free |
+| AwaitingGlass | Waiting for Glass's | A saved return is waiting for Glass's to answer; the account is free |
 | Completed | Recorded | The return landed as a spec |
 | Failed | Failed | Stopped; frees the account. Fetch again where the export alone failed |
 | Unknown | Unknown | An answer was lost; holds the account until continued or closed |

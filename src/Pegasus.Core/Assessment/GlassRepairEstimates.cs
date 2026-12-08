@@ -422,8 +422,6 @@ public sealed record GlassRepairEstimateSession(
     /// </summary>
     public GlassEstimateBuild? Build { get; init; }
 
-    /// <summary>Whether the last Glass's retrieval wait reached its deadline.</summary>
-    public bool GlassWaitExpired { get; init; }
 
     /// <summary>
     /// How <see cref="PegasusUserId"/>, whose Glass's login it signs in with,

@@ -1621,10 +1621,9 @@ public static class CaseWorkspaceLabels
 
         public const string AwaitingImport = "The Glass's estimate is held. Not yet recorded.";
 
-        // Waiting for the operator's words (G3).
-        public const string AwaitingGlassLabel = "TODO_GLASS_WAIT_LABEL";
-        public const string AwaitingGlassNotice = "TODO_GLASS_WAIT_NOTICE";
-        public const string GlassWaitExpiredNotice = "TODO_GLASS_GIVE_UP_NOTICE";
+        public const string AwaitingGlassLabel = "Waiting for Glass's";
+        public const string AwaitingGlassNotice =
+            "Glass's has not sent the estimate yet. Pegasus tries again every 5 minutes for 2 hours.";
 
         public const string NotImported = "The Glass's estimate was not recorded.";
 

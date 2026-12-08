@@ -1,3 +1,4 @@
+using Pegasus.Core.Assessment;
 using Pegasus.Web.Presentation;
 
 namespace Pegasus.IntegrationTests;
@@ -5,10 +6,10 @@ namespace Pegasus.IntegrationTests;
 public sealed class GlassWaitingCopyTests
 {
     [Fact]
-    public void WaitingAndGiveUpCopyIsApproved()
+    public void WaitingShowsTheOperatorsWords()
     {
-        Assert.DoesNotContain("TODO", CaseWorkspaceLabels.GlassSession.AwaitingGlassLabel, StringComparison.Ordinal);
-        Assert.DoesNotContain("TODO", CaseWorkspaceLabels.GlassSession.AwaitingGlassNotice, StringComparison.Ordinal);
-        Assert.DoesNotContain("TODO", CaseWorkspaceLabels.GlassSession.GlassWaitExpiredNotice, StringComparison.Ordinal);
+        Assert.Equal("Waiting for Glass's", CaseWorkspaceLabels.GlassSession.StateLabel(GlassRepairEstimateSessionState.AwaitingGlass));
+        Assert.Equal("Glass's has not sent the estimate yet. Pegasus tries again every 5 minutes for 2 hours.",
+            CaseWorkspaceLabels.GlassSession.OutcomeMessage(GlassRepairEstimateSessionState.AwaitingGlass));
     }
 }
