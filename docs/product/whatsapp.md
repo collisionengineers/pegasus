@@ -85,7 +85,8 @@ minute from one address.
   its hash in the intake staging container. A concurrent expiry removes a
   staged file only when no retained message names it after the upload is
   recorded. Pegasus records each successful reader upload, including repeated
-  PUTs, and the number of bytes received.
+  PUTs, and the number of bytes received. If a local staging file is
+  incomplete, a later upload whose bytes match its hash replaces that file.
 
 A chat's files are wanted when a contact link to it is confirmed and the
 setting that receives photos from linked chats is on, or when staff switched
