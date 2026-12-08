@@ -314,11 +314,33 @@ public sealed partial class DetailsModel
         .ThenByDescending(valuation => valuation.RecordedAtUtc)
         .FirstOrDefault();
 
+    /// <summary>
+    /// How the Case's automatic Glass's valuation settled for the work on
+    /// show, read with the section; null while it waits or when there is none.
+    /// </summary>
+    private AutomaticRequestSettlement? automaticGlassesValuation;
+
+    /// <summary>
+    /// Why the automatic Glass's valuation came back empty, for the Glass's
+    /// card to say, as a press of Get valuation would have said it; null once
+    /// a Glass's valuation is recorded or when nothing is to be said (Core's
+    /// <see cref="AutomaticRequestPolicy.ShowsEmptyNotice"/> decides).
+    /// </summary>
+    public AutomaticRequestSettlement? GlassesAutomaticNotice =>
+        automaticGlassesValuation is { } settled
+        && AutomaticRequestPolicy.ShowsEmptyNotice(
+            AutomaticRequestKind.GlassesValuation,
+            settled,
+            holdsValuation: LatestRecorded(ValuationSource.Glasses) is not null)
+            ? settled
+            : null;
+
     /// <summary>The valuation section's reads, applied to the page together.</summary>
     private sealed record ValuationSectionReads(
         IReadOnlyList<CaseValuation> Valuations,
         IReadOnlyList<AppliedValuation> AppliedValuations,
-        IReadOnlyList<ValuationPreset>? Presets);
+        IReadOnlyList<ValuationPreset>? Presets,
+        AutomaticRequestSettlement? AutomaticGlassesValuation);
 
     /// <summary>
     /// Whether this request read the applied valuations, so the report
@@ -347,20 +369,23 @@ public sealed partial class DetailsModel
         CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
-        // Each read opens its own context, so the three start together.
+        // Each read opens its own context, so they start together.
         var valuations = listCaseValuations.ExecuteAsync(caseId, work, cancellationToken);
         var applied = listAppliedValuations.ExecuteAsync(caseId, work, cancellationToken);
         var presets = StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework)
             ? listValuationPresets.ExecuteAsync(actor, cancellationToken)
             : null;
-        await Task.WhenAll(valuations, applied, presets ?? Task.CompletedTask);
-        return new(valuations.Result, applied.Result, presets?.Result);
+        var automatic = automaticRequests.ReadSettledAutomaticAsync(
+            caseId, AutomaticRequestKind.GlassesValuation, work, cancellationToken);
+        await Task.WhenAll(valuations, applied, automatic, presets ?? Task.CompletedTask);
+        return new(valuations.Result, applied.Result, presets?.Result, automatic.Result);
     }
 
     private void ApplyValuationSection(ValuationSectionReads reads)
     {
         Valuations = reads.Valuations;
         AppliedValuations = reads.AppliedValuations;
+        automaticGlassesValuation = reads.AutomaticGlassesValuation;
         appliedValuationsLoaded = true;
         if (reads.Presets is not null)
         {

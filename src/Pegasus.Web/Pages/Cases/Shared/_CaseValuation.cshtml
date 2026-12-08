@@ -177,29 +177,42 @@
                                     data-valuation-url="@GetValuationAction(source)"><span>@ValuationLabels.GetValuation</span></button>
                         </div>
                     }
+                    @{
+                        // Why the automatic Glass's valuation came back empty
+                        // (operator, 8 December 2026) is said in the card's one
+                        // notice, in both modes, until a Glass's valuation is
+                        // recorded: the reason Glass's gave in the refusal's
+                        // words, else the unavailable sentence, as a press of
+                        // Get valuation shows them. A press replaces it as it
+                        // replaces any answer, and a valuation puts it away.
+                        var automatic = source == ValuationSource.Glasses ? Model.GlassesAutomaticNotice : null;
+                        var automaticNotValued = automatic is { Outcome: AutomaticRequestOutcome.NotValued, NotValuedReason: { } automaticReason }
+                            ? ValuationLabels.NotValued(source, automaticReason)
+                            : null;
+                    }
+                    @* The card's own answer to Get valuation (operator-approved
+                       wording, 23 September 2026): standing where no provider is
+                       connected, or shown by script with a refusal's own words.
+                       It becomes an alert only when it shows. *@
+                    @* Two branches, not a conditional attribute: Razor writes
+                       data-valuation-not-connected="" for a null there, and the
+                       script would then keep a connected card's notice standing. *@
+                    @if (editable && !connected)
+                    {
+                        <div class="notice notice--info valuation-card-note" data-valuation-notice data-valuation-not-connected>
+                            <span data-valuation-unavailable hidden="@(automaticNotValued is null ? null : "hidden")">@ValuationLabels.UnavailableLead(source)<button type="button" class="link-button" data-dialog-open="problem-dialog">@ValuationLabels.ReportAProblem</button>.</span>
+                            <span data-valuation-refused hidden="@(automaticNotValued is null ? "hidden" : null)">@automaticNotValued</span>
+                        </div>
+                    }
+                    else if (connected || automatic is not null)
+                    {
+                        <div class="notice @(automaticNotValued is null ? "notice--danger" : "notice--info") valuation-card-note" data-valuation-notice hidden="@(automatic is null ? "hidden" : null)">
+                            <span data-valuation-unavailable hidden="@(automaticNotValued is null ? null : "hidden")">@ValuationLabels.UnavailableLead(source)<button type="button" class="link-button" data-dialog-open="problem-dialog">@ValuationLabels.ReportAProblem</button>.</span>
+                            <span data-valuation-refused hidden="@(automaticNotValued is null ? "hidden" : null)">@automaticNotValued</span>
+                        </div>
+                    }
                     @if (editable)
                     {
-                        @* The card's own answer to Get valuation (operator-approved
-                           wording, 23 September 2026): standing where no provider is
-                           connected, or shown by script with a refusal's own words.
-                           It becomes an alert only when it shows. *@
-                        @* Two branches, not a conditional attribute: Razor writes
-                           data-valuation-not-connected="" for a null there, and the
-                           script would then keep a connected card's notice standing. *@
-                        if (connected)
-                        {
-                            <div class="notice notice--danger valuation-card-note" data-valuation-notice hidden>
-                                <span data-valuation-unavailable>@ValuationLabels.UnavailableLead(source)<button type="button" class="link-button" data-dialog-open="problem-dialog">@ValuationLabels.ReportAProblem</button>.</span>
-                                <span data-valuation-refused hidden></span>
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="notice notice--info valuation-card-note" data-valuation-notice data-valuation-not-connected>
-                                <span data-valuation-unavailable>@ValuationLabels.UnavailableLead(source)<button type="button" class="link-button" data-dialog-open="problem-dialog">@ValuationLabels.ReportAProblem</button>.</span>
-                                <span data-valuation-refused hidden></span>
-                            </div>
-                        }
                         <div class="notice notice--info valuation-card-note" data-valuation-needs-retail hidden>@ValuationLabels.UseNeedsRetail</div>
                     }
                 </div>

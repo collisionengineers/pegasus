@@ -89,6 +89,7 @@ public sealed partial class DetailsModel(
     IListValuationPresets listValuationPresets,
     IListAppliedValuations listAppliedValuations,
     ListCaseMarketResearch listMarketResearch,
+    IAutomaticRequestStore automaticRequests,
     Pegasus.Core.Vehicle.RunVehicleHistoryCheck runVehicleHistoryCheck,
     ILogger<DetailsModel> logger,
     IGetCaseKind getCaseKind,

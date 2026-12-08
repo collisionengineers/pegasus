@@ -1890,6 +1890,196 @@ public sealed partial class CaseValuationSectionWebTests
         Assert.Empty(store.Saves);
     }
 
+    /// <summary>
+    /// An automatic Glass's valuation that came back empty because Glass's
+    /// holds no data for the plate says so in the Glass's card's one notice,
+    /// in the sentence a press of Get valuation gives (operator, 8 December
+    /// 2026), as information and in the refusal's place; no other source's
+    /// card draws a notice while reading.
+    /// </summary>
+    [Fact]
+    public async Task AnAutomaticGlassValuationWithNoDataSaysWhyInTheGlassCardsNotice()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.SetAutomatic(new(AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.NoVehicleData));
+
+        var read = await ReadValuationAsync(store, valuation);
+
+        var (tag, notice) = CardNotice(EntryCard(read, "glasses"));
+        Assert.Contains("class=\"notice notice--info valuation-card-note\"", tag, StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", tag, StringComparison.Ordinal);
+        Assert.Contains(
+            "<span data-valuation-refused>"
+                + CaseWorkspaceLabels.Valuation.NotValued(ValuationSource.Glasses, GuideValuationNotValuedReason.NoVehicleData)
+                + "</span>",
+            WebUtility.HtmlDecode(notice),
+            StringComparison.Ordinal);
+        Assert.Contains("<span data-valuation-unavailable hidden=\"hidden\">", notice, StringComparison.Ordinal);
+        foreach (var (source, _) in GuideSources.Where(guide => !string.Equals(guide.Slug, "glasses", StringComparison.Ordinal)))
+        {
+            Assert.DoesNotContain("data-valuation-notice", EntryCard(read, source), StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A vehicle too old for Glass's says Glass's own age sentence in the card's notice.</summary>
+    [Fact]
+    public async Task AnAutomaticGlassValuationRefusedForAgeSaysTheAgeSentence()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.SetAutomatic(new(AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.VehicleAge));
+
+        var (_, notice) = CardNotice(EntryCard(await ReadValuationAsync(store, valuation), "glasses"));
+
+        Assert.Contains(
+            "<span data-valuation-refused>" + CaseWorkspaceLabels.Valuation.VehicleAgeNotValued + "</span>",
+            WebUtility.HtmlDecode(notice),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An automatic Glass's valuation Glass's could not answer, twice, shows the
+    /// card's notice with its unavailable sentence and Report a problem.
+    /// </summary>
+    [Fact]
+    public async Task AnUnavailableAutomaticGlassValuationSaysSoWithReportAProblem()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.SetAutomatic(new(AutomaticRequestOutcome.Unavailable, null));
+
+        var (tag, notice) = CardNotice(EntryCard(await ReadValuationAsync(store, valuation), "glasses"));
+
+        Assert.Contains("class=\"notice notice--danger valuation-card-note\"", tag, StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", tag, StringComparison.Ordinal);
+        Assert.Contains(
+            "<span data-valuation-unavailable>" + CaseWorkspaceLabels.Valuation.UnavailableLead(ValuationSource.Glasses),
+            WebUtility.HtmlDecode(notice),
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "data-dialog-open=\"problem-dialog\">" + CaseWorkspaceLabels.Valuation.ReportAProblem + "</button>.",
+            notice,
+            StringComparison.Ordinal);
+        Assert.Contains("<span data-valuation-refused hidden=\"hidden\"></span>", notice, StringComparison.Ordinal);
+    }
+
+    /// <summary>The notice goes once a Glass's valuation is recorded on the work.</summary>
+    [Fact]
+    public async Task AnAutomaticGlassNoticeGoesOnceAGlassValuationIsRecorded()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.SetAutomatic(new(AutomaticRequestOutcome.Unavailable, null));
+        valuation.AddGuide(ValuationSource.Glasses, 12_500m, 10_250m);
+
+        var read = await ReadValuationAsync(store, valuation);
+
+        Assert.DoesNotContain("data-valuation-notice", EntryCard(read, "glasses"), StringComparison.Ordinal);
+    }
+
+    /// <summary>A request made for another work than the one on show says nothing here.</summary>
+    [Fact]
+    public async Task AnAutomaticGlassRequestOfAnotherWorkSaysNothing()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.SetAutomatic(
+            new(AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.NoVehicleData), CaseWorkSelector.Primary);
+
+        var read = await ReadValuationAsync(store, valuation);
+
+        Assert.DoesNotContain("data-valuation-notice", EntryCard(read, "glasses"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A request still waiting, its ask again among them, has not settled, so
+    /// the store answers nothing and the card says nothing.
+    /// </summary>
+    [Fact]
+    public async Task AnAutomaticGlassRequestStillWaitingSaysNothing()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+
+        var read = await ReadValuationAsync(store, valuation);
+
+        Assert.DoesNotContain("data-valuation-notice", EntryCard(read, "glasses"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// While editing a card whose source is not connected, its standing notice
+    /// is the card's one notice and already says it is unavailable, once.
+    /// </summary>
+    [Fact]
+    public async Task WhileEditingANotConnectedGlassCardTheUnavailableSentenceIsSaidOnce()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.SetAutomatic(new(AutomaticRequestOutcome.Unavailable, null));
+        using var workspace = await EnterEngineerEditModeAsync(store, valuation.Register);
+
+        var card = EntryCard(
+            await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation"), "glasses");
+
+        var (tag, _) = CardNotice(card);
+        Assert.Contains("data-valuation-not-connected", tag, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(
+            WebUtility.HtmlDecode(card),
+            Regex.Escape(CaseWorkspaceLabels.Valuation.UnavailableLead(ValuationSource.Glasses)),
+            RegexOptions.CultureInvariant));
+    }
+
+    /// <summary>
+    /// While editing a connected Glass's card, the automatic answer is shown
+    /// once at load in the card's own notice, the element Get valuation's
+    /// script writes its answer into, so a press of the same answer replaces
+    /// it rather than standing beside it; the card draws no second notice.
+    /// </summary>
+    [Fact]
+    public async Task WhileEditingAConnectedGlassCardTheAutomaticAnswerIsTheCardsOneNotice()
+    {
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.SetAutomatic(new(AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.NoVehicleData));
+        var sentence = CaseWorkspaceLabels.Valuation.NotValued(ValuationSource.Glasses, GuideValuationNotValuedReason.NoVehicleData);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ICaseDataQueries>(services, store);
+            services.AddSingleton<IGuideValuationProvider>(
+                new NotValuedGuideValuationProvider(ValuationSource.Glasses, GuideValuationNotValuedReason.NoVehicleData));
+        });
+
+        var card = EntryCard(
+            await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation"), "glasses");
+
+        Assert.Contains("data-valuation-get", card, StringComparison.Ordinal);
+        var (tag, notice) = CardNotice(card);
+        Assert.DoesNotContain("hidden", tag, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-valuation-not-connected", tag, StringComparison.Ordinal);
+        Assert.Contains("<span data-valuation-refused>" + sentence + "</span>", WebUtility.HtmlDecode(notice), StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(WebUtility.HtmlDecode(card), Regex.Escape(sentence), RegexOptions.CultureInvariant));
+        Assert.DoesNotContain("data-valuation-automatic", card, StringComparison.Ordinal);
+
+        // A press answers the same sentence, which the script writes into that element.
+        using var response = await PostGetValuationAsync(workspace, ValuationSource.Glasses, "2026-08", asJson: true);
+        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("not_valued", answer.RootElement.GetProperty("status").GetString());
+        Assert.Equal(sentence, answer.RootElement.GetProperty("message").GetString());
+    }
+
+    /// <summary>
+    /// The card's one notice: its opening tag and the whole element. A card
+    /// drawing a second notice element fails here.
+    /// </summary>
+    private static (string Tag, string Element) CardNotice(string card)
+    {
+        var tag = Assert.Single(Regex.Matches(card, "<div[^>]*data-valuation-notice[^>]*>", RegexOptions.CultureInvariant));
+        var end = card.IndexOf("</div>", tag.Index, StringComparison.Ordinal) + "</div>".Length;
+        return (tag.Value, card[tag.Index..end]);
+    }
+
     /// <summary>The scripted Glass's, answering the Case's own 42,000 miles.</summary>
     private static ScriptedGlass ScriptedGlassFor42000Miles()
     {
@@ -2110,6 +2300,7 @@ public sealed partial class CaseValuationSectionWebTests
     private sealed class RecordingValuationSection(Guid caseId) :
         IListCaseValuations,
         IListAppliedValuations,
+        IAutomaticRequestStore,
         IListValuationPresets,
         IAiJobQueries,
         IStartMarketResearch
@@ -2125,11 +2316,16 @@ public sealed partial class CaseValuationSectionWebTests
 
         private AppliedValuation? adopted;
 
+        private AutomaticRequestSettlement? automatic;
+
+        private CaseWorkSelector automaticWork;
+
         /// <summary>Substitutes every port the section reads and posts through.</summary>
         public void Register(IServiceCollection services)
         {
             Substitute<IListCaseValuations>(services, this);
             Substitute<IListAppliedValuations>(services, this);
+            Substitute<IAutomaticRequestStore>(services, this);
             Substitute<IListValuationPresets>(services, this);
             Substitute<IAiJobQueries>(services, this);
             Substitute<IStartMarketResearch>(services, this);
@@ -2164,6 +2360,16 @@ public sealed partial class CaseValuationSectionWebTests
                 "Engineer's Value applied.",
                 "test");
             return adopted;
+        }
+
+        /// <summary>
+        /// How the Case's automatic Glass's request settled, made for the work
+        /// <paramref name="madeFor"/> selects, as the store answers it.
+        /// </summary>
+        public void SetAutomatic(AutomaticRequestSettlement settled, CaseWorkSelector madeFor = CaseWorkSelector.Current)
+        {
+            automatic = settled;
+            automaticWork = madeFor;
         }
 
         public CaseValuation AddGuide(ValuationSource source, decimal retail, decimal? trade)
@@ -2239,6 +2445,51 @@ public sealed partial class CaseValuationSectionWebTests
 
         Task<decimal?> IListAppliedValuations.SuggestedPriorTotalLossAsync(Guid forCase, CaseWorkSelector work, CancellationToken cancellationToken) =>
             Task.FromResult<decimal?>(null);
+
+        Task<AutomaticRequestSettlement?> IAutomaticRequestStore.ReadSettledAutomaticAsync(
+            Guid forCase, AutomaticRequestKind kind, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<AutomaticRequestSettlement?>(
+                forCase == caseId && kind == AutomaticRequestKind.GlassesValuation && work == automaticWork
+                    ? automatic
+                    : null);
+
+        Task<IReadOnlyList<AutomaticRequest>> IAutomaticRequestStore.ListDueAutomaticAsync(
+            DateTimeOffset nowUtc, int maximumItems, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        Task<AutomaticRequestTarget?> IAutomaticRequestStore.ReadAutomaticTargetAsync(
+            Guid forCase, AutomaticRequestKind kind, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        Task IAutomaticRequestStore.DeferAutomaticAsync(
+            Guid workItemId, DateTimeOffset dueAtUtc, bool isReadingWait, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        Task<Guid?> IAutomaticRequestStore.BeginAutomaticAsync(
+            Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        Task IAutomaticRequestStore.AskAgainAutomaticAsync(
+            Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        Task IAutomaticRequestStore.CompleteAutomaticAsync(
+            Guid workItemId,
+            AutomaticRequestOutcome outcome,
+            GuideValuationNotValuedReason? notValuedReason,
+            DateTimeOffset nowUtc,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        Task<bool> IAutomaticRequestStore.RecordAutomaticAsync(
+            Guid forCase,
+            Guid workId,
+            ActionActor actor,
+            string operationKey,
+            ValuationDetails card,
+            DateTimeOffset nowUtc,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<IReadOnlyList<ValuationPreset>> ExecuteAsync(ActionActor actor, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ValuationPreset>>([.. presets]);

@@ -614,6 +614,20 @@ No second paid ask is ever made automatically.
 The information notices carry no Report a problem: nothing is broken. The
 host log names each failure by its code and stage.
 
+The Glass's card also shows the notice its automatic valuation earned, before
+anything is pressed: the sentence above for the reason Glass's gave for not
+valuing, or the unavailable sentence with Report a problem when Glass's could
+not answer twice or was not connected. "The card shows exactly what a press
+of Get valuation would have shown for that reason. The notice goes once a
+Glass's valuation is recorded. No new wording" (operator, 8 December 2026).
+It shows only for a settled request made for the work on show, not while the
+request still waits, and not once that work holds a Glass's valuation. It is
+the card's one notice, the one Get valuation answers in: a press replaces it
+with its own answer, and a valuation fetched puts it away. While editing a
+card whose source is not connected, the standing notice is that notice: it
+already says the source is unavailable, and a reason Glass's gave for not
+valuing takes that sentence's place.
+
 ### Glass's
 
 - Signs in with the Glass's valuation account (one account for the business,
@@ -730,19 +744,31 @@ beside the automatic lookup: one per source per Case, ever.
   report, never holds the request.
 - Beginning the request fixes the work it is for. If that work holds no
   accepted registration and mileage, the request ends as waiting and is not
-  asked.
+  asked. Glass's ask again is for the same work, whichever work is current by
+  then: its facts, whether it already holds a Glass's card, the ask, the card
+  and the settled request are all that work's.
 - Its card is recorded as system work: the Case version advances and the
   edit lease is left standing. The report and an empty VIN follow as they do
   for staff.
 - It is settled unasked for a closed Case, a work that already holds a card
   of that source, a source that has already answered that month's ask, or a
   source not connected on the host.
-- The provider is asked once; whatever it answers settles the request. A
-  vehicle it cannot value, or a provider that cannot answer, records no card
-  and shows no notice. The provider's typed reason for not valuing (no data
-  for the registration, a vehicle too old, a mileage too high or too low, or
-  declined) is stored on the settled request with the work it was made for;
-  any other outcome stores none.
+- The provider is asked once; whatever it answers settles the request. The
+  one exception is Glass's could not answer: that request is asked once more
+  2 minutes later, and whatever the second ask answers settles it ("Retry
+  'unavailable' once", "2 minutes", operator, 8 December 2026). A vehicle the
+  provider cannot value is not asked again, and Brego, Cazana, CAP and
+  Experian are asked once. The ask again waits on the request as any wait
+  does, is marked on it so it is made only once, and spends none of the ten
+  checks for the Case's files. A vehicle it cannot value, or a provider that
+  cannot answer, records no card. The provider's typed reason for not valuing
+  (no data for the registration, a vehicle too old, a mileage too high or too
+  low, or declined) is stored on the settled request with the work it was
+  made for; any other outcome stores none.
+- When the Glass's request settled empty, as not valued or unavailable, the
+  Glass's card of the work it was made for says why, in both modes, as set
+  out in [Notices on the card](#notices-on-the-card). The other sources' cards
+  say nothing of their automatic requests.
 - It never chooses its card as the basis. Any later valuation is Get
   valuation.
 - A Case created while a switch is off never gets that source's request, and

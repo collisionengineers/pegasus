@@ -143,6 +143,9 @@ public sealed class DatabaseLessWebHostTests
                 await services.GetRequiredService<IListAppliedValuations>().ExecuteAsync(caseId, work, none)),
             ("suggested prior total loss", async services =>
                 await services.GetRequiredService<IListAppliedValuations>().SuggestedPriorTotalLossAsync(caseId, work, none)),
+            ("settled automatic Glass's valuation", async services => await services
+                .GetRequiredService<IAutomaticRequestStore>()
+                .ReadSettledAutomaticAsync(caseId, AutomaticRequestKind.GlassesValuation, work, none)),
             ("market research submissions", async services => await services
                 .GetRequiredService<IMarketResearchSubmissionQueries>().ListForCaseAsync(caseId, none)),
             ("valuation presets", async services =>

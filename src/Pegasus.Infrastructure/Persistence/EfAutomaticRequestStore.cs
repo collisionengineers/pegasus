@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -23,6 +24,12 @@ internal sealed class EfAutomaticRequestStore(
     DashboardReaderGate? dashboardReaderGate = null) : IAutomaticRequestStore
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// The code a request waiting for its one ask again carries
+    /// (<see cref="AskAgainAutomaticAsync"/>): the outcome it is asked again for.
+    /// </summary>
+    private const string AskedAgainCode = nameof(AutomaticRequestOutcome.Unavailable);
 
     /// <summary>
     /// Every automatic request's external work kind: the Web host's own work,
@@ -163,14 +170,19 @@ internal sealed class EfAutomaticRequestStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // The work the request is made for is the Case's current work as it
         // starts, which is the work its ask values; the work that is current
-        // when it settles may be another.
-        var caseId = await context.ExternalWorkItems.AsNoTracking()
+        // when it settles may be another. A request asked again keeps the work
+        // its first ask began on.
+        var request = await context.ExternalWorkItems.AsNoTracking()
             .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
-            .Select(item => item.CaseId)
+            .Select(item => new { item.CaseId, item.WorkId, item.FailureCode })
             .SingleOrDefaultAsync(cancellationToken);
-        Guid? workId = caseId is { } id
-            ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
-            : null;
+        Guid? workId = request is null
+            ? null
+            : IsAskedAgain(request.FailureCode) && request.WorkId is { } askedOn
+                ? askedOn
+                : request.CaseId is { } id
+                    ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
+                    : null;
         // Processing is never picked again: if the host stops while the
         // provider answers, the request is not asked a second time.
         var begun = await context.ExternalWorkItems
@@ -185,6 +197,76 @@ internal sealed class EfAutomaticRequestStore(
                     .SetProperty(item => item.DueAtUtc, nowUtc),
                 cancellationToken) == 1;
         return begun ? workId : null;
+    }
+
+    public async Task AskAgainAutomaticAsync(
+        Guid workItemId,
+        DateTimeOffset dueAtUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // The asked request waits again, carrying the outcome it is asked
+        // again for, which no waiting request carries otherwise: the target
+        // read takes it as asked before, so the next ask settles, and the
+        // ask again keeps the work it began on (WorkId is left as it is). Beginning
+        // counted the ask in AttemptCount; it is given back here, so
+        // AttemptCount counts only the waits for the Case's files and the ask
+        // again spends none of ReadingWaitLimit. A settled request is not moved.
+        await context.ExternalWorkItems
+            .Where(item => item.Id == workItemId
+                && WorkKinds.Contains(item.Kind)
+                && item.State == ExternalWorkStatePersistence.Processing)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.State, ExternalWorkStatePersistence.Pending)
+                    .SetProperty(item => item.DueAtUtc, dueAtUtc)
+                    .SetProperty(item => item.FailureCode, AskedAgainCode)
+                    .SetProperty(item => item.AttemptCount, item => item.AttemptCount - 1),
+                cancellationToken);
+    }
+
+    public async Task<AutomaticRequestSettlement?> ReadSettledAutomaticAsync(
+        Guid caseId,
+        AutomaticRequestKind kind,
+        CaseWorkSelector work,
+        CancellationToken cancellationToken)
+    {
+        var operationKey = OperationKey(kind, caseId);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // One seek on the request's unique key, with the selected work in the
+        // same command.
+        var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
+        var settled = await context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.OperationKey == operationKey
+                && item.State == ExternalWorkStatePersistence.Completed
+                && item.WorkId != null
+                && selectedWorkIds.Contains(item.WorkId.Value))
+            .Select(item => new { item.FailureCode, item.FailureReason })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (settled is null)
+        {
+            return null;
+        }
+
+        // A recorded request stores no code; a code this version does not
+        // know (an earlier outcome's) is no settlement it can describe.
+        AutomaticRequestOutcome outcome;
+        if (settled.FailureCode is null)
+        {
+            outcome = AutomaticRequestOutcome.Recorded;
+        }
+        else if (!Enum.TryParse(settled.FailureCode, ignoreCase: false, out outcome)
+            || !Enum.IsDefined(outcome))
+        {
+            return null;
+        }
+
+        GuideValuationNotValuedReason? reason =
+            Enum.TryParse<GuideValuationNotValuedReason>(settled.FailureReason, ignoreCase: false, out var typed)
+            && Enum.IsDefined(typed)
+                ? typed
+                : null;
+        return new(outcome, reason);
     }
 
     public async Task CompleteAutomaticAsync(
@@ -296,18 +378,25 @@ internal sealed class EfAutomaticRequestStore(
             return await HistoryCheckTargetAsync(context, workflow, cancellationToken);
         }
 
-        var target = await SourceTargetAsync(context, workflow, source, cancellationToken);
+        var operationKey = OperationKey(kind, workflow.CaseId);
+        var request = await context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.OperationKey == operationKey)
+            .Select(item => new { item.AttemptCount, item.FailureCode, item.WorkId })
+            .SingleOrDefaultAsync(cancellationToken);
+        // A request asked again is for the work its first ask began on, so
+        // whether it is still needed is read on that work, not the current one.
+        var askedOn = request is not null && IsAskedAgain(request.FailureCode) ? request.WorkId : null;
+        var target = (await SourceTargetAsync(context, workflow, source, cancellationToken, askedOn)) with
+        {
+            AskedBeforeOn = askedOn,
+        };
         // Only a valuation that still asks is held for the Case's files.
         if (!AutomaticRequestPolicy.IsNeeded(target))
         {
             return target;
         }
 
-        var operationKey = OperationKey(kind, workflow.CaseId);
-        var attempts = await context.ExternalWorkItems.AsNoTracking()
-            .Where(item => item.OperationKey == operationKey)
-            .Select(item => item.AttemptCount)
-            .SingleOrDefaultAsync(cancellationToken);
+        var attempts = request?.AttemptCount ?? 0;
         // The files are read only while the wait still counts them: once the
         // ten checks are spent the policy ignores the answer, so it is not asked.
         return target with
@@ -421,6 +510,10 @@ internal sealed class EfAutomaticRequestStore(
             select version.Sha256).ToListAsync(cancellationToken);
         return unread.Exists(hash => hashes.Contains(hash.Trim().ToLowerInvariant()));
     }
+
+    /// <summary>Whether a request's code marks it as waiting for its one ask again.</summary>
+    private static bool IsAskedAgain(string? failureCode) =>
+        string.Equals(failureCode, AskedAgainCode, StringComparison.Ordinal);
 
     /// <summary>A valuation's answer is a card of its source on the current work.</summary>
     private static async Task<AutomaticRequestTarget> SourceTargetAsync(
