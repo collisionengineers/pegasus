@@ -1614,10 +1614,13 @@ public sealed class GlassEstimateEmptySheetParserTests
             Put((28, "Total repair costs"), (520, "£"), (531, totalRepairCosts));
         }
         Put((28, "Additional Fields"));
-        if (includePartIndex) Put((28, "Part index"), (205, "100.000"), (246, "%"));
-        Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
-        Put((259, "manufacturers."));
-        Put((286, "-"), (294, "1"), (304, "-"));
+        if (includePartIndex)
+        {
+            Put((28, "Part index"), (205, "100.000"), (246, "%"));
+            Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
+            Put((259, "manufacturers."));
+            Put((286, "-"), (294, "1"), (304, "-"));
+        }
         return builder.Build();
     }
 }
