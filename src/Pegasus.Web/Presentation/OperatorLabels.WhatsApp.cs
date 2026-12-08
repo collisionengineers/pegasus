@@ -66,6 +66,13 @@ public static partial class OperatorLabels
         public const string FileCollectionOff = "Off";
         public const string Save = "Save";
         public const string FileToCase = "File to Case";
+        public const string FileReadyMediaToCase = "File ready media to Case";
+        public const string StartEditingToFileMedia = "Start editing the Case to file media";
+        public const string ReadyFilesSelectionSingleTemplate = "Files ready to file on {ready} of {selected} selected message.";
+        public const string ReadyFilesSelectionPluralTemplate = "Files ready to file on {ready} of {selected} selected messages.";
+        public const string NoSelectedMessageReadyToFile = "No selected message has a file ready to file.";
+        public const string NoSelectedMessageHadReadyFile = "No selected message had a file ready to file.";
+        public const string UnnamedFile = "File";
         public const string RecordChase = "Record chase";
         public const string OpenQuery = "Open query";
         public const string ContactLinkSaved = "Contact link saved.";
@@ -426,6 +433,92 @@ public static partial class OperatorLabels
 
             var mb = bytes.Value / (1024d * 1024d);
             return string.Create(CultureInfo.InvariantCulture, $"{mb:0.0} MB");
+        }
+
+        public static string ReadyFilesSelectionLine(int readyCount, int selectedCount)
+        {
+            if (readyCount <= 0)
+            {
+                return NoSelectedMessageReadyToFile;
+            }
+
+            var template = selectedCount == 1
+                ? ReadyFilesSelectionSingleTemplate
+                : ReadyFilesSelectionPluralTemplate;
+            return template
+                .Replace("{ready}", readyCount.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                .Replace("{selected}", selectedCount.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+
+        private static string TrimOneTrailingFullStop(string text) =>
+            text.EndsWith('.') ? text[..^1] : text;
+
+        public static string? UnfiledReason(WhatsAppReadyFileOutcome outcome) => outcome.State switch
+        {
+            WhatsAppReadyFileState.WaitingForUpload => WaitingForUpload,
+            WhatsAppReadyFileState.NotOnOfficePc => NotOnOfficePc,
+            WhatsAppReadyFileState.NotCollectedVideo => NotCollectedVideo,
+            WhatsAppReadyFileState.NotCollectedAudio => AudioNotCollected,
+            WhatsAppReadyFileState.NotCollected => NotCollected,
+            WhatsAppReadyFileState.Refused when outcome.Error is { } error => TrimOneTrailingFullStop(CaseLinkErrorText(error)),
+            _ => null
+        };
+
+        public static (string Text, bool IsWarning) LinkAndFileOutcomeNotice(WhatsAppLinkAndFileResult result)
+        {
+            var head = result.Linked == 1
+                ? "Linked 1 message to this Case."
+                : string.Create(CultureInfo.InvariantCulture, $"Linked {result.Linked} messages to this Case.");
+
+            var filedImages = result.Files.Count(file =>
+                file.Target == WhatsAppFileTarget.Image
+                && file.State == WhatsAppReadyFileState.Filed);
+            var filedDocuments = result.Files.Count(file =>
+                file.Target == WhatsAppFileTarget.Document
+                && file.State == WhatsAppReadyFileState.Filed);
+
+            var filedParts = new List<string>(2);
+            if (filedImages > 0)
+            {
+                filedParts.Add(filedImages == 1
+                    ? "1 file filed to Images"
+                    : string.Create(CultureInfo.InvariantCulture, $"{filedImages} files filed to Images"));
+            }
+
+            if (filedDocuments > 0)
+            {
+                filedParts.Add(filedDocuments == 1
+                    ? "1 file filed to Documents"
+                    : string.Create(CultureInfo.InvariantCulture, $"{filedDocuments} files filed to Documents"));
+            }
+
+            var filed = filedParts.Count > 0 ? " " + string.Join(", ", filedParts) + "." : string.Empty;
+
+            var notFiled = new List<string>();
+            foreach (var file in result.Files)
+            {
+                if (UnfiledReason(file) is { } reason)
+                {
+                    var name = string.IsNullOrWhiteSpace(file.FileName) ? UnnamedFile : file.FileName.Trim();
+                    notFiled.Add($"{name} ({reason})");
+                }
+            }
+
+            if (notFiled.Count == 0)
+            {
+                var hasAlreadyFiled = result.Files.Any(file => file.State == WhatsAppReadyFileState.AlreadyFiled);
+                var tail = filed.Length > 0
+                    ? filed
+                    : result.Stop == WhatsAppFilingStop.None && !hasAlreadyFiled
+                        ? " " + NoSelectedMessageHadReadyFile
+                        : string.Empty;
+                return ($"{head}{tail}", false);
+            }
+
+            var count = notFiled.Count == 1
+                ? "1 file was not filed"
+                : string.Create(CultureInfo.InvariantCulture, $"{notFiled.Count} files were not filed");
+            return ($"{head}{filed} {count}: {string.Join(", ", notFiled)}.", true);
         }
 
         public static string CaseLinkErrorText(WhatsAppCaseLinkError error) => error switch

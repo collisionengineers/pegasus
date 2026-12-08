@@ -315,6 +315,12 @@
                           hidden>
                         <input type="hidden" name="caseReference" value="@Model.CaseReference" />
                         <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                        @* v63 letters A, C, E, K: Triage takes no choice; standard open non-Held Cases enable it under an edit lease with the ready-file count line; without a lease or on closed/Held Cases it stays visible, disabled, with its reason. *@
+                        @if (Model.CanFileReadyMedia)
+                        {
+                            <input type="hidden" name="expectedVersion" value="@Model.CaseVersion" />
+                            <input type="hidden" name="editLeaseToken" value="@Model.EditLeaseToken" />
+                        }
                         <div data-wa-selected-inputs></div>
                         <span data-wa-selected-count data-wa-empty-hint="@Wa.SelectMessagesHint">@Wa.SelectMessagesHint</span>
                         <div class="button-row">
@@ -322,6 +328,29 @@
                                 <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg>
                                 <span>@Wa.LinkToCase</span>
                             </button>
+                            @if (!Model.IsTriage)
+                            {
+                                if (Model.CanFileReadyMedia)
+                                {
+                                    <label class="wa-file-choice">
+                                        <input type="checkbox" name="fileReadyMedia" value="true" />
+                                        <span>@Wa.FileReadyMediaToCase</span>
+                                    </label>
+                                    <span class="wa-bulk-hint"
+                                          data-wa-ready-count
+                                          data-wa-ready-none="@Wa.NoSelectedMessageReadyToFile"
+                                          data-wa-ready-one="@Wa.ReadyFilesSelectionSingleTemplate"
+                                          data-wa-ready-many="@Wa.ReadyFilesSelectionPluralTemplate">@Wa.NoSelectedMessageReadyToFile</span>
+                                }
+                                else
+                                {
+                                    <label class="wa-file-choice">
+                                        <input type="checkbox" name="fileReadyMedia" value="true" disabled />
+                                        <span>@Wa.FileReadyMediaToCase</span>
+                                    </label>
+                                    <span class="wa-bulk-hint wa-bulk-hint--gated" data-wa-file-hint>@Wa.StartEditingToFileMedia</span>
+                                }
+                            }
                             <button type="button" class="btn btn--small" data-wa-clear-selection>@Wa.Clear</button>
                         </div>
                     </form>
@@ -334,6 +363,7 @@
                         var isOutbound = msg.FromMe || msg.IsCollisionEngineersSender;
                         var sender = Wa.SenderDisplayName(msg.FromMe, msg.IsCollisionEngineersSender, msg.SenderName, msg.SenderPhone, msg.ChatName);
                         var linkable = canLinkFromFeed && !onThisCase && !msg.Revoked;
+                        var readyToFile = linkable && msg.FileKept && !string.IsNullOrWhiteSpace(msg.MimeType);
                         var contactMarker = Model.ChatContacts.TryGetValue(msg.ChatId, out var chatContacts)
                             ? Wa.ContactMarker(chatContacts)
                             : null;
@@ -353,7 +383,7 @@
                             @if (linkable)
                             {
                                 <span class="wa-msg-tick-wrap">
-                                    <input type="checkbox" class="wa-msg-tick" data-wa-msg-tick="@msg.MessageId" aria-label="Select message from @sender" />
+                                    <input type="checkbox" class="wa-msg-tick" data-wa-msg-tick="@msg.MessageId" data-wa-msg-ready="@(readyToFile ? "true" : "false")" aria-label="Select message from @sender" />
                                 </span>
                             }
                             <div class="wa-case-card">

@@ -459,7 +459,12 @@ else uses it: no report prints it and no workflow depends on it.
 - Documents, Images and Correspondence tabs, all in the page; when WhatsApp is
   configured, a fourth **WhatsApp · N** tab loads linked messages and the
   **All from contact** feed lazily, each message with its delivery, edit and
-  reaction marks as on the WhatsApp page ([whatsapp](whatsapp.md)). Add evidence
+  reaction marks as on the WhatsApp page; on a non-archived standard Case, that
+  feed's **Link to Case** carries an unticked **File ready media to Case**
+  choice (tickable while editing an open, non-Held Case, with a ready-file
+  count line and outcome notice; shown disabled without an edit session or on a
+  closed or Held Case; omitted on Triage;
+  [whatsapp](whatsapp.md)). Add evidence
   opens Upload for this Case ([intake](intake.md)).
 - Documents, while editing: remove; Change type (type and reason, posted at
   once under the session's lease); Mark as original report on an Audit

@@ -356,6 +356,36 @@ what they made.
   a WebP picture) is filed as a document. A file name the Case's document store
   would refuse (over 255 characters, a path, a control character) is replaced
   by the generated one.
+- **File ready media to Case** with **Link to Case** in **All from contact**:
+  an unticked choice beside **Link to Case** on every non-archived standard
+  Case. While an open, non-Held Case is being edited under its edit lease, the
+  choice can be ticked, and a line beside it counts ready files on the
+  selection (**Files ready to file on 1 of 1 selected message.** when one
+  message is selected, **Files ready to file on {ready} of {selected} selected
+  messages.** otherwise, or **No selected message has a file ready to file.**
+  when none is ready or none is selected). Ticked, linking the ticked messages
+  also files
+  each one's held file once, as **File to Case** files it, under the same edit
+  lease (because a member of staff's write ends that lease, it is claimed again
+  between files, as the holder's next write would claim it; if the Case becomes
+  closed, Held, or archived before the next file, earlier filings stand and the
+  rest are not tried). Already-filed messages are left as they are. The outcome
+  notice reads **Linked {n} message(s) to this Case.** followed by **{n}
+  file(s) filed to Images** and/or **{n} file(s) filed to Documents.** when
+  files were filed; when any selected file could not be filed (waiting for
+  upload, not on office PC, video, audio, not collected, or a filing refusal),
+  a warning notice adds **{n} file(s) was/were not filed: {name} ({reason}).**
+  using each file's existing media state word or the existing **File to Case**
+  refusal text (text-only and revoked messages are not listed); when ticked
+  with no ready or unfiled files, the notice adds **No selected message had a
+  file ready to file.**. Without an edit session, or on a closed or Held Case
+  (even while holding an edit lease), the choice stays visible and cannot be
+  ticked, with **Start editing the Case to file media** beside it, while **Link
+  to Case** still works. If the edit session ended before submit or mid-batch,
+  the messages are still linked, any files already filed are reported (untried
+  files are not listed), and **Start editing the Case to perform this action.**
+  shows. A Triage Case shows no choice, and the choice is not offered on
+  `/WhatsApp`.
 - **Chase** and **Query**: a chase recorded, or a query opened, from the
   message goes through the Case's own chase and query with the channel
   WhatsApp, and is kept on the link. A message's link keeps one of each.
@@ -474,7 +504,14 @@ from the contact of the chats its messages stand linked from.
   from contact**,
   **Select** shows a tick beside each message not on the Case, and the bar's
   **Link to Case** links every ticked message at once; a message already on
-  the Case, or a deleted one, takes no tick.
+  the Case, or a deleted one, takes no tick. On a non-archived standard Case,
+  an unticked **File ready media to Case** choice stands beside **Link to
+  Case**: tickable while editing an open, non-Held Case with a live ready-file
+  count line and an outcome notice naming what was filed and any unfiled file
+  with its state or refusal reason, and visible but disabled with **Start
+  editing the Case to file media** beside it without an edit session or on a
+  closed or Held Case (a Triage Case shows no choice;
+  [Work from a message](#work-from-a-message)).
   Where no reader is current, the tab shows the reader's state as a notice
   above the tabs, with the words Administration › Integrations uses. **Open in
   WhatsApp** opens the

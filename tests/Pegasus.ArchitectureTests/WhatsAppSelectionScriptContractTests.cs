@@ -62,6 +62,46 @@ public sealed class WhatsAppSelectionScriptContractTests
         Assert.Contains("data-wa-clear-selection", markup, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void CaseFeedBulkBarUpdatesReadyFilesCountLineWithV63Wording()
+    {
+        var script = Script("whatsapp.js");
+        var update = FunctionBody(script, "  function updateSelectionUi() {", "  }");
+
+        Assert.Contains("const readyEl = bar.querySelector('[data-wa-ready-count]');", update, StringComparison.Ordinal);
+        Assert.Contains("const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;", update, StringComparison.Ordinal);
+        Assert.Contains("const template = selectedCount === 1", update, StringComparison.Ordinal);
+        Assert.Contains("? (readyEl.dataset.waReadyOne || '')", update, StringComparison.Ordinal);
+        Assert.Contains(": (readyEl.dataset.waReadyMany || '');", update, StringComparison.Ordinal);
+        Assert.Contains(".replace('{ready}', String(readyCount))", update, StringComparison.Ordinal);
+        Assert.Contains(".replace('{selected}', String(selectedCount));", update, StringComparison.Ordinal);
+        Assert.Contains("readyEl.textContent = readyEl.dataset.waReadyNone || '';", update, StringComparison.Ordinal);
+
+        var toggleStart = script.IndexOf("if (t.closest('[data-wa-select-toggle]')) {", StringComparison.Ordinal);
+        var toggleEnd = script.IndexOf("return;\n    }", toggleStart, StringComparison.Ordinal);
+        Assert.True(toggleStart >= 0 && toggleEnd > toggleStart, "whatsapp.js must handle [data-wa-select-toggle].");
+        Assert.Contains(
+            "document.querySelectorAll('[data-wa-bulk-bar] [name=\"fileReadyMedia\"]:checked').forEach((cb) => { cb.checked = false; });",
+            script[toggleStart..toggleEnd],
+            StringComparison.Ordinal);
+
+        var clearStart = script.IndexOf("if (t.closest('[data-wa-clear-selection]')) {", StringComparison.Ordinal);
+        var clearEnd = script.IndexOf("return;\n    }", clearStart, StringComparison.Ordinal);
+        Assert.True(clearStart >= 0 && clearEnd > clearStart, "whatsapp.js must handle [data-wa-clear-selection].");
+        Assert.Contains(
+            "document.querySelectorAll('[data-wa-bulk-bar] [name=\"fileReadyMedia\"]:checked').forEach((cb) => { cb.checked = false; });",
+            script[clearStart..clearEnd],
+            StringComparison.Ordinal);
+
+        var caseMarkup = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "Pages", "Cases", "Shared", "_CaseWhatsApp.cshtml"));
+        Assert.Contains("data-wa-ready-count", caseMarkup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-ready-none=\"@Wa.NoSelectedMessageReadyToFile\"", caseMarkup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-ready-one=\"@Wa.ReadyFilesSelectionSingleTemplate\"", caseMarkup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-ready-many=\"@Wa.ReadyFilesSelectionPluralTemplate\"", caseMarkup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-msg-ready=\"@(readyToFile ? \"true\" : \"false\")\"", caseMarkup, StringComparison.Ordinal);
+    }
+
     private static string FunctionBody(string script, string header, string closing)
     {
         var start = script.IndexOf(header, StringComparison.Ordinal);
