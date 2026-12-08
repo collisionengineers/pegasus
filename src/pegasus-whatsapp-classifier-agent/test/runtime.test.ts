@@ -30,7 +30,7 @@ import {
   reviewedAt,
 } from "../src/reviewed.js";
 import { collectWindowBatch, runWhatsAppClassifier } from "../src/run.js";
-import { newOutcomes } from "../src/runs.js";
+import { exitCodeForOutcome, newOutcomes } from "../src/runs.js";
 import { createWhatsAppClassifierTools } from "../src/tools.js";
 
 function loadSyntheticFixture(): ReplayFixture {
@@ -282,6 +282,7 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       assert.equal(pegasus.runRecords[0]?.facts.source, "whatsapp");
       assert.equal(pegasus.runRecords[0]?.facts.dryRun, true);
       assert.equal(pegasus.runRecords[1]?.result?.outcome, "success");
+      assert.equal(pegasus.runRecords[1]?.result?.awaitingDecision, 0);
       assert.ok(drySummary.runLogPath);
 
       // Even if a dry_run record is present on disk, live mode MUST ignore it and never suppress writes.
@@ -635,6 +636,7 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       });
       assert.equal(emptyRes.outcome, "nothing eligible");
       assert.equal(emptyPegasus.runRecords[1]?.result?.outcome, "nothing eligible");
+      assert.equal(emptyPegasus.runRecords[1]?.result?.awaitingDecision, 0);
 
       // 2. Budget limit -> "error_max_budget_usd".
       const budgetPegasus = new FixtureWhatsAppPegasus(fixture);
@@ -695,7 +697,11 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
         },
       ]);
       const hydrationRes = await runWhatsAppClassifier({
-        config: testConfig({ dryRun: false, runLogDir: dir }),
+        config: testConfig({
+          dryRun: false,
+          runLogDir: dir,
+          reviewedFile: join(dir, "hydration-reviewed.json"),
+        }),
         pegasus: hydrationStream,
         runAgentFn: async () => {
           throw new Error("Should not call model when all windows failed hydration");
@@ -703,11 +709,29 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       });
       assert.match(hydrationRes.outcome, /^failed:/);
       assert.equal(hydrationRes.failed, 1);
+      assert.equal(hydrationStream.runRecords[1]?.result?.awaitingDecision, 0);
       assert.equal(hydrationStream.runRecords[1]?.result?.items.length, 1);
       assert.equal(hydrationStream.runRecords[1]?.result?.items[0]?.action, "failed");
       assert.match(hydrationStream.runRecords[1]?.result?.items[0]?.refusal ?? "", /PDF text unavailable/i);
 
-      // 5. FileReviewedStore cursor & live record round-trip.
+      // 5. Live write mode without reviewedFile or injected ReviewedStore is refused so cursor is never lost.
+      await assert.rejects(
+        () => runWhatsAppClassifier({
+          config: testConfig({ dryRun: false, reviewedFile: undefined, runLogDir: dir }),
+          pegasus: new FixtureWhatsAppPegasus(fixture),
+        }),
+        /WA_CLASSIFIER_REVIEWED_FILE/i,
+      );
+
+      // 6. CLI exit code mapping: non-zero on failed/unavailable outcomes including "pegasus unavailable".
+      for (const okOutcome of ["success", "nothing eligible", "nothing eligible: candidates hidden", "error_max_turns", "error_max_budget_usd"]) {
+        assert.equal(exitCodeForOutcome(okOutcome), 0, `Expected exit 0 for ${okOutcome}`);
+      }
+      for (const failOutcome of ["pegasus unavailable", "failed: Model API 500", "failed: window evidence unavailable", "error", "no result"]) {
+        assert.equal(exitCodeForOutcome(failOutcome), 1, `Expected exit 1 for ${failOutcome}`);
+      }
+
+      // 7. FileReviewedStore cursor & live record round-trip.
       const store = new FileReviewedStore(join(dir, "reviewed.json"));
       await store.set("M-1", reviewedAt("fp-1"));
       await store.setCursor({ beforeUtc: "2026-12-05T10:00:00Z", beforeId: "m-1" });

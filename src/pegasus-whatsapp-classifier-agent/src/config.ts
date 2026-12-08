@@ -17,6 +17,8 @@ export const MaximumBatchWindows = 50;
 export const DefaultScanPages = 10;
 export const MaximumScanPages = 50;
 export const DefaultMaxBudgetUsd = 2;
+export const DefaultReviewedFile = "./reviewed-whatsapp.json";
+export const DefaultRunLogDir = "./run-logs";
 
 export interface WhatsAppClassifierConfig {
   anthropicApiKey: string;
@@ -150,7 +152,7 @@ export function readWhatsAppConfig(
     batch: Math.floor(boundedPositive(env, "WA_CLASSIFIER_BATCH", DefaultBatchWindows, MaximumBatchWindows)),
     scanPages: Math.floor(boundedPositive(env, "WA_CLASSIFIER_SCAN_PAGES", DefaultScanPages, MaximumScanPages)),
     maxBudgetUsd: boundedPositive(env, "WA_CLASSIFIER_MAX_BUDGET_USD", DefaultMaxBudgetUsd, 25),
-    reviewedFile: env.WA_CLASSIFIER_REVIEWED_FILE?.trim() || undefined,
-    runLogDir: env.WA_CLASSIFIER_RUN_LOG_DIR?.trim() || undefined,
+    reviewedFile: env.WA_CLASSIFIER_REVIEWED_FILE?.trim() || DefaultReviewedFile,
+    runLogDir: env.WA_CLASSIFIER_RUN_LOG_DIR?.trim() || DefaultRunLogDir,
   };
 }

@@ -411,7 +411,6 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
 
     const effectiveLimit = Math.max(1, limit);
     const summaries: WhatsAppWindowSummary[] = [];
-    let eligibleObservedOnPage = 0;
 
     for (let index = 0; index < raw.messages.length; index++) {
       const row = assertValidMessageRow(raw.messages[index], `pegasus_whatsapp_message_list.messages[${index}]`);
@@ -441,7 +440,6 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
         continue;
       }
 
-      eligibleObservedOnPage++;
       const windowId = `wa:${row.messageId}`;
       const anchorCursor = { beforeUtc: row.timestampUtc, beforeId: row.messageId };
       const anchorFingerprint = messageFingerprint({
@@ -477,7 +475,8 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       if (summaries.length >= effectiveLimit && index < raw.messages.length - 1) {
         return {
           items: summaries,
-          awaitingDecisionCount: eligibleObservedOnPage,
+          // Pegasus WhatsApp list does not report a backlog total; #2523 specifies 0 for WhatsApp.
+          awaitingDecisionCount: 0,
           nextCursor: anchorCursor,
         };
       }
@@ -485,7 +484,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
 
     return {
       items: summaries,
-      awaitingDecisionCount: eligibleObservedOnPage,
+      awaitingDecisionCount: 0,
       nextCursor: serverNext,
     };
   }

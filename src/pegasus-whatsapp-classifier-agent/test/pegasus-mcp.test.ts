@@ -310,6 +310,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     const page = await client.listEligibleWindows(10);
     // One anchor per eligible non-excluded undecided row (Private and album filtered out).
     assert.equal(page.items.length, 2);
+    assert.equal(page.awaitingDecisionCount, 0);
     assert.equal(page.items[0]?.windowId, `wa:${msgPdf}`);
     assert.equal(page.items[1]?.windowId, `wa:${msgImg}`);
     assert.deepEqual(page.items[0]?.anchorCursor, { beforeUtc: "2026-12-05T10:01:00+00:00", beforeId: msgPdf });

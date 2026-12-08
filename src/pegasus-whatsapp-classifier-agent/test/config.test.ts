@@ -4,6 +4,8 @@ import {
   assertSameTestOrigin,
   assertTestEndpointUrl,
   AuthorizedHostedTestOrigin,
+  DefaultReviewedFile,
+  DefaultRunLogDir,
   readWhatsAppConfig,
 } from "../src/config.js";
 
@@ -54,10 +56,12 @@ describe("test-instance-only config guardrails", () => {
     );
   });
 
-  it("defaults to dryRun=true and requires explicit double opt-in for test writes", () => {
+  it("defaults to dryRun=true with durable runLogDir and reviewedFile paths and requires explicit double opt-in for test writes", () => {
     const def = readWhatsAppConfig(baseEnv());
     assert.equal(def.dryRun, true);
     assert.equal(def.batch, 10);
+    assert.equal(def.reviewedFile, DefaultReviewedFile);
+    assert.equal(def.runLogDir, DefaultRunLogDir);
 
     // Dry run false without explicit opt-in is refused.
     assert.throws(

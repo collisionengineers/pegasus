@@ -28,9 +28,9 @@ Sibling package to `src/pegasus-classifier-agent` for `#2507`. **Test-instance-o
    ```bash
    npm run build && npm start
    ```
-   Reads live undecided windows, invokes the model, records open/close runs to `pegasus_classifier_run_record` (`source: "whatsapp"`, `dryRun: true`) and writes a local JSON log if `WA_CLASSIFIER_RUN_LOG_DIR` is set.
+   Reads live undecided windows, invokes the model, records open/close runs to `pegasus_classifier_run_record` (`source: "whatsapp"`, `dryRun: true`, `awaitingDecision: 0`), and writes a durable local JSON run log under `WA_CLASSIFIER_RUN_LOG_DIR` (defaults to `./run-logs`, including on disconnected/unavailable runs). Any failed or unavailable outcome exits with status `1`.
 4. **Test-instance write mode (only after operator accepts replay + dry-run evidence):**
-   Explicitly set BOTH `WA_CLASSIFIER_DRY_RUN=false` AND `WA_CLASSIFIER_ENABLE_TEST_WRITES=true`, keep `WA_CLASSIFIER_BATCH` bounded (default `10`), and run `npm start`.
+   Explicitly set BOTH `WA_CLASSIFIER_DRY_RUN=false` AND `WA_CLASSIFIER_ENABLE_TEST_WRITES=true`, keep `WA_CLASSIFIER_BATCH` bounded (default `10`), and run `npm start`. Repeating write sweeps persist their resumable scan cursor and reviewed fingerprints in `WA_CLASSIFIER_REVIEWED_FILE` (defaults to `./reviewed-whatsapp.json`; required for live writes).
 
 ## Stop / disable procedure
 

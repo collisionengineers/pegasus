@@ -358,13 +358,16 @@ export async function runWhatsAppClassifier(
 
   // Dry runs ALWAYS use an isolated in-memory reviewed store so a dry run can
   // never read, overwrite, or suppress subsequent live write sweeps.
-  const liveReviewed: ReviewedStore = options.reviewed
-    ?? (config.reviewedFile
-      ? new FileReviewedStore(config.reviewedFile)
-      : new MemoryReviewedStore());
+  // Live write sweeps require a durable reviewedFile (or an injected ReviewedStore)
+  // so the resumable cursor and reviewed fingerprints are never lost between ticks.
+  if (!config.dryRun && options.reviewed === undefined && !config.reviewedFile) {
+    throw new Error(
+      "Live write mode (dryRun=false) requires WA_CLASSIFIER_REVIEWED_FILE (or an injected ReviewedStore) to persist the resumable scan cursor and reviewed state.",
+    );
+  }
   const activeReviewed: ReviewedStore = config.dryRun
     ? new MemoryReviewedStore()
-    : liveReviewed;
+    : (options.reviewed ?? new FileReviewedStore(config.reviewedFile!));
 
   const ownedClient = options.pegasus === undefined;
   const pegasus = options.pegasus ?? new PegasusWhatsAppClient(config);
@@ -465,8 +468,8 @@ export async function runWhatsAppClassifier(
         if (!config.dryRun) {
           await activeReviewed.setCursor?.(collected.nextCursor);
         }
-        // Aligned with ClassifierRunPolicy.OutcomeOf("nothing eligible") -> NothingToDo.
-        ending = emptyRun("nothing eligible", collected.awaitingDecisionCount);
+        // Aligned with #2523 ClassifierRunPolicy.OutcomeOf("nothing eligible") and awaitingDecision = 0 for WhatsApp.
+        ending = emptyRun("nothing eligible", 0);
       } else if (eligibleWindows === 0 && failedHydrationTargets.length > 0) {
         const setAside = config.dryRun
           ? new Set<string>()
@@ -485,7 +488,7 @@ export async function runWhatsAppClassifier(
         ending = {
           outcome: "failed: window evidence unavailable",
           eligible: allRunTargets.length,
-          awaitingDecision: collected.awaitingDecisionCount,
+          awaitingDecision: 0,
           candidatesHidden: false,
           hiddenRuns: 0,
           verdicts: 0,
@@ -540,7 +543,8 @@ export async function runWhatsAppClassifier(
         ending = {
           outcome: normalizedOutcome,
           eligible: allRunTargets.length,
-          awaitingDecision: collected.awaitingDecisionCount,
+          // #2523 specifies awaitingDecision = 0 for WhatsApp runs (message_list has no total backlog count).
+          awaitingDecision: 0,
           candidatesHidden: false,
           hiddenRuns: 0,
           verdicts: outcomes.verdicts.size,
