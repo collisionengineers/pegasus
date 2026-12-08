@@ -197,8 +197,11 @@ past retention with it and the system never links it again.
   Automation. A standing link made before revocation can still be unlinked.
   If a Link or Mark selection includes deleted messages, the other messages
   are processed and the notice reports **Left unchanged: 1 message deleted.**
-  (or **Left unchanged: {n} messages deleted.**). Mark combines other skipped
-  messages in one clause, for example **Marked 2 messages as No Case needed.
+  (or **Left unchanged: {n} messages deleted.**). For example, Link reports
+  **Linked to QDOS26214. Left unchanged: 1 message deleted.** Mark reports
+  **Marked 2 messages as No Case needed. Left unchanged: 1 message deleted.**
+  Mark combines other skipped messages in one clause, for example
+  **Marked 2 messages as No Case needed.
   Left unchanged: 1 stands linked to a Case, 1 message deleted.** A selection
   consisting only of deleted messages receives the existing action-not-applied
   notice. On the Case, a skipped deleted message has no ready file to file.
