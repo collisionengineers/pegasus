@@ -39,6 +39,7 @@ export const IneligibleMessageTypes: ReadonlySet<string> = new Set([
   "gp2",
   "groups_v4_invite",
   "interactive",
+  "message_history_notice",
   "notification",
   "notification_template",
   "pinned_message",

@@ -93,7 +93,7 @@ describe("guardrails", () => {
   });
 
   it("excludes non-content WhatsApp system message types and album containers (Lead Q3)", () => {
-    for (const type of ["album", "call_log", "e2e_notification", "gp2", "interactive", "unknown", "notification_template", "pinned_message"]) {
+    for (const type of ["album", "call_log", "e2e_notification", "gp2", "interactive", "message_history_notice", "unknown", "notification_template", "pinned_message"]) {
       assert.equal(isIneligibleMessageType(type), true, `Expected ${type} to be ineligible`);
       const res = checkMessageEligibility("Business", makeMessage({ messageType: type }));
       assert.equal(res.ok, false);
