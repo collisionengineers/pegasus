@@ -330,6 +330,8 @@ public static partial class OperatorLabels
         // What the Principal's reports are called, filed and sent.
         public const string InspectionReportName = "Inspection report name";
         public const string AuditReportName = "Audit report name";
+        /// <summary>A standalone Audit's second Audit report, its ap. report (operator, 8 December 2026).</summary>
+        public const string SecondAuditReportName = "Second Audit report name";
         public const string ReportNameFirst = "First send";
         public const string ReportNameResend = "Re-send";
         /// <summary>An Audit's initial report, before the repairer's invoice (operator, 2 December 2026).</summary>
@@ -341,8 +343,14 @@ public static partial class OperatorLabels
         public const string ReportNameInitialStandard = "{CASE REF} {REG} {OUTCOME} initial report";
 
         /// <summary>A report name the save refused, naming the report it is for.</summary>
-        public static string ReportNameRefused(bool auditReport, Pegasus.Core.Reports.ReportNamesRule rule) =>
-            (auditReport ? AuditReportName : InspectionReportName) + rule switch
+        public static string ReportNameRefused(Pegasus.Core.Reports.ReportNameGroup group, Pegasus.Core.Reports.ReportNamesRule rule) =>
+            group switch
+            {
+                Pegasus.Core.Reports.ReportNameGroup.Inspection => InspectionReportName,
+                Pegasus.Core.Reports.ReportNameGroup.Audit => AuditReportName,
+                Pegasus.Core.Reports.ReportNameGroup.SecondAudit => SecondAuditReportName,
+                _ => throw new ArgumentOutOfRangeException(nameof(group))
+            } + rule switch
             {
                 Pegasus.Core.Reports.ReportNamesRule.TooLong => ": too long to name a file.",
                 _ => ": use only {REG}, {CASE REF} and {OUTCOME}.",
