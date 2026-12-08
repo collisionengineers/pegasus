@@ -24,6 +24,7 @@ public sealed class AutomationWhatsAppIngressTests
 
     private static readonly string[] WhatsAppTools =
     [
+        "pegasus_classifier_run_record",
         "pegasus_whatsapp_chat_get",
         "pegasus_whatsapp_chat_list",
         "pegasus_whatsapp_link_case",
@@ -95,6 +96,7 @@ public sealed class AutomationWhatsAppIngressTests
         using var document = await ReadJsonRpcAsync(list);
         var tools = document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToList();
 
+        // The classifier's run record is reached from this scope too (the mail classifier's own as well).
         Assert.Equal(
             WhatsAppTools,
             tools.Select(tool => tool.GetProperty("name").GetString()!).OrderBy(name => name, StringComparer.Ordinal).ToArray());

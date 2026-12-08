@@ -98,6 +98,12 @@ public sealed class ClassifierRunsTests
     [InlineData("failed: no verdicts", ClassifierRunOutcome.Failed)]
     [InlineData("error_during_execution", ClassifierRunOutcome.Failed)]
     [InlineData("something new", ClassifierRunOutcome.Failed)]
+    // The wire contract both classifiers send: a run the WhatsApp classifier might name its own way reads as a failure.
+    [InlineData("completed", ClassifierRunOutcome.Failed)]
+    [InlineData("nothing_to_do", ClassifierRunOutcome.Failed)]
+    [InlineData("cut_short", ClassifierRunOutcome.Failed)]
+    [InlineData("max_turns", ClassifierRunOutcome.Failed)]
+    [InlineData("error_max_turns ", ClassifierRunOutcome.CutShort)]
     public void AnOutcomeIsReadFromWhatTheClassifierReportsAndAnUnknownOneIsAFailure(string outcome, ClassifierRunOutcome expected) =>
         Assert.Equal(expected, ClassifierRunPolicy.OutcomeOf(outcome));
 
@@ -291,6 +297,44 @@ public sealed class ClassifierRunsTests
         await List(store, live).GetAsync(
             administrator, ClassifierRunEnvironment.Test, ClassifierRunEnvironment.Live, runId, new DateOnly(2031, 5, 6), CancellationToken.None);
         Assert.Equal((runId, new DateOnly(2031, 5, 6)), live.Detail);
+    }
+
+    [Fact]
+    public async Task ARunKeepsItsSourceRefusesAnUnknownOneAndCountsAMarkAsAnAct()
+    {
+        var store = new Store();
+        ClassifierRunItem[] items =
+        [
+            Item(ClassifierRunAction.Marked) with { Category = "NoCaseNeeded" },
+            Item(ClassifierRunAction.Left)
+        ];
+
+        await Record(store).ExecuteAsync(
+            new(
+                Guid.NewGuid(),
+                ActionActor.Automation("pegasus-automation"),
+                "mcp:run-close:w1",
+                Facts with { Source = ClassifierRunSource.WhatsApp },
+                Result("success", items)),
+            CancellationToken.None);
+
+        var closed = Assert.IsType<ClassifierRunClosing>(store.Closed);
+        Assert.Equal(ClassifierRunSource.WhatsApp, closed.Facts.Source);
+        Assert.Equal(1, closed.Acted);
+        Assert.Equal("marked", ClassifierRunPolicy.WireName(ClassifierRunAction.Marked));
+        Assert.Equal(ClassifierRunAction.Marked, ClassifierRunPolicy.ActionFromWire("marked"));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Record(store).ExecuteAsync(
+            new(
+                Guid.NewGuid(),
+                ActionActor.Automation("pegasus-automation"),
+                "mcp:run-open:w2",
+                Facts with { Source = (ClassifierRunSource)9 },
+                null),
+            CancellationToken.None));
+        Assert.Equal(ClassifierRunSource.WhatsApp, ClassifierRunPolicy.SourceFromWire(" WhatsApp "));
+        Assert.Null(ClassifierRunPolicy.SourceFromWire("phone"));
+        Assert.Null(ClassifierRunPolicy.SourceFromWire(null));
     }
 
     [Fact]
