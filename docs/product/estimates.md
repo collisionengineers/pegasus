@@ -253,11 +253,16 @@ estimate.
 
 Both routes land the same spec.
 
-- The sheet's rows come from its operation sections (Body, Mechanical,
+- A sheet with priced rows uses its operation sections (Body, Mechanical,
   Electrical, Auxiliary work, Upholstery, Dent repair, Mechatronics, Special
   work; at least one), Paint (required) and Additional costs, with included
   operations, guide codes, unambiguous part numbers, notes and printed
-  amounts. An unknown summary row refuses the import.
+  amounts. An unknown summary row refuses the import. An empty sheet with no
+  section rows and zero totals, ending its Summary with `Total repair costs`
+  at zero, is read as empty and refused by the session as carrying no estimate
+  (`glass.export.empty`). A non-zero `Total repair costs`, or that row beside
+  section rows, is still refused. `Additional Fields` and `Part index` are
+  accepted only in the empty layout.
 - Sheet labour hours are already net of overlap and are not reduced again by
   the XML's gross-time rule. The sheet's time unit (`1 Hour` or N work units
   to the hour) converts every printed time to hours; the XML's `TimeUnit`
@@ -280,7 +285,10 @@ Both routes land the same spec.
 - A part's side prints after its description, `(L)` or `(R)`.
 - A guide time or price the engineer changed in Glass's, Glass's reason for
   it (XML only), and a row's annotations and selected criteria are the line's
-  note.
+  note. Each distinct selected criterion appears once in the XML note, in
+  first-seen order. A line note from XML or the calculation sheet longer than
+  500 characters is cut at 500 for the line, without splitting a surrogate
+  pair; its full text remains in the kept XML or sheet PDF.
 - Every operation lands from one table both routes share. An Old for New
   position (the sheet's `RN`, Renew) is a new part at the price and hours
   Glass's exports, which are already net of the deduction; its note is the
@@ -321,6 +329,10 @@ Both routes land the same spec.
 - A non-zero discount, surcharge, small-material, sourcing, disposal or
   environmental fee the XML prints is noted on the first line with room,
   beside Glass's net. It changes no line and no total.
+- An XML export's PDF attachment with a missing or blank `Document` is treated
+  as absent: its estimate lines import and no calculation sheet is filed for
+  that estimate. Other attachment types and unreadable attachments still
+  refuse the export.
 - The source's rates select the labour-rate card only for a new spec
   ([Labour rate](#labour-rate)); its VAT never sets the repairer's VAT
   status.

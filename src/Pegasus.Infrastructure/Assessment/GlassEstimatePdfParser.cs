@@ -12,8 +12,9 @@ namespace Pegasus.Infrastructure.Assessment;
 /// A sheet prints any of the operation sections Glass's defines (Body,
 /// Mechanical, Electrical, Auxiliary work, Upholstery, Dent repair,
 /// Mechatronics, Special work), each in the Body column layout, then Paint,
-/// then Additional costs; at least one operation section and Paint are
-/// required, and every section a sheet prints must reconcile.
+/// then Additional costs; a priced sheet needs at least one operation section
+/// and Paint, and every section a sheet prints must reconcile. Glass's empty
+/// sheet layout is accepted only with its zero summary and complete identity.
 /// Every printed operation code lands as <see cref="GlassOperations"/> maps
 /// it, the same table the XML reader maps its repair kind with: RP and RN are
 /// a new part, Auxiliary work (EC) and Additional costs (EC) are Specialist,
@@ -187,6 +188,9 @@ internal static class GlassEstimatePdfParser
         private string? registration, vin, date, database, typeNumber, mileage;
         private decimal? unitDivisor;
         private bool pounds;
+        private bool emptyEstimate;
+        private bool emptyAdditionalFields;
+        private bool emptyPartIndex;
         private decimal? totalHours, totalLabour, totalMaterial, net, vat, vatPercent, gross, partsTotal;
         private string? positionDescription;
         private string? positionCodes;
@@ -394,6 +398,26 @@ internal static class GlassEstimatePdfParser
 
         private void ReadSummary(VisualRow row, string text)
         {
+            if (emptyEstimate && text.StartsWith("Additional Fields", StringComparison.Ordinal))
+            {
+                if (emptyAdditionalFields || emptyPartIndex) throw Reject("An empty summary row is repeated");
+                emptyAdditionalFields = true;
+                return;
+            }
+            if (emptyEstimate && text.StartsWith("Part index", StringComparison.Ordinal))
+            {
+                if (!emptyAdditionalFields || emptyPartIndex) throw Reject("An empty summary row is repeated");
+                emptyPartIndex = true;
+                return;
+            }
+            if (emptyEstimate && emptyPartIndex
+                && (text.StartsWith("Glass's does not take responsibility", StringComparison.Ordinal)
+                    || text == "manufacturers."
+                    || Regex.IsMatch(text, @"^- \d+ -$", RegexOptions.CultureInvariant)))
+            {
+                return;
+            }
+
             var target = SectionOf(text);
             if (target != Section.None)
             {
@@ -425,6 +449,19 @@ internal static class GlassEstimatePdfParser
                 vatPercent = Amount(text[start..end].Trim());
             }
             else if (text.StartsWith("Repair costs incl. VAT ", StringComparison.Ordinal)) { RequireUnset(gross); gross = LastAmount(row); }
+            else if (text.StartsWith("Total repair costs ", StringComparison.Ordinal))
+            {
+                if (totals.Count != 0 || rows.Count != 0
+                    || totalHours is not 0m || totalLabour is not 0m || totalMaterial is not 0m
+                    || vat is not 0m || vatPercent is null || net is not null || gross is not null
+                    || LastAmount(row) != 0m)
+                {
+                    throw Reject("An unknown summary row was found");
+                }
+                net = 0m;
+                gross = 0m;
+                emptyEstimate = true;
+            }
             else throw Reject("An unknown summary row was found");
         }
 
@@ -647,6 +684,23 @@ internal static class GlassEstimatePdfParser
         public ParsedEstimate Complete()
         {
             FlushPosition();
+            if (emptyEstimate)
+            {
+                if (registration is null || vin is null || date is null || database is null
+                    || unitDivisor is null || !pounds || totalHours is not 0m || totalLabour is not 0m
+                    || totalMaterial is not 0m || vat is not 0m || vatPercent is null || totals.Count != 0
+                    || rows.Count != 0 || !emptyAdditionalFields || !emptyPartIndex)
+                {
+                    throw Reject("The source identity, units or complete tables are missing");
+                }
+
+                var emptyIdentity = string.Join(' ', new[] { registration, vin, date, database }
+                    .Where(part => !string.IsNullOrEmpty(part)));
+                return new(emptyIdentity, Array.Empty<EstimateLineInput>(), GlassEstimateXmlParser.ProviderName,
+                    RepairSpecificationSourceRoute.Glasses,
+                    new(Parts: 0m, PanelWorkUnits: null, PaintWorkUnits: null, Materials: 0m,
+                        Net: 0m, Vat: 0m, Gross: 0m), vin, LabourRate: null);
+            }
             if (registration is null || vin is null || date is null || database is null || unitDivisor is not { } divisor || !pounds
                 || rows.Count is 0 or > AssessmentPolicy.MaximumEstimateLines || section != Section.End
                 || !totals.ContainsKey(Section.Paint) || !totals.Keys.Any(IsOperationSection))
@@ -740,7 +794,7 @@ internal static class GlassEstimatePdfParser
             if (row.Labour is { } labour) notes.Add(FormattableString.Invariant($"Printed labour: {labour:0.00} GBP."));
             return new(type, row.Guide, row.Description, paint ? null : hours,
                 priced ? row.Material : null, false, row.PartNumber, null, "reference",
-                notes.Count == 0 ? null : string.Join(' ', notes), PaintWorkUnits: paint ? hours : null,
+                notes.Count == 0 ? null : GlassEstimateXmlParser.BoundedNote(string.Join(' ', notes)), PaintWorkUnits: paint ? hours : null,
                 Materials: priced ? null : row.Material,
                 SourceRowIdentity: FormattableString.Invariant($"{row.Section.ToString().ToLowerInvariant()}:p{row.Page}:r{row.Position}:{row.Guide}"));
         }

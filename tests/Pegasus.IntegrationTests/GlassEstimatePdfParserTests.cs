@@ -1303,7 +1303,7 @@ public sealed class GlassEstimatePdfParserTests
     /// nothing after it (the EVA sheets). At ten units to the hour the body
     /// row is 2.00 h, the paint row 0.30 h and the set-up time 0.20 h.
     /// </summary>
-    private static PdfEstimateDocumentParser.VisualRow[] WorkUnitDocument(string unit) =>
+    internal static PdfEstimateDocumentParser.VisualRow[] WorkUnitDocument(string unit) =>
     [
         new(1, 760, [new(28, "Vehicle Registration Number:"), new(200, "AB12 CDE")], "Vehicle Registration Number: AB12 CDE"),
         new(1, 750, [new(28, "VIN:")], "VIN:"),
@@ -1480,4 +1480,144 @@ public sealed class GlassEstimatePdfParserTests
         new(1, 320, [new(28, "Auxiliary operation"), new(220, "2001")], "Auxiliary operation 2001"),
         new(1, 300, [new(28, "Abbreviations"), new(120, "Codes")], "Abbreviations Codes")
     ];
+}
+
+public sealed class GlassEstimatePdfNoteTests
+{
+    [Fact]
+    public void ACalculationSheetLineNoteIsCutAt500Characters()
+    {
+        var note = new string('N', 501);
+        var rows = GlassEstimatePdfParserTests.WorkUnitDocument("10 WU").ToList();
+        rows.Insert(8, new(1, 675, [new(92, note)], note));
+
+        var parsed = GlassEstimatePdfParser.Parse(rows);
+
+        Assert.Equal(500, Assert.Single(parsed.Lines).Justification?.Length);
+    }
+}
+
+/// <summary>Reader coverage for Glass's synthetic empty calculation-sheet layout.</summary>
+public sealed class GlassEstimateEmptySheetParserTests
+{
+    [Fact]
+    public void EmptyEstimateSummaryAndItsAdditionalRowsReadAsZeroTotals()
+    {
+        var parsed = new PdfEstimateDocumentParser().Parse(EmptySheetPdf());
+
+        Assert.Empty(parsed.Lines);
+        Assert.Equal(RepairSpecificationSourceRoute.Glasses, parsed.Route);
+        Assert.NotNull(parsed.SourceTotals);
+        Assert.Equal(0m, parsed.SourceTotals.Parts);
+        Assert.Equal(0m, parsed.SourceTotals.Materials);
+        Assert.Equal(0m, parsed.SourceTotals.Net);
+        Assert.Equal(0m, parsed.SourceTotals.Vat);
+        Assert.Equal(0m, parsed.SourceTotals.Gross);
+    }
+
+    [Fact]
+    public void NonZeroTotalRepairCostsRefusesTheEmptyLayout()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalRepairCosts: "1.00")));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TotalRepairCostsBesideSectionRowsRefusesTheEmptyLayout()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(includeBodySection: true)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AMissingPrintedZeroTotalRefusesTheEmptyLayout()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(includeTotalMaterial: false)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARepeatedPrintedZeroTotalRefusesTheEmptyLayout()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(duplicateTotalLabour: true)));
+
+        Assert.Contains("repeated", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALayoutMissingItsPartIndexRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(includePartIndex: false)));
+
+        Assert.Contains("complete tables are missing", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AdditionalFieldsOnANonEmptyLayoutAreRefused()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(
+                EmptySheetPdf(includeBodySection: true, includeTotalRepairCosts: false)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    internal static byte[] EmptySheetPdf(
+        string totalRepairCosts = "0.00",
+        bool includeBodySection = false,
+        bool includeTotalRepairCosts = true,
+        bool includeTotalMaterial = true,
+        bool duplicateTotalLabour = false,
+        bool includePartIndex = true)
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var page = builder.AddPage(PageSize.A4);
+        var y = 800d;
+        void Put(params (double X, string Text)[] words)
+        {
+            y -= 12;
+            foreach (var (x, text) in words)
+            {
+                page.AddText(text, 9, new PdfPoint(x, y), font);
+            }
+        }
+
+        Put((28, "Glass's Information Services"));
+        Put((28, "Vehicle Registration Number:"));
+        Put((28, "VIN:"));
+        Put((28, "Date:"), (194, "7.12.2026"));
+        Put((28, "Database version:"), (194, "2026.12."));
+        Put((28, "Labour time unit:"), (194, "10 WU"));
+        Put((28, "Currency:"), (194, "£"));
+        if (includeBodySection)
+        {
+            Put((28, "Body"), (237, "Repair"), (359, "Overlap-time"));
+            Put((239, "type"), (311, "time"), (462, "costs"), (521, "costs"));
+        }
+
+        Put((28, "Summary"), (230, "Labour rate"), (349, "Labour costs"));
+        Put((28, "Total Labour"), (393, "0.00"), (463, "0.00"));
+        if (duplicateTotalLabour) Put((28, "Total Labour"), (393, "0.00"), (463, "0.00"));
+        if (includeTotalMaterial) Put((28, "Total Material"), (533, "0.00"));
+        Put((28, "VAT"), (49, "(20.00"), (82, "%)"), (535, "0.00"));
+        if (includeTotalRepairCosts)
+        {
+            Put((28, "Total repair costs"), (520, "£"), (531, totalRepairCosts));
+        }
+        Put((28, "Additional Fields"));
+        if (includePartIndex) Put((28, "Part index"), (205, "100.000"), (246, "%"));
+        Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
+        Put((259, "manufacturers."));
+        Put((286, "-"), (294, "1"), (304, "-"));
+        return builder.Build();
+    }
 }

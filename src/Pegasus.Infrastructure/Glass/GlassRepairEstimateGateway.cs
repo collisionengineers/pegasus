@@ -2198,7 +2198,7 @@ public sealed partial class GlassRepairEstimateGateway(
             // before the session settles, so it can be read again once the
             // reader accepts it.
             results.RejectedXml = await KeepRejectedExportAsync(
-                actor, session, ereId, exported, cancellationToken);
+                actor, session, ereId, exported, cancellationToken) ?? results.RejectedXml;
             return await SettleAsync(
                 session, UnreadableExport(rejection, provider), provider, callbackDigest, results, cancellationToken);
         }
@@ -2212,7 +2212,7 @@ public sealed partial class GlassRepairEstimateGateway(
                 // inside Glass's has saved work that must not be lost. Keep it
                 // as a reader refusal does; nothing is imported.
                 results.RejectedXml = await KeepRejectedExportAsync(
-                    actor, session, ereId, exported, cancellationToken);
+                    actor, session, ereId, exported, cancellationToken) ?? results.RejectedXml;
             }
 
             return await SettleAsync(session, failure, provider, callbackDigest, results, cancellationToken);
@@ -2412,7 +2412,7 @@ public sealed partial class GlassRepairEstimateGateway(
             actor,
             session,
             RejectedXmlOccurrenceIdentity(session.Id),
-            $"{session.OperationKey}:rejected-xml",
+            $"{session.OperationKey}:rejected-xml:{Convert.ToHexStringLower(SHA256.HashData(exported))[..16]}",
             $"glass-estimate-{ereId}-rejected.xml",
             "application/xml",
             exported,
