@@ -655,7 +655,20 @@ internal sealed class EfWhatsAppStore(
             .Select(item => item.StagedBlobKey!)
             .Distinct()
             .ToListAsync(cancellationToken);
-        return new(deleted, [.. keys.Except(stillNamed, StringComparer.Ordinal)]);
+        // A pending burst claim can still reference an earlier staged key after
+        // its message row was restaged to another hash; keep that blob until
+        // recovery no longer needs the claim.
+        var stillNamedByPendingClaims = await (
+                from member in context.Set<WhatsAppBurstClaimMemberEntity>()
+                join claim in context.Set<WhatsAppBurstClaimEntity>()
+                    on member.FirstMessageId equals claim.FirstMessageId
+                where claim.State == WhatsAppBurstClaimStates.Pending
+                    && keys.Contains(member.StagedBlobKey)
+                select member.StagedBlobKey)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var referenced = stillNamed.Union(stillNamedByPendingClaims, StringComparer.Ordinal);
+        return new(deleted, [.. keys.Except(referenced, StringComparer.Ordinal)]);
     }
 
     /// <summary>The batch's items by key, the last of two with one key winning.</summary>

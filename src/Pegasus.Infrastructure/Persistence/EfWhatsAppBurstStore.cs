@@ -266,6 +266,78 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                 cancellationToken);
     }
 
+    public async Task<bool> TryCompleteCommittedClaimAsync(
+        Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var claim = await context.Set<WhatsAppBurstClaimEntity>()
+            .AsNoTracking()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .Select(item => new { item.FirstMessageId, item.SubmissionToken })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (claim is null)
+        {
+            return false;
+        }
+
+        var members = await context.Set<WhatsAppBurstClaimMemberEntity>()
+            .AsNoTracking()
+            .Where(member => member.FirstMessageId == firstMessageId)
+            .Select(member => new { member.Ordinal, member.MemberToken })
+            .ToListAsync(cancellationToken);
+        if (members.Count == 0)
+        {
+            return false;
+        }
+
+        var channel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        var group = await context.IntakeSubmissionGroups
+            .AsNoTracking()
+            .Where(item => item.SourceChannel == channel && item.SubmissionToken == claim.SubmissionToken)
+            .Select(item => new { item.Id, item.ExpectedMemberCount })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (group is null || group.ExpectedMemberCount != members.Count)
+        {
+            return false;
+        }
+
+        var committedOrdinals = await context.IntakeSubmissionGroupMembers
+            .AsNoTracking()
+            .Where(item => item.GroupId == group.Id)
+            .Select(item => item.Ordinal)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        if (committedOrdinals.Count != members.Count
+            || !members.All(member => committedOrdinals.Contains(member.Ordinal)))
+        {
+            return false;
+        }
+
+        var tokens = members.Select(member => member.MemberToken).ToList();
+        var stagedCount = await context.IntakeStagedReceipts
+            .AsNoTracking()
+            .CountAsync(
+                receipt => receipt.SourceChannel == channel && tokens.Contains(receipt.ExternalReceiptToken),
+                cancellationToken);
+        if (stagedCount != members.Count)
+        {
+            return false;
+        }
+
+        var updated = await context.Set<WhatsAppBurstClaimEntity>()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.State, WhatsAppBurstClaimStates.Submitted)
+                    .SetProperty(item => item.CompletedAtUtc, nowUtc),
+                cancellationToken);
+        return updated == 1;
+    }
+
     public async Task AbandonClaimAsSkippedAsync(
         Guid firstMessageId,
         DateTimeOffset nowUtc,
@@ -290,9 +362,30 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         {
             return;
         }
+
+        // Preserve any member token that already has a durable staged or
+        // processed intake receipt so LinkReceiptsAsync can still attach it.
+        var channel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
         foreach (var member in members)
         {
             var expectedToken = member.MemberToken;
+            var hasDurableReceipt = await context.IntakeStagedReceipts
+                    .AsNoTracking()
+                    .AnyAsync(
+                        receipt => receipt.SourceChannel == channel
+                            && receipt.ExternalReceiptToken == expectedToken,
+                        cancellationToken)
+                || await context.IntakeReceipts
+                    .AsNoTracking()
+                    .AnyAsync(
+                        receipt => receipt.SourceChannel == channel
+                            && receipt.ExternalReceiptToken == expectedToken,
+                        cancellationToken);
+            if (hasDurableReceipt)
+            {
+                continue;
+            }
+
             await context.Set<RetainedWhatsAppMessageEntity>()
                 .Where(item => item.Id == member.MessageId
                     && item.IntakeReceiptId == null

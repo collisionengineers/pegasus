@@ -92,9 +92,19 @@ public interface IWhatsAppBurstStore
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Marks a pending claim submitted when every frozen member already has a
+    /// committed submission-group member and staged receipt in durable intake
+    /// storage, returning <see langword="true"/> when completed.
+    /// </summary>
+    Task<bool> TryCompleteCommittedClaimAsync(
+        Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Marks a pending claim skipped when grouped intake cannot accept it or a
-    /// claimed file is permanently unreadable, setting its unlinked members'
-    /// burst key to <see cref="WhatsAppBurstIntake.SkippedKey"/>.
+    /// claimed file is permanently invalid, setting only members with no
+    /// durable intake receipt to <see cref="WhatsAppBurstIntake.SkippedKey"/>.
     /// </summary>
     Task AbandonClaimAsSkippedAsync(
         Guid firstMessageId,
@@ -145,10 +155,18 @@ public sealed class SettleWhatsAppMediaBursts(
         var skipped = 0;
 
         // Recover any previously claimed bursts first so their frozen original
-        // membership completes before newer bursts are selected.
-        var pending = await store.ListPendingClaimsAsync(maximumBursts, cancellationToken);
+        // membership completes before newer bursts are selected. Scan past
+        // temporarily unavailable pending claims so they never starve other
+        // pending claims or unrelated settled bursts.
+        var pendingLimit = Math.Min(Math.Max(maximumBursts * 4, maximumBursts), 100);
+        var pending = await store.ListPendingClaimsAsync(pendingLimit, cancellationToken);
         foreach (var claim in pending)
         {
+            if (bursts >= maximumBursts)
+            {
+                break;
+            }
+
             var outcome = await RecoverPendingClaimAsync(claim, now, cancellationToken);
             skipped += outcome.Skipped;
             if (outcome.Submitted > 0)
@@ -158,7 +176,7 @@ public sealed class SettleWhatsAppMediaBursts(
             }
         }
 
-        var remaining = maximumBursts - pending.Count;
+        var remaining = maximumBursts - bursts;
         if (remaining > 0)
         {
             var settled = await store.ListSettledAsync(now, remaining, cancellationToken);
@@ -190,17 +208,34 @@ public sealed class SettleWhatsAppMediaBursts(
             return (0, 0);
         }
 
+        // Reconcile claims whose members are already durably committed to the
+        // grouped intake store before touching staging, so a crash right before
+        // CompleteClaimAsync finishes even if staging blobs are gone.
+        if (await store.TryCompleteCommittedClaimAsync(claim.FirstMessageId, now, cancellationToken))
+        {
+            return (ordered.Count, 0);
+        }
+
         var loaded = new List<(WhatsAppBurstClaimMember Member, byte[] Content)>(ordered.Count);
         foreach (var member in ordered)
         {
             var content = await staging.ReadAsync(member.StagedBlobKey, cancellationToken);
-            if (content is not { Length: > 0 } read || read.Length > IntakeEnvelopeLimits.MaximumContentLength)
+            if (content is null)
+            {
+                // Keep the claim Pending and preserve every member's
+                // MediaBurstKey so already-published receipts still link and
+                // remaining members recover under their original identities
+                // once the staged file is available again.
+                return (0, 0);
+            }
+
+            if (content.Value.Length == 0 || content.Value.Length > IntakeEnvelopeLimits.MaximumContentLength)
             {
                 await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, cancellationToken);
                 return (0, ordered.Count);
             }
 
-            loaded.Add((member, read.ToArray()));
+            loaded.Add((member, content.Value.ToArray()));
         }
 
         return await SubmitClaimedAsync(claim, loaded, now, cancellationToken);
@@ -319,9 +354,17 @@ public sealed class SettleWhatsAppMediaBursts(
         }
         catch (Exception exception) when (exception is InvalidDataException or IntakeSourceIdentityConflictException)
         {
+            // If every member was already committed durably before this error,
+            // complete the claim rather than abandoning already-published receipts.
+            if (await store.TryCompleteCommittedClaimAsync(claim.FirstMessageId, now, cancellationToken))
+            {
+                return (files.Count, 0);
+            }
+
             // The group this burst names was submitted before with other
             // members or files than these: it cannot be submitted again,
-            // so its images are set aside rather than tried every minute.
+            // so its unsubmitted images are set aside rather than tried every
+            // minute while any member with a durable receipt keeps its token.
             await store.AbandonClaimAsSkippedAsync(claim.FirstMessageId, now, cancellationToken);
             return (0, files.Count);
         }

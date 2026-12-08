@@ -504,6 +504,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
+        public Task<bool> TryCompleteCommittedClaimAsync(
+            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
         public Task AbandonClaimAsSkippedAsync(
             Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();

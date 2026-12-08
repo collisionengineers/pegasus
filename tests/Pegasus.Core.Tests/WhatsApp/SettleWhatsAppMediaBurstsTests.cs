@@ -245,6 +245,60 @@ public sealed class SettleWhatsAppMediaBurstsTests
     }
 
     [Fact]
+    public async Task TemporarilyMissingPendingClaimFilePreservesClaimAndAllowsUnrelatedBurstsToProgress()
+    {
+        var b = Image(2, At.AddSeconds(10));
+        var c = Image(3, At.AddSeconds(20));
+        var unrelated = Image(4, At.AddMinutes(5));
+        var pendingClaim = new WhatsAppBurstClaim(
+            b.MessageId,
+            ChatId,
+            WhatsAppBurstIntake.GroupToken(b.MessageId),
+            CaseA,
+            b.TimestampUtc,
+            [
+                new(b.MessageId, 0, WhatsAppBurstIntake.MemberToken(b.MessageId, 0), b.TimestampUtc, b.StagedBlobKey, b.MimeType, b.FileName),
+                new(c.MessageId, 1, WhatsAppBurstIntake.MemberToken(b.MessageId, 1), c.TimestampUtc, c.StagedBlobKey, c.MimeType, c.FileName)
+            ]);
+        var staging = new FakeStaging(Bytes) { Missing = { c.StagedBlobKey } };
+        var store = new FakeStore(Burst(unrelated.MessageId, [unrelated])) { PendingClaims = [pendingClaim] };
+        var group = new FakeGroupSubmission();
+        var settle = new SettleWhatsAppMediaBursts(store, staging, group, new FixedTime(At.AddMinutes(10)));
+
+        // Even with maximumBursts = 1, the deferred pending claim must not starve the unrelated burst.
+        var summary = await settle.ExecuteAsync(1, CancellationToken.None);
+
+        Assert.Equal(new WhatsAppBurstSummary(1, 1, 3, 0), summary);
+        Assert.Empty(store.Abandoned);
+        Assert.Equal([unrelated.MessageId], store.Completed);
+        Assert.Equal(WhatsAppBurstIntake.GroupToken(unrelated.MessageId), Assert.Single(group.Requests).SubmissionToken);
+    }
+
+    [Fact]
+    public async Task AlreadyCommittedPendingClaimCompletesWithoutNeedingStagedBlobs()
+    {
+        var b = Image(2, At.AddSeconds(10));
+        var pendingClaim = new WhatsAppBurstClaim(
+            b.MessageId,
+            ChatId,
+            WhatsAppBurstIntake.GroupToken(b.MessageId),
+            CaseA,
+            b.TimestampUtc,
+            [new(b.MessageId, 0, WhatsAppBurstIntake.MemberToken(b.MessageId, 0), b.TimestampUtc, b.StagedBlobKey, b.MimeType, b.FileName)]);
+        var staging = new FakeStaging(Bytes) { Missing = { b.StagedBlobKey } };
+        var store = new FakeStore { PendingClaims = [pendingClaim], CommittedClaims = { b.MessageId } };
+        var group = new FakeGroupSubmission();
+        var settle = new SettleWhatsAppMediaBursts(store, staging, group, new FixedTime(At.AddMinutes(10)));
+
+        var summary = await settle.ExecuteAsync(1, CancellationToken.None);
+
+        Assert.Equal(new WhatsAppBurstSummary(1, 1, 3, 0), summary);
+        Assert.Empty(group.Requests);
+        Assert.Empty(store.Abandoned);
+        Assert.Equal([b.MessageId], store.Completed);
+    }
+
+    [Fact]
     public void AFileNameTheDocumentStoreWouldRefuseIsNotUsableAndOneAtTheLimitIs()
     {
         Assert.Equal("Front.jpg", WhatsAppFileNames.Usable("  Front.jpg "));
@@ -284,6 +338,7 @@ public sealed class SettleWhatsAppMediaBurstsTests
     private sealed class FakeStore(params WhatsAppBurst[] bursts) : IWhatsAppBurstStore
     {
         public List<WhatsAppBurstClaim> PendingClaims { get; init; } = [];
+        public HashSet<Guid> CommittedClaims { get; } = [];
         public bool RejectClaims { get; init; }
         public List<WhatsAppBurstMember> Marked { get; } = [];
         public List<Guid> Completed { get; } = [];
@@ -319,6 +374,17 @@ public sealed class SettleWhatsAppMediaBurstsTests
         {
             Completed.Add(firstMessageId);
             return Task.CompletedTask;
+        }
+
+        public Task<bool> TryCompleteCommittedClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            if (!CommittedClaims.Contains(firstMessageId))
+            {
+                return Task.FromResult(false);
+            }
+
+            Completed.Add(firstMessageId);
+            return Task.FromResult(true);
         }
 
         public Task AbandonClaimAsSkippedAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)

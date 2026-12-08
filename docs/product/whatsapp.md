@@ -209,8 +209,10 @@ message sent by Collision Engineers is never filed. Each settled burst's
 ordered messages, submission token and declared Case are claimed durably before
 submission, so a retry after a crash or concurrent passes replay the original
 burst without filing a message twice, any earlier or later message arriving
-outside a claimed burst settles as a burst of its own, and claimed messages are
-held back from retention purge until settled. Documents from a chat are
+outside a claimed burst settles as a burst of its own, a pending claim whose
+staged file is temporarily unavailable waits without blocking unrelated bursts
+or unlinking already-published receipts, and claimed messages and their pending
+staged files are held back from retention purge until settled. Documents from a chat are
 kept, and filed only by a member of staff. A video's or voice note's file is
 never taken: its message is kept without it.
 

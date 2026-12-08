@@ -243,7 +243,7 @@ public sealed class WhatsAppBurstPersistenceTests
                 StoreOf(database).ClaimAsync(claimBc, At.AddMinutes(10), CancellationToken.None),
                 StoreOf(database).ClaimAsync(claimAbc, At.AddMinutes(10), CancellationToken.None));
 
-            var winner = Assert.Single(results.Where(item => item is not null));
+            var winner = Assert.Single(results, item => item is not null);
             var bcWon = winner!.FirstMessageId == idB;
 
             await using (var scope = database.CreateAsyncScope())
@@ -577,6 +577,242 @@ public sealed class WhatsAppBurstPersistenceTests
         Assert.Equal(chatId, EfImageSourceResolution.ChatOf(historical, histToken));
         Assert.Equal([claim1, claim2], claimedResolved.Select(item => item.Id).ToArray());
         Assert.Equal(chatId, EfImageSourceResolution.ChatOf(claimedResolved, claimToken));
+    }
+
+    [Fact]
+    public async Task CrashAfterFirstReceiptWithTemporarilyMissingFilePreservesLinksProgressesOtherBurstsAndRecoversOnSameHashRetry()
+    {
+        var artifactRoot = CreateArtifactRoot();
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(
+                localArtifactRootFactory: _ => artifactRoot);
+            await ApplyAtAsync(
+                database,
+                At.AddSeconds(20),
+                Image("gap-b", At.AddSeconds(10)),
+                Image("gap-c", At.AddSeconds(20)));
+            await EnableChatMediaAsync(database);
+
+            var staging = new InMemoryStaging();
+            await StageAsync(database, staging, "reader-1", "gap-b", '1', 21, At.AddSeconds(10));
+            var keyC = await StageAsync(database, staging, "reader-1", "gap-c", '2', 22, At.AddSeconds(20));
+
+            var idB = await MessageIdAsync(database, "gap-b");
+            var tokenB = WhatsAppBurstIntake.GroupToken(idB);
+            var tokenC = WhatsAppBurstIntake.MemberToken(idB, 1);
+
+            // Crash after member 0 (gap-b) is durably received and before member 1 (gap-c).
+            await using (var scope = database.CreateAsyncScope())
+            {
+                var failingSubmission = new FailOnReceiveCallSubmission(
+                    scope.ServiceProvider.GetRequiredService<IIntakeSubmission>(),
+                    failOnCall: 2);
+                var grouped = new SubmitGroupedIntake(
+                    failingSubmission,
+                    scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>(),
+                    new FixedTimeProvider(At.AddMinutes(10)));
+                var settle = new SettleWhatsAppMediaBursts(
+                    scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
+                    staging,
+                    grouped,
+                    new FixedTimeProvider(At.AddMinutes(10)));
+                await Assert.ThrowsAsync<IOException>(() => settle.ExecuteAsync(10, CancellationToken.None));
+            }
+
+            // Member 0's processed receipt already exists, member 1's staged file is temporarily missing,
+            // and an unrelated burst is ready to settle.
+            await AddReceiptAsync(database, "whatsapp", tokenB);
+            await staging.DeleteAsync(keyC, CancellationToken.None);
+            await ApplyAtAsync(
+                database,
+                At.AddMinutes(5),
+                Image("other-x", At.AddMinutes(5)) with { AuthorJid = "447700900777@s.whatsapp.net" });
+            await StageAsync(database, staging, "reader-1", "other-x", '3', 23, At.AddMinutes(5));
+
+            // Even at maximumBursts = 1, the temporarily unavailable claim stays Pending,
+            // preserves member 0's MediaBurstKey so LinkReceiptsAsync links its receipt,
+            // and lets the unrelated burst progress.
+            await using (var scope = database.CreateAsyncScope())
+            {
+                var settle = new SettleWhatsAppMediaBursts(
+                    scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
+                    staging,
+                    scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
+                    new FixedTimeProvider(At.AddMinutes(15)));
+                var summary = await settle.ExecuteAsync(1, CancellationToken.None);
+                Assert.Equal(1, summary.Bursts);
+                Assert.Equal(1, summary.Images);
+                Assert.Equal(1, summary.Receipts);
+                Assert.Equal(0, summary.Skipped);
+            }
+
+            Assert.Equal(
+                1,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBurstClaims WHERE State = N'Pending'"));
+            Assert.Equal(
+                0,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE MediaBurstKey = N'wa-skipped'"));
+            Assert.Equal(
+                1,
+                await database.ScalarAsync<int>(
+                    $"SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'gap-b' AND MediaBurstKey = N'{tokenB}' AND IntakeReceiptId IS NOT NULL"));
+            Assert.Equal(
+                1,
+                await database.ScalarAsync<int>(
+                    $"SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'gap-c' AND MediaBurstKey = N'{tokenC}' AND IntakeReceiptId IS NULL"));
+            Assert.Equal(
+                2,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM IntakeStagedReceipts WHERE SourceChannel = N'whatsapp'"));
+
+            // Same-hash bytes return for gap-c; retry recovers the incomplete claim under original
+            // identities without creating any duplicate receipt for gap-b.
+            byte[] restoredBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 22];
+            await staging.StoreAsync(new string('2', 64), restoredBytes, "image/jpeg", CancellationToken.None);
+            await using (var scope = database.CreateAsyncScope())
+            {
+                var settle = new SettleWhatsAppMediaBursts(
+                    scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
+                    staging,
+                    scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
+                    new FixedTimeProvider(At.AddMinutes(20)));
+                var summary = await settle.ExecuteAsync(10, CancellationToken.None);
+                Assert.Equal(1, summary.Bursts);
+                Assert.Equal(2, summary.Images);
+                Assert.Equal(0, summary.Skipped);
+            }
+
+            await AddReceiptAsync(database, "whatsapp", tokenC);
+            Assert.Equal(1, await StoreOf(database).LinkReceiptsAsync(10, CancellationToken.None));
+
+            Assert.Equal(
+                0,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBurstClaims WHERE State = N'Pending'"));
+            Assert.Equal(
+                2,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBurstClaims WHERE State = N'Submitted'"));
+            Assert.Equal(
+                3,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM IntakeStagedReceipts WHERE SourceChannel = N'whatsapp'"));
+            Assert.Equal(
+                2,
+                await database.ScalarAsync<int>(
+                    "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId IN (N'gap-b', N'gap-c') AND IntakeReceiptId IS NOT NULL"));
+            Assert.Equal(
+                0,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE MediaBurstKey = N'wa-skipped'"));
+        }
+        finally
+        {
+            DeleteDirectoryIfExists(artifactRoot);
+        }
+    }
+
+    [Fact]
+    public async Task CrashAfterFullCommitRecoversWithoutStagedBlobsAndRestagedMessagePreservesPendingClaimBlobOnPurge()
+    {
+        var artifactRoot = CreateArtifactRoot();
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(
+                localArtifactRootFactory: _ => artifactRoot);
+            await ApplyAtAsync(
+                database,
+                At.AddSeconds(20),
+                Image("full-p", At.AddSeconds(10)),
+                Image("full-q", At.AddSeconds(20)));
+            await EnableChatMediaAsync(database);
+
+            var staging = new InMemoryStaging();
+            var keyP = await StageAsync(database, staging, "reader-1", "full-p", '7', 31, At.AddSeconds(10));
+            var keyQ = await StageAsync(database, staging, "reader-1", "full-q", '8', 32, At.AddSeconds(20));
+
+            await using (var scope = database.CreateAsyncScope())
+            {
+                var failAfterSubmit = new ThrowAfterGroupedSubmit(
+                    scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>());
+                var settle = new SettleWhatsAppMediaBursts(
+                    scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
+                    staging,
+                    failAfterSubmit,
+                    new FixedTimeProvider(At.AddMinutes(10)));
+                await Assert.ThrowsAsync<IOException>(() => settle.ExecuteAsync(10, CancellationToken.None));
+            }
+
+            // Even if both staged blobs are gone before retry, all members are already
+            // durably committed so recovery completes the claim as Submitted without skipping.
+            await staging.DeleteAsync(keyP, CancellationToken.None);
+            await staging.DeleteAsync(keyQ, CancellationToken.None);
+            await using (var scope = database.CreateAsyncScope())
+            {
+                var settle = new SettleWhatsAppMediaBursts(
+                    scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
+                    staging,
+                    scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
+                    new FixedTimeProvider(At.AddMinutes(15)));
+                var summary = await settle.ExecuteAsync(10, CancellationToken.None);
+                Assert.Equal(1, summary.Bursts);
+                Assert.Equal(2, summary.Images);
+                Assert.Equal(0, summary.Skipped);
+            }
+
+            Assert.Equal(
+                0,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBurstClaims WHERE State = N'Pending'"));
+            Assert.Equal(
+                1,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBurstClaims WHERE State = N'Submitted'"));
+            Assert.Equal(
+                0,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE MediaBurstKey = N'wa-skipped'"));
+
+            // Cross-PR regression: a message is restaged to a new hash while its live Pending
+            // claim still names the earlier blob key. Purging an expired message that shared
+            // the earlier key must preserve that blob until the Pending claim completes.
+            await ApplyAtAsync(database, At, Image("restaged-msg", At));
+            var oldKey = await StageAsync(database, staging, "reader-1", "restaged-msg", 'E', 41, At);
+            var chatId = await ChatIdAsync(database);
+            var restagedId = await MessageIdAsync(database, "restaged-msg");
+            var burstStore = StoreOf(database);
+            var whatsAppStore = WhatsAppStoreOf(database);
+
+            var claimed = await burstStore.ClaimAsync(
+                new(
+                    restagedId,
+                    chatId,
+                    WhatsAppBurstIntake.GroupToken(restagedId),
+                    null,
+                    At,
+                    [new(restagedId, 0, WhatsAppBurstIntake.MemberToken(restagedId, 0), At, oldKey, "image/jpeg", "restaged.jpg")]),
+                At.AddMinutes(2),
+                CancellationToken.None);
+            Assert.NotNull(claimed);
+
+            // Restage the message row to a different hash while its Pending claim still names oldKey.
+            var newKey = await StageAsync(database, staging, "reader-2", "restaged-msg", 'D', 42, At.AddMinutes(3));
+            Assert.NotEqual(oldKey, newKey);
+
+            // Purge an expired message that also referenced oldKey.
+            await ApplyAtAsync(database, At.AddDays(-60), Image("expired-sharer", At.AddDays(-60)));
+            await StageAsync(database, staging, "reader-1", "expired-sharer", 'E', 41, At.AddDays(-60));
+
+            var purgeWhilePending = await whatsAppStore.PurgeExpiredAsync(At.AddDays(-30), 20, CancellationToken.None);
+            Assert.Equal(1, purgeWhilePending.DeletedMessages);
+            Assert.DoesNotContain(oldKey, purgeWhilePending.UnreferencedMediaKeys);
+
+            // Once the claim completes, oldKey is no longer held by any pending claim.
+            await burstStore.CompleteClaimAsync(restagedId, At.AddMinutes(5), CancellationToken.None);
+            await ApplyAtAsync(database, At.AddDays(-60), Image("expired-sharer-2", At.AddDays(-60)));
+            await StageAsync(database, staging, "reader-1", "expired-sharer-2", 'E', 41, At.AddDays(-60));
+
+            var purgeAfterComplete = await whatsAppStore.PurgeExpiredAsync(At.AddDays(-30), 20, CancellationToken.None);
+            Assert.Equal(1, purgeAfterComplete.DeletedMessages);
+            Assert.Contains(oldKey, purgeAfterComplete.UnreferencedMediaKeys);
+        }
+        finally
+        {
+            DeleteDirectoryIfExists(artifactRoot);
+        }
     }
 
     private static async Task AddReceiptAsync(LocalDbTestDatabase database, string channel, string token)

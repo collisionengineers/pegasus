@@ -288,10 +288,12 @@ filed by the Worker's minute step as one submission per burst, channel
 - Before submitting a burst, Pegasus durably claims its ordered messages,
   submission token and declared Case (writing each message's `MediaBurstKey` in
   the same transaction), so retries after a crash or overlapping passes replay
-  the original burst rather than allocating a message twice, and messages in a
-  claimed burst are held back from retention purge. Once the receipt exists,
-  the message keeps it (`IntakeReceiptId`) so it is not filed twice and is not
-  purged while the item exists.
+  the original burst rather than allocating a message twice; a pending claim
+  whose staged file is temporarily missing waits without blocking other bursts
+  or overwriting tokens of already-published receipts, and claimed messages and
+  pending staged files are held back from retention purge. Once the receipt
+  exists, the message keeps it (`IntakeReceiptId`) so it is not filed twice and
+  is not purged while the item exists.
 
 ## Image intake records
 
