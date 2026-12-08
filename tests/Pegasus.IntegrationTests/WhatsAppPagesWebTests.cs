@@ -4126,6 +4126,44 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
+    public async Task ForgedRevokedLinkAndMarkPostsUseTheExistingRefusalOnBothPages()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (caseId, _, _, revokedId, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        Guid chatId;
+        string caseReference;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            chatId = await context.Set<RetainedWhatsAppMessageEntity>().Where(m => m.Id == revokedId).Select(m => m.ChatId).SingleAsync();
+            caseReference = await context.Cases.Where(c => c.Id == caseId).Select(c => c.Reference).SingleAsync();
+        }
+        async Task RefusedAsync(string url, params KeyValuePair<string, string>[] fields)
+        {
+            var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            using var response = await client.PostAsync(url, new FormUrlEncodedContent(
+                fields.Prepend(new KeyValuePair<string, string>("__RequestVerificationToken", token))));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            using var page = await client.GetAsync(response.Headers.Location!);
+            Assert.Contains(OperatorLabels.ActionNotApplied, WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync()), StringComparison.Ordinal);
+        }
+        await RefusedAsync("/WhatsApp?handler=LinkMessages", new("ChatId", chatId.ToString("D")), new("caseReference", caseReference),
+            new("messageIds", revokedId.ToString("D")), new("operationKey", "wa-v64-revoked-viewer-link"));
+        await RefusedAsync("/WhatsApp?handler=MarkMessages", new("ChatId", chatId.ToString("D")), new("decision", "NoCaseNeeded"),
+            new("messageIds", revokedId.ToString("D")), new("operationKey", "wa-v64-revoked-viewer-mark"));
+        await RefusedAsync($"/Cases/{caseId:D}?handler=LinkWhatsApp", new("messageIds", revokedId.ToString("D")),
+            new("operationKey", "wa-v64-revoked-case-link"));
+        await using var verify = factory.Services.CreateAsyncScope();
+        var dbFactory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var context = await dbFactory.CreateDbContextAsync();
+        Assert.False(await context.Set<WhatsAppMessageCaseLinkEntity>().AnyAsync(l => l.MessageId == revokedId && l.UnlinkedAtUtc == null));
+        Assert.Equal("Undecided", (await context.Set<RetainedWhatsAppMessageEntity>().SingleAsync(m => m.Id == revokedId)).TriageDisposition);
+    }
+
+    [Fact]
     public async Task ConcurrentQueriesAndUnlinkNeverLeaveAnUnrecordedQuery()
     {
         using var baseFactory = new IntakeWebApplicationFactory();

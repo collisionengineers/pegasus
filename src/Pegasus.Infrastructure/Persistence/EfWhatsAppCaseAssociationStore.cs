@@ -350,6 +350,11 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 continue;
             }
 
+            if (!request.EligibleOnly && messages[messageId].RevokedAtUtc is not null)
+            {
+                throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
+            }
+
             if (request.EligibleOnly)
             {
                 if (!messages.TryGetValue(messageId, out var message))

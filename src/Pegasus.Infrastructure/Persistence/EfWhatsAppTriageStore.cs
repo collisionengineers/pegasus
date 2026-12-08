@@ -36,6 +36,12 @@ internal sealed class EfWhatsAppTriageStore(
         // The rows are held from here, as a link holds them, so a link and a
         // mark on one message stand in order.
         var messages = await WhatsAppMessageEligibility.LockAsync(context, ids, track: true, cancellationToken);
+        // Ordinary actions refuse revoked input under the message lock.
+        // Guarded classifier actions keep their existing per-item outcome.
+        if (!request.EligibleOnly && messages.Values.Any(message => message.RevokedAtUtc is not null))
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
+        }
         var linked = (await context.Set<WhatsAppMessageCaseLinkEntity>()
                 .AsNoTracking()
                 .Where(link => ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null)

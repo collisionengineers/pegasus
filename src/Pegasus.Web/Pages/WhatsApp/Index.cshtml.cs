@@ -426,6 +426,10 @@ public sealed class IndexModel(
                 StatusMessage = noticeText;
             }
         }
+        catch (WhatsAppCaseLinkException ex)
+        {
+            ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error);
+        }
         catch (ArgumentException)
         {
             ErrorMessage = OperatorLabels.ActionNotApplied;

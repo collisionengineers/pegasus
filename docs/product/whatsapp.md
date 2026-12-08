@@ -193,6 +193,8 @@ past retention with it and the system never links it again.
   already on the Case is left as it is, and so is one a request linked
   before and staff have since unlinked. Each request leaves one entry in the
   Case's history.
+- A revoked message cannot be newly linked to a Case or marked by staff or
+  Automation. A standing link made before revocation can still be unlinked.
 - **Marking** a message that is undecided and stands linked to no Case as
   `NoCaseNeeded` (chatter that belongs to no Case) or `PrePegasusCase` (a job
   dealt with before Pegasus held Cases) records who decided and when, with
