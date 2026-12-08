@@ -422,6 +422,9 @@ public sealed record GlassRepairEstimateSession(
     /// </summary>
     public GlassEstimateBuild? Build { get; init; }
 
+    /// <summary>Whether the last Glass's retrieval wait reached its deadline.</summary>
+    public bool GlassWaitExpired { get; init; }
+
     /// <summary>
     /// How <see cref="PegasusUserId"/>, whose Glass's login it signs in with,
     /// runs the session: in the Glass's window (<see cref="ActorKind.Staff"/>),
@@ -534,6 +537,9 @@ public interface IGlassRepairEstimateGateway
         GlassRepairEstimateContinueRequest request, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> PrepareResumeAsync(
         GlassRepairEstimateResumeRequest request, CancellationToken cancellationToken);
+    Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
+        Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
+        bool force, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> AcceptCallbackAsync(
         GlassRepairEstimateCallback callback, CancellationToken cancellationToken);
     /// <summary>

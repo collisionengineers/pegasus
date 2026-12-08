@@ -73,8 +73,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <para>
 /// <b>The material is the row's whole mutable state.</b> <c>ProtectedSession</c>
 /// is stored exactly as the caller hands it over, and so is
-/// <c>ResultArtifactsJson</c>: both are opaque here — this store never sees,
-/// derives, parses or logs what is inside them. The account key is opaque in
+/// <c>ResultArtifactsJson</c>: the store preserves both unchanged and projects
+/// only whether a Glass's wait reached its deadline. The account key is opaque in
 /// the same way: it arrives canonical and is written and compared verbatim.
 /// The session's <see cref="GlassRepairEstimateSession.Build"/> is not opaque:
 /// it is a Core record, written to <c>BuildJson</c> and read back with the
@@ -131,6 +131,18 @@ public sealed class EfGlassRepairEstimateSessionStore(
     /// more than once answers with the latest deterministically rather than
     /// with whichever row the server happened to return first.
     /// </summary>
+    public async Task<IReadOnlyList<GlassRetryCandidate>> ListGlassRetryCandidatesAsync(
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = await context.Set<GlassRepairEstimateSessionEntity>().AsNoTracking()
+            .Where(item => item.OwnerKind == GlassSessionOwner.Staff
+                && (item.State == GlassRepairEstimateSessionState.AwaitingGlass
+                    || item.State == GlassRepairEstimateSessionState.Importing))
+            .ToListAsync(cancellationToken);
+        return rows.Select(item => new GlassRetryCandidate(ToSession(item), item.UpdatedAtUtc)).ToArray();
+    }
+
     public async Task<GlassRepairEstimateSession?> GetForCaseAsync(
         Guid caseId, Guid pegasusUserId, CancellationToken cancellationToken)
     {
@@ -599,11 +611,23 @@ public sealed class EfGlassRepairEstimateSessionStore(
             entity.CallbackConsumedAtUtc)
         {
             Build = ReadBuild(entity.BuildJson),
+            GlassWaitExpired = ReadGlassWaitExpired(entity.ResultArtifactsJson),
             OwnerKind = string.Equals(entity.OwnerKind, GlassSessionOwner.Automation, StringComparison.Ordinal)
                 ? ActorKind.Automation
                 : ActorKind.Staff,
             Automation = ReadAutomation(entity.AutomationJson),
         };
+
+    private static bool ReadGlassWaitExpired(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("waitExpired", out var expired)
+            && expired.ValueKind == JsonValueKind.True;
+    }
 
     /// <summary>The stored owner kind: Staff for the Glass's window, Automation for a connector.</summary>
     private static string OwnerOf(ActorKind owner) => owner switch

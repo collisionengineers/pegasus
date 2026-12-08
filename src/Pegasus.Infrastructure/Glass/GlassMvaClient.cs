@@ -892,12 +892,16 @@ internal sealed partial class GlassMvaClient(
         var deadline = once ? timeProvider.GetUtcNow() : timeProvider.GetUtcNow() + options.ExportTimeout;
         while (true)
         {
-            var grid = await TextAsync(
+            using var response = await SendAsync(
                 new HttpRequestMessage(HttpMethod.Get, options.MarketValueAssessor($"ere/export-vehicle/grid/{Grid}")),
-                ajax: true,
-                GlassFailure.ExportRequest,
-                cancellationToken);
-            if (grid.Length == 0)
+                ajax: true, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new GlassMvaStageException(GlassFailure.ExportRequest, detail: $"status={(int)response.StatusCode}");
+            }
+            var grid = Encoding.UTF8.GetString(await ReadAsync(
+                response, MaximumTextBytes, GlassFailure.ExportRequest, outcomeUnknown: false, cancellationToken));
+            if (response.StatusCode == HttpStatusCode.OK && grid.Length == 0)
             {
                 return null;
             }

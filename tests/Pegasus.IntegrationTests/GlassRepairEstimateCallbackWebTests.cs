@@ -1387,6 +1387,11 @@ public sealed class GlassRepairEstimateCallbackWebTests
                 ? Task.FromException<GlassRepairEstimateStep>(failure)
                 : inner.PrepareResumeAsync(request, cancellationToken);
 
+        public Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
+            Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
+            bool force, CancellationToken cancellationToken) =>
+            inner.PrepareGlassRetryAsync(sessionId, expectedVersion, updatedAtUtc, actor, force, cancellationToken);
+
         public Task<GlassRepairEstimateStep> AcceptCallbackAsync(
             GlassRepairEstimateCallback callback, CancellationToken cancellationToken) =>
             fault.OnComplete
