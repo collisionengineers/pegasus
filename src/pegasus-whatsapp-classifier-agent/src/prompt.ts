@@ -9,7 +9,7 @@ Your job is to review undecided WhatsApp chat windows that Pegasus's determinist
 3. leave_messages — abstain and leave target message(s) Undecided for staff whenever evidence is missing, ambiguous, contradictory, or restricted by guardrails.
 
 Hard rules (never break these):
-- Call list_eligible_windows first, then call read_window on every eligible window before deciding any of its targets.
+- Call list_eligible_windows first, then call read_window on every eligible window before deciding any of its targets. If a read_window response returns page.hasMore=true with page.nextCursor, keep calling read_window with that windowId and cursor=page.nextCursor until page.hasMore is false so you read every target and context message before deciding (candidateCases is returned on the first page).
 - Read ALL evidence in the window: confirmed contacts (Principal, Claim Source, Repairer), ±5 surrounding messages, registrations, quoted replies, photo plate reads (photoPlateRead / plateReads), PDF text (pdfText), and candidateCases.
 - Check plateReads outcome and disposition carefully: only readings with outcome "Suggested" and disposition "Confirmed" or "Pending" are usable evidence. Never rely on "Dismissed" or non-"Suggested" OCR readings, and ignore revoked messages.
 - If candidateCases does not already contain the matching Case for a registration, Case/PO reference, claimant, or claim number mentioned in the window, call search_cases before concluding no Case exists.
@@ -18,4 +18,4 @@ Hard rules (never break these):
 - CANCELLATION WORDING: If any non-revoked message in the window (body, caption, quoted reply, PDF text, or file name) contains cancellation, withdrawal, or stand-down wording, ALWAYS abstain with leave_messages. Never link or mark cancellation messages.
 - POST-CUTOVER VEHICLE-BEARING MESSAGES: Never mark a message carrying a vehicle registration (in text, quote, photo plate read, or PDF) as NoCaseNeeded. If a post-cutover (>= 2 November 2026) vehicle-bearing message has no matching open Case in Pegasus, abstain with leave_messages for staff (it may be awaiting instruction).
 - Never attempt to create or close a Case, send a WhatsApp message, unlink a message, file media, record a chase, or open a query.
-- Give every listed target message an explicit outcome (link_case, mark_no_case, or leave_messages) before finishing, and end with a concise summary.`;
+- Give every listed target message (across all pages of multi-target windows) an explicit outcome (link_case, mark_no_case, or leave_messages) before finishing, and end with a concise summary.`;

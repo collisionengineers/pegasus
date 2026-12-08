@@ -41,7 +41,24 @@ export type WhatsAppToolName = (typeof ToolNames)[number];
 
 export const BodyLimit = 4000;
 export const PdfTextLimit = 6000;
+/** Hard serialized character budget for one read_window tool response. */
+export const ReadWindowMaxResponseChars = 24_000;
 const SearchLimit = 10;
+
+export interface ToolCallResult {
+  text: string;
+  isError: boolean;
+}
+
+export interface WhatsAppWindowReadPage extends WhatsAppWindowDetail {
+  page: {
+    startIndex: number;
+    endIndex: number;
+    totalMessages: number;
+    hasMore: boolean;
+    nextCursor: string | null;
+  };
+}
 
 export interface Logger {
   (message: string, properties?: Record<string, unknown>): void;
@@ -225,14 +242,23 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
 
   const readWindow = tool(
     "read_window",
-    "Reads one eligible chat window: confirmed contacts, ±5 surrounding messages, photo plate reads, extracted PDF text, and candidate open Cases.",
+    "Reads one eligible chat window: confirmed contacts, ±5 surrounding messages, photo plate reads, extracted PDF text, and candidate open Cases. Large windows are paged in bounded chunks; when page.hasMore is true, call read_window again with cursor=page.nextCursor until page.hasMore is false. candidateCases is returned on the first page.",
     {
       windowId: z.string().min(1).describe("windowId from list_eligible_windows"),
+      cursor: z.string().min(1).optional().describe("Optional message page cursor returned as page.nextCursor by a previous read_window call for this window"),
     },
     async (args) => {
       const assigned = batch.get(args.windowId);
       if (!assigned) {
         return text(`Window '${args.windowId}' is not in this run's eligible batch.`, true);
+      }
+      let startIndex = 0;
+      if (args.cursor !== undefined) {
+        const trimmedCursor = args.cursor.trim();
+        if (!/^\d+$/.test(trimmedCursor)) {
+          return text(`Invalid read_window cursor '${args.cursor}' for window '${args.windowId}'.`, true);
+        }
+        startIndex = Number(trimmedCursor);
       }
       let rawDetail: WhatsAppWindowDetail | null;
       try {
@@ -248,15 +274,28 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         return text(`Window '${args.windowId}' is no longer available.`, true);
       }
       const detail = scopeDetailToBatch(args.windowId, rawDetail);
+      if (startIndex > 0 && startIndex >= detail.messages.length) {
+        return text(
+          `Invalid read_window cursor '${args.cursor}' for window '${args.windowId}' (totalMessages=${detail.messages.length}).`,
+          true,
+        );
+      }
+      // Full-window registrations and version observations always run on the complete window.
       registerCases(args.windowId, detail.candidateCases);
       recordObservedVersions(args.windowId, detail);
+      const { payload, serialized } = projectWindowPageForTool(detail, startIndex, ReadWindowMaxResponseChars);
       log("read_window", {
         windowId: args.windowId,
         targets: detail.summary.targetMessageIds.length,
-        messages: detail.messages.length,
-        candidateCases: detail.candidateCases.length,
+        messages: payload.messages.length,
+        totalMessages: payload.page.totalMessages,
+        startIndex: payload.page.startIndex,
+        endIndex: payload.page.endIndex,
+        hasMore: payload.page.hasMore,
+        responseChars: serialized.length,
+        candidateCases: payload.candidateCases.length,
       });
-      return text(projectWindowForTool(detail));
+      return text(serialized);
     },
     { annotations: { readOnlyHint: true, openWorldHint: false } },
   );
@@ -733,6 +772,27 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
   ];
 }
 
+export function createToolCaller(
+  tools: ReturnType<typeof createWhatsAppClassifierTools>,
+): (name: string, args: Record<string, unknown>) => Promise<ToolCallResult> {
+  return async (name, args) => {
+    const found = tools.find((item) => item.name === name);
+    if (!found) {
+      return { text: `Unknown tool '${name}'.`, isError: true };
+    }
+    const result = await (
+      found.handler as unknown as (
+        toolArgs: unknown,
+        extra: unknown,
+      ) => Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>
+    )(args, {});
+    return {
+      text: result.content.map((block) => block.text ?? "").join(""),
+      isError: result.isError === true,
+    };
+  };
+}
+
 export function createWhatsAppClassifierServer(options: WhatsAppClassifierToolOptions) {
   return createSdkMcpServer({
     name: ServerName,
@@ -742,16 +802,54 @@ export function createWhatsAppClassifierServer(options: WhatsAppClassifierToolOp
   });
 }
 
-function projectWindowForTool(detail: WhatsAppWindowDetail): WhatsAppWindowDetail {
-  return {
-    summary: detail.summary,
-    messages: detail.messages.map((msg) => ({
-      ...msg,
-      body: clip(msg.body, BodyLimit),
-      caption: clip(msg.caption, BodyLimit),
-      quotedBody: clip(msg.quotedBody, BodyLimit),
-      ...(msg.pdfText !== undefined ? { pdfText: clip(msg.pdfText, PdfTextLimit) } : {}),
-    })),
-    candidateCases: detail.candidateCases,
+function projectWindowPageForTool(
+  detail: WhatsAppWindowDetail,
+  startIndex: number,
+  maxResponseChars: number,
+): { payload: WhatsAppWindowReadPage; serialized: string } {
+  const clippedMessages = detail.messages.map((msg) => ({
+    ...msg,
+    body: clip(msg.body, BodyLimit),
+    caption: clip(msg.caption, BodyLimit),
+    quotedBody: clip(msg.quotedBody, BodyLimit),
+    ...(msg.pdfText !== undefined ? { pdfText: clip(msg.pdfText, PdfTextLimit) } : {}),
+  }));
+
+  const buildPage = (endExclusive: number): { payload: WhatsAppWindowReadPage; serialized: string } => {
+    const slice = clippedMessages.slice(startIndex, endExclusive);
+    const hasMore = endExclusive < clippedMessages.length;
+    const pageTargetIds = startIndex === 0
+      ? detail.summary.targetMessageIds
+      : slice.filter((m) => m.isTarget).map((m) => m.messageId);
+    const payload: WhatsAppWindowReadPage = {
+      summary: {
+        ...detail.summary,
+        targetMessageIds: pageTargetIds,
+      },
+      messages: slice,
+      candidateCases: startIndex === 0 ? detail.candidateCases : [],
+      page: {
+        startIndex,
+        endIndex: endExclusive,
+        totalMessages: clippedMessages.length,
+        hasMore,
+        nextCursor: hasMore ? String(endExclusive) : null,
+      },
+    };
+    return { payload, serialized: JSON.stringify(payload) };
   };
+
+  if (clippedMessages.length === 0) {
+    return buildPage(0);
+  }
+
+  let best = buildPage(startIndex + 1);
+  for (let end = startIndex + 2; end <= clippedMessages.length; end++) {
+    const candidate = buildPage(end);
+    if (candidate.serialized.length > maxResponseChars) {
+      break;
+    }
+    best = candidate;
+  }
+  return best;
 }

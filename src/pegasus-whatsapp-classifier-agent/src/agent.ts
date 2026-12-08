@@ -23,9 +23,10 @@ const RunTimeLimitMs = 12 * 60 * 1000;
 /** Calls per window: read_window, up to 2 case searches/reads, and 1 decision/leave call. */
 export const TurnsPerWindow = 5;
 
-/** Bounded turn cap for one sweep: window turns plus list_eligible_windows and closing summary. */
-export function turnBudget(windowCount: number): number {
-  return windowCount * TurnsPerWindow + 5;
+/** Bounded turn cap for one sweep: window turns plus extra turns for multi-target windows, list_eligible_windows, and closing summary. */
+export function turnBudget(windowCount: number, targetCount = 0): number {
+  const extraTargetTurns = Math.ceil(Math.max(0, targetCount - windowCount) / 4);
+  return windowCount * TurnsPerWindow + extraTargetTurns + 5;
 }
 
 const PassedThroughEnv = [
@@ -47,6 +48,7 @@ export interface ModelAgentOptions {
   maxBudgetUsd: number;
   server: ReturnType<typeof createWhatsAppClassifierServer>;
   windowCount: number;
+  targetCount?: number;
   log: Logger;
   timeLimitMs?: number;
 }
@@ -91,7 +93,7 @@ export async function runModelAgent(options: ModelAgentOptions): Promise<ModelAg
         permissionMode: "dontAsk",
         settingSources: [],
         persistSession: false,
-        maxTurns: turnBudget(options.windowCount),
+        maxTurns: turnBudget(options.windowCount, options.targetCount),
         maxBudgetUsd: options.maxBudgetUsd,
         abortController,
         cwd: tmpdir(),

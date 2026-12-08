@@ -34,15 +34,23 @@ import {
   buildRunFacts,
   buildRunItems,
   emptyRun,
+  evaluateBatchTargetCoverage,
   failedRun,
   messageOf,
   newOutcomes,
   NoVerdict,
+  recordMissingTargetFailures,
   runKey,
   type RunEnding,
   type RunOutcomes,
 } from "./runs.js";
-import { createWhatsAppClassifierServer, type Logger } from "./tools.js";
+import {
+  createToolCaller,
+  createWhatsAppClassifierServer,
+  createWhatsAppClassifierTools,
+  type Logger,
+  type ToolCallResult,
+} from "./tools.js";
 
 export const MaxFailedAttempts = 3;
 const ServerListPageSize = 100;
@@ -77,11 +85,19 @@ export interface SweepSummary {
   runLogPath?: string;
 }
 
+export interface LiveAgentContext {
+  windows: readonly WhatsAppWindowSummary[];
+  callTool(name: string, args: Record<string, unknown>): Promise<ToolCallResult>;
+}
+
 export interface RunWhatsAppClassifierOptions {
   config?: WhatsAppClassifierConfig;
   pegasus?: WhatsAppClassifierPegasus & { connect?: () => Promise<void>; close?: () => Promise<void> };
   reviewed?: ReviewedStore;
-  runAgentFn?: (options: ModelAgentOptions) => Promise<ModelAgentResult>;
+  runAgentFn?: (
+    options: ModelAgentOptions,
+    context: LiveAgentContext,
+  ) => Promise<ModelAgentResult>;
   log?: Logger;
   now?: () => Date;
   runId?: string;
@@ -575,7 +591,7 @@ export async function runWhatsAppClassifier(
           items,
         };
       } else {
-        const server = createWhatsAppClassifierServer({
+        const toolOptions = {
           runId,
           pegasus,
           batch: collected.batch,
@@ -583,24 +599,47 @@ export async function runWhatsAppClassifier(
           dryRun: config.dryRun,
           log,
           now: () => now().toISOString(),
+        };
+        const tools = createWhatsAppClassifierTools(toolOptions);
+        const server = createWhatsAppClassifierServer(toolOptions);
+        const callTool = createToolCaller(tools);
+
+        const agentResult = await runAgentFn(
+          {
+            anthropicApiKey: config.anthropicApiKey,
+            model: config.model,
+            maxBudgetUsd: config.maxBudgetUsd,
+            server,
+            windowCount: eligibleWindows,
+            targetCount: healthyTargets.length,
+            log,
+          },
+          {
+            windows: [...collected.batch.values()],
+            callTool,
+          },
+        );
+
+        const coverage = evaluateBatchTargetCoverage(collected.batch.values(), outcomes, {
+          completed: agentResult.completed,
+          requireProgressOnIncomplete: false,
+          batchLabel: "Sweep",
+          driverOutcome: agentResult.outcome,
         });
 
-        const agentResult = await runAgentFn({
-          anthropicApiKey: config.anthropicApiKey,
-          model: config.model,
-          maxBudgetUsd: config.maxBudgetUsd,
-          server,
-          windowCount: eligibleWindows,
-          log,
-        });
+        const coverageFailed = coverage.failureMessage !== undefined;
+        if (coverageFailed) {
+          recordMissingTargetFailures(coverage, outcomes);
+        }
 
+        const effectiveCompleted = agentResult.completed && !coverageFailed;
         const setAside = config.dryRun
           ? new Set<string>()
           : await recordWindowOutcomes(
               allRunTargets,
               collected.fingerprints,
               outcomes,
-              agentResult.completed,
+              effectiveCompleted,
               activeReviewed,
               log,
             );
@@ -608,28 +647,43 @@ export async function runWhatsAppClassifier(
           await activeReviewed.setCursor?.(collected.nextCursor);
         }
 
-        const items = buildRunItems(allRunTargets, outcomes, agentResult.completed, setAside);
-        // Aligned with ClassifierRunPolicy.OutcomeOf:
-        // "success" -> Completed, "error_max_turns" | "error_max_budget_usd" -> CutShort, else Failed.
-        const normalizedOutcome = agentResult.completed
-          ? "success"
-          : agentResult.outcome;
+        const items = buildRunItems(allRunTargets, outcomes, effectiveCompleted, setAside);
 
-        ending = {
-          outcome: normalizedOutcome,
-          eligible: allRunTargets.length,
-          // #2523 specifies awaitingDecision = 0 for WhatsApp runs (message_list has no total backlog count).
-          awaitingDecision: 0,
-          candidatesHidden: false,
-          hiddenRuns: 0,
-          verdicts: outcomes.verdicts.size,
-          failed: outcomes.failed.size,
-          deferred: outcomes.deferred.size,
-          turns: agentResult.turns,
-          costUsd: agentResult.costUsd,
-          ...(agentResult.summary !== undefined ? { summary: agentResult.summary } : {}),
-          items,
-        };
+        if (coverage.failureMessage !== undefined) {
+          ending = failedRun(new Error(coverage.failureMessage), {
+            eligible: allRunTargets.length,
+            awaitingDecision: 0,
+            verdicts: outcomes.verdicts.size,
+            failed: outcomes.failed.size,
+            deferred: outcomes.deferred.size,
+            turns: agentResult.turns,
+            costUsd: agentResult.costUsd,
+            ...(agentResult.summary !== undefined ? { summary: agentResult.summary } : {}),
+            items,
+          });
+        } else {
+          // Aligned with ClassifierRunPolicy.OutcomeOf:
+          // "success" -> Completed, "error_max_turns" | "error_max_budget_usd" -> CutShort, else Failed.
+          const normalizedOutcome = agentResult.completed
+            ? "success"
+            : agentResult.outcome;
+
+          ending = {
+            outcome: normalizedOutcome,
+            eligible: allRunTargets.length,
+            // #2523 specifies awaitingDecision = 0 for WhatsApp runs (message_list has no total backlog count).
+            awaitingDecision: 0,
+            candidatesHidden: false,
+            hiddenRuns: 0,
+            verdicts: outcomes.verdicts.size,
+            failed: outcomes.failed.size,
+            deferred: outcomes.deferred.size,
+            turns: agentResult.turns,
+            costUsd: agentResult.costUsd,
+            ...(agentResult.summary !== undefined ? { summary: agentResult.summary } : {}),
+            items,
+          };
+        }
       }
     } catch (error) {
       const items = buildRunItems(allRunTargets, outcomes, false);

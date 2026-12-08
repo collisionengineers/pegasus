@@ -15,6 +15,8 @@ import {
   type ReplayDriver,
 } from "../src/replay.js";
 import type { ReplayRecord } from "../src/scoring.js";
+import { NoVerdict } from "../src/runs.js";
+import { ReadWindowMaxResponseChars, type WhatsAppWindowReadPage } from "../src/tools.js";
 
 function loadSyntheticFixture(): { raw: string; fixture: ReplayFixture } {
   const path = resolve(process.cwd(), "fixtures/synthetic-smoke.json");
@@ -543,7 +545,7 @@ describe("runReplay", () => {
       assert.equal(missingWindowRun.record.completed, false);
       assert.match(
         missingWindowRun.record.outcome,
-        /^failed: Batch 1 completed without explicit decisions for 2 of 3 window\(s\): W-SYN-02, W-SYN-03/,
+        /^failed: Batch 1 completed without explicit decisions for 2 of 3 eligible target\(s\) in 2 window\(s\): W-SYN-02 \(1\/1 missing\), W-SYN-03 \(1\/1 missing\)/,
       );
       assert.equal(missingWindowRun.record.eligibleWindows, 8);
       assert.equal(missingWindowRun.record.eligibleTargets, 8);
@@ -577,11 +579,128 @@ describe("runReplay", () => {
       assert.equal(scriptedSkippedWindow.record.completed, false);
       assert.match(
         scriptedSkippedWindow.record.outcome,
-        /^failed: Batch 1 completed without explicit decisions for 2 of 3 window\(s\): W-SYN-02, W-SYN-03/,
+        /^failed: Batch 1 completed without explicit decisions for 2 of 3 eligible target\(s\) in 2 window\(s\): W-SYN-02 \(1\/1 missing\), W-SYN-03 \(1\/1 missing\)/,
       );
       assert.equal(scriptedSkippedWindow.record.batchesRun, 1);
       assert.equal(scriptedSkippedWindow.record.scores.staffAdjudicated.targetCount, 6);
       assert.equal(replayExitCode(scriptedSkippedWindow.record), 1);
+
+      // 4c) Partially decided multi-target window (W023 regression): mixed confirmed decisions
+      //     (link_case + mark_no_case) + one non-abstaining refusal (unknown_case) + one silently
+      //     omitted target MUST fail on completed=true while preserving confirmed decisions and
+      //     original refusal evidence.
+      const baseW01 = fixture.windows.find((w) => w.windowId === "W-SYN-01");
+      const baseW03 = fixture.windows.find((w) => w.windowId === "W-SYN-03");
+      assert.ok(baseW01 && baseW03);
+      const m01 = baseW01.messages[0];
+      const m03 = baseW03.messages[0];
+      assert.ok(m01 && m03);
+      const mixLinkId = "60000000-0000-4000-8000-000000000001";
+      const mixMarkId = "60000000-0000-4000-8000-000000000002";
+      const mixRefusedId = "60000000-0000-4000-8000-000000000003";
+      const mixOmittedId = "60000000-0000-4000-8000-000000000004";
+      const mixedFixture: ReplayFixture = {
+        schemaVersion: 1,
+        source: fixture.source,
+        cases: fixture.cases,
+        windows: [
+          {
+            ...baseW01,
+            windowId: "W023",
+            targetMessageIds: [mixLinkId, mixMarkId, mixRefusedId, mixOmittedId],
+            messages: [
+              { ...m01, messageId: mixLinkId, timestampUtc: "2026-12-05T09:15:00Z", isTarget: true },
+              { ...m03, messageId: mixMarkId, timestampUtc: "2026-12-05T09:16:00Z", isTarget: true },
+              { ...m01, messageId: mixRefusedId, timestampUtc: "2026-12-05T09:17:00Z", isTarget: true },
+              { ...m03, messageId: mixOmittedId, timestampUtc: "2026-12-05T09:18:00Z", isTarget: true },
+            ],
+            adjudication: {
+              status: "staff_adjudicated",
+              adjudicatedBy: "synthetic-fixture",
+              expected: {
+                [mixLinkId]: {
+                  action: "link_case",
+                  caseId: "10000000-0000-4000-8000-000000000001",
+                  caseReference: "SYN26001",
+                },
+                [mixMarkId]: { action: "mark_no_case", decision: "NoCaseNeeded" },
+                [mixRefusedId]: {
+                  action: "link_case",
+                  caseId: "10000000-0000-4000-8000-000000000001",
+                  caseReference: "SYN26001",
+                },
+                [mixOmittedId]: { action: "mark_no_case", decision: "NoCaseNeeded" },
+              },
+            },
+          },
+        ],
+      };
+
+      const partialMixed = await runReplay({
+        fixture: mixedFixture,
+        driver: createScriptedDriver({
+          completed: true,
+          calls: [
+            { tool: "list_eligible_windows", args: {} },
+            { tool: "read_window", args: { windowId: "W023" } },
+            {
+              tool: "link_case",
+              args: {
+                windowId: "W023",
+                caseId: "10000000-0000-4000-8000-000000000001",
+                messageIds: [mixLinkId],
+                reason: "Confirmed VRM match SYN26001.",
+              },
+            },
+            {
+              tool: "mark_no_case",
+              args: {
+                windowId: "W023",
+                messageIds: [mixMarkId],
+                decision: "NoCaseNeeded",
+                reason: "Greeting chatter.",
+              },
+            },
+            {
+              tool: "link_case",
+              args: {
+                windowId: "W023",
+                caseId: "10000000-0000-4000-8000-000000000099",
+                messageIds: [mixRefusedId],
+                reason: "Unknown Case id refusal must be preserved.",
+              },
+            },
+            // mixOmittedId is intentionally left with zero decision.
+          ],
+        }),
+      });
+
+      assert.equal(partialMixed.record.completed, false);
+      assert.match(
+        partialMixed.record.outcome,
+        /^failed: Batch 1 completed without explicit decisions for 2 of 4 eligible target\(s\) in 1 window\(s\): W023 \(2\/4 missing\)/,
+      );
+      assert.equal(replayExitCode(partialMixed.record), 1);
+      // Confirmed link + mark decisions and writes are preserved.
+      assert.equal(partialMixed.record.writes.length, 2);
+      assert.equal(partialMixed.record.scores.staffAdjudicated.targetCount, 4);
+      assert.equal(partialMixed.record.scores.staffAdjudicated.decidedCount, 2);
+      assert.equal(partialMixed.record.scores.staffAdjudicated.undecidedByDriverCount, 2);
+      assert.equal(partialMixed.record.scores.staffAdjudicated.linkCase.exact, 1);
+      assert.equal(partialMixed.record.scores.staffAdjudicated.markNoCase.exact, 1);
+      // Original unknown_case refusal evidence is preserved (never overwritten by NoVerdict),
+      // while the silently omitted target gets NoVerdict.
+      const mixItems = partialMixed.pegasus.runRecords[1]?.result?.items ?? [];
+      assert.equal(mixItems.length, 4);
+      assert.equal(mixItems.find((i) => i.messageId === mixLinkId)?.action, "linked");
+      assert.equal(mixItems.find((i) => i.messageId === mixMarkId)?.action, "marked");
+      const refusedItem = mixItems.find((i) => i.messageId === mixRefusedId);
+      assert.equal(refusedItem?.action, "failed");
+      assert.match(refusedItem?.refusal ?? "", /^unknown_case:/);
+      const omittedItem = mixItems.find((i) => i.messageId === mixOmittedId);
+      assert.equal(omittedItem?.action, "failed");
+      assert.equal(omittedItem?.refusal, NoVerdict);
+      assert.equal(partialMixed.record.toolRefusals.some((r) => r.messageId === mixRefusedId && r.code === "unknown_case"), true);
 
       // 5) CLI failure indication covers non-error failure outcomes too.
       assert.equal(replayExitCode({ outcome: "success" }), 0);
@@ -768,5 +887,155 @@ describe("runReplay", () => {
     const perCallItems = perCallCutShort.pegasus.runRecords[1]?.result?.items ?? [];
     assert.equal(perCallItems.filter((item) => item.action === "left_for_staff").length, 1);
     assert.equal(perCallItems.filter((item) => item.action === "not_reached").length, 7);
+  });
+
+  it("consumes all 58 targets of a W006-scale 64-message window via read_window cursor paging with every serialized tool result under ReadWindowMaxResponseChars", async () => {
+    const { fixture: base } = loadSyntheticFixture();
+    const templateWin = base.windows.find((w) => w.windowId === "W-SYN-01");
+    assert.ok(templateWin);
+    const templateMsg = templateWin.messages[0];
+    assert.ok(templateMsg);
+
+    const messages: typeof templateWin.messages = [];
+    const targetIds: string[] = [];
+    for (let i = 0; i < 64; i++) {
+      const id = `70000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`;
+      const isTarget = i >= 3 && i < 61; // 58 targets
+      if (isTarget) {
+        targetIds.push(id);
+      }
+      const minute = String(i % 60).padStart(2, "0");
+      const hour = String(9 + Math.floor(i / 60)).padStart(2, "0");
+      const body = i === 3
+        ? `W006_FIRST_TARGET AB12 CDE ${"A".repeat(2500)} END_FIRST`
+        : i === 60
+          ? `W006_LAST_TARGET AB12 CDE ${"Z".repeat(2500)} END_LAST`
+          : `W006 message ${i + 1} for AB12 CDE (${"M".repeat(700)}).`;
+      messages.push({
+        ...templateMsg,
+        messageId: id,
+        timestampUtc: `2026-12-05T${hour}:${minute}:00Z`,
+        body,
+        registrations: isTarget ? ["AB12CDE"] : [],
+        isTarget,
+        triageDisposition: isTarget ? ("Undecided" as const) : ("NoCaseNeeded" as const),
+      });
+    }
+
+    const w006Fixture: ReplayFixture = {
+      schemaVersion: 1,
+      source: base.source,
+      cases: base.cases,
+      windows: [
+        {
+          ...templateWin,
+          windowId: "W006",
+          targetMessageIds: targetIds,
+          messages,
+          adjudication: { status: "unadjudicated" },
+        },
+      ],
+    };
+
+    const observedToolPayloadSizes: number[] = [];
+    let readPages = 0;
+    const seenTargets: string[] = [];
+    let sawFirst = false;
+    let sawLast = false;
+
+    const w006Driver: ReplayDriver = {
+      kind: "scripted_harness_check",
+      name: "w006-cursor-consumer",
+      async run(context) {
+        let turns = 0;
+        const listed = await context.callTool("list_eligible_windows", {});
+        turns++;
+        assert.equal(listed.isError, false);
+        observedToolPayloadSizes.push(listed.text.length);
+        assert.ok(listed.text.length <= ReadWindowMaxResponseChars);
+
+        let pageCursor: string | null = null;
+        for (;;) {
+          const readRes = await context.callTool(
+            "read_window",
+            pageCursor !== null ? { windowId: "W006", cursor: pageCursor } : { windowId: "W006" },
+          );
+          turns++;
+          assert.equal(readRes.isError, false);
+          observedToolPayloadSizes.push(readRes.text.length);
+          assert.ok(
+            readRes.text.length <= ReadWindowMaxResponseChars,
+            `read_window page ${readPages + 1} length ${readRes.text.length} exceeded ${ReadWindowMaxResponseChars}`,
+          );
+          readPages++;
+          const page = JSON.parse(readRes.text) as WhatsAppWindowReadPage;
+          for (const msg of page.messages) {
+            if (msg.isTarget) {
+              seenTargets.push(msg.messageId);
+              if (msg.body?.includes("W006_FIRST_TARGET") && msg.body.includes("END_FIRST")) {
+                sawFirst = true;
+              }
+              if (msg.body?.includes("W006_LAST_TARGET") && msg.body.includes("END_LAST")) {
+                sawLast = true;
+              }
+            }
+          }
+          if (!page.page.hasMore || !page.page.nextCursor) {
+            break;
+          }
+          pageCursor = page.page.nextCursor;
+        }
+
+        // Explicitly decide all 58 targets across link_case (first 50) + leave_messages (last 8).
+        const first50 = seenTargets.slice(0, 50);
+        const last8 = seenTargets.slice(50);
+        const linkRes = await context.callTool("link_case", {
+          windowId: "W006",
+          caseId: "10000000-0000-4000-8000-000000000001",
+          messageIds: first50,
+          reason: "Matched AB12CDE across paged W006 window.",
+        });
+        turns++;
+        assert.equal(linkRes.isError, false);
+        observedToolPayloadSizes.push(linkRes.text.length);
+
+        const leaveRes = await context.callTool("leave_messages", {
+          windowId: "W006",
+          messageIds: last8,
+          reason: "Left final 8 W006 targets for staff.",
+        });
+        turns++;
+        assert.equal(leaveRes.isError, false);
+        observedToolPayloadSizes.push(leaveRes.text.length);
+
+        return {
+          completed: true,
+          outcome: "success",
+          turns,
+          costUsd: 0,
+          summary: `Consumed ${seenTargets.length} targets across ${readPages} read_window pages.`,
+        };
+      },
+    };
+
+    const result = await runReplay({
+      fixture: w006Fixture,
+      driver: w006Driver,
+    });
+
+    assert.equal(result.record.error, undefined, `Unexpected W006 replay error: ${result.record.error}`);
+    assert.equal(result.record.outcome, "success");
+    assert.equal(result.record.completed, true);
+    assert.equal(replayExitCode(result.record), 0);
+    assert.ok(readPages > 1, "Expected W006 to require multiple read_window pages");
+    assert.equal(seenTargets.length, 58);
+    assert.deepEqual(seenTargets, targetIds);
+    assert.equal(sawFirst, true);
+    assert.equal(sawLast, true);
+    assert.ok(observedToolPayloadSizes.every((size) => size <= ReadWindowMaxResponseChars));
+    assert.equal(result.record.scores.unadjudicated.targetCount, 58);
+    assert.equal(result.record.scores.unadjudicated.byPredictedAction.link_case, 50);
+    assert.equal(result.record.scores.unadjudicated.byPredictedAction.abstain, 8);
+    assert.equal(result.record.scores.unadjudicated.byPredictedAction.none, 0);
   });
 });

@@ -4,7 +4,14 @@ import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { FixtureWhatsAppPegasus, parseReplayFixture, type ReplayFixture } from "../src/fixture.js";
 import { newOutcomes } from "../src/runs.js";
-import { createWhatsAppClassifierTools, ToolNames } from "../src/tools.js";
+import {
+  BodyLimit,
+  createWhatsAppClassifierTools,
+  PdfTextLimit,
+  ReadWindowMaxResponseChars,
+  ToolNames,
+  type WhatsAppWindowReadPage,
+} from "../src/tools.js";
 
 function loadSyntheticFixture(): ReplayFixture {
   const path = resolve(process.cwd(), "fixtures/synthetic-smoke.json");
@@ -349,5 +356,152 @@ describe("WhatsApp classifier tools", () => {
     assert.equal(markVrmPrePeg.isError, true);
     assert.match(markVrmPrePeg.text, /post-cutover/i);
     assert.equal(pegasus.writes.length, 0);
+  });
+
+  it("pages large read_window responses (64 messages / 58 targets with long text) under ReadWindowMaxResponseChars while preserving full-window safety checks", async () => {
+    const base = loadSyntheticFixture();
+    const templateWin = base.windows.find((w) => w.windowId === "W-SYN-01");
+    assert.ok(templateWin);
+    const templateMsg = templateWin.messages[0];
+    assert.ok(templateMsg);
+
+    const longBody = `AB12 CDE long engineering update: ${"X".repeat(3200)} END_LONG_BODY`;
+    const longPdf = `AUDATEX REPORT HEADER: ${"P".repeat(4800)} END_LONG_PDF`;
+
+    // Build a W006-scale window: 64 chronological messages (3 leading context + 58 targets + 3 trailing context).
+    const messages: typeof templateWin.messages = [];
+    const targetIds: string[] = [];
+    for (let i = 0; i < 64; i++) {
+      const id = `50000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`;
+      const isTarget = i >= 3 && i < 61; // 58 targets
+      if (isTarget) {
+        targetIds.push(id);
+      }
+      const minute = String(i % 60).padStart(2, "0");
+      const hour = String(9 + Math.floor(i / 60)).padStart(2, "0");
+      const bodyText = i === 3
+        ? `FIRST_TARGET_MARKER ${longBody}`
+        : i === 60
+          ? `LAST_TARGET_MARKER ${"L".repeat(1200)} END_LAST_TARGET`
+          : `Message ${i + 1} update on AB12 CDE with repair status notes (${"N".repeat(650)}).`;
+      messages.push({
+        ...templateMsg,
+        messageId: id,
+        timestampUtc: `2026-12-05T${hour}:${minute}:00Z`,
+        body: bodyText,
+        registrations: isTarget ? ["AB12CDE"] : [],
+        isTarget,
+        triageDisposition: isTarget ? ("Undecided" as const) : ("NoCaseNeeded" as const),
+        ...(i === 30 ? { pdfText: longPdf, fileName: "estimate.pdf", mimeType: "application/pdf" } : {}),
+      });
+    }
+
+    const largeFixture: ReplayFixture = {
+      schemaVersion: 1,
+      source: base.source,
+      cases: base.cases,
+      windows: [
+        {
+          ...templateWin,
+          windowId: "W006",
+          targetMessageIds: targetIds,
+          messages,
+          adjudication: { status: "unadjudicated" },
+        },
+      ],
+    };
+
+    const { call } = await setupTools({ fixture: largeFixture });
+
+    // Walk every read_window page via cursor until page.hasMore is false.
+    let cursor: string | null = null;
+    let pageCount = 0;
+    const seenMessageIds: string[] = [];
+    const seenTargetIds: string[] = [];
+    let firstTargetBody = "";
+    let lastTargetBody = "";
+    let pdfSeen = "";
+    let firstPageCandidateCount = 0;
+
+    for (;;) {
+      const res = await call(
+        "read_window",
+        cursor !== null ? { windowId: "W006", cursor } : { windowId: "W006" },
+      );
+      assert.equal(res.isError, false, `read_window failed on page ${pageCount + 1}: ${res.text}`);
+      assert.ok(
+        res.text.length <= ReadWindowMaxResponseChars,
+        `Page ${pageCount + 1} serialized size ${res.text.length} exceeded ReadWindowMaxResponseChars (${ReadWindowMaxResponseChars}).`,
+      );
+      pageCount++;
+      const parsed = JSON.parse(res.text) as WhatsAppWindowReadPage;
+      assert.equal(parsed.page.totalMessages, 64);
+      if (pageCount === 1) {
+        firstPageCandidateCount = parsed.candidateCases.length;
+        assert.equal(parsed.summary.targetMessageIds.length, 58);
+      }
+      for (const msg of parsed.messages) {
+        seenMessageIds.push(msg.messageId);
+        if (msg.isTarget) {
+          seenTargetIds.push(msg.messageId);
+        }
+        if (msg.messageId === targetIds[0]) {
+          firstTargetBody = msg.body ?? "";
+        }
+        if (msg.messageId === targetIds[57]) {
+          lastTargetBody = msg.body ?? "";
+        }
+        if (msg.pdfText) {
+          pdfSeen = msg.pdfText;
+        }
+      }
+      if (!parsed.page.hasMore) {
+        assert.equal(parsed.page.nextCursor, null);
+        break;
+      }
+      assert.ok(parsed.page.nextCursor !== null);
+      cursor = parsed.page.nextCursor;
+      assert.ok(pageCount < 64, "Paging loop must terminate cleanly");
+    }
+
+    assert.ok(pageCount > 1, "64-message long-text window must span multiple bounded pages");
+    assert.equal(firstPageCandidateCount, 1);
+    assert.equal(seenMessageIds.length, 64);
+    assert.equal(new Set(seenMessageIds).size, 64);
+    assert.deepEqual(seenTargetIds, targetIds);
+    assert.ok(firstTargetBody.includes("FIRST_TARGET_MARKER") && firstTargetBody.includes("END_LONG_BODY"));
+    assert.ok(firstTargetBody.length <= BodyLimit + 1);
+    assert.ok(lastTargetBody.includes("LAST_TARGET_MARKER") && lastTargetBody.includes("END_LAST_TARGET"));
+    assert.ok(pdfSeen.includes("AUDATEX REPORT HEADER") && pdfSeen.includes("END_LONG_PDF"));
+    assert.ok(pdfSeen.length <= PdfTextLimit + 1);
+
+    // Invalid cursors are rejected cleanly.
+    const badCursor = await call("read_window", { windowId: "W006", cursor: "abc" });
+    assert.equal(badCursor.isError, true);
+    const oobCursor = await call("read_window", { windowId: "W006", cursor: "64" });
+    assert.equal(oobCursor.isError, true);
+
+    // Full-window safety check: cancellation wording on message #64 (last page) MUST
+    // still refuse linking target #1 (first page) even if only page 1 was read.
+    const cancelFixture = structuredClone(largeFixture);
+    const cancelWin = cancelFixture.windows[0];
+    assert.ok(cancelWin);
+    const lastMsg = cancelWin.messages[63];
+    assert.ok(lastMsg);
+    lastMsg.body = "Please cancel this inspection — client withdrew.";
+    const cancelSetup = await setupTools({ fixture: cancelFixture });
+    const firstOnly = await cancelSetup.call("read_window", { windowId: "W006" });
+    assert.equal(firstOnly.isError, false);
+    const firstTargetId = targetIds[0];
+    assert.ok(firstTargetId);
+    const blockedLink = await cancelSetup.call("link_case", {
+      windowId: "W006",
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: [firstTargetId],
+      reason: "Attempt link despite cancellation on last page.",
+    });
+    assert.equal(blockedLink.isError, true);
+    assert.match(blockedLink.text, /cancellation wording/i);
+    assert.equal(cancelSetup.pegasus.writes.length, 0);
   });
 });

@@ -30,7 +30,7 @@ import {
   reviewedAt,
 } from "../src/reviewed.js";
 import { collectWindowBatch, runWhatsAppClassifier } from "../src/run.js";
-import { exitCodeForOutcome, newOutcomes } from "../src/runs.js";
+import { exitCodeForOutcome, newOutcomes, NoVerdict } from "../src/runs.js";
 import { createWhatsAppClassifierTools } from "../src/tools.js";
 
 function loadSyntheticFixture(): ReplayFixture {
@@ -263,8 +263,16 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
         config: testConfig({ dryRun: true, runLogDir: dir, reviewedFile: reviewedPath }),
         pegasus,
         reviewed: fileReviewed,
-        runAgentFn: async ({ server }) => {
+        runAgentFn: async ({ server }, ctx) => {
           assert.equal(server.name, "whatsapp-classifier");
+          for (const win of ctx.windows) {
+            const leave = await ctx.callTool("leave_messages", {
+              windowId: win.windowId,
+              messageIds: win.targetMessageIds,
+              reason: "Dry run explicit leave.",
+            });
+            assert.equal(leave.isError, false);
+          }
           return {
             outcome: "success",
             completed: true,
@@ -303,8 +311,16 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
         config: testConfig({ dryRun: false, runLogDir: dir, reviewedFile: reviewedPath }),
         pegasus,
         reviewed: fileReviewed,
-        runAgentFn: async ({ windowCount }) => {
+        runAgentFn: async ({ windowCount }, ctx) => {
           liveSeenWindows.push(String(windowCount));
+          for (const win of ctx.windows) {
+            const leave = await ctx.callTool("leave_messages", {
+              windowId: win.windowId,
+              messageIds: win.targetMessageIds,
+              reason: "Live explicit leave.",
+            });
+            assert.equal(leave.isError, false);
+          }
           return { outcome: "success", completed: true, costUsd: 0.01, turns: 2, summary: "Live done." };
         },
       });
@@ -583,7 +599,16 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
             reviewedFile: join(dir, "reviewed.json"),
           }),
           pegasus: sweepStream,
-          runAgentFn: async () => ({ outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done" }),
+          runAgentFn: async (_opts, ctx) => {
+            for (const win of ctx.windows) {
+              await ctx.callTool("leave_messages", {
+                windowId: win.windowId,
+                messageIds: win.targetMessageIds,
+                reason: "Explicit leave for listed anchor.",
+              });
+            }
+            return { outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done" };
+          },
         });
         assert.equal(summary.eligibleTargets, 1);
         const recordedIds = (sweepStream.runRecords[1]?.result?.items ?? []).map((i) => i.messageId);
@@ -860,6 +885,210 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       await store.setCursor({ beforeUtc: "2026-12-05T10:00:00Z", beforeId: "m-1" });
       assert.deepEqual(await store.get("m-1"), { fingerprint: "fp-1", outcome: "reviewed", attempts: 0, mode: "live" });
       assert.deepEqual(await store.getCursor(), { beforeUtc: "2026-12-05T10:00:00Z", beforeId: "m-1" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces per-target completion on live sweeps while preserving confirmed decisions, refusal evidence, dry-run isolation, retries, and set_aside skips", async () => {
+    const base = loadSyntheticFixture();
+    const baseW01 = base.windows.find((w) => w.windowId === "W-SYN-01");
+    const baseW03 = base.windows.find((w) => w.windowId === "W-SYN-03");
+    assert.ok(baseW01 && baseW03);
+    const m01 = baseW01.messages[0];
+    const m03 = baseW03.messages[0];
+    assert.ok(m01 && m03);
+
+    const idLink = "80000000-0000-4000-8000-000000000001";
+    const idRefused = "80000000-0000-4000-8000-000000000002";
+    const idOmitted = "80000000-0000-4000-8000-000000000003";
+
+    const partialFixtureTemplate: ReplayFixture = {
+      schemaVersion: 1,
+      source: base.source,
+      cases: base.cases,
+      windows: [
+        {
+          ...baseW01,
+          windowId: "W023-LIVE",
+          targetMessageIds: [idLink, idRefused, idOmitted],
+          messages: [
+            { ...m01, messageId: idLink, timestampUtc: "2026-12-05T09:15:00Z", isTarget: true },
+            { ...m03, messageId: idRefused, timestampUtc: "2026-12-05T09:16:00Z", isTarget: true },
+            { ...m03, messageId: idOmitted, timestampUtc: "2026-12-05T09:17:00Z", isTarget: true },
+          ],
+          adjudication: { status: "unadjudicated" },
+        },
+      ],
+    };
+    const makePartialFixture = (): ReplayFixture => structuredClone(partialFixtureTemplate);
+
+    const dir = mkdtempSync(join(tmpdir(), "wa-live-coverage-"));
+    try {
+      // 1) Dry run: fails with CLI exit 1, preserves confirmed link + unknown_case refusal + NoVerdict,
+      //    makes zero Pegasus writes and leaves FileReviewedStore untouched.
+      const dryReviewedPath = join(dir, "dry-reviewed.json");
+      const dryStore = new FileReviewedStore(dryReviewedPath);
+      const dryPegasus = new FixtureWhatsAppPegasus(makePartialFixture());
+      const dryRes = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: true, runLogDir: dir, reviewedFile: dryReviewedPath }),
+        pegasus: dryPegasus,
+        reviewed: dryStore,
+        runAgentFn: async (_opts, ctx) => {
+          await ctx.callTool("read_window", { windowId: "W023-LIVE" });
+          await ctx.callTool("link_case", {
+            windowId: "W023-LIVE",
+            caseId: "10000000-0000-4000-8000-000000000001",
+            messageIds: [idLink],
+            reason: "Dry-run confirmed link.",
+          });
+          await ctx.callTool("link_case", {
+            windowId: "W023-LIVE",
+            caseId: "10000000-0000-4000-8000-000000000099",
+            messageIds: [idRefused],
+            reason: "Refused unknown case.",
+          });
+          // idOmitted left undecided.
+          return { outcome: "success", completed: true, costUsd: 0.04, turns: 3, summary: "Partial dry run." };
+        },
+      });
+
+      assert.match(
+        dryRes.outcome,
+        /^failed: Sweep completed without explicit decisions for 2 of 3 eligible target\(s\) in 1 window\(s\): W023-LIVE \(2\/3 missing\)/,
+      );
+      assert.equal(exitCodeForOutcome(dryRes.outcome), 1);
+      assert.equal(dryRes.verdicts, 1);
+      assert.equal(dryRes.failed, 2);
+      assert.equal(dryPegasus.writes.length, 0);
+      assert.equal(await dryStore.get(idLink), undefined);
+      assert.equal(await dryStore.get(idOmitted), undefined);
+      const dryItems = dryPegasus.runRecords[1]?.result?.items ?? [];
+      assert.equal(dryItems.find((i) => i.messageId === idLink)?.action, "linked");
+      assert.match(dryItems.find((i) => i.messageId === idRefused)?.refusal ?? "", /^unknown_case:/);
+      assert.equal(dryItems.find((i) => i.messageId === idOmitted)?.refusal, NoVerdict);
+
+      // 2) Live write mode: sweep 1 fails on missing targets while saving idLink as reviewed (skipped next sweep)
+      //    and recording idRefused + idOmitted as retrying (attempts=1); sweep 2 retries ONLY [idRefused, idOmitted]
+      //    and recovers cleanly when decided; sweep 3 reports "nothing eligible".
+      const liveReviewedPath = join(dir, "live-reviewed.json");
+      const liveStore = new FileReviewedStore(liveReviewedPath);
+      const livePegasus = new FixtureWhatsAppPegasus(makePartialFixture());
+
+      const sweep1 = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: false, runLogDir: dir, reviewedFile: liveReviewedPath }),
+        pegasus: livePegasus,
+        reviewed: liveStore,
+        runAgentFn: async (_opts, ctx) => {
+          await ctx.callTool("read_window", { windowId: "W023-LIVE" });
+          await ctx.callTool("link_case", {
+            windowId: "W023-LIVE",
+            caseId: "10000000-0000-4000-8000-000000000001",
+            messageIds: [idLink],
+            reason: "Live confirmed link.",
+          });
+          await ctx.callTool("link_case", {
+            windowId: "W023-LIVE",
+            caseId: "10000000-0000-4000-8000-000000000099",
+            messageIds: [idRefused],
+            reason: "Refused unknown case.",
+          });
+          return { outcome: "success", completed: true, costUsd: 0.05, turns: 3, summary: "Partial live sweep 1." };
+        },
+      });
+      assert.match(sweep1.outcome, /^failed: Sweep completed without explicit decisions for 2 of 3/);
+      assert.equal(exitCodeForOutcome(sweep1.outcome), 1);
+      assert.equal(sweep1.verdicts, 1);
+      assert.equal(sweep1.failed, 2);
+      assert.equal(livePegasus.writes.length, 1);
+      assert.equal((await liveStore.get(idLink))?.outcome, "reviewed");
+      assert.equal((await liveStore.get(idRefused))?.outcome, "retrying");
+      assert.equal((await liveStore.get(idRefused))?.attempts, 1);
+      assert.equal((await liveStore.get(idOmitted))?.outcome, "retrying");
+      assert.equal((await liveStore.get(idOmitted))?.attempts, 1);
+
+      const sweep2SeenTargets: string[] = [];
+      const sweep2 = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: false, runLogDir: dir, reviewedFile: liveReviewedPath }),
+        pegasus: livePegasus,
+        reviewed: liveStore,
+        runAgentFn: async (_opts, ctx) => {
+          const win = ctx.windows[0];
+          assert.ok(win);
+          sweep2SeenTargets.push(...win.targetMessageIds);
+          await ctx.callTool("read_window", { windowId: win.windowId });
+          const markRes = await ctx.callTool("mark_no_case", {
+            windowId: win.windowId,
+            messageIds: [idRefused],
+            decision: "NoCaseNeeded",
+            reason: "Recovered chatter on retry.",
+          });
+          assert.equal(markRes.isError, false);
+          const leaveRes = await ctx.callTool("leave_messages", {
+            windowId: win.windowId,
+            messageIds: [idOmitted],
+            reason: "Explicitly left on retry.",
+          });
+          assert.equal(leaveRes.isError, false);
+          return { outcome: "success", completed: true, costUsd: 0.03, turns: 3, summary: "Recovered on sweep 2." };
+        },
+      });
+      assert.deepEqual(sweep2SeenTargets, [idRefused, idOmitted]);
+      assert.equal(sweep2.outcome, "success");
+      assert.equal(exitCodeForOutcome(sweep2.outcome), 0);
+      assert.equal(sweep2.verdicts, 2);
+      assert.equal(sweep2.failed, 0);
+
+      const sweep3 = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: false, runLogDir: dir, reviewedFile: liveReviewedPath }),
+        pegasus: livePegasus,
+        reviewed: liveStore,
+        runAgentFn: async () => {
+          throw new Error("Should not call model once all targets are closed");
+        },
+      });
+      assert.equal(sweep3.outcome, "nothing eligible");
+
+      // 3) Repeatedly omitted target hits MaxFailedAttempts (3) -> set_aside and skipped on attempt 4.
+      const retryReviewedPath = join(dir, "set-aside-reviewed.json");
+      const retryStore = new FileReviewedStore(retryReviewedPath);
+      const retryPegasus = new FixtureWhatsAppPegasus({
+        schemaVersion: 1,
+        source: base.source,
+        cases: base.cases,
+        windows: [
+          {
+            ...baseW03,
+            windowId: "W-RETRY-01",
+            targetMessageIds: [idOmitted],
+            messages: [{ ...m03, messageId: idOmitted, timestampUtc: "2026-12-05T09:20:00Z", isTarget: true }],
+            adjudication: { status: "unadjudicated" },
+          },
+        ],
+      });
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const res = await runWhatsAppClassifier({
+          config: testConfig({ dryRun: false, runLogDir: dir, reviewedFile: retryReviewedPath }),
+          pegasus: retryPegasus,
+          reviewed: retryStore,
+          runAgentFn: async () => ({ outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Forgot target." }),
+        });
+        assert.match(res.outcome, /^failed:/);
+        assert.equal(exitCodeForOutcome(res.outcome), 1);
+      }
+      const attempt3Close = retryPegasus.runRecords[retryPegasus.runRecords.length - 1];
+      assert.equal(attempt3Close?.result?.items[0]?.action, "set_aside");
+      assert.equal((await retryStore.get(idOmitted))?.outcome, "failed");
+
+      const attempt4 = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: false, runLogDir: dir, reviewedFile: retryReviewedPath }),
+        pegasus: retryPegasus,
+        reviewed: retryStore,
+        runAgentFn: async () => {
+          throw new Error("Set-aside target must be skipped on subsequent sweeps");
+        },
+      });
+      assert.equal(attempt4.outcome, "nothing eligible");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
