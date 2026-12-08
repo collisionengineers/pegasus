@@ -382,11 +382,17 @@ and the Automation actor.
   keeps it and the message is not revoked; any other message has nothing to
   open.
 
-The Automation reads and works these messages through ten tools under its
+The Automation reads and works these messages through eleven tools under its
 own `automation.whatsapp` scope ([automation](automation.md#whatsapp)); none
 sends a message, and a file reaches the Automation as native content through
 the download tool only: Pegasus offers no URL for a WhatsApp file's original
 bytes.
+
+`pegasus_whatsapp_reader_comparison` compares one to three distinct `readerIds`
+over a `fromUtc` inclusive to `untilUtc` exclusive window. It returns each
+reader's message and media counts seen only by that reader or shared, mean
+first-receipt lag for each, and retained media PUT count and bytes including
+retries.
 
 An Administrator can set, for one chat, whether its files are received into
 Image Intake (on, off, or following the standing setting), from the version
