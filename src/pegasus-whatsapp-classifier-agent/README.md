@@ -18,5 +18,5 @@ npm ci --no-audit --no-fund
 npm run typecheck
 npm run build
 npm test
-npm run replay -- fixtures/synthetic-smoke.json [--script actions.json] [--dry-run] [--window W-SYN-01] [--out record.json]
+npm run replay -- <fixture-or-blinded-input.json> [--key <key.json>] [--script actions.json] [--dry-run] [--window W-SYN-01] [--out record.json]
 ```

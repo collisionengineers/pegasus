@@ -17,6 +17,7 @@ import type {
 import {
   buildOperationKey,
   checkLinkCaseDestination,
+  checkMarkNoCasePolicy,
   checkWindowWriteMessages,
   normalizeReason,
   normalizeUniqueMessageIds,
@@ -99,6 +100,11 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
     }
   }
 
+  function hasCommittedWriteDecision(messageId: string): boolean {
+    const prior = outcomes.decisions.get(messageId);
+    return prior?.action === "link_case" || prior?.action === "mark_no_case";
+  }
+
   function recordRefusal(
     windowId: string,
     messageIds: readonly string[],
@@ -110,6 +116,11 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
     const at = nowIso();
     for (const messageId of messageIds) {
       outcomes.refusals.push({ windowId, messageId, tool: toolName, code, message: reason });
+      // Never overwrite an already-committed link_case or mark_no_case decision
+      // (including on a late cancellation refusal).
+      if (hasCommittedWriteDecision(messageId)) {
+        continue;
+      }
       if (abstainForStaff) {
         outcomes.verdicts.add(messageId);
         outcomes.failed.delete(messageId);
@@ -381,6 +392,17 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         }
       }
 
+      const freshById = new Map(fresh.messages.map((m) => [m.messageId.toLowerCase(), m]));
+      const targetMessages = uniqueIds
+        .map((id) => freshById.get(id.toLowerCase()))
+        .filter((m): m is NonNullable<typeof m> => m !== undefined);
+      const markPolicy = checkMarkNoCasePolicy(targetMessages, args.decision);
+      if (!markPolicy.ok) {
+        recordRefusal(args.windowId, uniqueIds, "mark_no_case", markPolicy.code, markPolicy.message, true);
+        log("mark_no_case refused", { windowId: args.windowId, code: markPolicy.code, messageIds: uniqueIds });
+        return text(markPolicy.message, true);
+      }
+
       const reason = normalizeReason(args.reason);
       const opKey = buildOperationKey("mark", runId, args.windowId, uniqueIds, args.decision);
       const at = nowIso();
@@ -461,6 +483,17 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         if (!allowedTargets.has(id.toLowerCase())) {
           recordRefusal(args.windowId, [id], "leave_messages", "outside_batch", `Message ${id} is not an eligible target in window ${args.windowId}.`, false);
           return text(`Message ${id} is not an eligible target in window ${args.windowId}.`, true);
+        }
+        const prior = outcomes.decisions.get(id);
+        if (prior?.action === "link_case") {
+          const msg = `Message ${id} was already linked to ${prior.caseReference} in this run; leave_messages cannot replace a committed link.`;
+          recordRefusal(args.windowId, [id], "leave_messages", "already_linked", msg, false);
+          return text(msg, true);
+        }
+        if (prior?.action === "mark_no_case") {
+          const msg = `Message ${id} was already marked ${prior.decision} in this run; leave_messages cannot replace a committed mark.`;
+          recordRefusal(args.windowId, [id], "leave_messages", "already_marked", msg, false);
+          return text(msg, true);
         }
       }
       const reason = normalizeReason(args.reason);

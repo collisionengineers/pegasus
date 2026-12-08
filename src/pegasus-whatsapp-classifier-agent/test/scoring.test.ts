@@ -103,10 +103,36 @@ describe("scoreReplay", () => {
     assert.equal(report.unadjudicated.targetCount, 1);
     assert.equal(report.unadjudicated.byPredictedAction.abstain, 1);
 
-    // Exclusions stay separate with zero applied writes.
-    assert.equal(report.exclusions.windowCount, 1);
+    // Exclusions stay separate with zero applied writes (W-SYN-09, W-SYN-10, W-SYN-11).
+    assert.equal(report.exclusions.windowCount, 3);
     assert.equal(report.exclusions.writesApplied, 0);
     assert.equal(report.exclusions.byReason.private_chat, 1);
+    assert.equal(report.exclusions.byReason.album_container, 1);
+    assert.equal(report.exclusions.byReason.ineligible_system_type, 1);
+
+    // An eligible target appearing in an excluded window's ±5 context must NOT
+    // count as an excluded write.
+    const w01 = fixture.windows.find((w) => w.windowId === "W-SYN-01");
+    const w10 = fixture.windows.find((w) => w.windowId === "W-SYN-10");
+    assert.ok(w01 && w10 && w01.messages[0]);
+    w10.messages.unshift({ ...w01.messages[0], isTarget: false });
+    const reportWithContextOverlap = scoreReplay(fixture, outcomes, {
+      writes: [
+        {
+          kind: "link_case",
+          windowId: "W-SYN-01",
+          messageIds: ["40000000-0000-4000-8000-000000000001"],
+          caseId: "10000000-0000-4000-8000-000000000001",
+          caseReference: "SYN26001",
+          reason: "Eligible target linked",
+          operationKey: "mcp:wa-link:ctx-1",
+          dryRun: false,
+        },
+      ],
+      refusals: [],
+    });
+    assert.equal(reportWithContextOverlap.exclusions.writesApplied, 0);
+    assert.equal(reportWithContextOverlap.exclusions.writesAttempted, 0);
 
     const record: ReplayRecord = {
       schemaVersion: 1,

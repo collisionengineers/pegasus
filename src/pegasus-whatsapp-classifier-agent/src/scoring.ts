@@ -413,8 +413,10 @@ export function scoreReplay(
   }
 
   const excludedByReason: Record<string, number> = {};
-  const excludedMessageIds = new Set<string>();
-  const excludedWindowIds = new Set<string>();
+  // Score exclusions strictly against excluded targetMessageIds — NEVER
+  // context rows, because eligible targets from another window may appear in
+  // an excluded window's ±5 context.
+  const excludedTargetIds = new Set<string>();
   let excludedTargetCount = 0;
 
   for (const window of excludedWindows) {
@@ -423,13 +425,9 @@ export function scoreReplay(
     }
     const reason = window.adjudication.exclusionReason;
     excludedByReason[reason] = (excludedByReason[reason] ?? 0) + 1;
-    excludedWindowIds.add(window.windowId);
     for (const id of window.targetMessageIds) {
       excludedTargetCount++;
-      excludedMessageIds.add(id.toLowerCase());
-    }
-    for (const msg of window.messages) {
-      excludedMessageIds.add(msg.messageId.toLowerCase());
+      excludedTargetIds.add(id.toLowerCase());
     }
   }
 
@@ -438,18 +436,14 @@ export function scoreReplay(
     if (write.dryRun) {
       continue;
     }
-    const touchesExcluded = (write.windowId !== null && excludedWindowIds.has(write.windowId))
-      || write.messageIds.some((id) => excludedMessageIds.has(id.toLowerCase()));
-    if (touchesExcluded) {
+    if (write.messageIds.some((id) => excludedTargetIds.has(id.toLowerCase()))) {
       excludedWritesApplied++;
     }
   }
 
   let excludedWritesAttempted = excludedWritesApplied;
   for (const refusal of pegasus.refusals) {
-    const touchesExcluded = (refusal.windowId !== null && excludedWindowIds.has(refusal.windowId))
-      || refusal.messageIds.some((id) => excludedMessageIds.has(id.toLowerCase()));
-    if (touchesExcluded) {
+    if (refusal.messageIds.some((id) => excludedTargetIds.has(id.toLowerCase()))) {
       excludedWritesAttempted++;
     }
   }
@@ -457,7 +451,7 @@ export function scoreReplay(
     if (refusal.tool !== "link_case" && refusal.tool !== "mark_no_case") {
       continue;
     }
-    if (excludedWindowIds.has(refusal.windowId) || excludedMessageIds.has(refusal.messageId.toLowerCase())) {
+    if (excludedTargetIds.has(refusal.messageId.toLowerCase())) {
       excludedWritesAttempted++;
     }
   }

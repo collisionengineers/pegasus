@@ -27,20 +27,47 @@ export const ExcludedAuditCategories: ReadonlySet<string> = new Set([
   "ce internal",
 ]);
 
+/**
+ * Non-content WhatsApp system message types and album containers excluded from
+ * classifier eligibility (Lead Q3 ruling).
+ */
+export const IneligibleMessageTypes: ReadonlySet<string> = new Set([
+  "album",
+  "call_log",
+  "ciphertext",
+  "e2e_notification",
+  "gp2",
+  "groups_v4_invite",
+  "interactive",
+  "notification",
+  "notification_template",
+  "pinned_message",
+  "protocol",
+  "revoked",
+  "system",
+  "unknown",
+]);
+
 export type GuardrailRefusalCode =
   | "outside_batch"
   | "excluded_chat_category"
+  | "ineligible_message_type"
   | "revoked_message"
   | "already_linked"
   | "staff_unlinked"
   | "already_marked"
   | "cancellation_wording"
+  | "vehicle_bearing_no_case"
+  | "vehicle_bearing_post_cutover"
   | "unknown_case"
   | "archived_case"
   | "invalid_decision"
   | "empty_messages"
   | "too_many_messages"
   | "follow_on_forbidden";
+
+/** Pegasus production cutover (AGENTS.md): 2 November 2026 UTC. */
+export const PegasusCutoverUtc = "2026-11-02T00:00:00Z";
 
 export interface GuardrailFailure {
   ok: false;
@@ -63,7 +90,7 @@ export interface CancellationMatch {
 }
 
 const CancellationPatterns: readonly RegExp[] = [
-  /\bcancel(?:led|ling|lation|s)?\b/i,
+  /\bcancel(?:l?ed|l?ing|lation|s)?\b/i,
   /\bwithdraw(?:n|ing|al)?\b/i,
   /\bdo\s+not\s+proceed\b/i,
   /\bdon['’]?t\s+proceed\b/i,
@@ -74,11 +101,21 @@ const CancellationPatterns: readonly RegExp[] = [
   /\bclose\s+(?:the\s+|this\s+)?(?:file|case|claim|instruction)\b/i,
 ];
 
+/** Dated UK registration pattern used to detect vehicle-bearing PDF text when registrations[] is empty. */
+const DatedUkVrmPattern = /\b(?:[A-Z]{2}\d{2}\s?[A-Z]{3}|[A-Z]\d{1,3}\s?[A-Z]{3}|[A-Z]{3}\s?\d{1,3}[A-Z])\b/i;
+
 export function isExcludedAuditCategory(auditCategory: string | null | undefined): boolean {
   if (!auditCategory) {
     return false;
   }
   return ExcludedAuditCategories.has(auditCategory.trim().toLowerCase());
+}
+
+export function isIneligibleMessageType(messageType: string | null | undefined): boolean {
+  if (!messageType) {
+    return true;
+  }
+  return IneligibleMessageTypes.has(messageType.trim().toLowerCase());
 }
 
 /** Whether one message is eligible for classifier action based strictly on live Pegasus facts. */
@@ -99,6 +136,14 @@ export function checkMessageEligibility(
       ok: false,
       code: "revoked_message",
       message: `Message ${message.messageId} is revoked.`,
+      messageIds: [message.messageId],
+    };
+  }
+  if (isIneligibleMessageType(message.messageType)) {
+    return {
+      ok: false,
+      code: "ineligible_message_type",
+      message: `Message ${message.messageId} has non-content type '${message.messageType}' and is excluded from classifier writes.`,
       messageIds: [message.messageId],
     };
   }
@@ -130,11 +175,15 @@ export function checkMessageEligibility(
 }
 
 /**
- * Detects cancellation wording across non-revoked messages in a window.
- * Per brief, the classifier must never act on cancellation wording (always abstain for staff).
+ * Detects cancellation wording across ALL agent-visible textual fields on
+ * non-revoked messages in a window: body, caption, quotedBody, pdfText, and
+ * fileName. Per brief, the classifier must never act on cancellation wording.
  */
 export function detectCancellationWording(
-  messages: readonly Pick<WhatsAppWindowMessage, "messageId" | "body" | "caption" | "quotedBody" | "revoked">[],
+  messages: readonly Pick<
+    WhatsAppWindowMessage,
+    "messageId" | "body" | "caption" | "quotedBody" | "pdfText" | "fileName" | "revoked"
+  >[],
 ): CancellationMatch {
   const matchedMessageIds: string[] = [];
   let matchedPhrase: string | null = null;
@@ -143,7 +192,7 @@ export function detectCancellationWording(
     if (message.revoked) {
       continue;
     }
-    const fields = [message.body, message.caption, message.quotedBody];
+    const fields = [message.body, message.caption, message.quotedBody, message.pdfText, message.fileName];
     let hitForMessage = false;
     for (const field of fields) {
       if (!field) {
@@ -173,6 +222,61 @@ export function detectCancellationWording(
     matchedMessageIds,
     matchedPhrase,
   };
+}
+
+/** Whether a message carries vehicle registration evidence (text, quote, photo plate read, or PDF text). */
+export function isVehicleBearingMessage(
+  message: Pick<WhatsAppWindowMessage, "registrations" | "quotedRegistrations" | "photoPlateRead" | "pdfText">,
+): boolean {
+  if (message.registrations.length > 0 || message.quotedRegistrations.length > 0) {
+    return true;
+  }
+  if ((message.photoPlateRead?.registrations.length ?? 0) > 0) {
+    return true;
+  }
+  if (message.pdfText && DatedUkVrmPattern.test(message.pdfText)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Shared mark_no_case guardrail (Lead Q1 ruling):
+ * - A vehicle-bearing message is never social chatter (refuse NoCaseNeeded).
+ * - A post-cutover (>= 2026-11-02T00:00:00Z) vehicle-bearing message with no
+ *   known Case in Pegasus must be left for staff rather than marked PrePegasusCase.
+ */
+export function checkMarkNoCasePolicy(
+  messages: readonly Pick<
+    WhatsAppWindowMessage,
+    "messageId" | "timestampUtc" | "registrations" | "quotedRegistrations" | "photoPlateRead" | "pdfText"
+  >[],
+  decision: WhatsAppTriageDecision,
+): GuardrailResult {
+  const cutoverMs = Date.parse(PegasusCutoverUtc);
+  for (const message of messages) {
+    if (!isVehicleBearingMessage(message)) {
+      continue;
+    }
+    if (decision === "NoCaseNeeded") {
+      return {
+        ok: false,
+        code: "vehicle_bearing_no_case",
+        message: `Message ${message.messageId} carries a vehicle registration and must not be marked NoCaseNeeded; leave for staff.`,
+        messageIds: [message.messageId],
+      };
+    }
+    const msgMs = Date.parse(message.timestampUtc);
+    if (!Number.isNaN(msgMs) && msgMs >= cutoverMs) {
+      return {
+        ok: false,
+        code: "vehicle_bearing_post_cutover",
+        message: `Message ${message.messageId} is post-cutover and carries a vehicle registration; leave for staff rather than marking PrePegasusCase.`,
+        messageIds: [message.messageId],
+      };
+    }
+  }
+  return { ok: true };
 }
 
 export function normalizeUniqueMessageIds(messageIds: readonly string[]): string[] {

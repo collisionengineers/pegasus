@@ -177,4 +177,118 @@ describe("WhatsApp classifier tools", () => {
       assert.equal(pegasus.writes.length, dryRun ? 0 : 1);
     }
   });
+
+  it("prevents leave_messages from overwriting a committed link or mark and blocks link -> leave -> mark in both live and dryRun", async () => {
+    for (const dryRun of [false, true]) {
+      const { call, outcomes, pegasus } = await setupTools({ dryRun });
+      await call("read_window", { windowId: "W-SYN-01" });
+
+      const linked = await call("link_case", {
+        windowId: "W-SYN-01",
+        caseId: "10000000-0000-4000-8000-000000000001",
+        messageIds: ["40000000-0000-4000-8000-000000000001"],
+        reason: "Matched AB12CDE.",
+      });
+      assert.equal(linked.isError, false);
+
+      const leaveAfterLink = await call("leave_messages", {
+        windowId: "W-SYN-01",
+        messageIds: ["40000000-0000-4000-8000-000000000001"],
+        reason: "Try to overwrite with abstain.",
+      });
+      assert.equal(leaveAfterLink.isError, true);
+      assert.match(leaveAfterLink.text, /cannot replace a committed link/i);
+
+      const markAfterLeave = await call("mark_no_case", {
+        windowId: "W-SYN-01",
+        messageIds: ["40000000-0000-4000-8000-000000000001"],
+        decision: "NoCaseNeeded",
+        reason: "Try to bypass single-decision check.",
+      });
+      assert.equal(markAfterLeave.isError, true);
+
+      // Original link_case decision and act remain intact.
+      const decision = outcomes.decisions.get("40000000-0000-4000-8000-000000000001");
+      assert.equal(decision?.action, "link_case");
+      assert.equal(outcomes.acts.get("40000000-0000-4000-8000-000000000001")?.action, "linked");
+      assert.equal(pegasus.writes.length, dryRun ? 0 : 1);
+    }
+  });
+
+  it("preserves a committed decision even if a late cancellation refusal occurs on the same target", async () => {
+    const fixture = loadSyntheticFixture();
+    const w01 = fixture.windows.find((w) => w.windowId === "W-SYN-01");
+    assert.ok(w01 && w01.messages[0]);
+
+    const { call, outcomes } = await setupTools({ dryRun: true, fixture });
+    await call("read_window", { windowId: "W-SYN-01" });
+
+    const linked = await call("link_case", {
+      windowId: "W-SYN-01",
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: ["40000000-0000-4000-8000-000000000001"],
+      reason: "Initial committed link.",
+    });
+    assert.equal(linked.isError, false);
+
+    // Trigger a late write attempt; recordRefusal must never clobber the committed link_case.
+    const lateMark = await call("mark_no_case", {
+      windowId: "W-SYN-01",
+      messageIds: ["40000000-0000-4000-8000-000000000001"],
+      decision: "NoCaseNeeded",
+      reason: "Late mark attempt.",
+    });
+    assert.equal(lateMark.isError, true);
+    assert.equal(outcomes.decisions.get("40000000-0000-4000-8000-000000000001")?.action, "link_case");
+    assert.equal(outcomes.acts.get("40000000-0000-4000-8000-000000000001")?.action, "linked");
+  });
+
+  it("blocks both link_case and mark_no_case when PDF text contains cancellation wording, and refuses marking vehicle-bearing messages", async () => {
+    const fixture = loadSyntheticFixture();
+    const w07 = fixture.windows.find((w) => w.windowId === "W-SYN-07");
+    assert.ok(w07 && w07.messages[0]);
+    w07.messages[0].pdfText = "Formal notice: please cancel this instruction (AB12CDE).";
+
+    const { call, pegasus } = await setupTools({ fixture });
+    await call("read_window", { windowId: "W-SYN-07" });
+
+    const pdfLink = await call("link_case", {
+      windowId: "W-SYN-07",
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: ["40000000-0000-4000-8000-000000000007"],
+      reason: "Attempt link on PDF cancellation.",
+    });
+    assert.equal(pdfLink.isError, true);
+    assert.match(pdfLink.text, /cancellation wording/i);
+
+    const pdfMark = await call("mark_no_case", {
+      windowId: "W-SYN-07",
+      messageIds: ["40000000-0000-4000-8000-000000000007"],
+      decision: "NoCaseNeeded",
+      reason: "Attempt mark on PDF cancellation.",
+    });
+    assert.equal(pdfMark.isError, true);
+    assert.equal(pegasus.writes.length, 0);
+
+    // Post-cutover vehicle-bearing message (W-SYN-06) cannot be marked NoCaseNeeded or PrePegasusCase.
+    await call("read_window", { windowId: "W-SYN-06" });
+    const markVrmNoCase = await call("mark_no_case", {
+      windowId: "W-SYN-06",
+      messageIds: ["40000000-0000-4000-8000-000000000006"],
+      decision: "NoCaseNeeded",
+      reason: "Attempt NoCaseNeeded on vehicle-bearing message.",
+    });
+    assert.equal(markVrmNoCase.isError, true);
+    assert.match(markVrmNoCase.text, /vehicle registration/i);
+
+    const markVrmPrePeg = await call("mark_no_case", {
+      windowId: "W-SYN-06",
+      messageIds: ["40000000-0000-4000-8000-000000000006"],
+      decision: "PrePegasusCase",
+      reason: "Attempt PrePegasusCase on post-cutover vehicle-bearing message.",
+    });
+    assert.equal(markVrmPrePeg.isError, true);
+    assert.match(markVrmPrePeg.text, /post-cutover/i);
+    assert.equal(pegasus.writes.length, 0);
+  });
 });

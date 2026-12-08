@@ -4,10 +4,12 @@ import type { WhatsAppCandidateCase, WhatsAppWindowDetail, WhatsAppWindowMessage
 import {
   buildOperationKey,
   checkLinkCaseDestination,
+  checkMarkNoCasePolicy,
   checkMessageEligibility,
   checkWindowWriteMessages,
   detectCancellationWording,
   isExcludedAuditCategory,
+  isIneligibleMessageType,
   MaximumOperationKeyLength,
 } from "../src/guardrails.js";
 
@@ -70,10 +72,6 @@ describe("guardrails", () => {
 
   it("refuses revoked, already-linked, staff-unlinked, and already-marked messages", () => {
     assert.equal(checkMessageEligibility("Business", makeMessage({ revoked: true })).ok, false);
-    assert.equal(
-      checkMessageEligibility("Business", makeMessage({ linkedCaseIds: ["case-1"] })),
-      checkMessageEligibility("Business", makeMessage({ linkedCaseIds: ["case-1"] })),
-    );
 
     const linked = checkMessageEligibility("Business", makeMessage({ linkedCaseIds: ["case-1"] }));
     assert.equal(linked.ok, false);
@@ -94,10 +92,47 @@ describe("guardrails", () => {
     }
   });
 
-  it("detects cancellation wording in target body, caption, quotedBody, or adjacent window context", () => {
+  it("excludes non-content WhatsApp system message types and album containers (Lead Q3)", () => {
+    for (const type of ["album", "call_log", "e2e_notification", "gp2", "interactive", "unknown", "notification_template", "pinned_message"]) {
+      assert.equal(isIneligibleMessageType(type), true, `Expected ${type} to be ineligible`);
+      const res = checkMessageEligibility("Business", makeMessage({ messageType: type }));
+      assert.equal(res.ok, false);
+      if (!res.ok) {
+        assert.equal(res.code, "ineligible_message_type");
+      }
+    }
+    for (const allowed of ["chat", "image", "document", "video", "ptt"]) {
+      assert.equal(isIneligibleMessageType(allowed), false, `Expected ${allowed} to be eligible`);
+    }
+  });
+
+  it("detects cancellation wording in body, caption, quotedBody, pdfText, fileName, and US single-L spellings", () => {
     const direct = detectCancellationWording([makeMessage({ body: "Client wants to cancel the job." })]);
     assert.equal(direct.matched, true);
     assert.equal(direct.matchedPhrase?.toLowerCase(), "cancel");
+
+    const singleLCanceled = detectCancellationWording([makeMessage({ body: "Instruction was canceled yesterday." })]);
+    assert.equal(singleLCanceled.matched, true);
+    assert.equal(singleLCanceled.matchedPhrase?.toLowerCase(), "canceled");
+
+    const singleLCanceling = detectCancellationWording([makeMessage({ body: "We are canceling this booking." })]);
+    assert.equal(singleLCanceling.matched, true);
+    assert.equal(singleLCanceling.matchedPhrase?.toLowerCase(), "canceling");
+
+    const pdfCancel = detectCancellationWording([
+      makeMessage({
+        body: null,
+        caption: "Attached document",
+        fileName: "letter.pdf",
+        pdfText: "Notice: please cancel this instruction immediately.",
+      }),
+    ]);
+    assert.equal(pdfCancel.matched, true);
+
+    const fileNameCancel = detectCancellationWording([
+      makeMessage({ body: null, caption: "See attached", fileName: "Cancellation_Letter.pdf" }),
+    ]);
+    assert.equal(fileNameCancel.matched, true);
 
     const quoted = detectCancellationWording([
       makeMessage({ body: "Ok noted.", quotedBody: "Please stand down the engineer." }),
@@ -114,6 +149,43 @@ describe("guardrails", () => {
       makeMessage({ body: "Please cancel", revoked: true }),
     ]);
     assert.equal(revokedCancel.matched, false);
+  });
+
+  it("enforces post-cutover vehicle-bearing mark_no_case policy (Lead Q1)", () => {
+    const postCutoverVrm = makeMessage({
+      timestampUtc: "2026-12-05T10:00:00Z",
+      registrations: ["AB12CDE"],
+    });
+    const noCase = checkMarkNoCasePolicy([postCutoverVrm], "NoCaseNeeded");
+    assert.equal(noCase.ok, false);
+    if (!noCase.ok) {
+      assert.equal(noCase.code, "vehicle_bearing_no_case");
+    }
+    const prePeg = checkMarkNoCasePolicy([postCutoverVrm], "PrePegasusCase");
+    assert.equal(prePeg.ok, false);
+    if (!prePeg.ok) {
+      assert.equal(prePeg.code, "vehicle_bearing_post_cutover");
+    }
+
+    const pdfVrm = makeMessage({
+      timestampUtc: "2026-12-05T10:00:00Z",
+      registrations: [],
+      pdfText: "ESTIMATE FOR AB12 CDE",
+    });
+    assert.equal(checkMarkNoCasePolicy([pdfVrm], "NoCaseNeeded").ok, false);
+    assert.equal(checkMarkNoCasePolicy([pdfVrm], "PrePegasusCase").ok, false);
+
+    // Pre-cutover vehicle-bearing message may still be marked PrePegasusCase, never NoCaseNeeded.
+    const preCutoverVrm = makeMessage({
+      timestampUtc: "2026-10-15T10:00:00Z",
+      registrations: ["AB12CDE"],
+    });
+    assert.equal(checkMarkNoCasePolicy([preCutoverVrm], "PrePegasusCase").ok, true);
+    assert.equal(checkMarkNoCasePolicy([preCutoverVrm], "NoCaseNeeded").ok, false);
+
+    // Non-vehicle chatter allows NoCaseNeeded.
+    const chatter = makeMessage({ timestampUtc: "2026-12-05T10:00:00Z", body: "Morning!", registrations: [] });
+    assert.equal(checkMarkNoCasePolicy([chatter], "NoCaseNeeded").ok, true);
   });
 
   it("refuses writes on windows containing cancellation wording or out-of-batch targets", () => {

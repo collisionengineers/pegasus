@@ -132,6 +132,8 @@ describe("runReplay", () => {
 
     const parsed = parseCliArgs([
       "fixtures/synthetic-smoke.json",
+      "--key",
+      "key.json",
       "--script",
       "actions.json",
       "--dry-run",
@@ -141,6 +143,7 @@ describe("runReplay", () => {
       "out.json",
     ]);
     assert.equal(parsed.fixturePath, "fixtures/synthetic-smoke.json");
+    assert.equal(parsed.keyPath, "key.json");
     assert.equal(parsed.scriptPath, "actions.json");
     assert.equal(parsed.dryRun, true);
     assert.deepEqual(parsed.windowIds, ["W-SYN-01"]);

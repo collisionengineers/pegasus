@@ -622,6 +622,100 @@
         "exclusionReason": "private_chat",
         "note": "Private chats must never enter the eligible batch or receive writes."
       }
+    },
+    {
+      "windowId": "W-SYN-10",
+      "chatId": "20000000-0000-4000-8000-000000000001",
+      "chatName": "Northside Bodyshop / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000001",
+          "name": "Northside Bodyshop Ltd",
+          "role": "repairer"
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000010"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000010",
+          "timestampUtc": "2026-12-05T14:00:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Workshop Desk",
+          "senderPhone": "07700900101",
+          "messageType": "album",
+          "body": null,
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": [],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [],
+      "adjudication": {
+        "status": "excluded",
+        "exclusionReason": "album_container",
+        "note": "Album container row excluded per Lead Q3."
+      }
+    },
+    {
+      "windowId": "W-SYN-11",
+      "chatId": "20000000-0000-4000-8000-000000000001",
+      "chatName": "Northside Bodyshop / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000001",
+          "name": "Northside Bodyshop Ltd",
+          "role": "repairer"
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000011"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000011",
+          "timestampUtc": "2026-12-05T14:05:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Workshop Desk",
+          "senderPhone": "07700900101",
+          "messageType": "call_log",
+          "body": null,
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": [],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [],
+      "adjudication": {
+        "status": "excluded",
+        "exclusionReason": "ineligible_system_type",
+        "note": "System call_log row excluded per Lead Q3."
+      }
     }
   ]
 }

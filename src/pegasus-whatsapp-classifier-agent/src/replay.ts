@@ -1,5 +1,5 @@
 // Offline WhatsApp classifier replay runner and CLI:
-//   npm run build && npm run replay -- <fixture.json> [--script <actions.json>] [--dry-run] [--window <id> ...] [--out <record.json>]
+//   npm run build && npm run replay -- <fixture-or-blinded-input.json> [--key <key.json>] [--script <actions.json>] [--dry-run] [--window <id> ...] [--out <record.json>]
 //
 // Runs strictly offline against FixtureWhatsAppPegasus (nothing reaches Pegasus
 // or any external model API in PR 03; PR 06 adds the model driver). Every run
@@ -11,7 +11,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { WhatsAppWindowDetail, WhatsAppWindowSummary } from "./contract.js";
-import { FixtureWhatsAppPegasus, parseReplayFixture, type ReplayFixture } from "./fixture.js";
+import {
+  combineBlindedInputAndKey,
+  FixtureWhatsAppPegasus,
+  parseBlindedReplayInput,
+  parseReplayFixture,
+  type ReplayFixture,
+} from "./fixture.js";
 import { detectCancellationWording } from "./guardrails.js";
 import {
   agentVersion,
@@ -373,6 +379,7 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
 
 export interface ParsedCliArgs {
   fixturePath: string;
+  keyPath?: string;
   scriptPath?: string;
   dryRun: boolean;
   windowIds: string[];
@@ -381,6 +388,7 @@ export interface ParsedCliArgs {
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let fixturePath: string | undefined;
+  let keyPath: string | undefined;
   let scriptPath: string | undefined;
   let dryRun = false;
   const windowIds: string[] = [];
@@ -393,6 +401,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     }
     if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "--key") {
+      const next = argv[++i];
+      if (!next) {
+        throw new Error("--key requires a file path.");
+      }
+      keyPath = next;
     } else if (arg === "--script") {
       const next = argv[++i];
       if (!next) {
@@ -421,11 +435,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   }
 
   if (!fixturePath) {
-    throw new Error("Usage: npm run replay -- <fixture.json> [--script <actions.json>] [--dry-run] [--window <id> ...] [--out <record.json>]");
+    throw new Error("Usage: npm run replay -- <fixture-or-input.json> [--key <key.json>] [--script <actions.json>] [--dry-run] [--window <id> ...] [--out <record.json>]");
   }
 
   return {
     fixturePath,
+    ...(keyPath !== undefined ? { keyPath } : {}),
     ...(scriptPath !== undefined ? { scriptPath } : {}),
     dryRun,
     windowIds,
@@ -448,7 +463,15 @@ async function main(): Promise<void> {
   }
 
   const rawText = readFileSync(parsed.fixturePath, "utf8");
-  const fixture = parseReplayFixture(JSON.parse(rawText));
+  const rawJson = JSON.parse(rawText) as unknown;
+  const inputSha256 = createHash("sha256").update(rawText, "utf8").digest("hex");
+  const fixture = parsed.keyPath
+    ? combineBlindedInputAndKey(
+        parseBlindedReplayInput(rawJson),
+        JSON.parse(readFileSync(parsed.keyPath, "utf8")) as unknown,
+        inputSha256,
+      )
+    : parseReplayFixture(rawJson);
 
   const driver = parsed.scriptPath
     ? createScriptedDriver(JSON.parse(readFileSync(parsed.scriptPath, "utf8")) as ScriptedActionFile)
