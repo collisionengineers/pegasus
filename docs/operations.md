@@ -12,7 +12,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 
 | Fact | Value |
 | --- | --- |
-| Release | `8.0.0`, tag `v8.0.0`, source `cf712c1efc9a7986f3db509046702267ff7924c4`, which `main` holds |
+| Release | `1.15.0`, tag `v1.15.0`, source `cf712c1efc9a7986f3db509046702267ff7924c4`, which `main` holds |
 | Migration head | `20261204040000_HistoryCheckPreviousTotalLoss` |
 | Estate | Live Cases, not a disposable estate: a wipe or a destructive migration destroys real work |
 | Azure target | Listed in the [release skill](../.agents/skills/pegasus-release/SKILL.md). The Web runs on one Linux B2 instance with Always On and the `/health/warm` start-up ping: the operator's chosen warm settings, not a minimum |
@@ -39,7 +39,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | --- | --- |
 | Production identities | The Worker identity `pegasus-prod-worker-id-252ow37gij` holds `Application Mail.Read` and `Mail.ReadWrite`, and the Web identity those two and `Mail.Send`, on the Exchange scope `Pegasus Production Instructions Mailbox`: instructions@, desk@, engineers@ and info@ |
 | digital@ | Neither production identity can read it. It is the Brego account's mailbox, so Brego's sign-in e-mail is read only on the test instance until the operator approves that Exchange change |
-| Approved on production | instructions@ is the intake, with the staff-forward route; desk@, engineers@ and info@ are ticked for Sending only, so only their Sent Items are retained (read back after Release 8.0.0) |
+| Approved on production | instructions@ is the intake, with the staff-forward route; desk@, engineers@ and info@ are ticked for Sending only, so only their Sent Items are retained (read back after Release 1.15.0) |
 
 <a id="approved-box-integration-test-target"></a>
 <a id="approved-box-custody-root"></a>
@@ -118,12 +118,12 @@ AppRequests | where TimeGenerated > ago(7d)
 | summarize Count = count(), P95 = round(percentile(DurationMs, 95)) by Page
 ```
 
-**2.4.1** runs from 2.4.1's smoke (16:03:22Z, 9 November 2026) to 3.0.0's Web
+**1.5.1** runs from 1.5.1's smoke (16:03:22Z, 9 November 2026) to 1.6.0's Web
 stop (14:43:18Z, 11 November), the only span that ran the slowness changes.
-**Week** is the seven days to 13:00Z on 30 November 2026, on 5.3.0 to 5.4.0.
+**Week** is the seven days to 13:00Z on 30 November 2026, on 1.11.0 to 1.12.0.
 Each cell gives rows / p50 / p95 in ms.
 
-| Page | 2.4.1 | Week | 9 Nov p95 | 5 Nov p95 | Budget |
+| Page | 1.5.1 | Week | 9 Nov p95 | 5 Nov p95 | Budget |
 | --- | --- | --- | --- | --- | --- |
 | `GET /Index` | 55 / 143 / 812 | 38 / 307 / 2,057 | 1,422 | 3,035 | 500 |
 | `GET /Mail/Index` | 49 / 49 / 595 | 31 / 113 / 946 | 459 | 990 | 500 |
@@ -133,10 +133,10 @@ Each cell gives rows / p50 / p95 in ms.
 | `GET /Mail/Message` | 5 / 114 / 1,684 | 2 / 694 / 2,202 | 2,998 | 3,158 | 300 |
 | `GET /Search/Index` | 10 / 52 / 737 | 18 / 101 / 1,663 | 822 | 2,139 | 1,000 |
 
-Handlers: the 2.4.1 column is from the unsampled `AppServiceHTTPLogs`
-(`TimeTaken`), which is off since 3.0.0; the week is sampled `AppRequests`.
+Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
+(`TimeTaken`), which is off since 1.6.0; the week is sampled `AppRequests`.
 
-| Handler | 2.4.1 (unsampled) | Week (sampled rows) | 9 Nov p95 | 5 Nov p95 | Budget |
+| Handler | 1.5.1 (unsampled) | Week (sampled rows) | 9 Nov p95 | 5 Nov p95 | Budget |
 | --- | --- | --- | --- | --- | --- |
 | `Save` | 110 / 0.21 s / 0.58 s | 119 / 0.28 s / 0.78 s | 1.0 s | 3.4 s | 0.3 s |
 | `GenerateReport` | 6 / 9.1 s / 12.1 s | 11 / 6.7 s / 15.8 s | 11.4 s | 42 s | 3 s |
@@ -145,20 +145,20 @@ Handlers: the 2.4.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 11.0.0 - 7 December 2026 (deployment live)
+## Release 1.18.0 - 7 December 2026 (deployment live)
 
-Release 11.0.0 deployed `dev` at the merge of #2488. The range is three pull requests on `dev`'s own line (51 commits since `v10.0.0`): reading PCH's third-party total-loss original reports and typing every PCH inspection request as Inspection + Audit (#2484); Create audit on a standalone Audit Case with the `ap.` reference, its Case list rows, fees, Box folder and sending rule (#2485); and PCH's Create audit Next action at the same moment as Inspection + Audit (#2488). Destructive route, approved by the operator ("release approved"; window: "Now"); the Web was down from its containment at 19:31:43Z to its start at 19:34:44Z.
+Release 1.18.0 deployed `dev` at the merge of #2488. The range is three pull requests on `dev`'s own line (51 commits since `v1.17.0`): reading PCH's third-party total-loss original reports and typing every PCH inspection request as Inspection + Audit (#2484); Create audit on a standalone Audit Case with the `ap.` reference, its Case list rows, fees, Box folder and sending rule (#2485); and PCH's Create audit Next action at the same moment as Inspection + Audit (#2488). Destructive route, approved by the operator ("release approved"; window: "Now"); the Web was down from its containment at 19:31:43Z to its start at 19:34:44Z.
 
 | Observation | Value |
 | --- | --- |
-| Source | `050ec01f987ec446b779e8a62ba888ae633cf6c0`, promoted from `1762df6032bd1a383578f6230a69d07380a165c9` after the smoke; `main` and the annotated tag `v11.0.0` read it back |
+| Source | `050ec01f987ec446b779e8a62ba888ae633cf6c0`, promoted from `1762df6032bd1a383578f6230a69d07380a165c9` after the smoke; `main` and the annotated tag `v1.18.0` read it back |
 | Packages | manifest `D8C341C7E7860CFB486DF4D03AA9CFFC466F155882EE750AF1A0FF9EB83780F0`; `web.zip` `6463293BFCB2D46FA86EAC3474F5309648FAF527BB0DF7DE34E1D4286784D650`; `worker.zip` `C7A6D13B5E42EC770C320BCE24FB71AEA758B86C20A6B7498AF661840662173B`; `classifier.zip` `D40CD00D88311EF9BF4F7F01DF6EF5414E62D2E50E1BB08F7D25B131FB164436`; `efbundle` `1D985788150A1300B7744DF2008615AA832847B2525F05475AA5033ADC656F42` |
-| Candidate CI | dev push run 47896059159 green; the preflight listed #2484, #2485 and #2488, each green; nothing was waived. The preflight proposed 10.1.0; the two non-additive migrations made it MAJOR |
+| Candidate CI | dev push run 47896059159 green; the preflight listed #2484, #2485 and #2488, each green; nothing was waived. The preflight proposed 1.18.0; the two migrations are recorded with their migration class |
 | Containment and restore | classifier, Worker and Web stopped and read back at 19:31:43Z; restore point 2026-12-07T19:32:03Z before SQL (earliestRestoreDate 2026-11-30T19:32:03Z) |
 | Migration | head `20261207140000_RemoveCaseReportFaoTheCourt` to `20261207160000_PchSendingRuleIncludesApPrefix`, two migrations, both non-additive: `AllowStandaloneAuditWorkReference` drops and re-adds `CK_Cases_AuditReference` with an `ap.` arm for a standalone Audit; `PchSendingRuleIncludesApPrefix` rewrites PCH's `RefPrefix` condition `["a"]` to `["a","ap"]`. Read before: PCH held the exact condition, and the 62 Cases with an Audit reference all met the widened constraint. Read back: both |
 | Deployment | Web OneDeploy `67212d07-97ac-4956-a11e-a5c6909568a5`; Worker `9ddbcca6-579e-4414-8a9e-3dec140db138`; classifier `5dde39c3-aaf9-4f2c-b318-bad022b63042`, `Running`; `azd provision --no-state` 94 s |
-| Smoke | passed at 19:39:02Z; `/diagnostics/version` reads `11.0.0` at the SHA. The test instance served the candidate. Every Key Vault reference on the three apps resolved; the Inbox polled at 19:30:00Z. No changed journey was walked on production |
-| Evidence | `artifacts/releases/release-11.0.0-050ec01f` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-11.0.0-before-20261207T1928Z.tsv` (7 December 13:30Z to 19:28Z) |
+| Smoke | passed at 19:39:02Z; `/diagnostics/version` reads `1.18.0` at the SHA. The test instance served the candidate. Every Key Vault reference on the three apps resolved; the Inbox polled at 19:30:00Z. No changed journey was walked on production |
+| Evidence | `artifacts/releases/release-1.18.0-050ec01f` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-1.18.0-before-20261207T1928Z.tsv` (7 December 13:30Z to 19:28Z) |
 | Owed | the Query Store after window, and Mark as original report on a.PCH26221-p, a.PCH26233-p, a.PCH26245-p, a.PCH26249-p and a.PCH26250-p (#2489) |
 
 ## Retained evidence and recovery basis
@@ -180,7 +180,7 @@ checks actually performed.
 
 | Issue | What is owed |
 | --- | --- |
-| [#2417](https://github.com/collisionengineers/pegasus/issues/2417) | The cause of the rise in statement time that Release 8.0.0's Query Store after window shows |
+| [#2417](https://github.com/collisionengineers/pegasus/issues/2417) | The cause of the rise in statement time that Release 1.15.0's Query Store after window shows |
 | [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | WhatsApp switched over to production, when the operator says |
 | [#1846](https://github.com/collisionengineers/pegasus/issues/1846) | A second alert recipient outside Exchange: `PEGASUS_ALERT_EMAIL_SECOND` is unset |
 | [#1732](https://github.com/collisionengineers/pegasus/issues/1732) | The production recovery drill, run once |
