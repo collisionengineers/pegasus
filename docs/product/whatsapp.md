@@ -182,6 +182,19 @@ past retention with it and the system never links it again.
 - The reasons a link records are the signals that agreed, such as
   `quoted_reply` or `vehicle_registration`, or the staff member's reason, or
   `staff`.
+- **Acting only on what was read** (`eligibleOnly`, with the version each
+  message read at) is for an Automation caller that links or marks only what
+  it has read and left undecided. Inside the write, holding the message as a mark, a link
+  and the rule's own link each hold it in turn, a message is linked or marked
+  only while it is still undecided, not revoked, without a Case link in any
+  state, in a chat the chat list shows by default, and at the version read;
+  and not while the automatic association's own signals, read again then,
+  name another Case for a link or any Case for a mark. A link to the Case the
+  rule names proceeds, since it is the rule's own effect. Every other message
+  is left and reported: `decided`, `stands_linked`, `was_unlinked`, `revoked`,
+  `changed`, `hidden_chat` or `rule_points_elsewhere`. Such a link asks for no
+  follow-on. The rule's own link reads the decision too, so it never links
+  over a mark made while it was reading.
 - A Vehicle images record made from a chat carries the record's page to the
   messages ([image-intake](image-intake.md#image-intake-records)); once the
   record merges, this sweep links the burst's messages to the Case by the
@@ -229,6 +242,11 @@ and the Automation actor.
   lists every chat.
 - A **thread** is a chat's header (its members and contacts) and its messages
   newest first, with the receivers of what Collision Engineers sent.
+- A **window** is one message and up to 20 messages before and after it in
+  its chat, oldest first; it alone also carries, per message, the plate reads
+  of its photographs as the Image Intake record kept them (the registration
+  read, its confidence, the reader's outcome and whether staff confirmed or
+  dismissed it). A plate read names no Case: it is a term to search Cases with.
 - A Case's **contacts** are those of its Principal's organisation and the Claim
   Source and Repairer the Case names that have a confirmed chat, each with its
   name and role. They are the contacts whose feeds the Case can read; a Case
@@ -241,7 +259,16 @@ and the Automation actor.
   whether its link to a Case asks for its file, whether it carries a small JPEG
   that can be opened, the Cases it stands linked to (with what was filed or
   recorded from it), the links to Cases staff ended, and whether its chat has a
-  confirmed contact and a file setting of its own.
+  confirmed contact and a file setting of its own. A message also says whether
+  it is undecided or marked as needing no Case or as a pre-Pegasus job, and
+  its version, which moves on every edit, reaction, revocation and file
+  arrival: a link or mark asked to act only on what the caller read expects it.
+- The **undecided messages** across every chat the list shows are read with
+  `undecidedOnly` on the message list, alone: not revoked, undecided and with
+  no Case link in any state, newest first and paged as the list is, and only
+  those retained for longer than the automatic association's three-minute
+  look-back, so the rule has had its chance to link them. It is the listing a
+  caller that acts after the rule works from.
 - A page is at most 100 messages, 50 unless asked; the next page is asked for
   by the last message's time and id. A search reads at most 100 characters.
 - A message's **file**, or the small JPEG it carries, can be opened when Pegasus

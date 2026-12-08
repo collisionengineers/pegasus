@@ -49,6 +49,11 @@ public sealed record WhatsAppEndedLink(
 /// <see cref="HasThumbnail"/> says a small picture of it can
 /// be opened (<see cref="ReadWhatsAppMedia.ThumbnailAsync"/>) whether or not
 /// Pegasus holds the file. A revoked message has neither a picture nor a place.
+/// <see cref="Decision"/> says whether the message is undecided or marked as
+/// needing no Case or as a pre-Pegasus job (<see cref="WhatsAppTriageDecision"/>),
+/// as the stored code reads. <see cref="Version"/> is the message's stored
+/// version: it moves on every edit, reaction, revocation and file arrival, so
+/// a link or mark asked to act only on what the caller read can expect it.
 /// </summary>
 public sealed record WhatsAppMessageRow(
     Guid MessageId,
@@ -82,7 +87,9 @@ public sealed record WhatsAppMessageRow(
     IReadOnlyList<WhatsAppCaseChip> Cases,
     IReadOnlyList<WhatsAppEndedLink> EndedLinks,
     bool ChatHasConfirmedContact,
-    bool? ChatCollectsFiles)
+    bool? ChatCollectsFiles,
+    string Decision,
+    long Version)
 {
     public bool HasThumbnail { get; init; }
 
@@ -289,7 +296,10 @@ public sealed record WhatsAppThread(WhatsAppChatHeader Header, IReadOnlyList<Wha
 
 /// <summary>
 /// A message and the messages sent just before and after it in its chat,
-/// oldest first.
+/// oldest first. <see cref="PlateReads"/> holds, per message of the window,
+/// the registrations Pegasus's own plate reader read in that message's
+/// photographs, as its Image Intake record kept them; it is filled by the
+/// window read alone and empty in every other read of the same messages.
 /// </summary>
 public sealed record WhatsAppMessageWindow(
     Guid ChatId,
@@ -302,9 +312,28 @@ public sealed record WhatsAppMessageWindow(
 
     public const int DefaultSide = 5;
 
+    /// <summary>
+    /// The plate reads of each message's photographs, by message: one entry per
+    /// message whose burst settled into Image Intake and was read. Nothing here
+    /// names a Case; a registration is a term to search Cases with.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, IReadOnlyList<WhatsAppPlateRead>> PlateReads { get; init; } =
+        new Dictionary<Guid, IReadOnlyList<WhatsAppPlateRead>>();
+
     public static int NormalizedSide(int? side) =>
         side is null ? DefaultSide : Math.Clamp(side.Value, 0, MaximumSide);
 }
+
+/// <summary>
+/// One plate reading Pegasus's own reader recorded for a photograph: the
+/// registration it suggested (null when it read none), its confidence, the
+/// reader's outcome and whether staff confirmed or dismissed it.
+/// </summary>
+public sealed record WhatsAppPlateRead(
+    string? Registration,
+    double? Confidence,
+    string Outcome,
+    string Disposition);
 
 /// <summary>Where a message's kept file is, for opening it.</summary>
 public sealed record WhatsAppMediaReference(string StorageKey, string? MimeType, string? FileName);
@@ -382,6 +411,18 @@ public interface IWhatsAppReads
     Task<IReadOnlyList<WhatsAppThreadMessage>> ListThreadAsync(
         Guid chatId,
         WhatsAppPage page,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The undecided messages of every chat the chat list shows by default,
+    /// newest first and after the page's position: not revoked, undecided and
+    /// with no Case link in any state, retained at or before
+    /// <paramref name="notRetainedAfterUtc"/>, so that the automatic association has had its
+    /// chance to link them. A message decided by staff is not among them.
+    /// </summary>
+    Task<IReadOnlyList<WhatsAppMessageRow>> ListUndecidedAsync(
+        WhatsAppPage page,
+        DateTimeOffset notRetainedAfterUtc,
         CancellationToken cancellationToken);
 
     /// <summary>Messages, newest first, whose text, caption or file name holds the text.</summary>
@@ -485,6 +526,22 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
                 trimmed[..Math.Min(trimmed.Length, WhatsAppChatQuery.MaximumSearchLength)],
                 (page ?? WhatsAppPage.Newest).Normalized(),
                 cancellationToken);
+    }
+
+    /// <summary>
+    /// The undecided messages the chat list shows, newest first, that the
+    /// automatic association has already had its chance to link: those
+    /// retained before <see cref="WhatsAppCaseAssociationPolicy.RecentWindowOverlap"/>
+    /// before <paramref name="nowUtc"/>.
+    /// </summary>
+    public Task<IReadOnlyList<WhatsAppMessageRow>> UndecidedAsync(
+        ActionActor actor, WhatsAppPage? page, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        Authorize(actor);
+        return reads.ListUndecidedAsync(
+            (page ?? WhatsAppPage.Newest).Normalized(),
+            nowUtc - WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
+            cancellationToken);
     }
 
     private static void RequireContact(Guid organizationId)

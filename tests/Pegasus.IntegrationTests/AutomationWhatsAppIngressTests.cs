@@ -197,6 +197,169 @@ public sealed class AutomationWhatsAppIngressTests
     }
 
     [Fact]
+    public async Task TheUndecidedListingStandsAloneAndCarriesEachRowsDecisionAndVersion()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+
+        // The listing is cut off at the rule's look-back: messages retained moments ago are not offered yet.
+        using (var tooSoon = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_message_list", new { undecidedOnly = true })))
+        {
+            Assert.Empty((await ReadStructuredContentAsync(tooSoon)).GetProperty("messages").EnumerateArray());
+        }
+
+        await BackDateRetentionAsync(factory, "m-1", "m-2", "m-3", "m-other");
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_message_list", new { undecidedOnly = true })))
+        {
+            var structured = await ReadStructuredContentAsync(listed);
+            var rows = structured.GetProperty("messages").EnumerateArray().ToList();
+            Assert.Equal(
+                ["Elsewhere", "Third", "Second plate AB12", "First"],
+                rows.Select(row => row.GetProperty("body").GetString()!).ToArray());
+            Assert.All(rows, row => Assert.Equal("Undecided", row.GetProperty("decision").GetString()));
+            Assert.All(rows, row => Assert.Equal(1, row.GetProperty("version").GetInt64()));
+            Assert.Equal(JsonValueKind.Null, structured.GetProperty("next").ValueKind);
+        }
+
+        using (var narrowed = await PostMcpAsync(
+            client, token, ToolCallPayload(3, "pegasus_whatsapp_message_list", new { undecidedOnly = true, chatId = Guid.NewGuid() })))
+        {
+            Assert.Contains("undecidedOnly stands alone", await RefusalAsync(narrowed), StringComparison.Ordinal);
+        }
+
+        // A window carries plateReads (none here) and the same decision and version per message.
+        var middle = await MessageIdAsync(factory, "m-2");
+        using (var window = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_message_window", new { messageId = middle })))
+        {
+            var structured = await ReadStructuredContentAsync(window);
+            Assert.Empty(structured.GetProperty("plateReads").EnumerateObject());
+            Assert.All(
+                structured.GetProperty("messages").EnumerateArray(),
+                item => Assert.Equal("Undecided", item.GetProperty("message").GetProperty("decision").GetString()));
+        }
+
+        // A decision takes a message out of the listing.
+        var third = await MessageIdAsync(factory, "m-3");
+        using (var marked = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { third }, decision = "NoCaseNeeded", operationKey = "mcp:listing-mark", reason = "Chatter."
+        })))
+        {
+            Assert.Equal(1, (await ReadStructuredContentAsync(marked)).GetProperty("marked").GetInt32());
+        }
+
+        using (var again = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_whatsapp_message_list", new { undecidedOnly = true })))
+        {
+            Assert.Equal(
+                ["Elsewhere", "Second plate AB12", "First"],
+                (await ReadStructuredContentAsync(again)).GetProperty("messages").EnumerateArray()
+                    .Select(row => row.GetProperty("body").GetString()!).ToArray());
+        }
+    }
+
+    [Fact]
+    public async Task AnEligibleOnlyWriteReportsEachMessageAndRefusesWhatItNeeds()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        await SeedMessagesAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var first = await MessageIdAsync(factory, "m-1");
+        var second = await MessageIdAsync(factory, "m-2");
+        var third = await MessageIdAsync(factory, "m-3");
+        var missing = Guid.NewGuid();
+
+        using (var noVersions = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_link_case", new
+        {
+            caseId, messageIds = new[] { first }, operationKey = "mcp:wa-link-e1", eligibleOnly = true
+        })))
+        {
+            Assert.Contains("eligibleOnly needs the version of every message", await RefusalAsync(noVersions), StringComparison.Ordinal);
+        }
+
+        using (var followOn = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_link_case", new
+        {
+            caseId, messageIds = new[] { first }, operationKey = "mcp:wa-link-e2", eligibleOnly = true, fileAs = "document",
+            expectedVersions = new[] { new { messageId = first, version = 1 } }
+        })))
+        {
+            Assert.Contains("eligibleOnly is a plain link", await RefusalAsync(followOn), StringComparison.Ordinal);
+        }
+
+        using (var versionsAlone = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_link_case", new
+        {
+            caseId, messageIds = new[] { first }, operationKey = "mcp:wa-link-e3", expectedVersions = new[] { new { messageId = first, version = 1 } }
+        })))
+        {
+            Assert.Contains("expectedVersions belong with eligibleOnly", await RefusalAsync(versionsAlone), StringComparison.Ordinal);
+        }
+
+        // A message marked beforehand is left; a message the key linked before is already linked; a stale one changed.
+        using (var marked = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { third }, decision = "NoCaseNeeded", operationKey = "mcp:wa-mark-e1", reason = "Chatter."
+        })))
+        {
+            Assert.Equal(1, (await ReadStructuredContentAsync(marked)).GetProperty("marked").GetInt32());
+        }
+
+        using (var linked = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_whatsapp_link_case", new
+        {
+            caseId, messageIds = new[] { first, second, third, missing }, operationKey = "mcp:wa-link-e4", reason = "Repairer's photos.",
+            eligibleOnly = true,
+            expectedVersions = new[] { new { messageId = first, version = 1 }, new { messageId = second, version = 5 }, new { messageId = third, version = 2 } }
+        })))
+        {
+            var structured = await ReadStructuredContentAsync(linked);
+            Assert.Equal(1, structured.GetProperty("linked").GetInt32());
+            Assert.Equal(0, structured.GetProperty("alreadyLinked").GetInt32());
+            Assert.Equal(3, structured.GetProperty("left").GetInt32());
+            Assert.Equal(
+                new[] { "linked", "changed", "decided", "not_found" },
+                structured.GetProperty("messages").EnumerateArray().Select(item => item.GetProperty("outcome").GetString()!).ToArray());
+        }
+
+        using (var replay = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_whatsapp_link_case", new
+        {
+            caseId, messageIds = new[] { first }, operationKey = "mcp:wa-link-e4", eligibleOnly = true,
+            expectedVersions = new[] { new { messageId = first, version = 1 } }
+        })))
+        {
+            var structured = await ReadStructuredContentAsync(replay);
+            Assert.Equal(0, structured.GetProperty("linked").GetInt32());
+            Assert.Equal("already_linked", structured.GetProperty("messages")[0].GetProperty("outcome").GetString());
+        }
+
+        // Marking acting only on what was read leaves a message not at the version read, and takes one that is.
+        using (var stale = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { second, missing }, decision = "NoCaseNeeded", operationKey = "mcp:wa-mark-e2",
+            eligibleOnly = true, expectedVersions = new[] { new { messageId = second, version = 5 } }
+        })))
+        {
+            var structured = await ReadStructuredContentAsync(stale);
+            Assert.Equal(0, structured.GetProperty("marked").GetInt32());
+            Assert.Equal(
+                new[] { "changed", "not_found" },
+                structured.GetProperty("messages").EnumerateArray().Select(item => item.GetProperty("outcome").GetString()!).ToArray());
+        }
+
+        using (var fresh = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { second }, decision = "NoCaseNeeded", operationKey = "mcp:wa-mark-e3", reason = "Chatter.",
+            eligibleOnly = true, expectedVersions = new[] { new { messageId = second, version = 1 } }
+        })))
+        {
+            Assert.Equal(1, (await ReadStructuredContentAsync(fresh)).GetProperty("marked").GetInt32());
+        }
+    }
+
+    [Fact]
     public async Task AFileIsHandedOverInlineAndAMessageWithNoFileIsRefused()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
@@ -412,6 +575,14 @@ public sealed class AutomationWhatsAppIngressTests
             WhatsAppOwnNumbers.None,
             At,
             CancellationToken.None);
+    }
+
+    /// <summary>The messages' retention moved to a day ago, so the rule's look-back has passed for them.</summary>
+    private static async Task BackDateRetentionAsync(IntakeWebApplicationFactory factory, params string[] providerMessageIds)
+    {
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET RetainedAtUtc = '{DateTimeOffset.UtcNow.AddDays(-1):O}' WHERE ProviderMessageId IN ({string.Join(", ", providerMessageIds.Select(id => $"N'{id}'"))})");
     }
 
     private static WhatsAppMessageInput Message(string id, string chatJid, DateTimeOffset at, string? body) =>

@@ -30,14 +30,10 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         var hasAfter = after is not null;
         var afterAt = after?.TimestampUtc ?? DateTimeOffset.MinValue;
         var afterId = after?.MessageId ?? Guid.Empty;
-        var rows = await context.Set<RetainedWhatsAppMessageEntity>()
-            .AsNoTracking()
-            .Where(message => message.RevokedAtUtc == null
-                && message.TriageDisposition == EfWhatsAppStore.UndecidedDisposition
-                && (!hasAfter
+        var rows = await EfWhatsAppReads.Undecided(context, context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking())
+            .Where(message => !hasAfter
                     || message.TimestampUtc > afterAt
                     || (message.TimestampUtc == afterAt && message.Id.CompareTo(afterId) > 0))
-                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == message.Id))
             .OrderBy(message => message.TimestampUtc)
             .ThenBy(message => message.Id)
             .Take(maximum)
@@ -52,11 +48,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var query = context.Set<RetainedWhatsAppMessageEntity>()
-            .AsNoTracking()
-            .Where(message => message.RevokedAtUtc == null
-                && message.TriageDisposition == EfWhatsAppStore.UndecidedDisposition
-                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == message.Id));
+        var query = EfWhatsAppReads.Undecided(context, context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking());
         if (sinceUtc is { } since)
         {
             query = query.Where(message => message.RetainedAtUtc >= since);
@@ -77,6 +69,18 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await ReadEvidenceWithAsync(context, messageId, cancellationToken);
+    }
+
+    /// <summary>
+    /// The signals for one message, read in the caller's context so that a
+    /// write holding the message can ask what the rule would do with it now.
+    /// </summary>
+    internal static async Task<WhatsAppAssociationEvidence?> ReadEvidenceWithAsync(
+        PegasusDbContext context,
+        Guid messageId,
+        CancellationToken cancellationToken)
+    {
         var message = await context.Set<RetainedWhatsAppMessageEntity>()
             .AsNoTracking()
             .Where(item => item.Id == messageId
@@ -212,9 +216,14 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
 
-        // Another run or staff may have linked or unlinked it since it was read.
-        if (!await context.Set<RetainedWhatsAppMessageEntity>()
-                .AnyAsync(item => item.Id == messageId && item.RevokedAtUtc == null, cancellationToken)
+        // Another run, staff or the classifier may have linked, unlinked or
+        // decided it since it was read: the row is held from here, and a mark
+        // made in the meantime stands.
+        var message = (await WhatsAppMessageEligibility.LockAsync(context, [messageId], track: false, cancellationToken))
+            .GetValueOrDefault(messageId);
+        if (message is null
+            || message.RevokedAtUtc is not null
+            || !string.Equals(message.TriageDisposition, EfWhatsAppStore.UndecidedDisposition, StringComparison.Ordinal)
             || await context.Set<WhatsAppMessageCaseLinkEntity>()
                 .AnyAsync(item => item.MessageId == messageId, cancellationToken)
             || !(await LinkableCaseIdsAsync(context, [target.CaseId], cancellationToken)).Contains(target.CaseId))
@@ -277,8 +286,10 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         }
 
         var messageIds = request.MessageIds.ToArray();
-        if (await context.Set<RetainedWhatsAppMessageEntity>()
-                .CountAsync(item => messageIds.Contains(item.Id), cancellationToken) != messageIds.Length)
+        // Every link holds its messages from here, as a mark and the rule's
+        // own link do, so the writers of one message stand in order.
+        var messages = await WhatsAppMessageEligibility.LockAsync(context, messageIds, track: false, cancellationToken);
+        if (!request.EligibleOnly && messages.Count != messageIds.Length)
         {
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.MessageNotFound);
         }
@@ -296,9 +307,74 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .ToListAsync(cancellationToken);
         var settled = onCase.Select(item => item.MessageId).ToHashSet();
 
-        var linked = new List<Guid>();
-        foreach (var messageId in messageIds.Where(id => !settled.Contains(id)))
+        // A request acting only on what it read holds the messages from here
+        // and reads each one as it is now: a message that was linked elsewhere,
+        // unlinked, decided, revoked, edited or moved out of the shown chats
+        // since it was read is left and reported, as is one the automatic
+        // association is about to link to another Case.
+        HashSet<Guid> shownChats = [];
+        List<(Guid MessageId, Guid CaseId, DateTimeOffset? UnlinkedAtUtc)> otherLinks = [];
+        if (request.EligibleOnly)
         {
+            shownChats = await WhatsAppMessageEligibility.ShownChatIdsAsync(
+                context, messages.Values.Select(item => item.ChatId), cancellationToken);
+            otherLinks = (await context.Set<WhatsAppMessageCaseLinkEntity>()
+                    .AsNoTracking()
+                    .Where(item => messageIds.Contains(item.MessageId))
+                    .Select(item => new { item.MessageId, item.CaseId, item.UnlinkedAtUtc })
+                    .ToListAsync(cancellationToken))
+                .Select(item => (item.MessageId, item.CaseId, item.UnlinkedAtUtc))
+                .ToList();
+        }
+
+        var linked = new List<Guid>();
+        var outcomes = new List<WhatsAppLinkedMessage>(messageIds.Length);
+        foreach (var messageId in messageIds)
+        {
+            if (settled.Contains(messageId))
+            {
+                outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.AlreadyLinked));
+                continue;
+            }
+
+            if (request.EligibleOnly)
+            {
+                if (!messages.TryGetValue(messageId, out var message))
+                {
+                    outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.NotFound));
+                    continue;
+                }
+
+                if (otherLinks.Any(link => link.MessageId == messageId && link.UnlinkedAtUtc == null))
+                {
+                    outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.StandsLinked));
+                    continue;
+                }
+
+                if (otherLinks.Any(link => link.MessageId == messageId))
+                {
+                    outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.WasUnlinked));
+                    continue;
+                }
+
+                var refused = WhatsAppMessageEligibility.OutcomeOf(
+                    message, shownChats.Contains(message.ChatId), request.ExpectedVersions!.GetValueOrDefault(messageId));
+                if (refused is not null)
+                {
+                    outcomes.Add(new(messageId, refused.Value));
+                    continue;
+                }
+
+                // The rule's own evidence, read now: the Case it would link
+                // is the only one this link may make; another waits for it.
+                if (await WhatsAppMessageEligibility.RuleTargetAsync(context, messageId, cancellationToken) is { } rule
+                    && rule.CaseId != request.CaseId)
+                {
+                    outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.RulePointsElsewhere));
+                    continue;
+                }
+            }
+
             context.Set<WhatsAppMessageCaseLinkEntity>().Add(new()
             {
                 Id = Guid.NewGuid(),
@@ -310,6 +386,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 OperationKey = keys[messageId]
             });
             linked.Add(messageId);
+            outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.Linked));
         }
 
         if (linked.Count > 0)
@@ -330,7 +407,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         }
 
         await transaction.CommitAsync(cancellationToken);
-        return new(linked.Count, messageIds.Length - linked.Count);
+        return new(linked.Count, messageIds.Length - linked.Count, outcomes);
     }
 
     public Task<WhatsAppUnlinkResult> UnlinkAsync(

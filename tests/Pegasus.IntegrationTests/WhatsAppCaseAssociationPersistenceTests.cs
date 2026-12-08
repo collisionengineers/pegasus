@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -17,6 +18,7 @@ namespace Pegasus.IntegrationTests;
 public sealed class WhatsAppCaseAssociationPersistenceTests
 {
     private const string ChatJid = "447700900200@s.whatsapp.net";
+    private const string HiddenChatJid = "447700900201@s.whatsapp.net";
     private const string Author = "447700900200@s.whatsapp.net";
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
     private static readonly ActionActor Staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
@@ -133,13 +135,9 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var unlink = new UnlinkWhatsAppMessageFromCase(store, new FixedTimeProvider(At.AddMinutes(1)));
 
         var made = await link.ExecuteAsync(new(Staff, otherCaseId, [messageId], "asked by phone", "link-1"), CancellationToken.None);
-        Assert.Equal(new WhatsAppLinkMessagesResult(1, 0), made);
-        Assert.Equal(
-            new WhatsAppLinkMessagesResult(0, 1),
-            await link.ExecuteAsync(new(Staff, otherCaseId, [messageId], "asked by phone", "link-1"), CancellationToken.None));
-        Assert.Equal(
-            new WhatsAppLinkMessagesResult(0, 1),
-            await link.ExecuteAsync(new(Staff, otherCaseId, [messageId], null, "link-2"), CancellationToken.None));
+        AssertCounts((1, 0), made);
+        AssertCounts((0, 1), await link.ExecuteAsync(new(Staff, otherCaseId, [messageId], "asked by phone", "link-1"), CancellationToken.None));
+        AssertCounts((0, 1), await link.ExecuteAsync(new(Staff, otherCaseId, [messageId], null, "link-2"), CancellationToken.None));
 
         var ended = await unlink.ExecuteAsync(new(Staff, otherCaseId, messageId, "wrong Case", "unlink-1"), CancellationToken.None);
         Assert.False(ended.Replayed);
@@ -159,12 +157,8 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
 
         // The same key never relinks what was unlinked; a new key makes a new link.
-        Assert.Equal(
-            new WhatsAppLinkMessagesResult(0, 1),
-            await link.ExecuteAsync(new(Staff, otherCaseId, [messageId], null, "link-1"), CancellationToken.None));
-        Assert.Equal(
-            new WhatsAppLinkMessagesResult(1, 0),
-            await link.ExecuteAsync(new(Staff, caseId, [messageId], null, "link-3"), CancellationToken.None));
+        AssertCounts((0, 1), await link.ExecuteAsync(new(Staff, otherCaseId, [messageId], null, "link-1"), CancellationToken.None));
+        AssertCounts((1, 0), await link.ExecuteAsync(new(Staff, caseId, [messageId], null, "link-3"), CancellationToken.None));
         Assert.Equal(2, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
         Assert.Equal(
             1,
@@ -198,9 +192,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             await ErrorAsync(() => link.ExecuteAsync(new(Staff, caseId, [first, Guid.NewGuid()], null, "k-3"), CancellationToken.None)));
         Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
 
-        Assert.Equal(
-            new WhatsAppLinkMessagesResult(2, 0),
-            await link.ExecuteAsync(new(Staff, caseId, [first, second], null, "k-4"), CancellationToken.None));
+        AssertCounts((2, 0), await link.ExecuteAsync(new(Staff, caseId, [first, second], null, "k-4"), CancellationToken.None));
         Assert.Equal(
             "staff",
             await database.ScalarAsync<string>("SELECT TOP 1 LinkReason FROM WhatsAppMessageCaseLinks"));
@@ -396,6 +388,257 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal("image_on_case", link.LinkReason);
     }
 
+    [Fact]
+    public async Task AnEligibleOnlyLinkLeavesEveryIneligibleMessageReportsEachAndLetsTheRulesOwnCaseThrough()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var rulesCase = await SeedCaseAsync(database, 61, registration: "GH78 IJK");
+        var anotherRulesCase = await SeedCaseAsync(database, 62, registration: "MN12 OPQ");
+        var target = await SeedCaseAsync(database, 63);
+        await ApplyAsync(
+            database,
+            Message("ok", At, "thanks"),
+            Message("same", At.AddMinutes(1), "GH78 IJK is the car"),
+            Message("elsewhere", At.AddMinutes(2), "MN12 OPQ please"),
+            Message("decided", At.AddMinutes(3), "decided"),
+            Message("revoked", At.AddMinutes(4), "revoked") with { RevokedAtUtc = At.AddMinutes(5) },
+            Message("ended", At.AddMinutes(6), "ended"),
+            Message("standing", At.AddMinutes(7), "standing"),
+            Message("stale", At.AddMinutes(8), "stale"),
+            Hidden("hidden", At.AddMinutes(9), "hidden"),
+            Message("oncase", At.AddMinutes(10), "on the Case already"));
+        await database.ExecuteAsync(
+            $"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{HiddenChatJid}'");
+        var association = new EfWhatsAppCaseAssociationStore(Factory(database));
+        var link = new LinkWhatsAppMessagesToCase(association, new FixedTimeProvider(At.AddHours(1)));
+        var unlink = new UnlinkWhatsAppMessageFromCase(association, new FixedTimeProvider(At.AddHours(1)));
+        var ids = await Task.WhenAll(
+            new[] { "ok", "same", "elsewhere", "decided", "revoked", "ended", "standing", "stale", "hidden", "oncase" }
+                .Select(name => MessageIdAsync(database, name)));
+        await link.ExecuteAsync(new(Staff, rulesCase, [ids[5]], null, "set-up-ended"), CancellationToken.None);
+        await unlink.ExecuteAsync(new(Staff, rulesCase, ids[5], "wrong Case", "set-up-unlink"), CancellationToken.None);
+        await link.ExecuteAsync(new(Staff, rulesCase, [ids[6]], null, "set-up-standing"), CancellationToken.None);
+        await link.ExecuteAsync(new(Staff, target, [ids[9]], null, "set-up-oncase"), CancellationToken.None);
+        await new EfWhatsAppTriageStore(Factory(database)).MarkAsync(
+            new(ActionActor.Automation("grant-1"), [ids[3]], WhatsAppTriageDecision.NoCaseNeeded, null, "set-up-mark"),
+            At.AddMinutes(20),
+            CancellationToken.None);
+
+        // The caller read each message at the version its row gives now, but has lost track of one.
+        var versions = ids.ToDictionary(id => id, _ => 1L);
+        versions[ids[7]] = 2;
+        var missing = Guid.NewGuid();
+
+        var made = await link.ExecuteAsync(
+            new(Staff, target, [.. ids, missing], "the classifier's link", "eligible-1", EligibleOnly: true, ExpectedVersions: versions),
+            CancellationToken.None);
+
+        Assert.Equal(1, made.Linked);
+        Assert.Equal(1, made.AlreadyLinked);
+        var byId = ids.Select((id, index) => (id, name: new[] { "ok", "same", "elsewhere", "decided", "revoked", "ended", "standing", "stale", "hidden", "oncase" }[index]))
+            .ToDictionary(item => item.id, item => item.name);
+        Assert.Equal(
+            new[]
+            {
+                ("ok", "Linked"), ("same", "RulePointsElsewhere"), ("elsewhere", "RulePointsElsewhere"), ("decided", "Decided"),
+                ("revoked", "Revoked"), ("ended", "WasUnlinked"), ("standing", "StandsLinked"), ("stale", "Changed"),
+                ("hidden", "HiddenChat"), ("oncase", "AlreadyLinked"), (missing.ToString("N"), "NotFound")
+            },
+            made.Messages.Select(item => (byId.GetValueOrDefault(item.MessageId, missing.ToString("N")), item.Outcome.ToString())).ToArray());
+        Assert.Equal(
+            new[] { Staff.SubjectId.ToString(), Staff.SubjectId.ToString() },
+            await Task.WhenAll(ids.Take(2).Select(id => database.ScalarAsync<string>(
+                $"SELECT LinkedByActor FROM WhatsAppMessageCaseLinks WHERE MessageId = '{id:D}' AND UnlinkedAtUtc IS NULL"))));
+        Assert.Equal(
+            1,
+            await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateId = N'{target:D}' AND EventKind = N'whatsapp_message_linked' AND CorrelationId = N'eligible-1'"));
+
+        // A link to the Case the rule's evidence names proceeds: it is the rule's own effect, sooner.
+        var toTheRulesCase = await link.ExecuteAsync(
+            new(Staff, rulesCase, [ids[1]], null, "eligible-1b", EligibleOnly: true, ExpectedVersions: new Dictionary<Guid, long> { [ids[1]] = 1 }),
+            CancellationToken.None);
+        AssertCounts((1, 0), toTheRulesCase);
+        Assert.Equal(WhatsAppLinkMessageOutcome.Linked, Assert.Single(toTheRulesCase.Messages).Outcome);
+        Assert.Equal(Staff.SubjectId.ToString(), await database.ScalarAsync<string>(
+            $"SELECT LinkedByActor FROM WhatsAppMessageCaseLinks WHERE MessageId = '{ids[1]:D}' AND UnlinkedAtUtc IS NULL"));
+
+        // The rule's own link still takes the message its evidence names (the stale and hidden ones it tries and
+        // leaves), and steps over the one already linked.
+        Assert.Equal(new WhatsAppAssociationSummary(3, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        Assert.Equal(anotherRulesCase, Assert.Single(await LinksOfAsync(database, "elsewhere")).CaseId);
+        Assert.Single(await LinksOfAsync(database, "same"));
+    }
+
+    [Fact]
+    public async Task AnEligibleOnlyMarkLeavesARevokedOrEverUnlinkedMessageAndOneTheRuleNames()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var rulesCase = await SeedCaseAsync(database, 71, registration: "GH78 IJK");
+        await ApplyAsync(
+            database,
+            Message("chatter", At, "morning"),
+            Message("revoked", At.AddMinutes(1), "revoked") with { RevokedAtUtc = At.AddMinutes(2) },
+            Message("ended", At.AddMinutes(3), "ended"),
+            Message("rule", At.AddMinutes(4), "GH78 IJK thanks"),
+            Message("stale", At.AddMinutes(5), "stale"),
+            Hidden("hidden", At.AddMinutes(6), "hidden"),
+            Message("standing", At.AddMinutes(7), "standing"),
+            Message("decided", At.AddMinutes(8), "decided"));
+        await database.ExecuteAsync(
+            $"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{HiddenChatJid}'");
+        var association = new EfWhatsAppCaseAssociationStore(Factory(database));
+        var endedId = await MessageIdAsync(database, "ended");
+        await new LinkWhatsAppMessagesToCase(association, new FixedTimeProvider(At.AddHours(1)))
+            .ExecuteAsync(new(Staff, rulesCase, [endedId], null, "set-up-ended"), CancellationToken.None);
+        await new UnlinkWhatsAppMessageFromCase(association, new FixedTimeProvider(At.AddHours(1)))
+            .ExecuteAsync(new(Staff, rulesCase, endedId, "wrong Case", "set-up-unlink"), CancellationToken.None);
+        var standingId = await MessageIdAsync(database, "standing");
+        await new LinkWhatsAppMessagesToCase(association, new FixedTimeProvider(At.AddHours(1)))
+            .ExecuteAsync(new(Staff, rulesCase, [standingId], null, "set-up-standing"), CancellationToken.None);
+        var decidedId = await MessageIdAsync(database, "decided");
+        await new EfWhatsAppTriageStore(Factory(database)).MarkAsync(
+            new(ActionActor.Automation("grant-1"), [decidedId], WhatsAppTriageDecision.PrePegasusCase, null, "set-up-mark"),
+            At.AddMinutes(20),
+            CancellationToken.None);
+
+        var named = new[] { "chatter", "revoked", "ended", "rule", "stale", "hidden", "standing", "decided" };
+        var ids = await Task.WhenAll(named.Select(name => MessageIdAsync(database, name)));
+        var byId = ids.Select((id, index) => (id, name: named[index])).ToDictionary(item => item.id, item => item.name);
+        var versions = ids.ToDictionary(id => id, _ => 1L);
+        versions[ids[4]] = 2;
+        var missing = Guid.NewGuid();
+
+        var made = await new MarkWhatsAppMessagesNoCase(new EfWhatsAppTriageStore(Factory(database)), new FixedTimeProvider(At.AddHours(2)))
+            .ExecuteAsync(
+                new(Staff, [.. ids, missing], WhatsAppTriageDecision.NoCaseNeeded, "chatter", "eligible-2", EligibleOnly: true, ExpectedVersions: versions),
+                CancellationToken.None);
+
+        Assert.Equal(
+            new[]
+            {
+                ("chatter", "Marked"), ("revoked", "Revoked"), ("ended", "WasUnlinked"), ("rule", "RulePointsElsewhere"),
+                ("stale", "Changed"), ("hidden", "HiddenChat"), ("standing", "StandsLinked"), ("decided", "AlreadyDecided"),
+                (missing.ToString("N"), "NotFound")
+            },
+            made.Select(item => (byId.GetValueOrDefault(item.MessageId, missing.ToString("N")), item.Outcome.ToString())).ToArray());
+        Assert.Equal(
+            ["NoCaseNeeded", "Undecided", "Undecided", "Undecided", "Undecided", "Undecided", "Undecided", "PrePegasusCase"],
+            await Task.WhenAll(ids.Select(id => database.ScalarAsync<string>(
+                $"SELECT TriageDisposition FROM RetainedWhatsAppMessages WHERE Id = '{id:D}'"))));
+        Assert.Equal(
+            1,
+            await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_message_marked' AND CorrelationId = N'eligible-2'"));
+
+        // The rule takes the message it names, as the mark left it for it; the stale and hidden ones it leaves.
+        Assert.Equal(new WhatsAppAssociationSummary(3, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        Assert.Equal(rulesCase, Assert.Single(await LinksOfAsync(database, "rule")).CaseId);
+    }
+
+    [Fact]
+    public async Task ALinkAMarkAndTheRulesOwnLinkStandInOrderOnOneMessage()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 81, registration: "GH78 IJK");
+        await ApplyAsync(database, Message("m-1", At, "m-1"), Message("m-2", At.AddMinutes(1), "m-2"), Message("m-3", At.AddMinutes(2), "m-3"));
+        var ids = await Task.WhenAll(new[] { "m-1", "m-2", "m-3" }.Select(name => MessageIdAsync(database, name)));
+        var association = new EfWhatsAppCaseAssociationStore(Factory(database));
+        var link = new LinkWhatsAppMessagesToCase(association, new FixedTimeProvider(At.AddHours(1)));
+        var mark = new MarkWhatsAppMessagesNoCase(new EfWhatsAppTriageStore(Factory(database)), new FixedTimeProvider(At.AddHours(1)));
+        var target = new WhatsAppAssociationTarget(caseId, [WhatsAppAssociationSignal.VehicleRegistration]);
+
+        // A link in flight holds the message; a mark asked after it waits, reads the link and stands aside.
+        var heldLink = await HoldAsync(database, ids[0], async (context, token) =>
+        {
+            context.AddRange(new WhatsAppMessageCaseLinkEntity
+            {
+                Id = Guid.NewGuid(), MessageId = ids[0], CaseId = caseId, LinkedByActor = Staff.SubjectId,
+                LinkedAtUtc = At, LinkReason = "staff", OperationKey = "held-link"
+            });
+            await context.SaveChangesAsync(token);
+        });
+        var lateMark = mark.ExecuteAsync(
+            new(Staff, [ids[0]], WhatsAppTriageDecision.NoCaseNeeded, null, "late-mark", EligibleOnly: true,
+                ExpectedVersions: new Dictionary<Guid, long> { [ids[0]] = 1 }),
+            CancellationToken.None);
+        await heldLink.CommitAsync();
+        Assert.Equal(WhatsAppMarkOutcome.StandsLinked, Assert.Single(await lateMark).Outcome);
+        Assert.Equal(
+            "Undecided",
+            await database.ScalarAsync<string>($"SELECT TriageDisposition FROM RetainedWhatsAppMessages WHERE Id = '{ids[0]:D}'"));
+
+        // A mark in flight holds the message; a link and the rule's own link asked after it wait and step aside.
+        var heldMark = await HoldAsync(database, ids[1], async (context, token) =>
+        {
+            var message = Assert.Single(await WhatsAppMessageEligibility.LockAsync(context, [ids[1]], track: true, token));
+            message.Value.TriageDisposition = "NoCaseNeeded";
+            message.Value.TriageDecidedByActor = Staff.SubjectId;
+            await context.SaveChangesAsync(token);
+        });
+        var lateLink = link.ExecuteAsync(
+            new(Staff, caseId, [ids[1]], null, "late-link", EligibleOnly: true,
+                ExpectedVersions = new Dictionary<Guid, long> { [ids[1]] = 1 }),
+            CancellationToken.None);
+        var lateRule = association.LinkAutomaticallyAsync(ids[1], target, At.AddHours(1), CancellationToken.None);
+        await heldMark.CommitAsync();
+        Assert.Equal(WhatsAppLinkMessageOutcome.Decided, Assert.Single((await lateLink).Messages).Outcome);
+        Assert.False(await lateRule);
+
+        // The rule's own link no longer links over a mark made since its evidence was read.
+        var heldDecision = await HoldAsync(database, ids[2], async (context, token) =>
+        {
+            var message = Assert.Single(await WhatsAppMessageEligibility.LockAsync(context, [ids[2]], track: true, token));
+            message.Value.TriageDisposition = "PrePegasusCase";
+            await context.SaveChangesAsync(token);
+        });
+        var ruleAfterMark = association.LinkAutomaticallyAsync(ids[2], target, At.AddHours(1), CancellationToken.None);
+        await heldDecision.CommitAsync();
+        Assert.False(await ruleAfterMark);
+        Assert.Equal(
+            1,
+            await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM WhatsAppMessageCaseLinks WHERE MessageId IN ('{ids[0]:D}', '{ids[1]:D}', '{ids[2]:D}')"));
+    }
+
+    /// <summary>
+    /// Opens a transaction that takes the message's row lock and holds it, runs
+    /// the given work inside it, and commits when told, so a writer started in
+    /// between waits on the row and then reads what the work left.
+    /// </summary>
+    private static async Task<IHeldMessage> HoldAsync(
+        LocalDbTestDatabase database,
+        Guid messageId,
+        Func<PegasusDbContext, CancellationToken, Task> work)
+    {
+        var context = await database.CreateContextAsync();
+        var transaction = await context.Database.BeginReadCommittedAsync();
+        var locked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holding = Task.Run(async () =>
+        {
+            await WhatsAppMessageEligibility.LockAsync(context, [messageId], track: true, CancellationToken.None);
+            locked.SetResult();
+            await work(context, CancellationToken.None);
+        });
+        await locked.Task;
+        return new HeldMessage(context, transaction, holding);
+    }
+
+    private interface IHeldMessage
+    {
+        Task CommitAsync();
+    }
+
+    private sealed class HeldMessage(PegasusDbContext context, IDbContextTransaction transaction, Task holding) : IHeldMessage
+    {
+        public async Task CommitAsync()
+        {
+            await holding;
+            await transaction.CommitAsync();
+            await context.DisposeAsync();
+        }
+    }
+
     private static async Task AddMergedRecordAsync(LocalDbTestDatabase database, string providerMessageId, Guid caseId)
     {
         var receiptId = await AddReceiptAsync(database);
@@ -486,10 +729,19 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         database.ExecuteAsync(
             $"UPDATE RetainedWhatsAppMessages SET IntakeReceiptId = '{receiptId:D}' WHERE ProviderMessageId = N'{providerMessageId}'");
 
+    private static WhatsAppMessageInput Hidden(string id, DateTimeOffset at, string? body) =>
+        Message(id, at, body) with { ChatJid = HiddenChatJid };
+
     private static WhatsAppMessageInput Image(string id, DateTimeOffset at, string? body) =>
         new(
             id, null, ChatJid, false, Author, null, null, at, "image", null, null, false, body, null, null,
             "image/jpeg", 1000, null, false, null, null, null, null, null, null, null, null, null);
+
+    private static void AssertCounts((int Linked, int AlreadyLinked) expected, WhatsAppLinkMessagesResult result)
+    {
+        Assert.Equal(expected.Linked, result.Linked);
+        Assert.Equal(expected.AlreadyLinked, result.AlreadyLinked);
+    }
 
     private static async Task<WhatsAppCaseLinkError> ErrorAsync(Func<Task> action) =>
         (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(action)).Error;
@@ -515,7 +767,8 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
                 Guid.NewGuid(), false, retainedAt,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, retainedAt, 1),
                 null,
-                [new WhatsAppChatInput(ChatJid, "A garage", false, null, null, null, null, null, false, retainedAt, 0, 0, null, false, false)],
+                [new WhatsAppChatInput(ChatJid, "A garage", false, null, null, null, null, null, false, retainedAt, 0, 0, null, false, false),
+                    new WhatsAppChatInput(HiddenChatJid, "Private line", false, null, null, null, null, null, false, retainedAt, 0, 0, null, false, false)],
                 null,
                 messages,
                 null,
