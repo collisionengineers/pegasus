@@ -442,6 +442,102 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task SuggestedLinksAreListedOneRowPerSuggestionStrongestEvidenceFirstWithStablePagingAcrossTies()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database, Message("a1", ContactChat, At, "hello"));
+        const string privateChatJid = "447700900309@s.whatsapp.net";
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
+            new(
+                Guid.NewGuid(), false, At,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
+                null,
+                [new WhatsAppChatInput(privateChatJid, "Private chat", false, null, null, null, null, null, false, At, 0, 0, null, false, false)],
+                null, null, null, null, null),
+            WhatsAppOwnNumbers.None, At, CancellationToken.None);
+        await database.ExecuteAsync(
+            $"UPDATE WhatsAppChats SET AuditSeedCategory = N'{WhatsAppAuditCategories.Private}' WHERE ChatJid = N'{privateChatJid}'");
+
+        var existingRepairer = await AddContactAsync(database, "Existing Repairer", "repairer");
+        var phoneClaimSource = await AddContactAsync(database, "Phone Claim Source", "claim_source");
+        var conflictRepairer = await AddContactAsync(database, "Conflict Repairer", "repairer");
+        var sharedRepairer = await AddContactAsync(database, "Shared Repairer", "repairer");
+        var dismissedCo = await AddContactAsync(database, "Dismissed Co", "claim_source");
+        var auditContactCo = await AddContactAsync(database, "Audit Contact Co", "claim_source");
+        var auditMailCo = await AddContactAsync(database, "Audit Mail Co", "claim_source");
+        var auditMsgCo = await AddContactAsync(database, "Audit Msg Co", "claim_source");
+        var auditNameCo = await AddContactAsync(database, "Audit Name Co", "claim_source");
+        var privateContact = await AddContactAsync(database, "Private Contact", "repairer");
+
+        // A garage is confirmed to Existing Repairer and has two suggestions: one of another type (phone) and one of the same type (name).
+        await ConfirmChatAsync(database, ContactChat, existingRepairer, WhatsAppLinkStates.Confirmed);
+        await ConfirmChatAsync(database, ContactChat, phoneClaimSource, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Phone, "phone=447700900301");
+        await ConfirmChatAsync(database, ContactChat, conflictRepairer, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Name, "name=AGARAGE");
+        await ConfirmChatAsync(database, GroupChat, sharedRepairer, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.SharedMembers, "shared_members=3");
+        await ConfirmChatAsync(database, GroupChat, dismissedCo, WhatsAppLinkStates.Dismissed, WhatsAppLinkEvidence.Phone, "phone=447700900399");
+        await ConfirmChatAsync(database, OtherChat, auditMailCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=mail");
+        await ConfirmChatAsync(database, OtherChat, auditContactCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=contact_details");
+        await ConfirmChatAsync(database, OtherChat, auditMsgCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=messages");
+        await ConfirmChatAsync(database, OtherChat, auditNameCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=name_only");
+        await ConfirmChatAsync(database, privateChatJid, privateContact, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Phone, "phone=447700900398");
+
+        var reads = new EfWhatsAppReads(Factory(database));
+        var all = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 0, 50), CancellationToken.None);
+
+        Assert.Equal(7, all.Total);
+        Assert.Equal(
+            [
+                "Phone Claim Source",
+                "Shared Repairer",
+                "Conflict Repairer",
+                "Audit Contact Co",
+                "Audit Mail Co",
+                "Audit Msg Co",
+                "Audit Name Co"
+            ],
+            all.Links.Select(row => row.ContactName).ToArray());
+        Assert.False(all.Links[0].RoleAlreadyConfirmed);
+        Assert.True(all.Links[1].ChatIsGroup);
+        Assert.True(all.Links[2].RoleAlreadyConfirmed);
+        Assert.Equal(all.Links[0].ChatId, all.Links[2].ChatId);
+
+        // Paging across the audit contact_details / mail rank tie keeps every row once.
+        var tieFirst = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 3, 1), CancellationToken.None);
+        var tieSecond = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 4, 1), CancellationToken.None);
+        Assert.Equal(7, tieFirst.Total);
+        Assert.Equal(7, tieSecond.Total);
+        Assert.Equal("Audit Contact Co", Assert.Single(tieFirst.Links).ContactName);
+        Assert.Equal("Audit Mail Co", Assert.Single(tieSecond.Links).ContactName);
+
+        // Category=All includes Private chats; Contact and Search narrow as on the chat list.
+        var withPrivate = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 0, 50, WhatsAppContactFilter.Any, WhatsAppAuditCategories.All),
+            CancellationToken.None);
+        Assert.Equal(8, withPrivate.Total);
+        Assert.Equal("Private Contact", withPrivate.Links[1].ContactName);
+
+        var confirmedRepairerChats = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 0, 50, WhatsAppContactFilter.Repairer),
+            CancellationToken.None);
+        Assert.Equal(2, confirmedRepairerChats.Total);
+        Assert.All(confirmedRepairerChats.Links, row => Assert.Equal("A garage", row.ChatName));
+
+        var searched = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, "Oakwood", 0, 50), CancellationToken.None);
+        Assert.Equal(1, searched.Total);
+        Assert.Equal("Shared Repairer", Assert.Single(searched.Links).ContactName);
+
+        // Existing chat-level SuggestedLinks scope (used by MCP) keeps one row per chat.
+        var mcpChats = await reads.ListChatsAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 0, 50), CancellationToken.None);
+        Assert.Equal(3, mcpChats.Total);
+        Assert.Equal(3, mcpChats.Chats.Count);
+    }
+
+    [Fact]
     public async Task AContactsFeedCanBeNarrowedBySinceTextAndTheCaseItIsNotOn()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

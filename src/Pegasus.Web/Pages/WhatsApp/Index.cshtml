@@ -108,7 +108,86 @@
         </form>
 
         <div class="wa-chat-list" data-wa-chat-list>
-            @if (Model.ChatPage.Chats.Count == 0)
+            @if (Model.IsSuggestedLinksScope)
+            {
+                if (Model.SuggestedLinkPage.Links.Count == 0)
+                {
+                    <div class="wa-empty">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
+                        <p>@Wa.NoSuggestedLinks</p>
+                    </div>
+                }
+                else
+                {
+                    foreach (var sug in Model.SuggestedLinkPage.Links)
+                    {
+                        var isSelected = Model.ChatId == sug.ChatId;
+                        <div class="wa-suggest-row @(isSelected ? "is-selected" : null)"
+                             data-wa-suggested-row="@sug.ChatId"
+                             data-wa-suggested-org="@sug.OrganizationId">
+                            <a class="wa-suggest-main"
+                               asp-page="/WhatsApp/Index"
+                               asp-route-scope="@Model.Scope"
+                               asp-route-contact="@Model.Contact"
+                               asp-route-category="@Model.Category"
+                               asp-route-search="@Model.Search"
+                               asp-route-chatId="@sug.ChatId"
+                               asp-route-chatSkip="@(Model.ChatSkip > 0 ? Model.ChatSkip : null)"
+                               aria-current="@(isSelected ? "true" : null)">
+                                <div><span class="wa-suggest-chat">@sug.ChatName</span><span class="wa-suggest-type">@(sug.ChatIsGroup ? Wa.GroupChat : Wa.DirectChat)</span></div>
+                                <div class="wa-suggest-contact">
+                                    <span class="wa-dot wa-dot--amber" aria-hidden="true"></span>
+                                    <span>@sug.ContactName · @Wa.ContactRoleLabel(sug.ContactRole)</span>
+                                </div>
+                                <div class="wa-suggest-evidence">@Wa.SuggestionEvidence(sug.EvidenceKind, sug.EvidenceSummary)</div>
+                            </a>
+                            <div class="wa-suggest-actions">
+                                @if (!Model.CanManageContacts)
+                                {
+                                    <span class="wa-suggest-pending">@Wa.PendingAdminConfirmation</span>
+                                }
+                                else
+                                {
+                                    if (sug.RoleAlreadyConfirmed)
+                                    {
+                                        <span class="wa-suggest-conflict">@Wa.UnlinkExistingRoleFirst(sug.ContactRole)</span>
+                                    }
+                                    else
+                                    {
+                                        <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="ConfirmContact" class="inline-form">
+                                            <input type="hidden" name="chatId" value="@sug.ChatId" />
+                                            <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
+                                            <input type="hidden" name="expectedVersion" value="@sug.Version" />
+                                            <input type="hidden" name="contactName" value="@sug.ContactName" />
+                                            <input type="hidden" name="contactRole" value="@sug.ContactRole" />
+                                            <input type="hidden" name="scope" value="@Model.Scope" />
+                                            <input type="hidden" name="contact" value="@Model.Contact" />
+                                            <input type="hidden" name="category" value="@Model.Category" />
+                                            <input type="hidden" name="search" value="@Model.Search" />
+                                            <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
+                                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                            <button type="submit" class="btn btn--small btn--primary" data-wa-suggested-confirm="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Confirming">@Wa.Confirm</button>
+                                        </form>
+                                    }
+                                    <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="DismissContact" class="inline-form">
+                                        <input type="hidden" name="chatId" value="@sug.ChatId" />
+                                        <input type="hidden" name="organizationId" value="@sug.OrganizationId" />
+                                        <input type="hidden" name="expectedVersion" value="@sug.Version" />
+                                        <input type="hidden" name="scope" value="@Model.Scope" />
+                                        <input type="hidden" name="contact" value="@Model.Contact" />
+                                        <input type="hidden" name="category" value="@Model.Category" />
+                                        <input type="hidden" name="search" value="@Model.Search" />
+                                        <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
+                                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                        <button type="submit" class="btn btn--small" data-wa-suggested-dismiss="@sug.OrganizationId" data-busy-label="@OperatorLabels.Busy.Dismissing">@Wa.Dismiss</button>
+                                    </form>
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+            }
+            else if (Model.ChatPage.Chats.Count == 0)
             {
                 <div class="wa-empty">
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>
@@ -182,33 +261,38 @@
             }
         </div>
 
-        <div class="wa-chat-pager" data-wa-chat-pager>
-            <span>@Wa.ShowingChatsRange(Model.ChatSkip, Model.ChatPage.Chats.Count, Model.ChatPage.Total)</span>
-            <div class="button-row">
-                @if (Model.HasPreviousChats)
-                {
-                    <a class="btn btn--small"
-                       asp-page="/WhatsApp/Index"
-                       asp-route-scope="@Model.Scope"
-                       asp-route-contact="@Model.Contact"
-                       asp-route-category="@Model.Category"
-                       asp-route-search="@Model.Search"
-                       asp-route-chatId="@Model.ChatId"
-                       asp-route-chatSkip="@Math.Max(0, Model.ChatSkip - Pegasus.Web.Pages.WhatsApp.IndexModel.DefaultChatTake)">@Wa.PreviousChats</a>
-                }
-                @if (Model.HasMoreChats)
-                {
-                    <a class="btn btn--small"
-                       asp-page="/WhatsApp/Index"
-                       asp-route-scope="@Model.Scope"
-                       asp-route-contact="@Model.Contact"
-                       asp-route-category="@Model.Category"
-                       asp-route-search="@Model.Search"
-                       asp-route-chatId="@Model.ChatId"
-                       asp-route-chatSkip="@(Model.ChatSkip + Pegasus.Web.Pages.WhatsApp.IndexModel.DefaultChatTake)">@Wa.NextChats</a>
-                }
+        @if (!Model.IsSuggestedLinksScope || (Model.SuggestedLinkPage.Total > 0 && Model.SuggestedLinkPage.Links.Count > 0))
+        {
+            <div class="wa-chat-pager" data-wa-chat-pager>
+                <span>@(Model.IsSuggestedLinksScope
+                    ? Wa.ShowingSuggestedLinksRange(Model.ChatSkip, Model.SuggestedLinkPage.Links.Count, Model.SuggestedLinkPage.Total)
+                    : Wa.ShowingChatsRange(Model.ChatSkip, Model.ChatPage.Chats.Count, Model.ChatPage.Total))</span>
+                <div class="button-row">
+                    @if (Model.HasPreviousChats)
+                    {
+                        <a class="btn btn--small"
+                           asp-page="/WhatsApp/Index"
+                           asp-route-scope="@Model.Scope"
+                           asp-route-contact="@Model.Contact"
+                           asp-route-category="@Model.Category"
+                           asp-route-search="@Model.Search"
+                           asp-route-chatId="@Model.ChatId"
+                           asp-route-chatSkip="@Math.Max(0, Model.ChatSkip - Pegasus.Web.Pages.WhatsApp.IndexModel.DefaultChatTake)">@Wa.PreviousChats</a>
+                    }
+                    @if (Model.HasMoreChats)
+                    {
+                        <a class="btn btn--small"
+                           asp-page="/WhatsApp/Index"
+                           asp-route-scope="@Model.Scope"
+                           asp-route-contact="@Model.Contact"
+                           asp-route-category="@Model.Category"
+                           asp-route-search="@Model.Search"
+                           asp-route-chatId="@Model.ChatId"
+                           asp-route-chatSkip="@(Model.ChatSkip + Pegasus.Web.Pages.WhatsApp.IndexModel.DefaultChatTake)">@Wa.NextChats</a>
+                    }
+                </div>
             </div>
-        </div>
+        }
     </section>
 
     <section class="wa-thread-pane" aria-label="@Wa.ChatThread" data-wa-thread-pane data-evidence-set>

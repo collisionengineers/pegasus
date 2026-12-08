@@ -63,6 +63,8 @@ public sealed class IndexModel(
     public string? ErrorMessage { get; set; }
 
     public WhatsAppChatPage ChatPage { get; private set; } = new([], 0);
+    public WhatsAppSuggestedLinkPage SuggestedLinkPage { get; private set; } = new([], 0);
+    public bool IsSuggestedLinksScope => Scope == WhatsAppChatScope.SuggestedLinks;
     public WhatsAppThread? SelectedThread { get; private set; }
     public IReadOnlyList<WhatsAppThreadMessage> ChronologicalMessages { get; private set; } = [];
     public IReadOnlyList<WhatsAppThreadItem> ThreadItems { get; private set; } = [];
@@ -76,7 +78,9 @@ public sealed class IndexModel(
         || !string.IsNullOrWhiteSpace(Search);
     public bool IsEmptyDeployment => !HasActiveFilters && ChatSkip == 0 && ChatPage.Total == 0;
     public bool HasPreviousChats => ChatSkip > 0;
-    public bool HasMoreChats => ChatSkip + ChatPage.Chats.Count < ChatPage.Total;
+    public bool HasMoreChats => IsSuggestedLinksScope
+        ? ChatSkip + SuggestedLinkPage.Links.Count < SuggestedLinkPage.Total
+        : ChatSkip + ChatPage.Chats.Count < ChatPage.Total;
     public bool IsViewingEarlierPage => BeforeUtc is not null && BeforeId is not null;
     public bool HasEarlierMessages { get; private set; }
     public DateTimeOffset? OldestMessageUtc { get; private set; }
@@ -89,7 +93,8 @@ public sealed class IndexModel(
         WhatsAppChatScope.NeedsCase,
         WhatsAppChatScope.Unread,
         WhatsAppChatScope.Groups,
-        WhatsAppChatScope.Direct
+        WhatsAppChatScope.Direct,
+        WhatsAppChatScope.SuggestedLinks
     ];
 
     public static IReadOnlyList<WhatsAppContactFilter> AvailableContactFilters { get; } =
@@ -134,9 +139,26 @@ public sealed class IndexModel(
             BridgeState = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(readers)?.State;
 
             var query = new WhatsAppChatQuery(Scope, Search, ChatSkip, DefaultChatTake, Contact, Category);
-            ChatPage = await readChats.ListAsync(actor, query, cancellationToken);
+            Guid? defaultChatId;
+            if (IsSuggestedLinksScope)
+            {
+                SuggestedLinkPage = await readChats.ListSuggestedLinksAsync(actor, query, cancellationToken);
+                if (SuggestedLinkPage.Links.Count == 0 && SuggestedLinkPage.Total > 0 && ChatSkip > 0)
+                {
+                    ChatSkip = ((SuggestedLinkPage.Total - 1) / DefaultChatTake) * DefaultChatTake;
+                    SuggestedLinkPage = await readChats.ListSuggestedLinksAsync(
+                        actor, query with { Skip = ChatSkip }, cancellationToken);
+                }
 
-            var targetChatId = ChatId ?? (ChatPage.Chats.Count > 0 ? ChatPage.Chats[0].ChatId : (Guid?)null);
+                defaultChatId = SuggestedLinkPage.Links.Count > 0 ? SuggestedLinkPage.Links[0].ChatId : (Guid?)null;
+            }
+            else
+            {
+                ChatPage = await readChats.ListAsync(actor, query, cancellationToken);
+                defaultChatId = ChatPage.Chats.Count > 0 ? ChatPage.Chats[0].ChatId : (Guid?)null;
+            }
+
+            var targetChatId = ChatId ?? defaultChatId;
             if (targetChatId is { } id && id != Guid.Empty)
             {
                 ChatId = id;

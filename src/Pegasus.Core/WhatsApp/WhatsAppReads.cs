@@ -256,6 +256,28 @@ public sealed record WhatsAppChatRow(
 public sealed record WhatsAppChatPage(IReadOnlyList<WhatsAppChatRow> Chats, int Total);
 
 /// <summary>
+/// One suggested chat-to-contact link for the <c>/WhatsApp</c> Suggested links
+/// view: a chat with two suggestions produces two rows.
+/// <see cref="RoleAlreadyConfirmed"/> is true when another contact of the same
+/// type is already confirmed to the chat.
+/// </summary>
+public sealed record WhatsAppSuggestedLinkRow(
+    Guid LinkId,
+    Guid ChatId,
+    string ChatName,
+    bool ChatIsGroup,
+    Guid OrganizationId,
+    string ContactName,
+    string ContactRole,
+    string EvidenceKind,
+    string? EvidenceSummary,
+    long Version,
+    bool RoleAlreadyConfirmed);
+
+/// <summary>A page of suggested chat-to-contact links and how many match in all.</summary>
+public sealed record WhatsAppSuggestedLinkPage(IReadOnlyList<WhatsAppSuggestedLinkRow> Links, int Total);
+
+/// <summary>
 /// A chat as a contact's own page shows it. <see cref="State"/>, the evidence
 /// and <see cref="LinkVersion"/> are the link's between the two; all are null
 /// where there is none.
@@ -407,6 +429,15 @@ public interface IWhatsAppReads
     Task<WhatsAppChatPage> ListChatsAsync(WhatsAppChatQuery query, CancellationToken cancellationToken);
 
     /// <summary>
+    /// One page of suggested chat-to-contact links across the filtered chats
+    /// (including chats already confirmed to another contact type), ordered
+    /// strongest evidence first by <see cref="WhatsAppLinkEvidence.ViewRank"/>.
+    /// </summary>
+    Task<WhatsAppSuggestedLinkPage> ListSuggestedLinksAsync(
+        WhatsAppChatQuery query,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// The chats confirmed to the contact, newest activity first, then those
     /// suggested for it, the best evidence first.
     /// </summary>
@@ -480,6 +511,19 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
         return reads.ListChatsAsync(
             (query ?? new WhatsAppChatQuery(WhatsAppChatScope.All, null, 0, WhatsAppPage.DefaultTake)).Normalized(),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// One page of suggested chat-to-contact links, one row per suggestion,
+    /// strongest evidence first, under the chat list's filters.
+    /// </summary>
+    public Task<WhatsAppSuggestedLinkPage> ListSuggestedLinksAsync(
+        ActionActor actor, WhatsAppChatQuery? query, CancellationToken cancellationToken)
+    {
+        Authorize(actor);
+        var normalized = (query ?? new WhatsAppChatQuery(WhatsAppChatScope.SuggestedLinks, null, 0, WhatsAppPage.DefaultTake))
+            .Normalized() with { Scope = WhatsAppChatScope.SuggestedLinks };
+        return reads.ListSuggestedLinksAsync(normalized, cancellationToken);
     }
 
     /// <summary>The chat and its newest page of messages, or null when there is no such chat.</summary>
