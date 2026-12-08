@@ -97,8 +97,17 @@ lifetimes it offers are settings an Administrator changes on Administration
 | `WhatsApp:Readers:<id>:Token` | One bearer token per office PC WhatsApp reader, keyed by its stable reader id (`1` to `32` lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit). Secrets; never logged. Every configured reader must have a non-empty, distinct token. With no reader configured, nothing of WhatsApp is composed: the reader's endpoints answer 404, Administration › Configuration has no WhatsApp panel and Service health has no WhatsApp rows. With at least one configured, the Web composes them. |
 | `WhatsApp:OwnNumbers` | Collision Engineers' own phone numbers, so a message sent from one of them in a group counts as Collision Engineers'. A list (`WhatsApp:OwnNumbers:0`, `:1`, and so on) or one value with the numbers separated by commas or semicolons. A number may be written with spaces, a leading `+` or `00`, or a leading `0` for the UK's `44`; messages the office account itself sent always count. Optional. Both hosts read it: the Web to tell whose message it is, the Worker so a Collision Engineers number is no evidence a chat belongs to a contact. |
 
-In the local settings file the keys are `WhatsApp__Readers__<id>__Token` and
-`WhatsApp__OwnNumbers`; both hosts accept the `WhatsApp__` prefix.
+In the local settings file (`Read-PegasusLocalSettingsFile`) the keys are
+`WhatsApp__Readers__<id>__Token` and `WhatsApp__OwnNumbers`; both hosts accept
+the `WhatsApp__` prefix. Because local env-file keys must match
+`^[A-Za-z_][A-Za-z0-9_]*$` and `__` separates configuration sections (so `__`
+inside `<id>` or a trailing `_` before `__Token` misbinds the key), a reader
+`<id>` written in the local settings file must be `1` to `32` lowercase ASCII
+letters, digits and single internal underscores, starting and ending with a
+letter or digit (for example `cealex_may25`, no `-`, `__` or trailing `_`),
+whereas general `WhatsApp:Readers:<id>:Token` configuration syntax
+(`WhatsAppReaderIds.IsValid`) also accepts hyphens, repeated underscores and a
+trailing underscore.
 
 How long messages not linked to a Case are kept is a workflow setting an
 Administrator changes on Administration › Configuration, not a deployment

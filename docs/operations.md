@@ -145,21 +145,21 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.18.0 - 7 December 2026 (deployment live)
+## Release 1.19.0 - 8 December 2026 (deployment live)
 
-Release 1.18.0 deployed `dev` at the merge of #2488. The range is three pull requests on `dev`'s own line (51 commits since `v1.17.0`): reading PCH's third-party total-loss original reports and typing every PCH inspection request as Inspection + Audit (#2484); Create audit on a standalone Audit Case with the `ap.` reference, its Case list rows, fees, Box folder and sending rule (#2485); and PCH's Create audit Next action at the same moment as Inspection + Audit (#2488). Destructive route, approved by the operator ("release approved"; window: "Now"); the Web was down from its containment at 19:31:43Z to its start at 19:34:44Z.
+Release 1.19.0 deployed `dev` at the merge of #2509: 205 commits since `v1.18.0` and fifteen pull requests on `dev`'s own line, among them image intake (#2493, #2494, #2496, #2498, #2499, #2505, #2506), the mileage source list and unit spelling (#2461, #2509), the shutdown countdown (#2464) and the 1.x version rule (#2508). Normal route after three additive migrations; the restart was the only outage. Approved by the operator: "if browser walk okay, and all other checks pass, proceed to release. approval is granted for the merge to main and the deployment". WhatsApp stays off in production, as the operator said.
 
 | Observation | Value |
 | --- | --- |
-| Source | `050ec01f987ec446b779e8a62ba888ae633cf6c0`, promoted from `1762df6032bd1a383578f6230a69d07380a165c9` after the smoke; `main` and the annotated tag `v1.18.0` read it back |
-| Packages | manifest `D8C341C7E7860CFB486DF4D03AA9CFFC466F155882EE750AF1A0FF9EB83780F0`; `web.zip` `6463293BFCB2D46FA86EAC3474F5309648FAF527BB0DF7DE34E1D4286784D650`; `worker.zip` `C7A6D13B5E42EC770C320BCE24FB71AEA758B86C20A6B7498AF661840662173B`; `classifier.zip` `D40CD00D88311EF9BF4F7F01DF6EF5414E62D2E50E1BB08F7D25B131FB164436`; `efbundle` `1D985788150A1300B7744DF2008615AA832847B2525F05475AA5033ADC656F42` |
-| Candidate CI | dev push run 47896059159 green; the preflight listed #2484, #2485 and #2488, each green; nothing was waived. The preflight proposed 1.18.0; the two migrations are recorded with their migration class |
-| Containment and restore | classifier, Worker and Web stopped and read back at 19:31:43Z; restore point 2026-12-07T19:32:03Z before SQL (earliestRestoreDate 2026-11-30T19:32:03Z) |
-| Migration | head `20261207140000_RemoveCaseReportFaoTheCourt` to `20261207160000_PchSendingRuleIncludesApPrefix`, two migrations, both non-additive: `AllowStandaloneAuditWorkReference` drops and re-adds `CK_Cases_AuditReference` with an `ap.` arm for a standalone Audit; `PchSendingRuleIncludesApPrefix` rewrites PCH's `RefPrefix` condition `["a"]` to `["a","ap"]`. Read before: PCH held the exact condition, and the 62 Cases with an Audit reference all met the widened constraint. Read back: both |
-| Deployment | Web OneDeploy `67212d07-97ac-4956-a11e-a5c6909568a5`; Worker `9ddbcca6-579e-4414-8a9e-3dec140db138`; classifier `5dde39c3-aaf9-4f2c-b318-bad022b63042`, `Running`; `azd provision --no-state` 94 s |
-| Smoke | passed at 19:39:02Z; `/diagnostics/version` reads `1.18.0` at the SHA. The test instance served the candidate. Every Key Vault reference on the three apps resolved; the Inbox polled at 19:30:00Z. No changed journey was walked on production |
-| Evidence | `artifacts/releases/release-1.18.0-050ec01f` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-1.18.0-before-20261207T1928Z.tsv` (7 December 13:30Z to 19:28Z) |
-| Owed | the Query Store after window, and Mark as original report on a.PCH26221-p, a.PCH26233-p, a.PCH26245-p, a.PCH26249-p and a.PCH26250-p (#2489) |
+| Source | `2ebe88cca1eab5a048fbb98ca8fba6484db32558`, promoted from `050ec01f987ec446b779e8a62ba888ae633cf6c0` after the smoke; `main` and the annotated tag `v1.19.0` read it back |
+| Packages | manifest `47F2F68CBF61C0BF8EAEF1C46695C8C166715BD32BBDEE03F35CA06426AA22F5`; `web.zip` `80B88BD4CF1237FFAB420CF9ABEDEEEE3C2E6E53FF141A41CBA568FFBA8973E1`; `worker.zip` `0C0648F31FA9DAD8848764E1304BA8E33204F4FDB4FB5122E1AA6BE181816262`; `classifier.zip` `444082E434A4F9C2796049559C1D5B0F6B48724B357FCE4405ED522E65F763FF`; `efbundle` `A95A48358DE464DE08702771753AC548E61DDD9C67E332BC91DF72CB77668933` |
+| Candidate CI | dev push run 47971748825 green; the preflight listed fifteen pull requests, each green; nothing was waived. The preflight proposed 1.19.0 (MINOR: a migration); the test instance served the candidate and its verification walk passed 14 steps |
+| Shutdown notice | explicitly skipped: this release installed the countdown (#2464), which the old Web could not show |
+| Migration | head `20261207160000_PchSendingRuleIncludesApPrefix` to `20261207223000_AllowWorkerDiscardSupersededUploadGroups`, three additive migrations: `ShutdownSchedule` (a table, Web SELECT), `WorkMileageSourcePicks` (two columns), `AllowWorkerDiscardSupersededUploadGroups` (two Worker grants); restore point 2026-12-08T03:01:20Z before SQL (earliestRestoreDate 2026-12-01T03:01:20Z) |
+| Deployment | Web OneDeploy `d068d2a3-fdad-4420-a584-12bac13af07e`, package bytes equal to the approved `web.zip`; Worker `aa99b610-377d-4ae6-b596-c62bcd687e20`; classifier `dc5b3ec0-8104-40ee-b625-e9ccc7acd55f`, `Running`; provision not run |
+| Smoke | passed at 03:07:52Z; `/diagnostics/version` reads `1.19.0` at the SHA. Key Vault references resolved once each: Web 5, Worker 7, classifier 2; the Inbox polled at 03:00:00Z. No changed journey was walked on production |
+| Evidence | `artifacts/releases/release-1.19.0-2ebe88cc` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-before-1.19.0-20261208T0249Z.tsv` (24 hours to 02:49Z) |
+| Owed | the Query Store after window (#2511) |
 
 ## Retained evidence and recovery basis
 

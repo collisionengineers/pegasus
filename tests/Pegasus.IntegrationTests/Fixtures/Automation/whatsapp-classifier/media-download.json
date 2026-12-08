@@ -1,0 +1,22 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "note.txt (text/plain, 37 bytes, SHA-256 0b7753d1939a4793dd35f3c3390ce58af2c477d3b5103c10808fe38e76905e66)."
+    },
+    {
+      "type": "text",
+      "text": "Plate AB12 CDE seen on the left rear."
+    }
+  ],
+  "structuredContent": {
+    "messageId": "<guid:1>",
+    "fileName": "note.txt",
+    "mediaType": "text/plain",
+    "contentLength": 37,
+    "sha256": "0b7753d1939a4793dd35f3c3390ce58af2c477d3b5103c10808fe38e76905e66",
+    "contentIncluded": true,
+    "notice": null,
+    "correlationId": "<correlation>"
+  }
+}

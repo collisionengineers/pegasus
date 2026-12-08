@@ -670,7 +670,7 @@ public sealed class EfIntakeWorkStore(
         entity.Revision,
         entity.EvaluatedAtUtc);
 
-    private static string ToCode(IntakeWorkState value) => value switch
+    internal static string ToCode(IntakeWorkState value) => value switch
     {
         IntakeWorkState.Pending => "pending",
         IntakeWorkState.Dispatching => "dispatching",

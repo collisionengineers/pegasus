@@ -26,6 +26,7 @@ public sealed partial class AutomationToolScopeTableTests
 
     private static readonly string[] WhatsAppTools =
     [
+        "pegasus_classifier_run_record",
         "pegasus_whatsapp_chat_get",
         "pegasus_whatsapp_chat_list",
         "pegasus_whatsapp_link_case",
@@ -148,8 +149,17 @@ public sealed partial class AutomationToolScopeTableTests
         Assert.Equal(AutomationMcp.GlassScope, AutomationToolScopes.RequiredScope("pegasus_glass_catalogue_search"));
         Assert.Equal(AutomationMcp.GlassScope, AutomationToolScopes.RequiredScope("pegasus_glass_position_act"));
         Assert.All(
-            WhatsAppTools,
+            WhatsAppTools.Where(tool => tool != "pegasus_classifier_run_record"),
             tool => Assert.Equal(AutomationMcp.WhatsAppScope, AutomationToolScopes.RequiredScope(tool)));
+        // The run record is the mail classifier's and the WhatsApp classifier's: reached by either scope.
+        Assert.Equal(
+            [AutomationMcp.MailScope, AutomationMcp.WhatsAppScope],
+            AutomationToolScopes.ScopesOf("pegasus_classifier_run_record"));
+        Assert.Equal(
+            [AutomationMcp.SendScope],
+            AutomationToolScopes.ScopesOf("pegasus_report_send"));
+        Assert.Throws<InvalidOperationException>(
+            () => AutomationToolScopes.RequiredScope("pegasus_classifier_run_record"));
         Assert.Throws<InvalidOperationException>(
             () => AutomationToolScopes.RequiredScope("pegasus_no_such_tool"));
     }

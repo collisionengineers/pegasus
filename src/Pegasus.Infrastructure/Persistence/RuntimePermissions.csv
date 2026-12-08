@@ -104,6 +104,8 @@ pegasus_web_runtime_role,D,DELETE,ValuationPresets
 pegasus_web_runtime_role,D,DELETE,VehicleLookupObservations
 pegasus_web_runtime_role,D,DELETE,VehicleLookupRequests
 pegasus_web_runtime_role,D,DELETE,WhatsAppBridgeStates
+pegasus_web_runtime_role,D,DELETE,WhatsAppBurstClaimMembers
+pegasus_web_runtime_role,D,DELETE,WhatsAppBurstClaims
 pegasus_web_runtime_role,D,DELETE,WhatsAppChatContactLinks
 pegasus_web_runtime_role,D,DELETE,WhatsAppChats
 pegasus_web_runtime_role,D,DELETE,WhatsAppIdentityMappings
@@ -411,6 +413,8 @@ pegasus_web_runtime_role,G,SELECT,ValuationPresets
 pegasus_web_runtime_role,G,SELECT,VehicleLookupObservations
 pegasus_web_runtime_role,G,SELECT,VehicleLookupRequests
 pegasus_web_runtime_role,G,SELECT,WhatsAppBridgeStates
+pegasus_web_runtime_role,G,SELECT,WhatsAppBurstClaimMembers
+pegasus_web_runtime_role,G,SELECT,WhatsAppBurstClaims
 pegasus_web_runtime_role,G,SELECT,WhatsAppChatContactLinks
 pegasus_web_runtime_role,G,SELECT,WhatsAppChats
 pegasus_web_runtime_role,G,SELECT,WhatsAppGroupParticipants
@@ -624,6 +628,7 @@ pegasus_worker_runtime_role,D,DELETE,ValuationPresets
 pegasus_worker_runtime_role,D,DELETE,VehicleLookupObservations
 pegasus_worker_runtime_role,D,DELETE,VehicleLookupRequests
 pegasus_worker_runtime_role,D,DELETE,WhatsAppBridgeStates
+pegasus_worker_runtime_role,D,DELETE,WhatsAppBurstClaims
 pegasus_worker_runtime_role,D,DELETE,WhatsAppChatContactLinks
 pegasus_worker_runtime_role,D,DELETE,WhatsAppChats
 pegasus_worker_runtime_role,D,DELETE,WhatsAppGroupParticipants
@@ -651,6 +656,7 @@ pegasus_worker_runtime_role,G,DELETE,IntakeMailClassificationDecisions
 pegasus_worker_runtime_role,G,DELETE,IntakeSearchDocuments
 pegasus_worker_runtime_role,G,DELETE,RetainedWhatsAppMessages
 pegasus_worker_runtime_role,G,DELETE,StaffNotifications
+pegasus_worker_runtime_role,G,DELETE,WhatsAppBurstClaimMembers
 pegasus_worker_runtime_role,G,DELETE,WhatsAppMediaReaderObservations
 pegasus_worker_runtime_role,G,DELETE,WhatsAppMessageReaderObservations
 pegasus_worker_runtime_role,G,DELETE,WhatsAppMessageReceipts
@@ -728,6 +734,8 @@ pegasus_worker_runtime_role,G,INSERT,UnidentifiedItems
 pegasus_worker_runtime_role,G,INSERT,UnidentifiedSequences
 pegasus_worker_runtime_role,G,INSERT,VehicleLookupObservations
 pegasus_worker_runtime_role,G,INSERT,VehicleLookupRequests
+pegasus_worker_runtime_role,G,INSERT,WhatsAppBurstClaimMembers
+pegasus_worker_runtime_role,G,INSERT,WhatsAppBurstClaims
 pegasus_worker_runtime_role,G,INSERT,WhatsAppChatContactLinks
 pegasus_worker_runtime_role,G,INSERT,WhatsAppMessageCaseLinks
 pegasus_worker_runtime_role,G,INSERT,WorkMileageCandidates
@@ -824,6 +832,8 @@ pegasus_worker_runtime_role,G,SELECT,UnidentifiedSequences
 pegasus_worker_runtime_role,G,SELECT,VehicleLookupObservations
 pegasus_worker_runtime_role,G,SELECT,VehicleLookupRequests
 pegasus_worker_runtime_role,G,SELECT,WhatsAppBridgeStates
+pegasus_worker_runtime_role,G,SELECT,WhatsAppBurstClaimMembers
+pegasus_worker_runtime_role,G,SELECT,WhatsAppBurstClaims
 pegasus_worker_runtime_role,G,SELECT,WhatsAppChatContactLinks
 pegasus_worker_runtime_role,G,SELECT,WhatsAppChats
 pegasus_worker_runtime_role,G,SELECT,WhatsAppGroupParticipants
@@ -888,4 +898,6 @@ pegasus_worker_runtime_role,G,UPDATE,StaffNotifications
 pegasus_worker_runtime_role,G,UPDATE,Triage
 pegasus_worker_runtime_role,G,UPDATE,UnidentifiedItems
 pegasus_worker_runtime_role,G,UPDATE,UnidentifiedSequences
+pegasus_worker_runtime_role,G,UPDATE,WhatsAppBurstClaimMembers
+pegasus_worker_runtime_role,G,UPDATE,WhatsAppBurstClaims
 pegasus_worker_runtime_role,G,UPDATE,WhatsAppMessageCaseLinks
