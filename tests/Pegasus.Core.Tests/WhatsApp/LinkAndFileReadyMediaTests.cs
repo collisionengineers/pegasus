@@ -185,7 +185,8 @@ public sealed class LinkAndFileReadyMediaTests
         var h = new Harness(versionAfterFirstWrite: 8);
         var earlier = Guid.NewGuid();
         h.Hold(Pdf, "application/pdf", "blob-pdf");
-        h.Messages[FiledBefore].Message = h.Hold(FiledBefore, "image/jpeg", "blob-photo").Message with { PromotedCaseDocumentId = earlier };
+        var filedBefore = h.Hold(FiledBefore, "image/jpeg", "blob-photo");
+        filedBefore.Message = filedBefore.Message with { PromotedCaseDocumentId = earlier };
 
         var result = await h.UseCase.ExecuteAsync(
             new(Staff(), CaseId, [OffCase, FiledBefore, Pdf], null, "link-file-5", 7, Token), CancellationToken.None);
