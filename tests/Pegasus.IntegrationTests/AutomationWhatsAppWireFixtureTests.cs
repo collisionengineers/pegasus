@@ -1,0 +1,256 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Pegasus.Core.WhatsApp;
+using Pegasus.Web.Mcp;
+using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
+
+namespace Pegasus.IntegrationTests;
+
+/// <summary>
+/// The wire the WhatsApp classifier reads and writes, as checked-in JSON under
+/// <c>Fixtures/Automation/whatsapp-classifier</c>: each tool's real answer over
+/// /mcp, with identifiers, times, references and bulk content as placeholders,
+/// so a change to a shape fails here and the sibling agent's tests read the same
+/// files instead of hand-written mocks. With
+/// <c>PEGASUS_UPDATE_WIRE_FIXTURES=1</c> the test writes the files instead.
+/// </summary>
+[Trait("Category", "SqlServer")]
+public sealed partial class AutomationWhatsAppWireFixtureTests
+{
+    private const string ContactChatJid = "447700900301@s.whatsapp.net";
+    private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+    private static readonly GeneratedRegex GuidShape =
+        new("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly GeneratedRegex TimestampShape =
+        new("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}", RegexOptions.CultureInvariant);
+
+    private static readonly GeneratedRegex ReferenceShape =
+        new("^(a\\.|t\\.)?[A-Z]{2,6}\\d{5,}$", RegexOptions.CultureInvariant);
+
+    [Fact]
+    public async Task TheWhatsAppToolsAnswerInTheCheckedInShapes()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        await SeedMessagesAsync(mcpFactory);
+        await StageFileAsync(mcpFactory, "m-file", "Plate AB12 CDE seen on the left rear."u8.ToArray());
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET RetainedAtUtc = '{DateTimeOffset.UtcNow.AddDays(-1):O}'");
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChatJid}'");
+        var first = await MessageIdAsync(factory, "m-1");
+        var second = await MessageIdAsync(factory, "m-2");
+        var third = await MessageIdAsync(factory, "m-3");
+        var fileMessage = await MessageIdAsync(factory, "m-file");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, $"{AutomationMcp.WhatsAppScope} {AutomationMcp.CasesScope}");
+        var call = 0;
+
+        async Task<JsonNode> StructuredAsync(string tool, object arguments)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(++call, tool, arguments));
+            return JsonNode.Parse((await ReadStructuredContentAsync(response)).GetRawText())!;
+        }
+
+        async Task<JsonNode> WholeAsync(string tool, object arguments)
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(++call, tool, arguments));
+            var (content, structured) = await ReadToolResultAsync(response);
+            return new JsonObject { ["content"] = JsonNode.Parse(content.GetRawText()), ["structuredContent"] = JsonNode.Parse(structured.GetRawText()) };
+        }
+
+        var files = new Dictionary<string, JsonNode>
+        {
+            ["message-list-undecided.json"] = await StructuredAsync("pegasus_whatsapp_message_list", new { undecidedOnly = true }),
+            ["message-window.json"] = await StructuredAsync("pegasus_whatsapp_message_window", new { messageId = second, before = 1, after = 1 }),
+            ["chat-get.json"] = await StructuredAsync("pegasus_whatsapp_chat_get", new { chatId, take = 2 }),
+            ["case-search.json"] = await StructuredAsync("pegasus_case_search", new { query = "QDOS", limit = 2 }),
+            ["link-case.json"] = await StructuredAsync("pegasus_whatsapp_link_case", new
+            {
+                caseId,
+                messageIds = new[] { first },
+                operationKey = "mcp:wa-link-fixture",
+                reason = "Repairer's photos.",
+                eligibleOnly = true,
+                expectedVersions = new[] { new { messageId = first, version = 1 } }
+            }),
+            ["mark-no-case.json"] = await StructuredAsync("pegasus_whatsapp_mark_no_case", new
+            {
+                messageIds = new[] { third },
+                decision = "NoCaseNeeded",
+                operationKey = "mcp:wa-mark-fixture",
+                reason = "Chatter.",
+                eligibleOnly = true,
+                expectedVersions = new[] { new { messageId = third, version = 1 } }
+            }),
+            ["media-download.json"] = await WholeAsync("pegasus_whatsapp_media_download", new { messageId = fileMessage })
+        };
+
+        var directory = FixtureDirectory();
+        Directory.CreateDirectory(directory);
+        var update = string.Equals(Environment.GetEnvironmentVariable("PEGASUS_UPDATE_WIRE_FIXTURES"), "1", StringComparison.Ordinal);
+        var differences = new List<string>();
+        foreach (var (name, node) in files)
+        {
+            var expected = Normalise(node, new Dictionary<string, string>()).ToJsonString(Indented) + "\n";
+            var path = Path.Combine(directory, name);
+            if (update)
+            {
+                await File.WriteAllTextAsync(path, expected);
+                continue;
+            }
+
+            var actual = File.Exists(path) ? (await File.ReadAllTextAsync(path)).Replace("\r\n", "\n", StringComparison.Ordinal) : null;
+            if (actual is null || !string.Equals(actual, expected, StringComparison.Ordinal))
+            {
+                differences.Add($"--- {name}: checked in ---\n{actual}\n--- {name}: the tool's answer ---\n{expected}");
+            }
+        }
+
+        Assert.True(
+            differences.Count == 0,
+            "The checked-in wire fixtures differ from the tools' answers. To rewrite them, run this test with PEGASUS_UPDATE_WIRE_FIXTURES=1.\n"
+            + string.Join("\n", differences));
+    }
+
+    /// <summary>
+    /// The answer with what differs from run to run as placeholders: identifiers in
+    /// order of first appearance, times, Case references and bulk content.
+    /// </summary>
+    private static JsonNode Normalise(JsonNode node, Dictionary<string, string> identifiers)
+    {
+        if (node is JsonObject objectNode)
+        {
+            var copy = new JsonObject();
+            foreach (var (name, value) in objectNode)
+            {
+                copy[name] = value is null ? null : Normalise(value, identifiers);
+            }
+
+            return copy;
+        }
+
+        if (node is JsonArray arrayNode)
+        {
+            var copy = new JsonArray();
+            foreach (var item in arrayNode)
+            {
+                copy.Add(item is null ? null : Normalise(item, identifiers));
+            }
+
+            return copy;
+        }
+
+        if (node is JsonValue value && value.GetValueKind() == JsonValueKind.String)
+        {
+            var text = value.GetValue<string>();
+            if (GuidShape.IsMatch(text))
+            {
+                if (!identifiers.TryGetValue(text, out var placeholder))
+                {
+                    placeholder = $"<guid:{identifiers.Count + 1}>";
+                    identifiers[text] = placeholder;
+                }
+
+                return JsonValue.Create(placeholder)!;
+            }
+
+            if (TimestampShape.IsMatch(text))
+            {
+                return JsonValue.Create("<timestamp>")!;
+            }
+
+            if (ReferenceShape.IsMatch(text))
+            {
+                return JsonValue.Create("<reference>")!;
+            }
+
+            if (text.Length > 120 && text.All(character => char.IsAsciiLetterOrDigit(character) or '+' or '/' or '=' or ':' or ' '))
+            {
+                return JsonValue.Create("<bulk>")!;
+            }
+        }
+
+        return node.DeepClone();
+    }
+
+    /// <summary>The fixtures beside this project's other fixtures: tests/Pegasus.IntegrationTests/Fixtures/Automation/whatsapp-classifier.</summary>
+    private static string FixtureDirectory()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Pegasus.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return Path.Combine(
+            (directory ?? throw new InvalidOperationException("The repository root was not found.")).FullName,
+            "tests", "Pegasus.IntegrationTests", "Fixtures", "Automation", "whatsapp-classifier");
+    }
+
+    private const string ContactChatJid = "447700900301@s.whatsapp.net";
+
+    private static async Task SeedMessagesAsync(WebApplicationFactory<Program> factory)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, At,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
+                null,
+                [new WhatsAppChatInput(ContactChatJid, "A garage", false, null, null, null, null, null, false, At, 0, 0, null, false, false)],
+                null,
+                [
+                    Message("m-1", At, "First"),
+                    Message("m-2", At.AddMinutes(1), "Second plate AB12"),
+                    Message("m-3", At.AddMinutes(2), "Third")
+                ],
+                null,
+                null,
+                null),
+            WhatsAppOwnNumbers.None,
+            At,
+            CancellationToken.None);
+    }
+
+    private static WhatsAppMessageInput Message(string id, DateTimeOffset at, string? body) =>
+        new(
+            id, null, ContactChatJid, false, null, null, null, at, "chat", null, null, false, body, null, null,
+            null, null, null, false, null, null, null, null, null, null, null, null, null);
+
+    private static async Task StageFileAsync(WebApplicationFactory<Program> factory, string providerMessageId, byte[] content)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content));
+        await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, At,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
+                null,
+                [new WhatsAppChatInput(ContactChatJid, "A garage", false, null, null, null, null, null, false, At, 0, 0, null, false, false)],
+                null,
+                [
+                    new(
+                        providerMessageId, null, ContactChatJid, false, null, null, null, At.AddMinutes(5), "document", null, null, false,
+                        null, null, "note.txt", "text/plain", content.Length, sha, true, null, null, null, null, null, null, null, null, null)
+                ],
+                null,
+                null,
+                null),
+            WhatsAppOwnNumbers.None,
+            At,
+            CancellationToken.None);
+        var key = await scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>()
+            .StoreAsync(sha, content, "text/plain", CancellationToken.None);
+        Assert.True(await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>()
+            .RecordStagedMediaAsync(providerMessageId, key, sha, At, CancellationToken.None));
+    }
+
+    private static async Task<Guid> MessageIdAsync(IntakeWebApplicationFactory factory, string providerMessageId) =>
+        await (await factory.DatabaseAsync).ScalarAsync<Guid>($"SELECT Id FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'{providerMessageId}'");
+}
