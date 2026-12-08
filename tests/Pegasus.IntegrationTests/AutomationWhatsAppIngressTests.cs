@@ -359,7 +359,11 @@ public sealed class AutomationWhatsAppIngressTests
         {
             caseId, messageIds = new[] { first, second, third, missing }, operationKey = "mcp:wa-link-e4", reason = "Repairer's photos.",
             eligibleOnly = true,
-            expectedVersions = new[] { new { messageId = first, version = 1 }, new { messageId = second, version = 5 }, new { messageId = third, version = 2 } }
+            expectedVersions = new[]
+            {
+                new { messageId = first, version = 1 }, new { messageId = second, version = 5 },
+                new { messageId = third, version = 2 }, new { messageId = missing, version = 1 }
+            }
         })))
         {
             var structured = await ReadStructuredContentAsync(linked);
@@ -389,7 +393,7 @@ public sealed class AutomationWhatsAppIngressTests
         using (var stale = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_whatsapp_mark_no_case", new
         {
             messageIds = new[] { second, missing }, decision = "NoCaseNeeded", operationKey = "mcp:wa-mark-e2",
-            eligibleOnly = true, expectedVersions = new[] { new { messageId = second, version = 5 } }
+            eligibleOnly = true, expectedVersions = new[] { new { messageId = second, version = 5 }, new { messageId = missing, version = 1 } }
         })))
         {
             var structured = await ReadStructuredContentAsync(stale);

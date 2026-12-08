@@ -430,10 +430,12 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             At.AddMinutes(20),
             CancellationToken.None);
 
-        // The caller read each message at the version its row gives now, but has lost track of one.
+        // The caller read each message at the version its row gives now, but has lost track of
+        // one (a stale version) and names one Pegasus never held, with a version as it read it.
         var versions = ids.ToDictionary(id => id, _ => 1L);
         versions[ids[7]] = 2;
         var missing = Guid.NewGuid();
+        versions[missing] = 1;
 
         var made = await link.ExecuteAsync(
             new WhatsAppManualCaseLink(Staff, target, [.. ids, missing], "the classifier's link", "eligible-1", EligibleOnly: true, ExpectedVersions: versions),
@@ -581,6 +583,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         var versions = ids.ToDictionary(id => id, _ => 1L);
         versions[ids[4]] = 2;
         var missing = Guid.NewGuid();
+        versions[missing] = 1;
 
         var made = await new MarkWhatsAppMessagesNoCase(new EfWhatsAppTriageStore(Factory(database)), new FixedTimeProvider(At.AddHours(2)))
             .ExecuteAsync(
