@@ -691,6 +691,7 @@ pegasus_worker_runtime_role,G,INSERT,IntakeReceipts
 pegasus_worker_runtime_role,G,INSERT,IntakeSearchDocuments
 pegasus_worker_runtime_role,G,INSERT,IntakeSourceCandidates
 pegasus_worker_runtime_role,G,INSERT,IntakeStagedReceipts
+pegasus_worker_runtime_role,G,INSERT,IntakeSubmissionGroupHistory
 pegasus_worker_runtime_role,G,INSERT,IntakeSubmissionGroupMembers
 pegasus_worker_runtime_role,G,INSERT,IntakeSubmissionGroups
 pegasus_worker_runtime_role,G,INSERT,IntakeWorkItems
@@ -855,6 +856,7 @@ pegasus_worker_runtime_role,G,UPDATE,IntakeManualAssociations
 pegasus_worker_runtime_role,G,UPDATE,IntakeOcrOperations
 pegasus_worker_runtime_role,G,UPDATE,IntakeReceipts
 pegasus_worker_runtime_role,G,UPDATE,IntakeStagedReceipts
+pegasus_worker_runtime_role,G,UPDATE,IntakeSubmissionGroups
 pegasus_worker_runtime_role,G,UPDATE,IntakeWorkItems
 pegasus_worker_runtime_role,G,UPDATE,PhotoCaptureBatches
 pegasus_worker_runtime_role,G,UPDATE,PhotoCaptureItems

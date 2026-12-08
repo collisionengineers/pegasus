@@ -1040,7 +1040,7 @@ public sealed class UploadConfirmationWebTests
     }
 
     [Fact]
-    public async Task ManualUploadWithAUniqueImageMatchWaitsUnregisteredForStaffConfirmation()
+    public async Task ManualUploadWithAUniqueImageMatchRegistersStraightAwayAndStillOffersTheCase()
     {
         using var factory = new IntakeWebApplicationFactory(
             "Development",
@@ -1059,26 +1059,30 @@ public sealed class UploadConfirmationWebTests
         var stagedReceiptId = IntakeWebDriver.ReceiptId(upload);
         _ = await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
 
-        // The matched Case holds the images: no Image intake record and no
-        // folder exist while the upload waits (operator, 11 October 2026).
-        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
-        await AssertNoRecordFolderQueuedAsync(factory);
+        // No 2-hour match wait: the manual upload registers unassigned Vehicle
+        // images straight away while still offering the matched Case for staff
+        // confirmation and surfacing the record on the Case page.
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
 
         var caseReference = await CaseReferenceAsync(factory, caseId);
         var statusPage = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Status/{stagedReceiptId:D}");
-        Assert.DoesNotContain("data-upload-record", statusPage, StringComparison.Ordinal);
-        Assert.Contains("Review and add to Case", statusPage, StringComparison.Ordinal);
-        // The unique match is a candidate, never a selection.
+        Assert.Contains("data-upload-record", statusPage, StringComparison.Ordinal);
         Assert.Contains($"data-upload-candidate=\"{caseReference}\"", statusPage, StringComparison.Ordinal);
         Assert.DoesNotContain("checked=\"checked\"", statusPage, StringComparison.Ordinal);
         Assert.DoesNotContain("automatically associated with case", statusPage, StringComparison.Ordinal);
         Assert.DoesNotContain($"href=\"/Cases/{caseId:D}\"", statusPage, StringComparison.OrdinalIgnoreCase);
-        // Leaving it undecided is the decline: a form post, not a link.
-        Assert.Contains(">Leave undecided</button>", statusPage, StringComparison.Ordinal);
+
+        var casePage = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.Contains("data-matching-unassigned-images", casePage, StringComparison.Ordinal);
+        Assert.Contains(
+            Pegasus.Web.Presentation.CaseWorkspaceLabels.Frame.MatchingUnassignedVehicleImages,
+            WebUtility.HtmlDecode(casePage),
+            StringComparison.Ordinal);
+        Assert.Contains("AB12CDE-01", casePage, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task AddToACaseFilesAWaitingImageUploadWithNoRecordOrFolder()
+    public async Task AddToACaseLinksAndMergesARegisteredManualImageUpload()
     {
         using var factory = new IntakeWebApplicationFactory(
             "Development",
@@ -1087,6 +1091,7 @@ public sealed class UploadConfirmationWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
             factory, client, "AB12 CDE", "WAIT-ADD-01");
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.CreateCaseCustody);
 
         var upload = await IntakeWebDriver.UploadAsync(
             client,
@@ -1097,6 +1102,8 @@ public sealed class UploadConfirmationWebTests
         var stagedReceiptId = IntakeWebDriver.ReceiptId(upload);
         var processed = await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
         var receiptId = IntakeWebDriver.ReceiptId(processed);
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await ImageIntakeTestData.ProcessImageCaseCustodyAsync(factory);
         var (receiptVersion, caseVersion) = await AttachmentVersionsAsync(factory, receiptId, caseId);
 
         var redirect = await PostAttachAsync(
@@ -1114,14 +1121,35 @@ public sealed class UploadConfirmationWebTests
         {
             await IntakeWebDriver.ReplayCompletedWorkAsync(replay.ServiceProvider, receiptId);
         }
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.MergeImageCaseCustody);
 
-        await AssertFiledOnCaseAsync(factory, receiptId, caseId, minimumDocuments: 1);
-        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
-        await AssertNoRecordFolderQueuedAsync(factory);
+        await using (var afterDb = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            var versions = await (
+                from occurrence in afterDb.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join version in afterDb.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                where occurrence.CaseId == caseId
+                    && occurrence.SemanticRole == Pegasus.Core.Documents.DocumentSemanticRole.Image
+                select version).ToArrayAsync();
+            var filed = Assert.Single(versions);
+            Assert.Equal(Pegasus.Core.Documents.DocumentCustodyStatus.Confirmed, filed.CustodyStatus);
+        }
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var detail = await scope.ServiceProvider.GetRequiredService<IImageIntakeQueries>()
+            .GetByOriginReceiptAsync(receiptId, CancellationToken.None);
+        Assert.NotNull(detail);
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, detail!.State);
+        Assert.Equal(caseId, detail.MergedIntoCaseId);
+
+        // Once merged, the Case page no longer shows the unassigned-images notice.
+        var casePage = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.DoesNotContain("data-matching-unassigned-images", casePage, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task AddToACaseFilesAWaitingImageGroupWithNoRecordOrFolder()
+    public async Task AddToACaseLinksAndMergesARegisteredManualImageGroup()
     {
         using var factory = new IntakeWebApplicationFactory(
             "Development",
@@ -1130,11 +1158,10 @@ public sealed class UploadConfirmationWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
             factory, client, "AB12 CDE", "WAIT-GROUP-01");
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.CreateCaseCustody);
         await using (var setupDb = await (await factory.DatabaseAsync).CreateContextAsync())
         {
             await setupDb.Cases.Where(value => value.Id == caseId).ExecuteUpdateAsync(update => update
-                .SetProperty(value => value.CustodyState, "confirmed")
-                .SetProperty(value => value.CustodyRootRemoteId, "case-root")
                 .SetProperty(value => value.ImagesComplete, false));
         }
         var caseReference = await CaseReferenceAsync(factory, caseId);
@@ -1155,25 +1182,14 @@ public sealed class UploadConfirmationWebTests
             await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(sweep.ServiceProvider);
         }
 
-        // All five images read the matched Case's registration: the group waits
-        // in retained blob storage without uploading any member to Box holding.
-        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        // All five images register as one Vehicle images group straight away
+        // and still offer Add to an existing case to link and merge them.
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await ImageIntakeTestData.ProcessImageCaseCustodyAsync(factory);
         var confirmation = await ConfirmGroupAttachAsync(factory, client, groupId, caseId, caseReference);
         Assert.Equal(HttpStatusCode.Redirect, confirmation.StatusCode);
         var memberReceiptIds = confirmation.ReceiptVersions.Keys.ToArray();
         Assert.Equal(5, memberReceiptIds.Length);
-        await using (var beforeDb = await (await factory.DatabaseAsync).CreateContextAsync())
-        {
-            var heldBeforeAttach = await beforeDb.IntakeAssets.AsNoTracking()
-                .Where(asset => memberReceiptIds.Contains(asset.IntakeReceiptId))
-                .ToArrayAsync();
-            Assert.Equal(5, heldBeforeAttach.Length);
-            Assert.All(heldBeforeAttach, asset =>
-            {
-                Assert.Null(asset.CustodyStatus);
-                Assert.Null(asset.BoxParentFolderId);
-            });
-        }
 
         await Task.WhenAll(memberReceiptIds.Select(async receiptId =>
         {
@@ -1181,11 +1197,7 @@ public sealed class UploadConfirmationWebTests
             await using var replay = factory.Services.CreateAsyncScope();
             await IntakeWebDriver.ReplayCompletedWorkAsync(replay.ServiceProvider, receiptId);
         }));
-
-        foreach (var receiptId in memberReceiptIds)
-        {
-            await AssertFiledOnCaseAsync(factory, receiptId, caseId, minimumDocuments: 1);
-        }
+        await ImageIntakeTestData.ProcessCustodyAsync(factory, ExternalWorkKinds.MergeImageCaseCustody);
 
         await using (var afterDb = await (await factory.DatabaseAsync).CreateContextAsync())
         {
@@ -1199,68 +1211,10 @@ public sealed class UploadConfirmationWebTests
             Assert.Equal(5, versions.Length);
             Assert.All(versions, version =>
                 Assert.Equal(Pegasus.Core.Documents.DocumentCustodyStatus.Confirmed, version.CustodyStatus));
-
-            var promotedAssets = await afterDb.IntakeAssets.AsNoTracking()
-                .Where(asset => memberReceiptIds.Contains(asset.IntakeReceiptId))
-                .ToArrayAsync();
-            Assert.Equal(5, promotedAssets.Length);
-            Assert.All(promotedAssets, asset =>
-            {
-                Assert.Equal("confirmed", asset.CustodyStatus);
-                Assert.Equal("case-root", asset.BoxParentFolderId);
-            });
             Assert.True((await afterDb.Cases.AsNoTracking().SingleAsync(value => value.Id == caseId)).ImagesComplete);
         }
 
-        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
-        await AssertNoRecordFolderQueuedAsync(factory);
-    }
-
-    [Fact]
-    public async Task LeavingAWaitingImageUploadUndecidedRegistersItsRecordAndQueuesItsFolder()
-    {
-        using var factory = new IntakeWebApplicationFactory(
-            "Development",
-            true,
-            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"));
-        using var client = IntakeWebDriver.CreateClient(factory);
-        _ = await ImageIntakeTestData.SeedInstructionCaseAsync(
-            factory, client, "AB12 CDE", "WAIT-LEAVE-01");
-
-        var upload = await IntakeWebDriver.UploadAsync(
-            client,
-            "vehicle.png",
-            "image/png",
-            Convert.FromBase64String(MultiFormatFixture.TinyPngBase64),
-            Guid.NewGuid().ToString("N"));
-        var stagedReceiptId = IntakeWebDriver.ReceiptId(upload);
-        var processed = await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
-        var receiptId = IntakeWebDriver.ReceiptId(processed);
-        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
-
-        var leave = await PostGroupHandlerAsync(
-            client, $"/Upload/Status/{stagedReceiptId:D}?handler=Leave", new Dictionary<string, string>());
-        Assert.Equal(HttpStatusCode.Redirect, leave);
-        await using (var replay = factory.Services.CreateAsyncScope())
-        {
-            await IntakeWebDriver.ReplayCompletedWorkAsync(replay.ServiceProvider, receiptId);
-        }
-
-        await using var scope = factory.Services.CreateAsyncScope();
-        var detail = await scope.ServiceProvider.GetRequiredService<IImageIntakeQueries>()
-            .GetByOriginReceiptAsync(receiptId, CancellationToken.None);
-        Assert.NotNull(detail);
-        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, detail!.State);
-        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
-        var work = await context.ExternalWorkItems.AsNoTracking()
-            .SingleAsync(item => item.ImageIntakeId == detail.Record.Id
-                && item.Kind == ExternalWorkKinds.CreateImageCaseCustody);
-        Assert.Equal("pending", work.State);
-        var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
-            .GetAsync(receiptId, CancellationToken.None);
-        var group = await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
-            .FindForMemberSourceAsync(receipt!.SourceIdentity, CancellationToken.None);
-        Assert.NotNull(group!.ImageMatchDeclined);
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
     }
 
     private static async Task AssertNoRecordFolderQueuedAsync(IntakeWebApplicationFactory factory)
@@ -2072,12 +2026,14 @@ public sealed class UploadConfirmationWebTests
         Assert.Contains(OperatorLabels.Upload.StateFailed, attachedPage, StringComparison.Ordinal);
 
         // Group 2: one completed image, one terminally failed member -> Discard closes the whole group.
+        // Distinct bytes from Group 1 so duplicate-upload settlement does not discard it against caseId.
         var form2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        byte[] png2 = [.. png, 2];
         var upload2 = await IntakeWebDriver.PostUploadManyAsync(
             client,
             form2.AntiforgeryToken,
             form2.ExternalReceiptToken,
-            [("keep.png", "image/png", png), ("broken.png", "image/png", png)]);
+            [("keep.png", "image/png", png2), ("broken.png", "image/png", png2)]);
         var groupId2 = Guid.Parse(upload2.Location!.OriginalString.Split('/').Last());
         await IntakeWebDriver.ProcessQueuedAsync(factory, upload2);
         Guid discardReceiptId;
@@ -2117,11 +2073,12 @@ public sealed class UploadConfirmationWebTests
 
         // Group 3: one completed image + one failed sibling that ALREADY persisted a linked receipt -> blocked from Attach and Discard.
         var form3 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        byte[] png3 = [.. png, 3];
         var upload3 = await IntakeWebDriver.PostUploadManyAsync(
             client,
             form3.AntiforgeryToken,
             form3.ExternalReceiptToken,
-            [("open.png", "image/png", png), ("failed-linked.png", "image/png", png)]);
+            [("open.png", "image/png", png3), ("failed-linked.png", "image/png", png3)]);
         var groupId3 = Guid.Parse(upload3.Location!.OriginalString.Split('/').Last());
         await IntakeWebDriver.ProcessQueuedAsync(factory, upload3);
         Guid openReceiptId3;

@@ -694,11 +694,12 @@ public sealed class AutomationImageIntakeIngressTests
         var caseId2 = await ImageIntakeTestData.SeedInstructionCaseAsync(
             mcpFactory, staff, "PF24 MCP", "PARTIAL-MCP-002");
         var form2 = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
+        byte[] png2 = [.. png, 2];
         var upload2 = await IntakeWebDriver.PostUploadManyAsync(
             staff,
             form2.AntiforgeryToken,
             form2.ExternalReceiptToken,
-            [("open.png", "image/png", png), ("failed-linked.png", "image/png", png)]);
+            [("open.png", "image/png", png2), ("failed-linked.png", "image/png", png2)]);
         var groupId2 = Guid.Parse(upload2.Location!.OriginalString.Split('/').Last());
         await IntakeWebDriver.ProcessQueuedAsync(mcpFactory, upload2);
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
@@ -897,12 +898,12 @@ public sealed class AutomationImageIntakeIngressTests
     }
 
     /// <summary>
-    /// An uploaded image whose read matched a Case waits for staff; Leave
-    /// declines the match so its images register, and leaving it again is
-    /// answered as done.
+    /// An uploaded image whose read matched a Case registers straight away as a
+    /// Vehicle images record (no 2-hour match wait); Leave is no longer offered
+    /// once registered.
     /// </summary>
     [Fact]
-    public async Task TheActorLeavesAMatchedImageUploadUndecidedAsItsPageDoes()
+    public async Task AMatchedImageUploadRegistersImmediatelyAndRefusesLeave()
     {
         using var factory = new IntakeWebApplicationFactory(
             "Development",
@@ -923,22 +924,20 @@ public sealed class AutomationImageIntakeIngressTests
         var token = await RequestTokenAsync(client, "automation.intake");
 
         var group = await GetGroupAsync(client, token, groupId, rpcId: 1);
-        Assert.Equal("PossibleMatch", Assert.Single(group.GetProperty("members").EnumerateArray()).GetProperty("outcome").GetString());
-        Assert.True(group.GetProperty("canLeave").GetBoolean());
+        Assert.Equal("ImageCaseRegistered", Assert.Single(group.GetProperty("members").EnumerateArray()).GetProperty("outcome").GetString());
+        Assert.False(group.GetProperty("canLeave").GetBoolean());
         Assert.False(group.GetProperty("imageMatchDeclined").GetBoolean());
 
-        foreach (var (rpcId, key) in new[] { (2, "mcp:upload-leave"), (3, "mcp:upload-leave-again") })
+        using var refused = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_upload_group_action", new
         {
-            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_upload_group_action", new
-            {
-                groupId,
-                action = "leave",
-                operationKey = key
-            }));
-            var left = await ReadStructuredContentAsync(response);
-            Assert.Equal("leave", left.GetProperty("action").GetString());
-            Assert.True(left.GetProperty("group").GetProperty("imageMatchDeclined").GetBoolean());
-        }
+            groupId,
+            action = "leave",
+            operationKey = "mcp:upload-leave-after-register"
+        }));
+        Assert.Contains(
+            "leave is not offered on this upload; pegasus_upload_group_get says whether it is.",
+            await ReadErrorTextAsync(refused),
+            StringComparison.Ordinal);
     }
 
     private static async Task<Guid> UploadGroupIdAsync(

@@ -540,12 +540,15 @@ A manual upload never associates itself, never allocates a Case/PO and never
 treats a unique match as consent. Each file reaches one row:
 
 1. **Already associated**: reported with the Case and its reversal path.
-2. **Images**: a registration matching no Case registers an Image-initiated
-   Case at once. A registration matching one or more Cases registers nothing
-   and makes no folder while it waits; the matched Cases are offered. Leave,
-   or two hours undecided, registers it then. While it is Awaiting instruction, Add to an
-   existing case still merges it ([image-intake](image-intake.md)). Images
-   left in an Unidentified item are offered Register images on the review.
+2. **Images**: photographs that read one registration register an Image-initiated
+   Case straight away, even when an existing Case carries that registration;
+   there is no match wait. While the record is Awaiting instruction, **Add to an
+   existing case** on the upload (or reviewing the record from the matching
+   Case's page) links and merges it ([image-intake](image-intake.md)). An
+   undecided upload whose files are all already held on one non-archived Case
+   is closed automatically as discarded instead of registering a duplicate;
+   images left in an Unidentified item are offered Register images on the
+   review.
 3. **A non-image file that could become a Case**: confirm an existing Case
    or open the editable new-Case proposal. Reject or cancel changes nothing;
    accepting runs allocation.

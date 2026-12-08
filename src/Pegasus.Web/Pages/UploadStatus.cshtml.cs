@@ -45,11 +45,13 @@ public sealed class UploadStatusModel(
     /// stopped moving and there is nothing left to wait for.
     /// </summary>
     public int? AutomaticRefreshMilliseconds =>
-        Status.Status is QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing
-            ? UploadStatusRefresh.DelayMilliseconds(Status, timeProvider.GetUtcNow())
-            : UploadReviewFile.AwaitsCustody(Receipt)
-                ? UploadStatusRefresh.MinimumMilliseconds
-                : null;
+        _isDiscarded
+            ? null
+            : Status.Status is QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing
+                ? UploadStatusRefresh.DelayMilliseconds(Status, timeProvider.GetUtcNow())
+                : UploadReviewFile.AwaitsCustody(Receipt)
+                    ? UploadStatusRefresh.MinimumMilliseconds
+                    : null;
 
     /// <summary>
     /// The terminal failure value when the authenticated principal has no
@@ -64,6 +66,8 @@ public sealed class UploadStatusModel(
     public UploadReviewView Review { get; private set; } = null!;
 
     private Guid _receiptId;
+
+    private bool _isDiscarded;
 
     protected override IReadOnlyList<Guid> SearchReceiptIds =>
         Outcome is { Attach: { } attach } ? [attach.ReceiptId] : [];
@@ -97,21 +101,28 @@ public sealed class UploadStatusModel(
 
         if (TryGetActor(out var actor))
         {
-            // One receipt read serves the sibling-group check, the outcome and
+            // One receipt read serves the group check, the outcome and
             // the page.
             Receipt = await getIntake.ExecuteAsync(new(_receiptId, actor), cancellationToken);
-            if (await FindManualSiblingGroupAsync(Receipt, cancellationToken) is { } group)
+            var group = Receipt is null
+                ? null
+                : await submissionGroups.FindForMemberSourceAsync(Receipt.SourceIdentity, cancellationToken);
+            if (group is { Channel: IntakeSourceChannel.ManualUpload, HasSiblingMembers: true })
             {
                 return RedirectToPage("/UploadGroupStatus", new { id = group.Id });
             }
 
-            if (status.Status is QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed)
+            _isDiscarded = group?.Discard is not null;
+            if (!_isDiscarded && status.Status is QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed)
             {
                 Outcome = await outcomeQueries.BuildAsync(
                     status, Receipt, submissionGroupId: null, actor, cancellationToken);
             }
 
-            await SearchAsync(q, actor, cancellationToken);
+            if (!_isDiscarded)
+            {
+                await SearchAsync(q, actor, cancellationToken);
+            }
         }
 
         await BuildReviewAsync(id, register, cancellationToken);
@@ -207,7 +218,11 @@ public sealed class UploadStatusModel(
         UploadReviewDestination? destination = null;
         UploadOutcomeAction? proposal = null;
         IReadOnlyList<UploadCaseSuggestion> suggestions = [];
-        switch (Status.Status)
+        if (_isDiscarded)
+        {
+            phase = UploadReviewPhase.Discarded;
+        }
+        else switch (Status.Status)
         {
             case QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing:
                 phase = UploadReviewPhase.Pending;
@@ -316,6 +331,11 @@ public sealed class UploadStatusModel(
 
     private (string Label, string Tone) FileStatePresentation(bool unreadable)
     {
+        if (_isDiscarded)
+        {
+            return (Labels.StateDiscarded, string.Empty);
+        }
+
         if (IsRetrying(Status))
         {
             return (Labels.StateRetrying, "is-running");
@@ -407,7 +427,14 @@ public sealed class UploadStatusModel(
         }
 
         var receipt = await getIntake.ExecuteAsync(new(receiptId, actor), cancellationToken);
-        return await FindManualSiblingGroupAsync(receipt, cancellationToken) is null;
+        if (receipt is null)
+        {
+            return false;
+        }
+
+        var group = await submissionGroups.FindForMemberSourceAsync(receipt.SourceIdentity, cancellationToken);
+        return group is not { Channel: IntakeSourceChannel.ManualUpload, HasSiblingMembers: true }
+            && group?.Discard is null;
     }
 
     private async Task<IntakeSubmissionGroup?> FindManualSiblingGroupAsync(
