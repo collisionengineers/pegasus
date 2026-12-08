@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -22,14 +24,14 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
-    private static readonly GeneratedRegex GuidShape =
-        new("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    [GeneratedRegex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GuidShape();
 
-    private static readonly GeneratedRegex TimestampShape =
-        new("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}", RegexOptions.CultureInvariant);
+    [GeneratedRegex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}", RegexOptions.CultureInvariant)]
+    private static partial Regex TimestampShape();
 
-    private static readonly GeneratedRegex ReferenceShape =
-        new("^(a\\.|t\\.)?[A-Z]{2,6}\\d{5,}$", RegexOptions.CultureInvariant);
+    [GeneratedRegex("^(a\\.|t\\.)?[A-Z]{2,6}\\d{5,}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ReferenceShape();
 
     [Fact]
     public async Task TheWhatsAppToolsAnswerInTheCheckedInShapes()
