@@ -887,16 +887,24 @@ internal sealed partial class GlassMvaClient(
     /// so there is nothing to wait for and the gateway reads the estimator's
     /// calculation sheet instead.
     /// </summary>
-    public async Task<Uri> WaitForExportAsync(bool once, CancellationToken cancellationToken)
+    public async Task<Uri?> WaitForExportAsync(bool once, CancellationToken cancellationToken)
     {
         var deadline = once ? timeProvider.GetUtcNow() : timeProvider.GetUtcNow() + options.ExportTimeout;
         while (true)
         {
-            var grid = await TextAsync(
+            using var response = await SendAsync(
                 new HttpRequestMessage(HttpMethod.Get, options.MarketValueAssessor($"ere/export-vehicle/grid/{Grid}")),
-                ajax: true,
-                GlassFailure.ExportRequest,
-                cancellationToken);
+                ajax: true, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new GlassMvaStageException(GlassFailure.ExportRequest, detail: $"status={(int)response.StatusCode}");
+            }
+            var grid = Encoding.UTF8.GetString(await ReadAsync(
+                response, MaximumTextBytes, GlassFailure.ExportRequest, outcomeUnknown: false, cancellationToken));
+            if (response.StatusCode == HttpStatusCode.OK && grid.Length == 0)
+            {
+                return null;
+            }
             var links = Links(grid, ExportLink(), GlassFailure.ExportRequest);
             if (links.Count == 1)
             {
@@ -927,7 +935,7 @@ internal sealed partial class GlassMvaClient(
             new HttpRequestMessage(HttpMethod.Get, export), ajax: false, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            throw new GlassMvaStageException(GlassFailure.DownloadRequest);
+            throw new GlassMvaStageException(GlassFailure.DownloadRequest, detail: $"status={(int)response.StatusCode}");
         }
 
         return await ReadAsync(response, options.MaximumExportBytes, GlassFailure.DownloadOversize, outcomeUnknown: false, cancellationToken);
@@ -1333,7 +1341,8 @@ internal sealed partial class GlassMvaClient(
             // page, say) leaves open whether the request was acted on first.
             throw new GlassMvaStageException(
                 failureCode,
-                outcomeUnknown || (redirectOutcomeUnknown && (int)response.StatusCode is >= 300 and < 400));
+                outcomeUnknown || (redirectOutcomeUnknown && (int)response.StatusCode is >= 300 and < 400),
+                detail: $"status={(int)response.StatusCode}");
         }
 
         var content = await ReadAsync(response, MaximumTextBytes, failureCode, outcomeUnknown, cancellationToken);

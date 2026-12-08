@@ -512,9 +512,12 @@ public sealed class GlassEstimateXmlParser : IEstimateDocumentParser
         {
             notes.Add($"Annotation (price): {priceAnnotation}");
         }
+        HashSet<string> selectedCriteria = new(StringComparer.Ordinal);
         foreach (var criterion in position.Elements("Criteria"))
         {
-            if (Marked(criterion.Element("State")) && Text(criterion.Element("Text")) is { } selected)
+            if (Marked(criterion.Element("State"))
+                && Text(criterion.Element("Text")) is { } selected
+                && selectedCriteria.Add(selected))
             {
                 notes.Add($"Selected criteria: {selected}");
             }
@@ -525,7 +528,22 @@ public sealed class GlassEstimateXmlParser : IEstimateDocumentParser
         }
         return notes.Count == 0
             ? null
-            : Bounded(string.Join(' ', notes), MaximumNoteLength, ordinal, "note");
+            : BoundedNote(string.Join(' ', notes));
+    }
+
+    internal static string BoundedNote(string note)
+    {
+        if (note.Length <= MaximumNoteLength)
+        {
+            return note;
+        }
+
+        var length = MaximumNoteLength;
+        if (char.IsHighSurrogate(note[length - 1]) && char.IsLowSurrogate(note[length]))
+        {
+            length--;
+        }
+        return note[..length];
     }
 
     private static string Modified(string field, decimal? stated, decimal? guide, string unit) =>
@@ -764,9 +782,12 @@ public sealed class GlassEstimateXmlParser : IEstimateDocumentParser
                 $"The export's attachment is of type '{type}' and not PDF, so nothing was imported.");
         }
 
-        var encoded = Text(attachment.Element("Document"))
-            ?? throw new EstimateParseRejectedException(
-                "The export's attachment carries no document, so nothing was imported.");
+        var name = AttachmentName(attachment);
+        var encoded = Text(attachment.Element("Document"));
+        if (encoded is null)
+        {
+            return null;
+        }
         if (encoded.Length / 4 * 3 > MaximumAttachmentBytes)
         {
             throw new EstimateParseRejectedException(
@@ -781,7 +802,7 @@ public sealed class GlassEstimateXmlParser : IEstimateDocumentParser
         var content = decoded.AsMemory(0, written);
         RequirePdf(content.Span);
 
-        return new GlassEstimateAttachment(AttachmentName(attachment), content);
+        return new GlassEstimateAttachment(name, content);
     }
 
     private static void RequirePdf(ReadOnlySpan<byte> content)

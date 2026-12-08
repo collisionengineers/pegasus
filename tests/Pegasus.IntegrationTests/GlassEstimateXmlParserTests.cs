@@ -670,6 +670,30 @@ public sealed class GlassEstimateXmlParserTests
         Assert.Equal(GlassExport.CalculationSheetBytes, sheet.Content.ToArray());
     }
 
+    // The rows are the Document element only: a row's display name is cut short, and rows
+    // that begin alike would share one name and fail the shard partition check.
+    [Theory]
+    [InlineData("")]
+    [InlineData("<Document />")]
+    [InlineData("<Document>   </Document>")]
+    public void AnEmptyPdfAttachmentIsReadAsNoCalculationSheet(string document)
+    {
+        var export = Read(GlassExport.BuildXml(
+            attachment: $"<Attachment Type=\"PDF\"><Name>CalculationPDF.pdf</Name>{document}</Attachment>"));
+
+        Assert.Null(export.CalculationSheet);
+        Assert.NotEmpty(export.Estimate.Lines);
+    }
+
+    [Fact]
+    public void AnEmptyPdfAttachmentWithAnUnusableNameIsStillRefused()
+    {
+        var rejected = Assert.Throws<EstimateParseRejectedException>(() => Read(GlassExport.BuildXml(
+            attachment: "<Attachment Type=\"PDF\"><Name>../../invalid.pdf</Name><Document /></Attachment>")));
+
+        Assert.Contains("unusable name", rejected.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     // An attachment of another type is refused rather than retained as a PDF.
     [InlineData("XML", "JVBERi0xLjQKJSVFT0YK")]
@@ -1115,6 +1139,75 @@ public sealed class GlassEstimateXmlParserTests
             + "Additional work (0.40): ...",
             result.Lines[0].Justification);
         Assert.Null(result.Lines[1].Justification);
+    }
+
+    [Fact]
+    public void ALineNoteListsEachDistinctSelectedCriterionOnceInFirstSeenOrder()
+    {
+        List<string> criteria = [];
+        for (var index = 0; index < 20; index++)
+        {
+            criteria.Add((index % 3) switch
+            {
+                0 => " Front and Rear Park Assistant System ",
+                1 => "Exterior Equipment R Line",
+                _ => "Distance Control",
+            });
+        }
+
+        var parsed = Parse(GlassExport.BuildXml(positions: GlassExport.Position(
+            "Part_SparePart", "Replace", "Wing", criteria: criteria, unselectedCriteria: ["Not selected"])));
+
+        Assert.Equal(
+            "Selected criteria: Front and Rear Park Assistant System "
+            + "Selected criteria: Exterior Equipment R Line Selected criteria: Distance Control",
+            Assert.Single(parsed.Lines).Justification);
+    }
+
+    [Fact]
+    public void ALineNoteLongerThan500CharactersIsCutTo500()
+    {
+        List<string> criteria = [];
+        for (var index = 0; index < 20; index++)
+        {
+            criteria.Add((index % 3) switch
+            {
+                0 => "Equipment A",
+                1 => "Equipment B",
+                _ => "Equipment C",
+            });
+        }
+        const string distinctCriteria =
+            "Selected criteria: Equipment A Selected criteria: Equipment B Selected criteria: Equipment C";
+        var reason = new string('N', 500 - distinctCriteria.Length);
+
+        var parsed = Parse(GlassExport.BuildXml(positions: GlassExport.Position(
+            "Part_SparePart", "Replace", "Wing", reason: reason, criteria: criteria)));
+
+        var note = Assert.Single(parsed.Lines).Justification;
+        Assert.Equal(500, note?.Length);
+        Assert.StartsWith(distinctCriteria, note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CuttingALineNoteDoesNotSplitASurrogatePair()
+    {
+        var reason = new string('N', 499) + "\U0001F600";
+
+        var parsed = Parse(GlassExport.BuildXml(positions: GlassExport.Position(
+            "Part_SparePart", "Replace", "Wing", reason: reason)));
+
+        Assert.Equal(new string('N', 499), Assert.Single(parsed.Lines).Justification);
+    }
+
+    [Fact]
+    public void AnOverlongGuideCodeStillRefusesTheExport()
+    {
+        var rejected = Assert.Throws<EstimateParseRejectedException>(() => Parse(GlassExport.BuildXml(
+            positions: GlassExport.Position("Part_SparePart", "Replace", "Wing",
+                materialCode: new string('M', 501)))));
+
+        Assert.Contains("MCode beyond 50 characters", rejected.Message, StringComparison.Ordinal);
     }
 
     [Fact]

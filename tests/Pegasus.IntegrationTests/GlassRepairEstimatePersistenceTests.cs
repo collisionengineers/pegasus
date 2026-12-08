@@ -410,8 +410,8 @@ public sealed class GlassRepairEstimatePersistenceTests
 
     /// <summary>
     /// The provider's results are durable and opaque: the store writes the
-    /// exact characters it was given, hands the same ones back with the
-    /// session, and never parses them.
+    /// exact characters it was given and hands the same ones back with the
+    /// session; only the exhausted-wait flag is projected for the Case page.
     /// </summary>
     [Fact]
     public async Task TheProvidersResultsRoundTripAsTheSameOpaqueJson()
@@ -794,6 +794,8 @@ public sealed class GlassRepairEstimatePersistenceTests
             GlassRepairEstimateSessionState.Launching,
             GlassRepairEstimateSessionState.Active,
             GlassRepairEstimateSessionState.Importing,
+            GlassRepairEstimateSessionState.AwaitingGlass,
+            GlassRepairEstimateSessionState.Importing,
             GlassRepairEstimateSessionState.AwaitingImport,
             GlassRepairEstimateSessionState.Completed,
         ];
@@ -833,10 +835,9 @@ public sealed class GlassRepairEstimatePersistenceTests
             Assert.Equal(consumedAt, persisted.Session.CallbackConsumedAtUtc);
             Assert.Equal(consumedAt, await harness.CallbackConsumedAtAsync(session.Session.Id));
 
-            // The account is held until the session settles, so only Completed
-            // releases it here.
+            // Waiting for Glass's and completed both release the account.
             Assert.Equal(
-                stage is not GlassRepairEstimateSessionState.Completed,
+                GlassRepairEstimateSessionPolicy.OccupiesAccount(stage),
                 await harness.ActiveAccountKeyAsync(session.Session.Id) is not null);
         }
 

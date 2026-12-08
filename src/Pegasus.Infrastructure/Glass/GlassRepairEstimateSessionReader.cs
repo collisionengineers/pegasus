@@ -29,6 +29,9 @@ namespace Pegasus.Infrastructure.Glass;
 /// </remarks>
 public interface IGlassRepairEstimateSessionReader
 {
+    /// <summary>Sessions awaiting a return retry or left importing after a host stopped.</summary>
+    Task<IReadOnlyList<GlassRetryCandidate>> ListGlassRetryCandidatesAsync(CancellationToken cancellationToken);
+
     /// <summary>
     /// The staff member's own newest session for a Case in the Glass's window,
     /// or null when they have none. Scoped to the one Pegasus user on purpose: a session runs inside
@@ -134,3 +137,6 @@ public sealed record GlassRepairEstimateSessionProgress(
 /// </summary>
 public sealed record GlassRepairEstimateCaseSession(
     GlassRepairEstimateSession? Session, GlassEstimateBuild? Build, GlassRepairEstimateSession? Automation = null);
+
+/// <summary>A session and the last durable write time used by the retry pass.</summary>
+public sealed record GlassRetryCandidate(GlassRepairEstimateSession Session, DateTimeOffset UpdatedAtUtc);

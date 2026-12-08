@@ -926,6 +926,7 @@ else
 // credentials it reads are protected by this host's key ring.
 builder.Services.AddSingleton<Pegasus.Web.Background.ProviderWorkQueue>();
 builder.Services.AddHostedService<Pegasus.Web.Background.ProviderWorkService>();
+builder.Services.AddHostedService<Pegasus.Web.Background.GlassReturnRetryService>();
 builder.Services.AddScoped<Pegasus.Web.Pages.Integrations.Glass.GlassSessionWork>();
 // A guide valuation's report is fetched over the provider session this host
 // holds, so it is filed on the same queue after the figures have answered.

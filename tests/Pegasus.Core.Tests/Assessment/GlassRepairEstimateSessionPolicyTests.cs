@@ -9,6 +9,7 @@ public sealed class GlassRepairEstimateSessionPolicyTests
     private static readonly ActionActor Engineer = ActionActor.Staff(EngineerId, [StaffRole.Engineer]);
 
     [Theory]
+    [InlineData(GlassRepairEstimateSessionState.AwaitingGlass, true)]
     [InlineData(GlassRepairEstimateSessionState.Prepared, true)]
     [InlineData(GlassRepairEstimateSessionState.Launching, true)]
     [InlineData(GlassRepairEstimateSessionState.Active, true)]
@@ -52,6 +53,40 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         GlassRepairEstimateSessionState state, bool awaits)
     {
         Assert.Equal(awaits, GlassRepairEstimateSessionPolicy.AwaitsProviderWork(state));
+    }
+
+    [Theory]
+    [InlineData("glass.export.none", null, true)]
+    [InlineData("glass.transport.unknown", null, true)]
+    [InlineData("glass.export.request", "status=503", true)]
+    [InlineData("glass.export.request", "regex=timeout", false)]
+    [InlineData("glass.download.request", "sheet=createreport", true)]
+    [InlineData("glass.download.request", "sheet=sheet", true)]
+    [InlineData("glass.download.request", "sheet=pdf status=503", true)]
+    [InlineData("glass.download.request", "sheet=blocked", false)]
+    [InlineData("glass.download.oversize", null, false)]
+    [InlineData("glass.export.unreadable", null, false)]
+    public void OnlyRetrievalFailuresGlassCanAnswerLaterWait(string code, string? detail, bool expected)
+    {
+        Assert.Equal(expected, GlassRepairEstimateSessionPolicy.ShouldWaitForGlass(code, detail, retrieval: true));
+        Assert.False(GlassRepairEstimateSessionPolicy.ShouldWaitForGlass(code, detail, retrieval: false));
+    }
+
+    [Theory]
+    [InlineData("glass.export.none")]
+    [InlineData("glass.transport.unknown")]
+    public void OnlyAProvedExpiredWaitAddsFetchAgain(string code)
+    {
+        Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(GlassRepairEstimateSessionState.Failed, code));
+        Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(GlassRepairEstimateSessionState.Failed, code, gaveUpWaiting: true));
+        Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(GlassRepairEstimateSessionState.Unknown, code, gaveUpWaiting: true));
+    }
+
+    [Fact]
+    public void WaitingReleasesTheAccountAndCanBeClosed()
+    {
+        Assert.False(GlassRepairEstimateSessionPolicy.OccupiesAccount(GlassRepairEstimateSessionState.AwaitingGlass));
+        Assert.True(GlassRepairEstimateSessionPolicy.CanClose(GlassRepairEstimateSessionState.AwaitingGlass));
     }
 
     [Fact]

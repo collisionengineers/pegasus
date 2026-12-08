@@ -86,7 +86,8 @@ internal sealed partial class GlassCalculationSheetClient(
         var named = GlassMvaClient.Matched(() => SheetAddress().Match(printed), GlassFailure.DownloadRequest);
         if (!named.Success)
         {
-            throw Refused("sheet");
+            throw Refused(
+                printed.Contains("Error CreateReport", StringComparison.Ordinal) ? "createreport" : "sheet");
         }
 
         var sheet = await BytesAsync(

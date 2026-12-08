@@ -1621,6 +1621,10 @@ public static class CaseWorkspaceLabels
 
         public const string AwaitingImport = "The Glass's estimate is held. Not yet recorded.";
 
+        public const string AwaitingGlassLabel = "Waiting for Glass's";
+        public const string AwaitingGlassNotice =
+            "Glass's has not sent the estimate yet. Pegasus tries again every 5 minutes for 2 hours.";
+
         public const string NotImported = "The Glass's estimate was not recorded.";
 
         /// <summary>
@@ -1768,6 +1772,7 @@ public static class CaseWorkspaceLabels
         {
             GlassRepairEstimateSessionState.Completed => Imported,
             GlassRepairEstimateSessionState.AwaitingImport => AwaitingImport,
+            GlassRepairEstimateSessionState.AwaitingGlass => AwaitingGlassNotice,
             GlassRepairEstimateSessionState.Unknown => OutcomeUnknown,
             _ => NotImported,
         };
@@ -1779,6 +1784,7 @@ public static class CaseWorkspaceLabels
             GlassRepairEstimateSessionState.Active => "Open",
             GlassRepairEstimateSessionState.Importing => "Recording",
             GlassRepairEstimateSessionState.AwaitingImport => "Waiting",
+            GlassRepairEstimateSessionState.AwaitingGlass => AwaitingGlassLabel,
             GlassRepairEstimateSessionState.Completed => "Recorded",
             GlassRepairEstimateSessionState.Failed => "Failed",
             GlassRepairEstimateSessionState.Unknown => "Unknown",

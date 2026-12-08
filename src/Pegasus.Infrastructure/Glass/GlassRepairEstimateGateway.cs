@@ -264,8 +264,8 @@ public sealed partial class GlassRepairEstimateGateway(
             Build = build,
         };
 
-        var creation = await store.CreateAsync(
-            new(prepared, Protect(provider), digest, null), cancellationToken);
+        var creation = await store.CreateStaffLaunchAsync(
+            new(prepared, Protect(provider), digest, null), request.Actor, cancellationToken);
         // The store says whether this call created the session. A replay of the
         // same operation key names the launch that already happened, whatever
         // id it carries: running the provider stages again would start a second
@@ -1663,6 +1663,50 @@ public sealed partial class GlassRepairEstimateGateway(
     /// started; one whose outcome cannot be known is settled here and owes
     /// nothing more.
     /// </summary>
+    public async Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
+        Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
+        bool force, CancellationToken cancellationToken)
+    {
+        var material = await RequireSessionAsync(sessionId, expectedVersion, cancellationToken);
+        var session = material.Session;
+        var results = Deserialize(material.ResultArtifactsJson);
+        if (results.WaitingSinceUtc is not { } since || session.OwnerKind != ActorKind.Staff)
+        {
+            return new(session, GlassRepairEstimateContinuation.None);
+        }
+        var provider = Unprotect(material.ProtectedProviderState);
+        if (session.State == GlassRepairEstimateSessionState.Importing)
+        {
+            session = await WriteAsync(session, GlassRepairEstimateSessionState.Unknown,
+                GlassFailure.Interrupted, provider, material.CallbackDigest, results, cancellationToken);
+            return new(session, GlassRepairEstimateContinuation.None);
+        }
+        if (session.State != GlassRepairEstimateSessionState.AwaitingGlass)
+        {
+            return new(session, GlassRepairEstimateContinuation.None);
+        }
+        var now = timeProvider.GetUtcNow();
+        if (now >= since + GlassRepairEstimateSessionPolicy.GlassRetryWindow)
+        {
+            LogGlassWaitExpired(logger, session.Id, session.FailureCode ?? string.Empty, now - since);
+            results.GaveUpWaiting = true;
+            session = await WriteAsync(session with { GaveUpWaitingForGlass = true },
+                GlassRepairEstimateSessionState.Failed,
+                session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
+            return new(session, GlassRepairEstimateContinuation.None);
+        }
+        if (actor is null || (!force && now < updatedAtUtc + GlassRepairEstimateSessionPolicy.GlassRetryInterval))
+        {
+            return new(session, GlassRepairEstimateContinuation.None);
+        }
+        GlassRepairEstimateSessionPolicy.RequireSessionActor(actor);
+        GlassRepairEstimateSessionPolicy.RequireActor(actor, session);
+        await AccountForAsync(actor, session, cancellationToken);
+        session = await WriteAsync(session, GlassRepairEstimateSessionState.Importing,
+            session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
+        return new(session, GlassRepairEstimateContinuation.Import);
+    }
+
     public async Task<GlassRepairEstimateStep> PrepareResumeAsync(
         GlassRepairEstimateResumeRequest request, CancellationToken cancellationToken)
     {
@@ -1678,8 +1722,20 @@ public sealed partial class GlassRepairEstimateGateway(
         // export, or because the export could not be fetched, is taken up
         // again the way a claimed return is: the export is fetched again for
         // the estimate it already has.
-        var refetch = GlassRepairEstimateSessionPolicy.CanRefetchExport(session.State, session.FailureCode);
-        if (!GlassRepairEstimateSessionPolicy.OccupiesAccount(session.State) && !refetch)
+        var refetch = GlassRepairEstimateSessionPolicy.CanRefetchExport(
+            session.State, session.FailureCode, session.GaveUpWaitingForGlass);
+        var waiting = session.State == GlassRepairEstimateSessionState.AwaitingGlass;
+        if (waiting && results.WaitingSinceUtc is { } since
+            && timeProvider.GetUtcNow() >= since + GlassRepairEstimateSessionPolicy.GlassRetryWindow)
+        {
+            LogGlassWaitExpired(logger, session.Id, session.FailureCode ?? string.Empty, timeProvider.GetUtcNow() - since);
+            results.GaveUpWaiting = true;
+            session = await WriteAsync(session with { GaveUpWaitingForGlass = true },
+                GlassRepairEstimateSessionState.Failed,
+                session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
+            return new(session, GlassRepairEstimateContinuation.None);
+        }
+        if (!GlassRepairEstimateSessionPolicy.OccupiesAccount(session.State) && !refetch && !waiting)
         {
             throw new GlassRepairEstimateRefusalException(
                 $"A Glass's session in {session.State} cannot be resumed.");
@@ -1701,7 +1757,7 @@ public sealed partial class GlassRepairEstimateGateway(
         var held = session.State == GlassRepairEstimateSessionState.AwaitingImport
             || (session.State is GlassRepairEstimateSessionState.Importing or GlassRepairEstimateSessionState.Unknown
                 && results.Source() is not null);
-        var claimed = (refetch
+        var claimed = (refetch || waiting
                 || session.State is GlassRepairEstimateSessionState.Importing or GlassRepairEstimateSessionState.Unknown)
             && results.CallbackQueryDigest is not null;
         if (held || claimed)
@@ -1710,6 +1766,15 @@ public sealed partial class GlassRepairEstimateGateway(
             {
                 throw new InvalidOperationException(
                     "The Glass's session has no vehicle or estimate to look up, so its outcome stays for reconciliation.");
+            }
+
+            // A manual fetch after give-up starts a new window only if this
+            // attempt again meets a retryable retrieval failure.
+            if (session.GaveUpWaitingForGlass)
+            {
+                results.WaitingSinceUtc = null;
+                results.GaveUpWaiting = false;
+                session = session with { GaveUpWaitingForGlass = false };
             }
 
             // Claim the import before touching custody, the provider or the
@@ -1893,6 +1958,7 @@ public sealed partial class GlassRepairEstimateGateway(
         var provider = Unprotect(material.ProtectedProviderState);
         var results = Deserialize(material.ResultArtifactsJson);
         var digest = material.CallbackDigest;
+        results.AttemptStage = results.Source() is null ? GlassRetryStage.Proof : GlassRetryStage.Custody;
         // The accepted return is relayed once. The mark goes into the same
         // claim that precedes the relay, so a claim whose relay never began is
         // told apart from one whose answer was lost.
@@ -1929,8 +1995,12 @@ public sealed partial class GlassRepairEstimateGateway(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await WriteAsync(session, GlassRepairEstimateSessionState.Unknown,
-                GlassFailure.Interrupted, provider, digest, results, CancellationToken.None);
+            var canWait = results.WaitingSinceUtc is not null && !string.IsNullOrWhiteSpace(session.FailureCode)
+                && results.AttemptStage is GlassRetryStage.Proof or GlassRetryStage.Retrieval;
+            await WriteAsync(session,
+                canWait ? GlassRepairEstimateSessionState.AwaitingGlass : GlassRepairEstimateSessionState.Unknown,
+                canWait ? session.FailureCode : GlassFailure.Interrupted,
+                provider, digest, results, CancellationToken.None);
             throw;
         }
     }
@@ -1970,6 +2040,7 @@ public sealed partial class GlassRepairEstimateGateway(
                 session, AsFailure(failure), provider, callbackDigest, results, cancellationToken);
         }
 
+        results.RelayConfirmed = true;
         return await ExportAsync(
             actor, session, provider, callbackDigest, results, client, ereId, vehicleProved: false, cancellationToken);
     }
@@ -2157,10 +2228,16 @@ public sealed partial class GlassRepairEstimateGateway(
         CancellationToken cancellationToken)
     {
         byte[] exported;
+        results.AttemptStage = GlassRetryStage.Retrieval;
         try
         {
             var link = await StageAsync(session, "WaitForExport", () => client.WaitForExportAsync(
                 once: provider.Placeholder, cancellationToken));
+            if (link is null)
+            {
+                return await CalculationSheetAsync(
+                    actor, session, provider, callbackDigest, results, client, ereId, vehicleProved, cancellationToken);
+            }
             exported = await StageAsync(session, "DownloadExport", () => client.DownloadExportAsync(link, cancellationToken));
         }
         catch (GlassMvaStageException none) when (provider.Placeholder && none.FailureCode == GlassFailure.ExportNone)
@@ -2171,10 +2248,11 @@ public sealed partial class GlassRepairEstimateGateway(
         catch (Exception failure)
             when (failure is GlassMvaStageException || IsTransportFailure(failure, cancellationToken))
         {
-            return await SettleAsync(
+            return await WaitOrSettleAsync(
                 session, AsFailure(failure), provider, callbackDigest, results, cancellationToken);
         }
 
+        results.AttemptStage = GlassRetryStage.Other;
         GlassEstimateExport export;
         try
         {
@@ -2198,7 +2276,7 @@ public sealed partial class GlassRepairEstimateGateway(
             // before the session settles, so it can be read again once the
             // reader accepts it.
             results.RejectedXml = await KeepRejectedExportAsync(
-                actor, session, ereId, exported, cancellationToken);
+                actor, session, ereId, exported, cancellationToken) ?? results.RejectedXml;
             return await SettleAsync(
                 session, UnreadableExport(rejection, provider), provider, callbackDigest, results, cancellationToken);
         }
@@ -2212,7 +2290,7 @@ public sealed partial class GlassRepairEstimateGateway(
                 // inside Glass's has saved work that must not be lost. Keep it
                 // as a reader refusal does; nothing is imported.
                 results.RejectedXml = await KeepRejectedExportAsync(
-                    actor, session, ereId, exported, cancellationToken);
+                    actor, session, ereId, exported, cancellationToken) ?? results.RejectedXml;
             }
 
             return await SettleAsync(session, failure, provider, callbackDigest, results, cancellationToken);
@@ -2318,6 +2396,7 @@ public sealed partial class GlassRepairEstimateGateway(
                 await RequireSessionVehicleAsync(session, provider, client, vehicleId, cancellationToken);
                 await StageAsync(session, "SelectOnly", () => client.SelectOnlyAsync(vehicleId, cancellationToken));
             }
+            results.AttemptStage = GlassRetryStage.Start;
             launch = await StageAsync(session, "EstimatorUrlIssued", () => client.StartEstimateAsync(
                 "0", CallbackOf(provider), EstimateIdsOf(provider, ereId), cancellationToken));
         }
@@ -2329,6 +2408,7 @@ public sealed partial class GlassRepairEstimateGateway(
         }
 
         byte[] sheet;
+        results.AttemptStage = GlassRetryStage.Retrieval;
         try
         {
             sheet = await StageAsync(session, "CalculationSheet", () => NewSheetClient().DownloadAsync(
@@ -2337,14 +2417,15 @@ public sealed partial class GlassRepairEstimateGateway(
         catch (Exception failure)
             when (failure is GlassMvaStageException || IsTransportFailure(failure, cancellationToken))
         {
-            return await SettleAsync(
+            return await WaitOrSettleAsync(
                 session, AsFailure(failure), provider, callbackDigest, results, cancellationToken);
         }
 
+        results.AttemptStage = GlassRetryStage.Other;
         try
         {
             var export = PdfEstimateDocumentParser.ReadGlassSheet(sheet);
-            RequireSameVehicle(export, provider);
+            RequireSameVehicle(export, provider, sheet: true);
             LogPlaceholderReturn(
                 logger,
                 session.Id,
@@ -2412,7 +2493,7 @@ public sealed partial class GlassRepairEstimateGateway(
             actor,
             session,
             RejectedXmlOccurrenceIdentity(session.Id),
-            $"{session.OperationKey}:rejected-xml",
+            $"{session.OperationKey}:rejected-xml:{Convert.ToHexStringLower(SHA256.HashData(exported))[..16]}",
             $"glass-estimate-{ereId}-rejected.xml",
             "application/xml",
             exported,
@@ -2632,7 +2713,7 @@ public sealed partial class GlassRepairEstimateGateway(
     /// compared (operator, 2 October 2026; to be read against the first live
     /// return).
     /// </remarks>
-    private static void RequireSameVehicle(GlassEstimateExport export, ProviderState provider)
+    private static void RequireSameVehicle(GlassEstimateExport export, ProviderState provider, bool sheet = false)
     {
         var identity = export.Identity;
         if (provider.Placeholder)
@@ -2654,11 +2735,16 @@ public sealed partial class GlassRepairEstimateGateway(
             {
                 throw new GlassMvaStageException(GlassFailure.IdentityRegistration);
             }
-            if (identity.Mileage != provider.MileageMiles)
+            if ((sheet ? identity.Mileage is { } mileage && mileage != provider.MileageMiles
+                       : identity.Mileage != provider.MileageMiles))
             {
                 throw new GlassMvaStageException(GlassFailure.IdentityMileage);
             }
-            if (!string.Equals(identity.TypeNumber, provider.NatCode, StringComparison.Ordinal))
+            if (sheet)
+            {
+                provider.ReturnedTypeNumber = identity.TypeNumber;
+            }
+            else if (!string.Equals(identity.TypeNumber, provider.NatCode, StringComparison.Ordinal))
             {
                 throw new GlassMvaStageException(GlassFailure.IdentityNatCode);
             }
@@ -2854,6 +2940,23 @@ public sealed partial class GlassRepairEstimateGateway(
     /// the provider's answer can be read after the fact, and the code alone
     /// cannot tell a provider that refused from one that answered nothing.
     /// </summary>
+    private Task<GlassRepairEstimateSession> WaitOrSettleAsync(
+        GlassRepairEstimateSession session, GlassMvaStageException failure, ProviderState provider,
+        string callbackDigest, Results results, CancellationToken cancellationToken)
+    {
+        if (session.OwnerKind != ActorKind.Staff || !results.RelayConfirmed
+            || !GlassRepairEstimateSessionPolicy.ShouldWaitForGlass(failure.FailureCode, failure.Detail, retrieval: true))
+        {
+            return SettleAsync(session, failure, provider, callbackDigest, results, cancellationToken);
+        }
+
+        results.WaitingSinceUtc ??= timeProvider.GetUtcNow();
+        LogSettled(logger, session.Id, session.CaseId, GlassRepairEstimateSessionState.AwaitingGlass,
+            failure.FailureCode, failure.Detail ?? string.Empty);
+        return WriteAsync(session, GlassRepairEstimateSessionState.AwaitingGlass,
+            failure.FailureCode, provider, callbackDigest, results, cancellationToken);
+    }
+
     private Task<GlassRepairEstimateSession> SettleAsync(
         GlassRepairEstimateSession session,
         GlassMvaStageException failure,
@@ -2881,6 +2984,11 @@ public sealed partial class GlassRepairEstimateGateway(
 
     private Task<T> StageAsync<T>(GlassRepairEstimateSession session, string stage, Func<Task<T>> action) =>
         Positions.StageAsync(session, stage, action);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Glass's session {SessionId} stopped waiting after {Elapsed} with {FailureCode}")]
+    private static partial void LogGlassWaitExpired(
+        ILogger logger, Guid sessionId, string failureCode, TimeSpan elapsed);
 
     [LoggerMessage(Level = LogLevel.Information,
         Message = "Glass's session {SessionId}/{Version} case {CaseId} state {State} code {FailureCode}")]
@@ -3187,8 +3295,16 @@ public sealed partial class GlassRepairEstimateGateway(
     /// fingerprint of the callback that was acted on, each retained artifact's
     /// custody identities, and the Draft the import landed.
     /// </summary>
+    private enum GlassRetryStage { Proof, Start, Retrieval, Custody, Other }
+
     private sealed class Results
     {
+        public DateTimeOffset? WaitingSinceUtc { get; set; }
+        public bool GaveUpWaiting { get; set; }
+
+        [JsonIgnore]
+        public GlassRetryStage AttemptStage { get; set; }
+
         public string? CallbackQueryDigest { get; set; }
 
         /// <summary>
@@ -3196,6 +3312,7 @@ public sealed partial class GlassRepairEstimateGateway(
         /// never made again; a lost answer is looked up instead.
         /// </summary>
         public bool RelayStarted { get; set; }
+        public bool RelayConfirmed { get; set; }
 
         public Artifact? Xml { get; set; }
 

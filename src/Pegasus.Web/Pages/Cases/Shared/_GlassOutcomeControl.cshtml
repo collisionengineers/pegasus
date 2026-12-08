@@ -6,7 +6,7 @@
     var text = state switch
     {
         GlassRepairEstimateSessionState.Completed or GlassRepairEstimateSessionState.AwaitingImport
-            or GlassRepairEstimateSessionState.Unknown or GlassRepairEstimateSessionState.Failed
+            or GlassRepairEstimateSessionState.AwaitingGlass or GlassRepairEstimateSessionState.Unknown or GlassRepairEstimateSessionState.Failed
             => GlassLabels.OutcomeMessage(state.Value),
         GlassRepairEstimateSessionState.Cancelled => GlassLabels.Closed,
         _ => null
@@ -14,8 +14,8 @@
     var tone = state switch
     {
         GlassRepairEstimateSessionState.Completed => "notice--success",
-        GlassRepairEstimateSessionState.AwaitingImport or GlassRepairEstimateSessionState.Unknown
-            or GlassRepairEstimateSessionState.Failed => "notice--warning",
+        GlassRepairEstimateSessionState.AwaitingImport or GlassRepairEstimateSessionState.AwaitingGlass
+            or GlassRepairEstimateSessionState.Unknown or GlassRepairEstimateSessionState.Failed => "notice--warning",
         _ => string.Empty
     };
     var build = Model.GlassBuildList;

@@ -935,7 +935,8 @@ public sealed class GlassEstimatePdfParserTests
     /// </summary>
     private static PdfEstimateDocumentParser.VisualRow[] Sheet(
         SectionRows[] sections, PaintRow[] paint, SheetRow[] additional, PartRow[] parts, PositionRow[] positions,
-        string unit = "1 Hour")
+        string unit = "1 Hour", decimal? sundryItems = null, bool includeSundryInMaterialTotal = true,
+        bool duplicateSundryItems = false, bool omitSundryAmount = false)
     {
         List<PdfEstimateDocumentParser.VisualRow> rows = [];
         var y = 800d;
@@ -1031,6 +1032,19 @@ public sealed class GlassEstimatePdfParserTests
         Put((28, "Paint"), (249, "80.00"), (395, Money(paintHours)), (454, Money(paintLabour)), (515, Money(paintMaterial)));
         if (additional.Length > 0)
             Put((28, "Additional costs"), (459, Money(additionalLabour)), (535, Money(additionalMaterial)));
+        if (sundryItems is not null || duplicateSundryItems || omitSundryAmount)
+        {
+            void SundryRow()
+            {
+                List<(double X, string Text)> words = [(28, "Sundry items"), (91, "(2.00"), (119, "%)")];
+            if (sundryItems is { } displayedAmount && !omitSundryAmount) words.Add((529, Money(displayedAmount)));
+                Put([.. words]);
+            }
+
+            SundryRow();
+            if (duplicateSundryItems) SundryRow();
+            if (sundryItems is { } sundryAmount && includeSundryInMaterialTotal) totalMaterial += sundryAmount;
+        }
         var net = totalLabour + totalMaterial;
         var vat = decimal.Round(net * 20m / 100m, 2, MidpointRounding.AwayFromZero);
         Put((28, "Total Labour"), (387, Money(totalHours)), (441, Money(totalLabour)));
@@ -1063,6 +1077,19 @@ public sealed class GlassEstimatePdfParserTests
         Put((28, "Abbreviations"), (205, "Description"));
         return [.. rows];
     }
+
+    internal static PdfEstimateDocumentParser.VisualRow[] SundrySummarySheet(
+        decimal? amount, bool includeInMaterialTotal = true, bool duplicate = false, bool omitAmount = false) =>
+        Sheet(
+            [new SectionRows("Body", new SheetRow("1001", "Wing", "RP", 1m, 80m, 50m))],
+            [new PaintRow("Bonnet", "200", "II", 0m, 0m)],
+            [],
+            [new PartRow("Wing", "PN-1", 50m)],
+            [new PositionRow("Wing", "1001")],
+            sundryItems: amount,
+            includeSundryInMaterialTotal: includeInMaterialTotal,
+            duplicateSundryItems: duplicate,
+            omitSundryAmount: omitAmount);
 
     /// <summary>
     /// The shapes of the sheet embedded in the export refused on 19 November
@@ -1303,7 +1330,7 @@ public sealed class GlassEstimatePdfParserTests
     /// nothing after it (the EVA sheets). At ten units to the hour the body
     /// row is 2.00 h, the paint row 0.30 h and the set-up time 0.20 h.
     /// </summary>
-    private static PdfEstimateDocumentParser.VisualRow[] WorkUnitDocument(string unit) =>
+    internal static PdfEstimateDocumentParser.VisualRow[] WorkUnitDocument(string unit) =>
     [
         new(1, 760, [new(28, "Vehicle Registration Number:"), new(200, "AB12 CDE")], "Vehicle Registration Number: AB12 CDE"),
         new(1, 750, [new(28, "VIN:")], "VIN:"),
@@ -1480,4 +1507,272 @@ public sealed class GlassEstimatePdfParserTests
         new(1, 320, [new(28, "Auxiliary operation"), new(220, "2001")], "Auxiliary operation 2001"),
         new(1, 300, [new(28, "Abbreviations"), new(120, "Codes")], "Abbreviations Codes")
     ];
+}
+
+public sealed class GlassEstimatePdfNoteTests
+{
+    [Fact]
+    public void ACalculationSheetLineNoteIsCutAt500Characters()
+    {
+        var note = new string('N', 501);
+        var rows = GlassEstimatePdfParserTests.WorkUnitDocument("10 WU").ToList();
+        rows.Insert(8, new(1, 675, [new(92, note)], note));
+
+        var parsed = GlassEstimatePdfParser.Parse(rows);
+        Assert.Equal(["repair", "paint_blend", "specialist_wu"], parsed.Lines.Select(line => line.Type));
+        var bodyLine = Assert.Single(parsed.Lines, line => line.Type == "repair");
+
+        Assert.Equal(500, bodyLine.Justification?.Length);
+    }
+}
+
+/// <summary>Reader coverage for Glass's synthetic empty calculation-sheet layout.</summary>
+public sealed class GlassEstimateEmptySheetParserTests
+{
+    [Fact]
+    public void EmptyEstimateSummaryAndItsAdditionalRowsReadAsZeroTotals()
+    {
+        var parsed = new PdfEstimateDocumentParser().Parse(EmptySheetPdf());
+
+        Assert.Empty(parsed.Lines);
+        Assert.Equal(RepairSpecificationSourceRoute.Glasses, parsed.Route);
+        Assert.NotNull(parsed.SourceTotals);
+        Assert.Equal(0m, parsed.SourceTotals.Parts);
+        Assert.Equal(0m, parsed.SourceTotals.Materials);
+        Assert.Equal(0m, parsed.SourceTotals.Net);
+        Assert.Equal(0m, parsed.SourceTotals.Vat);
+        Assert.Equal(0m, parsed.SourceTotals.Gross);
+    }
+
+    [Fact]
+    public void NonZeroTotalRepairCostsRefusesTheEmptyLayout()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalRepairCosts: "1.00")));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TotalRepairCostsBesideSectionRowsRefusesTheEmptyLayout()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(includeBodySection: true)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AMissingPrintedZeroTotalRefusesTheEmptyLayout()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(includeTotalMaterial: false)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARepeatedPrintedZeroTotalRefusesTheEmptyLayout()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(duplicateTotalLabour: true)));
+
+        Assert.Contains("repeated", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALayoutMissingItsPartIndexRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(includePartIndex: false)));
+
+        Assert.Contains("complete tables are missing", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ANonzeroPartsAppendixTotalRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalParts: 1m)));
+
+        Assert.Contains("complete tables are missing", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void APricedPartsAppendixRowRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalParts: 1m, includePricedPart: true)));
+
+        Assert.Contains("complete tables are missing", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ANonzeroSundryAmountRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(sundryItems: 37.27m)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AZeroPartsAppendixTotalWithoutRowsKeepsTheEmptySheet()
+    {
+        var parsed = new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalParts: 0m));
+
+        Assert.Empty(parsed.Lines);
+        Assert.Equal(0m, parsed.SourceTotals!.Gross);
+    }
+
+    [Fact]
+    public void AdditionalFieldsOnANonEmptyLayoutAreRefused()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(
+                EmptySheetPdf(includeBodySection: true, includeTotalRepairCosts: false)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    internal static byte[] EmptySheetPdf(
+        string totalRepairCosts = "0.00",
+        bool includeBodySection = false,
+        bool includeTotalRepairCosts = true,
+        bool includeTotalMaterial = true,
+        bool duplicateTotalLabour = false,
+        bool includePartIndex = true,
+        decimal? totalParts = null,
+        bool includePricedPart = false,
+        decimal? sundryItems = null)
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var page = builder.AddPage(PageSize.A4);
+        var y = 800d;
+        void Put(params (double X, string Text)[] words)
+        {
+            y -= 12;
+            foreach (var (x, text) in words)
+            {
+                page.AddText(text, 9, new PdfPoint(x, y), font);
+            }
+        }
+
+        Put((28, "Glass's Information Services"));
+        Put((28, "Vehicle Registration Number:"));
+        Put((28, "VIN:"));
+        Put((28, "Date:"), (194, "7.12.2026"));
+        Put((28, "Database version:"), (194, "2026.12."));
+        Put((28, "Labour time unit:"), (194, "10 WU"));
+        Put((28, "Currency:"), (194, "£"));
+        if (includeBodySection)
+        {
+            Put((28, "Body"), (237, "Repair"), (359, "Overlap-time"));
+            Put((239, "type"), (311, "time"), (462, "costs"), (521, "costs"));
+        }
+
+        Put((28, "Summary"), (230, "Labour rate"), (349, "Labour costs"));
+        if (sundryItems is { } sundryAmount)
+        {
+            Put((28, "Sundry items"), (91, "(2.00"), (119, "%)"),
+                (529, sundryAmount.ToString("0.00", CultureInfo.InvariantCulture)));
+        }
+        Put((28, "Total Labour"), (393, "0.00"), (463, "0.00"));
+        if (duplicateTotalLabour) Put((28, "Total Labour"), (393, "0.00"), (463, "0.00"));
+        if (includeTotalMaterial) Put((28, "Total Material"), (533, "0.00"));
+        Put((28, "VAT"), (49, "(20.00"), (82, "%)"), (535, "0.00"));
+        if (includeTotalRepairCosts)
+        {
+            Put((28, "Total repair costs"), (520, "£"), (531, totalRepairCosts));
+        }
+        Put((28, "Additional Fields"));
+        if (includePartIndex)
+        {
+            Put((28, "Part index"), (205, "100.000"), (246, "%"));
+            Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
+            Put((259, "manufacturers."));
+            Put((286, "-"), (294, "1"), (304, "-"));
+        }
+        if (totalParts is not null || includePricedPart)
+        {
+            Put((28, "Part name"), (205, "Part no."), (334, "Previous part no."), (478, "Material costs"));
+            if (includePricedPart) Put((28, "Wing"), (205, "PN-1"), (528, "1.00"));
+            if (totalParts is { } parts)
+                Put((28, "Total Parts"), (509.5, parts.ToString("0.00", CultureInfo.InvariantCulture)));
+            Put((28, "Part name"), (205, "Position no."));
+            Put((28, "Abbreviations"), (205, "Description"));
+        }
+        return builder.Build();
+    }
+}
+
+public sealed class GlassEstimateSundrySummaryTests
+{
+    [Fact]
+    public void AReconciledSundryAmountLandsAsOneNewPartLine()
+    {
+        var parsed = GlassEstimatePdfParser.Parse(GlassEstimatePdfParserTests.SundrySummarySheet(37.27m));
+        var totals = parsed.SourceTotals!;
+
+        var sundry = Assert.Single(parsed.Lines, line => line.Description == "Sundry items");
+        Assert.Equal("new_part", sundry.Type);
+        Assert.Null(sundry.GuideCode);
+        Assert.Equal(37.27m, sundry.Price);
+        Assert.False(sundry.Unpriced);
+        Assert.Equal("case", sundry.EvidenceLabel);
+        Assert.Null(sundry.Justification);
+        Assert.Equal("summary:sundry", sundry.SourceRowIdentity);
+        // The amount is counted with the parts it lands among, not as material.
+        Assert.Equal(87.27m, totals.Parts);
+        Assert.Equal(0m, totals.Materials);
+        Assert.Equal(167.27m, totals.Net);
+    }
+
+    [Fact]
+    public void AGlassSundryAmountThatDoesNotReconcileToTotalMaterialRefuses()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => GlassEstimatePdfParser.Parse(
+            GlassEstimatePdfParserTests.SundrySummarySheet(37.27m, includeInMaterialTotal: false)));
+
+        Assert.Contains("printed totals do not reconcile", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ARepeatedSundryItemsSummaryRowRefuses()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => GlassEstimatePdfParser.Parse(
+            GlassEstimatePdfParserTests.SundrySummarySheet(37.27m, duplicate: true)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASundryItemsSummaryRowWithoutAMaterialAmountRefuses()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(() => GlassEstimatePdfParser.Parse(
+            GlassEstimatePdfParserTests.SundrySummarySheet(null, omitAmount: true)));
+
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AZeroSundryAmountAddsNoLine()
+    {
+        var parsed = GlassEstimatePdfParser.Parse(GlassEstimatePdfParserTests.SundrySummarySheet(0m));
+
+        Assert.DoesNotContain(parsed.Lines, line => line.Description == "Sundry items");
+        Assert.Equal(50m, parsed.SourceTotals!.Parts);
+    }
+
+    [Fact]
+    public void ASheetWithoutASundryRowKeepsItsExistingLinesAndTotals()
+    {
+        var parsed = GlassEstimatePdfParser.Parse(GlassEstimatePdfParserTests.SundrySummarySheet(null));
+        var totals = parsed.SourceTotals!;
+
+        Assert.DoesNotContain(parsed.Lines, line => line.Description == "Sundry items");
+        Assert.Equal(50m, totals.Parts);
+        Assert.Equal(0m, totals.Materials);
+    }
 }

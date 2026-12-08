@@ -270,17 +270,26 @@ estimate.
 
 Both routes land the same spec.
 
-- The sheet's rows come from its operation sections (Body, Mechanical,
+- A sheet with priced rows uses its operation sections (Body, Mechanical,
   Electrical, Auxiliary work, Upholstery, Dent repair, Mechatronics, Special
   work; at least one), Paint (required) and Additional costs, with included
   operations, guide codes, unambiguous part numbers, notes and printed
-  amounts. An unknown summary row refuses the import.
+  amounts. An unknown summary row refuses the import. An empty sheet with no
+  section rows and zero totals, ending its Summary with `Total repair costs`
+  at zero, is read as empty and refused by the session as carrying no estimate
+  (`glass.export.empty`). A non-zero `Total repair costs`, or that row beside
+  section rows, is still refused. `Additional Fields` and `Part index` are
+  accepted only in the empty layout.
 - Sheet labour hours are already net of overlap and are not reduced again by
   the XML's gross-time rule. The sheet's time unit (`1 Hour` or N work units
   to the hour) converts every printed time to hours; the XML's `TimeUnit`
   does the same, 60 being the hour.
 - Parts and position appendices are evidence for existing rows, never extra
   charges. Repeated charges and clipped text stay as printed.
+- A `Sundry items (N %)` Summary row contributes its printed amount to the
+  material-total reconciliation. An amount above zero becomes one parts line
+  named `Sundry items`; zero adds no line. A repeated row, unreadable amount or
+  material total that does not reconcile refuses the sheet.
 - Whole-row, section and document reconciliation is required. Section labour
   must equal the printed rate × section hours, and the Body and Paint rates
   must agree. Additional costs prints no rate, so its labour is checked at the
@@ -297,7 +306,10 @@ Both routes land the same spec.
 - A part's side prints after its description, `(L)` or `(R)`.
 - A guide time or price the engineer changed in Glass's, Glass's reason for
   it (XML only), and a row's annotations and selected criteria are the line's
-  note.
+  note. Each distinct selected criterion appears once in the XML note, in
+  first-seen order. A line note from XML or the calculation sheet longer than
+  500 characters is cut at 500 for the line, without splitting a surrogate
+  pair; its full text remains in the kept XML or sheet PDF.
 - Every operation lands from one table both routes share. An Old for New
   position (the sheet's `RN`, Renew) is a new part at the price and hours
   Glass's exports, which are already net of the deduction; its note is the
@@ -338,6 +350,10 @@ Both routes land the same spec.
 - A non-zero discount, surcharge, small-material, sourcing, disposal or
   environmental fee the XML prints is noted on the first line with room,
   beside Glass's net. It changes no line and no total.
+- An XML export's PDF attachment with a missing or blank `Document` is treated
+  as absent: its estimate lines import and no calculation sheet is filed for
+  that estimate. Other attachment types and unreadable attachments still
+  refuse the export.
 - The source's rates select the labour-rate card only for a new spec
   ([Labour rate](#labour-rate)); its VAT never sets the repairer's VAT
   status.
@@ -575,7 +591,8 @@ A plate Glass's does not know launches on a placeholder vehicle.
   Unqualified Vehicle") with the Case registration as its model text, one per
   launch and never reused, proves it, selects it and opens the estimator. The
   Engineer identifies the real vehicle inside the estimator. The host log
-  says the launch is on a placeholder.
+  says the launch is on a placeholder. A press while the owner's saved return
+  waits for Glass's continues that waiting session, without another launch.
 - Glass's publishes no export for an estimate on a placeholder. Its export is
   asked for once; when there is none, Pegasus proves and selects the
   placeholder, starts the estimate as a reopen does, opens the estimator and
@@ -654,6 +671,37 @@ a work time limit) is settled when the window next asks:
 
 ### A return that does not land
 
+- When Glass's cannot yet produce the saved export or calculation sheet,
+  Pegasus retries its retrieval every five minutes for two hours from the
+  first failure. A busy account skips an attempt without extending that time.
+  The waiting session does not occupy the account and its owner may close it.
+  The Web host runs the retries as the staff member who started the session,
+  using their current account and the launch credential. Retry session-transition
+  history remains attributed to `SystemWorker:glass-repair-estimate-gateway`,
+  as with a manual Fetch again; the Case import carries the engineer. This work
+  runs on one Web instance. The return lands under the owner's existing edit
+  lease, or a fresh lease when the Case is free; otherwise it stays held for the owner.
+  If their staff account is disabled or has no current role, Pegasus makes no
+  attempt and the wait ends at two hours. Another staff member's launch uses
+  their own session and login and cancels other engineers' waits on that Case,
+  including waits without a linked specification. The owner's press continues
+  their own wait.
+- Glass's report error without a sheet address, a missing sheet address, a
+  non-success export or sheet response, transport failure during retrieval,
+  and a nonempty export grid
+  with no link after the wait are retried. Reader and identity refusals, an
+  empty estimate, sign-in refusals, an ambiguous or off-origin export, and a
+  failure before retrieval are not. The relay is never repeated.
+- A known-plate vehicle whose export grid answers an empty body is read from
+  its calculation sheet at once. The stock vehicle is proved; the sheet must
+  name the Case's registration, its printed mileage must agree, and its type
+  is recorded rather than compared.
+- At two hours the session fails with the last retrieval failure's code even
+  while another session holds the account. It offers **Fetch again** when the
+  account is free. A Fetch again after give-up starts a fresh wait if Glass's still
+  cannot produce the return. A staff press by its owner before then continues
+  the waiting session instead of making an estimate.
+
 - If Pegasus's reader refuses the export, the session is Failed
   (`glass.export.unreadable`) and the downloaded XML is kept on the Case first
   as a rejected Glass's export (a custody failure storing the rejected XML is
@@ -670,10 +718,10 @@ a work time limit) is settled when the window next asks:
   makes no vehicle and no estimate, and is refused while the account holds
   another live session. An export refused for another vehicle is not offered
   Fetch again.
-- A placeholder sheet that cannot be fetched or read fails under the export's
-  own codes and offers Fetch again; once downloaded, a sheet Pegasus's reader
-  refuses, or refuses for another vehicle's registration, mileage or type
-  number or for carrying no estimate, is kept on the Case first as a rejected
+- A placeholder sheet the reader refuses fails under the export's own code and
+  offers Fetch again. A downloaded sheet Pegasus refuses for its contents or
+  for another vehicle's registration or mileage, or for carrying no estimate,
+  is kept on the Case first as a rejected
   calculation sheet PDF the same way a rejected XML export is kept (a custody
   failure storing the rejected PDF is logged and does not hide the refusal).
   Whatever stops its proof or start leaves the session Unknown.
@@ -761,6 +809,7 @@ Pegasus forgets the window's key.
 | Active | Open | The estimator is open |
 | Importing | Recording | The return is being brought in; cannot be closed |
 | AwaitingImport | Waiting | The return is held until its owner presses Glass's |
+| AwaitingGlass | Waiting for Glass's | A saved return is waiting for Glass's to answer; the account is free |
 | Completed | Recorded | The return landed as a spec |
 | Failed | Failed | Stopped; frees the account. Fetch again where the export alone failed |
 | Unknown | Unknown | An answer was lost; holds the account until continued or closed |

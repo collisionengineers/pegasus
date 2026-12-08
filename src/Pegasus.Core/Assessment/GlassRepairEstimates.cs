@@ -5,7 +5,7 @@ namespace Pegasus.Core.Assessment;
 
 public enum GlassRepairEstimateSessionState
 {
-    Prepared, Launching, Active, Importing, AwaitingImport, Completed, Failed, Unknown, Expired, Cancelled
+    Prepared, Launching, Active, Importing, AwaitingImport, Completed, Failed, Unknown, Expired, Cancelled, AwaitingGlass
 }
 
 public static class GlassRepairEstimateSessionPolicy
@@ -250,21 +250,37 @@ public static class GlassRepairEstimateSessionPolicy
     /// refused the document or the export could not be fetched, has nothing
     /// wrong at Glass's: the estimate is saved there and can be read again. An
     /// identity or empty refusal is not offered, because the export it kept is
-    /// not this session's vehicle. No vehicle is made and no estimate is
-    /// started.
+    /// not this session's vehicle. A session that exhausted a proved retrieval
+    /// wait may also fetch again. No vehicle is made and no estimate is started.
     /// </summary>
-    public static bool CanRefetchExport(GlassRepairEstimateSessionState state, string? failureCode) =>
+    public static bool CanRefetchExport(
+        GlassRepairEstimateSessionState state, string? failureCode, bool gaveUpWaiting = false) =>
         state == GlassRepairEstimateSessionState.Failed
-        && failureCode is not null
-        && RefetchableFailureCodes.Contains(failureCode);
+        && (gaveUpWaiting || (failureCode is not null && RefetchableFailureCodes.Contains(failureCode)));
 
     /// <summary>
-    /// Which sessions the owning staff member may close: every one that still
-    /// holds the account except one mid-import, whose claim is acting on the
-    /// provider's return and must be allowed to settle.
+    /// Which sessions the owning staff member may close: a waiting return,
+    /// or one holding the account except a claim mid-import.
     /// </summary>
     public static bool CanClose(GlassRepairEstimateSessionState state) =>
-        OccupiesAccount(state) && state != GlassRepairEstimateSessionState.Importing;
+        state == GlassRepairEstimateSessionState.AwaitingGlass
+        || (OccupiesAccount(state) && state != GlassRepairEstimateSessionState.Importing);
+
+    /// <summary>Provider retrievals that Glass's may answer on a later attempt.</summary>
+    public static bool ShouldWaitForGlass(string code, string? detail, bool retrieval) =>
+        retrieval && (code switch
+        {
+            "glass.export.none" or "glass.transport.unknown" => true,
+            "glass.export.request" => detail?.StartsWith("status=", StringComparison.Ordinal) == true,
+            "glass.download.request" => detail is "sheet=sheet" or "sheet=createreport"
+                || detail?.StartsWith("status=", StringComparison.Ordinal) == true
+                || (detail?.StartsWith("sheet=", StringComparison.Ordinal) == true
+                    && detail.Contains(" status=", StringComparison.Ordinal)),
+            _ => false,
+        });
+
+    public static readonly TimeSpan GlassRetryInterval = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan GlassRetryWindow = TimeSpan.FromHours(2);
 
     /// <summary>
     /// The failure code of a finish refused because the connector's estimate
@@ -399,6 +415,10 @@ public sealed record GlassRepairEstimateSession(
     /// </summary>
     public GlassEstimateBuild? Build { get; init; }
 
+    /// <summary>The saved return exhausted its Glass's retrieval wait.</summary>
+    public bool GaveUpWaitingForGlass { get; init; }
+
+
     /// <summary>
     /// How <see cref="PegasusUserId"/>, whose Glass's login it signs in with,
     /// runs the session: in the Glass's window (<see cref="ActorKind.Staff"/>),
@@ -511,6 +531,9 @@ public interface IGlassRepairEstimateGateway
         GlassRepairEstimateContinueRequest request, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> PrepareResumeAsync(
         GlassRepairEstimateResumeRequest request, CancellationToken cancellationToken);
+    Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
+        Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
+        bool force, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> AcceptCallbackAsync(
         GlassRepairEstimateCallback callback, CancellationToken cancellationToken);
     /// <summary>
@@ -688,6 +711,9 @@ public interface IGlassRepairEstimateSessionStore
     Task<GlassRepairEstimateSessionMaterial?> GetAsync(Guid sessionId, CancellationToken cancellationToken);
     Task<GlassRepairEstimateSessionCreation> CreateAsync(
         GlassRepairEstimateSessionMaterial material, CancellationToken cancellationToken);
+    /// <summary>Creates a staff launch and ends other engineers' waits on its Case atomically.</summary>
+    Task<GlassRepairEstimateSessionCreation> CreateStaffLaunchAsync(
+        GlassRepairEstimateSessionMaterial material, ActionActor actor, CancellationToken cancellationToken);
     Task SaveAsync(GlassRepairEstimateSessionMaterial material, long expectedVersion,
         CancellationToken cancellationToken);
     Task<GlassRepairEstimateSession> CloseAsync(
