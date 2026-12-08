@@ -1,0 +1,318 @@
+// Deterministic hard guardrails shared by offline replay (PR 03) and the
+// test-instance classifier runtime (PR 06).
+//
+// Enforced rules:
+// - Never touch Private or CE internal chats.
+// - Never overwrite a staff or rule decision (existing link, staff-ended link,
+//   or non-Undecided triage disposition), and never act on revoked messages.
+// - Always abstain when cancellation wording is present in target messages or
+//   their surrounding window context.
+// - Never link to an unknown or archived Case, and never pass link follow-ons.
+// - Generate bounded, deterministic mcp: operation keys (<= 60 chars).
+
+import { createHash } from "node:crypto";
+import type {
+  WhatsAppCandidateCase,
+  WhatsAppTriageDecision,
+  WhatsAppWindowDetail,
+  WhatsAppWindowMessage,
+} from "./contract.js";
+
+export const MaximumWriteBatchMessages = 100;
+export const MaximumOperationKeyLength = 60;
+export const MaximumReasonLength = 1000;
+
+export const ExcludedAuditCategories: ReadonlySet<string> = new Set([
+  "private",
+  "ce internal",
+]);
+
+export type GuardrailRefusalCode =
+  | "outside_batch"
+  | "excluded_chat_category"
+  | "revoked_message"
+  | "already_linked"
+  | "staff_unlinked"
+  | "already_marked"
+  | "cancellation_wording"
+  | "unknown_case"
+  | "archived_case"
+  | "invalid_decision"
+  | "empty_messages"
+  | "too_many_messages"
+  | "follow_on_forbidden";
+
+export interface GuardrailFailure {
+  ok: false;
+  code: GuardrailRefusalCode;
+  message: string;
+  messageIds?: string[];
+  matchedPhrase?: string;
+}
+
+export interface GuardrailPass {
+  ok: true;
+}
+
+export type GuardrailResult = GuardrailPass | GuardrailFailure;
+
+export interface CancellationMatch {
+  matched: boolean;
+  matchedMessageIds: string[];
+  matchedPhrase: string | null;
+}
+
+const CancellationPatterns: readonly RegExp[] = [
+  /\bcancel(?:led|ling|lation|s)?\b/i,
+  /\bwithdraw(?:n|ing|al)?\b/i,
+  /\bdo\s+not\s+proceed\b/i,
+  /\bdon['’]?t\s+proceed\b/i,
+  /\bno\s+longer\s+(?:wants?\s+to\s+proceed|required|needed|going\s+ahead)\b/i,
+  /\bnot\s+going\s+ahead\b/i,
+  /\bstand\s+down\b/i,
+  /\babort(?:ed|ing)?\b/i,
+  /\bclose\s+(?:the\s+|this\s+)?(?:file|case|claim|instruction)\b/i,
+];
+
+export function isExcludedAuditCategory(auditCategory: string | null | undefined): boolean {
+  if (!auditCategory) {
+    return false;
+  }
+  return ExcludedAuditCategories.has(auditCategory.trim().toLowerCase());
+}
+
+/** Whether one message is eligible for classifier action based strictly on live Pegasus facts. */
+export function checkMessageEligibility(
+  auditCategory: string | null | undefined,
+  message: WhatsAppWindowMessage,
+): GuardrailResult {
+  if (isExcludedAuditCategory(auditCategory)) {
+    return {
+      ok: false,
+      code: "excluded_chat_category",
+      message: `Chat audit category '${auditCategory ?? ""}' is excluded from classifier writes.`,
+      messageIds: [message.messageId],
+    };
+  }
+  if (message.revoked) {
+    return {
+      ok: false,
+      code: "revoked_message",
+      message: `Message ${message.messageId} is revoked.`,
+      messageIds: [message.messageId],
+    };
+  }
+  if (message.linkedCaseIds.length > 0) {
+    return {
+      ok: false,
+      code: "already_linked",
+      message: `Message ${message.messageId} is already linked to a Case; never overwrite an existing link.`,
+      messageIds: [message.messageId],
+    };
+  }
+  if (message.endedCaseIds.length > 0) {
+    return {
+      ok: false,
+      code: "staff_unlinked",
+      message: `Message ${message.messageId} was unlinked by staff; never re-link or override a staff decision.`,
+      messageIds: [message.messageId],
+    };
+  }
+  if (message.triageDisposition !== "Undecided") {
+    return {
+      ok: false,
+      code: "already_marked",
+      message: `Message ${message.messageId} is already marked '${message.triageDisposition}'; never overwrite an existing decision.`,
+      messageIds: [message.messageId],
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Detects cancellation wording across non-revoked messages in a window.
+ * Per brief, the classifier must never act on cancellation wording (always abstain for staff).
+ */
+export function detectCancellationWording(
+  messages: readonly Pick<WhatsAppWindowMessage, "messageId" | "body" | "caption" | "quotedBody" | "revoked">[],
+): CancellationMatch {
+  const matchedMessageIds: string[] = [];
+  let matchedPhrase: string | null = null;
+
+  for (const message of messages) {
+    if (message.revoked) {
+      continue;
+    }
+    const fields = [message.body, message.caption, message.quotedBody];
+    let hitForMessage = false;
+    for (const field of fields) {
+      if (!field) {
+        continue;
+      }
+      for (const pattern of CancellationPatterns) {
+        const match = pattern.exec(field);
+        if (match !== null) {
+          if (matchedPhrase === null) {
+            matchedPhrase = match[0];
+          }
+          hitForMessage = true;
+          break;
+        }
+      }
+      if (hitForMessage) {
+        break;
+      }
+    }
+    if (hitForMessage) {
+      matchedMessageIds.push(message.messageId);
+    }
+  }
+
+  return {
+    matched: matchedMessageIds.length > 0,
+    matchedMessageIds,
+    matchedPhrase,
+  };
+}
+
+export function normalizeUniqueMessageIds(messageIds: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const raw of messageIds) {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(trimmed);
+    }
+  }
+  return unique;
+}
+
+export function checkWindowWriteMessages(
+  window: WhatsAppWindowDetail,
+  requestedIds: readonly string[],
+): GuardrailResult {
+  const ids = normalizeUniqueMessageIds(requestedIds);
+  if (ids.length === 0) {
+    return {
+      ok: false,
+      code: "empty_messages",
+      message: "At least one messageId is required.",
+    };
+  }
+  if (ids.length > MaximumWriteBatchMessages) {
+    return {
+      ok: false,
+      code: "too_many_messages",
+      message: `At most ${MaximumWriteBatchMessages} messages may be written in one call.`,
+    };
+  }
+  if (isExcludedAuditCategory(window.summary.auditCategory)) {
+    return {
+      ok: false,
+      code: "excluded_chat_category",
+      message: `Chat audit category '${window.summary.auditCategory ?? ""}' is excluded from classifier writes.`,
+      messageIds: ids,
+    };
+  }
+
+  const targetSet = new Set(window.summary.targetMessageIds.map((id) => id.toLowerCase()));
+  const byId = new Map(window.messages.map((item) => [item.messageId.toLowerCase(), item]));
+
+  for (const id of ids) {
+    const lower = id.toLowerCase();
+    const message = byId.get(lower);
+    if (!message) {
+      return {
+        ok: false,
+        code: "outside_batch",
+        message: `Message ${id} was not found in window ${window.summary.windowId}.`,
+        messageIds: [id],
+      };
+    }
+    const eligibility = checkMessageEligibility(window.summary.auditCategory, message);
+    if (!eligibility.ok) {
+      return eligibility;
+    }
+    if (!targetSet.has(lower)) {
+      return {
+        ok: false,
+        code: "outside_batch",
+        message: `Message ${id} is not an eligible target in window ${window.summary.windowId}.`,
+        messageIds: [id],
+      };
+    }
+  }
+
+  const cancellation = detectCancellationWording(window.messages);
+  if (cancellation.matched) {
+    return {
+      ok: false,
+      code: "cancellation_wording",
+      message: `Window ${window.summary.windowId} contains cancellation wording ('${cancellation.matchedPhrase ?? "cancel"}'); classifier must abstain for staff.`,
+      messageIds: ids,
+      ...(cancellation.matchedPhrase !== null ? { matchedPhrase: cancellation.matchedPhrase } : {}),
+    };
+  }
+
+  return { ok: true };
+}
+
+export function checkLinkCaseDestination(
+  caseId: string,
+  allowedCases: ReadonlyMap<string, WhatsAppCandidateCase>,
+): GuardrailResult {
+  const found = allowedCases.get(caseId.trim().toLowerCase());
+  if (!found) {
+    return {
+      ok: false,
+      code: "unknown_case",
+      message: `Case ${caseId} was not returned as a candidate or search result for this window.`,
+    };
+  }
+  if (found.archived) {
+    return {
+      ok: false,
+      code: "archived_case",
+      message: `Case ${found.caseReference} (${found.caseId}) is archived and cannot accept WhatsApp links.`,
+    };
+  }
+  return { ok: true };
+}
+
+export function checkMarkDecision(decision: string): decision is WhatsAppTriageDecision {
+  return decision === "NoCaseNeeded" || decision === "PrePegasusCase";
+}
+
+/**
+ * Deterministic caller idempotency key prefixed with 'mcp:' and bounded to <= 60 chars,
+ * matching Pegasus.Core.WhatsApp.LinkWhatsAppMessagesToCase.MaximumOperationKeyLength.
+ */
+export function buildOperationKey(
+  kind: "link" | "mark",
+  runId: string,
+  windowId: string,
+  messageIds: readonly string[],
+  target: string,
+): string {
+  const normalizedIds = [...normalizeUniqueMessageIds(messageIds)]
+    .map((id) => id.toLowerCase())
+    .sort();
+  const payload = JSON.stringify({ kind, runId, windowId, messageIds: normalizedIds, target: target.toLowerCase() });
+  const digest = createHash("sha256").update(payload).digest("hex").slice(0, 32);
+  return `mcp:wa-${kind}:${digest}`;
+}
+
+export function normalizeReason(reason: string): string {
+  const trimmed = reason.trim();
+  const prefixed = trimmed.startsWith("WhatsApp classifier:")
+    ? trimmed
+    : `WhatsApp classifier: ${trimmed}`;
+  return prefixed.length > MaximumReasonLength
+    ? prefixed.slice(0, MaximumReasonLength)
+    : prefixed;
+}

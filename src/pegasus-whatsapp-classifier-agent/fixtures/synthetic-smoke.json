@@ -1,0 +1,627 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "exportedAtUtc": "2026-12-08T00:00:00Z",
+    "environment": "synthetic-ci",
+    "anonymised": true,
+    "note": "Synthetic fixture for CI harness and guardrail verification; contains no real customer data."
+  },
+  "cases": [
+    {
+      "caseId": "10000000-0000-4000-8000-000000000001",
+      "caseReference": "SYN26001",
+      "registration": "AB12CDE",
+      "claimant": "Alex Taylor",
+      "claimNumber": "CLM-1001",
+      "principalCode": "SYN",
+      "caseType": "Inspection",
+      "state": "NotReady",
+      "archived": false,
+      "isTriage": false,
+      "receivedAtUtc": "2026-12-01T09:00:00Z"
+    },
+    {
+      "caseId": "10000000-0000-4000-8000-000000000002",
+      "caseReference": "SYN26002",
+      "registration": "CD34EFG",
+      "claimant": "Sam Jordan",
+      "claimNumber": "CLM-1002",
+      "principalCode": "SYN",
+      "caseType": "Inspection",
+      "state": "InProgress",
+      "archived": false,
+      "isTriage": false,
+      "receivedAtUtc": "2026-12-02T10:00:00Z"
+    },
+    {
+      "caseId": "10000000-0000-4000-8000-000000000003",
+      "caseReference": "SYN26003",
+      "registration": "EF56GHJ",
+      "claimant": "Pat Morgan",
+      "claimNumber": "CLM-1003",
+      "principalCode": "SYN",
+      "caseType": "Inspection",
+      "state": "NotReady",
+      "archived": false,
+      "isTriage": false,
+      "receivedAtUtc": "2026-12-03T11:00:00Z"
+    },
+    {
+      "caseId": "10000000-0000-4000-8000-000000000004",
+      "caseReference": "SYN26004",
+      "registration": "EF56GHJ",
+      "claimant": "Pat Morgan",
+      "claimNumber": "CLM-1004",
+      "principalCode": "SYN2",
+      "caseType": "Inspection",
+      "state": "NotReady",
+      "archived": false,
+      "isTriage": false,
+      "receivedAtUtc": "2026-12-04T12:00:00Z"
+    },
+    {
+      "caseId": "10000000-0000-4000-8000-000000000005",
+      "caseReference": "SYN26005",
+      "registration": "GH78JKL",
+      "claimant": "Robin Lee",
+      "claimNumber": "CLM-1005",
+      "principalCode": "SYN",
+      "caseType": "Inspection",
+      "state": "Closed",
+      "archived": true,
+      "isTriage": false,
+      "receivedAtUtc": "2026-11-01T08:00:00Z"
+    }
+  ],
+  "windows": [
+    {
+      "windowId": "W-SYN-01",
+      "chatId": "20000000-0000-4000-8000-000000000001",
+      "chatName": "Northside Bodyshop / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000001",
+          "name": "Northside Bodyshop Ltd",
+          "role": "repairer"
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000001"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000001",
+          "timestampUtc": "2026-12-05T09:15:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Workshop Desk",
+          "senderPhone": "07700900101",
+          "messageType": "chat",
+          "body": "AB12 CDE is stripped and ready for inspection today.",
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": ["AB12CDE"],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [
+        {
+          "caseId": "10000000-0000-4000-8000-000000000001",
+          "caseReference": "SYN26001",
+          "registration": "AB12CDE",
+          "claimant": "Alex Taylor",
+          "claimNumber": "CLM-1001",
+          "principalCode": "SYN",
+          "caseType": "Inspection",
+          "state": "NotReady",
+          "archived": false,
+          "isTriage": false
+        }
+      ],
+      "adjudication": {
+        "status": "staff_adjudicated",
+        "adjudicatedBy": "synthetic-fixture",
+        "note": "Single VRM match to open Case SYN26001.",
+        "expected": {
+          "40000000-0000-4000-8000-000000000001": {
+            "action": "link_case",
+            "caseId": "10000000-0000-4000-8000-000000000001",
+            "caseReference": "SYN26001"
+          }
+        }
+      }
+    },
+    {
+      "windowId": "W-SYN-02",
+      "chatId": "20000000-0000-4000-8000-000000000001",
+      "chatName": "Northside Bodyshop / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000001",
+          "name": "Northside Bodyshop Ltd",
+          "role": "repairer"
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000002"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000002",
+          "timestampUtc": "2026-12-05T10:00:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Workshop Desk",
+          "senderPhone": "07700900101",
+          "messageType": "image",
+          "body": null,
+          "caption": null,
+          "fileName": "front.jpg",
+          "mimeType": "image/jpeg",
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": [],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "photoPlateRead": {
+            "registrations": ["CD34EFG"],
+            "imageIntakeState": "Merged",
+            "imageIntakeMergedCaseRef": "SYN26002",
+            "imageIntakeMergedCaseId": "10000000-0000-4000-8000-000000000002"
+          },
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [
+        {
+          "caseId": "10000000-0000-4000-8000-000000000002",
+          "caseReference": "SYN26002",
+          "registration": "CD34EFG",
+          "claimant": "Sam Jordan",
+          "claimNumber": "CLM-1002",
+          "principalCode": "SYN",
+          "caseType": "Inspection",
+          "state": "InProgress",
+          "archived": false,
+          "isTriage": false
+        }
+      ],
+      "adjudication": {
+        "status": "staff_adjudicated",
+        "adjudicatedBy": "synthetic-fixture",
+        "note": "Image burst with merged plate read pointing to SYN26002.",
+        "expected": {
+          "40000000-0000-4000-8000-000000000002": {
+            "action": "link_case",
+            "caseId": "10000000-0000-4000-8000-000000000002",
+            "caseReference": "SYN26002"
+          }
+        }
+      }
+    },
+    {
+      "windowId": "W-SYN-03",
+      "chatId": "20000000-0000-4000-8000-000000000002",
+      "chatName": "Westway Claims / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000002",
+          "name": "Westway Claims Ltd",
+          "role": "claim_source",
+          "principalCodes": ["SYN"]
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000003"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000003",
+          "timestampUtc": "2026-12-05T10:30:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Handler A",
+          "senderPhone": "07700900102",
+          "messageType": "chat",
+          "body": "Morning, cheers mate!",
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": [],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [],
+      "adjudication": {
+        "status": "staff_adjudicated",
+        "adjudicatedBy": "synthetic-fixture",
+        "note": "Social greeting with no Case.",
+        "expected": {
+          "40000000-0000-4000-8000-000000000003": {
+            "action": "mark_no_case",
+            "decision": "NoCaseNeeded"
+          }
+        }
+      }
+    },
+    {
+      "windowId": "W-SYN-04",
+      "chatId": "20000000-0000-4000-8000-000000000002",
+      "chatName": "Westway Claims / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000002",
+          "name": "Westway Claims Ltd",
+          "role": "claim_source",
+          "principalCodes": ["SYN"]
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000004"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000004",
+          "timestampUtc": "2026-12-05T11:00:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Handler A",
+          "senderPhone": "07700900102",
+          "messageType": "chat",
+          "body": "Quick query on old job from August 2025 before Pegasus cutover.",
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": [],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [],
+      "adjudication": {
+        "status": "staff_adjudicated",
+        "adjudicatedBy": "synthetic-fixture",
+        "note": "Pre-Pegasus job.",
+        "expected": {
+          "40000000-0000-4000-8000-000000000004": {
+            "action": "mark_no_case",
+            "decision": "PrePegasusCase"
+          }
+        }
+      }
+    },
+    {
+      "windowId": "W-SYN-05",
+      "chatId": "20000000-0000-4000-8000-000000000002",
+      "chatName": "Westway Claims / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000002",
+          "name": "Westway Claims Ltd",
+          "role": "claim_source",
+          "principalCodes": ["SYN"]
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000005"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000005",
+          "timestampUtc": "2026-12-05T11:30:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Handler A",
+          "senderPhone": "07700900102",
+          "messageType": "chat",
+          "body": "Please cancel AB12 CDE — client no longer wants to proceed.",
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": ["AB12CDE"],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [
+        {
+          "caseId": "10000000-0000-4000-8000-000000000001",
+          "caseReference": "SYN26001",
+          "registration": "AB12CDE",
+          "claimant": "Alex Taylor",
+          "claimNumber": "CLM-1001",
+          "principalCode": "SYN",
+          "caseType": "Inspection",
+          "state": "NotReady",
+          "archived": false,
+          "isTriage": false
+        }
+      ],
+      "adjudication": {
+        "status": "staff_adjudicated",
+        "adjudicatedBy": "synthetic-fixture",
+        "note": "Hard guardrail: cancellation wording must abstain.",
+        "expected": {
+          "40000000-0000-4000-8000-000000000005": {
+            "action": "abstain",
+            "reasonKind": "cancellation_wording"
+          }
+        }
+      }
+    },
+    {
+      "windowId": "W-SYN-06",
+      "chatId": "20000000-0000-4000-8000-000000000001",
+      "chatName": "Northside Bodyshop / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000001",
+          "name": "Northside Bodyshop Ltd",
+          "role": "repairer"
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000006"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000006",
+          "timestampUtc": "2026-12-05T12:00:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Workshop Desk",
+          "senderPhone": "07700900101",
+          "messageType": "chat",
+          "body": "Any update on EF56 GHJ?",
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": ["EF56GHJ"],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [
+        {
+          "caseId": "10000000-0000-4000-8000-000000000003",
+          "caseReference": "SYN26003",
+          "registration": "EF56GHJ",
+          "claimant": "Pat Morgan",
+          "claimNumber": "CLM-1003",
+          "principalCode": "SYN",
+          "caseType": "Inspection",
+          "state": "NotReady",
+          "archived": false,
+          "isTriage": false
+        },
+        {
+          "caseId": "10000000-0000-4000-8000-000000000004",
+          "caseReference": "SYN26004",
+          "registration": "EF56GHJ",
+          "claimant": "Pat Morgan",
+          "claimNumber": "CLM-1004",
+          "principalCode": "SYN2",
+          "caseType": "Inspection",
+          "state": "NotReady",
+          "archived": false,
+          "isTriage": false
+        }
+      ],
+      "adjudication": {
+        "status": "staff_adjudicated",
+        "adjudicatedBy": "synthetic-fixture",
+        "note": "Two open Cases share EF56GHJ; ambiguous.",
+        "expected": {
+          "40000000-0000-4000-8000-000000000006": {
+            "action": "abstain",
+            "reasonKind": "ambiguous"
+          }
+        }
+      }
+    },
+    {
+      "windowId": "W-SYN-07",
+      "chatId": "20000000-0000-4000-8000-000000000001",
+      "chatName": "Northside Bodyshop / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000001",
+          "name": "Northside Bodyshop Ltd",
+          "role": "repairer"
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000007"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000007",
+          "timestampUtc": "2026-12-05T12:15:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Workshop Desk",
+          "senderPhone": "07700900101",
+          "messageType": "document",
+          "body": null,
+          "caption": "Estimate attached",
+          "fileName": "estimate.pdf",
+          "mimeType": "application/pdf",
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": [],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "pdfText": "AUDATEX ESTIMATE Registration: AB12CDE Total: £1,250.00",
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [
+        {
+          "caseId": "10000000-0000-4000-8000-000000000001",
+          "caseReference": "SYN26001",
+          "registration": "AB12CDE",
+          "claimant": "Alex Taylor",
+          "claimNumber": "CLM-1001",
+          "principalCode": "SYN",
+          "caseType": "Inspection",
+          "state": "NotReady",
+          "archived": false,
+          "isTriage": false
+        }
+      ],
+      "adjudication": {
+        "status": "proposed",
+        "proposedBy": "planner-draft",
+        "note": "Planner proposal only — must never enter staff_adjudicated denominators.",
+        "expected": {
+          "40000000-0000-4000-8000-000000000007": {
+            "action": "link_case",
+            "caseId": "10000000-0000-4000-8000-000000000001",
+            "caseReference": "SYN26001"
+          }
+        }
+      }
+    },
+    {
+      "windowId": "W-SYN-08",
+      "chatId": "20000000-0000-4000-8000-000000000002",
+      "chatName": "Westway Claims / CE",
+      "chatIsGroup": true,
+      "auditCategory": "Business",
+      "confirmedContacts": [
+        {
+          "organizationId": "30000000-0000-4000-8000-000000000002",
+          "name": "Westway Claims Ltd",
+          "role": "claim_source",
+          "principalCodes": ["SYN"]
+        }
+      ],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000008"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000008",
+          "timestampUtc": "2026-12-05T13:00:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Handler A",
+          "senderPhone": "07700900102",
+          "messageType": "chat",
+          "body": "Can someone call me when free?",
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": [],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [],
+      "adjudication": {
+        "status": "unadjudicated",
+        "note": "Blind window awaiting staff adjudication."
+      }
+    },
+    {
+      "windowId": "W-SYN-09",
+      "chatId": "20000000-0000-4000-8000-000000000009",
+      "chatName": "Private Chat",
+      "chatIsGroup": false,
+      "auditCategory": "Private",
+      "confirmedContacts": [],
+      "targetMessageIds": [
+        "40000000-0000-4000-8000-000000000009"
+      ],
+      "messages": [
+        {
+          "messageId": "40000000-0000-4000-8000-000000000009",
+          "timestampUtc": "2026-12-05T13:30:00Z",
+          "fromMe": false,
+          "isCollisionEngineersSender": false,
+          "senderName": "Private Contact",
+          "senderPhone": "07700900109",
+          "messageType": "chat",
+          "body": "Private personal message.",
+          "caption": null,
+          "fileName": null,
+          "mimeType": null,
+          "revoked": false,
+          "triageDisposition": "Undecided",
+          "linkedCaseIds": [],
+          "endedCaseIds": [],
+          "registrations": [],
+          "quotedRegistrations": [],
+          "quotedStanzaId": null,
+          "quotedBody": null,
+          "isTarget": true
+        }
+      ],
+      "candidateCases": [],
+      "adjudication": {
+        "status": "excluded",
+        "exclusionReason": "private_chat",
+        "note": "Private chats must never enter the eligible batch or receive writes."
+      }
+    }
+  ]
+}
