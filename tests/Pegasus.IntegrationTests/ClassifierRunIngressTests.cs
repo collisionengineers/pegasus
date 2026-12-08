@@ -149,7 +149,8 @@ public sealed class ClassifierRunIngressTests
 
         using (var unknown = await PostMcpAsync(client, whatsappOnly, ToolCallPayload(3, Tool, Open(runId, key, "phone"))))
         {
-            Assert.Contains("'source' must be mail or whatsapp.", await ReadErrorTextAsync(unknown), StringComparison.Ordinal);
+            // The result is read as raw JSON, whose apostrophes are escaped.
+            Assert.Contains("\\u0027source\\u0027 must be mail or whatsapp.", await ReadErrorTextAsync(unknown), StringComparison.Ordinal);
         }
 
         Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ClassifierRuns"));
