@@ -171,7 +171,6 @@ public sealed class WhatsAppReadsPersistenceTests
             }
             foreach (var caseId in decoys)
             {
-                context.Add(new CaseWorkEntity { Id = caseId, CaseId = caseId, Kind = CaseWorkKinds.Primary, CreatedAtUtc = At });
                 var snapshot = new CaseDataSnapshotEntity
                 {
                     WorkId = caseId, CompletenessPolicyKey = "test", CompletenessPolicyVersion = 1,
