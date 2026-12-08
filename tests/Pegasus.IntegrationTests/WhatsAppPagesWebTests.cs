@@ -1367,7 +1367,16 @@ public sealed class WhatsAppPagesWebTests
 
     private static WebApplicationFactory<Program> ConfiguredPagesFactory(IntakeWebApplicationFactory factory) =>
         factory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
+
+    /// <summary>Three configured readers, as the office will have; their ids are the keys of <c>WhatsApp:Readers</c>.</summary>
+    private static WebApplicationFactory<Program> ThreeReadersPagesFactory(IntakeWebApplicationFactory factory) =>
+        factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token");
+            builder.UseSetting("WhatsApp:Readers:office2:Token", "test-whatsapp-pages-token-2");
+            builder.UseSetting("WhatsApp:Readers:office3:Token", "test-whatsapp-pages-token-3");
+        });
 
     /// <summary>
     /// Two messages of the business chat: one Collision Engineers sent (read,
@@ -1524,18 +1533,44 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
-    public async Task TheCaseTabShowsTheReaderStateOnlyWhenNoReaderIsCurrent()
+    public async Task TheCaseTabShowsAReaderStateOnlyWhenNoConfiguredReaderIsCurrent()
     {
         using var baseFactory = new IntakeWebApplicationFactory();
-        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var factory = ThreeReadersPagesFactory(baseFactory);
         using var client = IntakeWebDriver.CreateClient(factory);
         var (inspectionId, _, _, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
-        IWhatsAppBridgeStates bridge;
+        IDbContextFactory<PegasusDbContext> dbFactory;
         DateTimeOffset now;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            bridge = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
+            dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
             now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
+        }
+
+        // One reader's row, written directly: the store never moves a heartbeat back,
+        // and a reader that goes silent is what these states need.
+        async Task Report(string reader, bool running, int faults, DateTimeOffset heartbeat)
+        {
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var entity = await context.Set<WhatsAppBridgeStateEntity>().SingleOrDefaultAsync(item => item.Id == reader);
+            entity ??= new WhatsAppBridgeStateEntity { Id = reader };
+            entity.HostMachineName = reader.ToUpperInvariant();
+            entity.LastHeartbeatUtc = heartbeat;
+            entity.WhatsAppProcessRunning = running;
+            entity.LoadedKeyCount = 1;
+            entity.DecryptionFailureCount = faults;
+            entity.LastFailureCode = faults > 0 ? WhatsAppBridgeHealthPolicy.DecryptFailureCode : null;
+            if (entity.LastSuccessfulBatchUtc is null)
+            {
+                entity.LastSuccessfulBatchUtc = heartbeat;
+            }
+
+            if (context.Entry(entity).State == EntityState.Detached)
+            {
+                context.Add(entity);
+            }
+
+            await context.SaveChangesAsync();
         }
 
         async Task<string> TabAsync()
@@ -1545,26 +1580,38 @@ public sealed class WhatsAppPagesWebTests
             return await tab.Content.ReadAsStringAsync();
         }
 
-        // Never reported: the tab says so with Integrations' words.
+        // No reader has reported: the tab says so with Integrations' words.
         var never = await TabAsync();
         Assert.Contains("data-case-wa-reader", never, StringComparison.Ordinal);
         Assert.Contains("No recorded activity", never, StringComparison.Ordinal);
 
-        // A reader that reported now: nothing is shown.
-        await bridge.RecordAsync(new WhatsAppBridgeHealthReport("OFFICE-PC", true, 1, 0, 0, 0, 0, null, false, now, 1), true, now, CancellationToken.None);
+        // One of three readers is current while another is silent and a third has Desktop closed: nothing is shown.
+        await Report("alex", true, 0, now);
+        await Report("office2", true, 0, now.AddMinutes(-10));
+        await Report("office3", false, 0, now);
         Assert.DoesNotContain("data-case-wa-reader", await TabAsync(), StringComparison.Ordinal);
 
-        // Silent for ten minutes, or Desktop closed: shown again.
-        await bridge.RecordAsync(new WhatsAppBridgeHealthReport("OFFICE-PC", true, 1, 0, 0, 0, 0, null, false, now, 1), false, now.AddMinutes(-10), CancellationToken.None);
-        var stale = await TabAsync();
-        Assert.Contains("data-case-wa-reader", stale, StringComparison.Ordinal);
-        Assert.Contains("WhatsApp connection stale", stale, StringComparison.Ordinal);
-        await bridge.RecordAsync(new WhatsAppBridgeHealthReport("OFFICE-PC", false, 1, 0, 0, 0, 0, null, false, now, 1), true, now, CancellationToken.None);
+        // Another reader becomes the current one: still nothing.
+        await Report("alex", true, 0, now.AddMinutes(-10));
+        await Report("office2", true, 0, now);
+        Assert.DoesNotContain("data-case-wa-reader", await TabAsync(), StringComparison.Ordinal);
+        // None current, one failed: the failed reader's state is shown.
+        await Report("office2", false, 0, now);
+        await Report("office3", true, 1, now);
+        var failed = await TabAsync();
+        Assert.Contains("data-case-wa-reader", failed, StringComparison.Ordinal);
+        Assert.Contains("Failed", failed, StringComparison.Ordinal);
+        Assert.Contains("Could not read 1", failed, StringComparison.Ordinal);
+
+        // None current, none failed: the reader that reported last says why it is not current.
+        await Report("office3", true, 0, now.AddMinutes(-10));
         Assert.Contains("WhatsApp Desktop closed", await TabAsync(), StringComparison.Ordinal);
+        await Report("office2", true, 0, now.AddMinutes(-10));
+        Assert.Contains("WhatsApp connection stale", await TabAsync(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task WithNoBridgeTokenTheCasePageReadsNothingOfWhatsApp()
+    public async Task WithNoConfiguredReaderTheCasePageReadsNothingOfWhatsApp()
     {
         var counter = new SqlStatementCounter();
         using var factory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: counter);

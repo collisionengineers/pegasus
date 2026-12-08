@@ -222,8 +222,11 @@ public sealed partial class DetailsModel
         // One current reader is current (the lead's ruling of 8 December 2026);
         // the tab shows the reader's state, as a notice, only when none is.
         var nowUtc = clock.GetUtcNow();
-        var bridgeState = bridgeStates is null ? null : await bridgeStates.GetAsync(cancellationToken);
-        var readerHealth = WhatsAppBridgeHealthPolicy.State(bridgeState, nowUtc);
+        IReadOnlyList<WhatsAppBridgeState> recorded = bridgeStates is null ? [] : await bridgeStates.ListAsync(cancellationToken);
+        IReadOnlyList<string> configuredReaderIds = whatsAppBridge is null ? [] : whatsAppBridge.Directory.ReaderIds;
+        var readers = WhatsAppBridgeHealthPolicy.ResolveReaders(configuredReaderIds, recorded, nowUtc);
+        var primary = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(readers);
+        var readerHealth = primary?.Assessment.State ?? ServiceHealthState.Configured;
         var readerIsCurrent = readerHealth == ServiceHealthState.Current;
 
         var view = new CaseWhatsAppTabView(
@@ -254,7 +257,7 @@ public sealed partial class DetailsModel
             oldestId,
             details.Receipts,
             details.ChatContacts,
-            readerIsCurrent ? null : OperatorLabels.WhatsApp.HealthSummary(bridgeState, nowUtc),
+            readerIsCurrent ? null : OperatorLabels.WhatsApp.HealthSummary(primary?.State, nowUtc),
             readerIsCurrent ? null : OperatorLabels.WhatsApp.HealthNotice(readerHealth));
 
         return Partial("Cases/Shared/_CaseWhatsApp", view);
