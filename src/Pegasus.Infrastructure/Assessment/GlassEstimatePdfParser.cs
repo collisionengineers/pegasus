@@ -191,6 +191,7 @@ internal static class GlassEstimatePdfParser
         private bool emptyEstimate;
         private bool emptyAdditionalFields;
         private bool emptyPartIndex;
+        private decimal? sundryItems;
         private decimal? totalHours, totalLabour, totalMaterial, net, vat, vatPercent, gross, partsTotal;
         private string? positionDescription;
         private string? positionCodes;
@@ -441,6 +442,14 @@ internal static class GlassEstimatePdfParser
             else if (text.StartsWith("Total Labour ", StringComparison.Ordinal))
             { RequireUnset(totalHours); totalHours = AmountCell(row, 340, 413, true); totalLabour = LastAmount(row); }
             else if (text.StartsWith("Total Material ", StringComparison.Ordinal)) { RequireUnset(totalMaterial); totalMaterial = LastAmount(row); }
+            else if (text.StartsWith("Sundry items ", StringComparison.Ordinal))
+            {
+                if (sundryItems is not null) throw Reject("A Sundry items summary row is repeated");
+                if (!HasSundryPercentage(text) || Cell(row, 225, 483).Length != 0)
+                    throw Reject("An unknown summary row was found");
+                sundryItems = AmountCell(row, 483, 580)
+                    ?? throw Reject("The Sundry items row has no readable material amount");
+            }
             else if (text.StartsWith("Repair costs excl. VAT ", StringComparison.Ordinal)) { RequireUnset(net); net = LastAmount(row); }
             else if (text.StartsWith("VAT (", StringComparison.Ordinal))
             {
@@ -702,7 +711,8 @@ internal static class GlassEstimatePdfParser
                         Net: 0m, Vat: 0m, Gross: 0m), vin, LabourRate: null);
             }
             if (registration is null || vin is null || date is null || database is null || unitDivisor is not { } divisor || !pounds
-                || rows.Count is 0 or > AssessmentPolicy.MaximumEstimateLines || section != Section.End
+                || rows.Count == 0 || rows.Count + (sundryItems is > 0m ? 1 : 0) > AssessmentPolicy.MaximumEstimateLines
+                || section != Section.End
                 || !totals.ContainsKey(Section.Paint) || !totals.Keys.Any(IsOperationSection))
                 throw Reject("The source identity, units or complete tables are missing");
 
@@ -741,7 +751,8 @@ internal static class GlassEstimatePdfParser
                 ? decimal.Round(operationHours / divisor * onlyRate, 2, MidpointRounding.AwayFromZero) + additionalLabour
                 : null;
             if (totalHours is null || totalLabour is null || totalMaterial is null || net is null || vat is null || vatPercent is null || gross is null
-                || operationHours != totalHours || labour != totalLabour && roundedLabour != totalLabour || material != totalMaterial
+                || operationHours != totalHours || labour != totalLabour && roundedLabour != totalLabour
+                || material + (sundryItems ?? 0m) != totalMaterial
                 || totalLabour + totalMaterial != net || net + vat != gross
                 || decimal.Round(net.Value * vatPercent.Value / 100, 2, MidpointRounding.AwayFromZero) != vat)
                 throw Reject("The document's printed totals do not reconcile");
@@ -750,9 +761,18 @@ internal static class GlassEstimatePdfParser
             JoinParts();
             // Rows the appendix does not name (included work, paint) keep every line they printed.
             foreach (var item in rows) item.Settle(item.Wrapped.Count);
+            List<EstimateLineInput> lines = [.. rows.Select(ToLine)];
+            if (sundryItems is > 0m)
+            {
+                lines.Add(new(
+                    "new_part", GuideCode: null, Description: "Sundry items",
+                    WorkUnits: null, Price: sundryItems.Value, Unpriced: false,
+                    PartNumber: null, Betterment: null, EvidenceLabel: "case", Justification: null,
+                    SourceRowIdentity: "summary:sundry"));
+            }
             var bodyHours = SummaryHoursOf(Section.Body); var auxiliaryHours = SummaryHoursOf(Section.Auxiliary);
             var identity = string.Join(' ', new[] { registration, vin, date, database }.Where(part => !string.IsNullOrEmpty(part)));
-            return new(identity, rows.Select(ToLine).ToArray(), GlassEstimateXmlParser.ProviderName,
+            return new(identity, lines, GlassEstimateXmlParser.ProviderName,
                 RepairSpecificationSourceRoute.Glasses, new(Parts: partsTotal,
                     PanelWorkUnits: bodyHours is null && auxiliaryHours is null ? null : InHours((bodyHours ?? 0) + (auxiliaryHours ?? 0)),
                     PaintWorkUnits: InHours(SummaryHoursOf(Section.Paint)), Materials: totalMaterial - partsTotal,
@@ -861,4 +881,16 @@ internal static class GlassEstimatePdfParser
         if (refValue is not null) throw Reject("A printed total is repeated");
     }
     private static EstimateParseRejectedException Reject(string reason) => new($"{reason}; nothing was imported.");
+
+    private static bool HasSundryPercentage(string text)
+    {
+        if (!text.StartsWith("Sundry items (", StringComparison.Ordinal)) return false;
+        var open = text.IndexOf('(');
+        var close = open < 0 ? -1 : text.IndexOf(')', open + 1);
+        if (close <= open) return false;
+        var percentage = text[(open + 1)..close].Trim();
+        return percentage.EndsWith('%')
+            && decimal.TryParse(percentage[..^1].Trim(), NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out _);
+    }
 }

@@ -269,6 +269,10 @@ Both routes land the same spec.
   does the same, 60 being the hour.
 - Parts and position appendices are evidence for existing rows, never extra
   charges. Repeated charges and clipped text stay as printed.
+- A `Sundry items (N %)` Summary row contributes its printed amount to the
+  material-total reconciliation. An amount above zero becomes one parts line
+  named `Sundry items`; zero adds no line. A repeated row, unreadable amount or
+  material total that does not reconcile refuses the sheet.
 - Whole-row, section and document reconciliation is required. Section labour
   must equal the printed rate × section hours, and the Body and Paint rates
   must agree. Additional costs prints no rate, so its labour is checked at the
