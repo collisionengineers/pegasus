@@ -36,7 +36,7 @@ public sealed class AutomationFileContentScanTests
         var continuation = "Pages from 2 were not included; call again with fromPage=2. Fetch contentUrl with this bearer token.";
         var exactBudget = Encoding.UTF8.GetByteCount(header)
             + Encoding.UTF8.GetByteCount(firstPage)
-            + Base64Length(firstImage.Data.Length)
+            + firstImage.Data.Length
             + Encoding.UTF8.GetByteCount(continuation);
 
         var bounded = await DeliverAsync(new PageReader(
@@ -165,6 +165,7 @@ public sealed class AutomationFileContentScanTests
             contentUrlAvailable: false);
 
         Assert.Equal(exactBudget, EncodedSize(result.Blocks));
+        Assert.True(result.ContentIncluded);
         Assert.Contains("fromPage=1", result.Notice, StringComparison.Ordinal);
         Assert.DoesNotContain("contentUrl", result.Notice, StringComparison.Ordinal);
     }
@@ -173,7 +174,8 @@ public sealed class AutomationFileContentScanTests
     public async Task OneByteBelowTheHeaderAndContinuationBoundaryIsWithheldForBothSingleDownloadForms()
     {
         var documentReader = new PageReader(
-            new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false));
+            new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
+            new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false));
         var documentFull = await DeliverAsync(documentReader, 100_000);
         var documentHeader = Assert.IsType<TextContentBlock>(documentFull.Blocks[0]).Text;
         const string documentContinuation = "Pages from 1 were not included; call again with fromPage=1. Fetch contentUrl with this bearer token.";
@@ -181,8 +183,14 @@ public sealed class AutomationFileContentScanTests
             + Encoding.UTF8.GetByteCount(documentContinuation);
         var documentLimit = documentBoundary - 1;
 
+        // The header is H bytes and both page notices are 100 ASCII bytes. At H+99,
+        // page 1 reserves the 100-byte page-2 notice, leaving -1 bytes for its
+        // 57-byte heading and 8-byte base64 image; the final page-1 notice also
+        // makes the header-plus-notice response one byte too large.
         var document = await DeliverAsync(
-            new PageReader(new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false)),
+            new PageReader(
+                new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
+                new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false)),
             documentLimit);
 
         Assert.False(document.ContentIncluded);
@@ -213,6 +221,10 @@ public sealed class AutomationFileContentScanTests
         var whatsappBoundary = Encoding.UTF8.GetByteCount(whatsappHeader)
             + Encoding.UTF8.GetByteCount(whatsappContinuation);
         var whatsappLimit = whatsappBoundary - 1;
+        // The header is H bytes; the notice is 59 bytes. At H+58, the 57-byte
+        // page heading leaves 1 byte for the image, whose already-base64 Data is
+        // 8 bytes (6 raw bytes). It cannot fit, and H+59 for the notice is one
+        // byte over the limit, so the result must use the no-URL withheld form.
         var whatsapp = await AutomationFileContent.DeliverAsync(
             new PageImageRenderer(),
             new PageReader(new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false)),
@@ -261,11 +273,9 @@ public sealed class AutomationFileContentScanTests
     private static int EncodedSize(IEnumerable<ContentBlock> blocks) => blocks.Sum(block => block switch
     {
         TextContentBlock text => Encoding.UTF8.GetByteCount(text.Text),
-        ImageContentBlock image => Base64Length(image.Data.Length),
+        ImageContentBlock image => image.Data.Length,
         _ => 0
     });
-
-    private static int Base64Length(int contentLength) => (contentLength + 2) / 3 * 4;
 
     private sealed class PageReader(params PdfPageText[] pages) : IExtractPdfPageText
     {
