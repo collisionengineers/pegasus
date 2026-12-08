@@ -376,6 +376,29 @@ public sealed class AssessmentReportProjectionTests
         Assert.Equal("tbc", snapshot.Vehicle.MileageSource);
     }
 
+    [Fact]
+    public void LookupAndDocumentMileageUnitsPrintTheSameCanonicalSentence()
+    {
+        var input = ReadyInput();
+        var lookupSnapshot = AssessmentReportProjection.Project(input with
+        {
+            Assessment = input.Assessment with
+            {
+                CaseOwned = input.Assessment.CaseOwned with { MileageUnit = "Miles", MileageSource = "online_data" }
+            }
+        }).Snapshot!;
+        var documentSnapshot = AssessmentReportProjection.Project(input with
+        {
+            Assessment = input.Assessment with
+            {
+                CaseOwned = input.Assessment.CaseOwned with { MileageUnit = "miles", MileageSource = "principal" }
+            }
+        }).Snapshot!;
+
+        Assert.Equal("80,000 miles", lookupSnapshot.Vehicle.MileageDescription);
+        Assert.Equal(lookupSnapshot.Vehicle.MileageDescription, documentSnapshot.Vehicle.MileageDescription);
+    }
+
     /// <summary>
     /// "Engineer's Value applied." is what the Case save records when a
     /// calculated value is applied. It is a message for the screen, in neither

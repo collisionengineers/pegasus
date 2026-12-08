@@ -346,7 +346,7 @@ public sealed class EfCaseAcceptanceStore(
                             ? new DateTimeOffset(reportDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
                             : receipt.ReceivedAtUtc,
                         reportReading.Registration, ArrivedWithInstruction: true,
-                        OriginalUnitText: reportReading.CandidateMileageUnit ?? reportReading.MileageUnit, RecordedAtUtc: acceptedAtUtc,
+                        RecordedAtUtc: acceptedAtUtc,
                         Qualifier: DocumentMileage.Qualifier(reportMileage, reportReading.MileageRawText, reportReading.MileageNotReading),
                         RawText: reportReading.MileageRawText, ReaderVersion: reportReading.MileageReaderVersion), cancellationToken);
             }

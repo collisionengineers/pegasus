@@ -180,9 +180,12 @@ public sealed class CaseDataOperationsTests
 
         var normalized = CaseDataPolicy.Normalize(
             new(VehicleMileage: 72_850, VehicleMileageUnit: " miles "));
+        var normalizedUppercase = CaseDataPolicy.Normalize(
+            new(VehicleMileage: 72_850, VehicleMileageUnit: "MILES"));
 
         Assert.Equal(72_850, normalized.VehicleMileage);
         Assert.Equal("miles", normalized.VehicleMileageUnit);
+        Assert.Equal("miles", normalizedUppercase.VehicleMileageUnit);
     }
 
     [Fact]

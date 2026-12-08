@@ -486,7 +486,8 @@ internal static class CaseDataSnapshotFactory
         var mileagePicked = mileageField?.PickedCandidate is not null;
         if (!mileagePicked)
         {
-            AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, draft.VehicleMileageUnit);
+            AddExtractedValue(snapshot, receipt, fields, CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text,
+                NormalizeMileageUnit(draft.VehicleMileageUnit));
         }
 
         var addressField = fields.SingleOrDefault(
@@ -542,6 +543,9 @@ internal static class CaseDataSnapshotFactory
                 printedUnit);
         }
     }
+
+    private static string? NormalizeMileageUnit(string? value) =>
+        CaseOdometer.TryParseUnit(value, out var unit) ? CaseOdometer.Format(unit) : value;
 
     /// <summary>
     /// The new Case's Inspection date: the date a person typed while creating

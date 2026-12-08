@@ -20,7 +20,6 @@ internal sealed record WorkMileageOffer(
     DateTimeOffset ObservedAtUtc,
     string? Registration,
     bool ArrivedWithInstruction = false,
-    string? OriginalUnitText = null,
     DateTimeOffset? RecordedAtUtc = null,
     MileageCandidateQualifier Qualifier = MileageCandidateQualifier.Reading,
     string? RawText = null,
@@ -81,6 +80,8 @@ internal static class WorkMileageWriter
         {
             return false;
         }
+
+        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(fields);
 
         var registration = EfVehicleWorkflowStore.CurrentRegistration(
             fields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -316,7 +317,7 @@ internal static class WorkMileageWriter
                 });
                 offer = offer with
                 {
-                    Value = chosen.Value, Unit = chosen.Unit, OriginalUnitText = null,
+                    Value = chosen.Value, Unit = chosen.Unit,
                     SourceKind = retained.DataSourceKind, SourceIdentity = retained.SourceIdentity,
                     SourceLabel = retained.DataSourceLabel, PolicyKey = retained.PolicyKey, PolicyVersion = retained.PolicyVersion
                 };
@@ -353,8 +354,9 @@ internal static class WorkMileageWriter
         }
 
         Set(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, offer.Value!.Value.ToString(CultureInfo.InvariantCulture));
-        Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, offer.OriginalUnitText ?? offer.Unit!.Value.ToString());
-        return true;
+        Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, FormatUnit(offer.Unit!.Value));
+        return CaseReportFreshness.ClassifyVehicle(
+            beforeVehicle, EfVehicleLookupWorkStore.ReportVehicleDependencies(fields)).IsStale;
 
         void ClearSystem(string name, string type)
         {
@@ -432,6 +434,13 @@ internal static class WorkMileageWriter
             fact.PolicyVersion = offer.PolicyVersion;
         }
     }
+
+    internal static string FormatUnit(VehicleMileageUnit unit) => unit switch
+    {
+        VehicleMileageUnit.Miles => CaseOdometer.Format(CaseOdometerUnit.Miles),
+        VehicleMileageUnit.Kilometres => CaseOdometer.Format(CaseOdometerUnit.Kilometres),
+        _ => throw new ArgumentOutOfRangeException(nameof(unit), "The mileage unit is invalid.")
+    };
 
     internal static async Task<bool> ReconsiderAsync(
         PegasusDbContext context, Guid caseId, Guid workId, List<CaseDataFieldEntity> fields,
@@ -678,7 +687,8 @@ internal static class WorkMileageWriter
             chosen.Value!.Value.ToString(CultureInfo.InvariantCulture));
         if (staffUnit is null)
         {
-            ApplySelected(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, chosen.Unit!);
+            ApplySelected(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text,
+                FormatUnit(Enum.Parse<VehicleMileageUnit>(chosen.Unit!, ignoreCase: false)));
         }
 
         void ApplySelected(string name, string type, string value)

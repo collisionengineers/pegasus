@@ -813,6 +813,36 @@ public sealed class DocumentCustodyDurabilityTests
         Assert.Equal("The estimate's VIN filled the Case's empty VIN.", vin.Reason);
     }
 
+    [Fact]
+    public async Task ADocumentMileageFillWithOnlyDifferentUnitSpellingKeepsTheReportCurrent()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, "audit");
+        await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: 24534);
+        await using (var seed = await database.CreateContextAsync())
+        {
+            var unit = await seed.CaseDataFields.SingleAsync(item => item.WorkId == caseId
+                && item.FieldName == CaseDataFieldNames.VehicleMileageUnit);
+            unit.Value = "Miles";
+            await seed.SaveChangesAsync();
+        }
+        var generationId = await SeedCurrentGenerationAsync(database, caseId);
+        var occurrenceId = await SeedCurrentDocumentAsync(
+            database, caseId, 0, "garage-estimate.pdf",
+            role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+        var candidate = await EstimateCandidateAsync(database, occurrenceId);
+
+        await RecordReadingAsync(database, candidate,
+            new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 24534, "miles"));
+
+        await using var verification = await database.CreateContextAsync();
+        Assert.Equal("Confirmed", await verification.Set<CaseReportGenerationEntity>()
+            .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+        Assert.Equal("miles", await verification.CaseDataFields
+            .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileageUnit)
+            .Select(item => item.Value).SingleAsync());
+    }
+
     /// <summary>
     /// A type staff chose is never overwritten, nor one they changed after
     /// filing, and a mileage the Case holds is never replaced:

@@ -569,7 +569,7 @@ internal sealed class EfVehicleLookupWorkStore(
             rows.ToDictionary(item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal);
     }
 
-    private static CaseReportVehicleDependencies ReportVehicleDependencies(
+    internal static CaseReportVehicleDependencies ReportVehicleDependencies(
         IReadOnlyList<CaseDataFieldEntity> fields)
     {
         string? Current(string fieldName) => CaseDataFieldValues.Current(fields, fieldName);
