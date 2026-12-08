@@ -461,6 +461,7 @@ public sealed class WhatsAppReadsPersistenceTests
         var existingRepairer = await AddContactAsync(database, "Existing Repairer", "repairer");
         var phoneClaimSource = await AddContactAsync(database, "Phone Claim Source", "claim_source");
         var conflictRepairer = await AddContactAsync(database, "Conflict Repairer", "repairer");
+        var verifiedRepairer = await AddContactAsync(database, "Verified Direct Repairer", "repairer");
         var sharedRepairer = await AddContactAsync(database, "Shared Repairer", "repairer");
         var dismissedCo = await AddContactAsync(database, "Dismissed Co", "claim_source");
         var auditContactCo = await AddContactAsync(database, "Audit Contact Co", "claim_source");
@@ -473,6 +474,7 @@ public sealed class WhatsAppReadsPersistenceTests
         await ConfirmChatAsync(database, ContactChat, existingRepairer, WhatsAppLinkStates.Confirmed);
         await ConfirmChatAsync(database, ContactChat, phoneClaimSource, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Phone, "phone=447700900301");
         await ConfirmChatAsync(database, ContactChat, conflictRepairer, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Name, "name=AGARAGE");
+        await ConfirmChatAsync(database, OtherChat, verifiedRepairer, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.VerifiedBusinessName, "verified_business_name=VERIFIEDDIRECTREPAIRER");
         await ConfirmChatAsync(database, GroupChat, sharedRepairer, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.SharedMembers, "shared_members=3");
         await ConfirmChatAsync(database, GroupChat, dismissedCo, WhatsAppLinkStates.Dismissed, WhatsAppLinkEvidence.Phone, "phone=447700900399");
         await ConfirmChatAsync(database, OtherChat, auditMailCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=mail");
@@ -485,12 +487,13 @@ public sealed class WhatsAppReadsPersistenceTests
         var all = await reads.ListSuggestedLinksAsync(
             new(WhatsAppChatScope.SuggestedLinks, null, 0, 50), CancellationToken.None);
 
-        Assert.Equal(7, all.Total);
+        Assert.Equal(8, all.Total);
         Assert.Equal(
             [
                 "Phone Claim Source",
                 "Shared Repairer",
                 "Conflict Repairer",
+                "Verified Direct Repairer",
                 "Audit Contact Co",
                 "Audit Mail Co",
                 "Audit Msg Co",
@@ -504,11 +507,11 @@ public sealed class WhatsAppReadsPersistenceTests
 
         // Paging across the audit contact_details / mail rank tie keeps every row once.
         var tieFirst = await reads.ListSuggestedLinksAsync(
-            new(WhatsAppChatScope.SuggestedLinks, null, 3, 1), CancellationToken.None);
-        var tieSecond = await reads.ListSuggestedLinksAsync(
             new(WhatsAppChatScope.SuggestedLinks, null, 4, 1), CancellationToken.None);
-        Assert.Equal(7, tieFirst.Total);
-        Assert.Equal(7, tieSecond.Total);
+        var tieSecond = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 5, 1), CancellationToken.None);
+        Assert.Equal(8, tieFirst.Total);
+        Assert.Equal(8, tieSecond.Total);
         Assert.Equal("Audit Contact Co", Assert.Single(tieFirst.Links).ContactName);
         Assert.Equal("Audit Mail Co", Assert.Single(tieSecond.Links).ContactName);
 
@@ -516,7 +519,7 @@ public sealed class WhatsAppReadsPersistenceTests
         var withPrivate = await reads.ListSuggestedLinksAsync(
             new(WhatsAppChatScope.SuggestedLinks, null, 0, 50, WhatsAppContactFilter.Any, WhatsAppAuditCategories.All),
             CancellationToken.None);
-        Assert.Equal(8, withPrivate.Total);
+        Assert.Equal(9, withPrivate.Total);
         Assert.Equal("Private Contact", withPrivate.Links[1].ContactName);
 
         var confirmedRepairerChats = await reads.ListSuggestedLinksAsync(

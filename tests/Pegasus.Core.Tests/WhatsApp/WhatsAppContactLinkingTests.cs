@@ -57,6 +57,7 @@ public sealed class WhatsAppContactLinkingTests
     {
         Assert.Equal(0, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Phone, "phone=447700900001"));
         Assert.Equal(1, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.SharedMembers, "shared_members=3"));
+        Assert.Equal(2, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.VerifiedBusinessName, "verified_business_name=OAKWOOD"));
         Assert.Equal(2, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Name, "name=OAKWOOD"));
         Assert.Equal(3, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=contact_details"));
         Assert.Equal(3, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=mail"));

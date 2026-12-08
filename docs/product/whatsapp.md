@@ -306,10 +306,11 @@ and the Automation actor.
   chat–contact link across the filtered chats (including chats already
   confirmed to another contact type, so a chat with two suggestions appears
   twice), ordered strongest evidence first — phone, shared group members,
-  chat name, then audit evidence (`contact_details`/`mail`, `messages`,
-  `name_only`/other) — with deterministic paging and the total count of
-  matching suggested links, while the Automation's `SuggestedLinks` scope
-  keeps its chat-list shape and latest-activity order.
+  verified business name or chat name, then audit evidence
+  (`contact_details`/`mail`, `messages`, `name_only`/other) — with
+  deterministic paging and the total count of matching suggested links, while
+  the Automation's `SuggestedLinks` scope keeps its chat-list shape and
+  latest-activity order.
 - A **thread** is a chat's header (its members and contacts) and its messages
   newest first, with the receivers of what Collision Engineers sent.
 - A **window** is one message and up to 20 messages before and after it in
@@ -497,9 +498,9 @@ from the contact of the chats its messages stand linked from.
   list; an empty deployment shows *No chats yet.* **Suggested links** shows
   one row per suggested contact link across all matching chats (including
   chats already confirmed to another contact type), ordered strongest
-  evidence first (phone, shared group members, chat name, then audit),
-  showing the chat's name and type, the suggested contact and role, and its
-  evidence sentence. Administrators get **Confirm** and **Dismiss** on each
+  evidence first (phone, shared group members, verified business name or chat
+  name, then audit), showing the chat's name and type, the suggested contact
+  and role, and its evidence sentence. Administrators get **Confirm** and **Dismiss** on each
   row (the same decision as the **Manage** menu and the contact's own page),
   or *Unlink existing {role} first.* with **Dismiss** and no **Confirm** where
   that contact type is already confirmed to the chat; Engineers see *Pending

@@ -47,15 +47,16 @@ public static class WhatsAppLinkEvidence
 
     /// <summary>
     /// The display order for the <c>/WhatsApp</c> Suggested links view (v63 G):
-    /// live evidence first (phone, shared members, chat name), then audit evidence
-    /// (contact details/mail, messages, name only/other). Existing suggestion
-    /// matching and per-contact ordering keep <see cref="Rank"/>.
+    /// live evidence first (phone, shared members, verified business name / chat
+    /// name), then audit evidence (contact details/mail, messages, name
+    /// only/other). Existing suggestion matching and per-contact ordering keep
+    /// <see cref="Rank"/>.
     /// </summary>
     public static int ViewRank(string kind, string? summary = null) => kind switch
     {
         Phone => 0,
         SharedMembers => 1,
-        Name => 2,
+        VerifiedBusinessName or Name => 2,
         Audit => summary switch
         {
             "audit=contact_details" or "audit=mail" => 3,
