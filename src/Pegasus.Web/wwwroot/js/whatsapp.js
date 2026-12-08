@@ -35,8 +35,9 @@
       if (row) row.classList.toggle('is-checked', cb.checked);
     });
 
+    const selectedCount = checkedBoxes.length;
     const selectedIds = collectSelectedIds();
-    const active = selectModeExplicit || checkedBoxes.length > 0;
+    const active = selectModeExplicit || selectedCount > 0;
 
     if (pane) pane.classList.toggle('is-selecting', active);
     if (toggle) toggle.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -45,9 +46,9 @@
       bar.hidden = !active;
       const countEl = bar.querySelector('[data-wa-selected-count]');
       if (countEl) {
-        countEl.textContent = selectedIds.length === 0
+        countEl.textContent = selectedCount === 0
           ? (countEl.dataset.waEmptyHint || '')
-          : `${selectedIds.length} selected`;
+          : `${selectedCount} selected`;
       }
       const linkBtn = bar.querySelector('[data-wa-prepare-link]');
       if (linkBtn) {
