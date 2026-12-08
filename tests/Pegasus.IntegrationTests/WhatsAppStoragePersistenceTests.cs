@@ -73,6 +73,54 @@ public sealed class WhatsAppStoragePersistenceTests
     }
 
     [Fact]
+    public async Task AnOlderBatchCompletingAfterANewerHeartbeatPreservesTheNewerReportAndAdvancesLastBatch()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureServices: services => services.AddWhatsAppBridgeState());
+        await using var scope = database.CreateAsyncScope();
+        var states = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
+
+        var olderBatchReport = new WhatsAppBridgeHealthReport(
+            "OFFICE-PC", true, 41, 12, 0, 0, 0, null, false, At.AddSeconds(-30), 5_000_000_000);
+        var newerHeartbeatReport = new WhatsAppBridgeHealthReport(
+            "OFFICE-PC", false, 42, 13, 2, 0, 0, "[7]", false, At.AddSeconds(10), 4_500_000_000);
+        var oldestBatchReport = olderBatchReport with { ManifestFileNumber = 40 };
+
+        // Newer heartbeat commits before the in-flight batch finishes ApplyBatchAsync.
+        await states.RecordAsync("alex", newerHeartbeatReport, batchAccepted: false, At.AddMinutes(2), CancellationToken.None);
+        await states.RecordAsync("alex", olderBatchReport, batchAccepted: true, At.AddMinutes(1), CancellationToken.None);
+
+        var afterOlderBatch = await states.GetAsync("alex", CancellationToken.None);
+        Assert.NotNull(afterOlderBatch);
+        Assert.Equal(newerHeartbeatReport, afterOlderBatch.Report);
+        Assert.Equal(At.AddMinutes(2), afterOlderBatch.LastHeartbeatUtc);
+        Assert.Equal(At.AddMinutes(1), afterOlderBatch.LastSuccessfulBatchUtc);
+        Assert.Equal(WhatsAppBridgeHealthPolicy.DecryptFailureCode, afterOlderBatch.LastFailureCode);
+
+        // An even older batch completing afterward does not move LastSuccessfulBatchUtc backwards.
+        await states.RecordAsync("alex", oldestBatchReport, batchAccepted: true, At.AddSeconds(30), CancellationToken.None);
+        var afterOldestBatch = await states.GetAsync("alex", CancellationToken.None);
+        Assert.NotNull(afterOldestBatch);
+        Assert.Equal(newerHeartbeatReport, afterOldestBatch.Report);
+        Assert.Equal(At.AddMinutes(2), afterOldestBatch.LastHeartbeatUtc);
+        Assert.Equal(At.AddMinutes(1), afterOldestBatch.LastSuccessfulBatchUtc);
+
+        // Overlapping requests creating a new reader row converge on the newer report and max batch time.
+        var storeFactory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        await Task.WhenAll(
+            new EfWhatsAppBridgeStateStore(storeFactory).RecordAsync("race", olderBatchReport, batchAccepted: true, At.AddMinutes(1), CancellationToken.None),
+            new EfWhatsAppBridgeStateStore(storeFactory).RecordAsync("race", newerHeartbeatReport, batchAccepted: false, At.AddMinutes(2), CancellationToken.None));
+
+        var raced = await states.GetAsync("race", CancellationToken.None);
+        Assert.NotNull(raced);
+        Assert.Equal(newerHeartbeatReport, raced.Report);
+        Assert.Equal(At.AddMinutes(2), raced.LastHeartbeatUtc);
+        Assert.Equal(At.AddMinutes(1), raced.LastSuccessfulBatchUtc);
+        Assert.Equal(WhatsAppBridgeHealthPolicy.DecryptFailureCode, raced.LastFailureCode);
+    }
+
+    [Fact]
     public async Task ChatsMembersLinksMessagesAndReceiptsRoundTripWithTheirKeys()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

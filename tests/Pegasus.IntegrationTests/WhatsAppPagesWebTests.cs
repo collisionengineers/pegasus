@@ -90,8 +90,8 @@ public sealed class WhatsAppPagesWebTests
             var bridge = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
             await bridge.RecordAsync(
                 "alex",
-                new WhatsAppBridgeHealthReport("OFFICE-PC", true, 2, 1, 0, 0, 0, null, false, At, 1),
-                batchAccepted: true,
+                new WhatsAppBridgeHealthReport("OFFICE-PC", true, 2, 1, 0, 0, 0, null, false, null, 1),
+                batchAccepted: false,
                 At,
                 CancellationToken.None);
         }
@@ -132,7 +132,18 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("data-integrations-whatsapp-open", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("data-integrations-whatsapp-reader=\"alex\"", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("alex (OFFICE-PC)", integrationsHtml, StringComparison.Ordinal);
+        var alexRow = Regex.Match(
+            integrationsHtml,
+            """<tr data-integrations-whatsapp-reader="alex">.*?</tr>""",
+            RegexOptions.Singleline).Value;
+        Assert.Contains(OperatorLabels.OfficeTime(At, "Not recorded"), alexRow, StringComparison.Ordinal);
+        Assert.DoesNotContain("Not recorded", alexRow, StringComparison.Ordinal);
         Assert.Contains("data-integrations-whatsapp-reader=\"office2\"", integrationsHtml, StringComparison.Ordinal);
+        var office2Row = Regex.Match(
+            integrationsHtml,
+            """<tr data-integrations-whatsapp-reader="office2">.*?</tr>""",
+            RegexOptions.Singleline).Value;
+        Assert.Contains("Not recorded", office2Row, StringComparison.Ordinal);
         Assert.Contains("No recorded activity", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("href=\"/WhatsApp\"", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("Current &#xB7; Last report", integrationsHtml, StringComparison.Ordinal);

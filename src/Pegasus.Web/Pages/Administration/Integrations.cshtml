@@ -121,7 +121,7 @@
                                     <tr data-integrations-whatsapp-reader="@reader.ReaderId">
                                         <td><strong>@reader.Label</strong></td>
                                         <td><span class="status @readerTone">@readerText</span></td>
-                                        <td class="nowrap">@OperatorLabels.OfficeTime(reader.Assessment.LastStoreActivityUtc, "Not recorded")</td>
+                                        <td class="nowrap">@OperatorLabels.OfficeTime(reader.State?.LastHeartbeatUtc, "Not recorded")</td>
                                     </tr>
                                 }
                                 </tbody>

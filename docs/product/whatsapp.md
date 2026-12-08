@@ -349,8 +349,8 @@ from the contact of the chats its messages stand linked from.
   under `WhatsApp:Readers:<id>:Token`, **Administration › Integrations**
   (Administrators only) shows a **WhatsApp** panel listing every configured
   reader (named by its configured id and last reported machine name, including
-  readers that have never reported) with its state and last recorded store
-  activity, and a link opening `/WhatsApp`; other staff reach `/WhatsApp` from
+  readers that have never reported) with its state and last recorded report
+  time, and a link opening `/WhatsApp`; other staff reach `/WhatsApp` from
   a Case's **Open in WhatsApp** link. On `/WhatsApp`, the header status reads
   current while any configured reader is current, and shows a warning only when
   none is current.
