@@ -166,6 +166,7 @@ custom types.
 | A follow-up message filed on its Case | Original source for the message, Correspondence for attachments |
 | Photographs from any route | Image |
 | A staff upload to a declared Case | The type chosen for that file (any but Original source, Image and Audit report); Other when none was chosen |
+| A WhatsApp file filed to its Case by File to Case | Other; a JPEG or PNG is an Image (below) |
 | The estimate import's stored file | External estimate |
 | A Glass's session's files | CE estimate |
 | A guide valuation report or market research | Valuation Evidence |
@@ -200,8 +201,9 @@ External estimate, and a header that cannot be read leaves the type as filed.
 
 - It sets the type only on the Case's files of that version whose type
   nobody chose: a mailed attachment still Instruction, Correspondence or
-  Other as intake filed it, a staff upload left on Other, and the file the
-  Repair Spec import filed.
+  Other as intake filed it, a staff upload left on Other, the file the
+  Repair Spec import filed, and a WhatsApp document filed to its Case, by
+  staff or by the Automation Actor, which File to Case offers no type for.
 - It never changes a type staff or the Automation Actor chose, a type changed
   after filing, a generated file, an Original source or an Audit report.
 - A version already recorded as an estimate is never read again for its

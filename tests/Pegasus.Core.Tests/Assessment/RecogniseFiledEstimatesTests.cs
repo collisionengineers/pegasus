@@ -255,6 +255,10 @@ public sealed class RecogniseFiledEstimatesTests
     [InlineData("upload-external", DocumentSource.StaffUpload, DocumentSemanticRole.ExternalEstimate, "upload:1", false, false)]
     [InlineData("import-drop", DocumentSource.StaffUpload, DocumentSemanticRole.ExternalEstimate, "estimate-import:key", false, true)]
     [InlineData("automation", DocumentSource.Automation, DocumentSemanticRole.Other, null, false, false)]
+    [InlineData("automation-whatsapp", DocumentSource.Automation, DocumentSemanticRole.Other, "whatsapp:0f811bff", false, true)]
+    [InlineData("automation-whatsapp-changed", DocumentSource.Automation, DocumentSemanticRole.Other, "whatsapp:0f811bff", true, false)]
+    [InlineData("automation-chosen", DocumentSource.Automation, DocumentSemanticRole.Other, "document-add:1", false, false)]
+    [InlineData("automation-whatsapp-typed", DocumentSource.Automation, DocumentSemanticRole.ExternalEstimate, "whatsapp:0f811bff", false, false)]
     [InlineData("generated", DocumentSource.Generated, DocumentSemanticRole.Other, null, false, false)]
     public void OnlyATypeNobodyChoseIsSetFromTheHeader(
         string name,
