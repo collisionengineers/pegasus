@@ -773,7 +773,7 @@ internal sealed class WhatsAppMcpTools(
     /// does not act that way (one given then is refused), and one per message
     /// when it does.
     /// </summary>
-    private static IReadOnlyDictionary<Guid, long>? ExpectedVersions(
+    private static Dictionary<Guid, long>? ExpectedVersions(
         IReadOnlyList<WhatsAppExpectedVersionToolInput>? expectedVersions,
         IReadOnlyList<Guid> ids,
         bool eligibleOnly,
