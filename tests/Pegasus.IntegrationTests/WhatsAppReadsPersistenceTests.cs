@@ -1127,6 +1127,57 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(Guid.NewGuid())], CancellationToken.None));
     }
 
+    /// <summary>
+    /// The first message anchors a token: marked and then revoked, or pruned
+    /// while a marked sibling survives, it names no chat; the sibling alone is
+    /// no evidence, and a living first message still names its chat.
+    /// </summary>
+    [Fact]
+    public async Task AFirstMessageRevokedAfterItsMarkOrPrunedBesideASurvivingSiblingNamesNoChat()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Message("f-revoked", ContactChat, At, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("s-revoked", ContactChat, At.AddSeconds(5), null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("s-pruned", OtherChat, At, null) with { SenderDisplayName = "Pat", MessageType = "image" },
+            Message("f-alive", GroupChat, At, null) with { SenderDisplayName = "Sid", MessageType = "image" },
+            Message("s-alive", GroupChat, At.AddSeconds(5), null) with { SenderDisplayName = "Sid", MessageType = "image" });
+        var revokedFirst = await MessageIdAsync(database, "f-revoked");
+        var prunedFirst = Guid.NewGuid();
+        var aliveFirst = await MessageIdAsync(database, "f-alive");
+        var aliveSibling = await MessageIdAsync(database, "s-alive");
+        await using (var context = await database.CreateContextAsync())
+        {
+            var qdos = await SeededPrincipals.QdosAsync(context);
+            foreach (var jid in new[] { ContactChat, OtherChat, GroupChat })
+            {
+                await ConfirmChatAsync(database, jid, qdos.OrganizationId, WhatsAppLinkStates.Confirmed);
+            }
+        }
+
+        // Marked, then revoked: the first message itself is marked before it is revoked.
+        await MarkTokenAsync(database, "f-revoked", WhatsAppBurstIntake.GroupToken(revokedFirst));
+        await MarkTokenAsync(database, "s-revoked", WhatsAppBurstIntake.MemberToken(revokedFirst, 1));
+        await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = '{At.AddMinutes(1):O}' WHERE Id = '{revokedFirst:D}'");
+        // Pruned: no row ever carried the first message's id, but a marked sibling does.
+        await MarkTokenAsync(database, "s-pruned", WhatsAppBurstIntake.MemberToken(prunedFirst, 1));
+        // Alive: the first message and its sibling are both marked.
+        await MarkTokenAsync(database, "f-alive", WhatsAppBurstIntake.GroupToken(aliveFirst));
+        await MarkTokenAsync(database, "s-alive", WhatsAppBurstIntake.MemberToken(aliveFirst, 1));
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+
+        Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(revokedFirst)], CancellationToken.None));
+        Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.MemberToken(revokedFirst, 1)], CancellationToken.None));
+        Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(prunedFirst), WhatsAppBurstIntake.MemberToken(prunedFirst, 1)], CancellationToken.None));
+
+        var alive = await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(aliveFirst), WhatsAppBurstIntake.MemberToken(aliveFirst, 1)], CancellationToken.None);
+        Assert.NotNull(alive);
+        Assert.Equal("Oakwood group", alive.ChatName);
+        Assert.Equal(["Sid"], alive.Senders.ToArray());
+        Assert.Equal("QDOS", alive.PrincipalToRecord!.Code);
+    }
+
     private static Task MarkTokenAsync(LocalDbTestDatabase database, string providerMessageId, string token) =>
         database.ExecuteAsync(
             $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{token}' WHERE ProviderMessageId = N'{providerMessageId}'");
