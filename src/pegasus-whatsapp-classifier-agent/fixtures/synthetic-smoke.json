@@ -28,7 +28,7 @@
       "claimNumber": "CLM-1002",
       "principalCode": "SYN",
       "caseType": "Inspection",
-      "state": "InProgress",
+      "state": "Review",
       "archived": false,
       "isTriage": false,
       "receivedAtUtc": "2026-12-02T10:00:00Z"
@@ -196,7 +196,7 @@
           "claimNumber": "CLM-1002",
           "principalCode": "SYN",
           "caseType": "Inspection",
-          "state": "InProgress",
+          "state": "Review",
           "archived": false,
           "isTriage": false
         }

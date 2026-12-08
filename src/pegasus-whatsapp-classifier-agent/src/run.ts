@@ -19,7 +19,7 @@ import type {
   WhatsAppWindowDetail,
   WhatsAppWindowSummary,
 } from "./contract.js";
-import { PegasusUnavailableError, PegasusWhatsAppClient } from "./pegasus-mcp.js";
+import { EvidenceUnavailableError, PegasusUnavailableError, PegasusWhatsAppClient } from "./pegasus-mcp.js";
 import {
   attemptsAt,
   FileReviewedStore,
@@ -57,6 +57,7 @@ export interface CollectedWindowBatch {
   batch: Map<string, WhatsAppWindowSummary>;
   details: Map<string, WhatsAppWindowDetail>;
   fingerprints: Map<string, string>;
+  abstainedTargets: Map<string, FailedTargetHydration>;
   failedTargets: Map<string, FailedTargetHydration>;
   pagesScanned: number;
   awaitingDecisionCount: number;
@@ -108,6 +109,7 @@ export async function collectWindowBatch(
   const batch = new Map<string, WhatsAppWindowSummary>();
   const details = new Map<string, WhatsAppWindowDetail>();
   const fingerprints = new Map<string, string>();
+  const abstainedTargets = new Map<string, FailedTargetHydration>();
   const failedTargets = new Map<string, FailedTargetHydration>();
   const seenWindows = new Set<string>();
   const coveredTargets = new Set<string>();
@@ -155,6 +157,7 @@ export async function collectWindowBatch(
         detail = await pegasus.getWindow(summary.windowId);
       } catch (error) {
         const reason = messageOf(error);
+        const targetBucket = error instanceof EvidenceUnavailableError ? abstainedTargets : failedTargets;
         for (const targetId of summary.targetMessageIds) {
           if (coveredTargets.has(targetId.toLowerCase())) {
             continue;
@@ -162,7 +165,7 @@ export async function collectWindowBatch(
           coveredTargets.add(targetId.toLowerCase());
           const fp = summary.anchorFingerprint ?? targetId;
           fingerprints.set(targetId, fp);
-          failedTargets.set(targetId, { windowId: summary.windowId, reason, fingerprint: fp });
+          targetBucket.set(targetId, { windowId: summary.windowId, reason, fingerprint: fp });
         }
         continue;
       }
@@ -237,6 +240,7 @@ export async function collectWindowBatch(
           batch,
           details,
           fingerprints,
+          abstainedTargets,
           failedTargets,
           pagesScanned,
           awaitingDecisionCount,
@@ -249,7 +253,14 @@ export async function collectWindowBatch(
     if (!cursor) {
       // Reached the end of the undecided stream. If we started mid-stream and
       // found nothing left at the tail, wrap once to the head within scanPages.
-      if (initialCursor !== null && !wrappedToHead && batch.size === 0 && failedTargets.size === 0 && page + 1 < config.scanPages) {
+      if (
+        initialCursor !== null
+        && !wrappedToHead
+        && batch.size === 0
+        && abstainedTargets.size === 0
+        && failedTargets.size === 0
+        && page + 1 < config.scanPages
+      ) {
         wrappedToHead = true;
         continue;
       }
@@ -257,6 +268,7 @@ export async function collectWindowBatch(
         batch,
         details,
         fingerprints,
+        abstainedTargets,
         failedTargets,
         pagesScanned,
         awaitingDecisionCount,
@@ -269,6 +281,7 @@ export async function collectWindowBatch(
     batch,
     details,
     fingerprints,
+    abstainedTargets,
     failedTargets,
     pagesScanned,
     awaitingDecisionCount,
@@ -446,30 +459,82 @@ export async function runWhatsAppClassifier(
       const initialCursor = config.dryRun ? null : ((await activeReviewed.getCursor?.()) ?? null);
       const collected = await collectWindowBatch(config, pegasus, activeReviewed, initialCursor);
 
-      // Seed outcomes with any per-window hydration failures so they are preserved
-      // in recoverable run evidence and never silently omitted.
+      // Per Lead PDF1 ruling: target-evidence unavailability (EvidenceUnavailableError)
+      // abstains cleanly for staff; unexpected hydration errors remain failed.
+      const abstainAt = now().toISOString();
+      for (const [messageId, abstained] of collected.abstainedTargets.entries()) {
+        outcomes.verdicts.add(messageId);
+        outcomes.acts.set(messageId, {
+          action: "left_for_staff",
+          reason: abstained.reason,
+          refusal: "evidence_unavailable",
+          at: abstainAt,
+        });
+        outcomes.decisions.set(messageId, {
+          action: "abstain",
+          reason: abstained.reason,
+          refusalCode: "evidence_unavailable",
+        });
+        outcomes.refusals.push({
+          windowId: abstained.windowId,
+          messageId,
+          tool: "read_window",
+          code: "evidence_unavailable",
+          message: abstained.reason,
+        });
+      }
       for (const [messageId, failure] of collected.failedTargets.entries()) {
         outcomes.failed.set(messageId, failure.reason);
         outcomes.refusals.push({
           windowId: failure.windowId,
           messageId,
           tool: "read_window",
-          code: "evidence_unavailable",
+          code: "hydration_failed",
           message: failure.reason,
         });
       }
 
       eligibleWindows = collected.batch.size;
       const healthyTargets = [...collected.batch.values()].flatMap((w) => w.targetMessageIds);
+      const abstainedHydrationTargets = [...collected.abstainedTargets.keys()];
       const failedHydrationTargets = [...collected.failedTargets.keys()];
-      allRunTargets = [...healthyTargets, ...failedHydrationTargets];
+      allRunTargets = [...healthyTargets, ...abstainedHydrationTargets, ...failedHydrationTargets];
 
-      if (eligibleWindows === 0 && failedHydrationTargets.length === 0) {
+      if (eligibleWindows === 0 && abstainedHydrationTargets.length === 0 && failedHydrationTargets.length === 0) {
         if (!config.dryRun) {
           await activeReviewed.setCursor?.(collected.nextCursor);
         }
         // Aligned with #2523 ClassifierRunPolicy.OutcomeOf("nothing eligible") and awaitingDecision = 0 for WhatsApp.
         ending = emptyRun("nothing eligible", 0);
+      } else if (eligibleWindows === 0 && failedHydrationTargets.length === 0 && abstainedHydrationTargets.length > 0) {
+        const setAside = config.dryRun
+          ? new Set<string>()
+          : await recordWindowOutcomes(
+              allRunTargets,
+              collected.fingerprints,
+              outcomes,
+              true,
+              activeReviewed,
+              log,
+            );
+        if (!config.dryRun) {
+          await activeReviewed.setCursor?.(collected.nextCursor);
+        }
+        const items = buildRunItems(allRunTargets, outcomes, true, setAside);
+        ending = {
+          outcome: "success",
+          eligible: allRunTargets.length,
+          awaitingDecision: 0,
+          candidatesHidden: false,
+          hiddenRuns: 0,
+          verdicts: outcomes.verdicts.size,
+          failed: 0,
+          deferred: 0,
+          turns: 0,
+          costUsd: 0,
+          summary: `Abstained ${abstainedHydrationTargets.length} target(s) due to unavailable target evidence.`,
+          items,
+        };
       } else if (eligibleWindows === 0 && failedHydrationTargets.length > 0) {
         const setAside = config.dryRun
           ? new Set<string>()

@@ -32,7 +32,7 @@ describe("runReplay", () => {
         runId: "11111111-1111-4111-8111-111111111111",
       });
 
-      assert.equal(result.record.outcome, "completed");
+      assert.equal(result.record.outcome, "success");
       assert.equal(result.record.completed, true);
       assert.equal(result.record.driverKind, "scripted_harness_check");
       assert.equal(result.record.eligibleWindows, 8);
@@ -45,7 +45,8 @@ describe("runReplay", () => {
       assert.equal(result.pegasus.runRecords.length, 2);
       assert.equal(result.pegasus.runRecords[0]?.stage, "open");
       assert.equal(result.pegasus.runRecords[1]?.stage, "close");
-      assert.equal(result.pegasus.runRecords[1]?.result?.outcome, "completed");
+      assert.equal(result.pegasus.runRecords[1]?.result?.outcome, "success");
+      assert.equal(result.pegasus.runRecords[1]?.result?.awaitingDecision, 0);
 
       const persisted = JSON.parse(readFileSync(outPath, "utf8")) as ReplayRecord;
       assert.equal(persisted.runId, "11111111-1111-4111-8111-111111111111");
@@ -55,7 +56,7 @@ describe("runReplay", () => {
     }
   });
 
-  it("retains empty (nothing_to_do) run records when no eligible windows remain", async () => {
+  it("retains empty ('nothing eligible') run records aligned with run.ts when no eligible windows remain", async () => {
     const { fixture } = loadSyntheticFixture();
     const dir = mkdtempSync(join(tmpdir(), "wa-replay-empty-"));
     try {
@@ -67,15 +68,16 @@ describe("runReplay", () => {
         outPath,
       });
 
-      assert.equal(result.record.outcome, "nothing_to_do");
+      assert.equal(result.record.outcome, "nothing eligible");
       assert.equal(result.record.completed, true);
       assert.equal(result.record.eligibleWindows, 0);
       assert.equal(result.record.scores.exclusions.writesApplied, 0);
       assert.equal(result.pegasus.runRecords.length, 2);
-      assert.equal(result.pegasus.runRecords[1]?.result?.outcome, "nothing_to_do");
+      assert.equal(result.pegasus.runRecords[1]?.result?.outcome, "nothing eligible");
+      assert.equal(result.pegasus.runRecords[1]?.result?.awaitingDecision, 0);
 
       const persisted = JSON.parse(readFileSync(outPath, "utf8")) as ReplayRecord;
-      assert.equal(persisted.outcome, "nothing_to_do");
+      assert.equal(persisted.outcome, "nothing eligible");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -114,10 +116,11 @@ describe("runReplay", () => {
         windowIds: ["W-SYN-01", "W-SYN-02"],
         driver: createScriptedDriver({
           completed: false,
+          outcome: "error_max_turns",
           calls: [{ tool: "list_eligible_windows", args: {} }],
         }),
       });
-      assert.equal(cutShort.record.outcome, "cut_short");
+      assert.equal(cutShort.record.outcome, "error_max_turns");
       assert.equal(cutShort.record.completed, false);
       const closeItems = cutShort.pegasus.runRecords[1]?.result?.items ?? [];
       assert.ok(closeItems.length === 2);
@@ -179,6 +182,6 @@ describe("runReplay", () => {
     assert.equal(modelReplay.record.driverKind, "model_replay");
     assert.equal(modelReplay.record.driverName, "claude-sonnet-5-5");
     assert.equal(modelReplay.record.costUsd, 0.012);
-    assert.equal(modelReplay.record.outcome, "completed");
+    assert.equal(modelReplay.record.outcome, "success");
   });
 });

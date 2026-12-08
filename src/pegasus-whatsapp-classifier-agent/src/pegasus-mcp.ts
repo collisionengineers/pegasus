@@ -32,7 +32,12 @@ import type {
   WhatsAppWindowMessage,
   WhatsAppWindowSummary,
 } from "./contract.js";
-import { isExcludedAuditCategory, isIneligibleMessageType, normalizeUniqueMessageIds } from "./guardrails.js";
+import {
+  isExcludedAuditCategory,
+  isIneligibleMessageType,
+  isUsablePlateRead,
+  normalizeUniqueMessageIds,
+} from "./guardrails.js";
 import { messageFingerprint } from "./reviewed.js";
 
 export const RequiredWhatsAppScopes = "automation.whatsapp automation.cases";
@@ -40,14 +45,6 @@ export const RequiredWhatsAppScopes = "automation.whatsapp automation.cases";
 const WindowHalfSpan = 5;
 const MaxPdfDownloadsPerWindow = 4;
 const MaxCandidateSearchTerms = 4;
-
-const NonTerminalCaseStates: ReadonlySet<string> = new Set([
-  "notready",
-  "held",
-  "review",
-  "reportpreparation",
-  "reportsent",
-]);
 
 export class PegasusUnavailableError extends Error {
   constructor(readonly status: number) {
@@ -319,14 +316,8 @@ interface WireCaseSearchToolResult {
   correlationId?: string;
 }
 
-interface WireCaseHistoryToolItem {
-  eventType: string;
-  occurredAtUtc?: string;
-}
-
 interface WireCaseGetToolResult {
   summary: WireCaseSearchToolItem;
-  recentHistory?: WireCaseHistoryToolItem[];
 }
 
 interface WireLinkedMessageToolItem {
@@ -552,36 +543,68 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       }
     }
 
-    // Download extracted PDF text for every kept, non-revoked PDF in the window.
-    // Fail closed if any kept PDF is unavailable/unreadable or exceeds the per-window cap.
-    const keptPdfs = rows.filter((row) => isKeptPdfRow(row));
-    if (keptPdfs.length > MaxPdfDownloadsPerWindow) {
-      throw new EvidenceUnavailableError(
-        `Window ${windowId} has ${keptPdfs.length} kept PDFs (exceeds cap ${MaxPdfDownloadsPerWindow}); leaving for staff to avoid missing PDF evidence.`,
-      );
-    }
-    const pdfTexts = new Map<string, string>();
-    for (const pdfRow of keptPdfs) {
-      pdfTexts.set(pdfRow.messageId.toLowerCase(), await this.downloadPdfText(pdfRow.messageId));
-    }
-
-    const messages: WhatsAppWindowMessage[] = rows.map((row) => {
-      const lower = row.messageId.toLowerCase();
+    // Pre-compute per-row eligibility so PDF downloads prioritize target rows
+    // over context rows (PDF1): a target PDF failing or exceeding the cap aborts
+    // the window (abstain), while an unreadable or over-count context PDF is
+    // reported as pdfStatus="unreadable" with pdfText=null without aborting.
+    const rowMeta = rows.map((row) => {
       const revoked = row.revoked === true;
       const disposition = parseDisposition(row.decision, `message ${row.messageId}`);
       const linkedCaseIds = (row.cases ?? []).map((c) => c.caseId);
       const endedCaseIds = (row.endedLinks ?? []).map((c) => c.caseId);
-
-      // Never synthesize or use OCR for revoked messages, and never treat
-      // Dismissed or non-Suggested OCR readings as usable registration evidence.
-      const rawReads = revoked ? undefined : plateReadsMap.get(lower);
-      const usablePlateRegs = usablePlateRegistrations(rawReads);
-
       const isEligibleTarget = !revoked
         && !isIneligibleMessageType(row.messageType)
         && disposition === "Undecided"
         && linkedCaseIds.length === 0
         && endedCaseIds.length === 0;
+      return { row, revoked, disposition, linkedCaseIds, endedCaseIds, isEligibleTarget };
+    });
+
+    const pdfResults = new Map<string, { text: string | null; status: "extracted" | "unreadable" }>();
+    let pdfDownloads = 0;
+
+    // 1. Target kept PDFs first: failure or cap overflow aborts the window.
+    for (const item of rowMeta) {
+      if (!item.isEligibleTarget || !isKeptPdfRow(item.row)) {
+        continue;
+      }
+      if (pdfDownloads >= MaxPdfDownloadsPerWindow) {
+        throw new EvidenceUnavailableError(
+          `Window ${windowId} exceeds per-window PDF cap (${MaxPdfDownloadsPerWindow}) on target message ${item.row.messageId}; abstaining for staff.`,
+        );
+      }
+      pdfDownloads++;
+      const extracted = await this.downloadPdfText(item.row.messageId);
+      pdfResults.set(item.row.messageId.toLowerCase(), { text: extracted, status: "extracted" });
+    }
+
+    // 2. Context kept PDFs: unreadable or over-cap reports "unreadable" with no text and does NOT abort.
+    for (const item of rowMeta) {
+      if (item.isEligibleTarget || !isKeptPdfRow(item.row)) {
+        continue;
+      }
+      const lower = item.row.messageId.toLowerCase();
+      if (pdfDownloads >= MaxPdfDownloadsPerWindow) {
+        pdfResults.set(lower, { text: null, status: "unreadable" });
+        continue;
+      }
+      pdfDownloads++;
+      try {
+        const extracted = await this.downloadPdfText(item.row.messageId);
+        pdfResults.set(lower, { text: extracted, status: "extracted" });
+      } catch {
+        pdfResults.set(lower, { text: null, status: "unreadable" });
+      }
+    }
+
+    const messages: WhatsAppWindowMessage[] = rowMeta.map(({ row, revoked, disposition, linkedCaseIds, endedCaseIds, isEligibleTarget }) => {
+      const lower = row.messageId.toLowerCase();
+
+      // Never synthesize or use OCR for revoked messages, and never treat
+      // Dismissed or non-Suggested OCR readings as usable registration evidence.
+      const rawReads = revoked ? undefined : plateReadsMap.get(lower);
+      const usablePlateRegs = usablePlateRegistrations(rawReads);
+      const pdfResult = pdfResults.get(lower);
 
       return {
         messageId: row.messageId,
@@ -614,7 +637,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
               },
             }
           : {}),
-        ...(pdfTexts.has(lower) ? { pdfText: pdfTexts.get(lower)! } : {}),
+        ...(pdfResult !== undefined ? { pdfText: pdfResult.text, pdfStatus: pdfResult.status } : {}),
         isTarget: isEligibleTarget,
       };
     });
@@ -670,26 +693,13 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       if (typeof item !== "object" || item === null || typeof item.caseId !== "string" || typeof item.reference !== "string") {
         throw new Error("pegasus_case_search returned a malformed case item.");
       }
-      const archived = await this.resolveArchiveState(item);
-      mapped.push({
-        caseId: item.caseId,
-        caseReference: item.reference,
-        registration: item.registration ?? null,
-        claimant: item.claimant ?? null,
-        claimNumber: item.claimNumber ?? null,
-        principalCode: item.principal ?? null,
-        caseType: item.caseType ?? null,
-        state: item.state ?? "Unknown",
-        archived,
-        isTriage: item.isTriage === true || item.caseType?.toLowerCase() === "triage",
-        ...(item.receivedAtUtc !== undefined ? { receivedAtUtc: item.receivedAtUtc } : {}),
-      });
+      mapped.push(mapCaseSearchItem(item));
     }
     return mapped;
   }
 
   async getCase(caseId: string): Promise<WhatsAppCandidateCase | null> {
-    const result = await this.invoker.callTool("pegasus_case_get", { caseId, limit: 10 });
+    const result = await this.invoker.callTool("pegasus_case_get", { caseId, limit: 1 });
     if (result.isError) {
       const text = errorTextOf(result, "pegasus_case_get");
       if (text.toLowerCase().includes("not found")) {
@@ -702,34 +712,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     if (typeof s !== "object" || s === null || typeof s.caseId !== "string" || typeof s.reference !== "string") {
       throw new Error("pegasus_case_get returned an invalid payload (missing summary).");
     }
-
-    let archived: boolean;
-    if (typeof s.archived === "boolean") {
-      archived = s.archived;
-    } else if (s.isTriage === true || s.caseType?.toLowerCase() === "triage") {
-      archived = false;
-    } else if (Array.isArray(raw.recentHistory)) {
-      archived = raw.recentHistory.some((h) => h.eventType === "case_archived");
-    } else if (isNonTerminalState(s.state)) {
-      archived = false;
-    } else {
-      // Fail closed on terminal/unknown state when neither archived nor recentHistory is present.
-      archived = true;
-    }
-
-    return {
-      caseId: s.caseId,
-      caseReference: s.reference,
-      registration: s.registration ?? null,
-      claimant: s.claimant ?? null,
-      claimNumber: s.claimNumber ?? null,
-      principalCode: s.principal ?? null,
-      caseType: s.caseType ?? null,
-      state: s.state ?? "Unknown",
-      archived,
-      isTriage: s.isTriage === true || s.caseType?.toLowerCase() === "triage",
-      ...(s.receivedAtUtc !== undefined ? { receivedAtUtc: s.receivedAtUtc } : {}),
-    };
+    return mapCaseSearchItem(s);
   }
 
   async linkCase(args: WhatsAppLinkCaseArgs): Promise<WhatsAppLinkCaseResult> {
@@ -880,27 +863,6 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       throw new Error("pegasus_classifier_run_record returned a malformed response.");
     }
     return raw;
-  }
-
-  private async resolveArchiveState(item: WireCaseSearchToolItem): Promise<boolean> {
-    if (typeof item.archived === "boolean") {
-      return item.archived;
-    }
-    // Triage Cases have no CaseWorkflow and cannot be archived (nor read via pegasus_case_get).
-    if (item.isTriage === true || item.caseType?.toLowerCase() === "triage") {
-      return false;
-    }
-    if (isNonTerminalState(item.state)) {
-      return false;
-    }
-    // Fail closed if server did not serialize archived on a terminal/unknown Case:
-    // inspect pegasus_case_get history; if unavailable, treat as archived.
-    try {
-      const detail = await this.getCase(item.caseId);
-      return detail ? detail.archived : true;
-    } catch {
-      return true;
-    }
   }
 
   /**
@@ -1055,6 +1017,16 @@ function assertValidMessageRow(raw: unknown, label: string): WireMessageRow {
       throw new EvidenceUnavailableError(`${label}.${arrayField} must be an array when present.`);
     }
   }
+  for (const field of ["cases", "endedLinks"] as const) {
+    const entries = row[field];
+    if (Array.isArray(entries)) {
+      for (const [idx, entry] of entries.entries()) {
+        if (typeof entry !== "object" || entry === null || typeof (entry as Record<string, unknown>).caseId !== "string") {
+          throw new EvidenceUnavailableError(`${label}.${field}[${idx}] must carry a string caseId.`);
+        }
+      }
+    }
+  }
   return raw as WireMessageRow;
 }
 
@@ -1117,8 +1089,21 @@ function parseDisposition(raw: string | undefined, label: string): WhatsAppTriag
   throw new EvidenceUnavailableError(`Unrecognized triage decision '${raw}' on ${label}.`);
 }
 
-function isNonTerminalState(state: string | undefined): boolean {
-  return state !== undefined && NonTerminalCaseStates.has(state.trim().toLowerCase());
+function mapCaseSearchItem(item: WireCaseSearchToolItem): WhatsAppCandidateCase {
+  const state = typeof item.state === "string" && item.state.trim().length > 0 ? item.state : "Unknown";
+  return {
+    caseId: item.caseId,
+    caseReference: item.reference,
+    registration: item.registration ?? null,
+    claimant: item.claimant ?? null,
+    claimNumber: item.claimNumber ?? null,
+    principalCode: item.principal ?? null,
+    caseType: item.caseType ?? null,
+    state,
+    archived: item.archived === true,
+    isTriage: item.isTriage === true || item.caseType?.trim().toLowerCase() === "triage",
+    ...(item.receivedAtUtc !== undefined ? { receivedAtUtc: item.receivedAtUtc } : {}),
+  };
 }
 
 function isKeptPdfRow(row: WireMessageRow): boolean {
@@ -1135,16 +1120,10 @@ function usablePlateRegistrations(reads: readonly WhatsAppPlateReadDetail[] | un
   }
   const regs: string[] = [];
   for (const read of reads) {
-    if (read.outcome.trim().toLowerCase() !== "suggested") {
+    if (!isUsablePlateRead(read)) {
       continue;
     }
-    if (read.disposition.trim().toLowerCase() === "dismissed") {
-      continue;
-    }
-    const clean = read.registration?.trim();
-    if (clean && clean.length > 0) {
-      regs.push(clean);
-    }
+    regs.push(read.registration!.trim());
   }
   return [...new Set(regs)];
 }

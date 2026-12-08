@@ -220,20 +220,35 @@ describe("guardrails", () => {
     }
   });
 
-  it("refuses unknown and archived Case destinations", () => {
-    const archivedCase: WhatsAppCandidateCase = {
-      caseId: "case-archived",
-      caseReference: "SYN26005",
-      registration: "GH78JKL",
+  it("allows only non-terminal, non-Triage, non-archived Case destinations (CS1/CS2)", () => {
+    const makeCase = (overrides: Partial<WhatsAppCandidateCase>): WhatsAppCandidateCase => ({
+      caseId: "case-open",
+      caseReference: "SYN26001",
+      registration: "AB12CDE",
       claimant: null,
       claimNumber: null,
       principalCode: "SYN",
       caseType: "Inspection",
-      state: "Closed",
-      archived: true,
+      state: "NotReady",
+      archived: false,
       isTriage: false,
-    };
-    const allowed = new Map([[archivedCase.caseId, archivedCase]]);
+      ...overrides,
+    });
+
+    const openCase = makeCase({ caseId: "case-open", state: "ReportPreparation" });
+    const archivedCase = makeCase({ caseId: "case-archived", caseReference: "SYN26005", state: "ReportSent", archived: true });
+    const triageCase = makeCase({ caseId: "case-triage", caseReference: "TRG26001", caseType: "Triage", state: "Open", isTriage: true });
+    const terminalCase = makeCase({ caseId: "case-cancelled", caseReference: "SYN26006", state: "PrincipalCancelled", archived: false });
+    const unknownStateCase = makeCase({ caseId: "case-unknown", caseReference: "SYN26007", state: "Unknown", archived: false });
+    const allowed = new Map([
+      [openCase.caseId, openCase],
+      [archivedCase.caseId, archivedCase],
+      [triageCase.caseId, triageCase],
+      [terminalCase.caseId, terminalCase],
+      [unknownStateCase.caseId, unknownStateCase],
+    ]);
+
+    assert.equal(checkLinkCaseDestination("case-open", allowed).ok, true);
 
     const unknown = checkLinkCaseDestination("case-missing", allowed);
     assert.equal(unknown.ok, false);
@@ -245,6 +260,14 @@ describe("guardrails", () => {
     assert.equal(archived.ok, false);
     if (!archived.ok) {
       assert.equal(archived.code, "archived_case");
+    }
+
+    for (const id of ["case-triage", "case-cancelled", "case-unknown"]) {
+      const res = checkLinkCaseDestination(id, allowed);
+      assert.equal(res.ok, false, `Expected ${id} to be refused`);
+      if (!res.ok) {
+        assert.equal(res.code, "ineligible_case_destination");
+      }
     }
   });
 

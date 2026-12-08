@@ -544,8 +544,78 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     );
     await assert.rejects(() => flatWindowClient.getWindow(`wa:${msgId}`), EvidenceUnavailableError);
 
-    // Terminal Case without explicit `archived` boolean checks pegasus_case_get history (and detects case_archived).
-    const archiveFallbackClient = new PegasusWhatsAppClient(
+    // Unreadable or over-count context PDF reports pdfStatus="unreadable" with pdfText=null without aborting the window (PDF1).
+    const ctxPdfId = "40000000-0000-4000-8000-000000000031";
+    const targetMsgId = "40000000-0000-4000-8000-000000000032";
+    const contextPdfClient = new PegasusWhatsAppClient(
+      new FakeMcpInvoker((name, args) => {
+        if (name === "pegasus_whatsapp_message_window") {
+          return {
+            structuredContent: {
+              chatId,
+              chatName: "Shop",
+              targetMessageId: targetMsgId,
+              messages: [
+                {
+                  message: serverMessageRow({
+                    messageId: ctxPdfId,
+                    chatId,
+                    timestampUtc: "2026-12-05T09:59:00+00:00",
+                    messageType: "document",
+                    mimeType: "application/pdf",
+                    fileName: "scanned-context.pdf",
+                    fileKept: true,
+                    decision: "NoCaseNeeded",
+                  }),
+                  receipts: [],
+                },
+                {
+                  message: serverMessageRow({
+                    messageId: targetMsgId,
+                    chatId,
+                    timestampUtc: "2026-12-05T10:00:00+00:00",
+                    messageType: "chat",
+                    body: "Ready for inspection",
+                    decision: "Undecided",
+                  }),
+                  receipts: [],
+                },
+              ],
+              plateReads: {},
+            },
+          };
+        }
+        if (name === "pegasus_whatsapp_chat_get") {
+          return { structuredContent: serverChatGetResult(chatId, "Shop", true, "Business") };
+        }
+        if (name === "pegasus_whatsapp_media_download" && args.messageId === ctxPdfId) {
+          return {
+            structuredContent: {
+              messageId: ctxPdfId,
+              fileName: "scanned-context.pdf",
+              mediaType: "application/pdf",
+              contentLength: 52000,
+              sha256: "abc",
+              contentIncluded: false,
+              notice: "The PDF could not be read for text.",
+              correlationId: "c1",
+            },
+            content: [{ type: "text", text: "scanned-context.pdf ... The PDF could not be read for text." }],
+          };
+        }
+        throw new Error(`Unexpected ${name}`);
+      }),
+    );
+    const ctxWindow = await contextPdfClient.getWindow(`wa:${targetMsgId}`);
+    assert.ok(ctxWindow !== null);
+    assert.deepEqual(ctxWindow.summary.targetMessageIds, [targetMsgId]);
+    const ctxMsg = ctxWindow.messages.find((m) => m.messageId === ctxPdfId);
+    assert.ok(ctxMsg);
+    assert.equal(ctxMsg.pdfStatus, "unreadable");
+    assert.equal(ctxMsg.pdfText, null);
+
+    // Case lifecycle state is read directly from case_search fields without scanning case_get history (CS1/CS2).
+    const directStateClient = new PegasusWhatsAppClient(
       new FakeMcpInvoker((name) => {
         if (name === "pegasus_case_search") {
           return {
@@ -558,6 +628,18 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
                   principal: "SYN",
                   state: "PrincipalCancelled",
                   registration: "XY21ABC",
+                  archived: false,
+                  isTriage: false,
+                },
+                {
+                  caseId: "10000000-0000-4000-8000-000000000088",
+                  reference: "TRG26001",
+                  caseType: "Triage",
+                  principal: "SYN",
+                  state: "Open",
+                  registration: "TR26AGE",
+                  archived: false,
+                  isTriage: true,
                 },
               ],
               nextCursor: null,
@@ -566,57 +648,15 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
             },
           };
         }
-        if (name === "pegasus_case_get") {
-          return {
-            structuredContent: {
-              summary: {
-                caseId: "10000000-0000-4000-8000-000000000099",
-                reference: "SYN25010",
-                caseType: "Inspection",
-                principal: "SYN",
-                state: "PrincipalCancelled",
-                registration: "XY21ABC",
-              },
-              recentHistory: [{ eventType: "case_archived", occurredAtUtc: "2026-11-20T12:00:00+00:00" }],
-            },
-          };
-        }
-        throw new Error(`Unexpected ${name}`);
+        throw new Error(`Unexpected ${name} (must not scan pegasus_case_get history)`);
       }),
     );
-    const hits = await archiveFallbackClient.searchCases("XY21ABC", 10);
-    assert.equal(hits.length, 1);
-    assert.equal(hits[0]?.archived, true);
-
-    // Triage Case without explicit `archived` flag is never misclassified as archived (no case_get lookup).
-    const triageClient = new PegasusWhatsAppClient(
-      new FakeMcpInvoker((name) => {
-        if (name === "pegasus_case_search") {
-          return {
-            structuredContent: {
-              items: [
-                {
-                  caseId: "10000000-0000-4000-8000-000000000088",
-                  reference: "TRG26001",
-                  caseType: "Triage",
-                  principal: "SYN",
-                  state: "Open",
-                  registration: "TR26AGE",
-                },
-              ],
-              nextCursor: null,
-              limit: 10,
-              correlationId: "c3",
-            },
-          };
-        }
-        throw new Error(`Unexpected ${name} (must not call pegasus_case_get for Triage)`);
-      }),
-    );
-    const triageHits = await triageClient.searchCases("TR26AGE", 10);
-    assert.equal(triageHits.length, 1);
-    assert.equal(triageHits[0]?.archived, false);
-    assert.equal(triageHits[0]?.isTriage, true);
+    const stateHits = await directStateClient.searchCases("XY21ABC", 10);
+    assert.equal(stateHits.length, 2);
+    assert.equal(stateHits[0]?.state, "PrincipalCancelled");
+    assert.equal(stateHits[0]?.archived, false);
+    assert.equal(stateHits[1]?.isTriage, true);
+    assert.equal(stateHits[1]?.archived, false);
 
     // Malformed plateReads entry fails closed with EvidenceUnavailableError (not raw TypeError).
     const badPlateClient = new PegasusWhatsAppClient(

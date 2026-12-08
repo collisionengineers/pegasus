@@ -17,6 +17,7 @@ import type {
   WhatsAppEligibleWindowPage,
   WhatsAppLinkCaseArgs,
   WhatsAppLinkCaseResult,
+  WhatsAppLinkMessageOutcome,
   WhatsAppMarkNoCaseArgs,
   WhatsAppMarkNoCaseResult,
   WhatsAppMarkedItem,
@@ -26,6 +27,7 @@ import type {
   WhatsAppWindowSummary,
 } from "./contract.js";
 import {
+  checkLinkCaseDestination,
   checkMarkDecision,
   checkMarkNoCasePolicy,
   checkMessageEligibility,
@@ -642,19 +644,17 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       throw new Error("Give 1 to 100 message identifiers.");
     }
 
-    const targetCase = this.casesById.get(args.caseId.trim().toLowerCase());
-    if (!targetCase) {
-      this.recordRefusal("link_case", null, ids, "unknown_case", `Case ${args.caseId} was not found.`, args.operationKey);
-      throw new Error(`Case ${args.caseId} was not found.`);
+    const caseCheck = checkLinkCaseDestination(args.caseId, this.casesById);
+    if (!caseCheck.ok) {
+      this.recordRefusal("link_case", null, ids, caseCheck.code, caseCheck.message, args.operationKey);
+      throw new Error(caseCheck.message);
     }
-    if (targetCase.archived) {
-      this.recordRefusal("link_case", null, ids, "archived_case", `Case ${targetCase.caseReference} is archived.`, args.operationKey);
-      throw new Error(`Case ${targetCase.caseReference} is archived.`);
-    }
+    const targetCase = this.casesById.get(args.caseId.trim().toLowerCase())!;
 
     const linkedMessageIds: string[] = [];
     const alreadyLinkedMessageIds: string[] = [];
     const refusedMessageIds: string[] = [];
+    const messageOutcomes: { messageId: string; outcome: WhatsAppLinkMessageOutcome }[] = [];
     let ownerWindowId: string | null = null;
 
     const expectedVersions = new Map(
@@ -668,6 +668,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       const ownerWindow = this.ownerWindowOf(id);
       if (!message || !ownerWindow) {
         refusedMessageIds.push(id);
+        messageOutcomes.push({ messageId: id, outcome: "not_found" });
         this.recordRefusal("link_case", null, [id], "outside_batch", `Message ${id} not found.`, args.operationKey);
         continue;
       }
@@ -678,6 +679,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         const currentVersion = message.version ?? 1;
         if (expected !== currentVersion) {
           refusedMessageIds.push(message.messageId);
+          messageOutcomes.push({ messageId: message.messageId, outcome: "changed" });
           this.recordRefusal(
             "link_case",
             ownerWindow.windowId,
@@ -692,12 +694,28 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
 
       if (message.linkedCaseIds.some((cid) => cid.toLowerCase() === targetCase.caseId.toLowerCase())) {
         alreadyLinkedMessageIds.push(message.messageId);
+        messageOutcomes.push({ messageId: message.messageId, outcome: "already_linked" });
+        continue;
+      }
+
+      if (message.burstPending === true) {
+        refusedMessageIds.push(message.messageId);
+        messageOutcomes.push({ messageId: message.messageId, outcome: "burst_pending" });
+        this.recordRefusal(
+          "link_case",
+          ownerWindow.windowId,
+          [message.messageId],
+          "burst_pending",
+          `Message ${message.messageId} photo burst is still pending intake completion.`,
+          args.operationKey,
+        );
         continue;
       }
 
       const eligibility = checkMessageEligibility(ownerWindow.auditCategory, message);
       if (!eligibility.ok) {
         refusedMessageIds.push(message.messageId);
+        messageOutcomes.push({ messageId: message.messageId, outcome: linkOutcomeForGuardrail(eligibility.code) });
         this.recordRefusal("link_case", ownerWindow.windowId, [message.messageId], eligibility.code, eligibility.message, args.operationKey);
         continue;
       }
@@ -705,6 +723,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       const cancellation = detectCancellationWording(this.windowMessages(ownerWindow));
       if (cancellation.matched) {
         refusedMessageIds.push(message.messageId);
+        messageOutcomes.push({ messageId: message.messageId, outcome: "decided" });
         this.recordRefusal(
           "link_case",
           ownerWindow.windowId,
@@ -721,6 +740,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         message.version = (message.version ?? 1) + 1;
       }
       linkedMessageIds.push(message.messageId);
+      messageOutcomes.push({ messageId: message.messageId, outcome: "linked" });
     }
 
     if (linkedMessageIds.length > 0) {
@@ -742,6 +762,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       linkedMessageIds,
       alreadyLinkedMessageIds,
       refusedMessageIds,
+      messageOutcomes,
       replayed: false,
       operationKey: args.operationKey,
     };
@@ -929,6 +950,25 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     operationKey: string,
   ): void {
     this.refusals.push({ kind, windowId, messageIds: [...messageIds], code, message, operationKey });
+  }
+}
+
+function linkOutcomeForGuardrail(code: string): WhatsAppLinkMessageOutcome {
+  switch (code) {
+    case "excluded_chat_category":
+      return "hidden_chat";
+    case "revoked_message":
+      return "revoked";
+    case "ineligible_message_type":
+      return "ineligible_type";
+    case "already_linked":
+      return "stands_linked";
+    case "staff_unlinked":
+      return "was_unlinked";
+    case "already_marked":
+      return "decided";
+    default:
+      return "not_found";
   }
 }
 

@@ -239,8 +239,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         rawDetail = await pegasus.getWindow(args.windowId);
       } catch (error) {
         const msg = messageOf(error);
-        recordRefusal(args.windowId, assigned.targetMessageIds, "read_window", "evidence_unavailable", msg, false);
-        log("read_window failed", { windowId: args.windowId, error: msg });
+        const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
+        recordRefusal(args.windowId, assigned.targetMessageIds, "read_window", "evidence_unavailable", msg, abstain);
+        log("read_window failed", { windowId: args.windowId, error: msg, abstain });
         return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
       }
       if (!rawDetail) {
@@ -322,8 +323,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         rawFresh = await pegasus.getWindow(args.windowId);
       } catch (error) {
         const msg = messageOf(error);
-        recordRefusal(args.windowId, uniqueIds, "link_case", "evidence_unavailable", msg, false);
-        log("link_case failed", { windowId: args.windowId, error: msg });
+        const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
+        recordRefusal(args.windowId, uniqueIds, "link_case", "evidence_unavailable", msg, abstain);
+        log("link_case failed", { windowId: args.windowId, error: msg, abstain });
         return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
       }
       if (!rawFresh) {
@@ -360,8 +362,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
       const allowedCases = allowedCasesFor(args.windowId);
       const caseCheck = checkLinkCaseDestination(args.caseId, allowedCases);
       if (!caseCheck.ok) {
-        recordRefusal(args.windowId, uniqueIds, "link_case", caseCheck.code, caseCheck.message, false);
-        log("link_case refused", { windowId: args.windowId, code: caseCheck.code, caseId: args.caseId });
+        const abstain = caseCheck.code === "archived_case" || caseCheck.code === "ineligible_case_destination";
+        recordRefusal(args.windowId, uniqueIds, "link_case", caseCheck.code, caseCheck.message, abstain);
+        log("link_case refused", { windowId: args.windowId, code: caseCheck.code, caseId: args.caseId, abstain });
         return text(caseCheck.message, true);
       }
 
@@ -528,8 +531,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         rawFresh = await pegasus.getWindow(args.windowId);
       } catch (error) {
         const msg = messageOf(error);
-        recordRefusal(args.windowId, uniqueIds, "mark_no_case", "evidence_unavailable", msg, false);
-        log("mark_no_case failed", { windowId: args.windowId, error: msg });
+        const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
+        recordRefusal(args.windowId, uniqueIds, "mark_no_case", "evidence_unavailable", msg, abstain);
+        log("mark_no_case failed", { windowId: args.windowId, error: msg, abstain });
         return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
       }
       if (!rawFresh) {

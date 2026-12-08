@@ -684,7 +684,7 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       assert.equal(unavailLog.result.outcome, "pegasus unavailable");
       assert.match(unavailLog.result.error ?? "", /503/);
 
-      // 4. Per-window hydration failure is included in close run record items & local log (never silently dropped).
+      // 4. Target PDF evidence failure (EvidenceUnavailableError) abstains cleanly as left_for_staff (PDF1).
       const hydrationStream = new KeysetStreamPegasus([
         {
           messageId: "40000000-0000-4000-8000-000000000401",
@@ -704,15 +704,16 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
         }),
         pegasus: hydrationStream,
         runAgentFn: async () => {
-          throw new Error("Should not call model when all windows failed hydration");
+          throw new Error("Should not call model when all windows abstained on target evidence unavailability");
         },
       });
-      assert.match(hydrationRes.outcome, /^failed:/);
-      assert.equal(hydrationRes.failed, 1);
+      assert.equal(hydrationRes.outcome, "success");
+      assert.equal(hydrationRes.verdicts, 1);
+      assert.equal(hydrationRes.failed, 0);
       assert.equal(hydrationStream.runRecords[1]?.result?.awaitingDecision, 0);
       assert.equal(hydrationStream.runRecords[1]?.result?.items.length, 1);
-      assert.equal(hydrationStream.runRecords[1]?.result?.items[0]?.action, "failed");
-      assert.match(hydrationStream.runRecords[1]?.result?.items[0]?.refusal ?? "", /PDF text unavailable/i);
+      assert.equal(hydrationStream.runRecords[1]?.result?.items[0]?.action, "left_for_staff");
+      assert.equal(hydrationStream.runRecords[1]?.result?.items[0]?.refusal, "evidence_unavailable");
 
       // 5. Live write mode without reviewedFile or injected ReviewedStore is refused so cursor is never lost.
       await assert.rejects(

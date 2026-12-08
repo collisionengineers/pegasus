@@ -119,6 +119,7 @@ export interface ScriptedToolCall {
 export interface ScriptedActionFile {
   calls: ScriptedToolCall[];
   completed?: boolean;
+  outcome?: string;
   summary?: string;
 }
 
@@ -161,6 +162,7 @@ export function createScriptedDriver(
       }
       return {
         completed: script.completed ?? true,
+        ...(script.outcome !== undefined ? { outcome: script.outcome } : {}),
         turns,
         costUsd: 0,
         summary: script.summary ?? `Executed ${turns} scripted tool call(s).`,
@@ -310,7 +312,8 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
 
   if (batch.size === 0) {
     completed = true;
-    ending = emptyRun("nothing_to_do", eligiblePage.awaitingDecisionCount);
+    // Aligned with run.ts and #2523 ClassifierRunPolicy.OutcomeOf.
+    ending = emptyRun("nothing eligible", 0);
   } else {
     const toolOptions = {
       runId,
@@ -351,14 +354,12 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
       completed = driverOut.completed;
       const items = buildRunItems(eligibleTargetIds, outcomes, completed);
       const runOutcome = completed
-        ? "completed"
-        : driverOut.outcome && driverOut.outcome !== "no result"
-          ? driverOut.outcome
-          : "cut_short";
+        ? "success"
+        : driverOut.outcome ?? "error_max_turns";
       ending = {
         outcome: runOutcome,
         eligible: eligibleTargetIds.length,
-        awaitingDecision: eligiblePage.awaitingDecisionCount,
+        awaitingDecision: 0,
         candidatesHidden: false,
         hiddenRuns: 0,
         verdicts: outcomes.verdicts.size,
