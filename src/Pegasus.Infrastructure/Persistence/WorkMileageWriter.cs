@@ -81,7 +81,17 @@ internal static class WorkMileageWriter
             return false;
         }
 
-        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(fields);
+        var currentVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(fields);
+        if (reconsiderCandidateId is null && !treatAsUnsent
+            && offer.Value is { } offeredValue && offer.Unit is { } offeredUnit
+            && currentVehicle.Mileage == offeredValue
+            && CaseOdometer.TryParseUnit(
+                CaseOdometer.UnitOf(currentVehicle.Mileage, currentVehicle.MileageUnit), out var currentUnit)
+            && CaseOdometer.TryParseUnit(FormatUnit(offeredUnit), out var offeredCanonicalUnit)
+            && currentUnit == offeredCanonicalUnit)
+        {
+            return false;
+        }
 
         var registration = EfVehicleWorkflowStore.CurrentRegistration(
             fields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -355,8 +365,7 @@ internal static class WorkMileageWriter
 
         Set(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, offer.Value!.Value.ToString(CultureInfo.InvariantCulture));
         Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, FormatUnit(offer.Unit!.Value));
-        return CaseReportFreshness.ClassifyVehicle(
-            beforeVehicle, EfVehicleLookupWorkStore.ReportVehicleDependencies(fields)).IsStale;
+        return true;
 
         void ClearSystem(string name, string type)
         {

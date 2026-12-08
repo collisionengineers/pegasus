@@ -39,10 +39,10 @@ public enum CaseOdometerUnitWrite
 }
 
 /// <summary>
-/// The one owner of odometer units and their conversion. A display in the other
-/// unit is computed from the recorded reading every time, so repeatedly
-/// switching the display can never re-convert an already rounded number. Zero
-/// is a reading, not an absence.
+/// The one owner of odometer units and their conversion. The recorded original
+/// value is never re-converted: a display in the other unit is computed from it
+/// every time, so repeatedly switching the display can never re-convert an
+/// already rounded number. Zero is a reading, not an absence.
 /// </summary>
 public static class CaseOdometer
 {
