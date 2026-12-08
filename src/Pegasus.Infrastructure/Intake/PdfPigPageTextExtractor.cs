@@ -1,4 +1,5 @@
 using Pegasus.Core.Documents;
+using Pegasus.Infrastructure.Reports;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
@@ -8,8 +9,8 @@ namespace Pegasus.Infrastructure.Intake;
 /// Page text of a PDF for an MCP client, read with the same PdfPig extractor
 /// the intake reader uses, within a character budget. Claude's hosted
 /// connector cannot take a PDF as binary content, so its text is what reaches
-/// the model; a page with too little readable text is named as needing OCR
-/// rather than passed off as blank.
+/// the model; a page with too little readable text is marked for the adapter's
+/// scanned-page image path and keeps its text line when it cannot be drawn.
 /// </summary>
 internal sealed class PdfPigPageTextExtractor : IExtractPdfPageText
 {
@@ -20,7 +21,8 @@ internal sealed class PdfPigPageTextExtractor : IExtractPdfPageText
         ReadOnlyMemory<byte> content,
         int maximumCharacters,
         CancellationToken cancellationToken,
-        Func<string, bool>? stopAfterPage = null)
+        Func<string, bool>? stopAfterPage = null,
+        int fromPage = 1)
     {
         if (content.IsEmpty || maximumCharacters <= 0)
         {
@@ -32,7 +34,7 @@ internal sealed class PdfPigPageTextExtractor : IExtractPdfPageText
             using var document = PdfDocument.Open(content);
             var pages = new List<PdfPageText>();
             var remaining = maximumCharacters;
-            for (var number = 1; number <= document.NumberOfPages && remaining > 0; number++)
+            for (var number = fromPage; number <= document.NumberOfPages && remaining > 0; number++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var page = document.GetPage(number);
@@ -57,6 +59,56 @@ internal sealed class PdfPigPageTextExtractor : IExtractPdfPageText
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             return Task.FromResult<PdfTextExtraction?>(null);
+        }
+    }
+
+    public Task<ReadOnlyMemory<byte>?> RenderPageAsync(
+        ReadOnlyMemory<byte> content,
+        int pageNumber,
+        int longestEdge,
+        CancellationToken cancellationToken)
+    {
+        if (content.IsEmpty || pageNumber < 1 || longestEdge < 1)
+        {
+            return Task.FromResult<ReadOnlyMemory<byte>?>(null);
+        }
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var document = PdfDocument.Open(content);
+            if (pageNumber > document.NumberOfPages)
+            {
+                return Task.FromResult<ReadOnlyMemory<byte>?>(null);
+            }
+
+            var page = document.GetPage(pageNumber);
+            var longestSide = Math.Max(page.Width, page.Height);
+            if (longestSide <= 0)
+            {
+                return Task.FromResult<ReadOnlyMemory<byte>?>(null);
+            }
+
+            var scale = Math.Min(1d, longestEdge / longestSide);
+            var width = Math.Max(1, (int)Math.Round(page.Width * scale));
+            var height = Math.Max(1, (int)Math.Round(page.Height * scale));
+            var jpeg = PdfPageRasteriser.RenderJpeg(
+                content,
+                pageNumber - 1,
+                width,
+                height,
+                ReportPhotoPreparation.PhotoJpegQuality);
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult<ReadOnlyMemory<byte>?>(
+                jpeg is null ? null : new ReadOnlyMemory<byte>(jpeg));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return Task.FromResult<ReadOnlyMemory<byte>?>(null);
         }
     }
 

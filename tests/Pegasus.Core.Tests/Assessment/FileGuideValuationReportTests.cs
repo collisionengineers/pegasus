@@ -177,7 +177,8 @@ public sealed class FileGuideValuationReportTests
             ReadOnlyMemory<byte> content,
             int maximumCharacters,
             CancellationToken cancellationToken,
-            Func<string, bool>? stopAfterPage = null)
+            Func<string, bool>? stopAfterPage = null,
+            int fromPage = 1)
         {
             StopAfterPage = stopAfterPage;
             if (printed is not null)
@@ -189,6 +190,13 @@ public sealed class FileGuideValuationReportTests
                 ? null
                 : new PdfTextExtraction(1, [new PdfPageText(1, printed, NeedsOcr: false, Truncated: false)]));
         }
+
+        public Task<ReadOnlyMemory<byte>?> RenderPageAsync(
+            ReadOnlyMemory<byte> content,
+            int pageNumber,
+            int longestEdge,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<ReadOnlyMemory<byte>?>(null);
     }
 
     private sealed class StubReport(byte[] content) : IGuideValuationReport

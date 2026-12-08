@@ -3,6 +3,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Intake;
 
 namespace Pegasus.Web.Mcp;
 
@@ -70,6 +71,7 @@ internal sealed class DocumentMcpTools(
     IRenderDocumentAsPdf renderDocumentAsPdf,
     IRenderImageForDelivery images,
     IExtractPdfPageText pdfText,
+    IDownloadIntakeAsset downloadIntakeAsset,
     DocumentUploads uploads,
     Pegasus.Web.Presentation.OneCommandEdit leases,
     AutomationActorResolver resolver,
@@ -85,7 +87,7 @@ internal sealed class DocumentMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Retains one document of at most 10 MiB in the canonical case custody boundary, provenance-labelled as Automation-sourced. A document added as an Image must be a JPEG or PNG and completes the Case's images. Send the content as base64 in contentBase64, or stage it with pegasus_upload_begin and pegasus_upload_part and pass the uploadId; exactly one of the two. Needs the observed case version. Replaying the same operation key with identical inputs returns the original custody record.")]
+    [Description("Retains one document of at most 10 MiB in the canonical case custody boundary, provenance-labelled as Automation-sourced. A document added as an Image must be a JPEG or PNG and completes the Case's images. Send the content as base64 in contentBase64, stage it with pegasus_upload_begin and pegasus_upload_part and pass uploadId, or give intakeReceiptId and intakeAssetId together; exactly one source. The intake source needs both Documents and Intake scopes. Attachments on a linked message are filed on its Case by Pegasus itself; use this source for an intake asset that is not on the Case. Needs the observed case version. Replaying the same operation key with identical inputs returns the original custody record.")]
     public async Task<DocumentAddToolResult> AddAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The leaf file name; path components are rejected.")] string fileName,
@@ -93,8 +95,10 @@ internal sealed class DocumentMcpTools(
         [Description("The document semantic role name: OriginalSource, Instruction, Image, Correspondence, EngineerReport, AuditReport, CeEstimate, ExternalEstimate, RepairInvoice, ValuationEvidence, or Other.")] string semanticRole,
         [Description("The case version observed by the caller; a stale value fails closed.")] long expectedCaseVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
-        [Description("The complete document content encoded as base64; omit it when uploadId is given.")] string? contentBase64 = null,
-        [Description("A staged upload from pegasus_upload_begin whose parts are all sent; omit it when contentBase64 is given.")] Guid? uploadId = null,
+        [Description("The complete document content encoded as base64; omit it when using uploadId or the intake asset identifiers.")] string? contentBase64 = null,
+        [Description("A staged upload from pegasus_upload_begin whose parts are all sent; omit it when using contentBase64 or the intake asset identifiers.")] Guid? uploadId = null,
+        [Description("The intake receipt that owns the asset; give this with intakeAssetId instead of contentBase64 or uploadId.")] Guid? intakeReceiptId = null,
+        [Description("The asset identifier returned by pegasus_intake_get; give this with intakeReceiptId instead of contentBase64 or uploadId.")] Guid? intakeAssetId = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         [Description("Optional durable source-occurrence identity prefixed 'automation:'; reusing an identity records a new version of the same document. Defaults to one derived from the operation key.")] string? sourceOccurrenceIdentity = null,
         CancellationToken cancellationToken = default)
@@ -130,12 +134,12 @@ internal sealed class DocumentMcpTools(
                         $"The source occurrence identity must start with '{prefix}' and be at most 512 characters.");
                 }
 
-                var content = await DocumentUploadMcpTools.ReadContentAsync(
-                    uploads,
+                var content = await ReadAddContentAsync(
                     context,
                     contentBase64,
                     uploadId,
-                    "The document content",
+                    intakeReceiptId,
+                    intakeAssetId,
                     cancellationToken);
                 var result = await leases.RunCaseAsync(
                     caseId,
@@ -173,6 +177,50 @@ internal sealed class DocumentMcpTools(
             cancellationToken);
     }
 
+    private async Task<ReadOnlyMemory<byte>> ReadAddContentAsync(
+        AutomationActorContext context,
+        string? contentBase64,
+        Guid? uploadId,
+        Guid? intakeReceiptId,
+        Guid? intakeAssetId,
+        CancellationToken cancellationToken)
+    {
+        var hasBase64 = !string.IsNullOrEmpty(contentBase64);
+        var hasUpload = uploadId is not null;
+        var hasReceipt = intakeReceiptId is not null;
+        var hasAsset = intakeAssetId is not null;
+        if (hasReceipt != hasAsset
+            || (hasBase64 ? 1 : 0) + (hasUpload ? 1 : 0) + (hasReceipt ? 1 : 0) != 1)
+        {
+            throw new McpException(
+                "Exactly one of contentBase64, uploadId, or intakeReceiptId and intakeAssetId is required.");
+        }
+
+        if (hasReceipt)
+        {
+            var receiptId = AutomationMcpErrors.RequireId(intakeReceiptId!.Value, "intake receipt identifier");
+            var assetId = AutomationMcpErrors.RequireId(intakeAssetId!.Value, "intake asset identifier");
+            _ = await resolver.RequireScopeAsync(AutomationMcp.IntakeScope, cancellationToken);
+            var asset = await downloadIntakeAsset.ExecuteAsync(
+                new(
+                    receiptId,
+                    assetId,
+                    context.Actor,
+                    AutomationMcpErrors.MaximumDocumentBytes),
+                cancellationToken)
+                ?? throw new McpException("The intake asset was not found for the supplied receipt.");
+            return asset.Content;
+        }
+
+        return await DocumentUploadMcpTools.ReadContentAsync(
+            uploads,
+            context,
+            contentBase64,
+            uploadId,
+            "The document content",
+            cancellationToken);
+    }
+
     [McpServerTool(
         Name = "pegasus_document_download",
         Title = "Download case document",
@@ -180,12 +228,13 @@ internal sealed class DocumentMcpTools(
         Destructive = false,
         Idempotent = true,
         OpenWorld = false)]
-    [Description("Returns one exact case document version as native content the client can show: an image as one JPEG image block re-encoded to fit maxInlineBytes (longest edge 1568 px), a PDF as its page text, a Word document (.doc or .docx) as the page text of the PDF rendering staff view, a small text file as its text. Any other type, or a file over 10 MiB, returns metadata only. Every result carries the file name, media type, size, SHA-256 and an authenticated contentUrl for the original bytes (same bearer token, Documents scope). Document identifiers come from pegasus_case_get.")]
+    [Description("Returns one exact case document version as native content the client can show: an image as one JPEG image block re-encoded to fit maxInlineBytes (longest edge 1568 px), a PDF as its page text with scanned pages as JPEG image blocks, a Word document (.doc or .docx) as the page text of the PDF rendering staff view, a small text file as its text. For a PDF, fromPage selects the first 1-based page to return; the page line names the next page to request if pages remain. Any other type, or a file over 10 MiB, returns metadata only. Every result carries the file name, media type, size, SHA-256 and an authenticated contentUrl for the original bytes (same bearer token, Documents scope). Document identifiers come from pegasus_case_get.")]
     public async Task<CallToolResult> DownloadAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The case-scoped document occurrence identifier.")] Guid occurrenceId,
         [Description("The exact immutable document-version identifier.")] Guid versionId,
         [Description("Byte budget for inline content; 0 selects 100 KiB, at most 10 MiB. An image is re-encoded to fit it; PDF and Word text is cut at this many characters; a text file must already fit it.")] int maxInlineBytes = 0,
+        [Description("For a PDF only, the first page to return (1-based); omit to start at page 1.")] int? fromPage = null,
         CancellationToken cancellationToken = default)
     {
         var context = await resolver.RequireAsync("pegasus_document_download", cancellationToken);
@@ -200,12 +249,20 @@ internal sealed class DocumentMcpTools(
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 AutomationMcpErrors.RequireId(occurrenceId, "occurrence identifier");
                 AutomationMcpErrors.RequireId(versionId, "version identifier");
+                if (fromPage is < 1)
+                {
+                    throw new McpException("fromPage must be 1 or greater.");
+                }
                 var inlineLimit = AutomationFileContent.NormalizeInlineLimit(maxInlineBytes);
 
                 var metadata = await getDocumentMetadata.ExecuteAsync(
                     new(caseId, occurrenceId, versionId, context.Actor),
                     cancellationToken)
                     ?? throw new McpException("The document version was not found.");
+                if (fromPage is not null && !AutomationFileContent.IsPdf(metadata.MediaType))
+                {
+                    throw new McpException("fromPage is only valid for a PDF.");
+                }
                 var contentUrl = ContentUrl(caseId, occurrenceId, versionId);
                 var delivery = await DeliverMetadataAsync(
                     metadata,
@@ -213,6 +270,7 @@ internal sealed class DocumentMcpTools(
                     operationKey,
                     inlineLimit,
                     contentUrl,
+                    fromPage,
                     cancellationToken);
 
                 return AutomationFileContent.ToResult(
@@ -356,6 +414,7 @@ internal sealed class DocumentMcpTools(
         string operationKey,
         int inlineLimit,
         string contentUrl,
+        int? fromPage,
         CancellationToken cancellationToken)
     {
         if (CaseDocumentPreviews.KindOf(metadata.MediaType, metadata.FileName) == CaseDocumentPreviewKind.WordAsPdf)
@@ -391,7 +450,9 @@ internal sealed class DocumentMcpTools(
             buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
             inlineLimit,
             contentUrl,
-            cancellationToken);
+            cancellationToken,
+            fromPage,
+            renderScannedPages: true);
     }
 
     /// <summary>

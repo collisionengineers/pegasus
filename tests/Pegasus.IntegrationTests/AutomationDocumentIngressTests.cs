@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Custody;
 using Pegasus.Web.Mcp;
 using SkiaSharp;
@@ -142,6 +143,78 @@ public sealed class AutomationDocumentIngressTests
               AND Outcome = N'Succeeded'
               AND ActorSubjectId = N'pegasus-automation'
             """));
+    }
+
+    [Fact]
+    public async Task AddCanCopyAnIntakeAssetAndTheAuthenticatedDownloadIsByteIdentical()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+        var original = "bytes retained by intake"u8.ToArray();
+        using var intakeClient = IntakeWebDriver.CreateClient(factory);
+        var upload = await IntakeWebDriver.UploadAndProcessAsync(
+            factory,
+            intakeClient,
+            "source.bin",
+            "application/octet-stream",
+            original);
+        var receiptId = IntakeWebDriver.ReceiptId(upload);
+        IntakeAssetRecord asset;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(receiptId, CancellationToken.None);
+            asset = Assert.Single(receipt!.AssetRecords, item => item.FileName == "source.bin");
+        }
+
+        using var added = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                101,
+                "pegasus_document_add",
+                new
+                {
+                    caseId,
+                    fileName = "copied.bin",
+                    mediaType = "application/octet-stream",
+                    semanticRole = "Other",
+                    expectedCaseVersion = 0,
+                    operationKey = "mcp:copy-intake-asset",
+                    intakeReceiptId = receiptId,
+                    intakeAssetId = asset.Id
+                }));
+        var addedResult = await AutomationMcpTestSupport.ReadStructuredContentAsync(added);
+        Assert.False(addedResult.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(original.Length, addedResult.GetProperty("contentLength").GetInt64());
+        Assert.Equal(asset.ContentHash, addedResult.GetProperty("sha256").GetString(), ignoreCase: true);
+
+        using var downloaded = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                102,
+                "pegasus_document_download",
+                new
+                {
+                    caseId,
+                    occurrenceId = addedResult.GetProperty("occurrenceId").GetGuid(),
+                    versionId = addedResult.GetProperty("versionId").GetGuid()
+                }));
+        var downloadedResult = await AutomationMcpTestSupport.ReadStructuredContentAsync(downloaded);
+        var contentUrl = downloadedResult.GetProperty("contentUrl").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(contentUrl));
+        using var originalRequest = new HttpRequestMessage(HttpMethod.Get, contentUrl);
+        originalRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var originalDownload = await client.SendAsync(originalRequest);
+
+        Assert.Equal(HttpStatusCode.OK, originalDownload.StatusCode);
+        Assert.Equal(original, await originalDownload.Content.ReadAsByteArrayAsync());
     }
 
     /// <summary>
@@ -398,6 +471,75 @@ public sealed class AutomationDocumentIngressTests
             var (blocks, structured) = await AutomationMcpTestSupport.ReadToolResultAsync(batch);
             return (structured, blocks);
         }
+    }
+
+    [Fact]
+    public async Task DocumentPdfDownloadStartsAtFromPageAndRefusesOutOfRangePages()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+        var pdf = IntakeTestEvidence.CreateMultiPagePdf(
+            "First page " + new string('A', 100),
+            "Second page " + new string('B', 100),
+            "Third page " + new string('C', 100));
+        var (occurrenceId, versionId) = await AddWithoutLeaseAsync(
+            client,
+            token,
+            caseId,
+            0,
+            "pages.pdf",
+            "application/pdf",
+            pdf,
+            "Other",
+            "mcp:multi-page-pdf");
+
+        using (var firstPage = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                103,
+                "pegasus_document_download",
+                new { caseId, occurrenceId, versionId })))
+        {
+            var (blocks, structured) = await AutomationMcpTestSupport.ReadToolResultAsync(firstPage);
+            Assert.True(structured.GetProperty("contentIncluded").GetBoolean());
+            Assert.Contains(blocks.EnumerateArray(), block =>
+                block.GetProperty("text").GetString()!.StartsWith("Page 1 of 3", StringComparison.Ordinal));
+        }
+
+        using (var lastPage = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                104,
+                "pegasus_document_download",
+                new { caseId, occurrenceId, versionId, fromPage = 3 })))
+        {
+            var (blocks, structured) = await AutomationMcpTestSupport.ReadToolResultAsync(lastPage);
+            Assert.True(structured.GetProperty("contentIncluded").GetBoolean());
+            var pageText = string.Concat(blocks.EnumerateArray()
+                .Where(block => block.GetProperty("type").GetString() == "text")
+                .Select(block => block.GetProperty("text").GetString()));
+            Assert.Contains("Page 3 of 3", pageText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Page 1 of 3", pageText, StringComparison.Ordinal);
+        }
+
+        using var beyond = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                105,
+                "pegasus_document_download",
+                new { caseId, occurrenceId, versionId, fromPage = 4 }));
+        Assert.Contains(
+            "fromPage 4 exceeds this PDF's 3 pages",
+            await AutomationMcpTestSupport.ReadErrorTextAsync(beyond),
+            StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -741,6 +883,130 @@ public sealed class AutomationDocumentIngressTests
         }
 
         Assert.Equal(payloads.Length, await AutomationMcpTestSupport.CountScopeDenialsAsync(factory));
+    }
+
+    [Fact]
+    public async Task IntakeAssetSourceRequiresBothDocumentsAndIntakeScopes()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var payload = AutomationMcpTestSupport.ToolCallPayload(
+            85,
+            "pegasus_document_add",
+            new
+            {
+                caseId = Guid.NewGuid(),
+                fileName = "copy.bin",
+                mediaType = "application/octet-stream",
+                semanticRole = "Other",
+                expectedCaseVersion = 0,
+                operationKey = "mcp:copy-intake-scope",
+                intakeReceiptId = Guid.NewGuid(),
+                intakeAssetId = Guid.NewGuid()
+            });
+
+        var documentsOnly = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcp.DocumentsScope);
+        using (var response = await AutomationMcpTestSupport.PostMcpAsync(client, documentsOnly, payload))
+        {
+            await AutomationMcpTestSupport.AssertScopeDeniedAsync(response, AutomationMcp.IntakeScope);
+        }
+
+        var intakeOnly = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcp.IntakeScope);
+        using (var response = await AutomationMcpTestSupport.PostMcpAsync(client, intakeOnly, payload))
+        {
+            await AutomationMcpTestSupport.AssertScopeDeniedAsync(response, AutomationMcp.DocumentsScope);
+        }
+    }
+
+    [Fact]
+    public async Task IntakeAssetSourceRequiresTheReceiptAndAssetAsItsOnlyContentSource()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+        var common = new Dictionary<string, object>
+        {
+            ["caseId"] = Guid.NewGuid(),
+            ["fileName"] = "copy.bin",
+            ["mediaType"] = "application/octet-stream",
+            ["semanticRole"] = "Other",
+            ["expectedCaseVersion"] = 0,
+            ["operationKey"] = "mcp:copy-intake-invalid-source"
+        };
+        object[] invalidSources =
+        [
+            common,
+            new Dictionary<string, object>(common) { ["intakeReceiptId"] = Guid.NewGuid() },
+            new Dictionary<string, object>(common) { ["intakeAssetId"] = Guid.NewGuid() },
+            new Dictionary<string, object>(common)
+            {
+                ["intakeReceiptId"] = Guid.NewGuid(),
+                ["intakeAssetId"] = Guid.NewGuid(),
+                ["contentBase64"] = "eA=="
+            },
+            new Dictionary<string, object>(common)
+            {
+                ["intakeReceiptId"] = Guid.NewGuid(),
+                ["intakeAssetId"] = Guid.NewGuid(),
+                ["uploadId"] = Guid.NewGuid()
+            }
+        ];
+
+        foreach (var arguments in invalidSources)
+        {
+            using var response = await AutomationMcpTestSupport.PostMcpAsync(
+                client,
+                token,
+                AutomationMcpTestSupport.ToolCallPayload(86, "pegasus_document_add", arguments));
+
+            Assert.Contains(
+                "Exactly one of contentBase64, uploadId, or intakeReceiptId and intakeAssetId",
+                await AutomationMcpTestSupport.ReadErrorTextAsync(response),
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task AnUnknownIntakeAssetPairIsRefusedWithoutCreatingADocument()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(
+            client,
+            AutomationMcpTestSupport.AllScopes);
+        using var response = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                87,
+                "pegasus_document_add",
+                new
+                {
+                    caseId,
+                    fileName = "copy.bin",
+                    mediaType = "application/octet-stream",
+                    semanticRole = "Other",
+                    expectedCaseVersion = 0,
+                    operationKey = "mcp:copy-intake-missing",
+                    intakeReceiptId = Guid.NewGuid(),
+                    intakeAssetId = Guid.NewGuid()
+                }));
+
+        Assert.Contains(
+            "The intake asset was not found",
+            await AutomationMcpTestSupport.ReadErrorTextAsync(response),
+            StringComparison.Ordinal);
+        Assert.Equal(0, await CaseDocumentRowsAsync(factory, caseId));
     }
 
     /// <summary>

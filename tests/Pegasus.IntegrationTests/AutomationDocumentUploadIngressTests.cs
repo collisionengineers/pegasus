@@ -136,7 +136,7 @@ public sealed class AutomationDocumentUploadIngressTests
             uploadId
         };
         Assert.Contains(
-            "Exactly one of contentBase64 and uploadId",
+            "Exactly one of contentBase64, uploadId, or intakeReceiptId and intakeAssetId",
             await RefusedAsync(client, token, "pegasus_document_add", both),
             StringComparison.Ordinal);
 

@@ -105,8 +105,9 @@ public sealed record PdfTextExtraction(
     IReadOnlyList<PdfPageText> Pages);
 
 /// <summary>
-/// Extracts page text from a PDF for delivery to an MCP client. Answers
-/// <c>null</c> when the bytes are not a readable PDF. The
+/// Extracts page text from a PDF and draws one-based PDF pages for delivery to
+/// an MCP client. Answers <c>null</c> from extraction when the bytes are not a
+/// readable PDF; a page draw answers null when it cannot be rendered. The
 /// optional stop predicate is asked of each page's text as it is read, and when
 /// it accepts one, no later page is read.
 /// </summary>
@@ -116,5 +117,13 @@ public interface IExtractPdfPageText
         ReadOnlyMemory<byte> content,
         int maximumCharacters,
         CancellationToken cancellationToken,
-        Func<string, bool>? stopAfterPage = null);
+        Func<string, bool>? stopAfterPage = null,
+        int fromPage = 1);
+
+    /// <summary>Draws one one-based PDF page as a JPEG for inline delivery, or null when it cannot be drawn.</summary>
+    Task<ReadOnlyMemory<byte>?> RenderPageAsync(
+        ReadOnlyMemory<byte> content,
+        int pageNumber,
+        int longestEdge,
+        CancellationToken cancellationToken);
 }

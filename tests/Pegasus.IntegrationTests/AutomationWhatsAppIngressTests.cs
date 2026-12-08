@@ -620,6 +620,47 @@ public sealed class AutomationWhatsAppIngressTests
     }
 
     [Fact]
+    public async Task WhatsAppPdfDownloadStartsAtFromPageAndNamesTheNextPageWithoutAUrl()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var pdf = IntakeTestEvidence.CreateMultiPagePdf(
+            "First page " + new string('A', 100),
+            "Second page " + new string('B', 100),
+            "Third page " + new string('C', 100));
+        await StageFileAsync(mcpFactory, "m-pdf", pdf, "pages.pdf", "application/pdf");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var messageId = await MessageIdAsync(factory, "m-pdf");
+
+        using (var download = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(3, "pegasus_whatsapp_media_download", new { messageId, fromPage = 2, maxInlineBytes = 80 })))
+        {
+            var (blocks, structured) = await ReadToolResultAsync(download);
+            Assert.True(structured.GetProperty("contentIncluded").GetBoolean());
+            var text = string.Concat(blocks.EnumerateArray()
+                .Where(block => block.TryGetProperty("text", out _))
+                .Select(block => block.GetProperty("text").GetString()));
+            Assert.Contains("Page 2 of 3", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Page 1 of 3", text, StringComparison.Ordinal);
+            Assert.Contains("fromPage=3", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("contentUrl", text, StringComparison.Ordinal);
+        }
+
+        using var beyond = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(4, "pegasus_whatsapp_media_download", new { messageId, fromPage = 4 }));
+        Assert.Contains(
+            "fromPage 4 exceeds this PDF's 3 pages",
+            await RefusalAsync(beyond),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task LinkingUnlinkingAndMarkingReplayByKeyAndNeverOverwriteADecision()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
@@ -818,7 +859,12 @@ public sealed class AutomationWhatsAppIngressTests
             id, null, chatJid, false, null, null, null, at, "chat", null, null, false, body, null, null,
             null, null, null, false, null, null, null, null, null, null, null, null, null);
 
-    private static async Task StageFileAsync(WebApplicationFactory<Program> factory, string providerMessageId, byte[] content)
+    private static async Task StageFileAsync(
+        WebApplicationFactory<Program> factory,
+        string providerMessageId,
+        byte[] content,
+        string fileName = "note.txt",
+        string mediaType = "text/plain")
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var sha = Convert.ToHexString(SHA256.HashData(content));
@@ -833,7 +879,7 @@ public sealed class AutomationWhatsAppIngressTests
                 [
                     new(
                         providerMessageId, null, ContactChat, false, null, null, null, At.AddMinutes(5), "document", null, null, false,
-                        null, null, "note.txt", "text/plain", content.Length, sha, true, null, null, null, null, null, null, null, null, null)
+                        null, null, fileName, mediaType, content.Length, sha, true, null, null, null, null, null, null, null, null, null)
                 ],
                 null,
                 null,
@@ -842,7 +888,7 @@ public sealed class AutomationWhatsAppIngressTests
             At,
             CancellationToken.None);
         var key = await scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>()
-            .StoreAsync(sha, content, "text/plain", CancellationToken.None);
+            .StoreAsync(sha, content, mediaType, CancellationToken.None);
         Assert.True(await store.RecordStagedMediaAsync("default", providerMessageId, key, sha, 1, At, CancellationToken.None));
     }
 
