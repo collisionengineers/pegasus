@@ -451,10 +451,11 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
                 ("hidden", "HiddenChat"), ("oncase", "AlreadyLinked"), (missing.ToString("N"), "NotFound")
             },
             made.Messages.Select(item => (byId.GetValueOrDefault(item.MessageId, missing.ToString("N")), item.Outcome.ToString())).ToArray());
+        // Only "ok" is linked so far; "same" waits for the rule's own Case below.
         Assert.Equal(
-            new[] { Staff.SubjectId.ToString(), Staff.SubjectId.ToString() },
-            await Task.WhenAll(ids.Take(2).Select(id => database.ScalarAsync<string>(
-                $"SELECT LinkedByActor FROM WhatsAppMessageCaseLinks WHERE MessageId = '{id:D}' AND UnlinkedAtUtc IS NULL"))));
+            Staff.SubjectId.ToString(),
+            await database.ScalarAsync<string>(
+                $"SELECT LinkedByActor FROM WhatsAppMessageCaseLinks WHERE MessageId = '{ids[0]:D}' AND UnlinkedAtUtc IS NULL"));
         Assert.Equal(
             1,
             await database.ScalarAsync<int>(
