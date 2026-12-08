@@ -246,14 +246,16 @@ describe("runReplay", () => {
 
   it("pages through all eligible windows in bounded batches with complete non-overlapping coverage and identical scores", async () => {
     const { raw, fixture } = loadSyntheticFixture();
-    const baseline = await runReplay({
-      fixture,
-      fixtureRawText: raw,
-      batch: 10,
-      dryRun: false,
-    });
 
     for (const dryRun of [false, true]) {
+      const baseline = await runReplay({
+        fixture,
+        fixtureRawText: raw,
+        batch: 10,
+        dryRun,
+      });
+      assert.equal(baseline.record.error, undefined, `Unexpected baseline replay error (dryRun=${dryRun}): ${baseline.record.error}`);
+
       const seenBatches: string[][] = [];
       const seenTargets: string[] = [];
       const inner = createSmokeCheckDriver();
@@ -264,9 +266,17 @@ describe("runReplay", () => {
           assert.ok(context.windows.length > 0 && context.windows.length <= 3);
           const listed = await context.callTool("list_eligible_windows", {});
           assert.equal(listed.isError, false);
-          const listedItems = JSON.parse(listed.text) as { windowId: string }[];
-          assert.equal(listedItems.length, context.windows.length);
-          seenBatches.push(context.windows.map((w) => w.windowId));
+          const listedPayload = JSON.parse(listed.text) as {
+            count: number;
+            windows: { windowId: string }[];
+          };
+          const expectedIds = context.windows.map((w) => w.windowId);
+          assert.equal(listedPayload.count, expectedIds.length);
+          assert.deepEqual(
+            listedPayload.windows.map((w) => w.windowId),
+            expectedIds,
+          );
+          seenBatches.push(expectedIds);
           for (const win of context.windows) {
             seenTargets.push(...win.targetMessageIds);
           }
@@ -282,6 +292,11 @@ describe("runReplay", () => {
         driver: pagedDriver,
       });
 
+      assert.equal(
+        paged.record.error,
+        undefined,
+        `Unexpected paged replay error (dryRun=${dryRun}): ${paged.record.error}`,
+      );
       assert.deepEqual(seenBatches, [
         ["W-SYN-01", "W-SYN-02", "W-SYN-03"],
         ["W-SYN-04", "W-SYN-05", "W-SYN-06"],
@@ -298,9 +313,7 @@ describe("runReplay", () => {
       assert.equal(paged.record.batchesRun, 3);
       assert.equal(paged.record.fixtureSha256, baseline.record.fixtureSha256);
       assert.equal(replayExitCode(paged.record), 0);
-      assert.deepEqual(paged.record.scores.staffAdjudicated, baseline.record.scores.staffAdjudicated);
-      assert.deepEqual(paged.record.scores.proposedComparison, baseline.record.scores.proposedComparison);
-      assert.deepEqual(paged.record.scores.unadjudicated, baseline.record.scores.unadjudicated);
+      assert.deepEqual(paged.record.scores, baseline.record.scores);
       assert.equal(paged.record.scores.exclusions.writesApplied, 0);
       assert.equal(paged.pegasus.runRecords[0]?.facts.batch, 3);
       assert.equal(paged.pegasus.runRecords[1]?.facts.scanPages, 3);
