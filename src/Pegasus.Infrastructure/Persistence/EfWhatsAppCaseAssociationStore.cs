@@ -428,7 +428,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         }
 
         await transaction.CommitAsync(cancellationToken);
-        return new(linked.Count, messageIds.Length - linked.Count, outcomes);
+        // Already linked is only that: a message the guard left (changed, decided, not found…) is neither.
+        return new(linked.Count, outcomes.Count(item => item.Outcome == WhatsAppLinkMessageOutcome.AlreadyLinked), outcomes);
     }
 
     public Task<WhatsAppUnlinkResult> UnlinkAsync(
