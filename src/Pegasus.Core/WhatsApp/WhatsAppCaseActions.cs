@@ -36,8 +36,9 @@ public sealed record WhatsAppLinkedMessage(
 
 /// <summary>
 /// What a message's Case link records of the work staff did from it: the
-/// Case file made from its file, the chase and the query recorded about it.
-/// Each is set once; setting the same value again changes nothing.
+/// Case file made from its file, set once (the same value again changes
+/// nothing). A chase or a query made from a message is kept on its link by
+/// the command that made it, in that command's own transaction.
 /// </summary>
 public interface IWhatsAppCaseActionLinks
 {

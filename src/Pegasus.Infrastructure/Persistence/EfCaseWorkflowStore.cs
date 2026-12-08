@@ -1554,6 +1554,22 @@ public sealed partial class EfCaseWorkflowStore(
         {
             throw new InvalidOperationException(RecordManualCaseChase.NotScheduledRefusal);
         }
+        // A chase made from a WhatsApp message is kept on the message's link
+        // in this same transaction. The message and its standing link are
+        // locked after the workflow, in the order the query from a message
+        // takes, and must be an unrevoked outbound message with no chase kept
+        // yet; refused, nothing is saved, and the link is held to the commit.
+        WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
+        if (request.WhatsAppMessageId is { } messageId)
+        {
+            whatsAppLink = await EfWhatsAppCaseActionLocks.LockStandingAsync(
+                context, request.CaseId, messageId, outbound: true, cancellationToken);
+            if (whatsAppLink.CaseManualChaseId is not null)
+            {
+                throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
+            }
+        }
+
         var chase = ApplyChase(
             context,
             workflow,
@@ -1572,23 +1588,14 @@ public sealed partial class EfCaseWorkflowStore(
             "manual_chase_recorded",
             timeProvider.GetUtcNow(),
             (await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken)).ChaseIntervalDays);
-        if (request.WhatsAppMessageId is { } messageId)
+        if (whatsAppLink is not null)
         {
-            // A chase made from a WhatsApp message is kept on the message's
-            // link in this same transaction: a link that ended, or one that
-            // already keeps a chase, refuses the chase and nothing is saved.
-            await WhatsAppCaseLinkClaims.ClaimAsync(
-                context,
-                request.CaseId,
-                messageId,
-                link => link.CaseManualChaseId,
-                (link, chaseId) => link.CaseManualChaseId = chaseId,
-                chase.Id,
-                "whatsapp_chase_recorded",
-                request.Actor,
-                request.OperationKey.Trim(),
-                timeProvider.GetUtcNow(),
-                cancellationToken);
+            whatsAppLink.CaseManualChaseId = chase.Id;
+            EfOrganizationAdministration.AddHistory(
+                context, "whatsapp_message", whatsAppLink.MessageId, "whatsapp_chase_recorded", request.Actor,
+                request.OperationKey.Trim(), timeProvider.GetUtcNow(), null,
+                new { CaseId = request.CaseId }, new { CaseId = request.CaseId, Recorded = chase.Id },
+                "whatsapp-case-actions/v1");
         }
 
         CaseMutationGuard.EndWriteLease(workflow);
