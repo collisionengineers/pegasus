@@ -1080,7 +1080,7 @@ describe("the prompt's work tells and existing-job check (#2474)", () => {
     assert.match(SystemPrompt, /create_case refuses until both have been called for the e-mail\./);
     assert.match(SystemPrompt, /Before create_case, read every attached document \(step 4\)\./);
     assert.match(SystemPrompt, /A definitive instruction that follows a Triage is still new work and gets its own Case\./);
-    assert.match(SystemPrompt, /If a read is refused, try it once more; if it is still refused, do not create the Case: the e-mail keeps its type and staff create the Case\./);
+    assert.match(SystemPrompt, /If a read is refused, do not create the Case: the e-mail keeps its type and staff create the Case\./);
     assert.match(SystemPrompt, /any Principal may instruct any work type\./);
     assert.match(SystemPrompt, /- QDOS: generated text with its exact casing in an attached document \(a person writing the same words is not the tell\)/);
     assert.match(SystemPrompt, /even beside the generic inspection footer of the same document/);
