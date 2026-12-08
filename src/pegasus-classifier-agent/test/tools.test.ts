@@ -533,6 +533,32 @@ describe("create_case", () => {
       assert.deepEqual(run.pegasus.writes, []);
     });
 
+    it("is refused without the lookups: no one-off Case and no link", async () => {
+      const { detail, run } = await instruction(website, { ...enquiry, looked: false });
+      const result = await run.call("create_case", {
+        messageId: detail.summary.id, reason: "The enquiry asks for an inspection.", claimantName: "Pat Example", vehicleRegistration: "MJ15 UCT",
+      });
+      assert.equal(result.isError, true);
+      assert.match(result.text, /^Before a Case is created, look for an existing job\./);
+      assert.deepEqual(run.pegasus.writes, []);
+      assert.equal((await run.pegasus.get(detail.summary.id)).summary.caseId, null);
+    });
+
+    it("makes the one-off Case and links the e-mail once the lookups are made", async () => {
+      const { detail, run } = await instruction(website, { ...enquiry, looked: false });
+      const refused = await run.call("create_case", {
+        messageId: detail.summary.id, reason: "The enquiry asks for an inspection.", claimantName: "Pat Example", vehicleRegistration: "MJ15UCT",
+      });
+      assert.equal(refused.isError, true);
+      await lookForExistingJob(run, detail.summary.id);
+      const result = await run.call("create_case", {
+        messageId: detail.summary.id, reason: "The enquiry asks for an inspection.", claimantName: "Pat Example", vehicleRegistration: "MJ15UCT",
+      });
+      assert.equal(result.isError, false, result.text);
+      assert.equal(result.text, "Created one-off Case MJ15UCT and linked the e-mail to it.");
+      assert.deepEqual(run.pegasus.writes.map((write) => write.kind), ["one-off", "link"]);
+    });
+
     it("writes nothing in a dry run", async () => {
       const { detail, run } = await instruction(website, { ...enquiry, dryRun: true });
       const result = await run.call("create_case", {
@@ -811,13 +837,13 @@ describe("create_case waits for a look at an existing job (#2474)", () => {
   const photo = (fileName: string) => ({ fileName, mediaType: "image/jpeg" });
 
   /** A new-instruction e-mail with no Case; its fixture has no folders or mailboxes, so both searches answer unavailable. */
-  function newInstruction(options: { attachments?: { fileName: string; mediaType: string }[]; dryRun?: boolean; pegasus?: (candidates: ReturnType<typeof candidate>[], receiptId: string) => FixturePegasus } = {}) {
+  function newInstruction(options: { attachments?: { fileName: string; mediaType: string }[]; dryRun?: boolean; noText?: boolean; pegasus?: (candidates: ReturnType<typeof candidate>[], receiptId: string) => FixturePegasus } = {}) {
     const receiptId = randomUUID();
     const detail = mail({
       outcome: "Classified", category: "new-instruction", caseType: "Inspection", receiptId,
       ...(options.attachments ? { attachments: options.attachments } : {}),
     });
-    const candidates = [candidate(detail, { attachmentTexts: (options.attachments ?? []).map(() => "Letter text.") })];
+    const candidates = [candidate(detail, { attachmentTexts: (options.attachments ?? []).map(() => (options.noText ? null : "Letter text.")) })];
     const pegasus = options.pegasus?.(candidates, receiptId) ?? new FixturePegasus({ candidates, intake: { [receiptId]: {} } });
     return { detail, run: harness(candidates, { pegasus, ...(options.dryRun ? { dryRun: true } : {}) }) };
   }
@@ -853,28 +879,124 @@ describe("create_case waits for a look at an existing job (#2474)", () => {
     assert.deepEqual(run.pegasus.writes.map((write) => write.kind), ["case"]);
   });
 
-  it("counts a search that answered unavailable or threw, and a refused attachment read", async () => {
+  it("counts a search that answered unavailable or threw", async () => {
     class Failing extends FixturePegasus {
       override async searchMailboxes(): Promise<never> {
         throw new Error("The mailboxes could not be read.");
       }
-      override async attachmentText(): Promise<never> {
-        throw new Error("The reader is down.");
-      }
     }
     const { detail, run } = newInstruction({
-      attachments: [pdf("letter.pdf")],
       pegasus: (candidates, receiptId) => new Failing({ candidates, intake: { [receiptId]: {} } }),
     });
     const mailboxes = await run.call("search_mailboxes", { messageId: detail.summary.id, query: "AB12CDE" });
     assert.equal(mailboxes.isError, true);
     const folders = await run.call("search_old_system_folders", { messageId: detail.summary.id, query: "AB12CDE" });
     assert.match(folders.text, /"state": "unavailable"/);
-    const read = await run.call("read_attachment", { messageId: detail.summary.id, attachmentOrdinal: 0 });
-    assert.equal(read.isError, true);
     const result = await run.call("create_case", { messageId: detail.summary.id, reason });
     assert.equal(result.isError, false, result.text);
     assert.deepEqual(run.pegasus.writes.map((write) => write.kind), ["case"]);
+  });
+
+  it("does not count a refused attachment read, and counts one that returned no text", async () => {
+    class Refusing extends FixturePegasus {
+      override async attachmentText(): Promise<never> {
+        throw new Error("The reader is down.");
+      }
+    }
+    const refused = newInstruction({
+      attachments: [pdf("letter.pdf")],
+      pegasus: (candidates, receiptId) => new Refusing({ candidates, intake: { [receiptId]: {} } }),
+    });
+    await lookForExistingJob(refused.run, refused.detail.summary.id);
+    const read = await refused.run.call("read_attachment", { messageId: refused.detail.summary.id, attachmentOrdinal: 0 });
+    assert.equal(read.isError, true);
+    const result = await refused.run.call("create_case", { messageId: refused.detail.summary.id, reason });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /read_attachment for attachment 0\./);
+    assert.deepEqual(refused.run.pegasus.writes, []);
+
+    const noText = newInstruction({ attachments: [pdf("scan.pdf")], noText: true });
+    await lookForExistingJob(noText.run, noText.detail.summary.id);
+    const empty = await noText.run.call("read_attachment", { messageId: noText.detail.summary.id, attachmentOrdinal: 0 });
+    assert.equal(empty.isError, false);
+    assert.match(empty.text, /"text": null/);
+    const created = await noText.run.call("create_case", { messageId: noText.detail.summary.id, reason });
+    assert.equal(created.isError, false, created.text);
+  });
+
+  /** A promise the test settles by hand. */
+  function deferred() {
+    let release!: () => void;
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate;
+    });
+    return { gate, release };
+  }
+
+  it("does not let create_case pass while a mailbox search is still pending", async () => {
+    const { gate, release } = deferred();
+    class Slow extends FixturePegasus {
+      override async searchMailboxes(query: string, pageSize: number) {
+        await gate;
+        return super.searchMailboxes(query, pageSize);
+      }
+    }
+    const { detail, run } = newInstruction({ pegasus: (candidates, receiptId) => new Slow({ candidates, intake: { [receiptId]: {} } }) });
+    await run.call("search_old_system_folders", { messageId: detail.summary.id, query: "AB12CDE" });
+    const pending = run.call("search_mailboxes", { messageId: detail.summary.id, query: "AB12CDE" });
+    const early = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(early.isError, true);
+    assert.match(early.text, /Still to do for this e-mail: search_mailboxes\./);
+    assert.deepEqual(run.pegasus.writes, []);
+    release();
+    await pending;
+    const late = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(late.isError, false, late.text);
+  });
+
+  it("does not let create_case pass while a folder search is still pending", async () => {
+    const { gate, release } = deferred();
+    class Slow extends FixturePegasus {
+      override async searchOldSystemFolders(query: string, pageSize: number) {
+        await gate;
+        return super.searchOldSystemFolders(query, pageSize);
+      }
+    }
+    const { detail, run } = newInstruction({ pegasus: (candidates, receiptId) => new Slow({ candidates, intake: { [receiptId]: {} } }) });
+    await run.call("search_mailboxes", { messageId: detail.summary.id, query: "AB12CDE" });
+    const pending = run.call("search_old_system_folders", { messageId: detail.summary.id, query: "AB12CDE" });
+    const early = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(early.isError, true);
+    assert.match(early.text, /Still to do for this e-mail: search_old_system_folders\./);
+    assert.deepEqual(run.pegasus.writes, []);
+    release();
+    await pending;
+    const late = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(late.isError, false, late.text);
+  });
+
+  it("does not let create_case pass while an attachment read is still pending", async () => {
+    const { gate, release } = deferred();
+    class Slow extends FixturePegasus {
+      override async attachmentText(messageId: string, attachmentOrdinal: number, maximumCharacters: number) {
+        await gate;
+        return super.attachmentText(messageId, attachmentOrdinal, maximumCharacters);
+      }
+    }
+    const { detail, run } = newInstruction({
+      attachments: [pdf("letter.pdf")],
+      pegasus: (candidates, receiptId) => new Slow({ candidates, intake: { [receiptId]: {} } }),
+    });
+    await lookForExistingJob(run, detail.summary.id);
+    const pending = run.call("read_attachment", { messageId: detail.summary.id, attachmentOrdinal: 0 });
+    const early = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(early.isError, true);
+    assert.match(early.text, /read_attachment for attachment 0\./);
+    assert.deepEqual(run.pegasus.writes, []);
+    release();
+    await pending;
+    const late = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(late.isError, false, late.text);
   });
 
   it("does not count a read of an ordinal the e-mail does not have", async () => {
@@ -957,6 +1079,13 @@ describe("the prompt's work tells and existing-job check (#2474)", () => {
     assert.match(SystemPrompt, /create_case refuses until each attachment that is not an image has been read\./);
     assert.match(SystemPrompt, /create_case refuses until both have been called for the e-mail\./);
     assert.match(SystemPrompt, /Before create_case, read every attached document \(step 4\)\./);
+    assert.match(SystemPrompt, /A definitive instruction that follows a Triage is still new work and gets its own Case\./);
+    assert.match(SystemPrompt, /If a read is refused, try it once more; if it is still refused, do not create the Case: the e-mail keeps its type and staff create the Case\./);
+    assert.match(SystemPrompt, /any Principal may instruct any work type\./);
+    assert.match(SystemPrompt, /- QDOS: generated text with its exact casing in an attached document \(a person writing the same words is not the tell\)/);
+    assert.match(SystemPrompt, /even beside the generic inspection footer of the same document/);
+    assert.match(SystemPrompt, /Pegasus's fixed rules choose nothing\./);
+    assert.match(SystemPrompt, /- ULA: every instruction letter Pegasus's rules select by its signature is Audit/);
   });
 
   it("says in create_case's description that it refuses until the look is made", () => {
@@ -987,5 +1116,15 @@ describe("the existing-job replay fixture (#2474)", () => {
     assert.equal(only?.detail.attachments.length, 2);
     assert.equal(only?.attachmentTexts?.length, 2);
     assert.equal(only?.detail.summary.caseId, null);
+  });
+
+  it("gives the instruction after a Triage a Triage thread to find and no old-system folder", async () => {
+    const triage = JSON.parse(readFileSync(resolve(process.cwd(), "fixtures/instruction-after-triage.json"), "utf8")) as Fixture;
+    const pegasus = new FixturePegasus(triage);
+    const mailboxes = await pegasus.searchMailboxes("YY88 TRI", 10);
+    assert.equal(mailboxes.items.length, 1);
+    assert.deepEqual((await pegasus.searchOldSystemFolders("YY88 TRI", 10)).items, []);
+    assert.equal((await pegasus.searchOldSystemFolders("YY88 TRI", 10)).state, "available");
+    assert.equal(triage.candidates[0]?.detail.summary.caseId, null);
   });
 });

@@ -1,0 +1,63 @@
+{
+  "candidates": [
+    {
+      "detail": {
+        "summary": {
+          "id": "5a8d1f27-3e9c-4b60-8d41-7c2e9b0a6f11",
+          "mailboxAddress": "engineers@example.test",
+          "senderAddress": "claims@example-insurer.test",
+          "effectiveSenderAddress": "claims@example-insurer.test",
+          "senderDisplayName": "Example Insurer Claims",
+          "subject": "Instruction to inspect YY88 TRI - Our Ref EX/445566",
+          "receivedAtUtc": "2026-12-05T10:30:00Z",
+          "attachmentCount": 0,
+          "caseId": null,
+          "caseReference": null,
+          "isTriageCase": false,
+          "intakeReceiptId": "c4e7a9d2-6b15-4f38-9a0c-2d8e5f7b1c12",
+          "classification": {
+            "outcome": "Unclassified",
+            "category": null,
+            "caseType": null,
+            "reason": "The pipeline left it."
+          },
+          "classificationActor": "system-worker:legacy-intake"
+        },
+        "toAddresses": ["engineers@example.test"],
+        "ccAddresses": [],
+        "bodyPlainText": "Dear Sirs\n\nFurther to your assessment of the vehicle last week, we now instruct you formally to inspect YY88 TRI and report. Claimant: Mr B Example. Our Ref: EX/445566. Please confirm the inspection date.\n\nKind regards\nExample Insurer Claims",
+        "freshBodyPlainText": "Dear Sirs\n\nFurther to your assessment of the vehicle last week, we now instruct you formally to inspect YY88 TRI and report. Claimant: Mr B Example. Our Ref: EX/445566. Please confirm the inspection date.\n\nKind regards\nExample Insurer Claims",
+        "attachments": [],
+        "thread": [],
+        "routeDisposition": "no_match",
+        "classification": {
+          "version": 1,
+          "currentActor": "system-worker:legacy-intake",
+          "current": {
+            "outcome": "Unclassified",
+            "category": null,
+            "caseType": null,
+            "reason": "The pipeline left it.",
+            "isReplyContext": false
+          }
+        },
+        "intakeVersion": 1,
+        "canLinkCase": true
+      },
+      "destinations": []
+    }
+  ],
+  "mailboxCorpus": [
+    {
+      "mailboxId": "22222222-2222-4222-8222-222222222222",
+      "mailboxAddress": "engineers@example.test",
+      "messageId": "e1b3d5f7-9a2c-4c4e-b6d8-0f2a4c6e8b13",
+      "subject": "Can you assess YY88 TRI - Our Ref EX/445566",
+      "senderAddress": "claims@example-insurer.test",
+      "receivedAtUtc": "2026-11-27T14:05:00Z",
+      "preview": "Please advise whether the vehicle YY88 TRI is worth inspecting before we decide to instruct.",
+      "text": "Please advise whether the vehicle YY88 TRI is worth inspecting before we decide to instruct. Our Ref EX/445566"
+    }
+  ],
+  "folders": []
+}
