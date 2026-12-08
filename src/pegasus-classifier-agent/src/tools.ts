@@ -297,9 +297,10 @@ export function createClassifierTools(options: ClassifierToolOptions) {
 
   // What this run looked at for each e-mail before any Case is created for it
   // (#2474): that a mailbox search and an old-system folder search were made,
-  // and which attachments were read. The look counts whatever it answered,
-  // found, nothing found, unavailable or refused; create_case checks that it
-  // was made, not what it found.
+  // and which attachments were read. Each is recorded once its call has
+  // settled: a search whatever it answered (found, nothing found, unavailable
+  // or thrown), a read only when Pegasus returned (with text or none).
+  // create_case checks that the look was made, not what it found.
   const mailboxesSearchedFor = new Set<string>();
   const foldersSearchedFor = new Set<string>();
   const attachmentsReadFor = new Map<string, Set<number>>();
@@ -466,12 +467,12 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       if (args.attachmentOrdinal >= candidate.detail.attachments.length) {
         return text("The e-mail has no attachment at that ordinal.", true);
       }
-      // The read was made, whatever Pegasus answers: create_case checks that it was.
-      const read = attachmentsReadFor.get(args.messageId) ?? new Set<number>();
-      read.add(args.attachmentOrdinal);
-      attachmentsReadFor.set(args.messageId, read);
       try {
         const result = await pegasus.attachmentText(args.messageId, args.attachmentOrdinal, AttachmentTextLimit);
+        // The read counts once Pegasus returned, with text or without; a refused read does not.
+        const read = attachmentsReadFor.get(args.messageId) ?? new Set<number>();
+        read.add(args.attachmentOrdinal);
+        attachmentsReadFor.set(args.messageId, read);
         log("read attachment", {
           messageId: args.messageId,
           attachmentOrdinal: args.attachmentOrdinal,
@@ -1202,7 +1203,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       query: z.string().min(1).max(200).describe("One term: the firm's own Case reference for the job, as named in the firm's earlier e-mail about it, or the reference, claim number or registration the e-mail itself names, or, as a last try, the claimant's full name"),
     },
     async (args) => {
-      foldersSearchedFor.add(args.messageId);
       try {
         const result = await pegasus.searchOldSystemFolders(args.query, LookupLimit);
         if (result.state === "unavailable") {
@@ -1218,6 +1218,9 @@ export function createClassifierTools(options: ClassifierToolOptions) {
         foldersUnavailableFor.add(args.messageId);
         log("search old system folders failed", { messageId: args.messageId, query: args.query, error: messageOf(error) });
         return text(`Pegasus refused the lookup: ${messageOf(error)}`, true);
+      } finally {
+        // Once the call has settled, whatever it answered; not while it is pending.
+        foldersSearchedFor.add(args.messageId);
       }
     },
     { annotations: { readOnlyHint: true, openWorldHint: true } });
@@ -1230,7 +1233,6 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       query: z.string().min(1).max(200).describe("A case reference, registration, claimant or claim number"),
     },
     async (args) => {
-      mailboxesSearchedFor.add(args.messageId);
       try {
         const result = await pegasus.searchMailboxes(args.query, LookupLimit);
         if (result.state === "unavailable") {
@@ -1253,6 +1255,9 @@ export function createClassifierTools(options: ClassifierToolOptions) {
         mailboxesUnavailableFor.add(args.messageId);
         log("search mailboxes failed", { messageId: args.messageId, query: args.query, error: messageOf(error) });
         return text(`Pegasus refused the lookup: ${messageOf(error)}`, true);
+      } finally {
+        // Once the call has settled, whatever it answered; not while it is pending.
+        mailboxesSearchedFor.add(args.messageId);
       }
     },
     { annotations: { readOnlyHint: true, openWorldHint: true } });
