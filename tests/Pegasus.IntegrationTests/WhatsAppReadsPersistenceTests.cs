@@ -158,11 +158,44 @@ public sealed class WhatsAppReadsPersistenceTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var target = await SeedCaseAsync(database, 41);
+        var decoys = new List<Guid>();
         for (var sequence = 100; sequence < 112; sequence++)
         {
-            await SeedCaseAsync(database, sequence);
+            decoys.Add(await SeedCaseAsync(database, sequence));
         }
-        await database.ExecuteAsync("UPDATE Cases SET AuditReference = N'QDOS31041-' + Reference WHERE Reference <> N'QDOS31041'");
+        await using (var context = await database.CreateContextAsync())
+        {
+            foreach (var caseId in decoys.Append(target))
+            {
+                context.Add(new CaseWorkflowEntity { CaseId = caseId, State = "NotReady", ConcurrencyToken = Guid.NewGuid() });
+            }
+            foreach (var caseId in decoys)
+            {
+                context.Add(new CaseWorkEntity { Id = caseId, CaseId = caseId, Kind = CaseWorkKinds.Primary, CreatedAtUtc = At });
+                var snapshot = new CaseDataSnapshotEntity
+                {
+                    WorkId = caseId, CompletenessPolicyKey = "test", CompletenessPolicyVersion = 1,
+                    CompletenessPolicySatisfied = true, AcceptedAtUtc = At
+                };
+                snapshot.Fields.Add(new CaseDataFieldEntity
+                {
+                    WorkId = caseId, FieldName = CaseDataFieldNames.ClaimNumber,
+                    ValueKind = CaseDataCodes.Fact, ValueType = CaseDataCodes.Text,
+                    Value = $"QDOS31041-{caseId:N}", SourceKind = CaseDataCodes.VehicleLookup,
+                    SourceIdentity = "search-fixture", SourceLabel = "search fixture", PolicyKey = "test", PolicyVersion = 1
+                });
+                context.Add(snapshot);
+            }
+            await context.SaveChangesAsync();
+        }
+        var search = new EfCaseQueryStore(Factory(database), TimeProvider.System);
+        var firstPage = await search.SearchAsync(
+            new SearchCasesQuery(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+                new CaseSearchFilters(Query: "QDOS31041"), PageSize: 10, Order: CaseSearchOrder.ReferenceDesc),
+            CancellationToken.None);
+        Assert.Equal(10, firstPage.Items.Count);
+        Assert.True(firstPage.HasNextPage);
+        Assert.DoesNotContain(firstPage.Items, item => item.CaseId == target);
         var reads = new EfWhatsAppReads(Factory(database));
         var match = await reads.FindCaseByReferenceAsync("QDOS31041", CancellationToken.None);
         Assert.NotNull(match);
