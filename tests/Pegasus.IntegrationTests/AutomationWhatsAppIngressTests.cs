@@ -100,9 +100,10 @@ public sealed class AutomationWhatsAppIngressTests
             tools.Select(tool => tool.GetProperty("name").GetString()!).OrderBy(name => name, StringComparer.Ordinal).ToArray());
         var listMessages = tools.Single(tool => tool.GetProperty("name").GetString() == "pegasus_whatsapp_message_list");
         var inputSchema = listMessages.GetProperty("inputSchema");
-        Assert.True(inputSchema.GetProperty("properties").TryGetProperty("direction", out _));
-        Assert.Contains("\"inbound\"", inputSchema.GetRawText(), StringComparison.Ordinal);
-        Assert.Contains("\"outbound\"", inputSchema.GetRawText(), StringComparison.Ordinal);
+        var directionSchema = inputSchema.GetProperty("properties").GetProperty("direction");
+        var directionDescription = directionSchema.GetProperty("description").GetString();
+        Assert.Contains("inbound", directionDescription, StringComparison.Ordinal);
+        Assert.Contains("outbound", directionDescription, StringComparison.Ordinal);
         foreach (var tool in tools)
         {
             var name = tool.GetProperty("name").GetString()!;
@@ -306,6 +307,14 @@ public sealed class AutomationWhatsAppIngressTests
             var row = Assert.Single((await ReadStructuredContentAsync(filtered)).GetProperty("messages").EnumerateArray());
             Assert.Equal("m-2", row.GetProperty("providerMessageId").GetString());
         }
+        using (var inbound = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_message_list", new
+        {
+            chatId, direction = "inbound", untilUtc = At.AddMinutes(1)
+        })))
+        {
+            var row = Assert.Single((await ReadStructuredContentAsync(inbound)).GetProperty("messages").EnumerateArray());
+            Assert.Equal("m-1", row.GetProperty("providerMessageId").GetString());
+        }
         using (var invalidScope = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_message_list", new
         {
             undecidedOnly = true, unreadOnly = true
@@ -315,13 +324,12 @@ public sealed class AutomationWhatsAppIngressTests
             Assert.Equal(-32602, response.RootElement.GetProperty("error").GetProperty("code").GetInt32());
             Assert.Contains("unreadOnly", response.RootElement.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
         }
-        foreach (var value in new object[] { 1, "sideways" })
+        foreach (var value in new object[] { 1, "1", "sideways", "" })
         {
             using var invalid = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_message_list", new { chatId, direction = value }));
             using var response = await ReadJsonRpcAsync(invalid);
-            var root = response.RootElement;
-            Assert.True(root.TryGetProperty("error", out _) ||
-                (root.TryGetProperty("result", out var result) && result.TryGetProperty("isError", out var error) && error.GetBoolean()), root.ToString());
+            var error = response.RootElement.GetProperty("error");
+            Assert.Equal(-32602, error.GetProperty("code").GetInt32());
         }
     }
 

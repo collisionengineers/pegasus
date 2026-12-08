@@ -3,19 +3,10 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Core.WhatsApp;
 
 /// <summary>The established sender sides used by the Case WhatsApp feed.</summary>
-[System.Text.Json.Serialization.JsonConverter(typeof(WhatsAppMessageDirectionJsonConverter))]
 public enum WhatsAppMessageDirection
 {
     Inbound,
     Outbound
-}
-
-/// <summary>The direction is a string on the MCP wire, never a numeric enum value.</summary>
-public sealed class WhatsAppMessageDirectionJsonConverter : System.Text.Json.Serialization.JsonStringEnumConverter<WhatsAppMessageDirection>
-{
-    public WhatsAppMessageDirectionJsonConverter() : base(System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false)
-    {
-    }
 }
 
 /// <summary>Optional message-level restrictions, applied before pagination.</summary>

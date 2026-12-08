@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Pegasus.Core.Identity;
 using Pegasus.Core.WhatsApp;
 
@@ -28,16 +27,6 @@ public sealed class WhatsAppReadsTests
         var filtered = new WhatsAppPage(null, null, 9999) { MessageFilter = filter }.Normalized();
         Assert.Equal(filter, filtered.MessageFilter);
         Assert.Equal(WhatsAppPage.MaximumTake, filtered.Take);
-    }
-
-    [Fact]
-    public void MessageDirectionUsesStringValuesAndRejectsNumbersAndUnknownNames()
-    {
-        Assert.Equal(WhatsAppMessageDirection.Inbound, JsonSerializer.Deserialize<WhatsAppMessageDirection>("\"inbound\""));
-        Assert.Equal(WhatsAppMessageDirection.Outbound, JsonSerializer.Deserialize<WhatsAppMessageDirection>("\"outbound\""));
-        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<WhatsAppMessageDirection>("1"));
-        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<WhatsAppMessageDirection>("\"1\""));
-        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<WhatsAppMessageDirection>("\"sideways\""));
     }
 
     [Fact]

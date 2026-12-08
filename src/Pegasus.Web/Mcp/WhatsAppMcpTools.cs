@@ -309,7 +309,7 @@ internal sealed class WhatsAppMcpTools(
         [Description("With contactOrganizationId: only messages that name this vehicle registration, as read from the message or the one it quotes; spaces, hyphens and case are ignored.")] string? registration = null,
         [Description("With contactOrganizationId: leave out messages already linked to this Case.")] Guid? notOnCaseId = null,
         [Description("Alone: the undecided messages nothing is still settling for, across every chat the chat list shows by default, newest first: not revoked, undecided, no Case link in any state, of a type a Case can be about, retained more than an hour and three minutes ago (the longest a burst waits for a file, and the rule's look-back, so no burst among them is still settling), and, for a photograph, its burst set aside or its intake finished (no record awaiting a Case, no open Unidentified item, every intake work item completed or failed for good). This does not say the automatic association has linked what it can: a write with eligibleOnly asks the rule again. Give none of chatId, caseId and contactOrganizationId with it.")] bool undecidedOnly = false,
-        [Description("Limit to inbound or outbound messages, including configured own-number senders on the outbound side.")] WhatsAppMessageDirection? direction = null,
+        [Description("Direction: inbound or outbound. Outbound includes configured own-number senders.")] string? direction = null,
         [Description("Only messages the reader reports unread in the chat.")] bool unreadOnly = false,
         [Description("Only messages sent before this time (exclusive).")] DateTimeOffset? untilUtc = null,
         [Description(CursorText)] DateTimeOffset? beforeUtc = null,
@@ -354,10 +354,17 @@ internal sealed class WhatsAppMcpTools(
                     throw new McpProtocolException($"{incompatibleFilter} does not apply to this request.", McpErrorCode.InvalidParams);
                 }
 
+                var parsedDirection = direction switch
+                {
+                    null => (WhatsAppMessageDirection?)null,
+                    "inbound" => WhatsAppMessageDirection.Inbound,
+                    "outbound" => WhatsAppMessageDirection.Outbound,
+                    _ => throw new McpProtocolException("direction must be inbound or outbound.", McpErrorCode.InvalidParams)
+                };
                 var page = PageOf(beforeUtc, beforeId, take);
                 if (!undecidedOnly)
                 {
-                    page = page with { MessageFilter = new(direction, unreadOnly, untilUtc) };
+                    page = page with { MessageFilter = new(parsedDirection, unreadOnly, untilUtc) };
                 }
                 IReadOnlyList<WhatsAppMessageRow> rows;
                 if (undecidedOnly)
