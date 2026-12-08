@@ -315,7 +315,7 @@ public sealed class UnidentifiedRecordWebTests
         var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
         using var baseFactory = new IntakeWebApplicationFactory("Development", true, useIntegrationTestAuthentication: false);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-unidentified-image-source-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-unidentified-image-source-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
         var (itemId, first, second) = await SeedGroupedPdfItemAsync(baseFactory);
         await using var scope = factory.Services.CreateAsyncScope();
@@ -323,7 +323,7 @@ public sealed class UnidentifiedRecordWebTests
         var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.NotNull(item);
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
@@ -386,7 +386,7 @@ public sealed class UnidentifiedRecordWebTests
         var secondAt = firstAt.AddSeconds(25);
         using var baseFactory = new IntakeWebApplicationFactory("Development", true, useIntegrationTestAuthentication: false);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-unidentified-chat-reg-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-unidentified-chat-reg-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
         var (itemId, first, second) = await SeedGroupedPdfItemAsync(baseFactory);
         await using var scope = factory.Services.CreateAsyncScope();
@@ -394,7 +394,7 @@ public sealed class UnidentifiedRecordWebTests
         var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.NotNull(item);
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, secondAt.AddMinutes(16),
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 4, 0, 0, 0, null, false, secondAt.AddMinutes(16), 1),
@@ -493,7 +493,7 @@ public sealed class UnidentifiedRecordWebTests
         using var baseFactory = new IntakeWebApplicationFactory(
             "Development", true, useIntegrationTestAuthentication: false, commandInterceptor: counter);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-unidentified-wa-budget-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-unidentified-wa-budget-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         var threeId = await SeedWhatsAppGroupAsync(baseFactory, factory, chatJid, 3, at, "wa3");
@@ -546,7 +546,7 @@ public sealed class UnidentifiedRecordWebTests
         }
 
         messages.Add(Message($"{prefix}-reg", chatJid, at.AddMinutes(5), "Pat") with { Body = "Vehicle is AB12 CDE" });
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at.AddMinutes(5),
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, messages.Count, 0, 0, 0, null, false, at.AddMinutes(5), 1),

@@ -112,7 +112,7 @@ public sealed class WhatsAppIngestTests
         var staging = new RecordingStaging();
         var stage = new StageWhatsAppMedia(store, staging, new FixedTimeProvider(Now));
 
-        var stored = await stage.ExecuteAsync("m-1", "image/jpeg; charset=binary", hash, hex.ToLowerInvariant(), Picture, CancellationToken.None);
+        var stored = await stage.ExecuteAsync("default", "m-1", "image/jpeg; charset=binary", hash, hex.ToLowerInvariant(), Picture, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.Stored, stored.Outcome);
         Assert.Equal("whatsapp-staging/" + hex, stored.StorageKey);
         Assert.Equal(hex, staging.StoredHash);
@@ -121,25 +121,25 @@ public sealed class WhatsAppIngestTests
         Assert.Equal("whatsapp-staging/" + hex, store.Recorded.Value.Key);
         Assert.Equal(hex, store.Recorded.Value.Sha256);
 
-        var wrongHash = await stage.ExecuteAsync("m-1", "image/jpeg", Convert.ToBase64String(SHA256.HashData("other"u8)), null, Picture, CancellationToken.None);
+        var wrongHash = await stage.ExecuteAsync("default", "m-1", "image/jpeg", Convert.ToBase64String(SHA256.HashData("other"u8)), null, Picture, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.HashMismatch, wrongHash.Outcome);
-        var wrongHex = await stage.ExecuteAsync("m-1", "image/jpeg", hash, new string('A', 64), Picture, CancellationToken.None);
+        var wrongHex = await stage.ExecuteAsync("default", "m-1", "image/jpeg", hash, new string('A', 64), Picture, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.HashMismatch, wrongHex.Outcome);
-        var noHash = await stage.ExecuteAsync("m-1", "image/jpeg", null, null, Picture, CancellationToken.None);
+        var noHash = await stage.ExecuteAsync("default", "m-1", "image/jpeg", null, null, Picture, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.HashMismatch, noHash.Outcome);
-        var empty = await stage.ExecuteAsync("m-1", "image/jpeg", hash, null, ReadOnlyMemory<byte>.Empty, CancellationToken.None);
+        var empty = await stage.ExecuteAsync("default", "m-1", "image/jpeg", hash, null, ReadOnlyMemory<byte>.Empty, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.HashMismatch, empty.Outcome);
-        var notAPicture = await stage.ExecuteAsync("m-1", "text/plain", hash, null, Picture, CancellationToken.None);
+        var notAPicture = await stage.ExecuteAsync("default", "m-1", "text/plain", hash, null, Picture, CancellationToken.None);
         Assert.Equal(WhatsAppMediaOutcome.UnsupportedType, notAPicture.Outcome);
 
         store.Target = new WhatsAppMediaTarget(false, false, hash);
-        Assert.Equal(WhatsAppMediaOutcome.NotWanted, (await stage.ExecuteAsync("m-1", "image/png", hash, null, Picture, CancellationToken.None)).Outcome);
+        Assert.Equal(WhatsAppMediaOutcome.NotWanted, (await stage.ExecuteAsync("default", "m-1", "image/png", hash, null, Picture, CancellationToken.None)).Outcome);
         store.Target = new WhatsAppMediaTarget(false, true, hash);
-        Assert.Equal(WhatsAppMediaOutcome.Stored, (await stage.ExecuteAsync("m-1", "application/pdf", hash, null, Picture, CancellationToken.None)).Outcome);
+        Assert.Equal(WhatsAppMediaOutcome.Stored, (await stage.ExecuteAsync("default", "m-1", "application/pdf", hash, null, Picture, CancellationToken.None)).Outcome);
         store.Target = new WhatsAppMediaTarget(true, false, new string('Q', 44));
-        Assert.Equal(WhatsAppMediaOutcome.HashMismatch, (await stage.ExecuteAsync("m-1", "image/png", hash, null, Picture, CancellationToken.None)).Outcome);
+        Assert.Equal(WhatsAppMediaOutcome.HashMismatch, (await stage.ExecuteAsync("default", "m-1", "image/png", hash, null, Picture, CancellationToken.None)).Outcome);
         store.Target = null;
-        Assert.Equal(WhatsAppMediaOutcome.UnknownMessage, (await stage.ExecuteAsync("m-1", "image/png", hash, null, Picture, CancellationToken.None)).Outcome);
+        Assert.Equal(WhatsAppMediaOutcome.UnknownMessage, (await stage.ExecuteAsync("default", "m-1", "image/png", hash, null, Picture, CancellationToken.None)).Outcome);
     }
 
     [Fact]
@@ -150,19 +150,23 @@ public sealed class WhatsAppIngestTests
         var health = new WhatsAppHealthInput("OFFICE-PC", true, 7, 1, 12, 0, 0, 0, KeyIds, false, Now, 100);
 
         var answer = await new IngestWhatsAppBatch(store, states, WhatsAppOwnNumbers.None, new FixedTimeProvider(Now))
-            .ExecuteAsync(Batch(health: health), CancellationToken.None);
+            .ExecuteAsync("Alex", Batch(health: health), CancellationToken.None);
         Assert.Equal(14, answer.RetentionDays);
+        Assert.Equal("alex", states.Last.ReaderId);
         Assert.True(states.Last.BatchAccepted);
         Assert.Equal("[\"4\",\"5\"]", states.Last.Report.UnresolvedKeyIdsJson);
 
-        await new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync(health, CancellationToken.None);
+        await new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync("office2", health, CancellationToken.None);
+        Assert.Equal("office2", states.Last.ReaderId);
         Assert.False(states.Last.BatchAccepted);
 
         await Assert.ThrowsAsync<ArgumentException>(
             () => new IngestWhatsAppBatch(store, states, WhatsAppOwnNumbers.None, new FixedTimeProvider(Now))
-                .ExecuteAsync(Batch(health: null), CancellationToken.None));
+                .ExecuteAsync("default", Batch(health: null), CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(
-            () => new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync(null, CancellationToken.None));
+            () => new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync("default", null, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => new RecordWhatsAppHeartbeat(store, states, new FixedTimeProvider(Now)).ExecuteAsync("bad.id", health, CancellationToken.None));
     }
 
     [Fact]
@@ -225,6 +229,7 @@ public sealed class WhatsAppIngestTests
         public (DateTimeOffset Cutoff, int Maximum)? PurgeAsked { get; private set; }
 
         public Task<WhatsAppApplyResult> ApplyBatchAsync(
+            string readerId,
             WhatsAppIngestBatch batch, WhatsAppOwnNumbers ownNumbers, DateTimeOffset nowUtc,
             CancellationToken cancellationToken) => Task.FromResult(new WhatsAppApplyResult(0, 0));
 
@@ -235,7 +240,8 @@ public sealed class WhatsAppIngestTests
             Task.FromResult(Target);
 
         public Task<bool> RecordStagedMediaAsync(
-            string providerMessageId, string storageKey, string sha256, DateTimeOffset nowUtc,
+            string readerId,
+            string providerMessageId, string storageKey, string sha256, long byteCount, DateTimeOffset nowUtc,
             CancellationToken cancellationToken)
         {
             Recorded = (providerMessageId, storageKey, sha256);
@@ -278,16 +284,19 @@ public sealed class WhatsAppIngestTests
 
     private sealed class RecordingStates : IWhatsAppBridgeStates
     {
-        public (WhatsAppBridgeHealthReport Report, bool BatchAccepted) Last { get; private set; }
+        public (string ReaderId, WhatsAppBridgeHealthReport Report, bool BatchAccepted) Last { get; private set; }
 
-        public Task<WhatsAppBridgeState?> GetAsync(CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<WhatsAppBridgeState>> ListAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<WhatsAppBridgeState>>([]);
+
+        public Task<WhatsAppBridgeState?> GetAsync(string readerId, CancellationToken cancellationToken) =>
             Task.FromResult<WhatsAppBridgeState?>(null);
 
         public Task RecordAsync(
-            WhatsAppBridgeHealthReport report, bool batchAccepted, DateTimeOffset nowUtc,
+            string readerId, WhatsAppBridgeHealthReport report, bool batchAccepted, DateTimeOffset nowUtc,
             CancellationToken cancellationToken)
         {
-            Last = (report, batchAccepted);
+            Last = (readerId, report, batchAccepted);
             return Task.CompletedTask;
         }
     }

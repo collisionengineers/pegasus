@@ -301,7 +301,7 @@ public sealed class WhatsAppBurstPersistenceTests
         params WhatsAppMessageInput[] messages) =>
         await new EfWhatsAppStore(new PooledDbContextFactory<PegasusDbContext>(
                 new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options))
-            .ApplyBatchAsync(
+            .ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, retainedAt,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, retainedAt, 1),

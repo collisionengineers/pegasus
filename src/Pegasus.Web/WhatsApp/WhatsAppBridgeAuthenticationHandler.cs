@@ -9,11 +9,12 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Web.WhatsApp;
 
 /// <summary>
-/// Authenticates <c>Authorization: Bearer &lt;WhatsApp:BridgeToken&gt;</c>. No
-/// cookie, no session, no antiforgery: a staff browser cookie is never
-/// accepted here and the token is never accepted anywhere else. The token is
-/// compared in fixed time, and every refused presentation is a security event
-/// that never carries the token.
+/// Authenticates <c>Authorization: Bearer &lt;token&gt;</c> against the
+/// configured <c>WhatsApp:Readers:&lt;id&gt;:Token</c> entries. No cookie, no
+/// session, no antiforgery: a staff browser cookie is never accepted here and
+/// a reader token is never accepted anywhere else. Every configured token hash
+/// is compared in fixed time, and every refused presentation is a security
+/// event that never carries the token.
 /// </summary>
 internal sealed class WhatsAppBridgeAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -38,13 +39,19 @@ internal sealed class WhatsAppBridgeAuthenticationHandler(
         var presented = header.StartsWith(bearer, StringComparison.OrdinalIgnoreCase)
             ? header[bearer.Length..].Trim()
             : null;
-        if (presented is null || !Matches(presented))
+        var readerId = presented is null ? null : MatchReaderId(presented);
+        if (readerId is null)
         {
             await DenyAsync("whatsapp_bridge_token_rejected");
             return AuthenticateResult.Fail("The WhatsApp reader's token is not valid.");
         }
 
-        var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, Subject)], Scheme.Name);
+        var identity = new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.Name, Subject),
+                new Claim(WhatsAppApi.ReaderIdClaimType, readerId)
+            ],
+            Scheme.Name);
         return AuthenticateResult.Success(
             new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));
     }
@@ -70,12 +77,29 @@ internal sealed class WhatsAppBridgeAuthenticationHandler(
                 title: "The WhatsApp reader's token may not perform this operation.")
             .ExecuteAsync(Context);
 
-    /// <summary>Both sides are hashed first, so the compare takes the same time whatever was presented.</summary>
-    private bool Matches(string presented) =>
-        settings.BridgeToken is { } expected
-        && CryptographicOperations.FixedTimeEquals(
-            SHA256.HashData(Encoding.UTF8.GetBytes(expected)),
-            SHA256.HashData(Encoding.UTF8.GetBytes(presented)));
+    /// <summary>
+    /// Compares the SHA-256 hash of the presented token against every
+    /// configured reader's hash in fixed time without early exit.
+    /// </summary>
+    private string? MatchReaderId(string presented)
+    {
+        if (settings.Credentials.Count == 0)
+        {
+            return null;
+        }
+
+        var presentedHash = SHA256.HashData(Encoding.UTF8.GetBytes(presented));
+        string? matched = null;
+        foreach (var credential in settings.Credentials)
+        {
+            if (CryptographicOperations.FixedTimeEquals(credential.TokenHash, presentedHash))
+            {
+                matched = credential.ReaderId;
+            }
+        }
+
+        return matched;
+    }
 
     private Task DenyAsync(string reasonCode) =>
         securityEvents.AppendAsync(

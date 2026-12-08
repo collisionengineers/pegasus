@@ -372,15 +372,15 @@ public static partial class OperatorLabels
 
         public static string HealthSummary(WhatsAppBridgeState? state, DateTimeOffset nowUtc)
         {
-            var health = WhatsAppBridgeHealthPolicy.State(state, nowUtc);
-            if (health == ServiceHealthState.Configured || state?.LastHeartbeatUtc is not { } heartbeat)
+            var assessment = WhatsAppBridgeHealthPolicy.Assess(state, nowUtc);
+            if (assessment.State == ServiceHealthState.Configured || state?.LastHeartbeatUtc is not { } heartbeat)
             {
                 return "No recorded activity";
             }
 
             var reportClock = OfficeClock(heartbeat);
             var batchPart = state.LastSuccessfulBatchUtc is { } batch ? $" · Last batch {OfficeClock(batch)}" : string.Empty;
-            if (health == ServiceHealthState.Failed)
+            if (assessment.State == ServiceHealthState.Failed)
             {
                 var faults = state.Report.DecryptionFailureCount
                     + state.Report.ProtobufFailureCount
@@ -390,9 +390,9 @@ public static partial class OperatorLabels
                     : $"Failed · Last report {reportClock}";
             }
 
-            if (health == ServiceHealthState.Partial)
+            if (assessment.State == ServiceHealthState.Partial)
             {
-                return !state.Report.WhatsAppProcessRunning
+                return assessment.Reason == WhatsAppBridgeHealthReason.DesktopClosed
                     ? $"Partial · {DesktopClosed} · Last report {reportClock}"
                     : $"Partial · {ConnectionStale} · Last report {reportClock}";
             }
@@ -401,7 +401,10 @@ public static partial class OperatorLabels
         }
 
         public static string HealthTone(WhatsAppBridgeState? state, DateTimeOffset nowUtc) =>
-            WhatsAppBridgeHealthPolicy.State(state, nowUtc) switch
+            HealthTone(WhatsAppBridgeHealthPolicy.State(state, nowUtc));
+
+        public static string HealthTone(ServiceHealthState state) =>
+            state switch
             {
                 ServiceHealthState.Current => "status--green",
                 ServiceHealthState.Partial => "status--amber",

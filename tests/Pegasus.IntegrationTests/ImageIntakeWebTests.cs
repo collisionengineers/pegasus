@@ -117,7 +117,7 @@ public sealed class ImageIntakeWebTests
         using var baseFactory = new IntakeWebApplicationFactory(
             "Development", true, recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: counter);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-image-source-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-image-source-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
         var upload = await IntakeWebDriver.UploadAndProcessAsync(
             factory, client, "vehicle.png", "image/png",
@@ -142,7 +142,7 @@ public sealed class ImageIntakeWebTests
         string memberToken;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, at,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
@@ -216,7 +216,7 @@ public sealed class ImageIntakeWebTests
         using var baseFactory = new IntakeWebApplicationFactory(
             "Development", true, recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: counter);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-image-source-count-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-image-source-count-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
         var three = await RegisterGroupAsync(factory, client, 3, "ef56 gha");
         var six = await RegisterGroupAsync(factory, client, 6, "gh78 ijk");
@@ -224,7 +224,7 @@ public sealed class ImageIntakeWebTests
         {
             var services = scope.ServiceProvider;
             var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-            await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, at,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),

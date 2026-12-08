@@ -14,9 +14,11 @@ public sealed class IngestWhatsAppBatch(
     TimeProvider timeProvider)
 {
     public async Task<WhatsAppIngestAnswer> ExecuteAsync(
+        string readerId,
         WhatsAppIngestBatch batch,
         CancellationToken cancellationToken)
     {
+        var normalizedReaderId = WhatsAppReaderIds.Normalize(readerId);
         WhatsAppIngestPolicy.Validate(batch);
         if (batch.Health is null)
         {
@@ -24,8 +26,13 @@ public sealed class IngestWhatsAppBatch(
         }
 
         var nowUtc = timeProvider.GetUtcNow();
-        var applied = await store.ApplyBatchAsync(batch, ownNumbers, nowUtc, cancellationToken);
-        await bridgeStates.RecordAsync(batch.Health.ToReport(), batchAccepted: true, nowUtc, cancellationToken);
+        var applied = await store.ApplyBatchAsync(normalizedReaderId, batch, ownNumbers, nowUtc, cancellationToken);
+        await bridgeStates.RecordAsync(
+            normalizedReaderId,
+            batch.Health.ToReport(),
+            batchAccepted: true,
+            nowUtc,
+            cancellationToken);
         var instructions = await store.GetInstructionsAsync(cancellationToken);
         return new(
             applied.AcceptedMessages,
@@ -46,15 +53,18 @@ public sealed class RecordWhatsAppHeartbeat(
     TimeProvider timeProvider)
 {
     public async Task<WhatsAppBridgeInstructions> ExecuteAsync(
+        string readerId,
         WhatsAppHealthInput? health,
         CancellationToken cancellationToken)
     {
+        var normalizedReaderId = WhatsAppReaderIds.Normalize(readerId);
         if (health is null)
         {
             throw new ArgumentException("The heartbeat needs the reader's health report.");
         }
 
         await bridgeStates.RecordAsync(
+            normalizedReaderId,
             health.ToReport(),
             batchAccepted: false,
             timeProvider.GetUtcNow(),
@@ -96,6 +106,7 @@ public sealed class StageWhatsAppMedia(
     /// digest in hex and may be missing.
     /// </summary>
     public async Task<WhatsAppMediaResult> ExecuteAsync(
+        string readerId,
         string providerMessageId,
         string? contentType,
         string? fileHash,
@@ -103,6 +114,7 @@ public sealed class StageWhatsAppMedia(
         ReadOnlyMemory<byte> content,
         CancellationToken cancellationToken)
     {
+        var normalizedReaderId = WhatsAppReaderIds.Normalize(readerId);
         ArgumentException.ThrowIfNullOrWhiteSpace(providerMessageId);
         var type = TypeOf(contentType);
         if (!AllowedTypes.Contains(type, StringComparer.Ordinal))
@@ -136,9 +148,11 @@ public sealed class StageWhatsAppMedia(
 
         var key = await staging.StoreAsync(hex, content, type, cancellationToken);
         return await store.RecordStagedMediaAsync(
+            normalizedReaderId,
             providerMessageId,
             key,
             hex,
+            content.Length,
             timeProvider.GetUtcNow(),
             cancellationToken)
             ? new(WhatsAppMediaOutcome.Stored, key)

@@ -27,6 +27,7 @@ public interface IWhatsAppStore
 {
     /// <summary>Stores the batch's directory, messages, receipts and cached-file flags.</summary>
     Task<WhatsAppApplyResult> ApplyBatchAsync(
+        string readerId,
         WhatsAppIngestBatch batch,
         WhatsAppOwnNumbers ownNumbers,
         DateTimeOffset nowUtc,
@@ -42,9 +43,11 @@ public interface IWhatsAppStore
 
     /// <summary>Records the staged file on the message; false when the message is gone.</summary>
     Task<bool> RecordStagedMediaAsync(
+        string readerId,
         string providerMessageId,
         string storageKey,
         string sha256,
+        long byteCount,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 

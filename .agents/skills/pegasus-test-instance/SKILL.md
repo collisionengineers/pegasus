@@ -177,12 +177,13 @@ For the WhatsApp reader on the office PC
 on there, also append:
 
 ```text
-WhatsApp__BridgeToken=<a long random token>
+WhatsApp__Readers__<id>__Token=<a long random token>
 ```
 
-It is a secret: never print it. Without the line nothing of WhatsApp is
-composed and the reader's endpoints answer 404. The same token goes in the
-reader's own configuration on the office PC.
+Each office PC reader gets its own `<id>` and distinct token. Each is a secret:
+never print it. Without at least one reader line nothing of WhatsApp is
+composed and the reader's endpoints answer 404. Each reader's own token goes in
+its configuration on that office PC.
 
 For sign-in from Pegasus Desktop
 ([automation](../../../docs/product/automation.md)), when
