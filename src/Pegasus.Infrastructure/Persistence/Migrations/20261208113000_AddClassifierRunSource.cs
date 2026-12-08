@@ -12,7 +12,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations;
 /// default, every stored run a mail run, as each was; no stored row changes.
 /// </summary>
 [DbContext(typeof(PegasusDbContext))]
-[Migration("20261208040000_AddClassifierRunSource")]
+[Migration("20261208113000_AddClassifierRunSource")]
 public partial class AddClassifierRunSource : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
