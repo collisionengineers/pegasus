@@ -83,6 +83,11 @@ public sealed class WhatsAppReadsPersistenceTests
             await LinkAsync(database, caseId, id, automatic: false);
         }
         var reads = new EfWhatsAppReads(Factory(database));
+        var links = new EfWhatsAppCaseActionLinks(Factory(database));
+        var ownNumber = await MessageIdAsync(database, "filter-own-number");
+        var inboundId = await MessageIdAsync(database, "filter-in");
+        Assert.True((await links.ReadAsync(caseId, ownNumber, CancellationToken.None))!.IsOutbound);
+        Assert.False((await links.ReadAsync(caseId, inboundId, CancellationToken.None))!.IsOutbound);
         var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
         var filter = new WhatsAppMessageListFilter(WhatsAppMessageDirection.Outbound, true, At.AddMinutes(3));
         var first = new WhatsAppPage(null, null, 1) { MessageFilter = filter };
@@ -146,6 +151,55 @@ public sealed class WhatsAppReadsPersistenceTests
         var rest = await reads.ListForCaseAsync(caseId, next, CancellationToken.None);
         Assert.Equal(2, rest.Count);
         Assert.DoesNotContain(rest, row => row.MessageId == first.MessageId);
+    }
+
+    [Fact]
+    public async Task ExactCaseTargetIsNotLostAmongSearchMatches()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var target = await SeedCaseAsync(database, 41);
+        var decoys = new List<Guid>();
+        for (var sequence = 100; sequence < 112; sequence++)
+        {
+            decoys.Add(await SeedCaseAsync(database, sequence));
+        }
+        await using (var context = await database.CreateContextAsync())
+        {
+            foreach (var caseId in decoys.Append(target))
+            {
+                context.Add(new CaseWorkflowEntity { CaseId = caseId, State = "NotReady", ConcurrencyToken = Guid.NewGuid() });
+            }
+            foreach (var caseId in decoys)
+            {
+                var snapshot = new CaseDataSnapshotEntity
+                {
+                    WorkId = caseId, CompletenessPolicyKey = "test", CompletenessPolicyVersion = 1,
+                    CompletenessPolicySatisfied = true, AcceptedAtUtc = At
+                };
+                snapshot.Fields.Add(new CaseDataFieldEntity
+                {
+                    WorkId = caseId, FieldName = CaseDataFieldNames.ClaimNumber,
+                    ValueKind = CaseDataCodes.Fact, ValueType = CaseDataCodes.Text,
+                    Value = $"QDOS31041-{caseId:N}", SourceKind = CaseDataCodes.VehicleLookup,
+                    SourceIdentity = "search-fixture", SourceLabel = "search fixture", PolicyKey = "test", PolicyVersion = 1
+                });
+                context.Add(snapshot);
+            }
+            await context.SaveChangesAsync();
+        }
+        var search = new EfCaseQueryStore(Factory(database), TimeProvider.System);
+        var firstPage = await search.SearchAsync(
+            new SearchCasesQuery(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+                new CaseSearchFilters(Query: "QDOS31041"), PageSize: 10, Order: CaseSearchOrder.ReferenceDesc),
+            CancellationToken.None);
+        Assert.Equal(10, firstPage.Items.Count);
+        Assert.True(firstPage.HasNextPage);
+        Assert.DoesNotContain(firstPage.Items, item => item.CaseId == target);
+        var reads = new EfWhatsAppReads(Factory(database));
+        var match = await reads.FindCaseByReferenceAsync("QDOS31041", CancellationToken.None);
+        Assert.NotNull(match);
+        Assert.Equal(target, match.CaseId);
+        Assert.Null(await reads.FindCaseByReferenceAsync("QDOS3104", CancellationToken.None));
     }
 
     [Fact]
@@ -1334,10 +1388,6 @@ public sealed class WhatsAppReadsPersistenceTests
                 staff, caseId, goneId, occurrence, "file-3", At, CancellationToken.None))).Error);
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_media_filed'"));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => links.RecordChaseAsync(
-            staff, caseId, shot, "no-such-chase", At, CancellationToken.None));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => links.RecordQueryAsync(
-            staff, caseId, shot, Guid.NewGuid(), At, CancellationToken.None));
     }
 
     [Fact]
@@ -1458,76 +1508,6 @@ public sealed class WhatsAppReadsPersistenceTests
     };
 
     [Fact]
-    public async Task AChaseAndAQueryAreKeptOnTheStandingLinkOnceReplayedAndRefusedOnAnEndedOne()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var caseId = await SeedCaseAsync(database, 58);
-        await ApplyAsync(
-            database,
-            Message("talk", ContactChat, At, "the garage chased"),
-            Message("gone", ContactChat, At.AddMinutes(1), "ended"));
-        await LinkAsync(database, caseId, "talk", automatic: false);
-        await LinkAsync(database, caseId, "gone", automatic: false, ended: true);
-        var (chase, otherChase, query, otherQuery) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        await using (var context = await database.CreateContextAsync())
-        {
-            var workflow = new CaseWorkflowEntity
-            {
-                CaseId = caseId, State = "NotReady", Version = 0, ConcurrencyToken = Guid.NewGuid()
-            };
-            var due = new CaseDueWorkEntity
-            {
-                CaseId = caseId, Workflow = workflow, MissingMaterialReason = "Waiting for images",
-                State = nameof(CaseDueWorkState.Scheduled), Version = 0
-            };
-            context.AddRange(
-                workflow,
-                due,
-                ChaseRow(chase, caseId, due, "chase-1"),
-                ChaseRow(otherChase, caseId, due, "chase-2"),
-                QueryRow(query, caseId),
-                QueryRow(otherQuery, caseId));
-            await context.SaveChangesAsync();
-        }
-
-        var links = new EfWhatsAppCaseActionLinks(Factory(database));
-        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var talk = await MessageIdAsync(database, "talk");
-        var gone = await MessageIdAsync(database, "gone");
-
-        await links.RecordChaseAsync(staff, caseId, talk, "chase-1", At, CancellationToken.None);
-        await links.RecordChaseAsync(staff, caseId, talk, "chase-1", At, CancellationToken.None);
-        await links.RecordQueryAsync(staff, caseId, talk, query, At, CancellationToken.None);
-        await links.RecordQueryAsync(staff, caseId, talk, query, At, CancellationToken.None);
-
-        var read = await links.ReadAsync(caseId, talk, CancellationToken.None);
-        Assert.Equal(chase, read!.CaseManualChaseId);
-        Assert.Equal(query, read.CaseQueryId);
-        Assert.Equal(
-            WhatsAppCaseLinkError.AlreadyRecorded,
-            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordChaseAsync(
-                staff, caseId, talk, "chase-2", At, CancellationToken.None))).Error);
-        Assert.Equal(
-            WhatsAppCaseLinkError.AlreadyRecorded,
-            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordQueryAsync(
-                staff, caseId, talk, otherQuery, At, CancellationToken.None))).Error);
-        Assert.Equal(
-            WhatsAppCaseLinkError.LinkNotFound,
-            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordChaseAsync(
-                staff, caseId, gone, "chase-2", At, CancellationToken.None))).Error);
-        Assert.Equal(
-            WhatsAppCaseLinkError.LinkNotFound,
-            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordQueryAsync(
-                staff, caseId, gone, otherQuery, At, CancellationToken.None))).Error);
-        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_chase_recorded'"));
-        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_query_opened'"));
-        Assert.Equal(
-            1,
-            await database.ScalarAsync<int>(
-                "SELECT COUNT(*) FROM WhatsAppMessageCaseLinks WHERE CaseManualChaseId IS NOT NULL AND CaseQueryId IS NOT NULL"));
-    }
-
-    [Fact]
     public async Task AChatsContactChipsAreConfirmedFirstThenByEvidenceThenByName()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -1548,35 +1528,6 @@ public sealed class WhatsAppReadsPersistenceTests
             chat.Contacts.Select(item => item.ContactName).ToArray());
     }
 
-    private static CaseManualChaseEntity ChaseRow(Guid id, Guid caseId, CaseDueWorkEntity due, string operationKey) => new()
-    {
-        Id = id,
-        CaseId = caseId,
-        DueWork = due,
-        OperationKey = operationKey,
-        RequestHash = new string('a', 64),
-        ActorKind = "Staff",
-        ActorSubjectId = "staff-1",
-        ActorRolesJson = "[]",
-        Channel = "WhatsApp",
-        TargetPartyOrAddress = "Oakwood Repairs",
-        AttemptedAtUtc = At,
-        Outcome = "Answered",
-        ResultingVersion = 1
-    };
-
-    private static CaseQueryEntity QueryRow(Guid id, Guid caseId) => new()
-    {
-        Id = id,
-        CaseId = caseId,
-        Source = "Staff",
-        Channel = "WhatsApp",
-        Details = "Asked about the estimate",
-        RaisedAtUtc = At,
-        RaisedByKind = "Staff",
-        RaisedBySubjectId = "staff-1",
-        RaisedOperationKey = $"query:{id:N}"
-    };
 
     [Fact]
     public async Task AWindowIsTheMessageAndItsNeighboursInItsOwnChatOldestFirst()

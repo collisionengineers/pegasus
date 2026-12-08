@@ -166,8 +166,16 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
         var needsRefresh = false;
         var needsClaim = false;
 
+        var revoked = link.Messages.Where(item => item.Outcome == WhatsAppLinkMessageOutcome.Revoked)
+            .Select(item => item.MessageId).ToHashSet();
         foreach (var messageId in messageIds)
         {
+            if (revoked.Contains(messageId))
+            {
+                files.Add(new(messageId, WhatsAppReadyFileState.NoReadyFile, null, null, null));
+                continue;
+            }
+
             if (stop != WhatsAppFilingStop.None)
             {
                 files.Add(new(messageId, WhatsAppReadyFileState.NotTried, null, null, null));
@@ -189,7 +197,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
 
             if (message.Revoked || message.StagedBlobKey is null || message.MimeType is null)
             {
-                files.Add(new(messageId, UnheldFileState(message), null, null, null, message.FileName));
+                files.Add(new(messageId, ClassifyUnheldFile(message), null, null, null, message.FileName));
                 continue;
             }
 
@@ -275,8 +283,9 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
     /// or <see cref="WhatsAppReadyFileState.NotCollected"/>), and messages with no pending file
     /// (<see cref="WhatsAppReadyFileState.NoReadyFile"/> for text-only, revoked, or unkept stickers).
     /// </summary>
-    private static WhatsAppReadyFileState UnheldFileState(WhatsAppLinkedMessage message)
+    public static WhatsAppReadyFileState ClassifyUnheldFile(WhatsAppLinkedMessage message)
     {
+        ArgumentNullException.ThrowIfNull(message);
         if (message.Revoked)
         {
             return WhatsAppReadyFileState.NoReadyFile;

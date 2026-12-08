@@ -371,13 +371,6 @@ public sealed class LinkAndFileReadyMediaTests
             return Task.CompletedTask;
         }
 
-        public Task RecordChaseAsync(
-            ActionActor actor, Guid caseId, Guid messageId, string chaseOperationKey, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task RecordQueryAsync(
-            ActionActor actor, Guid caseId, Guid messageId, Guid queryId, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class FakeStaging : IWhatsAppMediaStaging
@@ -437,6 +430,9 @@ public sealed class LinkAndFileReadyMediaTests
                     Version = versionAfterFirstWrite + Reads - 1
                 });
         }
+
+        public Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<IReadOnlyDictionary<Guid, Guid?>> GetAssignedEngineersAsync(
             IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => throw new NotSupportedException();

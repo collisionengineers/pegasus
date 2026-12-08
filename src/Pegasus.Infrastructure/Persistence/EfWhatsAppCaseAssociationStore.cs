@@ -316,9 +316,11 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .Where(item => item.CaseId == request.CaseId
                 && ((item.UnlinkedAtUtc == null && messageIds.Contains(item.MessageId))
                     || keyValues.Contains(item.OperationKey)))
-            .Select(item => new { item.MessageId })
+            .Select(item => new { item.MessageId, item.OperationKey })
             .ToListAsync(cancellationToken);
         var settled = onCase.Select(item => item.MessageId).ToHashSet();
+        var replayed = onCase.Where(item => keys.TryGetValue(item.MessageId, out var key) && key == item.OperationKey)
+            .Select(item => item.MessageId).ToHashSet();
 
         // A request acting only on what it read holds the messages from here
         // and reads each one as it is now: a message that was linked elsewhere,
@@ -344,6 +346,12 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         var outcomes = new List<WhatsAppLinkMessageResult>(messageIds.Length);
         foreach (var messageId in messageIds)
         {
+            if (!request.EligibleOnly && messages[messageId].RevokedAtUtc is not null && !replayed.Contains(messageId))
+            {
+                outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.Revoked));
+                continue;
+            }
+
             if (settled.Contains(messageId))
             {
                 outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.AlreadyLinked));
@@ -408,6 +416,11 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             });
             linked.Add(messageId);
             outcomes.Add(new(messageId, WhatsAppLinkMessageOutcome.Linked));
+        }
+
+        if (!request.EligibleOnly && outcomes.All(item => item.Outcome == WhatsAppLinkMessageOutcome.Revoked))
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
         if (linked.Count > 0)

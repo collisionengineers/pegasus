@@ -326,6 +326,9 @@ public sealed class WhatsAppReadsTests
 
     private sealed class RecordingReads : IWhatsAppReads
     {
+        public Task<WhatsAppCaseTarget?> FindCaseByReferenceAsync(string reference, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<WhatsAppActionTarget>> ReadActionTargetsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public WhatsAppPage? Page { get; private set; }
         public WhatsAppChatQuery? Chats { get; private set; }
         public WhatsAppChatQuery? SuggestedLinks { get; private set; }

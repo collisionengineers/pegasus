@@ -30,7 +30,7 @@ public enum WhatsAppMarkOutcome
     /// <summary>A link of the message to a Case was ended, so it is never decided by a caller acting only on what it read (EligibleOnly only).</summary>
     WasUnlinked,
 
-    /// <summary>The message was revoked (EligibleOnly only).</summary>
+    /// <summary>The message was revoked.</summary>
     Revoked,
 
     /// <summary>The message is not at the version the caller read (EligibleOnly only).</summary>

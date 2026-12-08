@@ -164,6 +164,9 @@ public sealed class PutCaseOnHoldTests
             return Task.FromResult<CaseWorkflowRecord?>(caseId == CaseId ? _current : null);
         }
 
+        public Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyDictionary<Guid, Guid?>> GetAssignedEngineersAsync(
             IReadOnlyCollection<Guid> caseIds,
             CancellationToken cancellationToken) =>

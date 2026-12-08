@@ -751,6 +751,28 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
+    public async Task ManyWorkflowsUseOneStatementAndEmptyUsesNone()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var counter = new SqlStatementCounter();
+        var store = new EfCaseWorkflowStore(
+            new PooledDbContextFactory<PegasusDbContext>(new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(harness.ConnectionString).AddInterceptors(counter).Options),
+            harness.TimeProvider);
+        counter.Reset();
+        Assert.Empty(await store.GetManyAsync([], default));
+        Assert.Equal(0, counter.Count);
+        counter.Reset();
+        var one = await store.GetManyAsync([harness.CaseId], default);
+        Assert.Single(one);
+        Assert.Equal(1, counter.Count);
+        counter.Reset();
+        var many = await store.GetManyAsync([harness.CaseId, harness.SecondCaseId, harness.NotReadyCaseId, Guid.NewGuid()], default);
+        Assert.Equal(3, many.Count);
+        Assert.Equal(1, counter.Count);
+    }
+
+    [Fact]
     public async Task StartRejectsEngineerDisabledAfterAssignment()
     {
         await using var harness = await WorkflowHarness.CreateAsync(database);

@@ -5,9 +5,10 @@ using Pegasus.Core.WhatsApp;
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
-/// Keeps on a message's Case link what staff made from the message: the Case
-/// file its file became, the chase and the query recorded about it. Each is
-/// set once; the same value again is a no-op and a different one is refused.
+/// Keeps on a message's Case link the Case file its file became. It is set
+/// once; the same value again is a no-op and a different one is refused. A
+/// chase or a query made from a message is kept on its link by the command
+/// that made it, in that command's own transaction (EfWhatsAppCaseActionLocks).
 /// </summary>
 internal sealed class EfWhatsAppCaseActionLinks(IDbContextFactory<PegasusDbContext> contextFactory)
     : IWhatsAppCaseActionLinks
@@ -39,7 +40,8 @@ internal sealed class EfWhatsAppCaseActionLinks(IDbContextFactory<PegasusDbConte
                     link.CaseQueryId,
                     message.FileHash,
                     message.FileSize,
-                    message.IsMediaLocallyCachedOnHost))
+                    message.IsMediaLocallyCachedOnHost,
+                    message.FromMe || message.IsCollisionEngineersSender))
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
     }
@@ -66,79 +68,6 @@ internal sealed class EfWhatsAppCaseActionLinks(IDbContextFactory<PegasusDbConte
                 cancellationToken),
             documentOccurrenceId,
             cancellationToken);
-
-    public async Task RecordChaseAsync(
-        ActionActor actor,
-        Guid caseId,
-        Guid messageId,
-        string chaseOperationKey,
-        DateTimeOffset nowUtc,
-        CancellationToken cancellationToken)
-    {
-        Guid chaseId;
-        await using (var context = await contextFactory.CreateDbContextAsync(cancellationToken))
-        {
-            chaseId = await context.CaseManualChases
-                .AsNoTracking()
-                .Where(item => item.CaseId == caseId && item.OperationKey == chaseOperationKey)
-                .Select(item => item.Id)
-                .SingleOrDefaultAsync(cancellationToken);
-        }
-
-        if (chaseId == Guid.Empty)
-        {
-            throw new InvalidOperationException("The chase to keep on the message was not found.");
-        }
-
-        await SetOnceAsync(
-            actor,
-            caseId,
-            messageId,
-            "whatsapp_chase_recorded",
-            chaseOperationKey,
-            nowUtc,
-            link => link.CaseManualChaseId,
-            link => link.CaseManualChaseId == null,
-            unset => unset.ExecuteUpdateAsync(
-                setters => setters.SetProperty(link => link.CaseManualChaseId, chaseId),
-                cancellationToken),
-            chaseId,
-            cancellationToken);
-    }
-
-    public async Task RecordQueryAsync(
-        ActionActor actor,
-        Guid caseId,
-        Guid messageId,
-        Guid queryId,
-        DateTimeOffset nowUtc,
-        CancellationToken cancellationToken)
-    {
-        await using (var context = await contextFactory.CreateDbContextAsync(cancellationToken))
-        {
-            if (!await context.CaseQueries.AsNoTracking().AnyAsync(
-                    item => item.Id == queryId && item.CaseId == caseId,
-                    cancellationToken))
-            {
-                throw new InvalidOperationException("The query to keep on the message was not found.");
-            }
-        }
-
-        await SetOnceAsync(
-            actor,
-            caseId,
-            messageId,
-            "whatsapp_query_opened",
-            $"whatsapp-query:{queryId:N}",
-            nowUtc,
-            link => link.CaseQueryId,
-            link => link.CaseQueryId == null,
-            unset => unset.ExecuteUpdateAsync(
-                setters => setters.SetProperty(link => link.CaseQueryId, queryId),
-                cancellationToken),
-            queryId,
-            cancellationToken);
-    }
 
     private async Task SetOnceAsync(
         ActionActor actor,

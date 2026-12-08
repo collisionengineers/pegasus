@@ -637,6 +637,52 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
     }
 
     [Fact]
+    public async Task OrdinaryLinkAndMarkRefuseARevokedMessageButAnExistingLinkCanEnd()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 82, registration: "GH78 IJK");
+        await ApplyAsync(database, Message("revoke-before", At, "first"), Message("revoke-after", At.AddMinutes(1), "second"),
+            Message("valid-link", At.AddMinutes(2), "link"), Message("valid-mark", At.AddMinutes(3), "mark"));
+        var validLink = await MessageIdAsync(database, "valid-link");
+        var validMark = await MessageIdAsync(database, "valid-mark");
+        var before = await MessageIdAsync(database, "revoke-before");
+        var after = await MessageIdAsync(database, "revoke-after");
+        var association = new EfWhatsAppCaseAssociationStore(Factory(database));
+        var link = new LinkWhatsAppMessagesToCase(association, new FixedTimeProvider(At.AddHours(1)));
+        var mark = new MarkWhatsAppMessagesNoCase(new EfWhatsAppTriageStore(Factory(database)), new FixedTimeProvider(At.AddHours(1)));
+        await link.ExecuteAsync(new(Staff, caseId, [after], null, "before-revocation"), CancellationToken.None);
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = '2031-05-06T11:00:00+00:00' WHERE ProviderMessageId IN (N'revoke-before', N'revoke-after')");
+        foreach (var actor in new[] { Staff, ActionActor.Automation("grant-revoked") })
+        {
+            var linkRefusal = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() =>
+                link.ExecuteAsync(new(actor, caseId, [before], null, "revoked-link"), CancellationToken.None));
+            Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, linkRefusal.Error);
+            var markRefusal = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() =>
+                mark.ExecuteAsync(new(actor, [before], WhatsAppTriageDecision.NoCaseNeeded, null, "revoked-mark"), CancellationToken.None));
+            Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, markRefusal.Error);
+        }
+        var replay = await link.ExecuteAsync(new(Staff, caseId, [after], null, "before-revocation"), CancellationToken.None);
+        Assert.Equal(WhatsAppLinkMessageOutcome.AlreadyLinked, Assert.Single(replay.Messages).Outcome);
+        var newKeyRefusal = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() =>
+            link.ExecuteAsync(new(Staff, caseId, [after], null, "after-revocation-new-key"), CancellationToken.None));
+        Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, newKeyRefusal.Error);
+        var mixedLink = await link.ExecuteAsync(new(Staff, caseId, [before, validLink], null, "mixed-link"), CancellationToken.None);
+        Assert.Equal(1, mixedLink.Linked);
+        Assert.Equal(WhatsAppLinkMessageOutcome.Revoked, mixedLink.Messages.Single(item => item.MessageId == before).Outcome);
+        Assert.Equal(WhatsAppLinkMessageOutcome.Linked, mixedLink.Messages.Single(item => item.MessageId == validLink).Outcome);
+        var mixedMark = await mark.ExecuteAsync(new(Staff, [before, validMark], WhatsAppTriageDecision.NoCaseNeeded, null, "mixed-mark"), CancellationToken.None);
+        Assert.Equal(WhatsAppMarkOutcome.Revoked, mixedMark.Single(item => item.MessageId == before).Outcome);
+        Assert.Equal(WhatsAppMarkOutcome.Marked, mixedMark.Single(item => item.MessageId == validMark).Outcome);
+        Assert.Single(await LinksOfAsync(database, "valid-link"));
+        Assert.Equal("NoCaseNeeded", await database.ScalarAsync<string>($"SELECT TriageDisposition FROM RetainedWhatsAppMessages WHERE Id = '{validMark:D}'"));
+        Assert.Empty(await LinksOfAsync(database, "revoke-before"));
+        Assert.Equal("Undecided", await database.ScalarAsync<string>($"SELECT TriageDisposition FROM RetainedWhatsAppMessages WHERE Id = '{before:D}'"));
+        var unlink = new UnlinkWhatsAppMessageFromCase(association, new FixedTimeProvider(At.AddHours(2)));
+        await unlink.ExecuteAsync(new(Staff, caseId, after, "wrong Case", "after-revocation-unlink"), CancellationToken.None);
+        Assert.NotNull(Assert.Single(await LinksOfAsync(database, "revoke-after")).UnlinkedAtUtc);
+    }
+
+    [Fact]
     public async Task ALinkAMarkAndTheRulesOwnLinkStandInOrderOnOneMessage()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

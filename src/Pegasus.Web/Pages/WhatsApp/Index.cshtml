@@ -51,11 +51,78 @@
 
 @if (!string.IsNullOrWhiteSpace(Model.StatusMessage))
 {
-    <div class="notice notice--success mb-2" role="status">@Model.StatusMessage</div>
+    <div class="notice notice--success mb-2 wa-notice-bar" role="status">
+        <span class="wa-notice-body">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check")" /></svg>
+            <span>@Model.StatusMessage</span>
+        </span>
+    </div>
 }
-@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+@if (!string.IsNullOrWhiteSpace(Model.DisplayWarningMessage))
 {
-    <div class="notice notice--danger mb-2" role="alert">@Model.ErrorMessage</div>
+    <div class="notice notice--warning mb-2 wa-notice-bar" role="status">
+        <span class="wa-notice-body">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+            <span>@Model.DisplayWarningMessage</span>
+        </span>
+        @if (Model.DisplayRetryFileCaseId is { } warnRetryCaseId && Model.DisplayRetryFileMessageIds.Count > 0)
+        {
+            <form method="post" asp-page-handler="FileToCase" class="wa-notice-actions">
+                <input type="hidden" name="Scope" value="@Model.Scope" />
+                <input type="hidden" name="Contact" value="@Model.Contact" />
+                <input type="hidden" name="Category" value="@Model.Category" />
+                <input type="hidden" name="Search" value="@Model.Search" />
+                <input type="hidden" name="ChatId" value="@Model.ChatId" />
+                <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+                @if (Model.BeforeUtc is { } warnBu)
+                {
+                    <input type="hidden" name="BeforeUtc" value="@warnBu.ToString("O")" />
+                    <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+                }
+                <input type="hidden" name="caseId" value="@warnRetryCaseId" />
+                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                @foreach (var retryId in Model.DisplayRetryFileMessageIds)
+                {
+                    <input type="hidden" name="messageIds" value="@retryId" />
+                }
+                <button type="submit" class="btn btn--small" data-wa-retry-file data-busy-label="@OperatorLabels.Busy.Retrying">@Wa.Retry</button>
+            </form>
+        }
+    </div>
+}
+@if (!string.IsNullOrWhiteSpace(Model.DisplayErrorMessage))
+{
+    <div class="notice notice--danger mb-2 wa-notice-bar" role="alert">
+        <span class="wa-notice-body">
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+            <span>@Model.DisplayErrorMessage</span>
+        </span>
+        @if (string.IsNullOrWhiteSpace(Model.DisplayWarningMessage)
+            && Model.DisplayRetryFileCaseId is { } errRetryCaseId
+            && Model.DisplayRetryFileMessageIds.Count > 0)
+        {
+            <form method="post" asp-page-handler="FileToCase" class="wa-notice-actions">
+                <input type="hidden" name="Scope" value="@Model.Scope" />
+                <input type="hidden" name="Contact" value="@Model.Contact" />
+                <input type="hidden" name="Category" value="@Model.Category" />
+                <input type="hidden" name="Search" value="@Model.Search" />
+                <input type="hidden" name="ChatId" value="@Model.ChatId" />
+                <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+                @if (Model.BeforeUtc is { } errBu)
+                {
+                    <input type="hidden" name="BeforeUtc" value="@errBu.ToString("O")" />
+                    <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+                }
+                <input type="hidden" name="caseId" value="@errRetryCaseId" />
+                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                @foreach (var retryId in Model.DisplayRetryFileMessageIds)
+                {
+                    <input type="hidden" name="messageIds" value="@retryId" />
+                }
+                <button type="submit" class="btn btn--small" data-wa-retry-file data-busy-label="@OperatorLabels.Busy.Retrying">@Wa.Retry</button>
+            </form>
+        }
+    </div>
 }
 
 <div class="wa-workbench" data-whatsapp-workbench>
@@ -541,12 +608,48 @@
             </div>
 
             <div class="wa-bulk-bar" id="wa-bulk-bar" data-wa-bulk-bar hidden>
-                <span data-wa-selected-count data-wa-empty-hint="@Wa.SelectMessagesHint">@Wa.SelectMessagesHint</span>
-                <div class="button-row">
+                <span data-wa-selected-count data-wa-empty-hint="@Wa.SelectMessagesShortHint">@Wa.SelectMessagesShortHint</span>
+                <div class="wa-bulk-actions">
                     <button type="button" class="btn btn--small btn--primary" data-wa-prepare-link data-dialog-open="wa-link-case-dialog" disabled>
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg>
                         <span>@Wa.LinkToCase</span>
                     </button>
+                    <button type="button" class="btn btn--small" data-wa-prepare-file data-dialog-open="wa-file-case-dialog" disabled>@Wa.FileToCase</button>
+                    <span class="wa-bulk-sep" aria-hidden="true"></span>
+                    <form method="post" asp-page-handler="MarkMessages" class="inline-form">
+                        <input type="hidden" name="Scope" value="@Model.Scope" />
+                        <input type="hidden" name="Contact" value="@Model.Contact" />
+                        <input type="hidden" name="Category" value="@Model.Category" />
+                        <input type="hidden" name="Search" value="@Model.Search" />
+                        <input type="hidden" name="ChatId" value="@Model.ChatId" />
+                        <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+                        @if (Model.BeforeUtc is { } markNoBu)
+                        {
+                            <input type="hidden" name="BeforeUtc" value="@markNoBu.ToString("O")" />
+                            <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+                        }
+                        <input type="hidden" name="decision" value="@WhatsAppTriageDecision.NoCaseNeeded" />
+                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                        <div data-wa-selected-inputs></div>
+                        <button type="submit" class="btn btn--small" data-wa-bulk-mark="NoCaseNeeded" data-busy-label="@OperatorLabels.Busy.Marking" disabled>@Wa.NoCaseNeeded</button>
+                    </form>
+                    <form method="post" asp-page-handler="MarkMessages" class="inline-form">
+                        <input type="hidden" name="Scope" value="@Model.Scope" />
+                        <input type="hidden" name="Contact" value="@Model.Contact" />
+                        <input type="hidden" name="Category" value="@Model.Category" />
+                        <input type="hidden" name="Search" value="@Model.Search" />
+                        <input type="hidden" name="ChatId" value="@Model.ChatId" />
+                        <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+                        @if (Model.BeforeUtc is { } markPreBu)
+                        {
+                            <input type="hidden" name="BeforeUtc" value="@markPreBu.ToString("O")" />
+                            <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+                        }
+                        <input type="hidden" name="decision" value="@WhatsAppTriageDecision.PrePegasusCase" />
+                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                        <div data-wa-selected-inputs></div>
+                        <button type="submit" class="btn btn--small" data-wa-bulk-mark="PrePegasusCase" data-busy-label="@OperatorLabels.Busy.Marking" disabled>@Wa.PrePegasus</button>
+                    </form>
                     <button type="button" class="btn btn--small" data-wa-clear-selection>@Wa.Clear</button>
                 </div>
             </div>
@@ -645,7 +748,27 @@
                                     .SelectMany(x => x.Message.Reactions)
                                     .GroupBy(r => r.Emoji)
                                     .ToList();
-                                var hasTags = allCases.Count > 0 || allEnded.Count > 0 || allRegs.Count > 0 || allReactions.Count > 0;
+                                var triageDecisions = threadItem.Messages
+                                    .Select(x => x.Message.Decision)
+                                    .Where(d => Wa.TriageDecisionLabel(d) is not null)
+                                    .Distinct(StringComparer.Ordinal)
+                                    .ToList();
+                                var fileMetaJson = Model.SerializeFileMeta(
+                                    threadItem, hasConfirmedContact, header.AutoIngestImagesOverride);
+                                var canInlineFile = !msg.Revoked
+                                    && fileMetaJson is not null
+                                    && threadItem.Messages.Any(x =>
+                                        x.Message.FileKept
+                                        && !string.IsNullOrWhiteSpace(x.Message.MimeType)
+                                        && x.Message.Cases.Any(c => c.PromotedCaseDocumentId is null));
+                                var unchasedCases = !msg.Revoked && group.IsOutbound
+                                    ? msg.Cases.Where(c => c.CaseManualChaseId is null && Model.CanRecordChase(c.CaseId)).ToList()
+                                    : [];
+                                var unqueriedCases = !msg.Revoked && !group.IsOutbound
+                                    ? msg.Cases.Where(c => c.CaseQueryId is null && Model.CanOpenQuery(c.CaseId)).ToList()
+                                    : [];
+                                var hasInlineActions = canInlineFile || unchasedCases.Count > 0 || unqueriedCases.Count > 0;
+                                var hasTags = allCases.Count > 0 || triageDecisions.Count > 0 || allEnded.Count > 0 || allRegs.Count > 0 || allReactions.Count > 0;
                                 var quoteTarget = Model.FindQuoteTarget(msg.QuotedStanzaId);
 
                                 <article id="wa-msg-@msg.MessageId"
@@ -657,6 +780,7 @@
                                                class="wa-msg-tick"
                                                data-wa-msg-tick="@msg.MessageId"
                                                data-wa-album-ids="@albumIds"
+                                               data-wa-file-meta="@fileMetaJson"
                                                aria-label="Select message from @group.SenderName"
                                                disabled="@msg.Revoked" />
                                     </span>
@@ -843,6 +967,10 @@
                                                             <span class="wa-tag-pill wa-tag-pill--purple">@Wa.Query</span>
                                                         }
                                                     }
+                                                    @foreach (var decision in triageDecisions)
+                                                    {
+                                                        <span class="wa-tag-pill wa-tag-pill--triage" data-wa-triage-pill="@decision">@Wa.TriageDecisionLabel(decision)</span>
+                                                    }
                                                     @foreach (var ended in allEnded)
                                                     {
                                                         <span class="wa-tag-pill wa-tag-pill--neutral" data-unlinked-badge>@Wa.UnlinkedFrom(ended.CaseReference)</span>
@@ -864,26 +992,67 @@
                                             </div>
                                         }
 
-                                        <div class="wa-msg-meta-foot">
-                                            <span class="tabular">@OperatorLabels.OfficeClock(lastMsg.TimestampUtc)</span>
-                                            @if (anyEdited)
+                                        <div class="wa-msg-foot-row">
+                                            @if (hasInlineActions)
                                             {
-                                                <span>· @Wa.Edited</span>
+                                                var snippet = Pegasus.Web.Pages.WhatsApp.IndexModel.MessageSnippet(msg);
+                                                var msgTime = OperatorLabels.OfficeClock(lastMsg.TimestampUtc);
+                                                <div class="wa-msg-actions" data-wa-msg-actions="@msg.MessageId">
+                                                    @if (canInlineFile)
+                                                    {
+                                                        <button type="button"
+                                                                class="btn btn--small btn--xs"
+                                                                data-dialog-open="wa-file-case-dialog"
+                                                                data-wa-msg-file="@msg.MessageId"
+                                                                data-wa-file-meta="@fileMetaJson">@Wa.FileToCase</button>
+                                                    }
+                                                    @if (unchasedCases.Count > 0)
+                                                    {
+                                                        <button type="button"
+                                                                class="btn btn--small btn--xs"
+                                                                data-dialog-open="wa-chase-dialog"
+                                                                data-wa-chase-open="@msg.MessageId"
+                                                                data-wa-msg-id="@msg.MessageId"
+                                                                data-wa-msg-time="@msgTime"
+                                                                data-wa-msg-snippet="@snippet"
+                                                                data-wa-chat-name="@chat.Name"
+                                                                data-wa-cases="@Model.SerializeChaseCaseTargets(unchasedCases)">@Wa.RecordChase</button>
+                                                    }
+                                                    @if (unqueriedCases.Count > 0)
+                                                    {
+                                                        <button type="button"
+                                                                class="btn btn--small btn--xs"
+                                                                data-dialog-open="wa-query-dialog"
+                                                                data-wa-query-open="@msg.MessageId"
+                                                                data-wa-msg-id="@msg.MessageId"
+                                                                data-wa-msg-sender="@group.SenderName"
+                                                                data-wa-msg-time="@msgTime"
+                                                                data-wa-msg-snippet="@snippet"
+                                                                data-wa-cases="@Model.SerializeQueryCaseTargets(unqueriedCases)">@Wa.OpenQuery</button>
+                                                    }
+                                                </div>
                                             }
-                                            @if (!string.IsNullOrEmpty(ackWord))
-                                            {
-                                                <span>·</span>
-                                                <span class="@ackCss">@ackWord</span>
-                                            }
-                                            @if (lastMsg.FromMe && lastItem.Receipts.Count > 0)
-                                            {
-                                                <span>·</span>
-                                                <button type="button"
-                                                        class="wa-receipts-link"
-                                                        data-wa-receipts-open
-                                                        data-dialog-open="wa-receipts-dialog"
-                                                        data-wa-receipts="@WhatsAppReceiptsJson.Serialize(lastItem.Receipts)">@Wa.Receipts</button>
-                                            }
+                                            <div class="wa-msg-meta-foot">
+                                                <span class="tabular">@OperatorLabels.OfficeClock(lastMsg.TimestampUtc)</span>
+                                                @if (anyEdited)
+                                                {
+                                                    <span>· @Wa.Edited</span>
+                                                }
+                                                @if (!string.IsNullOrEmpty(ackWord))
+                                                {
+                                                    <span>·</span>
+                                                    <span class="@ackCss">@ackWord</span>
+                                                }
+                                                @if (lastMsg.FromMe && lastItem.Receipts.Count > 0)
+                                                {
+                                                    <span>·</span>
+                                                    <button type="button"
+                                                            class="wa-receipts-link"
+                                                            data-wa-receipts-open
+                                                            data-dialog-open="wa-receipts-dialog"
+                                                            data-wa-receipts="@WhatsAppReceiptsJson.Serialize(lastItem.Receipts)">@Wa.Receipts</button>
+                                                }
+                                            </div>
                                         </div>
                                     </div>
                                 </article>
@@ -933,6 +1102,164 @@
             <div class="dialog-foot">
                 <button type="button" class="btn" data-dialog-close>Cancel</button>
                 <button type="submit" class="btn btn--primary" data-busy-label="@OperatorLabels.Busy.Linking">@Wa.LinkToCase</button>
+            </div>
+        </form>
+    </section>
+</div>
+
+<!-- File to Case dialog (v64 Stage 2) -->
+<div id="wa-file-case-dialog" class="dialog-backdrop" data-dialog="wa-file-case-dialog" hidden>
+    <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="wa-file-case-title">
+        <div class="dialog-head">
+            <h2 id="wa-file-case-title" tabindex="-1">@Wa.FileToCase</h2>
+            <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
+            </button>
+        </div>
+        <form method="post" asp-page-handler="FileToCase" id="wa-file-case-form">
+            <input type="hidden" name="Scope" value="@Model.Scope" />
+            <input type="hidden" name="Contact" value="@Model.Contact" />
+            <input type="hidden" name="Category" value="@Model.Category" />
+            <input type="hidden" name="Search" value="@Model.Search" />
+            <input type="hidden" name="ChatId" value="@Model.ChatId" />
+            <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+            @if (Model.BeforeUtc is { } fileBu)
+            {
+                <input type="hidden" name="BeforeUtc" value="@fileBu.ToString("O")" />
+                <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+            }
+            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+            <div data-wa-file-inputs></div>
+            <div class="dialog-body stack">
+                <div class="wa-dialog-summary"
+                     id="wa-file-case-summary"
+                     data-wa-file-summary
+                     data-wa-modal-one="@Wa.ReadyFilesModalSingleTemplate"
+                     data-wa-modal-many="@Wa.ReadyFilesModalPluralTemplate"
+                     data-wa-modal-none="@Wa.NoSelectedMessageReadyToFile"></div>
+                <div class="field">
+                    <label class="req" for="wa-file-case-select">Case</label>
+                    <select id="wa-file-case-select" name="caseId" required data-wa-file-case-select data-dialog-initial-focus></select>
+                </div>
+                <p class="wa-dialog-hint">@Wa.FileToCaseLeaseHint</p>
+            </div>
+            <div class="dialog-foot">
+                <button type="button" class="btn" data-dialog-close>Cancel</button>
+                <button type="submit" class="btn btn--primary" id="wa-confirm-file-case" data-wa-file-submit data-busy-label="@OperatorLabels.Busy.Adding">@Wa.FileToCase</button>
+            </div>
+        </form>
+    </section>
+</div>
+
+<!-- Record chase dialog (v64 Stage 2) -->
+<div id="wa-chase-dialog" class="dialog-backdrop" data-dialog="wa-chase-dialog" data-dialog-open-on-load="@(Model.DialogFailure?.Kind == "chase" ? "true" : "false")" hidden>
+    <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="wa-chase-title">
+        <div class="dialog-head">
+            <h2 id="wa-chase-title" tabindex="-1">@Wa.RecordChase</h2>
+            <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
+            </button>
+        </div>
+        <form method="post" asp-page-handler="RecordChase" id="wa-chase-form">
+            <input type="hidden" name="Scope" value="@Model.Scope" />
+            <input type="hidden" name="Contact" value="@Model.Contact" />
+            <input type="hidden" name="Category" value="@Model.Category" />
+            <input type="hidden" name="Search" value="@Model.Search" />
+            <input type="hidden" name="ChatId" value="@Model.ChatId" />
+            <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+            @if (Model.BeforeUtc is { } chaseBu)
+            {
+                <input type="hidden" name="BeforeUtc" value="@chaseBu.ToString("O")" />
+                <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+            }
+            <input type="hidden" name="messageId" value="@(Model.DialogFailure?.MessageId.ToString("D"))" data-wa-chase-msg-id />
+            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+            <div class="dialog-body stack">
+                <div class="wa-dialog-summary" id="wa-chase-summary" data-wa-chase-summary>
+                    @if (Model.DialogFailure is { Kind: "chase" } chaseSummary && Model.ChronologicalMessages.FirstOrDefault(x => x.Message.MessageId == chaseSummary.MessageId)?.Message is { } chaseMessage)
+                    {
+                        <strong>Outbound message · @OperatorLabels.OfficeClock(chaseMessage.TimestampUtc)</strong>
+                        <span class="wa-dialog-summary-sub">@Pegasus.Web.Pages.WhatsApp.IndexModel.MessageSnippet(chaseMessage)</span>
+                    }
+                </div>
+                <div class="field">
+                    <label class="req" for="wa-chase-case">Case</label>
+                    <select id="wa-chase-case" name="caseId" required data-wa-chase-cases>@if (Model.DialogFailure is { Kind: "chase" } failedChase) { <option value="@failedChase.CaseId">@failedChase.CaseReference</option> }</select>
+                </div>
+                <div class="field">
+                    <label class="req" for="wa-chase-recipient">@CaseWorkspaceLabels.Chase.Recipient</label>
+                    <input id="wa-chase-recipient" name="targetParty" value="@(Model.DialogFailure?.Recipient)" required maxlength="500" autocomplete="off" data-wa-chase-recipient />
+                </div>
+                <div class="field">
+                    <label class="req" for="wa-chase-outcome">Outcome</label>
+                    <input id="wa-chase-outcome" name="outcome" value="@(Model.DialogFailure?.Outcome)" required maxlength="500" placeholder="e.g. Awaiting supplementary estimate" autocomplete="off" data-dialog-initial-focus data-wa-chase-outcome />
+                </div>
+                <div class="field">
+                    <label for="wa-chase-content">@CaseWorkspaceLabels.Chase.Content</label>
+                    <input id="wa-chase-content" name="note" value="@(Model.DialogFailure?.Content)" maxlength="1000" placeholder="Optional" autocomplete="off" data-wa-chase-content />
+                </div>
+                @if (Model.DialogFailure is { Kind: "chase" } chaseFailure)
+                {
+                    <div class="notice notice--danger" role="alert" data-wa-action-failure>@chaseFailure.Error</div>
+                }
+                <p class="wa-dialog-hint">@Wa.RecordChaseLeaseHint</p>
+            </div>
+            <div class="dialog-foot">
+                <button type="button" class="btn" data-dialog-close>Cancel</button>
+                <button type="submit" class="btn btn--primary" data-busy-label="@OperatorLabels.Busy.Recording">@Wa.RecordChase</button>
+            </div>
+        </form>
+    </section>
+</div>
+
+<!-- Open query dialog (v64 Stage 2) -->
+<div id="wa-query-dialog" class="dialog-backdrop" data-dialog="wa-query-dialog" data-dialog-open-on-load="@(Model.DialogFailure?.Kind == "query" ? "true" : "false")" hidden>
+    <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="wa-query-title">
+        <div class="dialog-head">
+            <h2 id="wa-query-title" tabindex="-1">@Wa.OpenQuery</h2>
+            <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
+            </button>
+        </div>
+        <form method="post" asp-page-handler="OpenQuery" id="wa-query-form">
+            <input type="hidden" name="Scope" value="@Model.Scope" />
+            <input type="hidden" name="Contact" value="@Model.Contact" />
+            <input type="hidden" name="Category" value="@Model.Category" />
+            <input type="hidden" name="Search" value="@Model.Search" />
+            <input type="hidden" name="ChatId" value="@Model.ChatId" />
+            <input type="hidden" name="ChatSkip" value="@Model.ChatSkip" />
+            @if (Model.BeforeUtc is { } queryBu)
+            {
+                <input type="hidden" name="BeforeUtc" value="@queryBu.ToString("O")" />
+                <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
+            }
+            <input type="hidden" name="messageId" value="@(Model.DialogFailure?.MessageId.ToString("D"))" data-wa-query-msg-id />
+            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+            <div class="dialog-body stack">
+                <div class="wa-dialog-summary" id="wa-query-summary" data-wa-query-summary>
+                    @if (Model.DialogFailure is { Kind: "query" } querySummary && Model.ChronologicalMessages.FirstOrDefault(x => x.Message.MessageId == querySummary.MessageId)?.Message is { } queryMessage)
+                    {
+                        <strong>Inbound message from @queryMessage.SenderName · @OperatorLabels.OfficeClock(queryMessage.TimestampUtc)</strong>
+                        <span class="wa-dialog-summary-sub">@Pegasus.Web.Pages.WhatsApp.IndexModel.MessageSnippet(queryMessage)</span>
+                    }
+                </div>
+                <div class="field">
+                    <label class="req" for="wa-query-case">Case</label>
+                    <select id="wa-query-case" name="caseId" required data-wa-query-cases>@if (Model.DialogFailure is { Kind: "query" } failedQuery) { <option value="@failedQuery.CaseId">@failedQuery.CaseReference</option> }</select>
+                </div>
+                <div class="field">
+                    <label for="wa-query-details">@CaseWorkspaceLabels.Frame.Details</label>
+                    <input id="wa-query-details" name="details" value="@(Model.DialogFailure?.Content)" maxlength="1000" placeholder="Optional" autocomplete="off" data-dialog-initial-focus data-wa-query-details />
+                </div>
+                @if (Model.DialogFailure is { Kind: "query" } queryFailure)
+                {
+                    <div class="notice notice--danger" role="alert" data-wa-action-failure>@queryFailure.Error</div>
+                }
+                <p class="wa-dialog-hint">@Wa.OpenQueryHint</p>
+            </div>
+            <div class="dialog-foot">
+                <button type="button" class="btn" data-dialog-close>Cancel</button>
+                <button type="submit" class="btn btn--primary" data-busy-label="@OperatorLabels.Busy.Opening">@Wa.OpenQuery</button>
             </div>
         </form>
     </section>

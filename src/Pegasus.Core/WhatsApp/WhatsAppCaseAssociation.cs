@@ -233,7 +233,7 @@ public enum WhatsAppLinkMessageOutcome
     /// <summary>The message carries a decision already (EligibleOnly only).</summary>
     Decided,
 
-    /// <summary>The message was revoked (EligibleOnly only).</summary>
+    /// <summary>The message was revoked.</summary>
     Revoked,
 
     /// <summary>The message is not at the version the caller read (EligibleOnly only).</summary>
@@ -300,7 +300,10 @@ public enum WhatsAppCaseLinkError
     NotAnImage,
 
     /// <summary>The message's link already records one chase, or one query.</summary>
-    AlreadyRecorded
+    AlreadyRecorded,
+
+    /// <summary>The action does not apply to this message.</summary>
+    ActionNotApplicable
 }
 
 public sealed class WhatsAppCaseLinkException(WhatsAppCaseLinkError error)

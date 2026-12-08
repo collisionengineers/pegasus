@@ -64,6 +64,10 @@ internal sealed class EfWhatsAppTriageStore(
             {
                 outcomes.Add(new(id, WhatsAppMarkOutcome.NotFound));
             }
+            else if (!request.EligibleOnly && message.RevokedAtUtc is not null)
+            {
+                outcomes.Add(new(id, WhatsAppMarkOutcome.Revoked));
+            }
             else if (string.Equals(message.TriageDisposition, decision, StringComparison.Ordinal))
             {
                 outcomes.Add(new(id, WhatsAppMarkOutcome.AlreadyMarked));
@@ -119,6 +123,11 @@ internal sealed class EfWhatsAppTriageStore(
                     PolicyVersion);
                 outcomes.Add(new(id, WhatsAppMarkOutcome.Marked));
             }
+        }
+
+        if (!request.EligibleOnly && outcomes.All(item => item.Outcome == WhatsAppMarkOutcome.Revoked))
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
         if (outcomes.Any(item => item.Outcome == WhatsAppMarkOutcome.Marked))

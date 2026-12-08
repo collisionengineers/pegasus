@@ -102,6 +102,58 @@ public sealed class WhatsAppSelectionScriptContractTests
         Assert.Contains("data-wa-msg-ready=\"@(readyToFile ? \"true\" : \"false\")\"", caseMarkup, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void WhatsAppViewerBulkMarkFileAndInlineActionModalsFollowV64Contract()
+    {
+        var script = Script("whatsapp.js");
+        var update = FunctionBody(script, "  function updateSelectionUi() {", "  }");
+
+        Assert.Contains("const fileBtn = bar.querySelector('[data-wa-prepare-file]');", update, StringComparison.Ordinal);
+        Assert.Contains("const anyLinkedMedia = checkedBoxes.some((cb) => !!cb.dataset.waFileMeta);", update, StringComparison.Ordinal);
+        Assert.Contains("fileBtn.disabled = selectedIds.length === 0 || !anyLinkedMedia;", update, StringComparison.Ordinal);
+        Assert.Contains("bar.querySelectorAll('[data-wa-bulk-mark]').forEach((btn) => {", update, StringComparison.Ordinal);
+        Assert.Contains("if (t.closest('[data-wa-bulk-mark]')) {\n      fillSelectedInputs(collectSelectedIds());", script, StringComparison.Ordinal);
+        Assert.Contains("if (t.closest('[data-wa-prepare-file]')) {", script, StringComparison.Ordinal);
+        Assert.Contains("const msgFileBtn = t.closest('[data-wa-msg-file]');", script, StringComparison.Ordinal);
+        Assert.Contains("if (t.matches('[data-wa-file-case-select]')) {\n      renderFileModalForCase(t.value);", script, StringComparison.Ordinal);
+        Assert.Contains("const chaseBtn = t.closest('[data-wa-chase-open]');", script, StringComparison.Ordinal);
+        Assert.Contains("const queryBtn = t.closest('[data-wa-query-open]');", script, StringComparison.Ordinal);
+
+        var markup = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "Pages", "WhatsApp", "Index.cshtml"));
+        Assert.Contains("data-wa-bulk-mark=\"NoCaseNeeded\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-bulk-mark=\"PrePegasusCase\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-prepare-file", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-triage-pill=\"@decision\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-msg-file=\"@msg.MessageId\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-chase-open=\"@msg.MessageId\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-query-open=\"@msg.MessageId\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-retry-file", markup, StringComparison.Ordinal);
+        Assert.Contains("id=\"wa-file-case-dialog\"", markup, StringComparison.Ordinal);
+        Assert.Contains("id=\"wa-chase-dialog\"", markup, StringComparison.Ordinal);
+        Assert.Contains("id=\"wa-query-dialog\"", markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"fileReadyMedia\"", markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReopeningAnotherMessageClearsOnlyTheOldActionFailure()
+    {
+        var script = Script("whatsapp.js");
+        foreach (var marker in new[] { "const chaseBtn =", "const queryBtn =" })
+        {
+            var start = script.IndexOf(marker, StringComparison.Ordinal);
+            var end = script.IndexOf("return;", start, StringComparison.Ordinal);
+            Assert.True(start >= 0 && end > start);
+            var explicitOpen = script[start..end];
+            Assert.Contains("dialog.querySelector('[data-wa-action-failure]')?.remove();", explicitOpen, StringComparison.Ordinal);
+        }
+        Assert.Equal(2, script.Split("dialog.querySelector('[data-wa-action-failure]')?.remove();", StringSplitOptions.None).Length - 1);
+        var markup = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "src", "Pegasus.Web", "Pages", "WhatsApp", "Index.cshtml"));
+        Assert.Contains("role=\"alert\" data-wa-action-failure>@chaseFailure.Error", markup, StringComparison.Ordinal);
+        Assert.Contains("role=\"alert\" data-wa-action-failure>@queryFailure.Error", markup, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open-on-load=", markup, StringComparison.Ordinal);
+    }
+
     private static string FunctionBody(string script, string header, string closing)
     {
         var start = script.IndexOf(header, StringComparison.Ordinal);

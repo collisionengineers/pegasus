@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
@@ -6,10 +7,12 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
@@ -373,6 +376,7 @@ public sealed class WhatsAppPagesWebTests
             new FormUrlEncodedContent(
             [
                 new KeyValuePair<string, string>("__RequestVerificationToken", pageLinkToken),
+                new KeyValuePair<string, string>("ChatId", chatId.ToString("D")),
                 new KeyValuePair<string, string>("messageIds", keptMessageId.ToString("D")),
                 new KeyValuePair<string, string>("caseReference", triageReference),
                 new KeyValuePair<string, string>("operationKey", "test-page-link-wa-triage-1")
@@ -3246,6 +3250,876 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("/Account/AccessDenied", engDismiss.Headers.Location?.ToString() ?? string.Empty, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void WhatsAppV64LabelFormattersCoverApprovedWordingAndPluralForms()
+    {
+        Assert.Equal(
+            "Recorded on the Case with channel WhatsApp. Briefly claims the Case edit lease and refuses if a colleague is editing or the Case is not Not ready with due work scheduled.",
+            OperatorLabels.WhatsApp.RecordChaseLeaseHint);
+        Assert.Equal(
+            "A manual chase can be recorded only while a case is Not ready.",
+            Pegasus.Core.Tasks.RecordManualCaseChase.NotReadyRefusal);
+        Assert.Equal(
+            "A query can be opened only once the report is sent.",
+            Pegasus.Core.Lifecycle.CaseQueryRules.ReportNotSentRefusal);
+        Assert.Equal(
+            "QDOS26214 is currently being edited by Sarah Patel. Try again once they finish.",
+            OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited("QDOS26214", "Sarah Patel"));
+
+        var (partialMark, partialWarn) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
+            WhatsAppTriageDecision.NoCaseNeeded,
+            [
+                new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked),
+                new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked),
+                new(Guid.NewGuid(), WhatsAppMarkOutcome.StandsLinked)
+            ]);
+        Assert.True(partialWarn);
+        Assert.Equal("Marked 2 messages as No Case needed. Left unchanged: 1 stands linked to a Case.", partialMark);
+
+        var (alreadyMarked, alreadyWarn) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
+            WhatsAppTriageDecision.NoCaseNeeded,
+            [new(Guid.NewGuid(), WhatsAppMarkOutcome.AlreadyMarked)]);
+        Assert.False(alreadyWarn);
+        Assert.Equal("Already marked as No Case needed; nothing changed.", alreadyMarked);
+
+        var (mixedDeleted, mixedDeletedWarning) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
+            WhatsAppTriageDecision.NoCaseNeeded,
+            [new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked), new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked),
+             new(Guid.NewGuid(), WhatsAppMarkOutcome.StandsLinked), new(Guid.NewGuid(), WhatsAppMarkOutcome.Revoked)]);
+        Assert.True(mixedDeletedWarning);
+        Assert.Equal("Marked 2 messages as No Case needed. Left unchanged: 1 stands linked to a Case, 1 message deleted.", mixedDeleted);
+        var (pluralDeleted, pluralDeletedWarning) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
+            WhatsAppTriageDecision.NoCaseNeeded,
+            [new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked), new(Guid.NewGuid(), WhatsAppMarkOutcome.Revoked),
+             new(Guid.NewGuid(), WhatsAppMarkOutcome.Revoked)]);
+        Assert.True(pluralDeletedWarning);
+        Assert.Equal("Marked 1 message as No Case needed. Left unchanged: 2 messages deleted.", pluralDeleted);
+
+        var (preMark, preWarn) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
+            WhatsAppTriageDecision.PrePegasusCase,
+            [new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked)]);
+        Assert.False(preWarn);
+        Assert.Equal("Marked 1 message as Pre-Pegasus.", preMark);
+
+        var (partialFile, fileWarn) = OperatorLabels.WhatsApp.FileToCaseOutcomeNotice(
+            "QDOS26214",
+            [
+                new(Guid.NewGuid(), WhatsAppReadyFileState.Filed, WhatsAppFileTarget.Image, Guid.NewGuid(), null, "a.jpg"),
+                new(Guid.NewGuid(), WhatsAppReadyFileState.Filed, WhatsAppFileTarget.Image, Guid.NewGuid(), null, "b.jpg"),
+                new(Guid.NewGuid(), WhatsAppReadyFileState.Filed, WhatsAppFileTarget.Document, Guid.NewGuid(), null, "est.pdf"),
+                new(Guid.NewGuid(), WhatsAppReadyFileState.NotOnOfficePc, null, null, null, "IMG-20261202-WA0019.jpg")
+            ]);
+        Assert.True(fileWarn);
+        Assert.Equal(
+            "2 files filed to Images, 1 file filed to Documents on QDOS26214. 1 file was not filed: IMG-20261202-WA0019.jpg (Not on office PC).",
+            partialFile);
+
+        var midBatch = OperatorLabels.WhatsApp.FileToCaseMidBatchStopNotice(
+            "QDOS26214",
+            1,
+            2,
+            "QDOS26214 is currently being edited by Sarah Patel. Try again once they finish.");
+        Assert.Equal(
+            "Filed 1 of 2 files to QDOS26214 before the edit session ended (QDOS26214 is currently being edited by Sarah Patel. Try again once they finish). Retry files only the remaining file.",
+            midBatch);
+
+        var caseId = Guid.NewGuid();
+        var dueWork = new CaseDueWork(
+            CaseId: caseId, Reference: "QDOS26214", MissingMaterialReason: "Missing items",
+            DueBy: DateOnly.FromDateTime(At.UtcDateTime.AddDays(3)), State: CaseDueWorkState.Scheduled,
+            NextChaseAtUtc: null, HeldAtUtc: null, RemainingChaseInterval: null,
+            MostRecentChannel: null, MostRecentOutcome: null, MostRecentNote: null, Version: 0);
+        var notReadyWorkflow = new CaseWorkflowRecord(
+            CaseId: caseId,
+            Identity: new CaseIdentity(CaseId: caseId, PrincipalCode: "QDOS", Year: 2026, Sequence: 214, Reference: "QDOS26214"),
+            State: CaseLifecycleState.NotReady, AssignedEngineerId: null, ReportApproval: null,
+            ReportSentEvidence: null, DueWork: dueWork, ClosureOutcome: null,
+            OriginalCaseId: null, ReplacementCaseId: null, Version: 1);
+        Assert.Equal(
+            "QDOS26214 · Not ready (due work scheduled)",
+            OperatorLabels.WhatsApp.ChaseCaseOptionLabel("QDOS26214", notReadyWorkflow));
+        Assert.Equal(
+            "QDOS26214 · Not ready (report not sent)",
+            OperatorLabels.WhatsApp.QueryCaseOptionLabel("QDOS26214", notReadyWorkflow));
+        Assert.Equal(
+            "QDOS26214 · Open (Not ready)",
+            OperatorLabels.WhatsApp.FileCaseOptionLabel("QDOS26214", notReadyWorkflow));
+    }
+
+    [Fact]
+    public async Task WhatsAppViewerStaffActionsCoverMarkFileChaseQueryRefusalsAndEngineerParity()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (inspectionId, triageId, keptInboundId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var pdfId = await SeedReadyPdfAsync(factory.Services, "wa-v64-pdf");
+        var uncachedId = await SeedUnheldMediaAsync(factory.Services, "wa-v64-uncached", cachedOnOfficePc: false, hashChar: 'D');
+        var chatter1Id = await SeedTextMessageAsync(factory.Services, "wa-v64-chatter-1");
+        var chatter2Id = await SeedTextMessageAsync(factory.Services, "wa-v64-chatter-2");
+        var prePegasusId = await SeedTextMessageAsync(factory.Services, "wa-v64-prepegasus");
+        var unlinkedImageId = await SeedReadyImageAsync(factory.Services, "wa-v64-unlinked-img", "image/png");
+        var engImageId = await SeedReadyImageAsync(factory.Services, "wa-v64-eng-img", "image/png");
+
+        Guid chatId;
+        Guid outboundChase1Id;
+        Guid outboundChase2Id;
+        Guid engOutboundChaseId;
+        Guid engInboundQueryId;
+        Guid closedCaseId;
+        Guid heldCaseId;
+        string inspectionRef;
+        Guid colleagueId;
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var createCase = scope.ServiceProvider.GetRequiredService<ICreateManualCase>();
+            var closed = await createCase.ExecuteAsync(
+                new(actor, "wa-v64-closed", "QDOS", CaseType.Inspection,
+                    new(ClaimantName: "Closed One", ClaimNumber: "V64-C", VehicleRegistration: "AB12CDE")),
+                CancellationToken.None);
+            closedCaseId = closed.CaseId;
+            var held = await createCase.ExecuteAsync(
+                new(actor, "wa-v64-held", "QDOS", CaseType.Inspection,
+                    new(ClaimantName: "Held One", ClaimNumber: "V64-H", VehicleRegistration: "AB12CDF")),
+                CancellationToken.None);
+            heldCaseId = held.CaseId;
+
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
+            var colleague = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "s.patel", IsEnabled = true, MustChangePassword = false };
+            Assert.True((await users.CreateAsync(colleague, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(colleague, StaffRole.Administrator.ToString())).Succeeded);
+            colleagueId = colleague.Id;
+
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(c => c.ChatJid == BusinessChatJid);
+            chatId = chat.Id;
+            inspectionRef = (await scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>()
+                .GetAsync(inspectionId, CancellationToken.None))!.Identity.Reference;
+
+            await context.CaseWorkflows
+                .Where(w => w.CaseId == closedCaseId)
+                .ExecuteUpdateAsync(s => s.SetProperty(w => w.State, nameof(CaseLifecycleState.PrincipalCancelled)));
+            await context.CaseWorkflows
+                .Where(w => w.CaseId == heldCaseId)
+                .ExecuteUpdateAsync(s => s.SetProperty(w => w.State, nameof(CaseLifecycleState.Held)));
+
+            var due = await context.CaseDueWork.SingleOrDefaultAsync(d => d.CaseId == inspectionId);
+            if (due is null)
+            {
+                due = new CaseDueWorkEntity { CaseId = inspectionId, MissingMaterialReason = "Waiting for estimate", State = nameof(CaseDueWorkState.Scheduled) };
+                context.CaseDueWork.Add(due);
+            }
+            due.State = nameof(CaseDueWorkState.Scheduled);
+            due.NextChaseAtUtc = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddDays(1);
+            var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(10);
+            outboundChase1Id = Guid.NewGuid();
+            outboundChase2Id = Guid.NewGuid();
+            engOutboundChaseId = Guid.NewGuid();
+            engInboundQueryId = Guid.NewGuid();
+            context.AddRange(
+                new RetainedWhatsAppMessageEntity
+                {
+                    Id = outboundChase1Id, ChatId = chatId, ProviderMessageId = "wa-v64-out-1",
+                    FromMe = true, TimestampUtc = now, MessageType = "chat", Body = "Chased repairer for estimate",
+                    TriageDisposition = "Undecided", RetainedAtUtc = now, UpdatedAtUtc = now
+                },
+                new RetainedWhatsAppMessageEntity
+                {
+                    Id = outboundChase2Id, ChatId = chatId, ProviderMessageId = "wa-v64-out-2",
+                    FromMe = true, TimestampUtc = now.AddSeconds(10), MessageType = "chat", Body = "Second outbound chase",
+                    TriageDisposition = "Undecided", RetainedAtUtc = now, UpdatedAtUtc = now
+                },
+                new RetainedWhatsAppMessageEntity
+                {
+                    Id = engOutboundChaseId, ChatId = chatId, ProviderMessageId = "wa-v64-eng-out",
+                    FromMe = true, TimestampUtc = now.AddSeconds(20), MessageType = "chat", Body = "Engineer outbound chase",
+                    TriageDisposition = "Undecided", RetainedAtUtc = now, UpdatedAtUtc = now
+                },
+                new RetainedWhatsAppMessageEntity
+                {
+                    Id = engInboundQueryId, ChatId = chatId, ProviderMessageId = "wa-v64-eng-in",
+                    FromMe = false, SenderDisplayName = "Chloe Norris", TimestampUtc = now.AddSeconds(30), MessageType = "chat",
+                    Body = "Valuation query from yard", TriageDisposition = "Undecided", RetainedAtUtc = now, UpdatedAtUtc = now
+                });
+            await context.SaveChangesAsync();
+
+            var linker = scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesToCase>();
+            await linker.ExecuteAsync(
+                new(actor, inspectionId, [keptInboundId, pdfId, uncachedId, outboundChase1Id, outboundChase2Id, engImageId, engOutboundChaseId, engInboundQueryId], "v64 seed", "wa-v64-link-ins"),
+                CancellationToken.None);
+            await linker.ExecuteAsync(
+                new(actor, closedCaseId, [pdfId], "v64 seed", "wa-v64-link-closed"),
+                CancellationToken.None);
+            await linker.ExecuteAsync(
+                new(actor, heldCaseId, [pdfId], "v64 seed", "wa-v64-link-held"),
+                CancellationToken.None);
+            await linker.ExecuteAsync(
+                new(actor, triageId, [pdfId, outboundChase1Id, keptInboundId], "v64 seed", "wa-v64-link-triage"),
+                CancellationToken.None);
+        }
+
+        // Baseline GET shows bulk bar controls, inline bubble actions, exact Chase hint & Case option text.
+        using var initialGet = await client.GetAsync($"/WhatsApp?chatId={chatId:D}");
+        initialGet.EnsureSuccessStatusCode();
+        var initialRawHtml = await initialGet.Content.ReadAsStringAsync();
+        var initialHtml = WebUtility.HtmlDecode(initialRawHtml);
+        Assert.Contains("data-wa-bulk-mark=\"NoCaseNeeded\"", initialHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-bulk-mark=\"PrePegasusCase\"", initialHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-prepare-file", initialHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-msg-file=\"{pdfId:D}\"", initialHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-chase-open=\"{outboundChase1Id:D}\"", initialHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain($"data-wa-query-open=\"{keptInboundId:D}\"", initialHtml, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.RecordChaseLeaseHint, initialHtml, StringComparison.Ordinal);
+        var chaseButton = Regex.Match(
+            initialRawHtml,
+            $"data-wa-chase-open=\"{outboundChase1Id:D}\"[^>]*data-wa-cases=\"([^\"]+)\"");
+        Assert.True(chaseButton.Success);
+        using var chaseCases = JsonDocument.Parse(WebUtility.HtmlDecode(chaseButton.Groups[1].Value));
+        var chaseCase = Assert.Single(chaseCases.RootElement.EnumerateArray());
+        Assert.Equal(inspectionId.ToString("D"), chaseCase.GetProperty("id").GetString());
+        Assert.Equal($"{inspectionRef} · Not ready (due work scheduled)", chaseCase.GetProperty("label").GetString());
+
+        async Task CheckChaseRefusalAsync(string expected, string key)
+        {
+            var formToken = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            using var response = await client.PostAsync("/WhatsApp?handler=RecordChase", new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", formToken), new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")), new("messageId", outboundChase2Id.ToString("D")),
+                new("targetParty", "QDOS Desk"), new("outcome", "Awaiting estimate"), new("note", "Followed up"),
+                new("operationKey", key)
+            ]));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+            Assert.Contains(expected, html, StringComparison.Ordinal);
+            Assert.Contains("data-dialog-open-on-load=\"true\"", html, StringComparison.Ordinal);
+            Assert.Contains("value=\"Awaiting estimate\"", html, StringComparison.Ordinal);
+            Assert.Contains("value=\"Followed up\"", html, StringComparison.Ordinal);
+        }
+
+        // The same linked outbound message is not offered a chase when due work is stopped or absent.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            await context.CaseDueWork.Where(d => d.CaseId == inspectionId)
+                .ExecuteUpdateAsync(set => set.SetProperty(d => d.State, nameof(CaseDueWorkState.Stopped)));
+        }
+        using (var stopped = await client.GetAsync($"/WhatsApp?chatId={chatId:D}"))
+        {
+            Assert.DoesNotContain($"data-wa-chase-open=\"{outboundChase1Id:D}\"", await stopped.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+        await CheckChaseRefusalAsync(RecordManualCaseChase.NotScheduledRefusal, "wa-v64-stopped-chase");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            await context.CaseDueWork.Where(d => d.CaseId == inspectionId).ExecuteDeleteAsync();
+        }
+        using (var missing = await client.GetAsync($"/WhatsApp?chatId={chatId:D}"))
+        {
+            Assert.DoesNotContain($"data-wa-chase-open=\"{outboundChase1Id:D}\"", await missing.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+        await CheckChaseRefusalAsync(RecordManualCaseChase.NoDueWorkRefusal, "wa-v64-missing-chase");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            context.CaseDueWork.Add(new CaseDueWorkEntity
+            {
+                CaseId = inspectionId, MissingMaterialReason = "Waiting for estimate", State = nameof(CaseDueWorkState.Scheduled),
+                NextChaseAtUtc = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddDays(1)
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // A posted selection cannot name messages from a different chat.
+        var wrongChatToken = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using (var wrongChat = await client.PostAsync("/WhatsApp?handler=MarkMessages", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", wrongChatToken), new("ChatId", Guid.NewGuid().ToString("D")),
+            new("decision", WhatsAppTriageDecision.NoCaseNeeded.ToString()), new("messageIds", chatter1Id.ToString("D")),
+            new("operationKey", "wa-v64-wrong-chat")
+        ])))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, wrongChat.StatusCode);
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            Assert.Equal("Undecided", (await context.Set<RetainedWhatsAppMessageEntity>().SingleAsync(m => m.Id == chatter1Id)).TriageDisposition);
+        }
+
+        // 1. Mark no Case: mixed selection (2 undecided + 1 linked) -> partial warning + triage pills; idempotent retry; Pre-Pegasus.
+        var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var markPartialRes = await client.PostAsync(
+            "/WhatsApp?handler=MarkMessages",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("decision", WhatsAppTriageDecision.NoCaseNeeded.ToString()),
+                new("messageIds", chatter1Id.ToString("D")),
+                new("messageIds", chatter2Id.ToString("D")),
+                new("messageIds", keptInboundId.ToString("D")),
+                new("operationKey", "wa-v64-mark-partial")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, markPartialRes.StatusCode);
+        using var afterMarkPartial = await client.GetAsync(markPartialRes.Headers.Location!);
+        var afterMarkHtml = WebUtility.HtmlDecode(await afterMarkPartial.Content.ReadAsStringAsync());
+        Assert.Contains("Marked 2 messages as No Case needed. Left unchanged: 1 stands linked to a Case.", afterMarkHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-triage-pill=\"NoCaseNeeded\"", afterMarkHtml, StringComparison.Ordinal);
+
+        token = ExtractAntiforgery(afterMarkHtml);
+        using var markRetryRes = await client.PostAsync(
+            "/WhatsApp?handler=MarkMessages",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("decision", WhatsAppTriageDecision.NoCaseNeeded.ToString()),
+                new("messageIds", chatter1Id.ToString("D")),
+                new("operationKey", "wa-v64-mark-retry")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, markRetryRes.StatusCode);
+        using var afterMarkRetry = await client.GetAsync(markRetryRes.Headers.Location!);
+        var afterMarkRetryHtml = WebUtility.HtmlDecode(await afterMarkRetry.Content.ReadAsStringAsync());
+        Assert.Contains("Already marked as No Case needed; nothing changed.", afterMarkRetryHtml, StringComparison.Ordinal);
+
+        token = ExtractAntiforgery(afterMarkRetryHtml);
+        using var markPreRes = await client.PostAsync(
+            "/WhatsApp?handler=MarkMessages",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("decision", WhatsAppTriageDecision.PrePegasusCase.ToString()),
+                new("messageIds", prePegasusId.ToString("D")),
+                new("operationKey", "wa-v64-mark-pre")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, markPreRes.StatusCode);
+        using var afterMarkPre = await client.GetAsync(markPreRes.Headers.Location!);
+        var afterMarkPreHtml = WebUtility.HtmlDecode(await afterMarkPre.Content.ReadAsStringAsync());
+        Assert.Contains("Marked 1 message as Pre-Pegasus.", afterMarkPreHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-triage-pill=\"PrePegasusCase\"", afterMarkPreHtml, StringComparison.Ordinal);
+
+        // 2. File to Case: bulk linked JPEG + PDF + uncached -> partial warning, brief lease released; unlinked refused & never linked; closed/Held/Triage refused.
+        token = ExtractAntiforgery(afterMarkPreHtml);
+        using var fileBulkRes = await client.PostAsync(
+            "/WhatsApp?handler=FileToCase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageIds", keptInboundId.ToString("D")),
+                new("messageIds", pdfId.ToString("D")),
+                new("messageIds", uncachedId.ToString("D")),
+                new("operationKey", "wa-v64-file-bulk")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, fileBulkRes.StatusCode);
+        using var afterFileBulk = await client.GetAsync(fileBulkRes.Headers.Location!);
+        var afterFileBulkHtml = WebUtility.HtmlDecode(await afterFileBulk.Content.ReadAsStringAsync());
+        Assert.Contains(
+            $"1 file filed to Images, 1 file filed to Documents on {inspectionRef}. 1 file was not filed: waiting.jpg (Not on office PC).",
+            afterFileBulkHtml,
+            StringComparison.Ordinal);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var frame = await scope.ServiceProvider.GetRequiredService<IGetCasePageFrame>()
+                .ExecuteAsync(new(inspectionId, actor), CancellationToken.None);
+            Assert.Null(frame!.ActiveEditLease);
+        }
+
+        // Unlinked message posted to FileToCase is refused and NEVER silently linked.
+        token = ExtractAntiforgery(afterFileBulkHtml);
+        using var fileUnlinkedRes = await client.PostAsync(
+            "/WhatsApp?handler=FileToCase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageIds", unlinkedImageId.ToString("D")),
+                new("operationKey", "wa-v64-file-unlinked")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, fileUnlinkedRes.StatusCode);
+        using var afterFileUnlinked = await client.GetAsync(fileUnlinkedRes.Headers.Location!);
+        var afterFileUnlinkedHtml = WebUtility.HtmlDecode(await afterFileUnlinked.Content.ReadAsStringAsync());
+        Assert.Contains("The message is not linked to this Case.", afterFileUnlinkedHtml, StringComparison.Ordinal);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var link = await scope.ServiceProvider.GetRequiredService<IWhatsAppCaseActionLinks>()
+                .ReadAsync(inspectionId, unlinkedImageId, CancellationToken.None);
+            Assert.Null(link);
+        }
+
+        // Closed, Held, and Triage Cases refuse File to Case.
+        foreach (var refusedCaseId in new[] { closedCaseId, heldCaseId, triageId })
+        {
+            token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            using var refusedRes = await client.PostAsync(
+                "/WhatsApp?handler=FileToCase",
+                new FormUrlEncodedContent(
+                [
+                    new("__RequestVerificationToken", token),
+                    new("ChatId", chatId.ToString("D")),
+                    new("caseId", refusedCaseId.ToString("D")),
+                    new("messageIds", pdfId.ToString("D")),
+                    new("operationKey", $"wa-v64-file-refused-{refusedCaseId:N}")
+                ]));
+            Assert.Equal(HttpStatusCode.Redirect, refusedRes.StatusCode);
+            using var afterRefused = await client.GetAsync(refusedRes.Headers.Location!);
+            var refusedHtml = WebUtility.HtmlDecode(await afterRefused.Content.ReadAsStringAsync());
+            Assert.Contains(OperatorLabels.WhatsApp.CaseCannotTakeFilesFromWhatsApp, refusedHtml, StringComparison.Ordinal);
+        }
+
+        // 3. Colleague lease conflict on File to Case & Record chase names colleague and offers Retry.
+        string colleagueLeaseToken;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var colleagueActor = ActionActor.Staff(colleagueId, [StaffRole.Administrator]);
+            var wf = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>()
+                .GetAsync(inspectionId, CancellationToken.None);
+            var lease = await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
+                new(inspectionId, wf!.Version, colleagueActor, "wa-v64-colleague-lease"),
+                CancellationToken.None);
+            colleagueLeaseToken = lease.Token;
+        }
+
+        token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var fileConflictRes = await client.PostAsync(
+            "/WhatsApp?handler=FileToCase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageIds", engImageId.ToString("D")),
+                new("operationKey", "wa-v64-file-conflict")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, fileConflictRes.StatusCode);
+        using var afterFileConflict = await client.GetAsync(fileConflictRes.Headers.Location!);
+        var afterFileConflictHtml = WebUtility.HtmlDecode(await afterFileConflict.Content.ReadAsStringAsync());
+        Assert.Contains($"{inspectionRef} is currently being edited by s.patel. Try again once they finish.", afterFileConflictHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-retry-file", afterFileConflictHtml, StringComparison.Ordinal);
+
+        token = ExtractAntiforgery(afterFileConflictHtml);
+        using var chaseConflictRes = await client.PostAsync(
+            "/WhatsApp?handler=RecordChase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageId", outboundChase1Id.ToString("D")),
+                new("targetParty", "QDOS Desk"),
+                new("outcome", "Awaiting estimate"),
+                new("operationKey", "wa-v64-chase-conflict")
+            ]));
+        Assert.Equal(HttpStatusCode.OK, chaseConflictRes.StatusCode);
+        var afterChaseConflictHtml = WebUtility.HtmlDecode(await chaseConflictRes.Content.ReadAsStringAsync());
+        Assert.Contains($"{inspectionRef} is currently being edited by s.patel. Try again once they finish.", afterChaseConflictHtml, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open-on-load=\"true\"", afterChaseConflictHtml, StringComparison.Ordinal);
+        Assert.Contains("value=\"Awaiting estimate\"", afterChaseConflictHtml, StringComparison.Ordinal);
+
+        // Release colleague lease: Record chase succeeds and releases its brief lease; duplicate refuses.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var colleagueActor = ActionActor.Staff(colleagueId, [StaffRole.Administrator]);
+            await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>().ReleaseAsync(
+                new(inspectionId, colleagueActor, "wa-v64-colleague-release", colleagueLeaseToken),
+                CancellationToken.None);
+        }
+
+        token = ExtractAntiforgery(afterChaseConflictHtml);
+        using var chaseOkRes = await client.PostAsync(
+            "/WhatsApp?handler=RecordChase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageId", outboundChase1Id.ToString("D")),
+                new("targetParty", "QDOS Desk"),
+                new("outcome", "Estimate promised today"),
+                new("note", "Followed up on WhatsApp"),
+                new("operationKey", "wa-v64-chase-ok")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, chaseOkRes.StatusCode);
+        using var afterChaseOk = await client.GetAsync(chaseOkRes.Headers.Location!);
+        var afterChaseOkHtml = WebUtility.HtmlDecode(await afterChaseOk.Content.ReadAsStringAsync());
+        Assert.Contains($"Chase recorded on {inspectionRef}.", afterChaseOkHtml, StringComparison.Ordinal);
+        Assert.Contains("Chase recorded", afterChaseOkHtml, StringComparison.Ordinal);
+
+        token = ExtractAntiforgery(afterChaseOkHtml);
+        using var chaseDupRes = await client.PostAsync(
+            "/WhatsApp?handler=RecordChase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageId", outboundChase1Id.ToString("D")),
+                new("targetParty", "QDOS Desk"),
+                new("outcome", "Duplicate"),
+                new("operationKey", "wa-v64-chase-dup")
+            ]));
+        Assert.Equal(HttpStatusCode.OK, chaseDupRes.StatusCode);
+        var afterChaseDupHtml = WebUtility.HtmlDecode(await chaseDupRes.Content.ReadAsStringAsync());
+        Assert.Contains("That action has already been recorded for this message.", afterChaseDupHtml, StringComparison.Ordinal);
+
+        // 4. Open query refused while NotReady (exact H sentence), and Chase refused on Triage (exact H sentence).
+        token = ExtractAntiforgery(afterChaseDupHtml);
+        using var queryNotReadyRes = await client.PostAsync(
+            "/WhatsApp?handler=OpenQuery",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageId", keptInboundId.ToString("D")),
+                new("details", "Early query"),
+                new("operationKey", "wa-v64-query-notready")
+            ]));
+        Assert.Equal(HttpStatusCode.OK, queryNotReadyRes.StatusCode);
+        var afterQueryNotReadyHtml = WebUtility.HtmlDecode(await queryNotReadyRes.Content.ReadAsStringAsync());
+        Assert.Contains(Pegasus.Core.Lifecycle.CaseQueryRules.ReportNotSentRefusal, afterQueryNotReadyHtml, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open-on-load=\"true\"", afterQueryNotReadyHtml, StringComparison.Ordinal);
+        Assert.Contains("value=\"Early query\"", afterQueryNotReadyHtml, StringComparison.Ordinal);
+
+        token = ExtractAntiforgery(afterQueryNotReadyHtml);
+        using var chaseTriageRes = await client.PostAsync(
+            "/WhatsApp?handler=RecordChase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", triageId.ToString("D")),
+                new("messageId", outboundChase1Id.ToString("D")),
+                new("targetParty", "QDOS Desk"),
+                new("outcome", "Triage chase"),
+                new("operationKey", "wa-v64-chase-triage")
+            ]));
+        Assert.Equal(HttpStatusCode.OK, chaseTriageRes.StatusCode);
+        var afterChaseTriageHtml = WebUtility.HtmlDecode(await chaseTriageRes.Content.ReadAsStringAsync());
+        Assert.Contains(OperatorLabels.ActionNotApplied, afterChaseTriageHtml, StringComparison.Ordinal);
+
+        // 5. Engineer (PerformCasework) can File, Record chase, Mark, and Open query while Manage stays hidden.
+        using var engFactory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:default:Token", "test-whatsapp-pages-token");
+            builder.ConfigureServices(services =>
+                services.PostConfigure<PolicySchemeOptions>(
+                    "Pegasus",
+                    options => options.ForwardDefaultSelector = static _ =>
+                        IdentityConstants.ApplicationScheme));
+        });
+        await using (var scope = engFactory.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
+            var user = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "wa-v64-engineer", IsEnabled = true, MustChangePassword = false };
+            Assert.True((await users.CreateAsync(user, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, StaffRole.Engineer.ToString())).Succeeded);
+        }
+
+        using var engClient = await SignInAsync(engFactory, "wa-v64-engineer", "Password-1");
+        using var engGet = await engClient.GetAsync($"/WhatsApp?chatId={chatId:D}");
+        engGet.EnsureSuccessStatusCode();
+        var engRawHtml = await engGet.Content.ReadAsStringAsync();
+        Assert.Contains("data-wa-bulk-mark=\"NoCaseNeeded\"", engRawHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-msg-file=\"{engImageId:D}\"", engRawHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-manage-menu", engRawHtml, StringComparison.Ordinal);
+
+        // A User has the same casework controls, without the Administrator menu.
+        await using (var scope = engFactory.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
+            var user = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "wa-v64-user", IsEnabled = true, MustChangePassword = false };
+            Assert.True((await users.CreateAsync(user, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, StaffRole.User.ToString())).Succeeded);
+        }
+        using (var userClient = await SignInAsync(engFactory, "wa-v64-user", "Password-1"))
+        using (var userGet = await userClient.GetAsync($"/WhatsApp?chatId={chatId:D}"))
+        {
+            var html = await userGet.Content.ReadAsStringAsync();
+            Assert.Contains("data-wa-bulk-mark=\"NoCaseNeeded\"", html, StringComparison.Ordinal);
+            Assert.Contains($"data-wa-msg-file=\"{engImageId:D}\"", html, StringComparison.Ordinal);
+            Assert.Contains($"data-wa-chase-open=\"{outboundChase2Id:D}\"", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-wa-manage-menu", html, StringComparison.Ordinal);
+        }
+
+        var engToken = ExtractAntiforgery(engRawHtml);
+        using var engFileRes = await engClient.PostAsync(
+            "/WhatsApp?handler=FileToCase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", engToken),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageIds", engImageId.ToString("D")),
+                new("operationKey", "wa-v64-eng-file")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, engFileRes.StatusCode);
+        using var afterEngFile = await engClient.GetAsync(engFileRes.Headers.Location!);
+        var afterEngFileHtml = WebUtility.HtmlDecode(await afterEngFile.Content.ReadAsStringAsync());
+        Assert.Contains($"1 file filed to Images on {inspectionRef}.", afterEngFileHtml, StringComparison.Ordinal);
+
+        engToken = ExtractAntiforgery(afterEngFileHtml);
+        using var engChaseRes = await engClient.PostAsync(
+            "/WhatsApp?handler=RecordChase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", engToken),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageId", engOutboundChaseId.ToString("D")),
+                new("targetParty", "QDOS Desk"),
+                new("outcome", "Engineer chased"),
+                new("operationKey", "wa-v64-eng-chase")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, engChaseRes.StatusCode);
+        using var afterEngChase = await engClient.GetAsync(engChaseRes.Headers.Location!);
+        var afterEngChaseHtml = WebUtility.HtmlDecode(await afterEngChase.Content.ReadAsStringAsync());
+        Assert.Contains($"Chase recorded on {inspectionRef}.", afterEngChaseHtml, StringComparison.Ordinal);
+
+        // Move Case to ReportSent: Chase refuses with exact H sentence; Open query succeeds (even while a colleague holds the edit lease).
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE CaseWorkflows SET State = {CaseLifecycleState.ReportSent.ToString()} WHERE CaseId = {inspectionId}");
+
+        }
+
+        using (var reportSent = await engClient.GetAsync($"/WhatsApp?chatId={chatId:D}"))
+        {
+            var html = await reportSent.Content.ReadAsStringAsync();
+            Assert.Contains($"data-wa-query-open=\"{engInboundQueryId:D}\"", html, StringComparison.Ordinal);
+            Assert.DoesNotContain($"data-wa-chase-open=\"{outboundChase2Id:D}\"", html, StringComparison.Ordinal);
+        }
+
+        token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var chaseReportSentRes = await client.PostAsync(
+            "/WhatsApp?handler=RecordChase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageId", outboundChase2Id.ToString("D")),
+                new("targetParty", "QDOS Desk"),
+                new("outcome", "Late chase"),
+                new("operationKey", "wa-v64-chase-reportsent")
+            ]));
+        Assert.Equal(HttpStatusCode.OK, chaseReportSentRes.StatusCode);
+        var afterChaseReportSentHtml = WebUtility.HtmlDecode(await chaseReportSentRes.Content.ReadAsStringAsync());
+        Assert.Contains(Pegasus.Core.Tasks.RecordManualCaseChase.NotReadyRefusal, afterChaseReportSentHtml, StringComparison.Ordinal);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var colleagueActor = ActionActor.Staff(colleagueId, [StaffRole.Administrator]);
+            var wf = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>()
+                .GetAsync(inspectionId, CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
+                new(inspectionId, wf!.Version, colleagueActor, "wa-v64-query-held-lease"),
+                CancellationToken.None);
+        }
+
+        engToken = ExtractAntiforgery(afterEngChaseHtml);
+        using var engQueryRes = await engClient.PostAsync(
+            "/WhatsApp?handler=OpenQuery",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", engToken),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageId", engInboundQueryId.ToString("D")),
+                new("details", "Yard queried figure"),
+                new("operationKey", "wa-v64-eng-query")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, engQueryRes.StatusCode);
+        using var afterEngQuery = await engClient.GetAsync(engQueryRes.Headers.Location!);
+        var afterEngQueryHtml = WebUtility.HtmlDecode(await afterEngQuery.Content.ReadAsStringAsync());
+        Assert.Contains($"Query opened on {inspectionRef}.", afterEngQueryHtml, StringComparison.Ordinal);
+        Assert.Contains("Query", afterEngQueryHtml, StringComparison.Ordinal);
+
+        engToken = ExtractAntiforgery(afterEngQueryHtml);
+        using var engQueryDupRes = await engClient.PostAsync(
+            "/WhatsApp?handler=OpenQuery",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", engToken),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageId", engInboundQueryId.ToString("D")),
+                new("details", "Duplicate query"),
+                new("operationKey", "wa-v64-eng-query-dup")
+            ]));
+        Assert.Equal(HttpStatusCode.OK, engQueryDupRes.StatusCode);
+        var afterEngQueryDupHtml = WebUtility.HtmlDecode(await engQueryDupRes.Content.ReadAsStringAsync());
+        Assert.Contains("That action has already been recorded for this message.", afterEngQueryDupHtml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WhatsAppBulkFileMidBatchLeaseConflictPreservesFirstFileAndRetryFilesRemainderOnly()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        var interceptor = new MidBatchLeaseConflictState();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:default:Token", "test-whatsapp-pages-token");
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ILeaseCaseForEdit>();
+                services.AddScoped<ILeaseCaseForEdit>(sp =>
+                    new MidBatchLeaseConflictDecorator(sp.GetRequiredService<EfCaseWorkflowStore>(), interceptor));
+            });
+        });
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (inspectionId, _, firstImgId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var secondPdfId = await SeedReadyPdfAsync(factory.Services, "wa-v64-midbatch-pdf");
+
+        Guid chatId;
+        string inspectionRef;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
+            var colleague = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "s.patel", IsEnabled = true, MustChangePassword = false };
+            Assert.True((await users.CreateAsync(colleague, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(colleague, StaffRole.Administrator.ToString())).Succeeded);
+            interceptor.ColleagueActor = ActionActor.Staff(colleague.Id, [StaffRole.Administrator]);
+
+            await scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesToCase>().ExecuteAsync(
+                new(actor, inspectionId, [firstImgId, secondPdfId], "midbatch seed", "wa-v64-midbatch-link"),
+                CancellationToken.None);
+
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            chatId = await context.Set<WhatsAppChatEntity>()
+                .Where(c => c.ChatJid == BusinessChatJid)
+                .Select(c => c.Id)
+                .SingleAsync();
+            inspectionRef = (await scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>()
+                .GetAsync(inspectionId, CancellationToken.None))!.Identity.Reference;
+        }
+
+        interceptor.ArmConflictOnClaimNumber = 2;
+
+        var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var postRes = await client.PostAsync(
+            "/WhatsApp?handler=FileToCase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", token),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageIds", firstImgId.ToString("D")),
+                new("messageIds", secondPdfId.ToString("D")),
+                new("operationKey", "wa-v64-midbatch-run")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, postRes.StatusCode);
+
+        using var afterStop = await client.GetAsync(postRes.Headers.Location!);
+        afterStop.EnsureSuccessStatusCode();
+        var stopHtml = WebUtility.HtmlDecode(await afterStop.Content.ReadAsStringAsync());
+        Assert.Contains($"Filed 1 of 2 files to {inspectionRef} before the edit session ended", stopHtml, StringComparison.Ordinal);
+        Assert.Contains("s.patel", stopHtml, StringComparison.Ordinal);
+        Assert.Contains("Retry files only the remaining file.", stopHtml, StringComparison.Ordinal);
+        Assert.Contains("data-wa-retry-file", stopHtml, StringComparison.Ordinal);
+        Assert.Contains($"name=\"messageIds\" value=\"{secondPdfId:D}\"", stopHtml, StringComparison.Ordinal);
+
+        // Release colleague lease, then post Retry with the remaining message id: succeeds cleanly with no duplicate.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<EfCaseWorkflowStore>().ReleaseAsync(
+                new(inspectionId, interceptor.ColleagueActor!, "wa-v64-midbatch-release", interceptor.ColleagueLeaseToken!),
+                CancellationToken.None);
+        }
+
+        var retryToken = ExtractAntiforgery(stopHtml);
+        using var retryRes = await client.PostAsync(
+            "/WhatsApp?handler=FileToCase",
+            new FormUrlEncodedContent(
+            [
+                new("__RequestVerificationToken", retryToken),
+                new("ChatId", chatId.ToString("D")),
+                new("caseId", inspectionId.ToString("D")),
+                new("messageIds", secondPdfId.ToString("D")),
+                new("operationKey", "wa-v64-midbatch-retry")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, retryRes.StatusCode);
+
+        using var afterRetry = await client.GetAsync(retryRes.Headers.Location!);
+        var retryHtml = WebUtility.HtmlDecode(await afterRetry.Content.ReadAsStringAsync());
+        Assert.Contains($"1 file filed to Documents on {inspectionRef}.", retryHtml, StringComparison.Ordinal);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var links = scope.ServiceProvider.GetRequiredService<IWhatsAppCaseActionLinks>();
+            var firstLink = await links.ReadAsync(inspectionId, firstImgId, CancellationToken.None);
+            var secondLink = await links.ReadAsync(inspectionId, secondPdfId, CancellationToken.None);
+            Assert.NotNull(firstLink?.PromotedCaseDocumentId);
+            Assert.NotNull(secondLink?.PromotedCaseDocumentId);
+            Assert.NotEqual(firstLink!.PromotedCaseDocumentId, secondLink!.PromotedCaseDocumentId);
+        }
+    }
+
+    private sealed class MidBatchLeaseConflictState
+    {
+        public int ClaimCalls;
+        public int ArmConflictOnClaimNumber;
+        public ActionActor? ColleagueActor;
+        public string? ColleagueLeaseToken;
+    }
+
+    private sealed class MidBatchLeaseConflictDecorator(
+        ILeaseCaseForEdit inner,
+        MidBatchLeaseConflictState state) : ILeaseCaseForEdit
+    {
+        public async Task<CaseEditLease> ClaimAsync(ClaimCaseEditLeaseRequest request, CancellationToken cancellationToken)
+        {
+            var call = Interlocked.Increment(ref state.ClaimCalls);
+            if (state.ArmConflictOnClaimNumber > 0
+                && call == state.ArmConflictOnClaimNumber
+                && state.ColleagueActor is { } colleague)
+            {
+                var held = await inner.ClaimAsync(
+                    new ClaimCaseEditLeaseRequest(request.CaseId, request.ExpectedVersion, colleague, "wa-v64-midbatch-hijack"),
+                    cancellationToken);
+                state.ColleagueLeaseToken = held.Token;
+            }
+
+            return await inner.ClaimAsync(request, cancellationToken);
+        }
+
+        public Task<CaseEditLease> HeartbeatAsync(HeartbeatCaseEditLeaseRequest request, CancellationToken cancellationToken) =>
+            inner.HeartbeatAsync(request, cancellationToken);
+
+        public Task<CaseEditLease?> ResumeAsync(ResumeCaseEditLeaseRequest request, CancellationToken cancellationToken) =>
+            inner.ResumeAsync(request, cancellationToken);
+
+        public Task ReleaseAsync(ReleaseCaseEditLeaseRequest request, CancellationToken cancellationToken) =>
+            inner.ReleaseAsync(request, cancellationToken);
+
+        public Task<CaseEditRequestRaised> RaiseRequestAsync(RaiseCaseEditRequestRequest request, CancellationToken cancellationToken) =>
+            inner.RaiseRequestAsync(request, cancellationToken);
+
+        public Task AnswerRequestAsync(AnswerCaseEditRequestRequest request, CancellationToken cancellationToken) =>
+            inner.AnswerRequestAsync(request, cancellationToken);
+
+        public Task<CaseEditRequestView> ReadRequestAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken) =>
+            inner.ReadRequestAsync(caseId, actor, cancellationToken);
+    }
+
     private static async Task SeedChatsAsync(IServiceProvider services)
     {
         await using var scope = services.CreateAsyncScope();
@@ -3275,6 +4149,232 @@ public sealed class WhatsAppPagesWebTests
         var privateChat = await context.Set<WhatsAppChatEntity>().SingleAsync(c => c.ChatJid == PrivateChatJid);
         privateChat.AuditSeedCategory = WhatsAppAuditCategories.Private;
         await context.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task ForgedRevokedLinkAndMarkPostsUseTheExistingRefusalOnBothPages()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (caseId, _, _, revokedId, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var linkableId = await SeedTextMessageAsync(factory.Services, "wa-v64-mixed-link");
+        var markableId = await SeedTextMessageAsync(factory.Services, "wa-v64-mixed-mark");
+        Guid chatId;
+        string caseReference;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            chatId = await context.Set<RetainedWhatsAppMessageEntity>().Where(m => m.Id == revokedId).Select(m => m.ChatId).SingleAsync();
+            caseReference = await context.Cases.Where(c => c.Id == caseId).Select(c => c.Reference).SingleAsync();
+        }
+        async Task RefusedAsync(string url, params KeyValuePair<string, string>[] fields)
+        {
+            var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            using var response = await client.PostAsync(url, new FormUrlEncodedContent(
+                fields.Prepend(new KeyValuePair<string, string>("__RequestVerificationToken", token))));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            using var page = await client.GetAsync(response.Headers.Location!);
+            Assert.Contains(OperatorLabels.ActionNotApplied, WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync()), StringComparison.Ordinal);
+        }
+        await RefusedAsync("/WhatsApp?handler=LinkMessages", new("ChatId", chatId.ToString("D")), new("caseReference", caseReference),
+            new("messageIds", revokedId.ToString("D")), new("operationKey", "wa-v64-revoked-viewer-link"));
+        await RefusedAsync("/WhatsApp?handler=MarkMessages", new("ChatId", chatId.ToString("D")), new("decision", "NoCaseNeeded"),
+            new("messageIds", revokedId.ToString("D")), new("operationKey", "wa-v64-revoked-viewer-mark"));
+        await RefusedAsync($"/Cases/{caseId:D}?handler=LinkWhatsApp", new("messageIds", revokedId.ToString("D")),
+            new("operationKey", "wa-v64-revoked-case-link"));
+        async Task MixedAsync(string url, string expected, params KeyValuePair<string, string>[] fields)
+        {
+            var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            using var response = await client.PostAsync(url, new FormUrlEncodedContent(
+                fields.Prepend(new KeyValuePair<string, string>("__RequestVerificationToken", token))));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            using var page = await client.GetAsync(response.Headers.Location!);
+            Assert.Contains(expected, WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync()), StringComparison.Ordinal);
+        }
+        await MixedAsync("/WhatsApp?handler=LinkMessages", $"Linked to {caseReference}. Left unchanged: 1 message deleted.",
+            new("ChatId", chatId.ToString("D")), new("caseReference", caseReference),
+            new("messageIds", revokedId.ToString("D")), new("messageIds", linkableId.ToString("D")), new("operationKey", "wa-v64-mixed-link"));
+        await MixedAsync("/WhatsApp?handler=MarkMessages", "Marked 1 message as No Case needed. Left unchanged: 1 message deleted.",
+            new("ChatId", chatId.ToString("D")), new("decision", "NoCaseNeeded"),
+            new("messageIds", revokedId.ToString("D")), new("messageIds", markableId.ToString("D")), new("operationKey", "wa-v64-mixed-mark"));
+        await using var verify = factory.Services.CreateAsyncScope();
+        var verificationFactory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var verificationContext = await verificationFactory.CreateDbContextAsync();
+        Assert.False(await verificationContext.Set<WhatsAppMessageCaseLinkEntity>().AnyAsync(l => l.MessageId == revokedId && l.UnlinkedAtUtc == null));
+        Assert.Equal("Undecided", (await verificationContext.Set<RetainedWhatsAppMessageEntity>().SingleAsync(m => m.Id == revokedId)).TriageDisposition);
+    }
+
+    [Fact]
+    public async Task ConcurrentQueriesAndUnlinkNeverLeaveAnUnrecordedQuery()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        var (caseId, _, firstId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var secondId = await SeedTextMessageAsync(factory.Services, "wa-v64-query-unlink-race");
+        var thirdId = await SeedTextMessageAsync(factory.Services, "wa-v64-query-already-unlinked");
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesToCase>().ExecuteAsync(
+                new(actor, caseId, [firstId, secondId, thirdId], "v64 seed", "wa-v64-query-race-link"), CancellationToken.None);
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            await context.CaseWorkflows.Where(w => w.CaseId == caseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(w => w.State, nameof(CaseLifecycleState.ReportSent)));
+        }
+
+        async Task<(Guid? Id, WhatsAppCaseLinkError? Error)> OpenAsync(Guid messageId, string key)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            try
+            {
+                var id = await scope.ServiceProvider.GetRequiredService<OpenWhatsAppCaseQuery>()
+                    .ExecuteAsync(new(actor, caseId, messageId, key, "details"), CancellationToken.None);
+                return (id, null);
+            }
+            catch (WhatsAppCaseLinkException ex)
+            {
+                return (null, ex.Error);
+            }
+        }
+
+        var concurrent = await Task.WhenAll(OpenAsync(firstId, "wa-v64-query-race-1"), OpenAsync(firstId, "wa-v64-query-race-2"));
+        var winner = Assert.Single(concurrent, result => result.Id is not null);
+        Assert.Single(concurrent, result => result.Error == WhatsAppCaseLinkError.AlreadyRecorded);
+        var winningKey = concurrent[0].Id is not null ? "wa-v64-query-race-1" : "wa-v64-query-race-2";
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var query = new OpenCaseQueryRequest(caseId, actor, winningKey, null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = firstId };
+            Assert.Equal(winner.Id, await scope.ServiceProvider.GetRequiredService<IOpenCaseQuery>().ExecuteAsync(query, CancellationToken.None));
+            Assert.Equal(winner.Id, await scope.ServiceProvider.GetRequiredService<OpenWhatsAppCaseQuery>()
+                .ExecuteAsync(new(actor, caseId, firstId, winningKey, "details"), CancellationToken.None));
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            Assert.Equal(1, await context.CaseQueries.CountAsync(q => q.CaseId == caseId));
+            var firstAggregate = firstId.ToString("D");
+            Assert.Equal(1, await context.ActionHistory.CountAsync(h => h.EventKind == "whatsapp_query_opened" && h.AggregateId == firstAggregate));
+            var link = await context.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync(l => l.CaseId == caseId && l.MessageId == firstId);
+            Assert.Equal(winner.Id, link.CaseQueryId);
+        }
+
+        async Task UnlinkAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<UnlinkWhatsAppMessageFromCase>().ExecuteAsync(
+                new(actor, caseId, secondId, "wrong Case", "wa-v64-query-race-unlink"), CancellationToken.None);
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<UnlinkWhatsAppMessageFromCase>().ExecuteAsync(
+                new(actor, caseId, thirdId, "wrong Case", "wa-v64-query-already-unlinked"), CancellationToken.None);
+            var query = new OpenCaseQueryRequest(caseId, actor, "wa-v64-query-after-unlink", null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = thirdId };
+            var refusal = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => scope.ServiceProvider.GetRequiredService<IOpenCaseQuery>().ExecuteAsync(query, CancellationToken.None));
+            Assert.Equal(WhatsAppCaseLinkError.LinkNotFound, refusal.Error);
+        }
+        var opening = OpenAsync(secondId, "wa-v64-query-unlink-open");
+        var unlinking = UnlinkAsync();
+        await Task.WhenAll(opening, unlinking);
+        var outcome = await opening;
+        Assert.True(outcome.Id is not null || outcome.Error == WhatsAppCaseLinkError.LinkNotFound);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var link = await context.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync(l => l.CaseId == caseId && l.MessageId == secondId);
+            Assert.NotNull(link.UnlinkedAtUtc);
+            Assert.Equal(outcome.Id, link.CaseQueryId);
+            Assert.Equal(outcome.Id is null ? 1 : 2, await context.CaseQueries.CountAsync(q => q.CaseId == caseId));
+        }
+    }
+
+    [Fact]
+    public void StaleAndExpiredLeaseRefusalsUseTheCasePageSentences()
+    {
+        var caseId = Guid.NewGuid();
+        Assert.Equal("Edit mode could not be entered because the case changed. Reload the case and try again.",
+            Pegasus.Web.Pages.Cases.CaseMutationPageModel.ClaimLeaseFailureMessage(new CaseVersionConflictException(caseId, 1, 2)));
+        Assert.Equal("Edit mode could not be entered because the previous edit attempt expired. Reload the case and try again.",
+            Pegasus.Web.Pages.Cases.CaseMutationPageModel.ClaimLeaseFailureMessage(new CaseEditLeaseExpiredException(caseId, 2)));
+    }
+
+    [Fact]
+    public async Task FilingUsesCurrentVersionAfterGetAndShowsInjectedVersionConflictWithoutRetry()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var configured = ConfiguredPagesFactory(baseFactory);
+        var injected = new VersionConflictSwitch();
+        using var factory = configured.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ILeaseCaseForEdit>();
+            services.AddScoped<ILeaseCaseForEdit>(provider => new InjectedVersionConflictLeases(provider.GetRequiredService<EfCaseWorkflowStore>(), injected));
+        }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (caseId, _, firstId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var secondId = await SeedReadyImageAsync(factory.Services, "wa-v64-version-conflict", "image/png");
+        Guid chatId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            await scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesToCase>().ExecuteAsync(
+                new(actor, caseId, [firstId, secondId], "v64 seed", "wa-v64-version-link"), CancellationToken.None);
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            chatId = await context.Set<RetainedWhatsAppMessageEntity>().Where(m => m.Id == firstId).Select(m => m.ChatId).SingleAsync();
+        }
+        using var get = await client.GetAsync($"/WhatsApp?chatId={chatId:D}");
+        get.EnsureSuccessStatusCode();
+        var token = ExtractAntiforgery(await get.Content.ReadAsStringAsync());
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            await context.CaseWorkflows.Where(w => w.CaseId == caseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(w => w.Version, w => w.Version + 1));
+        }
+        using var filed = await client.PostAsync("/WhatsApp?handler=FileToCase", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", token), new("ChatId", chatId.ToString("D")), new("caseId", caseId.ToString("D")),
+            new("messageIds", firstId.ToString("D")), new("operationKey", "wa-v64-current-version")
+        ]));
+        Assert.Equal(HttpStatusCode.Redirect, filed.StatusCode);
+        using var afterFiled = await client.GetAsync(filed.Headers.Location!);
+        var afterFiledHtml = WebUtility.HtmlDecode(await afterFiled.Content.ReadAsStringAsync());
+        Assert.Contains("1 file filed to Images", afterFiledHtml, StringComparison.Ordinal);
+        injected.Reject = true;
+        token = ExtractAntiforgery(afterFiledHtml);
+        using var refused = await client.PostAsync("/WhatsApp?handler=FileToCase", new FormUrlEncodedContent(
+        [
+            new("__RequestVerificationToken", token), new("ChatId", chatId.ToString("D")), new("caseId", caseId.ToString("D")),
+            new("messageIds", secondId.ToString("D")), new("operationKey", "wa-v64-injected-version")
+        ]));
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        using var afterRefused = await client.GetAsync(refused.Headers.Location!);
+        var refusedHtml = WebUtility.HtmlDecode(await afterRefused.Content.ReadAsStringAsync());
+        Assert.Contains("Edit mode could not be entered because the case changed. Reload the case and try again.", refusedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-retry-file", refusedHtml, StringComparison.Ordinal);
+        await using var verifyScope = factory.Services.CreateAsyncScope();
+        var link = await verifyScope.ServiceProvider.GetRequiredService<IWhatsAppCaseActionLinks>().ReadAsync(caseId, secondId, CancellationToken.None);
+        Assert.NotNull(link);
+        Assert.Null(link.PromotedCaseDocumentId);
+    }
+
+    private sealed class VersionConflictSwitch { public bool Reject { get; set; } }
+
+    private sealed class InjectedVersionConflictLeases(ILeaseCaseForEdit inner, VersionConflictSwitch injected) : ILeaseCaseForEdit
+    {
+        public Task<CaseEditLease> ClaimAsync(ClaimCaseEditLeaseRequest request, CancellationToken cancellationToken) =>
+            injected.Reject ? throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, request.ExpectedVersion + 1) : inner.ClaimAsync(request, cancellationToken);
+        public Task<CaseEditLease> HeartbeatAsync(HeartbeatCaseEditLeaseRequest request, CancellationToken cancellationToken) => inner.HeartbeatAsync(request, cancellationToken);
+        public Task<CaseEditLease?> ResumeAsync(ResumeCaseEditLeaseRequest request, CancellationToken cancellationToken) => inner.ResumeAsync(request, cancellationToken);
+        public Task ReleaseAsync(ReleaseCaseEditLeaseRequest request, CancellationToken cancellationToken) => inner.ReleaseAsync(request, cancellationToken);
+        public Task<CaseEditRequestRaised> RaiseRequestAsync(RaiseCaseEditRequestRequest request, CancellationToken cancellationToken) => inner.RaiseRequestAsync(request, cancellationToken);
+        public Task AnswerRequestAsync(AnswerCaseEditRequestRequest request, CancellationToken cancellationToken) => inner.AnswerRequestAsync(request, cancellationToken);
+        public Task<CaseEditRequestView> ReadRequestAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken) => inner.ReadRequestAsync(caseId, actor, cancellationToken);
     }
 
     private static async Task<(Guid InspectionId, Guid TriageId, Guid KeptMessageId, Guid RevokedMessageId, byte[] JpegBytes)>

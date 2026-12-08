@@ -31,12 +31,14 @@ public sealed record WhatsAppLinkedMessage(
     Guid? CaseQueryId,
     string? FileHash = null,
     long? FileSize = null,
-    bool CachedOnOfficePc = false);
+    bool CachedOnOfficePc = false,
+    bool IsOutbound = false);
 
 /// <summary>
 /// What a message's Case link records of the work staff did from it: the
-/// Case file made from its file, the chase and the query recorded about it.
-/// Each is set once; setting the same value again changes nothing.
+/// Case file made from its file, set once (the same value again changes
+/// nothing). A chase or a query made from a message is kept on its link by
+/// the command that made it, in that command's own transaction.
 /// </summary>
 public interface IWhatsAppCaseActionLinks
 {
@@ -52,22 +54,6 @@ public interface IWhatsAppCaseActionLinks
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
-    /// <summary>Records the chase the Case made under the operation key.</summary>
-    Task RecordChaseAsync(
-        ActionActor actor,
-        Guid caseId,
-        Guid messageId,
-        string chaseOperationKey,
-        DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
-
-    Task RecordQueryAsync(
-        ActionActor actor,
-        Guid caseId,
-        Guid messageId,
-        Guid queryId,
-        DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
 }
 
 public sealed record WhatsAppFileToCase(
@@ -217,13 +203,13 @@ public sealed record WhatsAppChaseOnMessage(Guid MessageId, ManualChaseRecord Ch
 
 /// <summary>
 /// Staff record a chase made by WhatsApp about a message linked to the Case.
-/// The Case's own manual chase does the recording, with the channel
-/// WhatsApp; the chase is then kept on the message's link.
+/// The Case's own manual chase does the recording, with the channel WhatsApp,
+/// and keeps the chase on the message's link in the same transaction as the
+/// chase itself.
 /// </summary>
 public sealed class RecordWhatsAppCaseChase(
     IWhatsAppCaseActionLinks links,
-    IRecordManualCaseChase recordChase,
-    TimeProvider timeProvider)
+    IRecordManualCaseChase recordChase)
 {
     public const string Channel = "WhatsApp";
 
@@ -237,22 +223,19 @@ public sealed class RecordWhatsAppCaseChase(
         WhatsAppCaseActionRules.RequireRequest(chase.Actor, chase.CaseId, request.MessageId, chase.OperationKey);
         var message = await WhatsAppCaseActionRules.RequireLinkAsync(
             links, chase.CaseId, request.MessageId, cancellationToken);
-        if (message.CaseManualChaseId is not null)
+        if (!message.IsOutbound || message.Revoked)
         {
-            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
-        var recorded = await recordChase.ExecuteAsync(
-            chase with { Channel = Channel, OperationKey = chase.OperationKey.Trim() },
+        return await recordChase.ExecuteAsync(
+            chase with
+            {
+                Channel = Channel,
+                OperationKey = chase.OperationKey.Trim(),
+                WhatsAppMessageId = request.MessageId,
+            },
             cancellationToken);
-        await links.RecordChaseAsync(
-            chase.Actor,
-            chase.CaseId,
-            request.MessageId,
-            chase.OperationKey.Trim(),
-            timeProvider.GetUtcNow(),
-            cancellationToken);
-        return recorded;
     }
 }
 
@@ -270,8 +253,7 @@ public sealed record WhatsAppQueryOnMessage(
 /// </summary>
 public sealed class OpenWhatsAppCaseQuery(
     IWhatsAppCaseActionLinks links,
-    IOpenCaseQuery openQuery,
-    TimeProvider timeProvider)
+    IOpenCaseQuery openQuery)
 {
     public async Task<Guid> ExecuteAsync(WhatsAppQueryOnMessage request, CancellationToken cancellationToken)
     {
@@ -279,27 +261,19 @@ public sealed class OpenWhatsAppCaseQuery(
         WhatsAppCaseActionRules.RequireRequest(request.Actor, request.CaseId, request.MessageId, request.OperationKey);
         var message = await WhatsAppCaseActionRules.RequireLinkAsync(
             links, request.CaseId, request.MessageId, cancellationToken);
-        if (message.CaseQueryId is not null)
+        if (message.IsOutbound || message.Revoked)
         {
-            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
-        var queryId = await openQuery.ExecuteAsync(
-            new(
+        return await openQuery.ExecuteAsync(
+            new OpenCaseQueryRequest(
                 request.CaseId,
                 request.Actor,
                 request.OperationKey.Trim(),
                 null,
                 CaseQueryChannel.WhatsApp,
-                request.Details),
+                request.Details) { WhatsAppMessageId = request.MessageId },
             cancellationToken);
-        await links.RecordQueryAsync(
-            request.Actor,
-            request.CaseId,
-            request.MessageId,
-            queryId,
-            timeProvider.GetUtcNow(),
-            cancellationToken);
-        return queryId;
     }
 }

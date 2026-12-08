@@ -129,21 +129,23 @@ public sealed class WhatsAppCaseActionsTests
     }
 
     [Fact]
-    public async Task AChaseIsRecordedByTheCasesChaseOnTheWhatsAppChannelAndKeptOnTheLinkOnlyOnce()
+    public async Task AChaseIsRecordedByTheCasesChaseOnTheWhatsAppChannelAndKeptOnTheLinkByTheSameWrite()
     {
-        var links = new FakeLinks(Linked());
+        var links = new FakeLinks(Linked() with { IsOutbound = true });
         var chases = new FakeChase();
-        var chase = new RecordWhatsAppCaseChase(links, chases, new FixedTime(At));
+        var chase = new RecordWhatsAppCaseChase(links, chases);
         var record = new ManualChaseRecord(CaseId, 3, "lease", Staff, " chase-1 ", "Phone", "Oakwood", At.AddMinutes(-1), "Spoke");
 
         await chase.ExecuteAsync(new(MessageId, record), CancellationToken.None);
 
+        // The message is named on the chase itself: the Case's chase keeps it on the link in its own transaction.
         var sent = Assert.Single(chases.Records);
         Assert.Equal("WhatsApp", sent.Channel);
         Assert.Equal("chase-1", sent.OperationKey);
-        Assert.Equal("chase-1", links.ChaseKey);
+        Assert.Equal(MessageId, sent.WhatsAppMessageId);
 
-        links.Message = Linked(chase: Guid.NewGuid());
+        links.Message = Linked(chase: Guid.NewGuid()) with { IsOutbound = true };
+        chases.RefuseAlreadyRecorded = true;
         Assert.Equal(
             WhatsAppCaseLinkError.AlreadyRecorded,
             (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(
@@ -161,7 +163,7 @@ public sealed class WhatsAppCaseActionsTests
     {
         var links = new FakeLinks(Linked());
         var queries = new FakeQuery();
-        var open = new OpenWhatsAppCaseQuery(links, queries, new FixedTime(At));
+        var open = new OpenWhatsAppCaseQuery(links, queries);
         var request = new WhatsAppQueryOnMessage(Staff, CaseId, MessageId, " q-1 ", "details");
 
         var id = await open.ExecuteAsync(request, CancellationToken.None);
@@ -171,15 +173,39 @@ public sealed class WhatsAppCaseActionsTests
         Assert.Equal(CaseQueryChannel.WhatsApp, sent.Channel);
         Assert.Null(sent.RetainedMessageId);
         Assert.Equal("q-1", sent.OperationKey);
-        Assert.Equal(id, links.QueryId);
+        Assert.Equal(MessageId, sent.WhatsAppMessageId);
 
         links.Message = Linked(query: Guid.NewGuid());
+        queries.RefuseAlreadyRecorded = true;
         Assert.Equal(
             WhatsAppCaseLinkError.AlreadyRecorded,
             (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => open.ExecuteAsync(request, CancellationToken.None))).Error);
         await Assert.ThrowsAsync<StaffAuthorizationException>(
             () => open.ExecuteAsync(request with { Actor = ActionActor.Principal(Guid.NewGuid()) }, CancellationToken.None));
         Assert.Single(queries.Requests);
+    }
+
+    [Fact]
+    public async Task ChaseRefusesInboundMessageBeforeRecording()
+    {
+        var links = new FakeLinks(Linked());
+        var chases = new FakeChase();
+        var command = new RecordWhatsAppCaseChase(links, chases);
+        var record = new ManualChaseRecord(CaseId, 3, "lease", Staff, "chase", "WhatsApp", "Oakwood", At, "Spoke");
+        var error = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(new(MessageId, record), CancellationToken.None));
+        Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, error.Error);
+        Assert.Empty(chases.Records);
+    }
+
+    [Fact]
+    public async Task QueryRefusesOutboundMessageBeforeOpening()
+    {
+        var links = new FakeLinks(Linked() with { IsOutbound = true });
+        var queries = new FakeQuery();
+        var command = new OpenWhatsAppCaseQuery(links, queries);
+        var error = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(new(Staff, CaseId, MessageId, "query", null), CancellationToken.None));
+        Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, error.Error);
+        Assert.Empty(queries.Requests);
     }
 
     private static WhatsAppFileToCase Request(WhatsAppFileTarget target) =>
@@ -207,8 +233,6 @@ public sealed class WhatsAppCaseActionsTests
     {
         public WhatsAppLinkedMessage? Message { get; set; } = message;
         public Guid? Filed { get; private set; }
-        public string? ChaseKey { get; private set; }
-        public Guid? QueryId { get; private set; }
 
         public Task<WhatsAppLinkedMessage?> ReadAsync(Guid caseId, Guid messageId, CancellationToken cancellationToken) =>
             Task.FromResult(Message);
@@ -221,21 +245,6 @@ public sealed class WhatsAppCaseActionsTests
             return Task.CompletedTask;
         }
 
-        public Task RecordChaseAsync(
-            ActionActor actor, Guid caseId, Guid messageId, string chaseOperationKey, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken)
-        {
-            ChaseKey = chaseOperationKey;
-            return Task.CompletedTask;
-        }
-
-        public Task RecordQueryAsync(
-            ActionActor actor, Guid caseId, Guid messageId, Guid queryId, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken)
-        {
-            QueryId = queryId;
-            return Task.CompletedTask;
-        }
     }
 
     private sealed class FakeStaging(byte[]? content) : IWhatsAppMediaStaging
@@ -247,6 +256,35 @@ public sealed class WhatsAppCaseActionsTests
             Task.FromResult<ReadOnlyMemory<byte>?>(content is null ? default(ReadOnlyMemory<byte>?) : new ReadOnlyMemory<byte>(content));
 
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void ClassifyUnheldFileDistinguishesWaitingNotOnOfficePcVideoAudioAndNoReadyFile()
+    {
+        var baseMsg = new WhatsAppLinkedMessage(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            At,
+            "image",
+            StagedBlobKey: null,
+            FileName: "photo.jpg",
+            MimeType: "image/jpeg",
+            Revoked: false,
+            PromotedCaseDocumentId: null,
+            CaseManualChaseId: null,
+            CaseQueryId: null,
+            FileHash: new string('A', 64),
+            FileSize: 1024,
+            CachedOnOfficePc: true);
+
+        Assert.Equal(WhatsAppReadyFileState.WaitingForUpload, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg));
+        Assert.Equal(WhatsAppReadyFileState.NotOnOfficePc, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { CachedOnOfficePc = false }));
+        Assert.Equal(WhatsAppReadyFileState.NotCollected, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { FileHash = null }));
+        Assert.Equal(WhatsAppReadyFileState.NotCollectedVideo, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { MessageType = "video", MimeType = "video/mp4" }));
+        Assert.Equal(WhatsAppReadyFileState.NotCollectedAudio, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { MessageType = "ptt", MimeType = "audio/ogg" }));
+        Assert.Equal(WhatsAppReadyFileState.NoReadyFile, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { Revoked = true }));
+        Assert.Equal(WhatsAppReadyFileState.NoReadyFile, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { MessageType = "sticker" }));
+        Assert.Equal(WhatsAppReadyFileState.NoReadyFile, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { MessageType = "chat", FileName = null, FileHash = null, MimeType = null }));
     }
 
     private sealed class FakeAdd : IAddCaseDocument
@@ -270,9 +308,11 @@ public sealed class WhatsAppCaseActionsTests
     private sealed class FakeChase : IRecordManualCaseChase
     {
         public List<ManualChaseRecord> Records { get; } = [];
+        public bool RefuseAlreadyRecorded { get; set; }
 
         public Task<CaseDueWork> ExecuteAsync(ManualChaseRecord request, CancellationToken cancellationToken)
         {
+            if (RefuseAlreadyRecorded) throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
             Records.Add(request);
             return Task.FromResult(new CaseDueWork(
                 request.CaseId, "QDOS31001", "Report", null, CaseDueWorkState.Scheduled, null, null, null,
@@ -284,9 +324,11 @@ public sealed class WhatsAppCaseActionsTests
     {
         public Guid QueryId { get; } = Guid.NewGuid();
         public List<OpenCaseQueryRequest> Requests { get; } = [];
+        public bool RefuseAlreadyRecorded { get; set; }
 
         public Task<Guid> ExecuteAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken)
         {
+            if (RefuseAlreadyRecorded) throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
             Requests.Add(request);
             return Task.FromResult(QueryId);
         }
