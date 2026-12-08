@@ -156,6 +156,15 @@ public sealed record WhatsAppContactChip(
     string? Note,
     long Version);
 
+/// <summary>
+/// What a page of messages shows beside them on a Case: the receipts of the
+/// page's outbound messages and each page chat's confirmed contacts. A
+/// message or a chat with none is absent.
+/// </summary>
+public sealed record WhatsAppPageDetails(
+    IReadOnlyDictionary<Guid, IReadOnlyList<WhatsAppReceiptRow>> Receipts,
+    IReadOnlyDictionary<Guid, IReadOnlyList<WhatsAppContactChip>> ChatContacts);
+
 /// <summary>Which chats a list holds.</summary>
 public enum WhatsAppChatScope
 {
@@ -387,6 +396,15 @@ public interface IWhatsAppReads
         Guid organizationId,
         WhatsAppContactFeedFilter filter,
         WhatsAppPage page,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The receipts of the page's outbound messages and each page chat's
+    /// confirmed contacts, for what a Case shows beside its messages; an
+    /// empty page reads nothing.
+    /// </summary>
+    Task<WhatsAppPageDetails> ReadPageDetailsAsync(
+        IReadOnlyList<WhatsAppMessageRow> page,
         CancellationToken cancellationToken);
 
     /// <summary>The kept file of a message that is not revoked, or null when it has none.</summary>
@@ -645,6 +663,17 @@ public sealed class ReadCaseWhatsApp(IWhatsAppReads reads)
             (filter ?? WhatsAppContactFeedFilter.None).Normalized(),
             (page ?? WhatsAppPage.Newest).Normalized(),
             cancellationToken);
+    }
+
+    /// <summary>What the page shows beside its messages; nothing is read for an empty page.</summary>
+    public Task<WhatsAppPageDetails> DetailsAsync(
+        ActionActor actor,
+        IReadOnlyList<WhatsAppMessageRow> page,
+        CancellationToken cancellationToken)
+    {
+        Authorize(actor);
+        ArgumentNullException.ThrowIfNull(page);
+        return reads.ReadPageDetailsAsync(page, cancellationToken);
     }
 
     private static void Authorize(ActionActor actor)

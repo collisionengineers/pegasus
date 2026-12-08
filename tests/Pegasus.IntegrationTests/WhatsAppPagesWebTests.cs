@@ -1365,6 +1365,441 @@ public sealed class WhatsAppPagesWebTests
         Assert.Equal(HttpStatusCode.NotFound, revokedThumbRes.StatusCode);
     }
 
+    private static WebApplicationFactory<Program> ConfiguredPagesFactory(IntakeWebApplicationFactory factory) =>
+        factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
+
+    /// <summary>Three configured readers, as the office will have; their ids are the keys of <c>WhatsApp:Readers</c>.</summary>
+    private static WebApplicationFactory<Program> ThreeReadersPagesFactory(IntakeWebApplicationFactory factory) =>
+        factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token");
+            builder.UseSetting("WhatsApp:Readers:office2:Token", "test-whatsapp-pages-token-2");
+            builder.UseSetting("WhatsApp:Readers:office3:Token", "test-whatsapp-pages-token-3");
+        });
+
+    /// <summary>
+    /// Two messages of the business chat: one Collision Engineers sent (read,
+    /// edited, one reaction, a receipt from Ray) and one received with the same
+    /// reaction twice. Both stand linked to the Case.
+    /// </summary>
+    private static async Task<(Guid SentId, Guid SaidId)> SeedMarksAsync(IServiceProvider services, Guid? linkedCaseId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.ChatJid == BusinessChatJid);
+        var sent = new RetainedWhatsAppMessageEntity
+        {
+            Id = Guid.NewGuid(),
+            ChatId = chat.Id,
+            ProviderMessageId = "wa-case-marks-sent",
+            FromMe = true,
+            TimestampUtc = At.AddMinutes(10),
+            MessageType = "chat",
+            Body = "Chasing the estimate",
+            AckStatus = 3,
+            LatestEditTimestampUtc = At.AddMinutes(11),
+            ReactionsJson = """[{"senderJid":"447700900401@s.whatsapp.net","emoji":"+1","timestampUtc":"2031-05-06T10:31:00Z"}]""",
+            TriageDisposition = "Undecided",
+            RetainedAtUtc = At,
+            UpdatedAtUtc = At
+        };
+        var said = new RetainedWhatsAppMessageEntity
+        {
+            Id = Guid.NewGuid(),
+            ChatId = chat.Id,
+            ProviderMessageId = "wa-case-marks-said",
+            FromMe = false,
+            SenderDisplayName = "Ray",
+            TimestampUtc = At.AddMinutes(12),
+            MessageType = "chat",
+            Body = "The estimate is on its way",
+            ReactionsJson = """[{"senderJid":"a@s.whatsapp.net","emoji":"+1","timestampUtc":"2031-05-06T10:31:00Z"},{"senderJid":"b@s.whatsapp.net","emoji":"+1","timestampUtc":"2031-05-06T10:31:00Z"}]""",
+            TriageDisposition = "Undecided",
+            RetainedAtUtc = At,
+            UpdatedAtUtc = At
+        };
+        context.Add(sent);
+        context.Add(said);
+        context.Add(new WhatsAppMessageReceiptEntity
+        {
+            MessageId = sent.Id, ReceiverJid = "447700900401@s.whatsapp.net", ReceiverDisplayName = "Ray",
+            DeliveredAtUtc = At.AddMinutes(10).AddSeconds(5), ReadAtUtc = At.AddMinutes(10).AddSeconds(30)
+        });
+        await context.SaveChangesAsync();
+
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        if (linkedCaseId is { } caseId)
+        {
+            await scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesToCase>().ExecuteAsync(
+                new WhatsAppManualCaseLink(actor, caseId, [sent.Id, said.Id], null, "wa-case-marks-link"),
+                CancellationToken.None);
+        }
+
+        return (sent.Id, said.Id);
+    }
+
+    [Fact]
+    public async Task TheCaseListsShowDeliveryEditsReactionsReceiptsAndTheChatsContactRole()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (inspectionId, _, _, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var (sentId, saidId) = await SeedMarksAsync(factory.Services, inspectionId);
+
+        foreach (var mode in new[] { "linked", "contact" })
+        {
+            using var tab = await client.GetAsync($"/Cases/{inspectionId:D}?handler=WhatsAppTab&mode={mode}&filter=all");
+            tab.EnsureSuccessStatusCode();
+            var html = await tab.Content.ReadAsStringAsync();
+            var sent = Regex.Match(
+                html, $@"<article[^>]*data-case-wa-(?:msg|contact-msg)=""{sentId:D}"".*?</article>", RegexOptions.Singleline).Value;
+            var said = Regex.Match(
+                html, $@"<article[^>]*data-case-wa-(?:msg|contact-msg)=""{saidId:D}"".*?</article>", RegexOptions.Singleline).Value;
+            Assert.NotEmpty(sent);
+            Assert.NotEmpty(said);
+
+            // What Collision Engineers sent carries its delivery state, its edit and its receipts, as on /WhatsApp.
+            Assert.Contains("<span class=\"wa-ack--read\">Read</span>", sent, StringComparison.Ordinal);
+            Assert.Contains("· Edited", sent, StringComparison.Ordinal);
+            Assert.Contains("data-wa-receipts-open", sent, StringComparison.Ordinal);
+            Assert.Contains("data-wa-receipts=\"[{&quot;name&quot;:&quot;Ray&quot;", sent, StringComparison.Ordinal);
+            // What was received carries none of those, and its reactions are drawn as one pill, counted when repeated.
+            Assert.DoesNotContain("data-wa-receipts-open", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("wa-ack--", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("· Edited", said, StringComparison.Ordinal);
+            Assert.Matches(@"wa-reaction-pill"">[^<]* 2</span>", said);
+            Assert.Single(Regex.Matches(said, "class=\"wa-reaction-pill\">"));
+            Assert.Matches(@"wa-reaction-pill"">[^<]*</span>", sent);
+            Assert.Single(Regex.Matches(sent, "class=\"wa-reaction-pill\">"));
+
+            // A label beside the sender names the message's chat, its confirmed contact and that contact's role.
+            // The dash is markup and stays as written; the dot comes from a label expression, which the
+            // page encodes as &#xB7; like every other expression's dot.
+            Assert.Matches(@"wa-tag-pill wa-tag-pill--neutral"">QDOS Desk — [^<]*&#xB7; Principal</span>", html);
+            Assert.Single(Regex.Matches(html, "id=\"wa-receipts-dialog\""));
+            Assert.Contains("data-wa-receipts-body", html, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task TheContactFeedTicksAndLinksSeveralMessagesAtOnce()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (inspectionId, _, keptId, revokedId, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var (firstId, secondId) = await SeedMarksAsync(factory.Services, linkedCaseId: null);
+
+        using var feed = await client.GetAsync($"/Cases/{inspectionId:D}?handler=WhatsAppTab&mode=contact&filter=all");
+        feed.EnsureSuccessStatusCode();
+        var html = await feed.Content.ReadAsStringAsync();
+
+        // Select, the bulk bar and a tick beside every message that can be linked; none beside a deleted one.
+        Assert.Single(Regex.Matches(html, "data-wa-select-toggle"));
+        Assert.Contains($"class=\"wa-bulk-bar\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-wa-bulk-bar", html, StringComparison.Ordinal);
+        Assert.Contains("data-wa-selected-inputs", html, StringComparison.Ordinal);
+        Assert.Contains("handler=LinkWhatsApp", html, StringComparison.Ordinal);
+        foreach (var id in new[] { keptId, firstId, secondId })
+        {
+            Assert.Contains($"data-wa-msg-tick=\"{id:D}\"", html, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain($"data-wa-msg-tick=\"{revokedId:D}\"", html, StringComparison.Ordinal);
+        Assert.Contains("wa-msg--no-tick", html, StringComparison.Ordinal);
+
+        // Ticking two and pressing the bar's Link to Case posts both ids at once.
+        var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var response = await client.PostAsync(
+            $"/Cases/{inspectionId:D}?handler=LinkWhatsApp",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", token),
+                new KeyValuePair<string, string>("messageIds", keptId.ToString("D")),
+                new KeyValuePair<string, string>("messageIds", firstId.ToString("D")),
+                new KeyValuePair<string, string>("operationKey", "test-link-wa-ticks-1")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+
+        using var linked = await client.GetAsync($"/Cases/{inspectionId:D}?handler=WhatsAppTab&mode=linked");
+        linked.EnsureSuccessStatusCode();
+        var linkedHtml = await linked.Content.ReadAsStringAsync();
+        Assert.Contains("Linked to Case (2)", linkedHtml, StringComparison.Ordinal);
+        // A message now on the Case has no tick: it cannot be linked twice.
+        using var after = await client.GetAsync($"/Cases/{inspectionId:D}?handler=WhatsAppTab&mode=contact&filter=all");
+        var afterHtml = await after.Content.ReadAsStringAsync();
+        Assert.DoesNotContain($"data-wa-msg-tick=\"{keptId:D}\"", afterHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-msg-tick=\"{secondId:D}\"", afterHtml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheCaseTabShowsAReaderStateOnlyWhenNoConfiguredReaderIsCurrent()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ThreeReadersPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (inspectionId, _, _, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        IDbContextFactory<PegasusDbContext> dbFactory;
+        DateTimeOffset now;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
+        }
+
+        // One reader's row, written directly: the store never moves a heartbeat back,
+        // and a reader that goes silent is what these states need.
+        async Task Report(string reader, bool running, int faults, DateTimeOffset heartbeat)
+        {
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var entity = await context.Set<WhatsAppBridgeStateEntity>().SingleOrDefaultAsync(item => item.Id == reader);
+            entity ??= new WhatsAppBridgeStateEntity { Id = reader };
+            entity.HostMachineName = reader.ToUpperInvariant();
+            entity.LastHeartbeatUtc = heartbeat;
+            entity.WhatsAppProcessRunning = running;
+            entity.LoadedKeyCount = 1;
+            entity.DecryptionFailureCount = faults;
+            entity.LastFailureCode = faults > 0 ? WhatsAppBridgeHealthPolicy.DecryptFailureCode : null;
+            if (entity.LastSuccessfulBatchUtc is null)
+            {
+                entity.LastSuccessfulBatchUtc = heartbeat;
+            }
+
+            if (context.Entry(entity).State == EntityState.Detached)
+            {
+                context.Add(entity);
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        async Task<string> TabAsync()
+        {
+            using var tab = await client.GetAsync($"/Cases/{inspectionId:D}?handler=WhatsAppTab&mode=linked");
+            tab.EnsureSuccessStatusCode();
+            return await tab.Content.ReadAsStringAsync();
+        }
+
+        // No reader has reported: the tab says so with Integrations' words.
+        var never = await TabAsync();
+        Assert.Contains("data-case-wa-reader", never, StringComparison.Ordinal);
+        Assert.Contains("No recorded activity", never, StringComparison.Ordinal);
+
+        // One of three readers is current while another is silent and a third has Desktop closed: nothing is shown.
+        await Report("alex", true, 0, now);
+        await Report("office2", true, 0, now.AddMinutes(-10));
+        await Report("office3", false, 0, now);
+        Assert.DoesNotContain("data-case-wa-reader", await TabAsync(), StringComparison.Ordinal);
+
+        // Another reader becomes the current one: still nothing.
+        await Report("alex", true, 0, now.AddMinutes(-10));
+        await Report("office2", true, 0, now);
+        Assert.DoesNotContain("data-case-wa-reader", await TabAsync(), StringComparison.Ordinal);
+        // None current, one failed: the failed reader's state is shown.
+        await Report("office2", false, 0, now);
+        await Report("office3", true, 1, now);
+        var failed = await TabAsync();
+        Assert.Contains("data-case-wa-reader", failed, StringComparison.Ordinal);
+        Assert.Contains("Failed", failed, StringComparison.Ordinal);
+        Assert.Contains("Could not read 1", failed, StringComparison.Ordinal);
+
+        // None current, none failed: the reader that reported last says why it is not current.
+        await Report("office3", true, 0, now.AddMinutes(-10));
+        Assert.Contains("WhatsApp Desktop closed", await TabAsync(), StringComparison.Ordinal);
+        await Report("office2", true, 0, now.AddMinutes(-10));
+        Assert.Contains("WhatsApp connection stale", await TabAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WithNoConfiguredReaderTheCasePageReadsNothingOfWhatsApp()
+    {
+        var counter = new SqlStatementCounter();
+        using var factory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: counter);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        Guid caseId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            caseId = (await scope.ServiceProvider.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+                new(actor, "wa-case-statements-off", "QDOS", CaseType.Inspection,
+                    new(ClaimantName: "Jane Doe", ClaimNumber: "WA-3", VehicleRegistration: "XY12ZZZ")),
+                CancellationToken.None)).CaseId;
+        }
+
+        _ = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=files");
+        counter.Reset();
+        using var page = await client.GetAsync($"/Cases/{caseId:D}?section=files");
+        page.EnsureSuccessStatusCode();
+        // No WhatsApp table is read while no reader is configured; the statements are named if one ever is.
+        Assert.True(WhatsAppStatements(counter) == 0, counter.Describe());
+        using var tab = await client.GetAsync($"/Cases/{caseId:D}?handler=WhatsAppTab");
+        Assert.Equal(HttpStatusCode.NotFound, tab.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheCasePageAndItsWhatsAppTabReadTheSameHoweverManyMessagesAreLinked()
+    {
+        var counter = new SqlStatementCounter();
+        using var baseFactory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: counter);
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        Guid smallId;
+        Guid manyId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var createCase = scope.ServiceProvider.GetRequiredService<ICreateManualCase>();
+            smallId = (await createCase.ExecuteAsync(
+                new(actor, "wa-case-statements-small", "QDOS", CaseType.Inspection,
+                    new(ClaimantName: "Jane Doe", ClaimNumber: "WA-4", VehicleRegistration: "XY12ZZZ")),
+                CancellationToken.None)).CaseId;
+            manyId = (await createCase.ExecuteAsync(
+                new(actor, "wa-case-statements-many", "QDOS", CaseType.Inspection,
+                    new(ClaimantName: "Jane Doe", ClaimNumber: "WA-5", VehicleRegistration: "XY12ZZZ")),
+                CancellationToken.None)).CaseId;
+        }
+
+        await SeedScaleAsync(factory.Services, smallId, 1, 1, "wa-scale-small");
+        await SeedScaleAsync(factory.Services, manyId, 5, 12, "wa-scale-many");
+
+        async Task<int> TabStatementsAsync(Guid caseId, string mode)
+        {
+            counter.Reset();
+            using var tab = await client.GetAsync($"/Cases/{caseId:D}?handler=WhatsAppTab&mode={mode}&filter=all");
+            tab.EnsureSuccessStatusCode();
+            Assert.Contains("data-case-whatsapp-content", await tab.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            return WhatsAppStatements(counter);
+        }
+
+        async Task<int> CasePageStatementsAsync(Guid caseId)
+        {
+            counter.Reset();
+            using var page = await client.GetAsync($"/Cases/{caseId:D}?section=files");
+            page.EnsureSuccessStatusCode();
+            return WhatsAppStatements(counter);
+        }
+
+        // Warm every read once, then compare a Case with one linked message and one with sixty.
+        foreach (var mode in new[] { "linked", "contact" })
+        {
+            _ = await TabStatementsAsync(smallId, mode);
+            _ = await TabStatementsAsync(manyId, mode);
+        }
+
+        _ = await CasePageStatementsAsync(smallId);
+        _ = await CasePageStatementsAsync(manyId);
+        // The Case page reads the linked count once, and nothing more of WhatsApp.
+        var smallPage = await CasePageStatementsAsync(smallId);
+        Assert.Equal(1, counter.CountContaining("COUNT(", "[WhatsAppMessageCaseLinks]"));
+        Assert.True(await CasePageStatementsAsync(smallId) == smallPage, counter.Describe());
+        Assert.True(await CasePageStatementsAsync(manyId) == smallPage, counter.Describe());
+
+        foreach (var mode in new[] { "linked", "contact" })
+        {
+            var small = await TabStatementsAsync(smallId, mode);
+            var many = await TabStatementsAsync(manyId, mode);
+            Assert.True(small == many, $"{mode}: {small} statements for one message, {many} for sixty.");
+            Assert.True(await TabStatementsAsync(manyId, mode) == many, counter.Describe());
+        }
+    }
+
+    /// <summary>
+    /// Every WhatsApp table, by its bracketed name. A column of another table may
+    /// carry the name too (WorkflowConfigurations holds WhatsAppRetentionDays), so a
+    /// prefix match is not enough.
+    /// </summary>
+    private static readonly string[] WhatsAppTables =
+    [
+        "WhatsAppBridgeStates", "WhatsAppIdentityMappings", "WhatsAppChats", "WhatsAppGroupParticipants",
+        "WhatsAppChatContactLinks", "RetainedWhatsAppMessages", "WhatsAppMessageReaderObservations",
+        "WhatsAppMediaReaderObservations", "WhatsAppMessageReceipts", "WhatsAppMessageCaseLinks"
+    ];
+
+    /// <summary>Every statement that reads a WhatsApp table.</summary>
+    private static int WhatsAppStatements(SqlStatementCounter counter) =>
+        counter.CountMatching(text => WhatsAppTables.Any(table => text.Contains($"[{table}]", StringComparison.Ordinal)));
+
+    /// <summary>
+    /// Chats confirmed to the Principal every test Case names, each with the
+    /// same mix of messages in and out (with receipts, reactions and edits),
+    /// all linked to the Case.
+    /// </summary>
+    private static async Task SeedScaleAsync(
+        IServiceProvider services, Guid caseId, int chats, int messagesPerChat, string key)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var principal = await SeededPrincipals.QdosAsync(context);
+        var ids = new List<Guid>();
+        var receipts = new List<WhatsAppMessageReceiptEntity>();
+        for (var chatNumber = 1; chatNumber <= chats; chatNumber++)
+        {
+            var chat = new WhatsAppChatEntity
+            {
+                Id = Guid.NewGuid(),
+                ChatJid = $"{key}-{chatNumber}@g.us",
+                DisplayName = $"Garage {key} {chatNumber}",
+                IsGroup = true,
+                UpdatedAtUtc = At
+            };
+            context.Add(chat);
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(),
+                ChatId = chat.Id,
+                OrganizationId = principal.OrganizationId,
+                State = WhatsAppLinkStates.Confirmed,
+                EvidenceKind = WhatsAppLinkEvidence.Staff,
+                CreatedAtUtc = At,
+                OperationKey = $"{key}-link-{chatNumber}",
+                Version = 1
+            });
+            for (var messageNumber = 1; messageNumber <= messagesPerChat; messageNumber++)
+            {
+                var fromMe = messageNumber % 2 == 0;
+                var message = new RetainedWhatsAppMessageEntity
+                {
+                    Id = Guid.NewGuid(),
+                    ChatId = chat.Id,
+                    ProviderMessageId = $"{key}-{chatNumber}-{messageNumber}",
+                    FromMe = fromMe,
+                    TimestampUtc = At.AddMinutes(messageNumber),
+                    MessageType = "chat",
+                    Body = $"Message {messageNumber}",
+                    AckStatus = fromMe ? 3 : null,
+                    LatestEditTimestampUtc = messageNumber % 3 == 0 ? At.AddMinutes(messageNumber + 1) : null,
+                    ReactionsJson = messageNumber % 4 == 0
+                        ? """[{"senderJid":"447700900401@s.whatsapp.net","emoji":"+1","timestampUtc":"2031-05-06T10:31:00Z"}]"""
+                        : null,
+                    TriageDisposition = "Undecided",
+                    RetainedAtUtc = At,
+                    UpdatedAtUtc = At
+                };
+                context.Add(message);
+                ids.Add(message.Id);
+                if (fromMe)
+                {
+                    receipts.Add(new WhatsAppMessageReceiptEntity
+                    {
+                        MessageId = message.Id, ReceiverJid = $"{key}-{chatNumber}@g.us", ReceiverDisplayName = "Someone",
+                        DeliveredAtUtc = At.AddMinutes(messageNumber).AddSeconds(5), ReadAtUtc = At.AddMinutes(messageNumber).AddSeconds(30)
+                    });
+                }
+            }
+        }
+
+        context.AddRange(receipts);
+        await context.SaveChangesAsync();
+
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        await scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesToCase>().ExecuteAsync(
+            new WhatsAppManualCaseLink(actor, caseId, ids, null, $"{key}-links"),
+            CancellationToken.None);
+    }
+
     private static async Task SetContactLinkStateAsync(IServiceProvider services, Guid chatId, string state)
     {
         await using var scope = services.CreateAsyncScope();

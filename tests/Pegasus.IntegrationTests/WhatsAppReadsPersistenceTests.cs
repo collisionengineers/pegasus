@@ -342,6 +342,62 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task APagesDetailsHoldTheReceiptsOfWhatWasSentAndEachChatsConfirmedContactsOnly()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var repairer = await AddContactAsync(database, "Oakwood Repairs");
+        var suggested = await AddContactAsync(database, "Elsewhere Ltd");
+        await ApplyAsync(
+            database,
+            Message("sent", ContactChat, At, "we sent this") with { FromMe = true },
+            Message("said", ContactChat, At.AddMinutes(1), "they answered"),
+            Message("other", OtherChat, At.AddMinutes(2), "elsewhere"));
+        var sentId = await MessageIdAsync(database, "sent");
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Add(new WhatsAppMessageReceiptEntity
+            {
+                MessageId = sentId, ReceiverJid = "447700900302@s.whatsapp.net", ReceiverDisplayName = "Other garage",
+                DeliveredAtUtc = At.AddSeconds(5), ReadAtUtc = At.AddSeconds(30)
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // A confirmed link is the chat's contact; a suggestion is not.
+        await ConfirmChatAsync(database, ContactChat, repairer, WhatsAppLinkStates.Confirmed);
+        await ConfirmChatAsync(database, OtherChat, suggested, WhatsAppLinkStates.Suggested);
+        var reads = new EfWhatsAppReads(Factory(database));
+        var contactChat = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var otherChat = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{OtherChat}'");
+        IReadOnlyList<WhatsAppMessageRow> page =
+        [
+            .. (await reads.ListThreadAsync(contactChat, new(null, null, 10), CancellationToken.None)).Select(item => item.Message),
+            .. (await reads.ListThreadAsync(otherChat, new(null, null, 10), CancellationToken.None)).Select(item => item.Message)
+        ];
+
+        var details = await reads.ReadPageDetailsAsync(page, CancellationToken.None);
+
+        var receipts = Assert.Single(details.Receipts);
+        Assert.Equal(sentId, receipts.Key);
+        var receipt = Assert.Single(receipts.Value);
+        Assert.Equal("Other garage", receipt.ReceiverName);
+        Assert.Equal(At.AddSeconds(5), receipt.DeliveredAtUtc);
+        Assert.Equal(At.AddSeconds(30), receipt.ReadAtUtc);
+        var contacts = Assert.Single(details.ChatContacts);
+        Assert.Equal(contactChat, contacts.Key);
+        var chip = Assert.Single(contacts.Value);
+        Assert.Equal(repairer, chip.OrganizationId);
+        Assert.Equal("repairer", chip.ContactRole);
+        Assert.Equal(WhatsAppLinkStates.Confirmed, chip.State);
+
+        var empty = await reads.ReadPageDetailsAsync([], CancellationToken.None);
+        Assert.Empty(empty.Receipts);
+        Assert.Empty(empty.ChatContacts);
+        await Assert.ThrowsAsync<ArgumentNullException>(
+            () => reads.ReadPageDetailsAsync(null!, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task TheChatListCanBeNarrowedToUnreadByTheContactItHasAndByCategoryAndCountsAllThatMatch()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -1041,7 +1097,10 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.False(besideRevoked.PlateReads.ContainsKey(revoked));
         var live = Assert.Single(besideRevoked.PlateReads);
         Assert.Equal(shot, live.Key);
-        Assert.Equal(["AB12CDE", "CD99EFG"], live.Value.Select(item => item.Registration).ToArray());
+        Assert.Collection(
+            live.Value,
+            item => Assert.Equal("AB12CDE", item.Registration),
+            item => Assert.Equal("CD99EFG", item.Registration));
     }
 
     private static long UnidentifiedSequence;

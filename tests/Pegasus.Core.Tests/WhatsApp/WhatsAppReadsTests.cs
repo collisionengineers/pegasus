@@ -92,6 +92,24 @@ public sealed class WhatsAppReadsTests
         await Assert.ThrowsAsync<ArgumentException>(() => read.ContactsAsync(staff, Guid.Empty, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task APagesDetailsAreReadOnlyForStaffAndAutomation()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadCaseWhatsApp(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.DetailsAsync(ActionActor.Principal(Guid.NewGuid()), [], CancellationToken.None));
+        Assert.Equal(0, reads.DetailReads);
+
+        await read.DetailsAsync(staff, [], CancellationToken.None);
+        Assert.Equal(1, reads.DetailReads);
+        await Assert.ThrowsAsync<ArgumentNullException>(
+            () => read.DetailsAsync(staff, null!, CancellationToken.None));
+        Assert.Equal(1, reads.DetailReads);
+    }
+
     [Theory]
     [InlineData("Private", true)]
     [InlineData("CE internal", true)]
@@ -378,6 +396,17 @@ public sealed class WhatsAppReadsTests
             Filter = filter;
             Page = page;
             return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
+        }
+
+        public int DetailReads { get; private set; }
+
+        public Task<WhatsAppPageDetails> ReadPageDetailsAsync(
+            IReadOnlyList<WhatsAppMessageRow> page, CancellationToken cancellationToken)
+        {
+            DetailReads++;
+            return Task.FromResult(new WhatsAppPageDetails(
+                new Dictionary<Guid, IReadOnlyList<WhatsAppReceiptRow>>(),
+                new Dictionary<Guid, IReadOnlyList<WhatsAppContactChip>>()));
         }
 
         public Task<WhatsAppMediaReference?> FindMediaAsync(Guid messageId, CancellationToken cancellationToken) =>

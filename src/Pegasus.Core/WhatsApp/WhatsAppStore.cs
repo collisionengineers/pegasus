@@ -54,7 +54,7 @@ public interface IWhatsAppStore
     /// <summary>Serializes publication and deletion of the same content key across hosts.</summary>
     Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken);
 
-    /// <summary>True when a retained message currently names the staged file.</summary>
+    /// <summary>True when a retained message or pending burst claim names the staged file.</summary>
     Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken);
 
     /// <summary>The days messages not linked to a Case are kept.</summary>
