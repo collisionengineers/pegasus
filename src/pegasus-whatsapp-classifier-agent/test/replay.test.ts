@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { parseReplayFixture, type ReplayFixture } from "../src/fixture.js";
 import {
+  createModelReplayDriver,
   createScriptedDriver,
   parseCliArgs,
   runReplay,
@@ -126,16 +127,22 @@ describe("runReplay", () => {
     }
   });
 
-  it("rejects unknown CLI flags so only working replay modes are exposed", () => {
-    assert.throws(() => parseCliArgs(["fixtures/synthetic-smoke.json", "--mode", "model"]), /Unknown option '--mode'/);
+  it("supports --mode model replay distinctly tagged as model_replay and rejects unknown CLI flags", async () => {
+    assert.throws(() => parseCliArgs(["fixtures/synthetic-smoke.json", "--bogus"]), /Unknown option '--bogus'/);
+    assert.throws(() => parseCliArgs(["fixtures/synthetic-smoke.json", "--mode", "invalid"]), /--mode must be one of/);
+    assert.throws(() => parseCliArgs(["fixtures/synthetic-smoke.json", "--mode", "scripted"]), /--mode scripted requires --script/);
     assert.throws(() => parseCliArgs([]), /Usage:/);
 
     const parsed = parseCliArgs([
       "fixtures/synthetic-smoke.json",
       "--key",
       "key.json",
-      "--script",
-      "actions.json",
+      "--mode",
+      "model",
+      "--model",
+      "claude-sonnet-5-5",
+      "--max-budget-usd",
+      "1.5",
       "--dry-run",
       "--window",
       "W-SYN-01",
@@ -144,9 +151,34 @@ describe("runReplay", () => {
     ]);
     assert.equal(parsed.fixturePath, "fixtures/synthetic-smoke.json");
     assert.equal(parsed.keyPath, "key.json");
-    assert.equal(parsed.scriptPath, "actions.json");
+    assert.equal(parsed.mode, "model");
+    assert.equal(parsed.model, "claude-sonnet-5-5");
+    assert.equal(parsed.maxBudgetUsd, 1.5);
     assert.equal(parsed.dryRun, true);
     assert.deepEqual(parsed.windowIds, ["W-SYN-01"]);
     assert.equal(parsed.outPath, "out.json");
+
+    // Exercise createModelReplayDriver with a fake runAgentFn (zero network).
+    const { fixture } = loadSyntheticFixture();
+    const modelReplay = await runReplay({
+      fixture,
+      windowIds: ["W-SYN-01"],
+      driver: createModelReplayDriver({
+        anthropicApiKey: "test-key",
+        model: "claude-sonnet-5-5",
+        maxBudgetUsd: 1,
+        runAgentFn: async () => ({
+          outcome: "success",
+          completed: true,
+          costUsd: 0.012,
+          turns: 3,
+          summary: "Fake model replay completed.",
+        }),
+      }),
+    });
+    assert.equal(modelReplay.record.driverKind, "model_replay");
+    assert.equal(modelReplay.record.driverName, "claude-sonnet-5-5");
+    assert.equal(modelReplay.record.costUsd, 0.012);
+    assert.equal(modelReplay.record.outcome, "completed");
   });
 });

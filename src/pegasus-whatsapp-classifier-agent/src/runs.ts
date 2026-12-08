@@ -59,6 +59,7 @@ export function newOutcomes(): RunOutcomes {
 
 export const WriteActions: ReadonlySet<RunAction> = new Set<RunAction>([
   "linked",
+  "marked",
   "classified",
 ]);
 
@@ -148,6 +149,7 @@ export function runKey(stage: RunRecord["stage"], runId: string): string {
 }
 
 export function buildRunFacts(input: {
+  source?: RunFacts["source"];
   dryRun: boolean;
   model: string;
   batch: number;
@@ -155,6 +157,7 @@ export function buildRunFacts(input: {
   maxBudgetUsd?: number;
 }): RunFacts {
   return {
+    source: input.source ?? "whatsapp",
     dryRun: input.dryRun,
     model: input.model,
     batch: input.batch,

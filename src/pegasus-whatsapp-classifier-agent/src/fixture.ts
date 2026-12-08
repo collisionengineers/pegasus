@@ -551,7 +551,10 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     return this.targetOwnerByMessageId.get(lower) ?? this.fallbackWindowByMessageId.get(lower);
   }
 
-  async listEligibleWindows(limit?: number): Promise<WhatsAppEligibleWindowPage> {
+  async listEligibleWindows(
+    limit?: number,
+    _cursor?: { beforeUtc: string; beforeId: string } | null,
+  ): Promise<WhatsAppEligibleWindowPage> {
     const eligible: WhatsAppWindowSummary[] = [];
     let awaitingDecisionCount = 0;
 
@@ -575,6 +578,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     return {
       items: capped,
       awaitingDecisionCount,
+      nextCursor: null,
     };
   }
 
@@ -653,6 +657,10 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     const refusedMessageIds: string[] = [];
     let ownerWindowId: string | null = null;
 
+    const expectedVersions = new Map(
+      (args.expectedVersions ?? []).map((ev) => [ev.messageId.toLowerCase(), ev.version]),
+    );
+
     // Commit-time rechecks against canonical per-message state and target owner window.
     for (const id of ids) {
       const lower = id.toLowerCase();
@@ -664,6 +672,23 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         continue;
       }
       ownerWindowId ??= ownerWindow.windowId;
+
+      if (expectedVersions.has(lower)) {
+        const expected = expectedVersions.get(lower);
+        const currentVersion = message.version ?? 1;
+        if (expected !== currentVersion) {
+          refusedMessageIds.push(message.messageId);
+          this.recordRefusal(
+            "link_case",
+            ownerWindow.windowId,
+            [message.messageId],
+            "stale_version",
+            `Message ${message.messageId} changed from version ${String(expected)} to ${currentVersion}.`,
+            args.operationKey,
+          );
+          continue;
+        }
+      }
 
       if (message.linkedCaseIds.some((cid) => cid.toLowerCase() === targetCase.caseId.toLowerCase())) {
         alreadyLinkedMessageIds.push(message.messageId);
@@ -693,6 +718,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
 
       if (!this.dryRun) {
         message.linkedCaseIds.push(targetCase.caseId);
+        message.version = (message.version ?? 1) + 1;
       }
       linkedMessageIds.push(message.messageId);
     }
@@ -744,6 +770,10 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     const newlyMarked: string[] = [];
     let ownerWindowId: string | null = null;
 
+    const expectedVersions = new Map(
+      (args.expectedVersions ?? []).map((ev) => [ev.messageId.toLowerCase(), ev.version]),
+    );
+
     for (const id of ids) {
       const lower = id.toLowerCase();
       const message = this.messagesById.get(lower);
@@ -754,6 +784,23 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         continue;
       }
       ownerWindowId ??= ownerWindow.windowId;
+
+      if (expectedVersions.has(lower)) {
+        const expected = expectedVersions.get(lower);
+        const currentVersion = message.version ?? 1;
+        if (expected !== currentVersion) {
+          items.push({ messageId: message.messageId, outcome: "Changed" });
+          this.recordRefusal(
+            "mark_no_case",
+            ownerWindow.windowId,
+            [message.messageId],
+            "stale_version",
+            `Message ${message.messageId} changed from version ${String(expected)} to ${currentVersion}.`,
+            args.operationKey,
+          );
+          continue;
+        }
+      }
 
       if (isExcludedAuditCategory(ownerWindow.auditCategory)) {
         items.push({ messageId: message.messageId, outcome: "AlreadyMarked" });
@@ -826,6 +873,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
 
       if (!this.dryRun) {
         message.triageDisposition = args.decision;
+        message.version = (message.version ?? 1) + 1;
       }
       newlyMarked.push(message.messageId);
       items.push({ messageId: message.messageId, outcome: "Marked" });
@@ -948,6 +996,7 @@ function cloneMessage(msg: WhatsAppWindowMessage): WhatsAppWindowMessage {
   return {
     messageId: msg.messageId,
     ...(msg.providerMessageId !== undefined ? { providerMessageId: msg.providerMessageId } : {}),
+    ...(msg.version !== undefined ? { version: msg.version } : {}),
     timestampUtc: msg.timestampUtc,
     fromMe: msg.fromMe,
     isCollisionEngineersSender: msg.isCollisionEngineersSender,
@@ -980,6 +1029,7 @@ function cloneMessage(msg: WhatsAppWindowMessage): WhatsAppWindowMessage {
               },
         }
       : {}),
+    ...(msg.plateReads !== undefined ? { plateReads: msg.plateReads.map((p) => ({ ...p })) } : {}),
     ...(msg.pdfText !== undefined ? { pdfText: msg.pdfText } : {}),
     isTarget: msg.isTarget,
   };

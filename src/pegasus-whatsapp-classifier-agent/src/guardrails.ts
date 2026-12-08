@@ -57,6 +57,7 @@ export type GuardrailRefusalCode =
   | "already_linked"
   | "staff_unlinked"
   | "already_marked"
+  | "stale_version"
   | "cancellation_wording"
   | "vehicle_bearing_no_case"
   | "vehicle_bearing_post_cutover"
@@ -225,14 +226,20 @@ export function detectCancellationWording(
   };
 }
 
-/** Whether a message carries vehicle registration evidence (text, quote, photo plate read, or PDF text). */
+/** Whether a message carries vehicle registration evidence (text, quote, photo plate reads, or PDF text). */
 export function isVehicleBearingMessage(
-  message: Pick<WhatsAppWindowMessage, "registrations" | "quotedRegistrations" | "photoPlateRead" | "pdfText">,
+  message: Pick<
+    WhatsAppWindowMessage,
+    "registrations" | "quotedRegistrations" | "photoPlateRead" | "plateReads" | "pdfText"
+  >,
 ): boolean {
   if (message.registrations.length > 0 || message.quotedRegistrations.length > 0) {
     return true;
   }
   if ((message.photoPlateRead?.registrations.length ?? 0) > 0) {
+    return true;
+  }
+  if (message.plateReads?.some((p) => p.registration !== null && p.registration.trim().length > 0)) {
     return true;
   }
   if (message.pdfText && DatedUkVrmPattern.test(message.pdfText)) {
@@ -250,7 +257,7 @@ export function isVehicleBearingMessage(
 export function checkMarkNoCasePolicy(
   messages: readonly Pick<
     WhatsAppWindowMessage,
-    "messageId" | "timestampUtc" | "registrations" | "quotedRegistrations" | "photoPlateRead" | "pdfText"
+    "messageId" | "timestampUtc" | "registrations" | "quotedRegistrations" | "photoPlateRead" | "plateReads" | "pdfText"
   >[],
   decision: WhatsAppTriageDecision,
 ): GuardrailResult {

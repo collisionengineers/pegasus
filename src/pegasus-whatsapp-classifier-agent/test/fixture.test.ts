@@ -79,6 +79,7 @@ describe("FixtureWhatsAppPegasus", () => {
     const eligibleMsg = eligibleWindow.messages[0];
     const excludedMsg = excludedWindow.messages[0];
     assert.ok(eligibleMsg && excludedMsg);
+    const eligibleMessageId: string = eligibleMsg.messageId;
 
     // Put the eligible target message inside the excluded window's ±5 context,
     // and test BOTH window orders ([eligible, excluded] and [excluded, eligible]).
@@ -113,16 +114,17 @@ describe("FixtureWhatsAppPegasus", () => {
 
       const link = await pegasus.linkCase({
         caseId: "10000000-0000-4000-8000-000000000001",
-        messageIds: [eligibleMsg.messageId],
+        messageIds: [eligibleMessageId],
         reason: "Overlap ownership check",
         operationKey: "mcp:wa-link:overlap-1",
       });
-      assert.deepEqual(link.linkedMessageIds, [eligibleMsg.messageId]);
+      assert.deepEqual(link.linkedMessageIds, [eligibleMessageId]);
       assert.equal(pegasus.writes[0]?.windowId, "W-SYN-01");
 
       // Canonical state is immediately visible when reading the overlapping window too.
       const excludedDetail = await pegasus.getWindow("W-SYN-10");
-      const seenInContext = excludedDetail?.messages.find((m) => m.messageId === eligibleMsg.messageId);
+      assert.ok(excludedDetail);
+      const seenInContext = excludedDetail.messages.find((m) => m.messageId === eligibleMessageId);
       assert.deepEqual(seenInContext?.linkedCaseIds, ["10000000-0000-4000-8000-000000000001"]);
     }
   });

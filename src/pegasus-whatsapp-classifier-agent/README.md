@@ -1,22 +1,37 @@
-# Pegasus WhatsApp Classifier Agent (Offline Replay Harness)
+# Pegasus WhatsApp Classifier Agent (Replay Harness & Test-Instance Runtime)
 
-Sibling package to `src/pegasus-classifier-agent` for `#2507`. This package owns:
+Sibling package to `src/pegasus-classifier-agent` for `#2507`. **Test-instance-only** (`#2382` keeps production WhatsApp disabled; production/Azure URLs are rejected at startup, and no Azure Functions timer or production package is defined here).
 
-- The shared `WhatsAppClassifierPegasus` read/write contract (`src/contract.ts`) and seven-tool MCP surface (`src/tools.ts`: `list_eligible_windows`, `read_window`, `search_cases`, `read_case`, `link_case` without follow-ons, `mark_no_case`, `leave_messages`).
-- Deterministic hard guardrails (`src/guardrails.ts`): never overwrites a staff or rule decision (existing links, staff-ended links, or non-`Undecided` marks), never touches `Private`/`CE internal` chats or revoked messages, never links to unknown or archived Cases, never sends WhatsApp messages or creates/closes Cases, and always abstains on cancellation wording.
-- Blind fixture double (`src/fixture.ts`): strips all adjudication labels, planner proposals and exclusion reasons from every agent-visible read, and enforces commit-time rechecks and idempotency by `operationKey`.
-- Deterministic scoring (`src/scoring.ts`) and immutable replay recording (`src/replay.ts`): scores staff-adjudicated targets per action with explicit numerators, denominators and `wrongCaseCount`, keeps planner proposals and unadjudicated windows strictly separate from staff-truth denominators, tracks excluded windows (`writesApplied` must be 0), and records every run (including `nothing_to_do`, `cut_short`, and `failed` runs).
+## Shared components
 
-## Scripted harness check vs real model evaluation
+- `src/contract.ts` & `src/tools.ts`: `WhatsAppClassifierPegasus` port and seven-tool MCP allow-list (`list_eligible_windows`, `read_window`, `search_cases`, `read_case`, `link_case` without follow-ons, `mark_no_case`, `leave_messages`).
+- `src/guardrails.ts`: deterministic hard guardrails (`Private`/`CE internal` exclusion, Lead Q3 `IneligibleMessageTypes`, Lead Q1 post-cutover vehicle-bearing `mark_no_case` refusal, unconditional cancellation-wording abstention across body/caption/quote/PDF/filename, stale-version and single-decision protection).
+- `src/agent.ts` & `src/prompt.ts`: single shared model runner (`runModelAgent` via `@anthropic-ai/claude-agent-sdk`) used identically in model replay, test-instance dry run, and test-instance write mode.
+- `src/pegasus-mcp.ts`: live MCP Streamable HTTP client requesting `automation.whatsapp automation.cases` only, passing `undecidedOnly: true`, `eligibleOnly: true`, `expectedVersions`, and `facts.source: "whatsapp"` with act `"marked"`.
+- `src/run.ts` & `src/cli.ts`: bounded sweep runner with per-message fingerprint tracking (`src/reviewed.ts`) across cursor pages, lost-response idempotent retry, and open/close run recording (`pegasus_classifier_run_record`) plus optional local JSON run logs.
+- `src/fixture.ts`, `src/scoring.ts`, `src/replay.ts`: blind fixture double, separate `--key` loader with SHA-256 verification, and deterministic scoring separating `staffAdjudicated`, `proposedComparison` (not staff truth), `unadjudicated`, and `exclusions`.
 
-The CLI modes in this package (`smoke-check-driver` and `--script <actions.json>`) emit `driverKind: "scripted_harness_check"`. They validate the replay runner, guardrails, scoring, and run-record pipeline offline; they are **not** a measurement of real model accuracy. Model-driven replay and test-instance execution follow in the runtime slice.
+## Rollout sequence (test instance only)
 
-## Usage
+1. **Offline scripted harness check (CI):**
+   ```bash
+   npm ci --no-audit --no-fund
+   npm run typecheck && npm run build && npm test
+   ```
+2. **Offline model replay on frozen blinded input + separately loaded key:**
+   ```bash
+   ANTHROPIC_API_KEY=... npm run replay -- <blinded-input.json> --key <key.json> --mode model --out <replay-record.json>
+   ```
+   `driverKind: "model_replay"` is reported distinctly from `driverKind: "scripted_harness_check"`, and analyst proposals (`staffAdjudicated: false`) are reported distinctly from staff-adjudicated truth.
+3. **Test-instance dry run (default — zero writes to Pegasus):**
+   Copy `.env.example` to `.env`, set the test instance's `PEGASUS_MCP_URL` / `PEGASUS_TOKEN_URL` (Tailscale `*.ts.net` or `localhost`), Automation client credentials (scopes `automation.whatsapp automation.cases`), and `ANTHROPIC_API_KEY`. Keep `WA_CLASSIFIER_DRY_RUN=true`:
+   ```bash
+   npm run build && npm start
+   ```
+   Reads live undecided windows, invokes the model, records open/close runs to `pegasus_classifier_run_record` (`source: "whatsapp"`, `dryRun: true`) and writes a local JSON log if `WA_CLASSIFIER_RUN_LOG_DIR` is set.
+4. **Test-instance write mode (only after operator accepts replay + dry-run evidence):**
+   Explicitly set BOTH `WA_CLASSIFIER_DRY_RUN=false` AND `WA_CLASSIFIER_ENABLE_TEST_WRITES=true`, keep `WA_CLASSIFIER_BATCH` bounded (default `10`), and run `npm start`.
 
-```bash
-npm ci --no-audit --no-fund
-npm run typecheck
-npm run build
-npm test
-npm run replay -- <fixture-or-blinded-input.json> [--key <key.json>] [--script actions.json] [--dry-run] [--window W-SYN-01] [--out record.json]
-```
+## Stop / disable procedure
+
+- This package has no background daemon or Azure timer; stop any scheduled test runner (cron/systemd timer) on the test host, or set `WA_CLASSIFIER_DRY_RUN=true` and `WA_CLASSIFIER_ENABLE_TEST_WRITES=false` in `.env` (or revoke the test client's `automation.whatsapp` grant in Pegasus Administration).
