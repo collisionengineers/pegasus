@@ -1644,11 +1644,16 @@ it stopped.
   kept on the Case in Files as a rejected export or rejected calculation sheet
   PDF; if custody failed, it may be missing or still pending, with the error
   logged just before the settlement warning. There is no **Fetch again**.
-A staff return whose export or sheet is temporarily unavailable waits for
-Glass's and retries retrieval at five-minute intervals for two hours; the
-host log records the last failure code and detail. At the deadline it fails
-with the last code and offers **Fetch again** when the account is free. A later
-fetch that still meets a retryable Glass's failure starts a fresh two-hour wait.
+A staff return whose relay succeeded waits for Glass's on a retrieval-stage
+failure: a non-success export or sheet response, a transport failure during
+retrieval, a nonempty export grid with no link after the wait, a missing sheet
+address or Glass's CreateReport error. Pegasus retries every five minutes for
+two hours from the first failure; the host log records the code and detail.
+At the deadline it settles `Failed` with the last code and offers **Fetch again**
+when the account is free. A later fetch that still meets a retryable Glass's
+failure starts a fresh two-hour wait. Reader and identity refusals, an empty
+estimate, sign-in refusals, ambiguous or off-origin exports, oversize downloads,
+blocked estimator windows and failures before retrieval do not enter this wait.
 
 Glass's locks a vehicle record for about ten minutes when a login opens its
 detail page; Pegasus opens it under the engineer's own login on launch,
@@ -1657,13 +1662,15 @@ locked by another user!”; the same login is not blocked, so Pegasus's own
 retries are unaffected. Glass's break-lock at
 `/index/vehicle-details/id/{id}/forcelock/true` is the manual way through.
 
-- `glass.export.request`, `glass.export.ambiguous`, `glass.export.off_origin`,
-  `glass.download.request` and `glass.download.oversize` (`Failed`): the
-  relay succeeded but the export could not be fetched, for example a sign-in
-  redirect at the export grid. The estimate is saved at Glass's, and
-  **Fetch again** looks it up with a fresh sign-in. A relay answered by a
-  redirect settles `Unknown` at `glass.relay.request` instead, and continuing
-  looks the export up without relaying again.
+- `glass.export.request` and `glass.download.request` with a non-success HTTP
+  status during retrieval enter the staff wait above, including a redirect at
+  the export grid. Other request failures settle immediately according to their
+  failure; `glass.export.ambiguous`, `glass.export.off_origin` and
+  `glass.download.oversize` settle `Failed` without waiting. For these failed
+  export or download cases, **Fetch again** looks up the saved estimate with a
+  fresh sign-in. A relay answered by a redirect settles `Unknown` at
+  `glass.relay.request` instead, and continuing looks the export up without
+  relaying again.
 - `glass.details.profile` carries one flag: `profile=absent` or `multiple`
   (not exactly one `ere_profile` control), `disabled` (a launch found the
   control already locked), `enabled` (a continued session, reopen or Fetch
@@ -1709,8 +1716,10 @@ retries are unaffected. Glass's break-lock at
 - Any other code on a reopen of a spec's estimate settles `Failed` and frees
   the account: that session made nothing at Glass's. Press Glass's on the spec
   again once the cause is cleared.
-- A `Cancelled` session nobody closed was ended by a colleague who took the
-  Case and reopened the same estimate; its history row names them.
+- A `Cancelled` session nobody closed may have been ended by a credential
+  change or by a colleague's launch. A launch on the Case cancels another
+  engineer's waiting session whether or not it has a linked specification;
+  the colleague's history row names them.
 - A launch on a plate Glass's does not know logs stage `Lookup` at
   `glass.lookup.notfound`, then "launches on a placeholder vehicle" and the
   stages `InsertPlaceholder` and `RequirePlaceholder`. Glass's publishes no
@@ -1719,13 +1728,15 @@ retries are unaffected. Glass's break-lock at
   `EstimatorUrlIssued` and `CalculationSheet`: the estimate is read from the
   estimator's own calculation sheet. The return logs "returned a placeholder
   estimate identified as type number …" with whether the sheet named a plate
-  and a mileage. A sheet that could not be fetched settles `Failed` at
-  `glass.download.request` with `sheet=` and the page that stopped it
-  (`launch`, `blocked`, `aco`, `aco2`, `key`, `frame`, `report`, `reppdf`,
-  `createreport`, `sheet` or `pdf`, with the status when there was one);
-  **Fetch again** reads it again. `sheet=createreport` names Glass's report
-  service error page. `sheet=blocked` is Glass's refusing another estimator
-  window for the account.
+  and a mileage. A sheet request failure logs `glass.download.request` with
+  `sheet=` and the page that stopped it (`launch`, `blocked`, `aco`, `aco2`,
+  `key`, `frame`, `report`, `reppdf`, `createreport`, `sheet` or `pdf`, with
+  the status when there was one). A non-success HTTP status, `sheet=sheet`
+  (missing address) or `sheet=createreport` (Glass's report service error)
+  enters the staff wait above. `sheet=blocked` is Glass's refusing another
+  estimator window for the account and settles `Failed` without waiting;
+  other sheet-shape refusals also settle immediately. **Fetch again** is
+  available after those failures and after the two-hour give-up.
 - `glass.placeholder.request` or `glass.placeholder.id` with `Unknown`: the
   insert's answer was lost or unreadable. Look in the account's stock list for
   a placeholder whose model text is the Case registration before closing the
