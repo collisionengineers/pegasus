@@ -19,6 +19,7 @@ namespace Pegasus.Core.Lifecycle;
 public static class CaseQueryRules
 {
     public const int MaximumOperationKeyLength = 100;
+    public const string ReportNotSentRefusal = "A query can be opened only once the report is sent.";
 
     /// <summary>A query may be opened only once the report is sent, on a Case that is not archived.</summary>
     public static bool CanOpen(CaseWorkflowRecord workflow)
@@ -32,7 +33,7 @@ public static class CaseQueryRules
     {
         if (!reportIsSent || archived)
         {
-            throw new InvalidOperationException("A query can be opened only once the report is sent.");
+            throw new InvalidOperationException(ReportNotSentRefusal);
         }
     }
 

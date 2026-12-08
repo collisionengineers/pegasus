@@ -391,8 +391,20 @@ public sealed record WhatsAppMediaReference(string StorageKey, string? MimeType,
 public sealed record WhatsAppMediaFile(ReadOnlyMemory<byte> Content, string ContentType, string? FileName);
 
 /// <summary>What the Case page and the WhatsApp page read. Reads change nothing.</summary>
+/// <summary>The message identity and chat used to validate a viewer selection.</summary>
+public sealed record WhatsAppActionTarget(Guid MessageId, Guid ChatId);
+
+public sealed record WhatsAppCaseTarget(Guid CaseId, string Reference);
+
 public interface IWhatsAppReads
 {
+    /// <summary>Find a Case or Triage Case by its own exact reference.</summary>
+    Task<WhatsAppCaseTarget?> FindCaseByReferenceAsync(string reference, CancellationToken cancellationToken);
+
+    /// <summary>Read selected message identities and chats in one bounded read.</summary>
+    Task<IReadOnlyList<WhatsAppActionTarget>> ReadActionTargetsAsync(
+        IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken);
+
     /// <summary>How many messages stand linked to the Case.</summary>
     Task<int> CountForCaseAsync(Guid caseId, CancellationToken cancellationToken);
 
@@ -505,6 +517,19 @@ public interface IWhatsAppReads
 /// <summary>The chats and threads of the WhatsApp page, and a contact's own chats.</summary>
 public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
 {
+    public Task<WhatsAppCaseTarget?> CaseByReferenceAsync(ActionActor actor, string reference, CancellationToken cancellationToken)
+    {
+        Authorize(actor);
+        return reads.FindCaseByReferenceAsync(reference.Trim(), cancellationToken);
+    }
+
+    public Task<IReadOnlyList<WhatsAppActionTarget>> ActionTargetsAsync(
+        ActionActor actor, IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken)
+    {
+        Authorize(actor);
+        return reads.ReadActionTargetsAsync(messageIds, cancellationToken);
+    }
+
     public Task<WhatsAppChatPage> ListAsync(
         ActionActor actor, WhatsAppChatQuery? query, CancellationToken cancellationToken)
     {

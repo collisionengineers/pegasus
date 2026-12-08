@@ -443,16 +443,20 @@ what they made.
   Both are staff actions on a linked message: no wording in a chat records
   a chase, opens a query, notifies an Engineer or moves a Case's chase
   schedule. On `/WhatsApp`, eligible linked outbound messages offer an inline
-  **Record chase** button opening a modal (`Case`, `Recipient` prefilled with
-  the chat name, `Outcome`, `Content`) that briefly claims and releases the
-  Case's edit lease and refuses cleanly if the Case is not *Not ready*
+  **Record chase** button when the Case is *Not ready* with scheduled due
+  work, opening a modal (`Case`, `Recipient` prefilled with the chat name,
+  `Outcome`, `Content`) that briefly claims and releases the Case's edit lease
+  and refuses cleanly if the Case is not *Not ready*
   (*A manual chase can be recorded only while a case is Not ready.*), if a
   colleague is editing it, or if already recorded; eligible linked inbound
   messages offer an inline **Open query** button opening a modal (`Case`,
   `Details`) that needs no edit lease and refuses cleanly if the report is not
   sent (*A query can be opened only once the report is sent.*) or if already
   recorded. Both act on linked messages only and offer a Case selector when
-  a message stands linked to more than one Case.
+  a message stands linked to more than one Case. The shared commands on both
+  the viewer and Case tab require an outbound message for a chase and an
+  inbound message for a query; the office account and configured own numbers
+  count as outbound.
 
 ## Retention
 

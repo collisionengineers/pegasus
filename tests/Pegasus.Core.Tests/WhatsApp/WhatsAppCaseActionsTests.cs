@@ -131,7 +131,7 @@ public sealed class WhatsAppCaseActionsTests
     [Fact]
     public async Task AChaseIsRecordedByTheCasesChaseOnTheWhatsAppChannelAndKeptOnTheLinkOnlyOnce()
     {
-        var links = new FakeLinks(Linked());
+        var links = new FakeLinks(Linked() with { IsOutbound = true });
         var chases = new FakeChase();
         var chase = new RecordWhatsAppCaseChase(links, chases, new FixedTime(At));
         var record = new ManualChaseRecord(CaseId, 3, "lease", Staff, " chase-1 ", "Phone", "Oakwood", At.AddMinutes(-1), "Spoke");
@@ -143,7 +143,7 @@ public sealed class WhatsAppCaseActionsTests
         Assert.Equal("chase-1", sent.OperationKey);
         Assert.Equal("chase-1", links.ChaseKey);
 
-        links.Message = Linked(chase: Guid.NewGuid());
+        links.Message = Linked(chase: Guid.NewGuid()) with { IsOutbound = true };
         Assert.Equal(
             WhatsAppCaseLinkError.AlreadyRecorded,
             (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(
@@ -180,6 +180,29 @@ public sealed class WhatsAppCaseActionsTests
         await Assert.ThrowsAsync<StaffAuthorizationException>(
             () => open.ExecuteAsync(request with { Actor = ActionActor.Principal(Guid.NewGuid()) }, CancellationToken.None));
         Assert.Single(queries.Requests);
+    }
+
+    [Fact]
+    public async Task ChaseRefusesInboundMessageBeforeRecording()
+    {
+        var links = new FakeLinks(Linked());
+        var chases = new FakeChase();
+        var command = new RecordWhatsAppCaseChase(links, chases, new FixedTime(At));
+        var record = new ManualChaseRecord(CaseId, 3, "lease", Staff, "chase", "WhatsApp", "Oakwood", At, "Spoke");
+        var error = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(new(MessageId, record), CancellationToken.None));
+        Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, error.Error);
+        Assert.Empty(chases.Records);
+    }
+
+    [Fact]
+    public async Task QueryRefusesOutboundMessageBeforeOpening()
+    {
+        var links = new FakeLinks(Linked() with { IsOutbound = true });
+        var queries = new FakeQuery();
+        var command = new OpenWhatsAppCaseQuery(links, queries, new FixedTime(At));
+        var error = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(new(Staff, CaseId, MessageId, "query", null), CancellationToken.None));
+        Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, error.Error);
+        Assert.Empty(queries.Requests);
     }
 
     private static WhatsAppFileToCase Request(WhatsAppFileTarget target) =>

@@ -29,6 +29,22 @@ public sealed partial class EfCaseWorkflowStore(
         return entity is null ? null : Map(entity);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, CaseWorkflowRecord>> GetManyAsync(
+        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caseIds);
+        if (caseIds.Count == 0)
+        {
+            return new Dictionary<Guid, CaseWorkflowRecord>();
+        }
+
+        var ids = caseIds.Distinct().ToArray();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var records = await WorkflowQuery(context, tracking: false)
+            .Where(item => ids.Contains(item.CaseId)).ToListAsync(cancellationToken);
+        return records.ToDictionary(item => item.CaseId, Map);
+    }
+
     /// <summary>
     /// The reason on the Case's latest close event of that outcome, the event
     /// <see cref="CloseAsync"/> writes.
@@ -1512,10 +1528,10 @@ public sealed partial class EfCaseWorkflowStore(
         CaseMutationGuard.RequireLease(workflow, request.Actor, request.EditLeaseToken, timeProvider.GetUtcNow());
         CaseMutationGuard.RequireWriteVersion(workflow, request.Actor, request.ExpectedCaseVersion);
         var due = workflow.DueWork
-            ?? throw new InvalidOperationException("The case has no due work to chase.");
+            ?? throw new InvalidOperationException(RecordManualCaseChase.NoDueWorkRefusal);
         if (due.State != nameof(CaseDueWorkState.Scheduled))
         {
-            throw new InvalidOperationException("Only scheduled due work can be chased.");
+            throw new InvalidOperationException(RecordManualCaseChase.NotScheduledRefusal);
         }
         ApplyChase(
             context,

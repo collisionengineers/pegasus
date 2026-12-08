@@ -300,7 +300,10 @@ public enum WhatsAppCaseLinkError
     NotAnImage,
 
     /// <summary>The message's link already records one chase, or one query.</summary>
-    AlreadyRecorded
+    AlreadyRecorded,
+
+    /// <summary>The action does not apply to this message.</summary>
+    ActionNotApplicable
 }
 
 public sealed class WhatsAppCaseLinkException(WhatsAppCaseLinkError error)

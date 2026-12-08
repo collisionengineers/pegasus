@@ -1220,6 +1220,9 @@ internal static partial class CaseWebTestSupport
             string operationKey,
             CancellationToken cancellationToken) => Task.FromResult(false);
 
+        Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> ICaseWorkflowQueries.GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         Task<IReadOnlyDictionary<Guid, Guid?>> ICaseWorkflowQueries.GetAssignedEngineersAsync(
             IReadOnlyCollection<Guid> caseIds,
             CancellationToken cancellationToken) =>

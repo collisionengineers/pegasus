@@ -100,11 +100,11 @@
   function populateFileDialog(units) {
     const dialog = document.getElementById('wa-file-case-dialog');
     if (!dialog) return;
-    activeFileUnits = units.filter((u) => u && Array.isArray(u.cases) && u.cases.length > 0);
+    activeFileUnits = units;
     const select = dialog.querySelector('[data-wa-file-case-select]');
     const caseMap = new Map();
     activeFileUnits.forEach((u) => {
-      u.cases.forEach((c) => {
+      (u?.cases || []).forEach((c) => {
         if (c && c.id && !caseMap.has(c.id)) caseMap.set(c.id, c.label || c.ref || c.id);
       });
     });
@@ -121,7 +121,7 @@
       let defaultId = select.options.length > 0 ? select.options[0].value : '';
       for (const [id] of caseMap) {
         const hasReady = activeFileUnits.some((u) =>
-          (u.files || []).some((f) =>
+          (u?.files || []).some((f) =>
             (f.cases || []).includes(id) && f.kept && !(f.filedCases || []).includes(id)));
         if (hasReady) {
           defaultId = id;
@@ -380,8 +380,7 @@
 
     if (t.closest('[data-wa-prepare-file]')) {
       const units = Array.from(document.querySelectorAll('[data-wa-msg-tick]:checked'))
-        .map((cb) => parseJsonAttr(cb.dataset.waFileMeta))
-        .filter(Boolean);
+        .map((cb) => parseJsonAttr(cb.dataset.waFileMeta));
       populateFileDialog(units);
       return;
     }

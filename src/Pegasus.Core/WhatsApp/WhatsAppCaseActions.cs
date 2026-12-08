@@ -31,7 +31,8 @@ public sealed record WhatsAppLinkedMessage(
     Guid? CaseQueryId,
     string? FileHash = null,
     long? FileSize = null,
-    bool CachedOnOfficePc = false);
+    bool CachedOnOfficePc = false,
+    bool IsOutbound = false);
 
 /// <summary>
 /// What a message's Case link records of the work staff did from it: the
@@ -237,6 +238,11 @@ public sealed class RecordWhatsAppCaseChase(
         WhatsAppCaseActionRules.RequireRequest(chase.Actor, chase.CaseId, request.MessageId, chase.OperationKey);
         var message = await WhatsAppCaseActionRules.RequireLinkAsync(
             links, chase.CaseId, request.MessageId, cancellationToken);
+        if (!message.IsOutbound || message.Revoked)
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
+        }
+
         if (message.CaseManualChaseId is not null)
         {
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
@@ -279,6 +285,11 @@ public sealed class OpenWhatsAppCaseQuery(
         WhatsAppCaseActionRules.RequireRequest(request.Actor, request.CaseId, request.MessageId, request.OperationKey);
         var message = await WhatsAppCaseActionRules.RequireLinkAsync(
             links, request.CaseId, request.MessageId, cancellationToken);
+        if (message.IsOutbound || message.Revoked)
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
+        }
+
         if (message.CaseQueryId is not null)
         {
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);

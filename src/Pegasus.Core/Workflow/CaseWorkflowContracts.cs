@@ -689,6 +689,10 @@ public interface ICaseWorkflowQueries
 {
     Task<CaseWorkflowRecord?> GetAsync(Guid caseId, CancellationToken cancellationToken);
 
+    /// <summary>The workflows of the requested Cases in one read; absent Cases are omitted.</summary>
+    Task<IReadOnlyDictionary<Guid, CaseWorkflowRecord>> GetManyAsync(
+        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken);
+
     /// <summary>
     /// The assigned engineer of each listed Case, in one read. A Case with no
     /// workflow is absent; a Case with no engineer maps to <see langword="null"/>.

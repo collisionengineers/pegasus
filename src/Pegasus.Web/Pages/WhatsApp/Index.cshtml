@@ -762,10 +762,10 @@
                                         && !string.IsNullOrWhiteSpace(x.Message.MimeType)
                                         && x.Message.Cases.Any(c => c.PromotedCaseDocumentId is null));
                                 var unchasedCases = !msg.Revoked && group.IsOutbound
-                                    ? msg.Cases.Where(c => c.CaseManualChaseId is null).ToList()
+                                    ? msg.Cases.Where(c => c.CaseManualChaseId is null && Model.CanRecordChase(c.CaseId)).ToList()
                                     : [];
                                 var unqueriedCases = !msg.Revoked && !group.IsOutbound
-                                    ? msg.Cases.Where(c => c.CaseQueryId is null).ToList()
+                                    ? msg.Cases.Where(c => c.CaseQueryId is null && Model.CanOpenQuery(c.CaseId)).ToList()
                                     : [];
                                 var hasInlineActions = canInlineFile || unchasedCases.Count > 0 || unqueriedCases.Count > 0;
                                 var hasTags = allCases.Count > 0 || triageDecisions.Count > 0 || allEnded.Count > 0 || allRegs.Count > 0 || allReactions.Count > 0;
@@ -1152,7 +1152,7 @@
 </div>
 
 <!-- Record chase dialog (v64 Stage 2) -->
-<div id="wa-chase-dialog" class="dialog-backdrop" data-dialog="wa-chase-dialog" hidden>
+<div id="wa-chase-dialog" class="dialog-backdrop" data-dialog="wa-chase-dialog" data-dialog-open-on-load="@(Model.DialogFailure?.Kind == "chase" ? "true" : "false")" hidden>
     <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="wa-chase-title">
         <div class="dialog-head">
             <h2 id="wa-chase-title" tabindex="-1">@Wa.RecordChase</h2>
@@ -1172,26 +1172,36 @@
                 <input type="hidden" name="BeforeUtc" value="@chaseBu.ToString("O")" />
                 <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
             }
-            <input type="hidden" name="messageId" value="" data-wa-chase-msg-id />
+            <input type="hidden" name="messageId" value="@(Model.DialogFailure?.MessageId.ToString("D"))" data-wa-chase-msg-id />
             <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
             <div class="dialog-body stack">
-                <div class="wa-dialog-summary" id="wa-chase-summary" data-wa-chase-summary></div>
+                <div class="wa-dialog-summary" id="wa-chase-summary" data-wa-chase-summary>
+                    @if (Model.DialogFailure is { Kind: "chase" } chaseSummary && Model.ChronologicalMessages.FirstOrDefault(x => x.Message.MessageId == chaseSummary.MessageId)?.Message is { } chaseMessage)
+                    {
+                        <strong>Outbound message · @OperatorLabels.OfficeClock(chaseMessage.TimestampUtc)</strong>
+                        <span class="wa-dialog-summary-sub">@Pegasus.Web.Pages.WhatsApp.IndexModel.MessageSnippet(chaseMessage)</span>
+                    }
+                </div>
                 <div class="field">
                     <label class="req" for="wa-chase-case">Case</label>
-                    <select id="wa-chase-case" name="caseId" required data-wa-chase-cases></select>
+                    <select id="wa-chase-case" name="caseId" required data-wa-chase-cases>@if (Model.DialogFailure is { Kind: "chase" } failedChase) { <option value="@failedChase.CaseId">@failedChase.CaseReference</option> }</select>
                 </div>
                 <div class="field">
                     <label class="req" for="wa-chase-recipient">@CaseWorkspaceLabels.Chase.Recipient</label>
-                    <input id="wa-chase-recipient" name="targetParty" required maxlength="500" autocomplete="off" data-wa-chase-recipient />
+                    <input id="wa-chase-recipient" name="targetParty" value="@(Model.DialogFailure?.Recipient)" required maxlength="500" autocomplete="off" data-wa-chase-recipient />
                 </div>
                 <div class="field">
                     <label class="req" for="wa-chase-outcome">Outcome</label>
-                    <input id="wa-chase-outcome" name="outcome" required maxlength="500" autocomplete="off" data-dialog-initial-focus data-wa-chase-outcome />
+                    <input id="wa-chase-outcome" name="outcome" value="@(Model.DialogFailure?.Outcome)" required maxlength="500" placeholder="e.g. Awaiting supplementary estimate" autocomplete="off" data-dialog-initial-focus data-wa-chase-outcome />
                 </div>
                 <div class="field">
                     <label for="wa-chase-content">@CaseWorkspaceLabels.Chase.Content</label>
-                    <input id="wa-chase-content" name="note" maxlength="1000" placeholder="Optional" autocomplete="off" data-wa-chase-content />
+                    <input id="wa-chase-content" name="note" value="@(Model.DialogFailure?.Content)" maxlength="1000" placeholder="Optional" autocomplete="off" data-wa-chase-content />
                 </div>
+                @if (Model.DialogFailure is { Kind: "chase" } chaseFailure)
+                {
+                    <div class="notice notice--danger" role="alert">@chaseFailure.Error</div>
+                }
                 <p class="wa-dialog-hint">@Wa.RecordChaseLeaseHint</p>
             </div>
             <div class="dialog-foot">
@@ -1203,7 +1213,7 @@
 </div>
 
 <!-- Open query dialog (v64 Stage 2) -->
-<div id="wa-query-dialog" class="dialog-backdrop" data-dialog="wa-query-dialog" hidden>
+<div id="wa-query-dialog" class="dialog-backdrop" data-dialog="wa-query-dialog" data-dialog-open-on-load="@(Model.DialogFailure?.Kind == "query" ? "true" : "false")" hidden>
     <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="wa-query-title">
         <div class="dialog-head">
             <h2 id="wa-query-title" tabindex="-1">@Wa.OpenQuery</h2>
@@ -1223,18 +1233,28 @@
                 <input type="hidden" name="BeforeUtc" value="@queryBu.ToString("O")" />
                 <input type="hidden" name="BeforeId" value="@Model.BeforeId" />
             }
-            <input type="hidden" name="messageId" value="" data-wa-query-msg-id />
+            <input type="hidden" name="messageId" value="@(Model.DialogFailure?.MessageId.ToString("D"))" data-wa-query-msg-id />
             <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
             <div class="dialog-body stack">
-                <div class="wa-dialog-summary" id="wa-query-summary" data-wa-query-summary></div>
+                <div class="wa-dialog-summary" id="wa-query-summary" data-wa-query-summary>
+                    @if (Model.DialogFailure is { Kind: "query" } querySummary && Model.ChronologicalMessages.FirstOrDefault(x => x.Message.MessageId == querySummary.MessageId)?.Message is { } queryMessage)
+                    {
+                        <strong>Inbound message from @queryMessage.SenderName · @OperatorLabels.OfficeClock(queryMessage.TimestampUtc)</strong>
+                        <span class="wa-dialog-summary-sub">@Pegasus.Web.Pages.WhatsApp.IndexModel.MessageSnippet(queryMessage)</span>
+                    }
+                </div>
                 <div class="field">
                     <label class="req" for="wa-query-case">Case</label>
-                    <select id="wa-query-case" name="caseId" required data-wa-query-cases></select>
+                    <select id="wa-query-case" name="caseId" required data-wa-query-cases>@if (Model.DialogFailure is { Kind: "query" } failedQuery) { <option value="@failedQuery.CaseId">@failedQuery.CaseReference</option> }</select>
                 </div>
                 <div class="field">
                     <label for="wa-query-details">@CaseWorkspaceLabels.Frame.Details</label>
-                    <input id="wa-query-details" name="details" maxlength="1000" placeholder="Optional" autocomplete="off" data-dialog-initial-focus data-wa-query-details />
+                    <input id="wa-query-details" name="details" value="@(Model.DialogFailure?.Content)" maxlength="1000" placeholder="Optional" autocomplete="off" data-dialog-initial-focus data-wa-query-details />
                 </div>
+                @if (Model.DialogFailure is { Kind: "query" } queryFailure)
+                {
+                    <div class="notice notice--danger" role="alert">@queryFailure.Error</div>
+                }
                 <p class="wa-dialog-hint">@Wa.OpenQueryHint</p>
             </div>
             <div class="dialog-foot">

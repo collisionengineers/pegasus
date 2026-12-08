@@ -15,6 +15,26 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppReads
 {
+    public async Task<WhatsAppCaseTarget?> FindCaseByReferenceAsync(string reference, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.Cases.AsNoTracking().Where(item => item.Reference == reference)
+            .Select(item => new WhatsAppCaseTarget(item.Id, item.Reference))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<WhatsAppActionTarget>> ReadActionTargetsAsync(
+        IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken)
+    {
+        if (messageIds.Count == 0) return [];
+        var ids = messageIds.Distinct().ToArray();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+            .Where(message => ids.Contains(message.Id))
+            .Select(message => new WhatsAppActionTarget(message.Id, message.ChatId))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<int> CountForCaseAsync(Guid caseId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);

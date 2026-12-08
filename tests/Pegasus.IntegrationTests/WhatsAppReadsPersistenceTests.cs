@@ -83,6 +83,11 @@ public sealed class WhatsAppReadsPersistenceTests
             await LinkAsync(database, caseId, id, automatic: false);
         }
         var reads = new EfWhatsAppReads(Factory(database));
+        var links = new EfWhatsAppCaseActionLinks(Factory(database));
+        var ownNumber = await MessageIdAsync(database, "filter-own-number");
+        var inboundId = await MessageIdAsync(database, "filter-in");
+        Assert.True((await links.ReadAsync(caseId, ownNumber, CancellationToken.None))!.IsOutbound);
+        Assert.False((await links.ReadAsync(caseId, inboundId, CancellationToken.None))!.IsOutbound);
         var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
         var filter = new WhatsAppMessageListFilter(WhatsAppMessageDirection.Outbound, true, At.AddMinutes(3));
         var first = new WhatsAppPage(null, null, 1) { MessageFilter = filter };
@@ -146,6 +151,23 @@ public sealed class WhatsAppReadsPersistenceTests
         var rest = await reads.ListForCaseAsync(caseId, next, CancellationToken.None);
         Assert.Equal(2, rest.Count);
         Assert.DoesNotContain(rest, row => row.MessageId == first.MessageId);
+    }
+
+    [Fact]
+    public async Task ExactCaseTargetIsNotLostAmongSearchMatches()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var target = await SeedCaseAsync(database, 41);
+        for (var sequence = 100; sequence < 112; sequence++)
+        {
+            await SeedCaseAsync(database, sequence);
+        }
+        await database.ExecuteAsync("UPDATE Cases SET AuditReference = N'QDOS31041-' + Reference WHERE Reference <> N'QDOS31041'");
+        var reads = new EfWhatsAppReads(Factory(database));
+        var match = await reads.FindCaseByReferenceAsync("QDOS31041", CancellationToken.None);
+        Assert.NotNull(match);
+        Assert.Equal(target, match.CaseId);
+        Assert.Null(await reads.FindCaseByReferenceAsync("QDOS3104", CancellationToken.None));
     }
 
     [Fact]

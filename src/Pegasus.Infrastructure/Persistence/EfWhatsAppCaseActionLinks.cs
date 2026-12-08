@@ -39,7 +39,8 @@ internal sealed class EfWhatsAppCaseActionLinks(IDbContextFactory<PegasusDbConte
                     link.CaseQueryId,
                     message.FileHash,
                     message.FileSize,
-                    message.IsMediaLocallyCachedOnHost))
+                    message.IsMediaLocallyCachedOnHost,
+                    message.FromMe || message.IsCollisionEngineersSender))
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
     }

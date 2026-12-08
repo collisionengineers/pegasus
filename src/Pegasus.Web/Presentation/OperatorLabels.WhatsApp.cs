@@ -93,10 +93,6 @@ public static partial class OperatorLabels
             "Opened on the Case with channel WhatsApp once the report has been sent. Needs no Case edit lease.";
         public const string CaseCannotTakeFilesFromWhatsApp =
             "Closed, Held, archived and Triage Cases cannot take files from WhatsApp.";
-        public const string ManualChaseNotReadyRefusal =
-            "A manual chase can be recorded only while a case is Not ready.";
-        public const string QueryReportNotSentRefusal =
-            "A query can be opened only once the report is sent.";
         public const string ContactLinkSaved = "Contact link saved.";
         public const string ContactDismissed = "Suggested link dismissed.";
         public const string ContactUnlinked = "Contact link removed.";
@@ -285,9 +281,10 @@ public static partial class OperatorLabels
 
             if (notFound > 0)
             {
-                skips.Add(notFound == 1
-                    ? "1 could not be found"
-                    : string.Create(CultureInfo.InvariantCulture, $"{notFound} could not be found"));
+                var found = outcomes.Where(item => item.Outcome != WhatsAppMarkOutcome.NotFound).ToList();
+                var prefix = found.Count == 0 ? null : MarkOutcomeNotice(decision, found).Text;
+                var missing = CaseLinkErrorText(WhatsAppCaseLinkError.MessageNotFound);
+                return (prefix is null ? missing : $"{prefix} {missing}", true);
             }
 
             if (marked > 0 && skips.Count == 0)

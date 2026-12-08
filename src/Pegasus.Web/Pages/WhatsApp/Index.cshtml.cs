@@ -128,6 +128,11 @@ public sealed class IndexModel(
     public DateTimeOffset? OldestMessageUtc { get; private set; }
     public Guid? OldestMessageId { get; private set; }
     public bool CanManageContacts { get; private set; }
+    public ActionDialogFailure? DialogFailure { get; private set; }
+
+    public sealed record ActionDialogFailure(
+        string Kind, Guid CaseId, string CaseReference, Guid MessageId, string Error,
+        string? Recipient, string? Outcome, string? Content);
 
     public static IReadOnlyList<WhatsAppChatScope> AvailableScopes { get; } =
     [
@@ -281,17 +286,19 @@ public sealed class IndexModel(
 
         var trimmedRef = caseReference?.Trim();
         var ids = (messageIds ?? []).Where(id => id != Guid.Empty).Distinct().ToArray();
-        if (string.IsNullOrWhiteSpace(trimmedRef) || ids.Length == 0)
+        if (string.IsNullOrWhiteSpace(trimmedRef) || ids.Length == 0 || ids.Length > LinkWhatsAppMessagesToCase.MaximumMessages)
         {
             ErrorMessage = OperatorLabels.ActionNotApplied;
             return RedirectToCurrent();
         }
 
-        var searchResult = await searchCases.ExecuteAsync(
-            new(actor, new CaseSearchFilters(Query: trimmedRef, IncludeTriage: true), PageSize: 10),
-            cancellationToken);
-        var matched = searchResult.Items.FirstOrDefault(
-            item => string.Equals(item.Reference, trimmedRef, StringComparison.OrdinalIgnoreCase));
+        if (!await AreSelectedChatMessagesAsync(actor, ids, cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        var matched = await readChats.CaseByReferenceAsync(actor, trimmedRef, cancellationToken);
         if (matched is null)
         {
             ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.CaseNotFound);
@@ -366,6 +373,13 @@ public sealed class IndexModel(
         return RedirectToCurrent();
     }
 
+    private async Task<bool> AreSelectedChatMessagesAsync(ActionActor actor, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        if (ChatId is null || ChatId == Guid.Empty || ids.Count == 0) return false;
+        var found = await readChats.ActionTargetsAsync(actor, ids, cancellationToken);
+        return found.Count == ids.Count && found.All(item => item.ChatId == ChatId);
+    }
+
     public async Task<IActionResult> OnPostMarkMessagesAsync(
         WhatsAppTriageDecision decision,
         Guid[]? messageIds,
@@ -385,6 +399,12 @@ public sealed class IndexModel(
 
         var ids = (messageIds ?? []).Where(id => id != Guid.Empty).Distinct().ToArray();
         if (ids.Length == 0 || ids.Length > MarkWhatsAppMessagesNoCase.MaximumMessages || !Enum.IsDefined(decision))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        if (!await AreSelectedChatMessagesAsync(actor, ids, cancellationToken))
         {
             ErrorMessage = OperatorLabels.ActionNotApplied;
             return RedirectToCurrent();
@@ -441,6 +461,12 @@ public sealed class IndexModel(
 
         var ids = (messageIds ?? []).Where(id => id != Guid.Empty).Distinct().ToArray();
         if (caseId == Guid.Empty || ids.Length == 0 || ids.Length > LinkWhatsAppMessagesToCase.MaximumMessages)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        if (!await AreSelectedChatMessagesAsync(actor, ids, cancellationToken))
         {
             ErrorMessage = OperatorLabels.ActionNotApplied;
             return RedirectToCurrent();
@@ -584,6 +610,13 @@ public sealed class IndexModel(
         if (stoppedByLease && leaseStopException is not null)
         {
             var leaseReason = await DescribeCaseLeaseConflictAsync(caseId, caseRef, actor, leaseStopException, cancellationToken);
+            if (leaseStopException is CaseVersionConflictException)
+            {
+                var prefix = filedCount > 0 ? OperatorLabels.WhatsApp.FileToCaseOutcomeNotice(caseRef, outcomes).Text + " " : string.Empty;
+                return await RespondWithNoticeAsync(
+                    isError: filedCount == 0, isWarning: filedCount > 0, prefix + leaseReason,
+                    retryCaseId: null, retryIds: [], cancellationToken);
+            }
             if (filedCount == 0)
             {
                 return await RespondWithNoticeAsync(
@@ -641,6 +674,21 @@ public sealed class IndexModel(
         return RedirectToCurrent();
     }
 
+    private async Task<IActionResult> ShowActionFailureAsync(
+        string kind, Guid caseId, string? caseReference, Guid messageId, string error,
+        string? recipient, string? outcome, string? content, CancellationToken cancellationToken)
+    {
+        DialogFailure = new(kind, caseId, caseReference ?? string.Empty, messageId, error, recipient, outcome, content);
+        var page = await OnGetAsync(cancellationToken);
+        if (DialogFailure is { CaseReference.Length: 0 } failure)
+        {
+            var reference = ChronologicalMessages.SelectMany(item => item.Message.Cases)
+                .FirstOrDefault(item => item.CaseId == caseId)?.CaseReference;
+            DialogFailure = failure with { CaseReference = reference ?? string.Empty };
+        }
+        return page;
+    }
+
     public async Task<IActionResult> OnPostRecordChaseAsync(
         Guid caseId,
         Guid messageId,
@@ -674,33 +722,33 @@ public sealed class IndexModel(
             return RedirectToCurrent();
         }
 
+        if (!await AreSelectedChatMessagesAsync(actor, [messageId], cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
         var workflow = await caseWorkflows.GetAsync(caseId, cancellationToken);
         if (workflow is null)
         {
-            ErrorMessage = await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
-                ? OperatorLabels.WhatsApp.ManualChaseNotReadyRefusal
+            var error = await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
+                ? OperatorLabels.ActionNotApplied
                 : OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.CaseNotFound);
-            return RedirectToCurrent();
+            return await ShowActionFailureAsync("chase", caseId, null, messageId, error, targetParty, outcome, note, cancellationToken);
         }
 
         var caseRef = workflow.Identity.Reference;
-        if (workflow.State != CaseLifecycleState.NotReady)
-        {
-            ErrorMessage = OperatorLabels.WhatsApp.ManualChaseNotReadyRefusal;
-            return RedirectToCurrent();
-        }
-
         var existingLink = await caseActionLinks.ReadAsync(caseId, messageId, cancellationToken);
         if (existingLink is null)
         {
-            ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.LinkNotFound);
-            return RedirectToCurrent();
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId,
+                OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.LinkNotFound), targetParty, outcome, note, cancellationToken);
         }
 
         if (existingLink.CaseManualChaseId is not null)
         {
-            ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.AlreadyRecorded);
-            return RedirectToCurrent();
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId,
+                OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.AlreadyRecorded), targetParty, outcome, note, cancellationToken);
         }
 
         var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
@@ -736,15 +784,17 @@ public sealed class IndexModel(
         }
         catch (WhatsAppCaseLinkException ex)
         {
-            ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error);
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId,
+                OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error), targetParty, outcome, note, cancellationToken);
         }
         catch (Exception ex) when (ex is CaseEditLeaseConflictException or CaseEditLeaseExpiredException or CaseVersionConflictException)
         {
-            ErrorMessage = await DescribeCaseLeaseConflictAsync(caseId, caseRef, actor, ex, cancellationToken);
+            var error = await DescribeCaseLeaseConflictAsync(caseId, caseRef, actor, ex, cancellationToken);
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId, error, targetParty, outcome, note, cancellationToken);
         }
         catch (InvalidOperationException ex) when (IsKnownManualChaseRefusal(ex.Message))
         {
-            ErrorMessage = ex.Message;
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId, ex.Message, targetParty, outcome, note, cancellationToken);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException)
         {
@@ -786,13 +836,19 @@ public sealed class IndexModel(
             return RedirectToCurrent();
         }
 
+        if (!await AreSelectedChatMessagesAsync(actor, [messageId], cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
         var workflow = await caseWorkflows.GetAsync(caseId, cancellationToken);
         if (workflow is null)
         {
-            ErrorMessage = await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
-                ? OperatorLabels.WhatsApp.QueryReportNotSentRefusal
+            var error = await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
+                ? OperatorLabels.ActionNotApplied
                 : OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.CaseNotFound);
-            return RedirectToCurrent();
+            return await ShowActionFailureAsync("query", caseId, null, messageId, error, null, null, details, cancellationToken);
         }
 
         var caseRef = workflow.Identity.Reference;
@@ -807,12 +863,13 @@ public sealed class IndexModel(
         }
         catch (WhatsAppCaseLinkException ex)
         {
-            ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error);
+            return await ShowActionFailureAsync("query", caseId, caseRef, messageId,
+                OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error), null, null, details, cancellationToken);
         }
         catch (InvalidOperationException ex) when (string.Equals(
-            ex.Message, OperatorLabels.WhatsApp.QueryReportNotSentRefusal, StringComparison.Ordinal))
+            ex.Message, CaseQueryRules.ReportNotSentRefusal, StringComparison.Ordinal))
         {
-            ErrorMessage = OperatorLabels.WhatsApp.QueryReportNotSentRefusal;
+            return await ShowActionFailureAsync("query", caseId, caseRef, messageId, ex.Message, null, null, details, cancellationToken);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException)
         {
@@ -1361,13 +1418,13 @@ public sealed class IndexModel(
             return OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited(caseReference, "another member of staff");
         }
 
-        return OperatorLabels.ActionNotApplied;
+        return Pegasus.Web.Pages.Cases.CaseMutationPageModel.ClaimLeaseFailureMessage(exception);
     }
 
     private static bool IsKnownManualChaseRefusal(string message) =>
-        string.Equals(message, OperatorLabels.WhatsApp.ManualChaseNotReadyRefusal, StringComparison.Ordinal)
-        || string.Equals(message, "The case has no due work to chase.", StringComparison.Ordinal)
-        || string.Equals(message, "Only scheduled due work can be chased.", StringComparison.Ordinal);
+        string.Equals(message, RecordManualCaseChase.NotReadyRefusal, StringComparison.Ordinal)
+        || string.Equals(message, RecordManualCaseChase.NoDueWorkRefusal, StringComparison.Ordinal)
+        || string.Equals(message, RecordManualCaseChase.NotScheduledRefusal, StringComparison.Ordinal);
 
     private static IReadOnlyList<Guid> ParseRetryIds(string? raw)
     {
@@ -1397,13 +1454,8 @@ public sealed class IndexModel(
             .Select(chip => chip.CaseId)
             .Distinct()
             .ToList();
-        var map = new Dictionary<Guid, CaseWorkflowRecord?>(distinctCaseIds.Count);
-        foreach (var cid in distinctCaseIds)
-        {
-            map[cid] = await caseWorkflows.GetAsync(cid, cancellationToken);
-        }
-
-        return map;
+        var found = await caseWorkflows.GetManyAsync(distinctCaseIds, cancellationToken);
+        return found.ToDictionary(item => item.Key, item => (CaseWorkflowRecord?)item.Value);
     }
 
     public string? SerializeFileMeta(
@@ -1492,6 +1544,12 @@ public sealed class IndexModel(
 
         return JsonSerializer.Serialize(new { cases, files });
     }
+
+    public bool CanRecordChase(Guid caseId) =>
+        LinkedCaseWorkflows.GetValueOrDefault(caseId) is { Archive: null, State: CaseLifecycleState.NotReady, DueWork.State: CaseDueWorkState.Scheduled };
+
+    public bool CanOpenQuery(Guid caseId) =>
+        LinkedCaseWorkflows.GetValueOrDefault(caseId) is { } workflow && CaseQueryRules.CanOpen(workflow);
 
     public string SerializeChaseCaseTargets(IEnumerable<WhatsAppCaseChip> chips) =>
         JsonSerializer.Serialize(
