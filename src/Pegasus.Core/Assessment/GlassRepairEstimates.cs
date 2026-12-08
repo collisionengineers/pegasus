@@ -711,6 +711,9 @@ public interface IGlassRepairEstimateSessionStore
     Task<GlassRepairEstimateSessionMaterial?> GetAsync(Guid sessionId, CancellationToken cancellationToken);
     Task<GlassRepairEstimateSessionCreation> CreateAsync(
         GlassRepairEstimateSessionMaterial material, CancellationToken cancellationToken);
+    /// <summary>Creates a staff launch and ends other engineers' waits on its Case atomically.</summary>
+    Task<GlassRepairEstimateSessionCreation> CreateStaffLaunchAsync(
+        GlassRepairEstimateSessionMaterial material, ActionActor actor, CancellationToken cancellationToken);
     Task SaveAsync(GlassRepairEstimateSessionMaterial material, long expectedVersion,
         CancellationToken cancellationToken);
     Task<GlassRepairEstimateSession> CloseAsync(
@@ -727,9 +730,6 @@ public interface IGlassRepairEstimateSessionStore
     /// </summary>
     Task<GlassRepairEstimateSession?> FindAutomationActSessionAsync(
         Guid caseId, Guid pegasusUserId, string operationKey, CancellationToken cancellationToken);
-
-    /// <summary>Ends other engineers' waiting returns on this Case before a launch.</summary>
-    Task SupersedeWaitingForCaseAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken);
 
     /// <summary>
     /// Ends every other staff member's live session on a stock vehicle of

@@ -306,8 +306,16 @@ public sealed class EfGlassRepairEstimateSessionStore(
         return entity is null ? null : ToMaterial(entity);
     }
 
-    public async Task<GlassRepairEstimateSessionCreation> CreateAsync(
-        GlassRepairEstimateSessionMaterial material, CancellationToken cancellationToken)
+    public Task<GlassRepairEstimateSessionCreation> CreateAsync(
+        GlassRepairEstimateSessionMaterial material, CancellationToken cancellationToken) =>
+        CreateAsync(material, null, cancellationToken);
+
+    public Task<GlassRepairEstimateSessionCreation> CreateStaffLaunchAsync(
+        GlassRepairEstimateSessionMaterial material, ActionActor actor, CancellationToken cancellationToken) =>
+        CreateAsync(material, actor ?? throw new ArgumentNullException(nameof(actor)), cancellationToken);
+
+    private async Task<GlassRepairEstimateSessionCreation> CreateAsync(
+        GlassRepairEstimateSessionMaterial material, ActionActor? actor, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(material);
         var session = material.Session;
@@ -363,7 +371,34 @@ public sealed class EfGlassRepairEstimateSessionStore(
         try
         {
             await context.SaveChangesAsync(cancellationToken);
+            if (actor is not null)
+            {
+                var own = Guid.TryParse(actor.SubjectId, out var staffId) ? staffId : Guid.Empty;
+                var waiting = await context.Set<GlassRepairEstimateSessionEntity>()
+                    .Where(item => item.CaseId == session.CaseId
+                        && item.State == GlassRepairEstimateSessionState.AwaitingGlass
+                        && item.UserId != own)
+                    .ToListAsync(cancellationToken);
+                foreach (var prior in waiting)
+                {
+                    var previousState = prior.State;
+                    prior.State = GlassRepairEstimateSessionState.Cancelled;
+                    prior.ActiveAccountKey = null;
+                    prior.LastError = null;
+                    prior.Version++;
+                    prior.UpdatedAtUtc = now;
+                    AddHistory(context, prior, previousState, prior.State, now, actor,
+                        "The Glass's estimate was reopened by the staff member holding the Case.");
+                }
+                await context.SaveChangesAsync(cancellationToken);
+            }
             await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new GlassRepairEstimateSessionConflictException(
+                GlassRepairEstimateSessionConflict.Version, session.Id,
+                "A Glass's session on this estimate changed before it could be ended.");
         }
         catch (DbUpdateException exception) when (IsUniqueViolation(exception))
         {
@@ -686,47 +721,6 @@ public sealed class EfGlassRepairEstimateSessionStore(
         return ToSession(entity);
     }
 
-    public async Task SupersedeWaitingForCaseAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(actor);
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        var own = Guid.TryParse(actor.SubjectId, out var staffId) ? staffId : Guid.Empty;
-        var waiting = await context.Set<GlassRepairEstimateSessionEntity>()
-            .Where(item => item.CaseId == caseId
-                && item.State == GlassRepairEstimateSessionState.AwaitingGlass
-                && item.UserId != own)
-            .ToListAsync(cancellationToken);
-        if (waiting.Count == 0)
-        {
-            return;
-        }
-
-        var now = timeProvider.GetUtcNow();
-        foreach (var entity in waiting)
-        {
-            var previousState = entity.State;
-            entity.State = GlassRepairEstimateSessionState.Cancelled;
-            entity.ActiveAccountKey = null;
-            entity.LastError = null;
-            entity.Version++;
-            entity.UpdatedAtUtc = now;
-            AddHistory(context, entity, previousState, entity.State, now, actor,
-                "The Glass's estimate was reopened by the staff member holding the Case.");
-        }
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            throw new GlassRepairEstimateSessionConflictException(
-                GlassRepairEstimateSessionConflict.Version, waiting[0].Id,
-                "A Glass's session on this estimate changed before it could be ended.");
-        }
-    }
-
     public async Task SupersedeAsync(
         Guid caseId, string providerVehicleId, ActionActor actor, CancellationToken cancellationToken)
     {
@@ -739,7 +733,7 @@ public sealed class EfGlassRepairEstimateSessionStore(
         var own = Guid.TryParse(actor.SubjectId, out var staffId) ? staffId : Guid.Empty;
         var live = await context.Set<GlassRepairEstimateSessionEntity>()
             .Where(item => item.CaseId == caseId
-                && (item.ActiveAccountKey != null || item.State == GlassRepairEstimateSessionState.AwaitingGlass)
+                && item.ActiveAccountKey != null
                 && (item.UserId != own || item.OwnerKind == GlassSessionOwner.Automation)
                 && item.ProviderVehicleId == providerVehicleId)
             .ToListAsync(cancellationToken);

@@ -182,8 +182,6 @@ public sealed partial class GlassRepairEstimateGateway(
             request.Actor, request.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
         var credential = await AccountForAsync(request.Actor, null, cancellationToken);
 
-        await store.SupersedeWaitingForCaseAsync(request.CaseId, request.Actor, cancellationToken);
-
         // The spec on the screen may belong to a Glass's estimate already: the
         // launch then reopens that estimate on its stock vehicle instead of
         // making another (operator, 6 October 2026). Whoever holds the Case
@@ -266,8 +264,8 @@ public sealed partial class GlassRepairEstimateGateway(
             Build = build,
         };
 
-        var creation = await store.CreateAsync(
-            new(prepared, Protect(provider), digest, null), cancellationToken);
+        var creation = await store.CreateStaffLaunchAsync(
+            new(prepared, Protect(provider), digest, null), request.Actor, cancellationToken);
         // The store says whether this call created the session. A replay of the
         // same operation key names the launch that already happened, whatever
         // id it carries: running the provider stages again would start a second

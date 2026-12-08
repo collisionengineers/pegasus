@@ -1451,6 +1451,39 @@ public sealed partial class GlassRepairEstimateGatewayTests
             (await database.Store.GetAsync(elsewhere.Session.Id, default))!.Session.State);
     }
 
+    [Fact]
+    [Trait("Category", "SqlServer")]
+    public async Task AColleagueRefusedForABusyAccountLeavesTheWaitAlone()
+    {
+        await using var database = await GlassRepairEstimatePersistenceTests.Harness.CreateAsync();
+        var harness = Harness.Create(store: database.NewStore(), caseId: database.CaseId,
+            engineerId: database.UserId, otherEngineerId: database.OtherUserId);
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, "<div>not ready</div>"));
+        var waiting = await harness.CompleteAsync(session);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        await database.Store.CreateAsync(database.Material(
+            GlassAccountKey.Of("b.engineer"), GlassRepairEstimateSessionState.Active, "busy-other-case",
+            caseId: database.OtherCaseId, userId: database.OtherUserId), default);
+
+        var refusal = await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
+            harness.LaunchAsync(actor: harness.OtherEngineer, operationKey: "refused-colleague-launch"));
+
+        Assert.Equal(GlassRepairEstimateSessionConflict.ActiveAccount, refusal.Conflict);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass,
+            (await database.Store.GetAsync(waiting.Id, default))!.Session.State);
+
+        // A competing launch can occupy the account after the gateway's read;
+        // the store's unique index must refuse without committing cancellation.
+        await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
+            database.Store.CreateStaffLaunchAsync(database.Material(
+                GlassAccountKey.Of("b.engineer"), GlassRepairEstimateSessionState.Prepared, "racing-launch",
+                userId: database.OtherUserId), harness.OtherEngineer, default));
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass,
+            (await database.Store.GetAsync(waiting.Id, default))!.Session.State);
+    }
+
     /// <summary>
     /// What the gateway reconciles a sheet by is what its heading prints: the
     /// plate, the national code and, when the line is printed, the mileage. A
@@ -4400,6 +4433,17 @@ public sealed partial class GlassRepairEstimateGatewayTests
             return Task.FromResult(new GlassRepairEstimateSessionCreation(stored, Created: true));
         }
 
+        public async Task<GlassRepairEstimateSessionCreation> CreateStaffLaunchAsync(
+            GlassRepairEstimateSessionMaterial material, ActionActor actor, CancellationToken cancellationToken)
+        {
+            var creation = await CreateAsync(material, cancellationToken);
+            if (creation.Created)
+            {
+                await SupersedeWaitingForCaseAsync(material.Session.CaseId, actor, cancellationToken);
+            }
+            return creation;
+        }
+
         public Task SaveAsync(
             GlassRepairEstimateSessionMaterial material, long expectedVersion, CancellationToken cancellationToken)
         {
@@ -4462,7 +4506,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             return Sessions[request.SessionId].Session;
         }
 
-        public Task SupersedeWaitingForCaseAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken)
+        private Task SupersedeWaitingForCaseAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken)
         {
             var waiting = Sessions.Values.Where(item => item.Session.CaseId == caseId
                 && item.Session.State == GlassRepairEstimateSessionState.AwaitingGlass
@@ -4551,8 +4595,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
             Guid caseId, Guid pegasusUserId, string operationKey, CancellationToken cancellationToken) =>
             inner.FindAutomationActSessionAsync(caseId, pegasusUserId, operationKey, cancellationToken);
 
-        public Task SupersedeWaitingForCaseAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken) =>
-            inner.SupersedeWaitingForCaseAsync(caseId, actor, cancellationToken);
+        public Task<GlassRepairEstimateSessionCreation> CreateStaffLaunchAsync(
+            GlassRepairEstimateSessionMaterial material, ActionActor actor, CancellationToken cancellationToken) =>
+            inner.CreateStaffLaunchAsync(material, actor, cancellationToken);
 
         public Task SupersedeAsync(
             Guid caseId, string providerVehicleId, ActionActor actor, CancellationToken cancellationToken) =>
