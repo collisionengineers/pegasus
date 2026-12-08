@@ -712,7 +712,7 @@ describe("WhatsApp classifier tools", () => {
     assert.ok(messageRow.body !== null && messageRow.body.startsWith("START_BODY") && messageRow.body.endsWith("…"));
     assert.ok(messageRow.caption !== null && messageRow.caption.startsWith("START_UTF8") && messageRow.caption.includes("£—🚗") && messageRow.caption.endsWith("…"));
     assert.ok(messageRow.quotedBody !== null && messageRow.quotedBody.startsWith("START_QUOTED") && messageRow.quotedBody.endsWith("…"));
-    assert.ok(messageRow.pdfText !== null && messageRow.pdfText.startsWith("START_PDF") && messageRow.pdfText.endsWith("…"));
+    assert.ok(typeof messageRow.pdfText === "string" && messageRow.pdfText.startsWith("START_PDF") && messageRow.pdfText.endsWith("…"));
     // No broken surrogate pairs in clipped 4-byte emoji caption.
     assert.equal(messageRow.caption.includes("\uFFFD"), false);
 
@@ -798,5 +798,40 @@ describe("WhatsApp classifier tools", () => {
     });
     assert.equal(link100.isError, false);
     assert.equal(metaSetup.pegasus.writes.length, 1);
+
+    // 3) Unrepresentable oversized non-text payload (e.g. huge registrations array exceeding
+    //    ReadWindowMaxResponseChars even with zero text) returns a short explicit evidence_unavailable error.
+    const unrepresentableId = "90000000-0000-4000-8000-000000000201";
+    const hugeRegs = Array.from({ length: 2000 }, (_, i) => `AB${String(i).padStart(4, "0")}CD`);
+    const unrepresentableFixture: ReplayFixture = {
+      schemaVersion: 1,
+      source: base.source,
+      cases: base.cases,
+      windows: [
+        {
+          ...baseW01,
+          windowId: "W-OVF-UNREP",
+          targetMessageIds: [unrepresentableId],
+          candidateCases: [],
+          messages: [
+            {
+              ...baseMsg,
+              messageId: unrepresentableId,
+              body: null,
+              caption: null,
+              quotedBody: null,
+              registrations: hugeRegs,
+              isTarget: true,
+            },
+          ],
+          adjudication: { status: "unadjudicated" },
+        },
+      ],
+    };
+    const unrepSetup = await setupTools({ fixture: unrepresentableFixture });
+    const unrepRes = await unrepSetup.call("read_window", { windowId: "W-OVF-UNREP" });
+    assert.equal(unrepRes.isError, true);
+    assert.match(unrepRes.text, /evidence is unavailable/i);
+    assert.ok(Buffer.byteLength(unrepRes.text, "utf8") <= ReadWindowMaxResponseChars);
   });
 });

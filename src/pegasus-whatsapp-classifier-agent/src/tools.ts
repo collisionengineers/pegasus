@@ -309,6 +309,17 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         );
       }
 
+      const responseBytes = Buffer.byteLength(selectedPage.serialized, "utf8");
+      if (responseBytes > ReadWindowMaxResponseChars) {
+        const msg = `Window '${args.windowId}' evidence is unavailable: serialized page ${pageIndex} (${responseBytes} UTF-8 bytes) exceeds the ${ReadWindowMaxResponseChars}-byte read_window limit.`;
+        const affectedTargets = selectedPage.payload.summary.targetMessageIds.length > 0
+          ? selectedPage.payload.summary.targetMessageIds
+          : assigned.targetMessageIds;
+        recordRefusal(args.windowId, affectedTargets, "read_window", "evidence_unavailable", msg, true);
+        log("read_window failed", { windowId: args.windowId, pageIndex, responseBytes, error: msg, abstain: true });
+        return text(msg, true);
+      }
+
       log("read_window", {
         windowId: args.windowId,
         targets: snapshot.detail.summary.targetMessageIds.length,
@@ -319,7 +330,7 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         startIndex: selectedPage.payload.page.startIndex,
         endIndex: selectedPage.payload.page.endIndex,
         hasMore: selectedPage.payload.page.hasMore,
-        responseBytes: Buffer.byteLength(selectedPage.serialized, "utf8"),
+        responseBytes,
         candidateCases: selectedPage.payload.candidateCases.length,
       });
       return text(selectedPage.serialized);
