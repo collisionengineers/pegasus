@@ -2308,6 +2308,151 @@ public sealed class ImageIntakePersistenceTests
     }
 
     /// <summary>
+    /// A record whose chat cannot be read neither waits nor starves the batch:
+    /// each pairs into the one Case carrying its plate and leaves the pending
+    /// list, so an eligible record registered behind a full batch is reached on
+    /// a later pass. A staff-chosen Case already linked is completed through the
+    /// real link, which runs the same pairing.
+    /// </summary>
+    [Fact]
+    public async Task ARecordWhoseChatCannotBeReadNeitherWaitsNorStarvesTheBatchAndAStaffChosenCaseIsCompleted()
+    {
+        const string chat = "447700900161@s.whatsapp.net";
+        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var actor = StaffActor();
+        var plates = new[] { "ST34UVW", "ST34UWX", "ST34UVY", "ST34UVZ" };
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+
+        // Four records whose first message was never kept, registered before the rest.
+        var unreadable = new Guid[plates.Length];
+        for (var index = 0; index < plates.Length; index++)
+        {
+            unreadable[index] = await UploadImageAsync(factory, client);
+            await RegisterAsync(services, unreadable[index], plates[index], $"whatsapp-unreadable-{index}");
+        }
+
+        var behindReceipt = await UploadImageAsync(factory, client);
+        await RegisterAsync(services, behindReceipt, "ST34UVA", "whatsapp-behind");
+        var staffReceipt = await UploadImageAsync(factory, client);
+        await RegisterAsync(services, staffReceipt, "ST34UVB", "whatsapp-staff");
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, at,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
+                null,
+                [new WhatsAppChatInput(chat, "A garage", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
+                null,
+                [Message("m-behind", chat, at, "Sam")],
+                null, null, null),
+            WhatsAppOwnNumbers.None,
+            at,
+            CancellationToken.None);
+        string behindToken;
+        Guid chatId;
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            behindToken = WhatsAppBurstIntake.GroupToken(await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "m-behind")
+                .Select(message => message.Id)
+                .SingleAsync());
+            chatId = await context.Set<WhatsAppChatEntity>()
+                .Where(item => item.ChatJid == chat)
+                .Select(item => item.Id)
+                .SingleAsync();
+            foreach (var receiptId in unreadable.Append(staffReceipt))
+            {
+                // No message ever carried this token: the chat cannot be read.
+                var token = WhatsAppBurstIntake.GroupToken(Guid.NewGuid());
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {receiptId}");
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE OriginReceiptId = {receiptId}");
+            }
+
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {behindToken} WHERE Id = {behindReceipt}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {behindToken} WHERE OriginReceiptId = {behindReceipt}");
+        }
+
+        // Each unreadable record's plate is carried by one Case of another Principal;
+        // the record behind the batch comes from a chat confirmed to a Principal
+        // whose own Case carries its plate.
+        for (var index = 0; index < plates.Length; index++)
+        {
+            var origin = await UploadCaseOriginAsync(factory, client, $"AUTO-LINK-8{index}");
+            await SeedCaseAsync(
+                services, origin, $"IMG2608{index}", nameof(CaseLifecycleState.Review), plates[index], CreatedAfterRegistration);
+        }
+
+        var behindOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-84");
+        var behindCase = await SeedCaseAsync(
+            services, behindOrigin, "IMG26084", nameof(CaseLifecycleState.Review), "ST34UVA", CreatedAfterRegistration);
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var principalId = await context.Cases.Where(item => item.Id == behindCase).Select(item => item.PrincipalId).SingleAsync();
+            var organizationId = await context.Principals.Where(item => item.Id == principalId).Select(item => item.OrganizationId).SingleAsync();
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(), ChatId = chatId, OrganizationId = organizationId,
+                State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
+                CreatedAtUtc = at, OperationKey = "whatsapp-behind-" + behindReceipt.ToString("N"), Version = 1
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+
+        // A full batch of two: the unreadable records leave the pending list as they
+        // pair, so the record behind them is reached on the third pass.
+        Assert.Equal(new ImageIntakePairingResult(2, 2, 0), await pairing.ReconcileAsync(2, CancellationToken.None));
+        Assert.Equal(new ImageIntakePairingResult(2, 2, 0), await pairing.ReconcileAsync(2, CancellationToken.None));
+        Assert.Equal(new ImageIntakePairingResult(1, 1, 0), await pairing.ReconcileAsync(2, CancellationToken.None));
+        Assert.Equal(new ImageIntakePairingResult(0, 0, 0), await pairing.ReconcileAsync(2, CancellationToken.None));
+        foreach (var receiptId in unreadable)
+        {
+            var merged = (await store.GetByOriginReceiptAsync(receiptId, CancellationToken.None))!;
+            Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
+            Assert.Null(merged.Record.PrincipalId);
+        }
+
+        var behind = (await store.GetByOriginReceiptAsync(behindReceipt, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, behind.State);
+        Assert.Equal(behindCase, behind.MergedIntoCaseId);
+
+        // A staff-chosen Case that carries another plate, linked through the real
+        // link: the pairing the link runs completes the merge although the record's
+        // chat cannot be read.
+        var staffOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-85");
+        var staffCase = await SeedCaseAsync(
+            services, staffOrigin, "IMG26085", nameof(CaseLifecycleState.Review), "ST34UVC", CreatedAfterRegistration);
+        var lease = await ClaimLeaseAsync(factory.Services, staffCase, actor, "claim-staff-lease");
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>().GetAsync(staffReceipt, CancellationToken.None);
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(
+                staffReceipt,
+                staffCase,
+                receipt!.Version,
+                0,
+                lease.Token,
+                actor,
+                "link-staff-case",
+                "Staff chose this Case for the photographs."),
+            CancellationToken.None);
+
+        var completed = (await store.GetByOriginReceiptAsync(staffReceipt, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, completed.State);
+        Assert.Equal(staffCase, completed.MergedIntoCaseId);
+        Assert.Null(completed.Record.PrincipalId);
+    }
+
+    /// <summary>
     /// A corrected registration is recorded in the record's history under the
     /// same Image reference, and the registration that was first read still
     /// answers: a replay of the original registration returns the record and
