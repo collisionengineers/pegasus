@@ -1770,6 +1770,8 @@ public sealed class WhatsAppPagesWebTests
         Assert.DoesNotContain(OperatorLabels.WhatsApp.StartEditingToFileMedia, bar, StringComparison.Ordinal);
         Assert.Contains("data-wa-ready-count", bar, StringComparison.Ordinal);
         Assert.Contains($"data-wa-ready-none=\"{OperatorLabels.WhatsApp.NoSelectedMessageReadyToFile}\"", bar, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-ready-one=\"{OperatorLabels.WhatsApp.ReadyFilesSelectionSingleTemplate}\"", bar, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-ready-many=\"{OperatorLabels.WhatsApp.ReadyFilesSelectionPluralTemplate}\"", bar, StringComparison.Ordinal);
         Assert.Contains($">{OperatorLabels.WhatsApp.NoSelectedMessageReadyToFile}</span>", bar, StringComparison.Ordinal);
         Assert.True(bar.IndexOf("Link to Case", StringComparison.Ordinal) < bar.IndexOf("fileReadyMedia", StringComparison.Ordinal));
         Assert.Contains($"name=\"expectedVersion\" value=\"{version}\"", bar, StringComparison.Ordinal);
@@ -2274,13 +2276,97 @@ public sealed class WhatsAppPagesWebTests
         var html = await page.Content.ReadAsStringAsync();
         Assert.Contains("data-case-warning", html, StringComparison.Ordinal);
         Assert.Contains(
-            $"Linked 3 messages to this Case. 2 files filed to Images. 1 file was not filed: missing-blob.jpg ({OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile)}).",
+            "Linked 3 messages to this Case. 2 files filed to Images. 1 file was not filed: missing-blob.jpg (This message has no kept file to file to the Case).",
             html,
             StringComparison.Ordinal);
         Assert.DoesNotContain(OperatorLabels.WhatsApp.EditLeaseRequiredNotice, html, StringComparison.Ordinal);
         var reclaimed = Regex.Match(html, """name="editLeaseToken"\s+value="([^"]+)""");
         Assert.True(reclaimed.Success, "A filing refusal keeps the edit session rather than ending it like a lost lease.");
         Assert.NotEqual(leaseToken, reclaimed.Groups[1].Value);
+    }
+
+    [Fact]
+    public async Task LinkingWithTheChoiceRendersLargeOutcomeInPlaceWithoutCookieBloat()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (inspectionId, _, _, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+
+        var messageIds = new List<Guid>(100);
+        var fileNames = new List<string>(100);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(10);
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.ChatJid == BusinessChatJid);
+            for (var index = 0; index < 100; index++)
+            {
+                var id = Guid.NewGuid();
+                var fileName = $"{index:D3}-{new string('a', 270)}.jpg";
+                messageIds.Add(id);
+                fileNames.Add(fileName);
+                context.Add(new RetainedWhatsAppMessageEntity
+                {
+                    Id = id,
+                    ChatId = chat.Id,
+                    ProviderMessageId = $"wa-large-{index:D3}",
+                    FromMe = false,
+                    SenderDisplayName = "Chloe Norris",
+                    TimestampUtc = now.AddSeconds(index),
+                    MessageType = "image",
+                    FileName = fileName,
+                    MimeType = "image/jpeg",
+                    FileSize = 1024,
+                    FileHash = $"{index:X64}",
+                    IsMediaLocallyCachedOnHost = false,
+                    TriageDisposition = "Undecided",
+                    RetainedAtUtc = now,
+                    UpdatedAtUtc = now
+                });
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        var (leaseToken, version) = await ClaimLeaseAsync(factory.Services, inspectionId, "wa-choice-large-lease");
+        var antiforgery = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        var fields = new List<KeyValuePair<string, string>>(105)
+        {
+            new("__RequestVerificationToken", antiforgery),
+            new("operationKey", "wa-choice-large-100"),
+            new("fileReadyMedia", "true"),
+            new("expectedVersion", version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            new("editLeaseToken", leaseToken)
+        };
+        foreach (var messageId in messageIds)
+        {
+            fields.Add(new("messageIds", messageId.ToString("D")));
+        }
+
+        using var response = await client.PostAsync(
+            $"/Cases/{inspectionId:D}?handler=LinkWhatsApp",
+            new FormUrlEncodedContent(fields));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var setCookieBytes = response.Headers.TryGetValues("Set-Cookie", out var setCookies)
+            ? setCookies.Sum(value => System.Text.Encoding.UTF8.GetByteCount(value))
+            : 0;
+        Assert.True(setCookieBytes < 4096, $"Large outcome must render in-request without bloating cookies; got {setCookieBytes} bytes.");
+
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("data-case-warning", html, StringComparison.Ordinal);
+        Assert.Contains("Linked 100 messages to this Case. 100 files were not filed: ", html, StringComparison.Ordinal);
+        foreach (var fileName in fileNames)
+        {
+            Assert.Contains($"{fileName} (Not on office PC)", html, StringComparison.Ordinal);
+        }
+
+        // Subsequent navigation stays healthy because no giant warning was written into cookies.
+        using var followUp = await client.GetAsync($"/Cases/{inspectionId:D}?section=files");
+        followUp.EnsureSuccessStatusCode();
+        var followUpHtml = await followUp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("data-case-warning", followUpHtml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2323,7 +2409,7 @@ public sealed class WhatsAppPagesWebTests
             Stop: WhatsAppFilingStop.None));
         Assert.True(multiUnfiledWarn);
         Assert.Equal(
-            $"Linked 4 messages to this Case. 4 files were not filed: File (Waiting for upload), clip.mp4 (Not collected (video)), voice.ogg (Audio not collected), gone.jpg ({OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile)}).",
+            "Linked 4 messages to this Case. 4 files were not filed: File (Waiting for upload), clip.mp4 (Not collected (video)), voice.ogg (Audio not collected), gone.jpg (This message has no kept file to file to the Case).",
             multiUnfiledText);
 
         var (singleDocText, singleDocWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
@@ -2345,6 +2431,31 @@ public sealed class WhatsAppPagesWebTests
             Stop: WhatsAppFilingStop.None));
         Assert.False(nothingReadyWarn);
         Assert.Equal("Linked 2 messages to this Case. No selected message had a file ready to file.", nothingReadyText);
+
+        // An all-AlreadyFiled retry has files and nothing newly filed: returns linked-count only (never "No selected message had a file ready to file.").
+        var (retryWithTargetText, retryWithTargetWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
+            Linked: 0,
+            AlreadyLinked: 2,
+            Files:
+            [
+                new(id1, WhatsAppReadyFileState.AlreadyFiled, WhatsAppFileTarget.Image, Guid.NewGuid(), null, "front.jpg"),
+                new(id2, WhatsAppReadyFileState.AlreadyFiled, WhatsAppFileTarget.Document, Guid.NewGuid(), null, "estimate.pdf")
+            ],
+            Stop: WhatsAppFilingStop.None));
+        Assert.False(retryWithTargetWarn);
+        Assert.Equal("Linked 0 messages to this Case.", retryWithTargetText);
+
+        var (retryWithoutTargetText, retryWithoutTargetWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
+            Linked: 0,
+            AlreadyLinked: 2,
+            Files:
+            [
+                new(id1, WhatsAppReadyFileState.AlreadyFiled, null, Guid.NewGuid(), null, "front.jpg"),
+                new(id2, WhatsAppReadyFileState.AlreadyFiled, null, Guid.NewGuid(), null, "estimate.pdf")
+            ],
+            Stop: WhatsAppFilingStop.None));
+        Assert.False(retryWithoutTargetWarn);
+        Assert.Equal("Linked 0 messages to this Case.", retryWithoutTargetText);
 
         var (endedText, endedWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
             Linked: 1,

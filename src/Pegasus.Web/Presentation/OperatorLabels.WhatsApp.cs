@@ -68,6 +68,8 @@ public static partial class OperatorLabels
         public const string FileToCase = "File to Case";
         public const string FileReadyMediaToCase = "File ready media to Case";
         public const string StartEditingToFileMedia = "Start editing the Case to file media";
+        public const string ReadyFilesSelectionSingleTemplate = "Files ready to file on {ready} of {selected} selected message.";
+        public const string ReadyFilesSelectionPluralTemplate = "Files ready to file on {ready} of {selected} selected messages.";
         public const string NoSelectedMessageReadyToFile = "No selected message has a file ready to file.";
         public const string NoSelectedMessageHadReadyFile = "No selected message had a file ready to file.";
         public const string UnnamedFile = "File";
@@ -433,12 +435,23 @@ public static partial class OperatorLabels
             return string.Create(CultureInfo.InvariantCulture, $"{mb:0.0} MB");
         }
 
-        public static string ReadyFilesSelectionLine(int readyCount, int selectedCount) =>
-            readyCount > 0
-                ? string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Files ready to file on {readyCount} of {selectedCount} selected {(selectedCount == 1 ? "message" : "messages")}.")
-                : NoSelectedMessageReadyToFile;
+        public static string ReadyFilesSelectionLine(int readyCount, int selectedCount)
+        {
+            if (readyCount <= 0)
+            {
+                return NoSelectedMessageReadyToFile;
+            }
+
+            var template = selectedCount == 1
+                ? ReadyFilesSelectionSingleTemplate
+                : ReadyFilesSelectionPluralTemplate;
+            return template
+                .Replace("{ready}", readyCount.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                .Replace("{selected}", selectedCount.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+
+        private static string TrimOneTrailingFullStop(string text) =>
+            text.EndsWith('.') ? text[..^1] : text;
 
         public static string? UnfiledReason(WhatsAppReadyFileOutcome outcome) => outcome.State switch
         {
@@ -447,7 +460,7 @@ public static partial class OperatorLabels
             WhatsAppReadyFileState.NotCollectedVideo => NotCollectedVideo,
             WhatsAppReadyFileState.NotCollectedAudio => AudioNotCollected,
             WhatsAppReadyFileState.NotCollected => NotCollected,
-            WhatsAppReadyFileState.Refused when outcome.Error is { } error => CaseLinkErrorText(error),
+            WhatsAppReadyFileState.Refused when outcome.Error is { } error => TrimOneTrailingFullStop(CaseLinkErrorText(error)),
             _ => null
         };
 
@@ -459,10 +472,10 @@ public static partial class OperatorLabels
 
             var filedImages = result.Files.Count(file =>
                 file.Target == WhatsAppFileTarget.Image
-                && file.State is WhatsAppReadyFileState.Filed or WhatsAppReadyFileState.AlreadyFiled);
+                && file.State == WhatsAppReadyFileState.Filed);
             var filedDocuments = result.Files.Count(file =>
                 file.Target == WhatsAppFileTarget.Document
-                && file.State is WhatsAppReadyFileState.Filed or WhatsAppReadyFileState.AlreadyFiled);
+                && file.State == WhatsAppReadyFileState.Filed);
 
             var filedParts = new List<string>(2);
             if (filedImages > 0)
@@ -493,9 +506,10 @@ public static partial class OperatorLabels
 
             if (notFiled.Count == 0)
             {
+                var hasAlreadyFiled = result.Files.Any(file => file.State == WhatsAppReadyFileState.AlreadyFiled);
                 var tail = filed.Length > 0
                     ? filed
-                    : result.Stop == WhatsAppFilingStop.None
+                    : result.Stop == WhatsAppFilingStop.None && !hasAlreadyFiled
                         ? " " + NoSelectedMessageHadReadyFile
                         : string.Empty;
                 return ($"{head}{tail}", false);

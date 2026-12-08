@@ -57,9 +57,16 @@
       const readyEl = bar.querySelector('[data-wa-ready-count]');
       if (readyEl) {
         const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;
-        readyEl.textContent = readyCount > 0
-          ? `Files ready to file on ${readyCount} of ${selectedCount} selected ${selectedCount === 1 ? 'message' : 'messages'}.`
-          : (readyEl.dataset.waReadyNone || 'No selected message has a file ready to file.');
+        if (readyCount > 0) {
+          const template = selectedCount === 1
+            ? (readyEl.dataset.waReadyOne || '')
+            : (readyEl.dataset.waReadyMany || '');
+          readyEl.textContent = template
+            .replace('{ready}', String(readyCount))
+            .replace('{selected}', String(selectedCount));
+        } else {
+          readyEl.textContent = readyEl.dataset.waReadyNone || '';
+        }
       }
     }
   }
@@ -179,6 +186,7 @@
       selectModeExplicit = !selectModeExplicit;
       if (!selectModeExplicit) {
         document.querySelectorAll('[data-wa-msg-tick]:checked').forEach((cb) => { cb.checked = false; });
+        document.querySelectorAll('[data-wa-bulk-bar] [name="fileReadyMedia"]:checked').forEach((cb) => { cb.checked = false; });
       }
       updateSelectionUi();
       return;
@@ -205,6 +213,7 @@
     if (t.closest('[data-wa-clear-selection]')) {
       selectModeExplicit = false;
       document.querySelectorAll('[data-wa-msg-tick]:checked').forEach((cb) => { cb.checked = false; });
+      document.querySelectorAll('[data-wa-bulk-bar] [name="fileReadyMedia"]:checked').forEach((cb) => { cb.checked = false; });
       updateSelectionUi();
       return;
     }

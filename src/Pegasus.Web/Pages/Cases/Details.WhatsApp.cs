@@ -54,6 +54,13 @@ public sealed partial class DetailsModel
 {
     public const int DefaultCaseWhatsAppTake = 50;
 
+    /// <summary>
+    /// Cookie TempData ceiling for a WhatsApp outcome notice before rendering the Case page
+    /// in-request via <see cref="CaseMutationPageModel.AnswerInPlace"/> so large multi-file
+    /// lists never enlarge cookies or trip request-header limits on redirect.
+    /// </summary>
+    private const int MaximumCookieNoticeBytes = 1500;
+
     public bool WhatsAppConfigured =>
         whatsAppBridge?.IsConfigured == true && readCaseWhatsApp is not null;
 
@@ -327,6 +334,34 @@ public sealed partial class DetailsModel
                     new WhatsAppLinkAndFileRequest(actor, id, ids, reason, key, version, editLeaseToken),
                     cancellationToken);
                 var (noticeText, isWarning) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(result);
+                if (result.Stop != WhatsAppFilingStop.None)
+                {
+                    // The edit session ended before every file's turn; the rest stay linked, unfiled,
+                    // and the page leaves edit mode rather than reclaiming a lost session.
+                    ClearLeaseState();
+                }
+                else if (result.Files.Any(file => file.State == WhatsAppReadyFileState.Filed))
+                {
+                    // A member of staff's write ended the lease: claim it again so the Case stays in edit mode,
+                    // by the steps every Case command takes that keeps the session.
+                    ClearLeaseState();
+                    await ReclaimLeaseAsync(id, CancellationToken.None);
+                }
+
+                if (System.Text.Encoding.UTF8.GetByteCount(noticeText) > MaximumCookieNoticeBytes)
+                {
+                    // Keep every requested filename without bloating cookie TempData or request headers on redirect.
+                    AnswerInPlace();
+                    Say(isWarning ? WarningTempDataKey : StatusTempDataKey, noticeText);
+                    if (result.Stop != WhatsAppFilingStop.None)
+                    {
+                        Say(ErrorTempDataKey, OperatorLabels.WhatsApp.EditLeaseRequiredNotice);
+                    }
+
+                    SectionFilter = "files";
+                    return await OnGetAsync(id, null, null, cancellationToken);
+                }
+
                 if (isWarning)
                 {
                     TempData[WarningTempDataKey] = noticeText;
@@ -338,17 +373,7 @@ public sealed partial class DetailsModel
 
                 if (result.Stop != WhatsAppFilingStop.None)
                 {
-                    // The edit session ended before every file's turn; the rest stay linked, unfiled,
-                    // and the page leaves edit mode rather than reclaiming a lost session.
-                    ClearLeaseState();
                     TempData[ErrorTempDataKey] = OperatorLabels.WhatsApp.EditLeaseRequiredNotice;
-                }
-                else if (result.Files.Any(file => file.State == WhatsAppReadyFileState.Filed))
-                {
-                    // A member of staff's write ended the lease: claim it again so the Case stays in edit mode,
-                    // by the steps every Case command takes that keeps the session.
-                    ClearLeaseState();
-                    await ReclaimLeaseAsync(id, CancellationToken.None);
                 }
 
                 return RedirectToCaseWhatsApp(id, isTriage);
