@@ -503,24 +503,24 @@ public sealed class CaseReportDeliveryNamingTests
     }
 
     /// <summary>
-    /// PCH's Audit names are empty, so its a. report keeps the standard name;
-    /// its ap. report takes a Second Audit name once one is set, as any
-    /// Principal's does (operator, 8 December 2026).
+    /// The two Audit reports of a standalone Audit are named apart: with no
+    /// Audit name its a. report keeps the standard name while its ap. report
+    /// takes the Second Audit name that is set (operator, 8 December 2026).
     /// </summary>
     [Fact]
-    public void PchsSecondAuditTakesASetNameWhileItsFirstAuditKeepsTheStandardName()
+    public void ASecondAuditTakesItsSetNameWhileAFirstAuditWithNoNameKeepsTheStandardName()
     {
-        var pch = new PrincipalReportNames(
+        var names = new PrincipalReportNames(
             "{REG} Initial", "{REG} Supplementary", null, null, SecondAuditFirst: "{REG}_{CASE REF}_SECOND");
 
         Assert.Equal(
             "a.PCH26118-p AB12CDE Repairable report",
             CaseReportDeliveryNaming.ReportName(
-                "a.PCH26118-p", "AB12CDE", "Repairable", 0, pch.For(CaseType.Audit, CaseWorkKind.Primary, 0)));
+                "a.PCH26118-p", "AB12CDE", "Repairable", 0, names.For(CaseType.Audit, CaseWorkKind.Primary, 0)));
         Assert.Equal(
             "AB12CDE_ap.PCH26118-p_SECOND",
             CaseReportDeliveryNaming.ReportName(
-                "ap.PCH26118-p", "AB12CDE", "Repairable", 0, pch.For(CaseType.Audit, CaseWorkKind.Audit, 0)));
+                "ap.PCH26118-p", "AB12CDE", "Repairable", 0, names.For(CaseType.Audit, CaseWorkKind.Audit, 0)));
     }
 
     [Fact]

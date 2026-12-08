@@ -362,9 +362,8 @@ attachment.
   name. An empty token leaves nothing; an empty pattern, or one whose tokens
   are all empty, gives the standard name (the standard initial name for
   Initial). A report made after its work was sent is filed under Re-send,
-  and the attachment takes Re-send whenever its work was sent before. PCH's
-  Audit name is empty, so its `a.` report takes the standard name; its
-  `ap.` report takes the Second Audit name when one is set.
+  and the attachment takes Re-send whenever its work was sent before. No
+  Principal is named apart: PCH's reports take PCH's names as any other's do.
 - Unfileable characters become `_`; a pattern that could pass 120 characters
   or uses another token is refused on save. The hint reads "Use {REG}, {CASE
   REF} and {OUTCOME}. Empty: the standard name.", the buttons' group
