@@ -308,7 +308,12 @@ Instruction-initiated Case".
   and a chat confirmed to a Claim Source or Repairer, records nothing: the
   record's page lists the Principals suggested and staff or the Automation
   choose ([whatsapp](whatsapp.md#where-it-appears)). The system acts without
-  the record's edit lease, as a merge does.
+  the record's edit lease, as a merge does. Until a kept message carries the
+  token the record's origin receipt was submitted under (a burst is submitted
+  before its messages are marked), the record waits and is tried on the next
+  pass, so a chat confirmed to one Principal never pairs into another
+  Principal's Case meanwhile; a record from an identified chat with no known
+  Principal pairs as before, without a scope.
 - Staff with the casework right may correct the registration of a record
   Awaiting instruction while editing it. The correction is a named history
   event that states the old and the new registration, the Image reference

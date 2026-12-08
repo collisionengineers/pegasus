@@ -788,6 +788,71 @@ public sealed class ImageIntakeCasePairingTests
     }
 
     [Fact]
+    public async Task AWhatsAppRecordWhoseBurstIsNotYetMarkedWaitsAndMergesWithinItsPrincipalOnceItIs()
+    {
+        // The chat is confirmed to one Principal, but only the other
+        // Principal's Case carries the plate until the token is stamped.
+        var principalId = Guid.NewGuid();
+        var otherCaseId = Guid.NewGuid();
+        var queries = new FakeQueries { Unassociated = [Summary("AB12CDE-01", "AB12CDE")], OriginChannel = IntakeSourceChannel.WhatsApp };
+        var candidates = new FakeCandidates
+        {
+            Result = [new(otherCaseId, "QDS26002", 0, "AB12CDE", DateTimeOffset.UnixEpoch, Guid.NewGuid())]
+        };
+        var mutationStore = new FakeMutationStore();
+        var sources = new FakeSources { Source = null };
+        var pairing = new ImageIntakeCasePairing(
+            queries, candidates, mutationStore, TimeProvider.System, new CommittedWorkPublisherDouble(), queries, sourceReads: sources);
+
+        // Before the burst's messages are marked: no chat can be read, so the
+        // pass waits rather than pairing unscoped into the other Principal's Case.
+        Assert.Equal(new ImageIntakePairingResult(1, 0, 0), await pairing.PairAcceptedCaseAsync(otherCaseId, CancellationToken.None));
+        Assert.Empty(mutationStore.AutoLinks);
+        Assert.Empty(queries.PrincipalSets);
+        Assert.Empty(queries.Merges);
+
+        // Marked: the chat names its Principal, recorded first, and its Case is the one paired.
+        candidates = new FakeCandidates
+        {
+            Result =
+            [
+                new(CaseId, "QDS26001", 0, "AB12CDE", DateTimeOffset.UnixEpoch, principalId),
+                new(otherCaseId, "QDS26002", 0, "AB12CDE", DateTimeOffset.UnixEpoch, Guid.NewGuid())
+            ]
+        };
+        sources.Source = new ImageIntakeSource("A garage", ["Sam"], [PrincipalContact(principalId)]);
+
+        var result = await new ImageIntakeCasePairing(
+                queries, candidates, mutationStore, TimeProvider.System, new CommittedWorkPublisherDouble(), queries, sourceReads: sources)
+            .PairAcceptedCaseAsync(CaseId, CancellationToken.None);
+
+        Assert.Equal(principalId, Assert.Single(queries.PrincipalSets).PrincipalId);
+        Assert.Equal(1, result.Merged);
+        Assert.Equal(CaseId, Assert.Single(queries.Merges).CaseId);
+    }
+
+    [Fact]
+    public async Task AWhatsAppRecordFromAnIdentifiedChatWithNoKnownPrincipalPairsUnscopedAsBefore()
+    {
+        var onlyCase = Guid.NewGuid();
+        var queries = new FakeQueries { Unassociated = [Summary("AB12CDE-01", "AB12CDE")], OriginChannel = IntakeSourceChannel.WhatsApp };
+        var candidates = new FakeCandidates
+        {
+            Result = [new(onlyCase, "QDS26002", 0, "AB12CDE", DateTimeOffset.UnixEpoch, Guid.NewGuid())]
+        };
+        var sources = new FakeSources { Source = new ImageIntakeSource("A garage", ["Sam"], []) };
+
+        var result = await new ImageIntakeCasePairing(
+                queries, candidates, new FakeMutationStore(), TimeProvider.System, new CommittedWorkPublisherDouble(), queries,
+                sourceReads: sources)
+            .PairAcceptedCaseAsync(onlyCase, CancellationToken.None);
+
+        Assert.Empty(queries.PrincipalSets);
+        Assert.Equal(1, result.Merged);
+        Assert.Equal(onlyCase, Assert.Single(queries.Merges).CaseId);
+    }
+
+    [Fact]
     public async Task ARecordThatAlreadyCarriesAPrincipalOrCameByAnotherChannelIsNotAskedForItsSource()
     {
         var known = new FakeQueries
@@ -1008,7 +1073,7 @@ public sealed class ImageIntakeCasePairingTests
 
     private sealed class FakeSources : IImageIntakeSourceReads
     {
-        public ImageIntakeSource? Source { get; init; }
+        public ImageIntakeSource? Source { get; set; }
 
         public List<IReadOnlyCollection<string>> Asked { get; } = [];
 

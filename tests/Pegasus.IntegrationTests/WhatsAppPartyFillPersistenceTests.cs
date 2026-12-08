@@ -26,6 +26,9 @@ public sealed class WhatsAppPartyFillPersistenceTests
         var caseId = await SeedCaseAsync(database, 1);
         var garage = await AddContactAsync(database, "Oakwood Repairs", "repairer", address: "12 Oak Lane", postcode: "OL1 3QR");
         var insurer = await AddContactAsync(database, "Hallam Claims", "claim_source", telephone: "01234 567890", email: "claims@hallam.example");
+        // A Claim Source is a candidate only while linked to the Case's
+        // Principal; the Repairer needs no such link.
+        await LinkToCasesPrincipalAsync(database, insurer);
         await ApplyAsync(database, Message("m-garage", GarageChat), Message("m-insurer", InsurerChat));
         await ConfirmChatAsync(database, GarageChat, garage, WhatsAppLinkStates.Confirmed);
         await ConfirmChatAsync(database, InsurerChat, insurer, WhatsAppLinkStates.Confirmed);
@@ -117,6 +120,64 @@ public sealed class WhatsAppPartyFillPersistenceTests
         Assert.Equal(0L, await database.ScalarAsync<long>("SELECT SUM(Version) FROM CaseWorkflows"));
     }
 
+    /// <summary>
+    /// A Claim Source is a candidate only while it is linked to the Case's
+    /// Principal: an unlinked one fills nothing, and one linked among several
+    /// unlinked contacts is no tie, so the linked one fills.
+    /// </summary>
+    [Fact]
+    public async Task AClaimSourceNotLinkedToTheCasesPrincipalFillsNothingWhileTheLinkedOneAmongSeveralFills()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var unlinkedOnly = await SeedCaseAsync(database, 51);
+        var mixed = await SeedCaseAsync(database, 52);
+        var stranger = await AddContactAsync(database, "Stranger Claims", "claim_source");
+        var partner = await AddContactAsync(database, "Partner Claims", "claim_source");
+        await LinkToCasesPrincipalAsync(database, partner);
+        await ApplyAsync(database, Message("m-1", InsurerChat), Message("m-2", OtherChat));
+        await ConfirmChatAsync(database, InsurerChat, stranger, WhatsAppLinkStates.Confirmed);
+        await ConfirmChatAsync(database, OtherChat, partner, WhatsAppLinkStates.Confirmed);
+        await LinkAsync(database, "m-1", unlinkedOnly);
+        await LinkAsync(database, "m-1", mixed);
+        await LinkAsync(database, "m-2", mixed);
+
+        Assert.Equal(new WhatsAppPartyFillSummary(2, 1), await SweepOf(database).ExecuteAsync(10, CancellationToken.None));
+
+        Assert.Null(await FieldAsync(database, unlinkedOnly, CaseDataFieldNames.ClaimSourceId));
+        Assert.Equal(partner.ToString("D"), await FieldAsync(database, mixed, CaseDataFieldNames.ClaimSourceId));
+        Assert.Equal("Partner Claims", await FieldAsync(database, mixed, CaseDataFieldNames.ClaimSourceName));
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM CaseDataFields WHERE FieldName = N'claim_source_id'"));
+    }
+
+    /// <summary>
+    /// The write rechecks the link under the workflow lock: a Claim Source the
+    /// candidates read as linked but whose link is gone by the write fills
+    /// nothing, and a Repairer with no link still fills.
+    /// </summary>
+    [Fact]
+    public async Task AClaimSourceWhosePrincipalLinkIsGoneByTheWriteFillsNothing()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 61);
+        var insurer = await AddContactAsync(database, "Hallam Claims", "claim_source");
+        var store = new EfWhatsAppPartyFillStore(Factory(database));
+
+        // Not linked: the write refuses it even though nothing above filtered it.
+        Assert.False(await store.FillAsync(new(caseId, WhatsAppPartyRole.ClaimSource, insurer), At, CancellationToken.None));
+        Assert.Null(await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceId));
+
+        // Linked, then the link removed before the write: still nothing.
+        await LinkToCasesPrincipalAsync(database, insurer);
+        await database.ExecuteAsync($"DELETE ContactPrincipalLinks WHERE OrganizationId = '{insurer:D}'");
+        Assert.False(await store.FillAsync(new(caseId, WhatsAppPartyRole.ClaimSource, insurer), At, CancellationToken.None));
+        Assert.Null(await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceId));
+
+        // Linked: the same write fills.
+        await LinkToCasesPrincipalAsync(database, insurer);
+        Assert.True(await store.FillAsync(new(caseId, WhatsAppPartyRole.ClaimSource, insurer), At, CancellationToken.None));
+        Assert.Equal(insurer.ToString("D"), await FieldAsync(database, caseId, CaseDataFieldNames.ClaimSourceId));
+    }
+
     [Fact]
     public async Task ADismissedLinkAnEndedMessageLinkAnInactiveContactAndATerminalCaseFillsNothing()
     {
@@ -150,6 +211,7 @@ public sealed class WhatsAppPartyFillPersistenceTests
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, 31);
         var insurer = await AddContactAsync(database, "Hallam Claims", "claim_source");
+        await LinkToCasesPrincipalAsync(database, insurer);
         await database.ExecuteAsync(
             $"UPDATE Organizations SET AuditReports = N'never' WHERE Id = '{insurer:D}'");
         await ApplyAsync(database, Message("m-insurer", InsurerChat));
@@ -218,6 +280,14 @@ public sealed class WhatsAppPartyFillPersistenceTests
         });
         await context.SaveChangesAsync();
         return id;
+    }
+
+    private static async Task LinkToCasesPrincipalAsync(LocalDbTestDatabase database, Guid organizationId)
+    {
+        await using var context = await database.CreateContextAsync();
+        var principal = await SeededPrincipals.QdosAsync(context);
+        context.Add(new ContactPrincipalLinkEntity { PrincipalId = principal.Id, OrganizationId = organizationId });
+        await context.SaveChangesAsync();
     }
 
     private static async Task ConfirmChatAsync(

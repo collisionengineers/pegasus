@@ -206,17 +206,22 @@ public sealed class ImageIntakeCasePairing(
     }
 
     /// <summary>
-    /// The Principal to scope this pass to: the record's known Principal, or
-    /// the one active Principal behind the chat the photographs came from when
-    /// the chat is confirmed to a Principal (operator, 7 December 2026). It is
-    /// recorded on the record here, on the pass that repeats for a record still
-    /// awaiting its Case, never at registration: the chat is known from the
-    /// token the origin receipt was submitted under, which a message keeps only
-    /// once its burst was marked submitted, and nothing is recorded where the
+    /// The Principal to scope this pass to, and whether the pass must wait:
+    /// the record's known Principal, or the one active Principal behind the
+    /// chat the photographs came from when the chat is confirmed to a
+    /// Principal (operator, 7 December 2026). It is recorded on the record
+    /// here, on the pass that repeats for a record still awaiting its Case,
+    /// never at registration: the chat is known from the token the origin
+    /// receipt was submitted under, which a message keeps only once its burst
+    /// was marked submitted, and a burst is submitted before that mark. While
+    /// no kept message carries the token the chat cannot be read and the pass
+    /// waits, so a chat confirmed to one Principal never merges into another
+    /// Principal's Case in that interval; an identified chat with no known
+    /// Principal pairs as before, unscoped. Nothing is recorded where the
     /// chat has none or several active Principals, is confirmed to a Claim
     /// Source or Repairer, or the record already carries one.
     /// </summary>
-    private async Task<Guid?> KnownPrincipalAsync(
+    private async Task<(bool AwaitingChat, Guid? PrincipalId)> KnownPrincipalAsync(
         ImageIntakeDetail detail,
         IntakeReceipt originReceipt,
         ActionActor actor,
@@ -226,19 +231,24 @@ public sealed class ImageIntakeCasePairing(
             || originReceipt.SourceIdentity.Channel != IntakeSourceChannel.WhatsApp
             || sourceReads is null)
         {
-            return detail.Record.PrincipalId;
+            return (false, detail.Record.PrincipalId);
         }
 
         var source = await sourceReads.ReadAsync([originReceipt.SourceIdentity.ExternalReceiptToken], cancellationToken);
-        if (source?.PrincipalToRecord is not { } principal)
+        if (source is null)
         {
-            return null;
+            return (true, null);
+        }
+
+        if (source.PrincipalToRecord is not { } principal)
+        {
+            return (false, null);
         }
 
         await imageIntakeStore.SetPrincipalAsync(
             new(detail.Record.Id, principal.Id, actor, detail.LifecycleVersion),
             cancellationToken);
-        return principal.Id;
+        return (false, principal.Id);
     }
 
     public async Task<ImageIntakePairingResult> PairRegisteredReceiptAsync(
@@ -259,7 +269,11 @@ public sealed class ImageIntakeCasePairing(
             var originReceipt = await receiptQueries.GetAsync(detail.Record.Origin.ReceiptId, cancellationToken)
                 ?? throw new KeyNotFoundException("The registered image origin is unavailable.");
             var channel = originReceipt.SourceIdentity.Channel;
-            var principalId = await KnownPrincipalAsync(detail, originReceipt, actor, cancellationToken);
+            var (awaitingChat, principalId) = await KnownPrincipalAsync(detail, originReceipt, actor, cancellationToken);
+            if (awaitingChat)
+            {
+                return new(1, 0, 0);
+            }
             IReadOnlyList<ImageIntakeImage>? manualImages = null;
             var knownReceipts = new Dictionary<Guid, IntakeReceipt> { [originReceipt.Id] = originReceipt };
             if (channel == IntakeSourceChannel.ManualUpload)
