@@ -101,7 +101,7 @@ public sealed class PdfEstimateDocumentParserTests
         var devEquivalent = AudatexEstimatePdfParser.Parse(rows);
 
         Assert.False(glass);
-        Assert.Equal(RepairSpecificationSourceRoute.Audatex, parsed.Route);
+        Assert.Equal(RepairSpecificationSourceRoute.AudatexPdf, parsed.Route);
         Assert.Equal("PartCode", parsed.Lines[0].Description);
         Assert.Equal(
             devEquivalent.Lines.Select(line => (line.Type, line.Description, line.WorkUnits, line.Price)),
