@@ -1577,6 +1577,11 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 NamePassedOver(result, PassedOverAttachments.FileTypeNotRead(fileName));
             }
 
+            if (part.Content is not null)
+            {
+                RecordDecodedLength(result, part);
+            }
+
             return;
         }
 
@@ -1612,6 +1617,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         catch (DecodedLimitExceededException)
         {
             NamePassedOver(result, OverCapLine(format, fileName));
+            RecordDecodedLength(result, part);
             return;
         }
         catch (Exception exception) when (exception is FormatException or ParseException)
@@ -1666,6 +1672,74 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         }
 
         return content.Encoding == ContentEncoding.Base64 ? stream.Length * 3 / 4 : stream.Length;
+    }
+
+    /// <summary>
+    /// Records for the root message's display view the length a part that was
+    /// passed over decodes to, so that view takes it from here instead of
+    /// decoding the part again in full to measure it. Only a length that can be
+    /// measured from the encoded bytes is recorded.
+    /// </summary>
+    private static void RecordDecodedLength(ReadAccumulator result, MimePart part)
+    {
+        if (MeasuredDecodedLength(part.Content) is { } length)
+        {
+            result.DecodedLengths[part] = length;
+        }
+    }
+
+    /// <summary>
+    /// The length a part decodes to, measured from its encoded bytes without
+    /// decoding it: base64's characters less its padding (line breaks are not
+    /// characters), or the whole of a stream that is not encoded. Null for a
+    /// stream that cannot be read again or an encoding only decoding measures.
+    /// </summary>
+    private static long? MeasuredDecodedLength(IMimeContent? content)
+    {
+        if (content?.Stream is not { CanSeek: true } stream)
+        {
+            return null;
+        }
+
+        if (content.Encoding != ContentEncoding.Base64)
+        {
+            return content.Encoding is ContentEncoding.Default
+                or ContentEncoding.SevenBit
+                or ContentEncoding.EightBit
+                or ContentEncoding.Binary
+                ? stream.Length
+                : null;
+        }
+
+        var start = stream.Position;
+        stream.Position = 0;
+        try
+        {
+            long characters = 0;
+            var padding = 0;
+            var buffer = new byte[81920];
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) != 0)
+            {
+                for (var index = 0; index < read; index++)
+                {
+                    var value = buffer[index];
+                    if (value is (byte)'\r' or (byte)'\n' or (byte)' ' or (byte)'\t')
+                    {
+                        continue;
+                    }
+
+                    characters++;
+                    padding = value == '=' ? padding + 1 : 0;
+                }
+            }
+
+            return characters * 3 / 4 - padding;
+        }
+        finally
+        {
+            stream.Position = start;
+        }
     }
 
     /// <summary>

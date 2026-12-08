@@ -1287,31 +1287,45 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     [Fact]
-    public async Task AVideoJustOverTheCapIsNotKeptAndTheInstructionBesideItIsRead()
+    public async Task AVideoJustOverTheCapIsNotKeptAndTheInstructionAfterItIsRead()
     {
         const long videoBytes = 100_000_002;
+        var letter = IntakeTestEvidence.CreatePdf("Synthetic instruction letter");
 
-        var result = await ReadAsync(LargeVideoEmail(
-            videoBytes,
-            ("letter.pdf", "application/pdf", IntakeTestEvidence.CreatePdf("Synthetic instruction letter"))));
+        var result = await ReadAsync(LargeVideoEmail(videoBytes, ("letter.pdf", "application/pdf", letter)));
 
         var named = Assert.Single(result.Issues, issue => issue.Code == IntakeEvidenceSignals.AttachmentNotKept);
         Assert.Equal(
             "walkaround.mp4 was not kept: it is larger than the video Pegasus keeps.",
             named.Reason);
-        var letter = Assert.Single(result.AssetCandidates);
-        Assert.Equal("letter.pdf", letter.FileName);
+        var kept = Assert.Single(result.AssetCandidates);
+        Assert.Equal("letter.pdf", kept.FileName);
         Assert.Equal(2, result.AttachmentRecords.Count);
         Assert.False(result.IsIncomplete);
+
+        // The root message's display view names both files with the lengths
+        // they decode to, which the reader measured rather than decoded again.
+        Assert.Collection(
+            result.RootEmail!.Attachments,
+            video =>
+            {
+                Assert.Equal("walkaround.mp4", video.FileName);
+                Assert.Equal(videoBytes, video.ContentLength);
+            },
+            instruction =>
+            {
+                Assert.Equal("letter.pdf", instruction.FileName);
+                Assert.Equal(letter.Length, instruction.ContentLength);
+            });
     }
 
     /// <summary>
     /// A message whose video attachment is <paramref name="videoBytes"/> zero
-    /// bytes in base64 wrapped at 76 characters, as mailers wrap it, with an
-    /// optional attachment before it. Written out directly, so the test never
+    /// bytes in base64 wrapped at 76 characters, as mailers wrap it, followed
+    /// by an optional attachment. Written out directly, so the test never
     /// holds the video's bytes as well as the message's.
     /// </summary>
-    private static TestEmail LargeVideoEmail(long videoBytes, (string FileName, string MediaType, byte[] Content)? before)
+    private static TestEmail LargeVideoEmail(long videoBytes, (string FileName, string MediaType, byte[] Content)? after)
     {
         using var output = new MemoryStream();
         void Line(string text)
@@ -1330,20 +1344,6 @@ public sealed class StructuredIntakeSourceReaderTests
         Line("Content-Type: text/plain; charset=utf-8");
         Line("");
         Line("The walkaround video is attached.");
-        if (before is { } leading)
-        {
-            Line("--=_large");
-            Line($"Content-Type: {leading.MediaType}; name=\"{leading.FileName}\"");
-            Line("Content-Transfer-Encoding: base64");
-            Line($"Content-Disposition: attachment; filename={leading.FileName}");
-            Line("");
-            var encoded = Convert.ToBase64String(leading.Content);
-            for (var offset = 0; offset < encoded.Length; offset += 76)
-            {
-                Line(encoded.Substring(offset, Math.Min(76, encoded.Length - offset)));
-            }
-        }
-
         Line("--=_large");
         Line("Content-Type: video/mp4; name=\"walkaround.mp4\"");
         Line("Content-Transfer-Encoding: base64");
@@ -1369,6 +1369,20 @@ public sealed class StructuredIntakeSourceReaderTests
             }
 
             remaining -= count;
+        }
+
+        if (after is { } following)
+        {
+            Line("--=_large");
+            Line($"Content-Type: {following.MediaType}; name=\"{following.FileName}\"");
+            Line("Content-Transfer-Encoding: base64");
+            Line($"Content-Disposition: attachment; filename={following.FileName}");
+            Line("");
+            var encoded = Convert.ToBase64String(following.Content);
+            for (var offset = 0; offset < encoded.Length; offset += 76)
+            {
+                Line(encoded.Substring(offset, Math.Min(76, encoded.Length - offset)));
+            }
         }
 
         Line("--=_large--");

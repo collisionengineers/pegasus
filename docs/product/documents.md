@@ -53,11 +53,12 @@ MP4 and MOV video without reading it.
   another. A video never takes the decoded size that documents and
   photographs share, so a large one never crowds an instruction out.
 - **Archives.** An archive attached to a message is kept itself as a document,
-  up to 100 MB like an uploaded file and outside the decoded size its files are
-  read against. A ZIP archive is opened, and each file in it is kept and read
-  as an attachment of the same message: a photograph by the photograph rule
-  ([image-intake](image-intake.md)), a PDF or Word document as a document, a
-  video as video; a file with no bytes is not kept. The archive's directory is
+  up to the same 100 MB as a video and outside the message's decoded size:
+  only the files read out of it count against it. A ZIP archive is opened,
+  and each file in it is kept and read as an attachment of the same message: a
+  photograph by the photograph rule ([image-intake](image-intake.md)), a PDF or
+  Word document as a document, a video as video; a file with no bytes is not
+  kept. The archive's directory is
   read before any file is, and every file must read to the length it declares.
   An archive holding more than 128 files in all the message's archives, empty
   files counted, or one whose files would expand past what remains of the
