@@ -977,7 +977,10 @@ what an absent source means, is recorded only by a caller holding the mail
 scope; a WhatsApp run only by one holding the WhatsApp scope, so the
 WhatsApp classifier records with no mail scope; and an identifier already
 recorded for one classifier's run is refused to the other, never read as a
-replay. The act `marked` is a WhatsApp message marked as needing no Case,
+replay, when two records race for one identifier too. The outcomes both
+classifiers send are `success`, `nothing eligible`, `nothing eligible:
+candidates hidden`, `error_max_turns`, `error_max_budget_usd` and
+`failed: …`; any other reads as a failure. The act `marked` is a WhatsApp message marked as needing no Case,
 with the decision as its category. A close with no open opens the run, a
 repeated stage changes nothing, and a failed record is logged while the
 sweep goes on. Only the Automation Actor writes runs, which change no mail,

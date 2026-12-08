@@ -98,6 +98,12 @@ public sealed class ClassifierRunsTests
     [InlineData("failed: no verdicts", ClassifierRunOutcome.Failed)]
     [InlineData("error_during_execution", ClassifierRunOutcome.Failed)]
     [InlineData("something new", ClassifierRunOutcome.Failed)]
+    // The wire contract both classifiers send: a run the WhatsApp classifier might name its own way reads as a failure.
+    [InlineData("completed", ClassifierRunOutcome.Failed)]
+    [InlineData("nothing_to_do", ClassifierRunOutcome.Failed)]
+    [InlineData("cut_short", ClassifierRunOutcome.Failed)]
+    [InlineData("max_turns", ClassifierRunOutcome.Failed)]
+    [InlineData("error_max_turns ", ClassifierRunOutcome.CutShort)]
     public void AnOutcomeIsReadFromWhatTheClassifierReportsAndAnUnknownOneIsAFailure(string outcome, ClassifierRunOutcome expected) =>
         Assert.Equal(expected, ClassifierRunPolicy.OutcomeOf(outcome));
 

@@ -34,13 +34,42 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
         }
         catch (DbUpdateException exception) when (IsDuplicate(exception))
         {
-            return Recorded(await ReadAsync(opening.RunId, cancellationToken), isReplay: true);
+            // Another open, or a close whose open never arrived, got there first.
+            var winner = await ReadAsync(opening.RunId, cancellationToken);
+            RequireSameSource(winner, opening.Facts);
+            return Recorded(winner, isReplay: true);
         }
     }
 
     public async Task<ClassifierRunRecorded> CloseAsync(ClassifierRunClosing closing, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(closing);
+        // A close that lost an insert race to an open reads the run again and
+        // closes it; after a bounded number of tries the duplicate is an error.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await CloseOnceAsync(closing, cancellationToken);
+            }
+            catch (DbUpdateException exception) when (IsDuplicate(exception) && attempt < MaximumCloseAttempts)
+            {
+                // Read again below.
+            }
+
+            var winner = await ReadAsync(closing.RunId, cancellationToken);
+            RequireSameSource(winner, closing.Facts);
+            if (winner.FinishedAtUtc is not null)
+            {
+                return Recorded(winner, isReplay: true);
+            }
+        }
+    }
+
+    private const int MaximumCloseAttempts = 3;
+
+    private async Task<ClassifierRunRecorded> CloseOnceAsync(ClassifierRunClosing closing, CancellationToken cancellationToken)
+    {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var entity = await context.Set<ClassifierRunEntity>()
             .SingleOrDefaultAsync(item => item.Id == closing.RunId, cancellationToken);
@@ -95,15 +124,8 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
             Refusal = item.Refusal,
             OccurredAtUtc = item.OccurredAtUtc
         }));
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken);
-            return Recorded(entity, isReplay: false);
-        }
-        catch (DbUpdateException exception) when (IsDuplicate(exception))
-        {
-            return Recorded(await ReadAsync(closing.RunId, cancellationToken), isReplay: true);
-        }
+        await context.SaveChangesAsync(cancellationToken);
+        return Recorded(entity, isReplay: false);
     }
 
     public async Task<IReadOnlyList<ClassifierRunSummary>> ListAsync(
@@ -167,13 +189,16 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
             return null;
         }
 
+        var source = ClassifierRunPolicy.SourceFromWire(run.Source) ?? ClassifierRunSource.Mail;
         var items = await context.Set<ClassifierRunItemEntity>().AsNoTracking()
             .Where(item => item.RunId == runId)
             .OrderBy(item => item.Ordinal)
             .ToArrayAsync(cancellationToken);
         var messageIds = items.Select(item => item.MessageId).Distinct().ToArray();
         // The message as this deployment holds it: a mail message's subject and sender, or a WhatsApp message's chat and sender.
-        Dictionary<Guid, (string? Subject, string? Sender)> messages = run.Source == ClassifierRunPolicy.WireName(ClassifierRunSource.WhatsApp)
+        // A mail message here opens from its route; a WhatsApp message's route is not built yet, so it shows as text.
+        var opensFromHere = source == ClassifierRunSource.Mail;
+        Dictionary<Guid, (string? Subject, string? Sender)> messages = source == ClassifierRunSource.WhatsApp
             ? (await (
                     from message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
                     join chat in context.Set<WhatsAppChatEntity>() on message.ChatId equals chat.Id
@@ -207,7 +232,7 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
                         item.OccurredAtUtc),
                     message.Subject,
                     message.Sender,
-                    messages.ContainsKey(item.MessageId));
+                    opensFromHere && messages.ContainsKey(item.MessageId));
             })
             .ToArray();
         var actions = views
@@ -215,7 +240,7 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
             .ToDictionary(group => group.Key, group => group.Count());
         return new(
             Summary(run, actions),
-            new(run.DryRun, run.Model, run.Batch, run.ScanPages, run.MaxBudgetUsd, run.AgentVersion),
+            new(run.DryRun, run.Model, run.Batch, run.ScanPages, run.MaxBudgetUsd, run.AgentVersion, source),
             run.Verdicts,
             run.Failed,
             run.Deferred,
