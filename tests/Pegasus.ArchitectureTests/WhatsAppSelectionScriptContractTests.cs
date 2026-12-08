@@ -1,0 +1,76 @@
+namespace Pegasus.ArchitectureTests;
+
+/// <summary>
+/// 09a: in the WhatsApp viewer, the bulk selection bar counts the checked
+/// selectable units (each album counts as one tick), while Link to Case still
+/// expands every album's underlying message ids into hidden <c>messageIds</c>
+/// inputs, and deselecting or clearing updates the bar.
+/// </summary>
+public sealed class WhatsAppSelectionScriptContractTests
+{
+    [Fact]
+    public void BulkBarCountsCheckedSelectableUnitsAndResetsOnDeselectAndClear()
+    {
+        var script = Script("whatsapp.js");
+        var update = FunctionBody(script, "  function updateSelectionUi() {", "  }");
+
+        Assert.Contains("const checkedBoxes = Array.from(document.querySelectorAll('[data-wa-msg-tick]:checked'));", update, StringComparison.Ordinal);
+        Assert.Contains("const selectedCount = checkedBoxes.length;", update, StringComparison.Ordinal);
+        Assert.Contains("countEl.textContent = selectedCount === 0", update, StringComparison.Ordinal);
+        Assert.Contains("? (countEl.dataset.waEmptyHint || '')", update, StringComparison.Ordinal);
+        Assert.Contains(": `${selectedCount} selected`;", update, StringComparison.Ordinal);
+        Assert.DoesNotContain("`${selectedIds.length} selected`", update, StringComparison.Ordinal);
+        Assert.Contains("linkBtn.disabled = selectedIds.length === 0;", update, StringComparison.Ordinal);
+
+        Assert.Contains("if (t.matches('[data-wa-msg-tick]')) {\n      updateSelectionUi();", script, StringComparison.Ordinal);
+        var clear = script.IndexOf("if (t.closest('[data-wa-clear-selection]')) {", StringComparison.Ordinal);
+        var clearEnd = script.IndexOf("return;\n    }", clear, StringComparison.Ordinal);
+        Assert.True(clear >= 0 && clearEnd > clear, "whatsapp.js must handle [data-wa-clear-selection].");
+        var clearBlock = script[clear..clearEnd];
+        Assert.Contains("selectModeExplicit = false;", clearBlock, StringComparison.Ordinal);
+        Assert.Contains("document.querySelectorAll('[data-wa-msg-tick]:checked').forEach((cb) => { cb.checked = false; });", clearBlock, StringComparison.Ordinal);
+        Assert.Contains("updateSelectionUi();", clearBlock, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PrepareLinkExpandsEveryAlbumIdIntoHiddenMessageIdInputs()
+    {
+        var script = Script("whatsapp.js");
+        var collect = FunctionBody(script, "  function collectSelectedIds() {", "  }");
+        var prepareStart = script.IndexOf("if (t.closest('[data-wa-prepare-link]')) {", StringComparison.Ordinal);
+        var prepareEnd = script.IndexOf("return;\n    }", prepareStart, StringComparison.Ordinal);
+        Assert.True(prepareStart >= 0 && prepareEnd > prepareStart, "whatsapp.js must handle [data-wa-prepare-link].");
+        var prepare = script[prepareStart..prepareEnd];
+
+        Assert.Contains("document.querySelectorAll('[data-wa-msg-tick]:checked').forEach((cb) => {", collect, StringComparison.Ordinal);
+        Assert.Contains("const album = cb.dataset.waAlbumIds;", collect, StringComparison.Ordinal);
+        Assert.Contains("album.split(',').forEach((id) => {", collect, StringComparison.Ordinal);
+        Assert.Contains("else if (cb.dataset.waMsgTick)", collect, StringComparison.Ordinal);
+
+        Assert.Contains("const ids = collectSelectedIds();", prepare, StringComparison.Ordinal);
+        Assert.Contains("document.querySelectorAll('[data-wa-selected-inputs]').forEach((host) => {", prepare, StringComparison.Ordinal);
+        Assert.Contains("inp.type = 'hidden';", prepare, StringComparison.Ordinal);
+        Assert.Contains("inp.name = 'messageIds';", prepare, StringComparison.Ordinal);
+        Assert.Contains("inp.value = id;", prepare, StringComparison.Ordinal);
+
+        var markup = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "Pages", "WhatsApp", "Index.cshtml"));
+        Assert.Contains("data-wa-msg-tick=\"@msg.MessageId\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-album-ids=\"@albumIds\"", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-selected-count", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-prepare-link", markup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-clear-selection", markup, StringComparison.Ordinal);
+    }
+
+    private static string FunctionBody(string script, string header, string closing)
+    {
+        var start = script.IndexOf(header, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Missing expected function header: {header}");
+        var end = script.IndexOf("\n" + closing + "\n", start, StringComparison.Ordinal);
+        Assert.True(end > start, $"Missing expected closing brace for: {header}");
+        return script[start..end];
+    }
+
+    private static string Script(string name) => File.ReadAllText(Path.Combine(
+        RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", name)).Replace("\r\n", "\n", StringComparison.Ordinal);
+}
