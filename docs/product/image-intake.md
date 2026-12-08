@@ -424,10 +424,17 @@ There is no separate "blocked" outcome.
 - One item covers one source occurrence or one submission group. Group
   membership is permanent; each member keeps its own file name, receipt,
   custody and chronology.
+- Mailbox photographs that register a Vehicle images record leave the Inbox's
+  No Case Found scope immediately (and stay out if staff later close the
+  record). Until the record merges into a Case, the Inbox shows its Image
+  reference linking to `/VehicleImages/{id}` and reads **Vehicle images** (or
+  **Closed** once staff close it) across the list, message dialog and Type
+  select; once linked or merged, the message follows the Case
+  ([mailbox](mailbox.md)).
 - Mailbox photographs that become Unidentified keep their message's
   classification; the message links to the same item. A photo-only e-mail
-  with no Case is listed both in No Case Found and as Unidentified until it
-  is linked.
+  with no Case and no Vehicle images record is listed both in No Case Found
+  and as Unidentified until it is linked.
 - **Reference.** `U` and a positive unpadded number from its own sequence,
   never reused. It is never accepted where a Case/PO, Audit reference, Image
   reference or Principal identifier is required. Work that can still be

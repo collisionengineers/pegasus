@@ -239,9 +239,8 @@ received item; creation from a received item is [intake](intake.md)'s.
   instructions, require images ([administration](administration.md)).
 - Required instruction items, in asking order: Claimant name, Claim number
   (not for a one-off), Vehicle registration, Vehicle make, Vehicle model,
-  Vehicle mileage, Accident circumstances, Date of incident, Inspection
-  address. The instruction is complete once the Case's own data answers
-  each.
+  Vehicle mileage, Date of incident, Inspection address. The instruction is
+  complete once the Case's own data answers each.
 - Images complete ([below](#when-images-become-complete)).
 - Whatever the switches say, the registration and the mileage (the vehicle
   gate).

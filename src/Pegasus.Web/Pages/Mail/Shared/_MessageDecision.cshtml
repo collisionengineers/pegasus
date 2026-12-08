@@ -7,7 +7,7 @@
     var dossier = Model.Detail.Classification;
     var part = ViewData["MailSettingsPart"] as string;
     var currentValue = MailClassificationSelection.ValueFor(dossier?.Current);
-    var typeLabel = Pegasus.Web.Pages.Mail.MessageModel.DecisionLabel(dossier?.Current, summary.CaseId is not null);
+    var typeLabel = Pegasus.Web.Pages.Mail.MessageModel.DecisionLabel(dossier?.Current, summary.CaseId is not null, summary.ImageIntakeState);
     var query = summary.Query;
 }
 
@@ -19,6 +19,10 @@
             @if (summary.CaseId is { } contextCaseId)
             {
                 <a class="mail-context-case-link" asp-page="/Cases/Details" asp-route-id="@contextCaseId">@summary.CaseReference</a>
+            }
+            else if (summary.ImageIntakeId is { } contextImageIntakeId && summary.ImageIntakeReference is { Length: > 0 } contextImageRef)
+            {
+                <a class="mail-context-case-link" asp-page="/ImageIntake/Details" asp-route-id="@contextImageIntakeId">@contextImageRef</a>
             }
             else
             {
@@ -72,6 +76,10 @@
                     @if (summary.CaseId is { } caseId)
                     {
                         <a asp-page="/Cases/Details" asp-route-id="@caseId">@summary.CaseReference</a>
+                    }
+                    else if (summary.ImageIntakeId is { } imageIntakeId && summary.ImageIntakeReference is { Length: > 0 } imageRef)
+                    {
+                        <a asp-page="/ImageIntake/Details" asp-route-id="@imageIntakeId">@imageRef</a>
                     }
                     else
                     {

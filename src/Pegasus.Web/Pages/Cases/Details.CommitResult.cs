@@ -154,7 +154,8 @@ public sealed partial class DetailsModel
                 ? reads.Start(token => ReadValuationSectionAsync(id, actor, work, token))
                 : null;
             var files = recordsPreparation
-                ? reads.Start(token => getCaseFilesSection.ExecuteAsync(sectionQuery, token))
+                ? reads.Start(token => getCaseFilesSection.ExecuteAsync(
+                    sectionQuery with { IncludeDeclaredUploads = true }, token))
                 : null;
             var fileLists = recordsPreparation
                 ? reads.Start(token => ReadFilesAsync(id, canEditCaseData, token))

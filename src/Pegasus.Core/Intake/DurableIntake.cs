@@ -179,6 +179,32 @@ public interface IQueuedIntakeStatusQueries
     Task<IntakeStagedReceipt?> GetStagedReceiptAsync(
         Guid stagedReceiptId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Recent manual uploads declared for <paramref name="caseId"/> since
+    /// <paramref name="sinceUtc"/> (plus any still-pending uploads regardless
+    /// of age): still processing, retained unlinked or failed terminally.
+    /// </summary>
+    Task<DeclaredCaseUploadStatus> GetDeclaredCaseUploadsAsync(
+        Guid caseId,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(DeclaredCaseUploadStatus.None);
+}
+
+/// <summary>
+/// Recent manual uploads declared for one Case (<see cref="IntakeStagedReceipt.DeclaredCaseId"/>):
+/// how many files are still processing, how many completed without reaching
+/// the Case (e.g. archived before filing), and how many failed terminally.
+/// </summary>
+public sealed record DeclaredCaseUploadStatus(
+    int PendingCount,
+    int RetainedUnlinkedCount,
+    int FailedCount)
+{
+    public static readonly DeclaredCaseUploadStatus None = new(0, 0, 0);
+
+    public bool HasNotice => PendingCount > 0 || RetainedUnlinkedCount > 0 || FailedCount > 0;
 }
 
 /// <summary>

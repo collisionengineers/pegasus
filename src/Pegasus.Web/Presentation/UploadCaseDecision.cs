@@ -129,10 +129,11 @@ public interface IUploadCaseDecision
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// The submission-level decision: add every still-open member of an
-    /// upload group to one found case. Members already on
-    /// the chosen case are counted as done (replay safety); a member on a
-    /// different case is left untouched and reported.
+    /// The submission-level decision: add every completed, still-open member
+    /// of an upload group to one found case, leaving any terminally failed
+    /// member unlinked. Members already on the chosen case are counted as
+    /// done (replay safety); a member on a different case is left untouched
+    /// and reported.
     /// </summary>
     Task<UploadCaseAttachResult> AttachGroupAsync(
         Guid groupId,

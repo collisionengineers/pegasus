@@ -58,8 +58,16 @@ internal sealed class EfIntakeLogQueries(
         {
             query = query.Where(item =>
                 (item.InstructionDraft != null && item.InstructionDraft.SuggestedPrincipalCode == principalCode)
-                || context.IntakeAllocationAttempts.Any(attempt =>
-                    attempt.IntakeReceiptId == item.Id && attempt.PrincipalCode == principalCode));
+                || (item.ManualAssociation == null
+                    && context.IntakeAllocationAttempts
+                        .Where(attempt => attempt.IntakeReceiptId == item.Id)
+                        .OrderByDescending(attempt => attempt.AttemptNumber)
+                        .Take(1)
+                        .Any(attempt => attempt.PrincipalCode == principalCode))
+                || (item.ManualAssociation != null && item.ManualAssociation.IsActive
+                    && item.ManualAssociation.Case.Principal.Code == principalCode)
+                || (item.ManualAssociation == null && context.CaseIntakeLinks.Any(link =>
+                    link.IntakeReceiptId == item.Id && link.Case.Principal.Code == principalCode)));
         }
 
         if (filter.Text is { } text)
@@ -69,8 +77,30 @@ internal sealed class EfIntakeLogQueries(
                 || (item.InstructionDraft != null
                     && ((item.InstructionDraft.VehicleRegistration != null && item.InstructionDraft.VehicleRegistration.Contains(text))
                         || (item.InstructionDraft.ClaimNumber != null && item.InstructionDraft.ClaimNumber.Contains(text))))
-                || context.IntakeAllocationAttempts.Any(attempt =>
-                    attempt.IntakeReceiptId == item.Id && attempt.CaseReference != null && attempt.CaseReference.Contains(text))
+                || (item.ManualAssociation == null
+                    && context.IntakeAllocationAttempts
+                        .Where(attempt => attempt.IntakeReceiptId == item.Id)
+                        .OrderByDescending(attempt => attempt.AttemptNumber)
+                        .Take(1)
+                        .Any(attempt => attempt.Status == "succeeded"
+                            && attempt.CaseReference != null
+                            && attempt.CaseReference.Contains(text)))
+                || (item.ManualAssociation != null && item.ManualAssociation.IsActive
+                    && item.ManualAssociation.Case.Reference.Contains(text))
+                || (item.ManualAssociation == null && context.CaseIntakeLinks.Any(link =>
+                    link.IntakeReceiptId == item.Id && link.Case.Reference.Contains(text)))
+                || context.ImageIntakes.Any(intake =>
+                    intake.OriginReceiptId == item.Id && intake.ImageIntakeReference.Contains(text))
+                || (context.IntakeMutationHistory.Any(history =>
+                        history.IntakeReceiptId == item.Id
+                        && (history.EventType == "image_intake_registered"
+                            || history.EventType == "image_intake_registration_reasserted"))
+                    && (from evaluation in context.IntakeEvaluations
+                        where evaluation.ProcessedReceiptId == item.Id
+                        join member in context.IntakeSubmissionGroupMembers on evaluation.StagedReceiptId equals member.StagedReceiptId
+                        join intake in context.ImageIntakes on (Guid?)member.GroupId equals intake.SubmissionGroupId
+                        where intake.ImageIntakeReference.Contains(text)
+                        select intake.Id).Any())
                 || context.RetainedMailboxMessages.Any(message =>
                     message.ExternalReceiptToken == item.ExternalReceiptToken
                     && ((message.SenderAddress != null && message.SenderAddress.Contains(text))
@@ -117,7 +147,7 @@ internal sealed class EfIntakeLogQueries(
             .ThenByDescending(item => item.Id)
             .Take(MaximumCandidates);
 
-    /// <summary>The one projection every read composes its outcome from.</summary>
+    /// <summary>The one projection every read composes its outcome, filter and Became link from.</summary>
     private static IQueryable<Candidate> Candidates(PegasusDbContext context, IQueryable<IntakeReceiptEntity> query) =>
         query.Select(item => new Candidate(
             item.Id,
@@ -130,9 +160,29 @@ internal sealed class EfIntakeLogQueries(
             item.InstructionDraft == null ? null : item.InstructionDraft.SuggestedPrincipalCode,
             item.Assets.Where(asset => asset.Kind == "source" && asset.Disposition == "source").Select(asset => (Guid?)asset.Id).FirstOrDefault(),
             context.Triage.Where(triage => triage.OriginReceiptId == item.Id).Select(triage => new Produced(triage.CaseId, triage.Case.Reference)).FirstOrDefault(),
-            context.Set<ImageIntakeEntity>().Where(intake => intake.OriginReceiptId == item.Id).Select(intake => new Produced(intake.Id, intake.ImageIntakeReference)).FirstOrDefault(),
+            context.ImageIntakes
+                .Where(intake => intake.OriginReceiptId == item.Id)
+                .Select(intake => new ProducedImageIntake(intake.Id, intake.ImageIntakeReference, intake.LifecycleState, intake.ClosureReason))
+                .FirstOrDefault(),
+            (from evaluation in context.IntakeEvaluations
+             where evaluation.ProcessedReceiptId == item.Id
+                 && context.IntakeMutationHistory.Any(history =>
+                     history.IntakeReceiptId == item.Id
+                     && (history.EventType == "image_intake_registered"
+                         || history.EventType == "image_intake_registration_reasserted"))
+             join member in context.IntakeSubmissionGroupMembers on evaluation.StagedReceiptId equals member.StagedReceiptId
+             join intake in context.ImageIntakes on (Guid?)member.GroupId equals intake.SubmissionGroupId
+             select new ProducedImageIntake(intake.Id, intake.ImageIntakeReference, intake.LifecycleState, intake.ClosureReason))
+                .FirstOrDefault(),
             context.Set<UnidentifiedItemEntity>().Where(unidentified => unidentified.OriginId == item.Id)
                 .Select(unidentified => new ProducedUnidentified(unidentified.Id, unidentified.Reference, unidentified.State, unidentified.ResolutionTargetKind)).FirstOrDefault(),
+            item.ManualAssociation != null,
+            item.ManualAssociation != null && item.ManualAssociation.IsActive ? (Guid?)item.ManualAssociation.CaseId : null,
+            context.CaseIntakeLinks.Where(link => link.IntakeReceiptId == item.Id).Select(link => (Guid?)link.CaseId).FirstOrDefault(),
+            context.IntakeAllocationAttempts.Where(attempt => attempt.IntakeReceiptId == item.Id)
+                .OrderByDescending(attempt => attempt.AttemptNumber)
+                .Select(attempt => attempt.Status == "succeeded" ? attempt.CaseId : null)
+                .FirstOrDefault(),
             context.IntakeWorkItems.Where(work => work.ProcessedReceiptId == item.Id).Select(work => work.AttemptCount).FirstOrDefault(),
             context.IntakeWorkItems.Any(work => work.ProcessedReceiptId == item.Id && work.State == "failed"),
             context.IntakeAllocationAttempts.Count(attempt => attempt.IntakeReceiptId == item.Id),
@@ -238,15 +288,32 @@ internal sealed class EfIntakeLogQueries(
             .Select(item => new { item.ExternalReceiptToken, item.Actor })
             .ToListAsync(cancellationToken);
         var uploadersByToken = uploaders.GroupBy(item => item.ExternalReceiptToken).ToDictionary(group => group.Key, group => group.First().Actor);
-        var associations = await CurrentIntakeAssociations.ReadAsync(context, ids, cancellationToken);
+        var caseIds = entries
+            .Select(entry => EffectiveCase(entry.Candidate).CurrentCaseId)
+            .Where(caseId => caseId is not null)
+            .Select(caseId => caseId!.Value)
+            .Distinct()
+            .ToArray();
+        Dictionary<Guid, EffectiveCaseRow> casesById = caseIds.Length == 0
+            ? []
+            : (await context.Set<CaseEntity>().AsNoTracking()
+                .Where(item => caseIds.Contains(item.Id))
+                .Select(item => new
+                {
+                    item.Id,
+                    item.Reference,
+                    IsTriage = item.Type == CaseTypeCodes.Triage
+                })
+                .ToListAsync(cancellationToken))
+                .ToDictionary(item => item.Id, item => new EffectiveCaseRow(item.Reference, item.IsTriage));
         var allocations = await context.IntakeAllocationAttempts.AsNoTracking()
             .Where(item => ids.Contains(item.IntakeReceiptId))
             .OrderByDescending(item => item.AttemptNumber)
-            .Select(item => new { item.IntakeReceiptId, item.CaseId, item.CaseReference, item.PrincipalCode })
+            .Select(item => new { item.IntakeReceiptId, item.PrincipalCode })
             .ToListAsync(cancellationToken);
-        var principalByReceipt = allocations.GroupBy(item => item.IntakeReceiptId).ToDictionary(group => group.Key, group => group.First().PrincipalCode);
-        var allocationCaseByReceipt = allocations.Where(item => item.CaseId != null)
-            .GroupBy(item => item.IntakeReceiptId).ToDictionary(group => group.Key, group => group.First());
+        var principalByReceipt = allocations
+            .GroupBy(item => item.IntakeReceiptId)
+            .ToDictionary(group => group.Key, group => group.First().PrincipalCode);
 
         return entries.Select(entry =>
         {
@@ -260,22 +327,31 @@ internal sealed class EfIntakeLogQueries(
                 IntakeSourceChannel.ManualUpload => new IntakeLogSource(channel, null, uploadersByToken.GetValueOrDefault(candidate.ExternalReceiptToken)),
                 _ => new IntakeLogSource(channel, null, principal)
             };
-            var linkedCase = associations.Current.GetValueOrDefault(candidate.Id);
-            var allocatedCase = associations.AllocationMayStandIn(candidate.Id)
-                ? allocationCaseByReceipt.GetValueOrDefault(candidate.Id)
-                : null;
+            var (currentCaseId, _, _) = EffectiveCase(candidate);
+            var imageIntake = candidate.ImageIntake;
+            var imageIntakeClosed = IsImageIntakeClosed(candidate);
             IntakeLogBecame? became = entry.Outcome switch
             {
-                IntakeLogOutcome.CaseCreated when linkedCase is not null =>
-                    new(IntakeLogBecameKind.Case, linkedCase.CaseId, linkedCase.Reference),
-                IntakeLogOutcome.CaseCreated when allocatedCase?.CaseId is { } caseId =>
-                    new(IntakeLogBecameKind.Case, caseId, allocatedCase.CaseReference ?? caseId.ToString("D")),
+                IntakeLogOutcome.CaseCreated or IntakeLogOutcome.AddedToCase when currentCaseId is { } caseId =>
+                    casesById.TryGetValue(caseId, out var effectiveCase)
+                        ? new(effectiveCase.IsTriage ? IntakeLogBecameKind.Triage : IntakeLogBecameKind.Case, caseId, effectiveCase.Reference)
+                        : new(IntakeLogBecameKind.Case, caseId, caseId.ToString("D")),
                 IntakeLogOutcome.Triage when candidate.Triage is { } triage =>
                     new(IntakeLogBecameKind.Triage, triage.Id, triage.Reference),
-                IntakeLogOutcome.VehicleImages when candidate.ImageIntake is { } intake =>
-                    new(IntakeLogBecameKind.ImageIntake, intake.Id, intake.Reference),
+                IntakeLogOutcome.VehicleImages when imageIntake is not null =>
+                    new(IntakeLogBecameKind.ImageIntake, imageIntake.Id, imageIntake.Reference),
+                IntakeLogOutcome.Closed when imageIntakeClosed && imageIntake is not null =>
+                    new(IntakeLogBecameKind.ImageIntake, imageIntake.Id, imageIntake.Reference),
                 _ when candidate.Unidentified is { } unidentified =>
                     new(IntakeLogBecameKind.Unidentified, unidentified.Id, unidentified.Reference),
+                _ => null
+            };
+            var outcomeReason = entry.Outcome switch
+            {
+                IntakeLogOutcome.Closed when imageIntakeClosed && !string.IsNullOrWhiteSpace(imageIntake?.ClosureReason) =>
+                    imageIntake.ClosureReason,
+                IntakeLogOutcome.CouldNotBeRead or IntakeLogOutcome.ProcessingFailed or IntakeLogOutcome.Closed =>
+                    candidate.Reason,
                 _ => null
             };
             return new IntakeLogRow(
@@ -287,9 +363,7 @@ internal sealed class EfIntakeLogQueries(
                     : candidate.SourceFileName,
                 candidate.SourceAssetId,
                 entry.Outcome,
-                entry.Outcome is IntakeLogOutcome.CouldNotBeRead or IntakeLogOutcome.ProcessingFailed or IntakeLogOutcome.Closed
-                    ? candidate.Reason
-                    : null,
+                outcomeReason,
                 became,
                 Math.Max(candidate.ProcessingAttempts, 1),
                 candidate.AllocationAttempts)
@@ -300,6 +374,10 @@ internal sealed class EfIntakeLogQueries(
     }
 
     private sealed record Produced(Guid Id, string Reference);
+
+    private sealed record EffectiveCaseRow(string Reference, bool IsTriage);
+
+    private sealed record ProducedImageIntake(Guid Id, string Reference, string LifecycleState, string? ClosureReason);
 
     private sealed record ProducedUnidentified(Guid Id, string Reference, string State, string? ResolutionTargetKind);
 
@@ -314,14 +392,41 @@ internal sealed class EfIntakeLogQueries(
         string? SuggestedPrincipalCode,
         Guid? SourceAssetId,
         Produced? Triage,
-        Produced? ImageIntake,
+        ProducedImageIntake? DirectImageIntake,
+        ProducedImageIntake? GroupImageIntake,
         ProducedUnidentified? Unidentified,
+        bool HasManualAssociation,
+        Guid? ManualCaseId,
+        Guid? AcceptedCaseId,
+        Guid? LatestAllocatedCaseId,
         int ProcessingAttempts,
         bool ProcessingFailed,
         int AllocationAttempts,
         string? LastAllocationStatus,
         string? LastAllocationDisposition,
-        string? LastOcrState);
+        string? LastOcrState)
+    {
+        public ProducedImageIntake? ImageIntake => DirectImageIntake ?? GroupImageIntake;
+    }
+
+    private static (Guid? CurrentCaseId, bool CreatedCase, bool AddedToCase) EffectiveCase(Candidate candidate)
+    {
+        var originCreatedId = candidate.AcceptedCaseId ?? candidate.LatestAllocatedCaseId;
+        var currentCaseId = candidate.HasManualAssociation
+            ? candidate.ManualCaseId
+            : originCreatedId;
+        var createdCase = currentCaseId is { } id
+            && (id == candidate.AcceptedCaseId || id == candidate.LatestAllocatedCaseId);
+        var addedToCase = currentCaseId is not null && !createdCase;
+        return (currentCaseId, createdCase, addedToCase);
+    }
+
+    private static bool IsImageIntakeClosed(Candidate candidate) =>
+        candidate.ImageIntake is { } imageIntake
+        && string.Equals(
+            imageIntake.LifecycleState,
+            EfImageIntakeStore.ToCode(ImageInitiatedCaseState.StaffClosed),
+            StringComparison.Ordinal);
 
     /// <summary>
     /// The outcome through Core's one rule, with the two actionable failures
@@ -329,8 +434,10 @@ internal sealed class EfIntakeLogQueries(
     /// <see cref="IntakeAllocationState.CanRetry"/>, OCR retry by
     /// <see cref="IntakeOcrRetryPolicy"/>.
     /// </summary>
-    private static IntakeLogOutcome ComposeOutcome(Candidate candidate) =>
-        IntakeLogPolicy.Outcome(
+    private static IntakeLogOutcome ComposeOutcome(Candidate candidate)
+    {
+        var (_, createdCase, addedToCase) = EffectiveCase(candidate);
+        return IntakeLogPolicy.Outcome(
             EfIntakeReceiptStore.ParseDecision(candidate.Decision),
             candidate.Triage is not null,
             IsUnidentifiedClosed(candidate),
@@ -346,5 +453,10 @@ internal sealed class EfIntakeLogQueries(
                         : null).CanRetry,
             ocrFailed: IntakeOcrRetryPolicy.CanRetry(
                 candidate.LastOcrState is { } state ? Enum.Parse<IntakeOcrState>(state) : null),
-            unidentifiedRegistered: candidate.Unidentified is not null);
+            unidentifiedRegistered: candidate.Unidentified is not null,
+            createdCase: createdCase,
+            addedToCase: addedToCase,
+            imageIntakeRegistered: candidate.ImageIntake is not null,
+            imageIntakeClosed: IsImageIntakeClosed(candidate));
+    }
 }

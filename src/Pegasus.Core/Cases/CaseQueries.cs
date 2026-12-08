@@ -391,7 +391,8 @@ public sealed record GetCaseSectionQuery(
     CaseWorkSelector Work = CaseWorkSelector.Current,
     bool ColleagueIsEditing = false,
     int NotesPage = 1,
-    int HistoryPage = 1);
+    int HistoryPage = 1,
+    bool IncludeDeclaredUploads = false);
 
 /// <summary>
 /// The Case page's first-response frame. It keeps the identity, workflow,
@@ -599,7 +600,14 @@ public sealed record CaseFilesSection(
     IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails,
     Guid? StandaloneAuditEvidenceId = null,
     CaseCustodyState? AuditCustodyState = null,
-    string? AuditCustodyFolderRemoteId = null);
+    string? AuditCustodyFolderRemoteId = null)
+{
+    /// <summary>
+    /// Recent manual uploads declared for this Case (<c>/Upload?caseId=...</c>),
+    /// read only when the Case Files panel asks for them.
+    /// </summary>
+    public DeclaredCaseUploadStatus DeclaredUploads { get; init; } = DeclaredCaseUploadStatus.None;
+}
 
 /// <summary>
 /// Persistence material used only to prove a fragment's render-only lease
@@ -1203,16 +1211,27 @@ public sealed class GetCaseTasksSection(
     }
 }
 
-public sealed class GetCaseFilesSection(ICaseQueryStore store) : IGetCaseFilesSection
+public sealed class GetCaseFilesSection(
+    ICaseQueryStore store,
+    IQueuedIntakeStatusQueries? queuedIntakeStatuses = null,
+    TimeProvider? timeProvider = null) : IGetCaseFilesSection
 {
     public async Task<CaseFilesSection?> ExecuteAsync(GetCaseSectionQuery query, CancellationToken cancellationToken)
     {
         CaseSectionQueries.Validate(query);
-        var body = await store.GetFilesSectionAsync(
+        var bodyTask = store.GetFilesSectionAsync(
             query.CaseId,
             query.Documents is null,
             query.Frame,
             cancellationToken);
+        var declaredTask = query.IncludeDeclaredUploads && queuedIntakeStatuses is not null
+            ? queuedIntakeStatuses.GetDeclaredCaseUploadsAsync(
+                query.CaseId,
+                (timeProvider ?? TimeProvider.System).GetUtcNow().AddHours(-1),
+                cancellationToken)
+            : Task.FromResult(DeclaredCaseUploadStatus.None);
+        await Task.WhenAll(bodyTask, declaredTask);
+        var body = bodyTask.Result;
         if (body is null)
         {
             return null;
@@ -1221,7 +1240,10 @@ public sealed class GetCaseFilesSection(ICaseQueryStore store) : IGetCaseFilesSe
         return new(body.Frame, query.Documents ?? body.Documents, body.CustodyFolderRemoteId,
             body.CustodyState, body.CorrespondenceEmails,
             body.StandaloneAuditEvidenceId,
-            body.AuditCustodyState, body.AuditCustodyFolderRemoteId);
+            body.AuditCustodyState, body.AuditCustodyFolderRemoteId)
+        {
+            DeclaredUploads = declaredTask.Result
+        };
     }
 }
 
