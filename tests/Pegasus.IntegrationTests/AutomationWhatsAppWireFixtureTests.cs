@@ -133,9 +133,9 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
         if (node is JsonObject objectNode)
         {
             var copy = new JsonObject();
-            foreach (var (name, value) in objectNode)
+            foreach (var (property, child) in objectNode)
             {
-                copy[name] = value is null ? null : Normalise(value, identifiers);
+                copy[property] = child is null ? null : Normalise(child, identifiers);
             }
 
             return copy;
@@ -155,7 +155,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
         if (node is JsonValue value && value.GetValueKind() == JsonValueKind.String)
         {
             var text = value.GetValue<string>();
-            if (GuidShape.IsMatch(text))
+            if (GuidShape().IsMatch(text))
             {
                 if (!identifiers.TryGetValue(text, out var placeholder))
                 {
@@ -166,12 +166,12 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
                 return JsonValue.Create(placeholder)!;
             }
 
-            if (TimestampShape.IsMatch(text))
+            if (TimestampShape().IsMatch(text))
             {
                 return JsonValue.Create("<timestamp>")!;
             }
 
-            if (ReferenceShape.IsMatch(text))
+            if (ReferenceShape().IsMatch(text))
             {
                 return JsonValue.Create("<reference>")!;
             }
@@ -199,8 +199,6 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
             (directory ?? throw new InvalidOperationException("The repository root was not found.")).FullName,
             "tests", "Pegasus.IntegrationTests", "Fixtures", "Automation", "whatsapp-classifier");
     }
-
-    private const string ContactChatJid = "447700900301@s.whatsapp.net";
 
     private static async Task SeedMessagesAsync(WebApplicationFactory<Program> factory)
     {
@@ -258,7 +256,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
         var key = await scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>()
             .StoreAsync(sha, content, mediaType, CancellationToken.None);
         Assert.True(await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>()
-            .RecordStagedMediaAsync(providerMessageId, key, sha, At, CancellationToken.None));
+            .RecordStagedMediaAsync("default", providerMessageId, key, sha, content.Length, At, CancellationToken.None));
     }
 
     private static async Task<Guid> MessageIdAsync(IntakeWebApplicationFactory factory, string providerMessageId) =>
