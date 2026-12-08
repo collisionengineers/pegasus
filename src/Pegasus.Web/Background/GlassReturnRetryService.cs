@@ -38,7 +38,7 @@ public sealed partial class GlassReturnRetryService(
         }
     }
 
-    private async Task PassAsync(CancellationToken cancellationToken)
+    internal async Task PassAsync(CancellationToken cancellationToken)
     {
         IReadOnlyList<GlassRetryCandidate> candidates;
         try

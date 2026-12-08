@@ -319,6 +319,68 @@ public sealed class GlassRepairEstimateCallbackWebTests
     }
 
     [Fact]
+    public async Task ASecondGlassClickContinuesAWaitingReturnWithoutANewSession()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        workspace.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.ServiceUnavailable, string.Empty));
+        using (var returned = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(returned, workspace.CaseId);
+        }
+        var waiting = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        var html = await workspace.CaseHtmlAsync();
+        Assert.Contains("Waiting for Glass's", html, StringComparison.Ordinal);
+        var vehicles = workspace.Mva.Count("GET /index/create-new-vehicle");
+        var starts = workspace.Mva.Count("POST /ere/start-ere");
+        var relays = workspace.Mva.Count("GET /ere/ere-callback/");
+
+        using var again = await workspace.PostGlassAsync("LaunchGlass", FormFor(html, "LaunchGlass"));
+
+        await AssertHandsBackToTheEstimateSectionAsync(again, workspace.CaseId);
+        Assert.Equal(waiting.Id, Assert.Single(await workspace.SessionsAsync()).Id);
+        Assert.Equal(vehicles, workspace.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.Equal(starts, workspace.Mva.Count("POST /ere/start-ere"));
+        Assert.Equal(relays, workspace.Mva.Count("GET /ere/ere-callback/"));
+    }
+
+    [Fact]
+    public async Task ANewRetryPassReadsTheSavedWaitAndLandsItWithoutAPress()
+    {
+        var clock = new GlassRepairEstimateGatewayTests.TestClock(FixedUtcNow);
+        await using var workspace = await Workspace.CreateAsync(clock: clock);
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        workspace.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.ServiceUnavailable, string.Empty));
+        using (var returned = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(returned, workspace.CaseId);
+        }
+        var waiting = Assert.Single(await workspace.SessionsAsync());
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        workspace.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.OK,
+            "<a href=\"/ndp_download/export_1.xml\">Download</a>"));
+        clock.Offset = TimeSpan.FromMinutes(5);
+        var services = workspace.Services;
+        var pass = new Pegasus.Web.Background.GlassReturnRetryService(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            services.GetRequiredService<Pegasus.Web.Background.ProviderWorkQueue>(),
+            services.GetRequiredService<GlassRepairEstimateAvailability>(),
+            clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Pegasus.Web.Background.GlassReturnRetryService>.Instance);
+
+        await pass.PassAsync(CancellationToken.None);
+        using var result = await workspace.FollowAsync(OpeningRoute + waiting.Id);
+
+        await AssertHandsBackToTheEstimateSectionAsync(result, workspace.CaseId);
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, Assert.Single(await workspace.SessionsAsync()).State);
+        Assert.Equal(1, workspace.Mva.Count("GET /ere/ere-callback/"));
+        Assert.Single(await workspace.EstimatesAsync());
+    }
+
+    [Fact]
     public async Task AnUnknownSessionCanBeResumedOrExplicitlyClosedFromItsOwnersCasePage()
     {
         await using var workspace = await Workspace.CreateAsync();

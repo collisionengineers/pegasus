@@ -72,6 +72,16 @@ public sealed class GlassRepairEstimateSessionPolicyTests
         Assert.False(GlassRepairEstimateSessionPolicy.ShouldWaitForGlass(code, detail, retrieval: false));
     }
 
+    [Theory]
+    [InlineData("glass.export.none")]
+    [InlineData("glass.transport.unknown")]
+    public void OnlyAProvedExpiredWaitAddsFetchAgain(string code)
+    {
+        Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(GlassRepairEstimateSessionState.Failed, code));
+        Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(GlassRepairEstimateSessionState.Failed, code, gaveUpWaiting: true));
+        Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(GlassRepairEstimateSessionState.Unknown, code, gaveUpWaiting: true));
+    }
+
     [Fact]
     public void WaitingReleasesTheAccountAndCanBeClosed()
     {

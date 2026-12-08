@@ -670,9 +670,11 @@ a work time limit) is settled when the window next asks:
   its calculation sheet at once. The stock vehicle is proved; the sheet must
   name the Case's registration, its printed mileage must agree, and its type
   is recorded rather than compared.
-- At two hours the session takes the state of its last retrieval failure;
-  a failure that was uncertain stays Unknown and another fails. A staff press
-  by its owner before then continues the waiting session instead of making an estimate.
+- At two hours the session fails with the last retrieval failure's code even
+  while another session holds the account. It offers **Fetch again** when the
+  account is free. A Fetch again after give-up starts a fresh wait if Glass's still
+  cannot produce the return. A staff press by its owner before then continues
+  the waiting session instead of making an estimate.
 
 - If Pegasus's reader refuses the export, the session is Failed
   (`glass.export.unreadable`) and the downloaded XML is kept on the Case first

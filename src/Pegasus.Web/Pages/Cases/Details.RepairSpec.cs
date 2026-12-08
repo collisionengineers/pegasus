@@ -436,7 +436,8 @@ public sealed partial class DetailsModel
     public bool CanFetchGlassAgain =>
         CanLaunchGlass
         && GlassSession is { } session
-        && GlassRepairEstimateSessionPolicy.CanRefetchExport(session.State, session.FailureCode);
+        && GlassRepairEstimateSessionPolicy.CanRefetchExport(
+            session.State, session.FailureCode, session.GaveUpWaitingForGlass);
 
     /// <summary>
     /// Whether the session on the line can be closed: any one that still

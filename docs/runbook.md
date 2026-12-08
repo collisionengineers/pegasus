@@ -1646,8 +1646,16 @@ it stopped.
   logged just before the settlement warning. There is no **Fetch again**.
 A staff return whose export or sheet is temporarily unavailable waits for
 Glass's and retries retrieval at five-minute intervals for two hours; the
-host log records the last failure code and detail. At the deadline it settles
-under the code's ordinary Failed or Unknown rule.
+host log records the last failure code and detail. At the deadline it fails
+with the last code and offers **Fetch again**. A later fetch that still meets
+a retryable Glass's failure starts a fresh two-hour wait.
+
+Glass's locks a vehicle record for about ten minutes when a login opens its
+detail page; Pegasus opens it under the engineer's own login on launch,
+continue and fetch. Another login sees “Sorry, but this vehicle is currently
+locked by another user!”; the same login is not blocked, so Pegasus's own
+retries are unaffected. Glass's break-lock at
+`/index/vehicle-details/id/{id}/forcelock/true` is the manual way through.
 
 - `glass.export.request`, `glass.export.ambiguous`, `glass.export.off_origin`,
   `glass.download.request` and `glass.download.oversize` (`Failed`): the

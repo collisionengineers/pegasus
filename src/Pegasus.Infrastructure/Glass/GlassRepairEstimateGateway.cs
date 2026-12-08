@@ -1689,8 +1689,9 @@ public sealed partial class GlassRepairEstimateGateway(
         if (now >= since + GlassRepairEstimateSessionPolicy.GlassRetryWindow)
         {
             LogGlassWaitExpired(logger, session.Id, session.FailureCode ?? string.Empty, now - since);
-            session = await WriteAsync(session,
-                GlassRepairEstimateSessionPolicy.AfterGlassWait(session.FailureCode),
+            results.GaveUpWaiting = true;
+            session = await WriteAsync(session with { GaveUpWaitingForGlass = true },
+                GlassRepairEstimateSessionState.Failed,
                 session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
             return new(session, GlassRepairEstimateContinuation.None);
         }
@@ -1721,14 +1722,16 @@ public sealed partial class GlassRepairEstimateGateway(
         // export, or because the export could not be fetched, is taken up
         // again the way a claimed return is: the export is fetched again for
         // the estimate it already has.
-        var refetch = GlassRepairEstimateSessionPolicy.CanRefetchExport(session.State, session.FailureCode);
+        var refetch = GlassRepairEstimateSessionPolicy.CanRefetchExport(
+            session.State, session.FailureCode, session.GaveUpWaitingForGlass);
         var waiting = session.State == GlassRepairEstimateSessionState.AwaitingGlass;
         if (waiting && results.WaitingSinceUtc is { } since
             && timeProvider.GetUtcNow() >= since + GlassRepairEstimateSessionPolicy.GlassRetryWindow)
         {
             LogGlassWaitExpired(logger, session.Id, session.FailureCode ?? string.Empty, timeProvider.GetUtcNow() - since);
-            session = await WriteAsync(session,
-                GlassRepairEstimateSessionPolicy.AfterGlassWait(session.FailureCode),
+            results.GaveUpWaiting = true;
+            session = await WriteAsync(session with { GaveUpWaitingForGlass = true },
+                GlassRepairEstimateSessionState.Failed,
                 session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
             return new(session, GlassRepairEstimateContinuation.None);
         }
@@ -1763,6 +1766,15 @@ public sealed partial class GlassRepairEstimateGateway(
             {
                 throw new InvalidOperationException(
                     "The Glass's session has no vehicle or estimate to look up, so its outcome stays for reconciliation.");
+            }
+
+            // A manual fetch after give-up starts a new window only if this
+            // attempt again meets a retryable retrieval failure.
+            if (session.GaveUpWaitingForGlass)
+            {
+                results.WaitingSinceUtc = null;
+                results.GaveUpWaiting = false;
+                session = session with { GaveUpWaitingForGlass = false };
             }
 
             // Claim the import before touching custody, the provider or the
@@ -3288,6 +3300,7 @@ public sealed partial class GlassRepairEstimateGateway(
     private sealed class Results
     {
         public DateTimeOffset? WaitingSinceUtc { get; set; }
+        public bool GaveUpWaiting { get; set; }
 
         [JsonIgnore]
         public GlassRetryStage AttemptStage { get; set; }

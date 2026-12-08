@@ -253,10 +253,10 @@ public static class GlassRepairEstimateSessionPolicy
     /// not this session's vehicle. No vehicle is made and no estimate is
     /// started.
     /// </summary>
-    public static bool CanRefetchExport(GlassRepairEstimateSessionState state, string? failureCode) =>
+    public static bool CanRefetchExport(
+        GlassRepairEstimateSessionState state, string? failureCode, bool gaveUpWaiting = false) =>
         state == GlassRepairEstimateSessionState.Failed
-        && failureCode is not null
-        && RefetchableFailureCodes.Contains(failureCode);
+        && (gaveUpWaiting || (failureCode is not null && RefetchableFailureCodes.Contains(failureCode)));
 
     /// <summary>
     /// Which sessions the owning staff member may close: every one that still
@@ -279,12 +279,6 @@ public static class GlassRepairEstimateSessionPolicy
                     && detail.Contains(" status=", StringComparison.Ordinal)),
             _ => false,
         });
-
-    /// <summary>The state the last retrieval failure would have reached without waiting.</summary>
-    public static GlassRepairEstimateSessionState AfterGlassWait(string? code) =>
-        code is "glass.export.none" or "glass.transport.unknown"
-            ? GlassRepairEstimateSessionState.Unknown
-            : GlassRepairEstimateSessionState.Failed;
 
     public static readonly TimeSpan GlassRetryInterval = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan GlassRetryWindow = TimeSpan.FromHours(2);
@@ -421,6 +415,9 @@ public sealed record GlassRepairEstimateSession(
     /// outcome as it is reached, and the Glass's repair spec it landed as.
     /// </summary>
     public GlassEstimateBuild? Build { get; init; }
+
+    /// <summary>The saved return exhausted its Glass's retrieval wait.</summary>
+    public bool GaveUpWaitingForGlass { get; init; }
 
 
     /// <summary>

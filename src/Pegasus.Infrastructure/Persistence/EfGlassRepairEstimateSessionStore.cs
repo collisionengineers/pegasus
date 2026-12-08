@@ -73,8 +73,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <para>
 /// <b>The material is the row's whole mutable state.</b> <c>ProtectedSession</c>
 /// is stored exactly as the caller hands it over, and so is
-/// <c>ResultArtifactsJson</c>: both are opaque here — this store never sees,
-/// derives, parses or logs what is inside them. The account key is opaque in
+/// <c>ResultArtifactsJson</c>: both are preserved unchanged; the read model
+/// projects only whether a Glass's retrieval wait was exhausted. The account key is opaque in
 /// the same way: it arrives canonical and is written and compared verbatim.
 /// The session's <see cref="GlassRepairEstimateSession.Build"/> is not opaque:
 /// it is a Core record, written to <c>BuildJson</c> and read back with the
@@ -611,11 +611,23 @@ public sealed class EfGlassRepairEstimateSessionStore(
             entity.CallbackConsumedAtUtc)
         {
             Build = ReadBuild(entity.BuildJson),
+            GaveUpWaitingForGlass = ReadGaveUpWaiting(entity.ResultArtifactsJson),
             OwnerKind = string.Equals(entity.OwnerKind, GlassSessionOwner.Automation, StringComparison.Ordinal)
                 ? ActorKind.Automation
                 : ActorKind.Staff,
             Automation = ReadAutomation(entity.AutomationJson),
         };
+
+    private static bool ReadGaveUpWaiting(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.TryGetProperty("gaveUpWaiting", out var value)
+            && value.ValueKind == JsonValueKind.True;
+    }
 
     /// <summary>The stored owner kind: Staff for the Glass's window, Automation for a connector.</summary>
     private static string OwnerOf(ActorKind owner) => owner switch
