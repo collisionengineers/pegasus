@@ -698,7 +698,8 @@ internal static class GlassEstimatePdfParser
                 if (registration is null || vin is null || date is null || database is null
                     || unitDivisor is null || !pounds || totalHours is not 0m || totalLabour is not 0m
                     || totalMaterial is not 0m || vat is not 0m || vatPercent is null || totals.Count != 0
-                    || rows.Count != 0 || !emptyAdditionalFields || !emptyPartIndex)
+                    || rows.Count != 0 || parts.Count != 0 || partsTotal is > 0m
+                    || !emptyAdditionalFields || !emptyPartIndex)
                 {
                     throw Reject("The source identity, units or complete tables are missing");
                 }

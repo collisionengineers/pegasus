@@ -1590,6 +1590,33 @@ public sealed class GlassEstimateEmptySheetParserTests
     }
 
     [Fact]
+    public void ANonzeroPartsAppendixTotalRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalParts: 1m)));
+
+        Assert.Contains("complete tables are missing", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void APricedPartsAppendixRowRefusesTheEmptySheet()
+    {
+        var rejection = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalParts: 1m, includePricedPart: true)));
+
+        Assert.Contains("complete tables are missing", rejection.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AZeroPartsAppendixTotalWithoutRowsKeepsTheEmptySheet()
+    {
+        var parsed = new PdfEstimateDocumentParser().Parse(EmptySheetPdf(totalParts: 0m));
+
+        Assert.Empty(parsed.Lines);
+        Assert.Equal(0m, parsed.SourceTotals!.Gross);
+    }
+
+    [Fact]
     public void AdditionalFieldsOnANonEmptyLayoutAreRefused()
     {
         var rejection = Assert.Throws<EstimateParseRejectedException>(
@@ -1605,7 +1632,9 @@ public sealed class GlassEstimateEmptySheetParserTests
         bool includeTotalRepairCosts = true,
         bool includeTotalMaterial = true,
         bool duplicateTotalLabour = false,
-        bool includePartIndex = true)
+        bool includePartIndex = true,
+        decimal? totalParts = null,
+        bool includePricedPart = false)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -1646,10 +1675,19 @@ public sealed class GlassEstimateEmptySheetParserTests
         if (includePartIndex)
         {
             Put((28, "Part index"), (205, "100.000"), (246, "%"));
-            Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
-            Put((259, "manufacturers."));
-            Put((286, "-"), (294, "1"), (304, "-"));
         }
+        if (totalParts is not null || includePricedPart)
+        {
+            Put((28, "Part name"), (205, "Part no."), (334, "Previous part no."), (478, "Material costs"));
+            if (includePricedPart) Put((28, "Wing"), (205, "PN-1"), (528, "1.00"));
+            if (totalParts is { } parts)
+                Put((28, "Total Parts"), (509.5, parts.ToString("0.00", CultureInfo.InvariantCulture)));
+            Put((28, "Part name"), (205, "Position no."));
+            Put((28, "Abbreviations"), (205, "Description"));
+        }
+        Put((49, "Glass's does not take responsibility for accuracy and completeness of data originating from vehicle"));
+        Put((259, "manufacturers."));
+        Put((286, "-"), (294, "1"), (304, "-"));
         return builder.Build();
     }
 }
