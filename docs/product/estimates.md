@@ -655,12 +655,16 @@ a work time limit) is settled when the window next asks:
   first failure. A busy account skips an attempt without extending that time.
   The waiting session does not occupy the account and its owner may close it.
   The Web host runs the retries as the staff member who started the session,
-  using their current account and the launch credential. This work runs on one
-  Web instance. The return lands under the owner's existing edit lease, or a
-  fresh lease when the Case is free; otherwise it stays held for the owner.
+  using their current account and the launch credential. Retry session-transition
+  history remains attributed to `SystemWorker:glass-repair-estimate-gateway`,
+  as with a manual Fetch again; the Case import carries the engineer. This work
+  runs on one Web instance. The return lands under the owner's existing edit
+  lease, or a fresh lease when the Case is free; otherwise it stays held for the owner.
   If their staff account is disabled or has no current role, Pegasus makes no
-  attempt and the wait ends at two hours. Another staff member's press uses
-  their own session and login; reopening the same vehicle cancels the wait.
+  attempt and the wait ends at two hours. Another staff member's launch uses
+  their own session and login and cancels other engineers' waits on that Case,
+  including waits without a linked specification. The owner's press continues
+  their own wait.
 - Glass's report error, a missing sheet address, a non-success export or sheet
   response, transport failure during retrieval, and a nonempty export grid
   with no link after the wait are retried. Reader and identity refusals, an

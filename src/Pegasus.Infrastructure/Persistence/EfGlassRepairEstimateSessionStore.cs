@@ -686,6 +686,47 @@ public sealed class EfGlassRepairEstimateSessionStore(
         return ToSession(entity);
     }
 
+    public async Task SupersedeWaitingForCaseAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var own = Guid.TryParse(actor.SubjectId, out var staffId) ? staffId : Guid.Empty;
+        var waiting = await context.Set<GlassRepairEstimateSessionEntity>()
+            .Where(item => item.CaseId == caseId
+                && item.State == GlassRepairEstimateSessionState.AwaitingGlass
+                && item.UserId != own)
+            .ToListAsync(cancellationToken);
+        if (waiting.Count == 0)
+        {
+            return;
+        }
+
+        var now = timeProvider.GetUtcNow();
+        foreach (var entity in waiting)
+        {
+            var previousState = entity.State;
+            entity.State = GlassRepairEstimateSessionState.Cancelled;
+            entity.ActiveAccountKey = null;
+            entity.LastError = null;
+            entity.Version++;
+            entity.UpdatedAtUtc = now;
+            AddHistory(context, entity, previousState, entity.State, now, actor,
+                "The Glass's estimate was reopened by the staff member holding the Case.");
+        }
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new GlassRepairEstimateSessionConflictException(
+                GlassRepairEstimateSessionConflict.Version, waiting[0].Id,
+                "A Glass's session on this estimate changed before it could be ended.");
+        }
+    }
+
     public async Task SupersedeAsync(
         Guid caseId, string providerVehicleId, ActionActor actor, CancellationToken cancellationToken)
     {

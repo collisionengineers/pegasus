@@ -182,6 +182,8 @@ public sealed partial class GlassRepairEstimateGateway(
             request.Actor, request.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
         var credential = await AccountForAsync(request.Actor, null, cancellationToken);
 
+        await store.SupersedeWaitingForCaseAsync(request.CaseId, request.Actor, cancellationToken);
+
         // The spec on the screen may belong to a Glass's estimate already: the
         // launch then reopens that estimate on its stock vehicle instead of
         // making another (operator, 6 October 2026). Whoever holds the Case

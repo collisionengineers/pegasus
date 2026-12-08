@@ -728,6 +728,9 @@ public interface IGlassRepairEstimateSessionStore
     Task<GlassRepairEstimateSession?> FindAutomationActSessionAsync(
         Guid caseId, Guid pegasusUserId, string operationKey, CancellationToken cancellationToken);
 
+    /// <summary>Ends other engineers' waiting returns on this Case before a launch.</summary>
+    Task SupersedeWaitingForCaseAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken);
+
     /// <summary>
     /// Ends every other staff member's live session on a stock vehicle of
     /// this Case and frees their accounts, so the staff member who now holds
