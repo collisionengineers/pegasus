@@ -160,6 +160,27 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
+    public async Task NewMessagesAdvanceEachReadersActivityButReplaysDoNot()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        var states = new EfWhatsAppBridgeStateStore(factory);
+        var message = Batch(messages: [Message("new-activity", GroupJid, body: "new")]);
+        await store.ApplyBatchAsync("first", message, OwnNumbers, At, CancellationToken.None);
+        await store.ApplyBatchAsync("second", message, OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        Assert.Equal(At, (await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        Assert.Equal(At.AddMinutes(1), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        await store.ApplyBatchAsync("second", message with { BatchId = Guid.NewGuid() }, OwnNumbers, At.AddMinutes(2), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(1), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        var another = Batch(messages: [Message("another-activity", GroupJid, body: "another")]);
+        await store.ApplyBatchAsync("second", another, OwnNumbers, At.AddMinutes(3), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(3), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        Assert.Equal(At, (await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+    }
+
+    [Fact]
     public async Task AReaderDetectsItsOwnEditAndReceiptAfterAnotherReaderAndIgnoresAReplay()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

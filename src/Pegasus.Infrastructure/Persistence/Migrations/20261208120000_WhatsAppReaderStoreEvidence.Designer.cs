@@ -3384,6 +3384,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<int>("ScanPages")
                         .HasColumnType("int");
 
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<DateTimeOffset>("StartedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -9305,6 +9310,102 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.ToTable("WhatsAppBridgeStates", (string)null);
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppBurstClaimEntity", b =>
+                {
+                    b.Property<Guid>("FirstMessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ChatId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ClaimedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("CompletedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("DeclaredCaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("FirstTimestampUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("LastAttemptedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("SubmissionToken")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.HasKey("FirstMessageId");
+
+                    b.HasIndex("ChatId");
+
+                    b.HasIndex("SubmissionToken")
+                        .IsUnique();
+
+                    b.HasIndex("LastAttemptedAtUtc", "ClaimedAtUtc", "FirstMessageId")
+                        .HasFilter("[State] = N'Pending'");
+
+                    b.ToTable("WhatsAppBurstClaims", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WhatsAppBurstClaims_State", "[State] IN (N'Pending', N'Submitted', N'Skipped')");
+                        });
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppBurstClaimMemberEntity", b =>
+                {
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<Guid>("FirstMessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MemberToken")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("MimeType")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StagedBlobKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset>("TimestampUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("MessageId");
+
+                    b.HasIndex("MemberToken")
+                        .IsUnique();
+
+                    b.HasIndex("FirstMessageId", "Ordinal")
+                        .IsUnique();
+
+                    b.ToTable("WhatsAppBurstClaimMembers", (string)null);
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppChatContactLinkEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -11265,6 +11366,30 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ChatId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppBurstClaimEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.WhatsAppChatEntity", null)
+                        .WithMany()
+                        .HasForeignKey("ChatId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppBurstClaimMemberEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.WhatsAppBurstClaimEntity", null)
+                        .WithMany()
+                        .HasForeignKey("FirstMessageId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Pegasus.Infrastructure.Persistence.RetainedWhatsAppMessageEntity", null)
+                        .WithOne()
+                        .HasForeignKey("Pegasus.Infrastructure.Persistence.WhatsAppBurstClaimMemberEntity", "MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
