@@ -195,6 +195,27 @@ past retention with it and the system never links it again.
 - The reasons a link records are the signals that agreed, such as
   `quoted_reply` or `vehicle_registration`, or the staff member's reason, or
   `staff`.
+- **Acting only on what was read** (`eligibleOnly`, with the version each
+  message read at) is for an Automation caller that links or marks only what
+  it has read and left undecided. Inside the write, holding the message as a
+  mark, a link and the rule's own link each hold it in turn, a message is
+  linked or marked only while it is still undecided, not revoked, without a
+  Case link in any state, in a chat the chat list shows by default, and at the
+  version read; of a type a Case can be about; a photograph only once its
+  intake is finished, as the undecided listing reads that; for a link, into
+  a Case that is open: one with a workflow that is not archived, at a known
+  stage and not ended (cancelled, rejected, created in error or its source
+  e-mail unlinked) — a Triage Case, which has no workflow, is not; and not
+  while the
+  automatic association's own signals, read at the write, name another Case
+  for a link or any Case for a mark. That read at the write is what yields the
+  rule the messages it would link; the listing's age alone is not. A link to
+  the Case the rule names proceeds, since it is the rule's own effect. Every other message is left and reported:
+  `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
+  `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
+  `ineligible_type`. Such a link asks for no follow-on. The rule's own link
+  reads the decision too, so it never links over a mark made while it was
+  reading.
 - A Vehicle images record made from a chat carries the record's page to the
   messages ([image-intake](image-intake.md#image-intake-records)); once the
   record merges, this sweep links the burst's messages to the Case by the
@@ -210,7 +231,14 @@ received JPEG and PNG images go to Image Intake as bursts, described in
 A burst's file waits at most an hour from the message's time when the office PC
 has it cached, and never less than five minutes from when Pegasus retained it
 (a file that arrives after its burst settled goes as a burst of its own); a
-message sent by Collision Engineers is never filed. Documents from a chat are
+message sent by Collision Engineers is never filed. Each settled burst's
+ordered messages, submission token and declared Case are claimed durably before
+submission, so a retry after a crash or concurrent passes replay the original
+burst without filing a message twice, any earlier or later message arriving
+outside a claimed burst settles as a burst of its own, a pending claim whose
+staged file is temporarily unavailable waits without blocking unrelated bursts
+or unlinking already-published receipts, and claimed messages and their pending
+staged files are held back from retention purge until settled. Documents from a chat are
 kept, and filed only by a member of staff. A video's or voice note's file is
 never taken: its message is kept without it.
 
@@ -223,7 +251,10 @@ and the Automation actor.
   first, each with the Cases it stands linked to; the count is the number of
   messages that stand linked. For one of the Case's contacts, everything said
   in the chats confirmed to that contact can be read too, linked to the Case
-  or not.
+  or not. The Automation message list can narrow these and a chat's messages
+  to inbound or outbound, to messages the reader reports unread in the chat,
+  and to messages sent before an exclusive time; a configured own-number sender
+  is outbound. Its standalone undecided queue keeps its own eligibility rules.
 - The **chat list** is the chats by latest activity, with each chat's message
   count, how many of its messages need a Case (not revoked, no Case link in
   any state), its latest message and its suggested and confirmed contacts. It
@@ -242,6 +273,11 @@ and the Automation actor.
   lists every chat.
 - A **thread** is a chat's header (its members and contacts) and its messages
   newest first, with the receivers of what Collision Engineers sent.
+- A **window** is one message and up to 20 messages before and after it in
+  its chat, oldest first; it alone also carries, per message, the plate reads
+  of its photographs as the Image Intake record kept them (the registration
+  read, its confidence, the reader's outcome and whether staff confirmed or
+  dismissed it). A plate read names no Case: it is a term to search Cases with.
 - The **details of a page** on a Case are the receipts of the page's outbound
   messages and each page chat's confirmed contacts: two reads, whatever the
   page holds, and none for an empty page.
@@ -257,7 +293,26 @@ and the Automation actor.
   whether its link to a Case asks for its file, whether it carries a small JPEG
   that can be opened, the Cases it stands linked to (with what was filed or
   recorded from it), the links to Cases staff ended, and whether its chat has a
-  confirmed contact and a file setting of its own.
+  confirmed contact and a file setting of its own. A message also says whether
+  it is undecided or marked as needing no Case or as a pre-Pegasus job, and
+  its version, which moves on every edit, reaction, revocation and file
+  arrival: a link or mark asked to act only on what the caller read expects it.
+- The **undecided messages nothing is still settling for**, across every chat
+  the list shows, are read with `undecidedOnly` on the message list, alone:
+  not revoked, undecided and with no Case link in any state, newest first and
+  paged as the list is; only those of a type a Case can be about (not album
+  containers, call logs, protocol, system and notification types, or an
+  unknown type); only those retained for longer than a burst waits for a file
+  (one hour) and the rule's three-minute look-back together, so no burst among
+  them is still settling; and, for a photograph, only once its burst was set
+  aside as unfileable, or its intake is finished: no Image Intake record of its
+  receipt, or of a submission group it belongs to, awaits a Case, no
+  Unidentified item of either is open, and every intake work item of its
+  staged receipt and of its groups' members' completed or failed for good (a
+  work item still retrying holds it, whatever its age). This does not say the
+  automatic association has linked what it can: a caller acting after the rule
+  asks the rule again when it writes (below). It is the listing such a caller
+  works from.
 - A page is at most 100 messages, 50 unless asked; the next page is asked for
   by the last message's time and id. A search reads at most 100 characters.
 - A message's **file**, or the small JPEG it carries, can be opened when Pegasus

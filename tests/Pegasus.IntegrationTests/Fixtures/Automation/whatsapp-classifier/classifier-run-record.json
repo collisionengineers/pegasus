@@ -1,0 +1,18 @@
+{
+  "open": {
+    "runId": "<guid:1>",
+    "stage": "open",
+    "isReplay": false,
+    "startedAtUtc": "<timestamp>",
+    "finishedAtUtc": null,
+    "correlationId": "mcp:run-open:fixture"
+  },
+  "close": {
+    "runId": "<guid:1>",
+    "stage": "close",
+    "isReplay": false,
+    "startedAtUtc": "<timestamp>",
+    "finishedAtUtc": "<timestamp>",
+    "correlationId": "mcp:run-close:fixture"
+  }
+}

@@ -20,9 +20,9 @@ Set-StrictMode -Version Latest
 # the Python helper tests, the reference-data generator, the classifier agent,
 # and the scripts under scripts/ other than the ones the Architecture tests
 # read or the shards/CI planner run.
-$prose = '\.md$|^docs/(?!design/brand/logos/|principal-profiles/sop-guides/report_sending_sop\.v5\.yaml$)|^\.agents/|^scripts/skill_scripts/|^scripts/reference_data/|^src/pegasus-classifier-agent/|^scripts/(?!(Get-CiLanePlan|Invoke-TestShard|Update-TestShardDurations|Test-MainBranchHistory|Test-MigrationClass|PegasusPlatform|Test-PegasusPlatform|Invoke-LocalDevelopment)\.ps1$)[^/]+\.ps1$'
+$prose = '\.md$|^docs/(?!design/brand/logos/|principal-profiles/sop-guides/report_sending_sop\.v5\.yaml$)|^\.agents/|^scripts/skill_scripts/|^scripts/reference_data/|^src/pegasus-classifier-agent/|^src/pegasus-whatsapp-classifier-agent/|^scripts/(?!(Get-CiLanePlan|Invoke-TestShard|Update-TestShardDurations|Test-MainBranchHistory|Test-MigrationClass|PegasusPlatform|Test-PegasusPlatform|Invoke-LocalDevelopment)\.ps1$)[^/]+\.ps1$'
 $infrastructure = '^infra/|^azure\.yaml$|^src/Pegasus\.Web/Program\.cs$|^src/Pegasus\.Infrastructure/Persistence/Migrations/|^scripts/(Get-CiLanePlan|Test-AzureDeploymentPlan|Test-ReleaseValidation|Invoke-ProductionSmoke|Build-ReleaseArtifacts|Invoke-ProductionAdministratorBootstrap|Invoke-AzureDatabaseBootstrap|Invoke-Release|PegasusPlatform|Test-MigrationClass)\.ps1$|^\.github/workflows/ci\.yml$|^\.github/actions/lane-passed/'
-$classifier = '^src/pegasus-classifier-agent/|^\.github/workflows/ci\.yml$|^\.github/actions/lane-passed/|^scripts/Get-CiLanePlan\.ps1$'
+$classifier = '^src/pegasus-classifier-agent/|^src/pegasus-whatsapp-classifier-agent/|^tests/Pegasus\.IntegrationTests/Fixtures/Automation/whatsapp-classifier/|^\.github/workflows/ci\.yml$|^\.github/actions/lane-passed/|^scripts/Get-CiLanePlan\.ps1$'
 $migrationPattern = '^src/Pegasus\.Infrastructure/Persistence/Migrations/\d{14}_[A-Za-z0-9]+\.cs$'
 
 function Get-GitBlobHash {

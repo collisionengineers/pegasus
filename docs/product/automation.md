@@ -421,6 +421,9 @@ WhatsApp page and the Case page use, so the same rules, refusals and history
 apply; the Automation Actor, a connector and a member of staff signed in from
 Pegasus Desktop may call them. No tool sends a WhatsApp message, and a grant that
 holds casework holds no WhatsApp tool until WhatsApp is ticked at consent. The
+classifier's run record, `pegasus_classifier_run_record`, is reached from this
+scope as from the mail scope, so the WhatsApp classifier records its runs
+without holding the mail scope ([run record](#mail-classifier-agent)). The
 Vehicle images and Unidentified getters under `automation.intake` carry a
 record's **imageSource** (the chat, who sent, its confirmed contacts and the
 Principals they suggest) only for a client whose grant also holds this scope
@@ -438,13 +441,13 @@ registration; never automatic registration without confirmation).
 | `pegasus_whatsapp_status` | Read-only: overall WhatsApp state (current while any configured reader is current), every configured reader's own state, reason, last report, last batch and last WAL write time (including readers that have never reported), any fault reported, the days an unlinked message is kept, and how many chats are unread or hold a message that needs a Case. |
 | `pegasus_whatsapp_chat_list` | Read-only: chats by `scope` (All, Groups, Direct, SuggestedLinks, NeedsCase, Unread), `query`, `contact` and `category`, newest activity first, with `skip` and `take` and the total. Chats the audit marked Private or CE internal are left out unless `category` asks for them. |
 | `pegasus_whatsapp_chat_get` | Read-only: one chat's header (description, members, audit category, linked contacts) and a page of its messages, newest first, with receipts for those the office PC sent. |
-| `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
-| `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default). |
+| `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). Each of those three lists can also be narrowed by `direction` (`inbound` or `outbound`), `unreadOnly` (the reader's message-level unread flag), and `untilUtc` (sent before that time, exclusive); outbound includes messages from the office account or a configured own number. A filter outside its supported scope is refused with an invalid-parameters error naming the filter. Or, with `undecidedOnly` alone, the undecided messages of every chat the chat list shows by default that nothing is still settling for (of a type a Case can be about, retained longer than a burst's file wait and the rule's look-back, a photograph only once its burst was set aside or its intake is finished), newest first; a write with `eligibleOnly` asks the automatic association again. Each message says its `decision` and its `version`. A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
+| `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default), with `plateReads` per message: what Pegasus's plate reader read in its photographs. |
 | `pegasus_whatsapp_search` | Read-only: messages whose text, caption or file name holds the text, newest first, paged as the list. |
 | `pegasus_whatsapp_media_download` | Read-only: the kept file as native content, as the other download tools deliver one (an image as a JPEG block within `maxInlineBytes`, a PDF as page text, a small text file as text; any other file as metadata only), with its name, type, size and SHA-256. There is no URL for the original bytes. |
-| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to a Case with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing. For a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`); at most one of the three, each recorded once on the message's link. |
+| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to a Case with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`); at most one of the three, each recorded once on the message's link. |
 | `pegasus_whatsapp_unlink_case` | Ends one message's link to a Case with a reason; replaying the key reports `replayed`. |
-| `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. |
+| `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. With `eligibleOnly` and `expectedVersions` a message is also left and reported when a link of it was ended (`was_unlinked`), it is revoked, it is not at the version read (`changed`), its chat is hidden (`hidden_chat`), the automatic association is about to link it (`rule_points_elsewhere`), its burst or intake record is still settling (`burst_pending`) or its type carries nothing a Case can be about (`ineligible_type`). |
 
 ## Glass's sessions
 
@@ -968,12 +971,22 @@ is settled by reading the e-mail again.
 **Run record.** Each sweep Pegasus answers is recorded through
 `pegasus_classifier_run_record`: opened with its settings, closed with how
 it ended, its counts, cost and summary, and one row per e-mail (what it did
-or would have done, the type, the Case, its reason, Pegasus's refusal). A
-close with no open opens the run, a repeated stage changes nothing, and a
-failed record is logged while the sweep goes on. Only the Automation Actor
-writes runs, which change no mail, Case or classification. Production also
-keeps runs in the agent's own storage. Administration › Mail classifier
-shows them ([administration](administration.md)).
+or would have done, the type, the Case, its reason, Pegasus's refusal). The
+record names which classifier's run it is (`source`): a mail run, which is
+what an absent source means, is recorded only by a caller holding the mail
+scope; a WhatsApp run only by one holding the WhatsApp scope, so the
+WhatsApp classifier records with no mail scope; and an identifier already
+recorded for one classifier's run is refused to the other, never read as a
+replay, when two records race for one identifier too. The outcomes both
+classifiers send are `success`, `nothing eligible`, `nothing eligible:
+candidates hidden`, `error_max_turns`, `error_max_budget_usd` and
+`failed: …`; any other reads as a failure. The act `marked` is a WhatsApp message marked as needing no Case,
+with the decision as its category. A close with no open opens the run, a
+repeated stage changes nothing, and a failed record is logged while the
+sweep goes on. Only the Automation Actor writes runs, which change no mail,
+WhatsApp message, Case or classification. Production also keeps runs in the
+agent's own storage. Administration › Mail classifier shows the runs of both
+classifiers ([administration](administration.md)).
 
 ## Wording an Automation client reads
 
