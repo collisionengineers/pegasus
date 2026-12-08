@@ -375,10 +375,12 @@ else uses it: no report prints it and no workflow depends on it.
   is not stored: the page matches the recorded address, the first match
   winning.
 - When a merged WhatsApp Image Source holds an address that differs from the
-  Case's recorded physical inspection address, Inspection details shows a
-  one-line notice naming the contact and address. Nothing changes by itself,
-  a settled address is never rewritten by a merge, and the Automation never
-  accepts the Image Source address.
+  Case's recorded physical inspection address, Inspection details shows the
+  one-line notice "Merged images came from {sources}, whose address differs
+  from the recorded inspection address." (cleared live while editing if staff
+  pick or enter a matching address). Nothing changes by itself, a settled
+  address is never rewritten by a merge, and the Automation never accepts the
+  Image Source address.
 - Manual entry focuses the address box with its text selected and saves
   nothing until an address is typed.
 - Inspect at stays empty when no place came with the instruction unless
