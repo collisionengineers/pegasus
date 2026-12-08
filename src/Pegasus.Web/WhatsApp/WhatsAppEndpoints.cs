@@ -82,7 +82,7 @@ public static class WhatsAppEndpoints
 
         try
         {
-            return Results.Json(await ingest.ExecuteAsync(batch, cancellationToken));
+            return Results.Json(await ingest.ExecuteAsync("default", batch, cancellationToken));
         }
         catch (ArgumentException exception)
         {
@@ -127,6 +127,7 @@ public static class WhatsAppEndpoints
         }
 
         var result = await stage.ExecuteAsync(
+            "default",
             providerMessageId,
             request.ContentType,
             request.Headers[WhatsAppApi.FileHashHeader].ToString(),

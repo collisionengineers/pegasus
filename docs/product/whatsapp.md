@@ -35,7 +35,10 @@ Case.
   of up to 16 KiB WhatsApp keeps in
   an image or video message, and per-recipient receipts for group messages,
   with the recipient's name.
-  Each message has one provider id, so a batch sent twice stores once.
+  Each message has one provider id, so a batch sent twice stores once. Pegasus
+  records each reader's first and most recent receipt of a message for as long
+  as the message is retained; messages kept before this record existed have no
+  known reader attribution.
 - **Images and documents** from chats whose files are wanted (below) and those
   of messages that stand linked to a Case, held in the intake staging
   container by their SHA-256 until they are filed on a Case or expire.
@@ -75,7 +78,8 @@ minute from one address.
   PDF of up to 25 MiB for a message Pegasus holds, only from a chat whose
   files are wanted or for a message that stands linked to a Case, and only
   when its content matches the SHA-256 the reader names. It is kept once under
-  its hash in the intake staging container; sending it again changes nothing.
+  its hash in the intake staging container. Pegasus records each successful
+  reader upload, including repeated PUTs, and the number of bytes received.
 
 A chat's files are wanted when a contact link to it is confirmed and the
 setting that receives photos from linked chats is on, or when staff switched

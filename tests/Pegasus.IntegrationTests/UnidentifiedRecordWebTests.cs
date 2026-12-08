@@ -323,7 +323,7 @@ public sealed class UnidentifiedRecordWebTests
         var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.NotNull(item);
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
@@ -394,7 +394,7 @@ public sealed class UnidentifiedRecordWebTests
         var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.NotNull(item);
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, secondAt.AddMinutes(16),
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 4, 0, 0, 0, null, false, secondAt.AddMinutes(16), 1),
@@ -546,7 +546,7 @@ public sealed class UnidentifiedRecordWebTests
         }
 
         messages.Add(Message($"{prefix}-reg", chatJid, at.AddMinutes(5), "Pat") with { Body = "Vehicle is AB12 CDE" });
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at.AddMinutes(5),
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, messages.Count, 0, 0, 0, null, false, at.AddMinutes(5), 1),

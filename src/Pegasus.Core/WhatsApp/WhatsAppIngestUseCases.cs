@@ -14,6 +14,7 @@ public sealed class IngestWhatsAppBatch(
     TimeProvider timeProvider)
 {
     public async Task<WhatsAppIngestAnswer> ExecuteAsync(
+        string readerId,
         WhatsAppIngestBatch batch,
         CancellationToken cancellationToken)
     {
@@ -24,7 +25,7 @@ public sealed class IngestWhatsAppBatch(
         }
 
         var nowUtc = timeProvider.GetUtcNow();
-        var applied = await store.ApplyBatchAsync(batch, ownNumbers, nowUtc, cancellationToken);
+        var applied = await store.ApplyBatchAsync(readerId, batch, ownNumbers, nowUtc, cancellationToken);
         await bridgeStates.RecordAsync(batch.Health.ToReport(), batchAccepted: true, nowUtc, cancellationToken);
         var instructions = await store.GetInstructionsAsync(cancellationToken);
         return new(
@@ -96,6 +97,7 @@ public sealed class StageWhatsAppMedia(
     /// digest in hex and may be missing.
     /// </summary>
     public async Task<WhatsAppMediaResult> ExecuteAsync(
+        string readerId,
         string providerMessageId,
         string? contentType,
         string? fileHash,
@@ -136,9 +138,11 @@ public sealed class StageWhatsAppMedia(
 
         var key = await staging.StoreAsync(hex, content, type, cancellationToken);
         return await store.RecordStagedMediaAsync(
+            readerId,
             providerMessageId,
             key,
             hex,
+            content.Length,
             timeProvider.GetUtcNow(),
             cancellationToken)
             ? new(WhatsAppMediaOutcome.Stored, key)

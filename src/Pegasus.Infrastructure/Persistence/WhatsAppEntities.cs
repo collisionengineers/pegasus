@@ -2,6 +2,26 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Pegasus.Infrastructure.Persistence;
 
+internal sealed class WhatsAppMessageReaderObservationEntity
+{
+    public Guid MessageId { get; set; }
+    public required string ReaderId { get; set; }
+    public DateTimeOffset FirstSeenUtc { get; set; }
+    public DateTimeOffset LastSeenUtc { get; set; }
+    public long Version { get; set; }
+}
+
+internal sealed class WhatsAppMediaReaderObservationEntity
+{
+    public Guid MessageId { get; set; }
+    public required string ReaderId { get; set; }
+    public required string Sha256 { get; set; }
+    public DateTimeOffset FirstSeenUtc { get; set; }
+    public DateTimeOffset LastSeenUtc { get; set; }
+    public long PutBytes { get; set; }
+    public long PutCount { get; set; }
+}
+
 /// <summary>
 /// The one row Pegasus keeps about the WhatsApp reader on the office PC: its
 /// last report and when Pegasus received it. Keyed by a constant so every
@@ -329,6 +349,29 @@ internal static class WhatsAppModelConfiguration
                 .WithMany()
                 .HasForeignKey(item => item.IntakeReceiptId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<WhatsAppMessageReaderObservationEntity>(entity =>
+        {
+            entity.ToTable("WhatsAppMessageReaderObservations");
+            entity.HasKey(item => new { item.MessageId, item.ReaderId });
+            entity.Property(item => item.ReaderId).HasMaxLength(32).UseCollation(BinaryCollation);
+            entity.Property(item => item.Version).IsConcurrencyToken();
+            entity.HasIndex(item => new { item.ReaderId, item.FirstSeenUtc });
+            entity.HasOne<RetainedWhatsAppMessageEntity>().WithMany()
+                .HasForeignKey(item => item.MessageId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<WhatsAppMediaReaderObservationEntity>(entity =>
+        {
+            entity.ToTable("WhatsAppMediaReaderObservations");
+            entity.HasKey(item => new { item.MessageId, item.ReaderId, item.Sha256 });
+            entity.Property(item => item.ReaderId).HasMaxLength(32).UseCollation(BinaryCollation);
+            entity.Property(item => item.Sha256).HasMaxLength(64).IsFixedLength().UseCollation(BinaryCollation);
+            entity.Property(item => item.PutCount).IsConcurrencyToken();
+            entity.HasIndex(item => new { item.ReaderId, item.FirstSeenUtc });
+            entity.HasOne<RetainedWhatsAppMessageEntity>().WithMany()
+                .HasForeignKey(item => item.MessageId).OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<WhatsAppMessageReceiptEntity>(entity =>

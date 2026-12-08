@@ -83,6 +83,7 @@ internal sealed class WhatsAppMcpTools(
     ReadCaseWhatsApp caseReads,
     ReadWhatsAppMedia mediaReads,
     IWhatsAppStore store,
+    IWhatsAppReaderComparison comparison,
     LinkWhatsAppMessagesToCase linkMessages,
     UnlinkWhatsAppMessageFromCase unlinkMessage,
     FileWhatsAppMediaToCase fileMedia,
@@ -143,6 +144,23 @@ internal sealed class WhatsAppMcpTools(
             },
             cancellationToken);
     }
+
+    [McpServerTool(
+        Name = "pegasus_whatsapp_reader_comparison",
+        Title = "Compare WhatsApp readers",
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Compares retained message observations in a common first-receipt window. Media PUT counts and bytes cover all retained observations, including retries.")]
+    public Task<WhatsAppReaderComparison> CompareReadersAsync(
+        DateTimeOffset fromUtc,
+        DateTimeOffset untilUtc,
+        string[] readerIds,
+        CancellationToken cancellationToken = default) =>
+        auditor.CallAsync("pegasus_whatsapp_reader_comparison", AllMessages,
+            _ => comparison.ReadAsync(fromUtc, untilUtc, readerIds, cancellationToken), cancellationToken);
 
     [McpServerTool(
         Name = "pegasus_whatsapp_chat_list",

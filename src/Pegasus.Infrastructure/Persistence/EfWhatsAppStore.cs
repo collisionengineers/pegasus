@@ -19,11 +19,13 @@ internal sealed class EfWhatsAppStore(
     private static readonly JsonSerializerOptions ReactionJson = new(JsonSerializerDefaults.Web);
 
     public async Task<WhatsAppApplyResult> ApplyBatchAsync(
+        string readerId,
         WhatsAppIngestBatch batch,
         WhatsAppOwnNumbers ownNumbers,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(readerId);
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(ownNumbers);
         for (var attempt = 0; ; attempt++)
@@ -31,7 +33,7 @@ internal sealed class EfWhatsAppStore(
             await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
             try
             {
-                var result = await ApplyAsync(context, batch, ownNumbers, nowUtc, cancellationToken);
+                var result = await ApplyAsync(context, readerId, batch, ownNumbers, nowUtc, cancellationToken);
                 await context.SaveChangesAsync(cancellationToken);
                 return result;
             }
@@ -48,6 +50,7 @@ internal sealed class EfWhatsAppStore(
 
     private static async Task<WhatsAppApplyResult> ApplyAsync(
         PegasusDbContext context,
+        string readerId,
         WhatsAppIngestBatch batch,
         WhatsAppOwnNumbers ownNumbers,
         DateTimeOffset nowUtc,
@@ -137,6 +140,27 @@ internal sealed class EfWhatsAppStore(
             }
 
             ApplyMessage(message, input, ownNumbers);
+        }
+
+        var retainedMessageIds = messageInputs.Select(item => messages[item.ProviderMessageId!].Id).ToList();
+        var observations = await context.Set<WhatsAppMessageReaderObservationEntity>()
+            .Where(item => item.ReaderId == readerId && retainedMessageIds.Contains(item.MessageId))
+            .ToDictionaryAsync(item => item.MessageId, cancellationToken);
+        foreach (var messageId in retainedMessageIds)
+        {
+            if (!observations.TryGetValue(messageId, out var observation))
+            {
+                context.Set<WhatsAppMessageReaderObservationEntity>().Add(new WhatsAppMessageReaderObservationEntity
+                {
+                    MessageId = messageId, ReaderId = readerId, FirstSeenUtc = nowUtc, LastSeenUtc = nowUtc, Version = 1
+                });
+            }
+            else
+            {
+                observation.FirstSeenUtc = observation.FirstSeenUtc < nowUtc ? observation.FirstSeenUtc : nowUtc;
+                observation.LastSeenUtc = observation.LastSeenUtc > nowUtc ? observation.LastSeenUtc : nowUtc;
+                observation.Version++;
+            }
         }
 
         // The files the office PC has cached are flagged first, on messages
@@ -284,8 +308,18 @@ internal sealed class EfWhatsAppStore(
         message.Subtype = WhatsAppIngestPolicy.Clip(input.Subtype, WhatsAppIngestPolicy.SubtypeLength);
         message.AckStatus = input.AckStatus;
         message.IsUnreadInChat = input.IsUnreadInChat;
-        message.Body = input.Body;
-        message.Caption = input.Caption;
+        // A revocation still removes the message's visible content. Otherwise,
+        // an edit with evidence of a later time wins over an older or unversioned snapshot.
+        var applyContent = input.RevokedAtUtc is not null
+            || (message.RevokedAtUtc is null
+                && (message.LatestEditTimestampUtc is null
+                    || (input.LatestEditTimestampUtc is { } incomingEdit
+                        && incomingEdit > message.LatestEditTimestampUtc)));
+        if (applyContent)
+        {
+            message.Body = input.Body;
+            message.Caption = input.Caption;
+        }
         message.FileName = WhatsAppIngestPolicy.Clip(input.FileName, WhatsAppIngestPolicy.FileNameLength);
         message.MimeType = WhatsAppIngestPolicy.Clip(input.MimeType, WhatsAppIngestPolicy.MimeTypeLength);
         message.FileSize = input.FileSize;
@@ -329,7 +363,11 @@ internal sealed class EfWhatsAppStore(
                 ? JsonSerializer.Serialize(input.Reactions, ReactionJson)
                 : null;
         }
-        message.LatestEditTimestampUtc = input.LatestEditTimestampUtc ?? message.LatestEditTimestampUtc;
+        if (input.LatestEditTimestampUtc is { } edit
+            && (message.LatestEditTimestampUtc is null || edit > message.LatestEditTimestampUtc))
+        {
+            message.LatestEditTimestampUtc = edit;
+        }
         message.RevokedAtUtc = input.RevokedAtUtc ?? message.RevokedAtUtc;
     }
 
@@ -497,9 +535,11 @@ internal sealed class EfWhatsAppStore(
     }
 
     public async Task<bool> RecordStagedMediaAsync(
+        string readerId,
         string providerMessageId,
         string storageKey,
         string sha256,
+        long byteCount,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
@@ -513,23 +553,40 @@ internal sealed class EfWhatsAppStore(
                 return false;
             }
 
-            if (message.StagedBlobKey == storageKey && message.StagedBlobSha256 == sha256)
+            var observation = await context.Set<WhatsAppMediaReaderObservationEntity>()
+                .SingleOrDefaultAsync(item => item.MessageId == message.Id && item.ReaderId == readerId && item.Sha256 == sha256, cancellationToken);
+            if (observation is null)
             {
-                return true;
+                context.Set<WhatsAppMediaReaderObservationEntity>().Add(new WhatsAppMediaReaderObservationEntity
+                {
+                    MessageId = message.Id, ReaderId = readerId, Sha256 = sha256,
+                    FirstSeenUtc = nowUtc, LastSeenUtc = nowUtc, PutBytes = byteCount, PutCount = 1
+                });
             }
-
-            message.StagedBlobKey = storageKey;
-            message.StagedBlobSha256 = sha256;
-            message.UpdatedAtUtc = nowUtc;
-            message.Version++;
+            else
+            {
+                observation.FirstSeenUtc = observation.FirstSeenUtc < nowUtc ? observation.FirstSeenUtc : nowUtc;
+                observation.LastSeenUtc = observation.LastSeenUtc > nowUtc ? observation.LastSeenUtc : nowUtc;
+                observation.PutBytes += byteCount;
+                observation.PutCount++;
+            }
+            if (message.StagedBlobKey != storageKey || message.StagedBlobSha256 != sha256)
+            {
+                message.StagedBlobKey = storageKey;
+                message.StagedBlobSha256 = sha256;
+                message.UpdatedAtUtc = nowUtc;
+                message.Version++;
+            }
             try
             {
                 await context.SaveChangesAsync(cancellationToken);
                 return true;
             }
-            catch (DbUpdateConcurrencyException) when (attempt < 2)
+            catch (DbUpdateException exception)
+                when (attempt < 2 && (exception is DbUpdateConcurrencyException
+                    || exception.GetBaseException() is SqlException { Number: 2601 or 2627 }))
             {
-                // The message changed since it was read (a batch updated it); read it again.
+                // A concurrent request changed the message or observation; read both again.
             }
         }
     }

@@ -30,6 +30,7 @@ public sealed class AutomationWhatsAppIngressTests
         "pegasus_whatsapp_media_download",
         "pegasus_whatsapp_message_list",
         "pegasus_whatsapp_message_window",
+        "pegasus_whatsapp_reader_comparison",
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status",
         "pegasus_whatsapp_unlink_case"
@@ -42,6 +43,7 @@ public sealed class AutomationWhatsAppIngressTests
         "pegasus_whatsapp_media_download",
         "pegasus_whatsapp_message_list",
         "pegasus_whatsapp_message_window",
+        "pegasus_whatsapp_reader_comparison",
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status"
     ];
@@ -390,7 +392,7 @@ public sealed class AutomationWhatsAppIngressTests
     private static async Task SeedMessagesAsync(WebApplicationFactory<Program> factory)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -424,7 +426,7 @@ public sealed class AutomationWhatsAppIngressTests
         await using var scope = factory.Services.CreateAsyncScope();
         var sha = Convert.ToHexString(SHA256.HashData(content));
         var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -444,7 +446,7 @@ public sealed class AutomationWhatsAppIngressTests
             CancellationToken.None);
         var key = await scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>()
             .StoreAsync(sha, content, "text/plain", CancellationToken.None);
-        Assert.True(await store.RecordStagedMediaAsync(providerMessageId, key, sha, At, CancellationToken.None));
+        Assert.True(await store.RecordStagedMediaAsync("default", providerMessageId, key, sha, 1, At, CancellationToken.None));
     }
 
     private static async Task<Guid> MessageIdAsync(IntakeWebApplicationFactory factory, string providerMessageId) =>

@@ -364,7 +364,7 @@ public sealed class WhatsAppPagesWebTests
         {
             var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
             var hash = new string('C', 64);
-            await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, At,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, At, 1),
@@ -610,7 +610,7 @@ public sealed class WhatsAppPagesWebTests
             var hashOut = new string('D', 64);
             var hashUnc = new string('E', 64);
             var jpegBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 };
-            await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, now,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, now, 1),
@@ -642,7 +642,7 @@ public sealed class WhatsAppPagesWebTests
                     null, null, null),
                 WhatsAppOwnNumbers.None, now, CancellationToken.None);
             var outKey = await staging.StoreAsync(hashOut, jpegBytes, "image/jpeg", CancellationToken.None);
-            await store.RecordStagedMediaAsync("wa-msg-outbound", outKey, hashOut, now, CancellationToken.None);
+            await store.RecordStagedMediaAsync("default", "wa-msg-outbound", outKey, hashOut, 1, now, CancellationToken.None);
 
             var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
             await using var context = await dbFactory.CreateDbContextAsync();
@@ -843,7 +843,7 @@ public sealed class WhatsAppPagesWebTests
             var hash5 = new string('5', 64);
             var hashVoice = new string('6', 64);
             var ownNumbers = new WhatsAppOwnNumbers(ColleagueOwnPhones);
-            await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, At,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, At, 1),
@@ -1079,7 +1079,7 @@ public sealed class WhatsAppPagesWebTests
             var hashVideo = new string('9', 64);
             var hashRevoked = new string('A', 64);
 
-            await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, At,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, At, 1),
@@ -1210,7 +1210,7 @@ public sealed class WhatsAppPagesWebTests
                 WhatsAppOwnNumbers.None, At, CancellationToken.None);
 
             var keptKey = await staging.StoreAsync(hashKept, SampleThumbnailJpeg, "image/jpeg", CancellationToken.None);
-            await store.RecordStagedMediaAsync("wa-rf-alb-kept", keptKey, hashKept, At, CancellationToken.None);
+            await store.RecordStagedMediaAsync("default", "wa-rf-alb-kept", keptKey, hashKept, 1, At, CancellationToken.None);
 
             var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
             await using var context = await dbFactory.CreateDbContextAsync();
@@ -1391,7 +1391,7 @@ public sealed class WhatsAppPagesWebTests
     {
         await using var scope = services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(),
                 false,
@@ -1441,7 +1441,7 @@ public sealed class WhatsAppPagesWebTests
         var jpegBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 };
 
         var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(),
                 false,
@@ -1486,8 +1486,8 @@ public sealed class WhatsAppPagesWebTests
 
         var keptKey = await staging.StoreAsync(hashKept, jpegBytes, "image/jpeg", CancellationToken.None);
         var revokedKey = await staging.StoreAsync(hashRevoked, jpegBytes, "image/jpeg", CancellationToken.None);
-        await store.RecordStagedMediaAsync("wa-msg-kept", keptKey, hashKept, now, CancellationToken.None);
-        await store.RecordStagedMediaAsync("wa-msg-revoked", revokedKey, hashRevoked, now, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", "wa-msg-kept", keptKey, hashKept, 1, now, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", "wa-msg-revoked", revokedKey, hashRevoked, 1, now, CancellationToken.None);
 
         var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using var context = await dbFactory.CreateDbContextAsync();
