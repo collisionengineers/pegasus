@@ -132,11 +132,12 @@ the Contacts list.
   number", hinted "Empty: the standard number." and showing 262 0937 10
   greyed when empty; Audit workflow (Original engineer report or Garage
   authorisation & invoice); "Principal's own invoice" (None or ULA Invoice)
-  with Invoice VAT number and Invoice payment terms; Inspection report name
-  and Audit report name, each a First send and a Re-send box, and the Audit
-  an Initial box after Re-send, each showing its standard name greyed when
-  empty, with `{REG}`, `{CASE REF}` and `{OUTCOME}` buttons inserting at the
-  cursor of the box last used; and
+  with Invoice VAT number and Invoice payment terms; Inspection report name,
+  Audit report name and Second Audit report name (the `ap.` report of a
+  standalone Audit's second Audit), each a First send and a Re-send box, and
+  the Audit an Initial box after Re-send, each showing its standard name
+  greyed when empty, with `{REG}`, `{CASE REF}` and `{OUTCOME}` buttons
+  inserting at the cursor of the box last used; and
   Report carries vehicle images. Effects:
   [principals](principals.md), [reports-and-sending](reports-and-sending.md).
 - **Principal API** shows the submission endpoint and the credential's
