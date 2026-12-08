@@ -812,6 +812,39 @@ public sealed class CaseReportDeliveryTests
             Assert.Single(send.Commands).Mail.Attachments.Select(attachment => attachment.FileName).ToArray());
     }
 
+    /// <summary>
+    /// On a standalone Audit Case the second Audit's report, its ap. report,
+    /// is attached under the Second Audit name and the first Audit's beside
+    /// it under the Audit name (#2567).
+    /// </summary>
+    [Fact]
+    public async Task ASecondAuditsReportIsAttachedUnderTheSecondAuditName()
+    {
+        var firstAudit = OtherGeneration();
+        var send = new RecordingSend();
+        var facts = Facts() with
+        {
+            CaseType = CaseType.Audit,
+            ReportNames = new("{REG} Initial", null, "{REG}_AUDIT", null, SecondAuditFirst: "{REG}_SECOND"),
+        };
+
+        await new SendCaseReport(
+                new GenerationsById(Generation() with { WorkKind = CaseWorkKind.Audit }, firstAudit),
+                new FixedSendHistory(CaseReportSendHistory.None),
+                new FixedSuggestions(facts),
+                Senders(null, Mailbox()),
+                send,
+                new FixedTime(),
+                NoHolds())
+            .ExecuteAsync(
+                Request(facts) with { SecondReport = new(firstAudit.Id, firstAudit.Version) },
+                CancellationToken.None);
+
+        Assert.Equal(
+            ["PK12 TMZ_SECOND.pdf", "PK12 TMZ_AUDIT.pdf"],
+            Assert.Single(send.Commands).Mail.Attachments.Select(attachment => attachment.FileName).ToArray());
+    }
+
     [Fact]
     public async Task SendUsesTheReviewedRecipientsInsteadOfTheSuggestions()
     {

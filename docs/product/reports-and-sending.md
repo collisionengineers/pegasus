@@ -352,21 +352,24 @@ attachment.
   (likewise its repeats, its `a.` Audit and its `ap.` second Audit).
 - **Initial report**: `{Case/PO} {REG} {Outcome} initial report.pdf`, the
   registration dropped likewise, never dotted.
-- **Principal's names** (Report generation settings): an Inspection and an
-  Audit name, each with First send and Re-send patterns, and the Audit an
-  Initial pattern for its initial report, using `{REG}`, `{CASE REF}` (the
-  report's Our Ref, `a.`, `ap.` and `-p` included) and `{OUTCOME}` in any
-  case. An empty token leaves nothing; an empty pattern, or one whose tokens
+- **Principal's names** (Report generation settings): an Inspection, an
+  Audit and a Second Audit name, each with First send and Re-send patterns,
+  and the Audit an Initial pattern for its initial report, using `{REG}`,
+  `{CASE REF}` (the report's Our Ref, `a.`, `ap.` and `-p` included) and
+  `{OUTCOME}` in any case. The Second Audit name is the `ap.` report's, a
+  standalone Audit's second Audit, which never takes the Audit name; the
+  first Audit (`a.`) and an Inspection + Audit Case's Audit take the Audit
+  name. An empty token leaves nothing; an empty pattern, or one whose tokens
   are all empty, gives the standard name (the standard initial name for
   Initial). A report made after its work was sent is filed under Re-send,
-  and the attachment takes Re-send whenever its work was sent before. PCH's
-  Audit reports (both `a.` and `ap.`) take the standard name.
+  and the attachment takes Re-send whenever its work was sent before. No
+  Principal is named apart: PCH's reports take PCH's names as any other's do.
 - Unfileable characters become `_`; a pattern that could pass 120 characters
   or uses another token is refused on save. The hint reads "Use {REG}, {CASE
   REF} and {OUTCOME}. Empty: the standard name.", the buttons' group
   "Placeholders", and refusals "Inspection report name: use only {REG},
   {CASE REF} and {OUTCOME}." and "Inspection report name: too long to name a
-  file." (Audit likewise).
+  file." (Audit and Second Audit likewise).
 
 ## Sending a report
 

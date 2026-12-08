@@ -23,10 +23,14 @@ public sealed class PrincipalReportNamesTests
     {
         var inspection = Assert.Throws<ReportNamesException>(() => PrincipalReportNames.Normalize(new(name, null, null, null)));
         Assert.Equal(ReportNamesRule.UnknownToken, inspection.Rule);
-        Assert.False(inspection.AuditReport);
+        Assert.Equal(ReportNameGroup.Inspection, inspection.Group);
 
         var audit = Assert.Throws<ReportNamesException>(() => PrincipalReportNames.Normalize(new(null, null, null, name)));
-        Assert.True(audit.AuditReport);
+        Assert.Equal(ReportNameGroup.Audit, audit.Group);
+
+        var secondAudit = Assert.Throws<ReportNamesException>(() =>
+            PrincipalReportNames.Normalize(new(null, null, null, null, SecondAuditFirst: name)));
+        Assert.Equal(ReportNameGroup.SecondAudit, secondAudit.Group);
     }
 
     /// <summary>
@@ -45,14 +49,41 @@ public sealed class PrincipalReportNamesTests
         var unknown = Assert.Throws<ReportNamesException>(() =>
             PrincipalReportNames.Normalize(new(null, null, null, null, "{VRM} initial")));
         Assert.Equal(ReportNamesRule.UnknownToken, unknown.Rule);
-        Assert.True(unknown.AuditReport);
+        Assert.Equal(ReportNameGroup.Audit, unknown.Group);
 
         const string tokens = "{CASE REF} {REG} {OUTCOME}";
         Assert.NotNull(PrincipalReportNames.Normalize(new(null, null, null, null, tokens + new string('x', 36))).AuditInitial);
         var tooLong = Assert.Throws<ReportNamesException>(() =>
             PrincipalReportNames.Normalize(new(null, null, null, null, tokens + new string('x', 37))));
         Assert.Equal(ReportNamesRule.TooLong, tooLong.Rule);
-        Assert.True(tooLong.AuditReport);
+        Assert.Equal(ReportNameGroup.Audit, tooLong.Group);
+    }
+
+    /// <summary>
+    /// The second Audit report's First send and Re-send names are saved as the
+    /// Audit's are: trimmed, empty as the standard name, and refused, naming
+    /// the second Audit report, for an unknown token or a result too long to
+    /// file (#2567).
+    /// </summary>
+    [Fact]
+    public void TheSecondAuditNamesAreCheckedAsTheAuditNamesAre()
+    {
+        var normalized = PrincipalReportNames.Normalize(
+            new(null, null, null, null, SecondAuditFirst: " {REG}_{CASE REF}_SECOND ", SecondAuditResend: "   "));
+        Assert.Equal(new PrincipalReportNames(null, null, null, null, null, "{REG}_{CASE REF}_SECOND", null), normalized);
+
+        var unknown = Assert.Throws<ReportNamesException>(() =>
+            PrincipalReportNames.Normalize(new(null, null, null, null, SecondAuditResend: "{VRM} second")));
+        Assert.Equal(ReportNamesRule.UnknownToken, unknown.Rule);
+        Assert.Equal(ReportNameGroup.SecondAudit, unknown.Group);
+
+        const string tokens = "{CASE REF} {REG} {OUTCOME}";
+        Assert.NotNull(PrincipalReportNames.Normalize(
+            new(null, null, null, null, SecondAuditResend: tokens + new string('x', 36))).SecondAuditResend);
+        var tooLong = Assert.Throws<ReportNamesException>(() =>
+            PrincipalReportNames.Normalize(new(null, null, null, null, SecondAuditFirst: tokens + new string('x', 37))));
+        Assert.Equal(ReportNamesRule.TooLong, tooLong.Rule);
+        Assert.Equal(ReportNameGroup.SecondAudit, tooLong.Group);
     }
 
     /// <summary>
@@ -70,6 +101,6 @@ public sealed class PrincipalReportNamesTests
         var refused = Assert.Throws<ReportNamesException>(() =>
             PrincipalReportNames.Normalize(new(null, tokens + new string('x', 37), null, null)));
         Assert.Equal(ReportNamesRule.TooLong, refused.Rule);
-        Assert.False(refused.AuditReport);
+        Assert.Equal(ReportNameGroup.Inspection, refused.Group);
     }
 }

@@ -57,4 +57,12 @@ public static class CaseWorkPolicy
     /// </summary>
     public static bool IsAuditReport(CaseType caseType, CaseWorkKind workKind) =>
         caseType == CaseType.Audit || workKind == CaseWorkKind.Audit;
+
+    /// <summary>
+    /// A report is a second Audit's when it is made from the Audit work of a
+    /// standalone Audit Case: the report <see cref="CaseReferenceFormat.ReportReference"/>
+    /// references <c>ap.{base}</c>. Its first Audit's report is the primary work's.
+    /// </summary>
+    public static bool IsSecondAuditReport(CaseType caseType, CaseWorkKind workKind) =>
+        caseType == CaseType.Audit && workKind == CaseWorkKind.Audit;
 }

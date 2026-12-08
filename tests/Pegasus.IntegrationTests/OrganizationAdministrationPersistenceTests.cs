@@ -92,7 +92,7 @@ public sealed class OrganizationAdministrationPersistenceTests
             "Confirm contact-owned report settings",
             false,
             contactVersion,
-            new PrincipalReportNames(null, null, " {REG}_{CASE REF}_AUDIT ", null),
+            new PrincipalReportNames(null, null, " {REG}_{CASE REF}_AUDIT ", null, SecondAuditResend: " {REG}_{CASE REF}_SECOND. "),
             " GB 123 4567 89 ",
             AuditWorkflowKind.GarageAuthorisationAndInvoice,
             PrincipalInvoiceKind.UlaInvoice,
@@ -105,9 +105,16 @@ public sealed class OrganizationAdministrationPersistenceTests
         // Report images is saved with the report settings.
         Assert.False(updated.ReportImages);
         // The report names are saved with them, trimmed.
-        Assert.Equal(new PrincipalReportNames(null, null, "{REG}_{CASE REF}_AUDIT", null), updated.ReportNames);
+        Assert.Equal(
+            new PrincipalReportNames(null, null, "{REG}_{CASE REF}_AUDIT", null, SecondAuditResend: "{REG}_{CASE REF}_SECOND."),
+            updated.ReportNames);
         Assert.Equal("{REG}_{CASE REF}_AUDIT", await (await factory.DatabaseAsync).ScalarAsync<string>(
             $"SELECT AuditReportNameFirst FROM Principals WHERE Id = '{principal.Id:D}';"));
+        // The second Audit's names are saved beside them (#2567).
+        Assert.Equal("{REG}_{CASE REF}_SECOND.", await (await factory.DatabaseAsync).ScalarAsync<string>(
+            $"SELECT SecondAuditReportNameResend FROM Principals WHERE Id = '{principal.Id:D}';"));
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT CASE WHEN SecondAuditReportNameFirst IS NULL THEN 1 ELSE 0 END FROM Principals WHERE Id = '{principal.Id:D}';"));
         Assert.False(await (await factory.DatabaseAsync).ScalarAsync<bool>(
             $"SELECT ReportImages FROM Principals WHERE Id = '{principal.Id:D}';"));
         // The fee note VAT number is saved with them, trimmed and as typed.

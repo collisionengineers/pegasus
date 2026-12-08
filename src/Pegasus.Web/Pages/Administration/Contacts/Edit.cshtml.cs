@@ -182,6 +182,8 @@ public sealed class EditModel(
     [BindProperty] public string? AuditReportNameFirst { get; set; }
     [BindProperty] public string? AuditReportNameResend { get; set; }
     [BindProperty] public string? AuditReportNameInitial { get; set; }
+    [BindProperty] public string? SecondAuditReportNameFirst { get; set; }
+    [BindProperty] public string? SecondAuditReportNameResend { get; set; }
     [BindProperty] public string? ReportSettingsOperationKey { get; set; } = NewOperationKey();
     [BindProperty] public string? ReportSendingOperationKey { get; set; } = NewOperationKey();
     [BindProperty] public PrincipalReportAddresseeMode AddresseeMode { get; set; }
@@ -504,6 +506,8 @@ public sealed class EditModel(
             nameof(AuditReportNameFirst),
             nameof(AuditReportNameResend),
             nameof(AuditReportNameInitial),
+            nameof(SecondAuditReportNameFirst),
+            nameof(SecondAuditReportNameResend),
             nameof(PrincipalExpectedVersion),
             nameof(ExpectedVersion),
             nameof(ReportSettingsOperationKey));
@@ -524,7 +528,9 @@ public sealed class EditModel(
                         InspectionReportNameResend,
                         AuditReportNameFirst,
                         AuditReportNameResend,
-                        AuditReportNameInitial),
+                        AuditReportNameInitial,
+                        SecondAuditReportNameFirst,
+                        SecondAuditReportNameResend),
                     FeeNoteVatNumber,
                     AuditWorkflow,
                     PrincipalInvoice,
@@ -534,15 +540,15 @@ public sealed class EditModel(
                 return RedirectToPage(new { id = ContactId, tab = Tab });
             }
             catch (OrganizationAdministrationException exception) { ModelState.AddModelError(string.Empty, PrincipalAdministrationErrorMessage(exception)); }
-            catch (ReportNamesException exception) { ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.ReportNameRefused(exception.AuditReport, exception.Rule)); }
+            catch (ReportNamesException exception) { ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.ReportNameRefused(exception.Group, exception.Rule)); }
             catch (ArgumentException) { ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.SettingsNotAccepted); }
             catch (StaffAuthorizationException) { return Forbid(); }
         }
-        var typed = (ReportImages, FeeNoteVatNumber, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial);
+        var typed = (ReportImages, FeeNoteVatNumber, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend);
         var typedInvoice = (AuditWorkflow, PrincipalInvoice, InvoiceVatNumber, InvoicePaymentTerms);
         await PopulateAsync(actor, cancellationToken);
         // What was typed stays.
-        (ReportImages, FeeNoteVatNumber, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial) = typed;
+        (ReportImages, FeeNoteVatNumber, InspectionReportNameFirst, InspectionReportNameResend, AuditReportNameFirst, AuditReportNameResend, AuditReportNameInitial, SecondAuditReportNameFirst, SecondAuditReportNameResend) = typed;
         (AuditWorkflow, PrincipalInvoice, InvoiceVatNumber, InvoicePaymentTerms) = typedInvoice;
         return Page();
     }
@@ -903,6 +909,8 @@ public sealed class EditModel(
         AuditReportNameFirst = Principal.ReportNames.AuditFirst;
         AuditReportNameResend = Principal.ReportNames.AuditResend;
         AuditReportNameInitial = Principal.ReportNames.AuditInitial;
+        SecondAuditReportNameFirst = Principal.ReportNames.SecondAuditFirst;
+        SecondAuditReportNameResend = Principal.ReportNames.SecondAuditResend;
         CredentialVersion = Credential?.Version ?? 0;
         ReportSendingRules = Principal.ReportSending;
         AddresseeMode = Principal.ReportAddressee.Mode;

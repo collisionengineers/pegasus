@@ -2314,6 +2314,43 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
+    /// On a paired standalone Audit Case the first Audit's report is filed
+    /// under the Audit name and the second Audit's, its <c>ap.</c> report,
+    /// under the Second Audit name, each frozen with its generation (#2567).
+    /// </summary>
+    [Fact]
+    public async Task PairedStandaloneAuditsSecondReportIsFiledUnderTheSecondAuditName()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var @case = await context.Cases.SingleAsync(item => item.Id == harness.CaseId);
+            @case.Type = CaseTypeCodes.Audit;
+            @case.Reference = $"a.{@case.Reference}";
+            @case.AuditReference = CaseReferenceFormat.AuditReport(@case.Reference);
+            await context.SaveChangesAsync();
+        }
+        await harness.SetReportNamesAsync(new("{REG}_INSPECTION", null, "{REG}_AUDIT", null, SecondAuditFirst: "{REG}_SECOND"));
+
+        var primary = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(operationKey: harness.Key("standalone-named-primary")), CancellationToken.None);
+        Assert.Equal(
+            $"{primary.Generation!.Snapshot.Report.Vehicle.Registration}_AUDIT.pdf",
+            primary.Generation.Snapshot.ReportFileName);
+
+        var auditWorkId = await GiveAuditAsync(harness.Factory, harness.CaseId, Harness.StartUtc);
+        harness.UseAuditWork(auditWorkId);
+        var second = await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(operationKey: harness.Key("standalone-named-second")), CancellationToken.None);
+        Assert.Equal(auditWorkId, second.Generation!.WorkId);
+        var expected = $"{second.Generation.Snapshot.Report.Vehicle.Registration}_SECOND.pdf";
+        Assert.Equal(expected, second.Generation.Snapshot.ReportFileName);
+        Assert.Equal(
+            expected,
+            second.Generation.Artifacts.Single(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport).FileName);
+    }
+
+    /// <summary>
     /// The Case as Create audit leaves it: an Audit work beside the primary
     /// one, which keeps the Inspection report's own facts. Returns the Audit
     /// work's id.
@@ -3221,7 +3258,9 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                     .SetProperty(item => item.InspectionReportNameResend, names.InspectionResend)
                     .SetProperty(item => item.AuditReportNameFirst, names.AuditFirst)
                     .SetProperty(item => item.AuditReportNameResend, names.AuditResend)
-                    .SetProperty(item => item.AuditReportNameInitial, names.AuditInitial));
+                    .SetProperty(item => item.AuditReportNameInitial, names.AuditInitial)
+                    .SetProperty(item => item.SecondAuditReportNameFirst, names.SecondAuditFirst)
+                    .SetProperty(item => item.SecondAuditReportNameResend, names.SecondAuditResend));
         }
 
         /// <summary>Sets the Principal's fee note VAT number; null is the standard number.</summary>
@@ -3801,7 +3840,12 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
                             VatNumber = VatNumber,
                             PrincipalInvoice = PrincipalInvoice,
                         },
-                        Readiness(current), reference, 1) { WorkId = workId }
+                        Readiness(current), reference, 1)
+                    {
+                        WorkId = workId,
+                        // The work's kind, as the real source reads it with the work.
+                        WorkKind = workId == caseId ? CaseWorkKind.Primary : CaseWorkKind.Audit,
+                    }
                     : null);
         }
 
