@@ -23,6 +23,7 @@ internal sealed class WhatsAppBurstClaimEntity
     public DateTimeOffset FirstTimestampUtc { get; set; }
     public required string State { get; set; }
     public DateTimeOffset ClaimedAtUtc { get; set; }
+    public DateTimeOffset? LastAttemptedAtUtc { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }
 }
 
@@ -468,7 +469,7 @@ internal static class WhatsAppModelConfiguration
             entity.Property(item => item.SubmissionToken).HasMaxLength(200).UseCollation(BinaryCollation).IsRequired();
             entity.Property(item => item.State).HasMaxLength(20).IsRequired();
             entity.HasIndex(item => item.SubmissionToken).IsUnique();
-            entity.HasIndex(item => new { item.ClaimedAtUtc, item.FirstMessageId })
+            entity.HasIndex(item => new { item.LastAttemptedAtUtc, item.ClaimedAtUtc, item.FirstMessageId })
                 .HasFilter("[State] = N'Pending'");
             entity.HasOne<WhatsAppChatEntity>()
                 .WithMany()

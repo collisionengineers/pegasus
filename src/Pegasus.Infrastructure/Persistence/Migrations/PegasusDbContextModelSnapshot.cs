@@ -9322,6 +9322,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("FirstTimestampUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<DateTimeOffset?>("LastAttemptedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -9340,7 +9343,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasIndex("SubmissionToken")
                         .IsUnique();
 
-                    b.HasIndex("ClaimedAtUtc", "FirstMessageId")
+                    b.HasIndex("LastAttemptedAtUtc", "ClaimedAtUtc", "FirstMessageId")
                         .HasFilter("[State] = N'Pending'");
 
                     b.ToTable("WhatsAppBurstClaims", null, t =>

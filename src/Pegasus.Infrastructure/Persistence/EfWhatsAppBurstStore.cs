@@ -17,14 +17,39 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
 
     public async Task<IReadOnlyList<WhatsAppBurstClaim>> ListPendingClaimsAsync(
         int maximumClaims,
+        WhatsAppBurstClaimPosition? after,
         CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumClaims);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var claims = await context.Set<WhatsAppBurstClaimEntity>()
+        var query = context.Set<WhatsAppBurstClaimEntity>()
             .AsNoTracking()
-            .Where(item => item.State == WhatsAppBurstClaimStates.Pending)
-            .OrderBy(item => item.ClaimedAtUtc)
+            .Where(item => item.State == WhatsAppBurstClaimStates.Pending);
+        if (after is not null)
+        {
+            var afterClaimed = after.ClaimedAtUtc;
+            var afterId = after.FirstMessageId;
+            if (after.LastAttemptedAtUtc is { } afterAttempted)
+            {
+                query = query.Where(item => item.LastAttemptedAtUtc != null
+                    && (item.LastAttemptedAtUtc > afterAttempted
+                        || (item.LastAttemptedAtUtc == afterAttempted
+                            && (item.ClaimedAtUtc > afterClaimed
+                                || (item.ClaimedAtUtc == afterClaimed
+                                    && item.FirstMessageId.CompareTo(afterId) > 0)))));
+            }
+            else
+            {
+                query = query.Where(item => item.LastAttemptedAtUtc != null
+                    || item.ClaimedAtUtc > afterClaimed
+                    || (item.ClaimedAtUtc == afterClaimed
+                        && item.FirstMessageId.CompareTo(afterId) > 0));
+            }
+        }
+
+        var claims = await query
+            .OrderBy(item => item.LastAttemptedAtUtc)
+            .ThenBy(item => item.ClaimedAtUtc)
             .ThenBy(item => item.FirstMessageId)
             .Take(maximumClaims)
             .ToListAsync(cancellationToken);
@@ -60,7 +85,9 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                             member.StagedBlobKey,
                             member.MimeType,
                             member.FileName))
-                ]))
+                ],
+                claim.ClaimedAtUtc,
+                claim.LastAttemptedAtUtc))
         ];
     }
 
@@ -336,6 +363,20 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     .SetProperty(item => item.CompletedAtUtc, nowUtc),
                 cancellationToken);
         return updated == 1;
+    }
+
+    public async Task DeferPendingClaimAsync(
+        Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await context.Set<WhatsAppBurstClaimEntity>()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(item => item.LastAttemptedAtUtc, nowUtc),
+                cancellationToken);
     }
 
     public async Task AbandonClaimAsSkippedAsync(

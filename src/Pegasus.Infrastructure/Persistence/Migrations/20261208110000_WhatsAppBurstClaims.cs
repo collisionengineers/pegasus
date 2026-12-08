@@ -9,7 +9,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations;
 [Migration("20261208110000_WhatsAppBurstClaims")]
 public partial class WhatsAppBurstClaims : Migration
 {
-    private static readonly string[] PendingClaimColumns = ["ClaimedAtUtc", "FirstMessageId"];
+    private static readonly string[] PendingClaimColumns = ["LastAttemptedAtUtc", "ClaimedAtUtc", "FirstMessageId"];
     private static readonly string[] ClaimMemberOrdinalColumns = ["FirstMessageId", "Ordinal"];
 
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -25,6 +25,7 @@ public partial class WhatsAppBurstClaims : Migration
                 FirstTimestampUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
                 State = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: false),
                 ClaimedAtUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                LastAttemptedAtUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
                 CompletedAtUtc = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true)
             },
             constraints: table =>
@@ -75,7 +76,7 @@ public partial class WhatsAppBurstClaims : Migration
             column: "ChatId");
 
         migrationBuilder.CreateIndex(
-            name: "IX_WhatsAppBurstClaims_ClaimedAtUtc_FirstMessageId",
+            name: "IX_WhatsAppBurstClaims_LastAttemptedAtUtc_ClaimedAtUtc_FirstMessageId",
             table: "WhatsAppBurstClaims",
             columns: PendingClaimColumns,
             filter: "[State] = N'Pending'");

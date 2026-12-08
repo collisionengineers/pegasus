@@ -815,6 +815,122 @@ public sealed class WhatsAppBurstPersistenceTests
         }
     }
 
+    [Fact]
+    public async Task UnavailablePendingClaimsPageFairlySoFifthAndBeyondClaimsRecoverAtMinimumBudget()
+    {
+        var artifactRoot = CreateArtifactRoot();
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(
+                localArtifactRootFactory: _ => artifactRoot);
+            const int totalClaims = 26;
+            var inputs = Enumerable.Range(1, totalClaims)
+                .Select(i => Image($"fair-{i:D2}", At.AddMinutes(i * 5)))
+                .ToArray();
+            await ApplyAtAsync(database, At, inputs);
+            await EnableChatMediaAsync(database);
+
+            var chatId = await ChatIdAsync(database);
+            var burstStore = StoreOf(database);
+            var staging = new InMemoryStaging();
+            var ids = new Guid[totalClaims];
+            var keys = new string[totalClaims];
+            for (var i = 0; i < totalClaims; i++)
+            {
+                var name = $"fair-{i + 1:D2}";
+                ids[i] = await MessageIdAsync(database, name);
+                var digest = (i + 1).ToString("X2", System.Globalization.CultureInfo.InvariantCulture) + new string('A', 62);
+                byte[] content = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)(i + 1)];
+                keys[i] = await staging.StoreAsync(digest, content, "image/jpeg", CancellationToken.None);
+                Assert.True(await WhatsAppStoreOf(database).RecordStagedMediaAsync(
+                    "reader-1", name, keys[i], digest, content.Length, At, CancellationToken.None));
+
+                var claimed = await burstStore.ClaimAsync(
+                    new(
+                        ids[i],
+                        chatId,
+                        WhatsAppBurstIntake.GroupToken(ids[i]),
+                        null,
+                        At.AddMinutes((i + 1) * 5),
+                        [new(ids[i], 0, WhatsAppBurstIntake.MemberToken(ids[i], 0), At.AddMinutes((i + 1) * 5), keys[i], "image/jpeg", $"{name}.jpg")]),
+                    At.AddHours(3).AddSeconds(i),
+                    CancellationToken.None);
+                Assert.NotNull(claimed);
+
+                // Delete staged files for 1..4 and 6..25; keep 5 and 26 available.
+                if (i != 4 && i != 25)
+                {
+                    await staging.DeleteAsync(keys[i], CancellationToken.None);
+                }
+            }
+
+            // Pass 1 (maximumBursts = 1): pages past the 4 oldest unavailable claims and recovers #5.
+            await using (var scope = database.CreateAsyncScope())
+            {
+                var settle = new SettleWhatsAppMediaBursts(
+                    scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
+                    staging,
+                    scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
+                    new FixedTimeProvider(At.AddHours(4)));
+                var summary = await settle.ExecuteAsync(1, CancellationToken.None);
+                Assert.Equal(1, summary.Bursts);
+                Assert.Equal(1, summary.Images);
+                Assert.Equal(0, summary.Skipped);
+            }
+
+            Assert.Equal(
+                1,
+                await database.ScalarAsync<int>(
+                    $"SELECT COUNT(*) FROM WhatsAppBurstClaims WHERE FirstMessageId = '{ids[4]:D}' AND State = N'Submitted'"));
+            Assert.Equal(
+                25,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBurstClaims WHERE State = N'Pending'"));
+
+            // Pass 2 (maximumBursts = 1): scans bounded 20 unavailable claims (#6..#25) and stops.
+            await using (var scope = database.CreateAsyncScope())
+            {
+                var settle = new SettleWhatsAppMediaBursts(
+                    scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
+                    staging,
+                    scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
+                    new FixedTimeProvider(At.AddHours(4).AddMinutes(1)));
+                var summary = await settle.ExecuteAsync(1, CancellationToken.None);
+                Assert.Equal(0, summary.Bursts);
+                Assert.Equal(0, summary.Images);
+                Assert.Equal(0, summary.Skipped);
+            }
+
+            // Pass 3 (maximumBursts = 1): resumes via LastAttemptedAtUtc at #26 and recovers it.
+            await using (var scope = database.CreateAsyncScope())
+            {
+                var settle = new SettleWhatsAppMediaBursts(
+                    scope.ServiceProvider.GetRequiredService<IWhatsAppBurstStore>(),
+                    staging,
+                    scope.ServiceProvider.GetRequiredService<IGroupedIntakeSubmission>(),
+                    new FixedTimeProvider(At.AddHours(4).AddMinutes(2)));
+                var summary = await settle.ExecuteAsync(1, CancellationToken.None);
+                Assert.Equal(1, summary.Bursts);
+                Assert.Equal(1, summary.Images);
+                Assert.Equal(0, summary.Skipped);
+            }
+
+            Assert.Equal(
+                1,
+                await database.ScalarAsync<int>(
+                    $"SELECT COUNT(*) FROM WhatsAppBurstClaims WHERE FirstMessageId = '{ids[25]:D}' AND State = N'Submitted'"));
+            Assert.Equal(
+                2,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM IntakeStagedReceipts WHERE SourceChannel = N'whatsapp'"));
+            Assert.Equal(
+                0,
+                await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE MediaBurstKey = N'wa-skipped'"));
+        }
+        finally
+        {
+            DeleteDirectoryIfExists(artifactRoot);
+        }
+    }
+
     private static async Task AddReceiptAsync(LocalDbTestDatabase database, string channel, string token)
     {
         await using var context = await database.CreateContextAsync();

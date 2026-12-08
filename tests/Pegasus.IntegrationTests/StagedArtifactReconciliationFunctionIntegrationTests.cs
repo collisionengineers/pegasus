@@ -489,7 +489,9 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
     private sealed class EmptyWhatsAppBursts : Pegasus.Core.WhatsApp.IWhatsAppBurstStore
     {
         public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim>> ListPendingClaimsAsync(
-            int maximumClaims, CancellationToken cancellationToken) =>
+            int maximumClaims,
+            Pegasus.Core.WhatsApp.WhatsAppBurstClaimPosition? after,
+            CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurstClaim>>([]);
 
         public Task<IReadOnlyList<Pegasus.Core.WhatsApp.WhatsAppBurst>> ListSettledAsync(
@@ -507,6 +509,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         public Task<bool> TryCompleteCommittedClaimAsync(
             Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             Task.FromResult(false);
+
+        public Task DeferPendingClaimAsync(
+            Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
 
         public Task AbandonClaimAsSkippedAsync(
             Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>

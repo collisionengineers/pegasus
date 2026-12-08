@@ -299,6 +299,52 @@ public sealed class SettleWhatsAppMediaBurstsTests
     }
 
     [Fact]
+    public async Task PagedAndResumablePendingSweepRecoversFifthAndBeyondUnavailableClaimsAtBudgetOne()
+    {
+        var images = Enumerable.Range(1, 26).Select(i => Image(i, At.AddSeconds(i))).ToArray();
+        var pendingClaims = images
+            .Select((img, index) => new WhatsAppBurstClaim(
+                img.MessageId,
+                ChatId,
+                WhatsAppBurstIntake.GroupToken(img.MessageId),
+                null,
+                img.TimestampUtc,
+                [new(img.MessageId, 0, WhatsAppBurstIntake.MemberToken(img.MessageId, 0), img.TimestampUtc, img.StagedBlobKey, img.MimeType, img.FileName)],
+                At.AddMinutes(1).AddSeconds(index)))
+            .ToList();
+
+        // Claims 1..4 are missing, #5 is ready, #6..#25 (20 claims = single-pass cap) are missing, #26 is ready.
+        var staging = new FakeStaging(Bytes);
+        for (var i = 0; i < 25; i++)
+        {
+            if (i != 4)
+            {
+                staging.Missing.Add(images[i].StagedBlobKey);
+            }
+        }
+
+        var store = new FakeStore { PendingClaims = pendingClaims };
+        var group = new FakeGroupSubmission();
+
+        // Pass 1 at maximumBursts=1 pages past the oldest 4 unavailable claims and recovers #5.
+        var firstPass = await new SettleWhatsAppMediaBursts(store, staging, group, new FixedTime(At.AddMinutes(10)))
+            .ExecuteAsync(1, CancellationToken.None);
+        Assert.Equal(new WhatsAppBurstSummary(1, 1, 3, 0), firstPass);
+        Assert.Equal([images[4].MessageId], store.Completed);
+
+        // Pass 2 hits the bounded per-pass scan cap across #6..#25 without spinning forever.
+        var secondPass = await new SettleWhatsAppMediaBursts(store, staging, group, new FixedTime(At.AddMinutes(11)))
+            .ExecuteAsync(1, CancellationToken.None);
+        Assert.Equal(new WhatsAppBurstSummary(0, 0, 3, 0), secondPass);
+
+        // Pass 3 resumes via LastAttemptedAtUtc at #26 instead of restarting at #1..#4.
+        var thirdPass = await new SettleWhatsAppMediaBursts(store, staging, group, new FixedTime(At.AddMinutes(12)))
+            .ExecuteAsync(1, CancellationToken.None);
+        Assert.Equal(new WhatsAppBurstSummary(1, 1, 3, 0), thirdPass);
+        Assert.Equal([images[4].MessageId, images[25].MessageId], store.Completed);
+    }
+
+    [Fact]
     public void AFileNameTheDocumentStoreWouldRefuseIsNotUsableAndOneAtTheLimitIs()
     {
         Assert.Equal("Front.jpg", WhatsAppFileNames.Usable("  Front.jpg "));
@@ -346,8 +392,37 @@ public sealed class SettleWhatsAppMediaBurstsTests
         public DateTimeOffset? MarkedAt { get; private set; }
 
         public Task<IReadOnlyList<WhatsAppBurstClaim>> ListPendingClaimsAsync(
-            int maximumClaims, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<WhatsAppBurstClaim>>([.. PendingClaims.Take(maximumClaims)]);
+            int maximumClaims, WhatsAppBurstClaimPosition? after, CancellationToken cancellationToken)
+        {
+            IEnumerable<WhatsAppBurstClaim> ordered = PendingClaims
+                .Where(item => !Completed.Contains(item.FirstMessageId) && !Abandoned.Contains(item.FirstMessageId))
+                .OrderBy(item => item.LastAttemptedAtUtc.HasValue ? 1 : 0)
+                .ThenBy(item => item.LastAttemptedAtUtc ?? DateTimeOffset.MinValue)
+                .ThenBy(item => item.ClaimedAtUtc)
+                .ThenBy(item => item.FirstMessageId);
+            if (after is not null)
+            {
+                ordered = ordered.Where(item =>
+                {
+                    if (after.LastAttemptedAtUtc is { } afterAttempted)
+                    {
+                        return item.LastAttemptedAtUtc is { } currentAttempted
+                            && (currentAttempted > afterAttempted
+                                || (currentAttempted == afterAttempted
+                                    && (item.ClaimedAtUtc > after.ClaimedAtUtc
+                                        || (item.ClaimedAtUtc == after.ClaimedAtUtc
+                                            && item.FirstMessageId.CompareTo(after.FirstMessageId) > 0))));
+                    }
+
+                    return item.LastAttemptedAtUtc is not null
+                        || item.ClaimedAtUtc > after.ClaimedAtUtc
+                        || (item.ClaimedAtUtc == after.ClaimedAtUtc
+                            && item.FirstMessageId.CompareTo(after.FirstMessageId) > 0);
+                });
+            }
+
+            return Task.FromResult<IReadOnlyList<WhatsAppBurstClaim>>([.. ordered.Take(maximumClaims)]);
+        }
 
         public Task<IReadOnlyList<WhatsAppBurst>> ListSettledAsync(
             DateTimeOffset nowUtc, int maximumBursts, CancellationToken cancellationToken) =>
@@ -385,6 +460,20 @@ public sealed class SettleWhatsAppMediaBurstsTests
 
             Completed.Add(firstMessageId);
             return Task.FromResult(true);
+        }
+
+        public Task DeferPendingClaimAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            for (var index = 0; index < PendingClaims.Count; index++)
+            {
+                if (PendingClaims[index].FirstMessageId == firstMessageId)
+                {
+                    PendingClaims[index] = PendingClaims[index] with { LastAttemptedAtUtc = nowUtc };
+                    break;
+                }
+            }
+
+            return Task.CompletedTask;
         }
 
         public Task AbandonClaimAsSkippedAsync(Guid firstMessageId, DateTimeOffset nowUtc, CancellationToken cancellationToken)

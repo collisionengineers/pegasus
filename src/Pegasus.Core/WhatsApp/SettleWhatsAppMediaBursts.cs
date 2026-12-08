@@ -49,17 +49,26 @@ public sealed record WhatsAppBurstClaim(
     string SubmissionToken,
     Guid? DeclaredCaseId,
     DateTimeOffset FirstTimestampUtc,
-    IReadOnlyList<WhatsAppBurstClaimMember> Members);
+    IReadOnlyList<WhatsAppBurstClaimMember> Members,
+    DateTimeOffset ClaimedAtUtc = default,
+    DateTimeOffset? LastAttemptedAtUtc = null);
+
+/// <summary>Keyset cursor over pending burst claims ordered by attempt time, claim time and id.</summary>
+public sealed record WhatsAppBurstClaimPosition(
+    DateTimeOffset? LastAttemptedAtUtc,
+    DateTimeOffset ClaimedAtUtc,
+    Guid FirstMessageId);
 
 public interface IWhatsAppBurstStore
 {
     /// <summary>
     /// Up to <paramref name="maximumClaims"/> claims that were durably
-    /// allocated before an earlier pass stopped, oldest first, each with its
-    /// frozen ordered members.
+    /// allocated before an earlier pass stopped, ordered by least-recently
+    /// attempted then oldest claim first, starting after <paramref name="after"/>.
     /// </summary>
     Task<IReadOnlyList<WhatsAppBurstClaim>> ListPendingClaimsAsync(
         int maximumClaims,
+        WhatsAppBurstClaimPosition? after,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -97,6 +106,16 @@ public interface IWhatsAppBurstStore
     /// storage, returning <see langword="true"/> when completed.
     /// </summary>
     Task<bool> TryCompleteCommittedClaimAsync(
+        Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records that a pending claim could not yet be recovered (for example
+    /// because a frozen staged file is temporarily missing) so later passes
+    /// rotate fairly to other pending claims before retrying it.
+    /// </summary>
+    Task DeferPendingClaimAsync(
         Guid firstMessageId,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
@@ -146,6 +165,16 @@ public sealed class SettleWhatsAppMediaBursts(
     IGroupedIntakeSubmission submission,
     TimeProvider timeProvider)
 {
+    /// <summary>Bounded page size for scanning pending burst claims.</summary>
+    internal const int PendingPageSize = 4;
+
+    /// <summary>
+    /// Maximum pending claims inspected in one pass so a large backlog of
+    /// temporarily unavailable claims never starves unrelated settled bursts
+    /// while later passes resume via <c>LastAttemptedAtUtc</c>.
+    /// </summary>
+    internal const int MinimumPendingScanPerPass = 20;
+
     public async Task<WhatsAppBurstSummary> ExecuteAsync(int maximumBursts, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBursts);
@@ -154,26 +183,64 @@ public sealed class SettleWhatsAppMediaBursts(
         var images = 0;
         var skipped = 0;
 
-        // Recover any previously claimed bursts first so their frozen original
-        // membership completes before newer bursts are selected. Scan past
-        // temporarily unavailable pending claims so they never starve other
-        // pending claims or unrelated settled bursts.
-        var pendingLimit = Math.Min(Math.Max(maximumBursts * 4, maximumBursts), 100);
-        var pending = await store.ListPendingClaimsAsync(pendingLimit, cancellationToken);
-        foreach (var claim in pending)
+        // Recover pending claims using a bounded keyset-paged sweep ordered by
+        // (LastAttemptedAtUtc, ClaimedAtUtc, FirstMessageId). Deferred claims
+        // advance LastAttemptedAtUtc so neither within one pass nor across
+        // passes can unavailable claims strand a ready claim behind them.
+        var pageSize = Math.Min(Math.Max(maximumBursts, PendingPageSize), 25);
+        var maxScan = Math.Max(maximumBursts * 4, MinimumPendingScanPerPass);
+        var scanned = 0;
+        var visited = new HashSet<Guid>();
+        WhatsAppBurstClaimPosition? after = null;
+        while (bursts < maximumBursts && scanned < maxScan)
         {
-            if (bursts >= maximumBursts)
+            var remainingScan = maxScan - scanned;
+            var take = Math.Min(pageSize, remainingScan);
+            var page = await store.ListPendingClaimsAsync(take, after, cancellationToken);
+            if (page.Count == 0)
             {
                 break;
             }
 
-            var outcome = await RecoverPendingClaimAsync(claim, now, cancellationToken);
-            skipped += outcome.Skipped;
-            if (outcome.Submitted > 0)
+            var last = page[^1];
+            var nextAfter = new WhatsAppBurstClaimPosition(
+                last.LastAttemptedAtUtc,
+                last.ClaimedAtUtc,
+                last.FirstMessageId);
+            var progressedInPage = false;
+            foreach (var claim in page)
             {
-                bursts++;
-                images += outcome.Submitted;
+                if (!visited.Add(claim.FirstMessageId))
+                {
+                    continue;
+                }
+
+                progressedInPage = true;
+                scanned++;
+                var outcome = await RecoverPendingClaimAsync(claim, now, cancellationToken);
+                skipped += outcome.Skipped;
+                if (outcome.Submitted > 0)
+                {
+                    bursts++;
+                    images += outcome.Submitted;
+                    if (bursts >= maximumBursts)
+                    {
+                        break;
+                    }
+                }
+
+                if (scanned >= maxScan)
+                {
+                    break;
+                }
             }
+
+            if (!progressedInPage || page.Count < take)
+            {
+                break;
+            }
+
+            after = nextAfter;
         }
 
         var remaining = maximumBursts - bursts;
@@ -225,7 +292,9 @@ public sealed class SettleWhatsAppMediaBursts(
                 // Keep the claim Pending and preserve every member's
                 // MediaBurstKey so already-published receipts still link and
                 // remaining members recover under their original identities
-                // once the staged file is available again.
+                // once the staged file is available again; record the attempt
+                // so later passes rotate fairly past unavailable claims.
+                await store.DeferPendingClaimAsync(claim.FirstMessageId, now, cancellationToken);
                 return (0, 0);
             }
 
