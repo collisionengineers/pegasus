@@ -658,9 +658,8 @@ a work time limit) is settled when the window next asks:
   refuses, or refuses for another vehicle's registration, mileage or type
   number or for carrying no estimate, is kept on the Case first as a rejected
   calculation sheet PDF the same way a rejected XML export is kept (a custody
-  failure storing the rejected PDF is logged and does not hide the refusal, in
-  which case the file is not on the Case). Whatever stops its proof or start
-  leaves the session Unknown.
+  failure storing the rejected PDF is logged and does not hide the refusal).
+  Whatever stops its proof or start leaves the session Unknown.
 - A relay answered by a redirect (the sign-in page) may have been acted on,
   so the session is Unknown, and continuing looks the export up without
   relaying again.
