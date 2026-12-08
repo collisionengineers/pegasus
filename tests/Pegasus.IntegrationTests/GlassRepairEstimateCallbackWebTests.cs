@@ -368,7 +368,7 @@ public sealed class GlassRepairEstimateCallbackWebTests
             "<a href=\"/ndp_download/export_1.xml\">Download</a>"));
         clock.Offset = TimeSpan.FromMinutes(5);
         var services = workspace.Services;
-        var pass = new Pegasus.Web.Background.GlassReturnRetryService(
+        using var pass = new Pegasus.Web.Background.GlassReturnRetryService(
             services.GetRequiredService<IServiceScopeFactory>(),
             services.GetRequiredService<Pegasus.Web.Background.ProviderWorkQueue>(),
             services.GetRequiredService<GlassRepairEstimateAvailability>(),
