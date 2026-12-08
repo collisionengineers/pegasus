@@ -1032,7 +1032,13 @@ public sealed class IndexModel(
             return Forbid();
         }
 
-        bool? parsed = collect?.Trim().ToLowerInvariant() switch
+        var normalized = collect?.Trim().ToLowerInvariant();
+        if (normalized is not (null or "" or "default" or "true" or "false"))
+        {
+            return BadRequest();
+        }
+
+        bool? parsed = normalized switch
         {
             "true" => true,
             "false" => false,

@@ -527,6 +527,26 @@ public sealed class WhatsAppPagesWebTests
 
         // Set per-chat file collection override to false (chat version starts at 1 after ApplyBatchAsync).
         var collectToken = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var invalidCollect = await client.PostAsync(
+            "/WhatsApp?handler=SetFileCollection",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", collectToken),
+                new KeyValuePair<string, string>("chatId", chatId.ToString("D")),
+                new KeyValuePair<string, string>("collect", "unexpected"),
+                new KeyValuePair<string, string>("expectedVersion", "1"),
+                new KeyValuePair<string, string>("operationKey", "wa-invalid-collect")
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCollect.StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.Id == chatId);
+            Assert.Null(chat.AutoIngestImagesOverride);
+            Assert.Equal(1, chat.Version);
+        }
+
         using var collectRes = await client.PostAsync(
             "/WhatsApp?handler=SetFileCollection",
             new FormUrlEncodedContent(
