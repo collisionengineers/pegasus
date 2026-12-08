@@ -4161,10 +4161,10 @@ public sealed class WhatsAppPagesWebTests
         await RefusedAsync($"/Cases/{caseId:D}?handler=LinkWhatsApp", new("messageIds", revokedId.ToString("D")),
             new("operationKey", "wa-v64-revoked-case-link"));
         await using var verify = factory.Services.CreateAsyncScope();
-        var dbFactory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var context = await dbFactory.CreateDbContextAsync();
-        Assert.False(await context.Set<WhatsAppMessageCaseLinkEntity>().AnyAsync(l => l.MessageId == revokedId && l.UnlinkedAtUtc == null));
-        Assert.Equal("Undecided", (await context.Set<RetainedWhatsAppMessageEntity>().SingleAsync(m => m.Id == revokedId)).TriageDisposition);
+        var verificationFactory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var verificationContext = await verificationFactory.CreateDbContextAsync();
+        Assert.False(await verificationContext.Set<WhatsAppMessageCaseLinkEntity>().AnyAsync(l => l.MessageId == revokedId && l.UnlinkedAtUtc == null));
+        Assert.Equal("Undecided", (await verificationContext.Set<RetainedWhatsAppMessageEntity>().SingleAsync(m => m.Id == revokedId)).TriageDisposition);
     }
 
     [Fact]
