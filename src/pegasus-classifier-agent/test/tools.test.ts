@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it } from "node:test";
-import { FixturePegasus } from "../src/fixture-pegasus.js";
+import { FixturePegasus, type Fixture } from "../src/fixture-pegasus.js";
 import type { IntakeDetail, MailClassification } from "../src/pegasus.js";
 import { SystemPrompt } from "../src/prompt.js";
 import { appearsIn, AttachmentTextLimit, BodyLimit, createClassifierTools, newOutcomes } from "../src/tools.js";
-import { candidate, harness, mail, timedOut } from "./support.js";
+import { candidate, harness, mail, timedOut, type Harness } from "./support.js";
 
 describe("classify_email", () => {
   it("counts a timed-out write whose effect shows on the re-read as done (#1963)", async () => {
@@ -282,11 +284,23 @@ describe("open_triage (#1890)", () => {
   });
 });
 
+/** The look for an existing job that create_case waits for (#2474): both searches and every non-image attachment read. */
+async function lookForExistingJob(run: Harness, messageId: string, attachmentOrdinals: number[] = []): Promise<void> {
+  await run.call("search_mailboxes", { messageId, query: "AB12CDE" });
+  await run.call("search_old_system_folders", { messageId, query: "AB12CDE" });
+  for (const attachmentOrdinal of attachmentOrdinals) {
+    await run.call("read_attachment", { messageId, attachmentOrdinal });
+  }
+}
+
 describe("create_case", () => {
   const facts = { claimantName: "Pat Example", claimNumber: "REF-1", vehicleRegistration: "AB12CDE" };
 
-  /** A new-instruction e-mail with no Case, and what pegasus_intake_get says of its received item. */
-  function instruction(intake: Partial<IntakeDetail>, options: { subject?: string; body?: string; dryRun?: boolean } = {}) {
+  /**
+   * A new-instruction e-mail with no Case, and what pegasus_intake_get says of its received item.
+   * Its lookups are made unless looked is false.
+   */
+  async function instruction(intake: Partial<IntakeDetail>, options: { subject?: string; body?: string; dryRun?: boolean; looked?: boolean } = {}) {
     const receiptId = randomUUID();
     const detail = mail({
       outcome: "Classified", category: "new-instruction", caseType: "Inspection", receiptId,
@@ -295,11 +309,15 @@ describe("create_case", () => {
     });
     const candidates = [candidate(detail)];
     const pegasus = new FixturePegasus({ candidates, intake: { [receiptId]: intake } });
-    return { detail, run: harness(candidates, { pegasus, ...(options.dryRun ? { dryRun: true } : {}) }) };
+    const run = harness(candidates, { pegasus, ...(options.dryRun ? { dryRun: true } : {}) });
+    if (options.looked !== false) {
+      await lookForExistingJob(run, detail.summary.id);
+    }
+    return { detail, run };
   }
 
   it("creates the Case when Pegasus suggested no inspection address", async () => {
-    const { detail, run } = instruction({ inspectionAddressState: "Unresolved", inspectionAddressSuggestionFingerprint: null });
+    const { detail, run } = await instruction({ inspectionAddressState: "Unresolved", inspectionAddressSuggestionFingerprint: null });
     const result = await run.call("create_case", { messageId: detail.summary.id, reason: "The letter instructs an inspection." });
     assert.equal(result.isError, false, result.text);
     assert.match(result.text, /^Created Case REPLAY-/);
@@ -308,7 +326,7 @@ describe("create_case", () => {
   });
 
   it("gives accept the sender's one directory Principal when the item established none", async () => {
-    const { detail, run } = instruction({
+    const { detail, run } = await instruction({
       establishedPrincipalCode: null, senderDirectoryPrincipalCode: "ABRAHAMS", draft: null,
       inspectionAddressState: "Unresolved",
     });
@@ -324,7 +342,7 @@ describe("create_case", () => {
     };
 
     it("lists the codes first and writes nothing", async () => {
-      const { detail, run } = instruction(several);
+      const { detail, run } = await instruction(several);
       const result = await run.call("create_case", { messageId: detail.summary.id, reason: "The letter instructs an inspection.", ...facts });
       assert.equal(result.isError, true);
       assert.match(result.text, /several Principals: ACSP, RJS/);
@@ -333,7 +351,7 @@ describe("create_case", () => {
     });
 
     it("gives accept the chosen code, spelled as Pegasus lists it", async () => {
-      const { detail, run } = instruction(several);
+      const { detail, run } = await instruction(several);
       const result = await run.call("create_case", {
         messageId: detail.summary.id, reason: "It asks for a private report.", principalCode: "acsp", ...facts,
       });
@@ -342,7 +360,7 @@ describe("create_case", () => {
     });
 
     it("refuses a code outside the set without writing", async () => {
-      const { detail, run } = instruction(several);
+      const { detail, run } = await instruction(several);
       const result = await run.call("create_case", {
         messageId: detail.summary.id, reason: "It names QDOS.", principalCode: "QDOS", ...facts,
       });
@@ -352,7 +370,7 @@ describe("create_case", () => {
     });
 
     it("leaves the e-mail for staff when asked twice and the instruction names no one", async () => {
-      const { detail, run } = instruction(several);
+      const { detail, run } = await instruction(several);
       await run.call("create_case", { messageId: detail.summary.id, reason: "The letter instructs an inspection.", ...facts });
       const second = await run.call("create_case", { messageId: detail.summary.id, reason: "The letter instructs an inspection.", ...facts });
       assert.equal(second.isError, true);
@@ -371,6 +389,7 @@ describe("create_case", () => {
       }
       const candidates = [candidate(detail)];
       const run = harness(candidates, { pegasus: new Refusing({ candidates, intake: { [receiptId]: several } }) });
+      await lookForExistingJob(run, detail.summary.id);
       const result = await run.call("create_case", {
         messageId: detail.summary.id, reason: "ACSP's work.", principalCode: "ACSP", ...facts,
       });
@@ -380,7 +399,7 @@ describe("create_case", () => {
     });
 
     it("never takes a code where Pegasus names the Principal", async () => {
-      const { detail, run } = instruction({});
+      const { detail, run } = await instruction({});
       const result = await run.call("create_case", {
         messageId: detail.summary.id, reason: "The letter instructs an inspection.", principalCode: "ACSP",
       });
@@ -391,7 +410,7 @@ describe("create_case", () => {
   });
 
   it("takes the type away when Pegasus knows no Principal for it", async () => {
-    const { detail, run } = instruction({ establishedPrincipalCode: null, senderDirectoryPrincipalCode: null, draft: null });
+    const { detail, run } = await instruction({ establishedPrincipalCode: null, senderDirectoryPrincipalCode: null, draft: null });
     const result = await run.call("create_case", { messageId: detail.summary.id, reason: "The letter instructs an inspection.", ...facts });
     assert.equal(result.isError, true);
     assert.match(result.text, /knows no Principal/);
@@ -411,6 +430,7 @@ describe("create_case", () => {
     }
     const candidates = [candidate(detail)];
     const run = harness(candidates, { pegasus: new Refusing({ candidates, intake: { [receiptId]: {} } }) });
+    await lookForExistingJob(run, detail.summary.id);
     const result = await run.call("create_case", { messageId: detail.summary.id, reason: "The letter instructs an inspection." });
     assert.equal(result.isError, true);
     assert.match(result.text, /Pegasus refused the Case: Vehicle registration is needed/);
@@ -435,6 +455,7 @@ describe("create_case", () => {
       intake: { [receiptId]: { allocation: { attemptId, status: "FailedRecoverable", safeReason: "The selected Principal is not available.", canRetry: true } } },
     });
     const run = harness(candidates, { pegasus });
+    await lookForExistingJob(run, detail.summary.id);
     const result = await run.call("create_case", { messageId: detail.summary.id, reason: "Park House instructs an inspection." });
     assert.equal(result.isError, false, result.text);
     assert.deepEqual(actions.map((item) => item.action), ["allocate"]);
@@ -457,6 +478,7 @@ describe("create_case", () => {
       intake: { [receiptId]: { allocation: { attemptId: randomUUID(), status: "FailedBlocked", safeReason: "Review this item before creating a case.", canRetry: false } } },
     });
     const run = harness(candidates, { pegasus });
+    await lookForExistingJob(run, detail.summary.id);
     const result = await run.call("create_case", { messageId: detail.summary.id, reason: "Park House instructs an inspection." });
     assert.equal(result.isError, true);
     assert.match(result.text, /Review this item before creating a case/);
@@ -464,7 +486,7 @@ describe("create_case", () => {
   });
 
   it("does not hold back a Case for a missing claimant name or claim number", async () => {
-    const { detail, run } = instruction({
+    const { detail, run } = await instruction({
       draft: { claimantName: null, claimNumber: null, vehicleRegistration: "AB12CDE", dateOfIncident: null },
       missingIdentityFields: [],
     });
@@ -478,7 +500,7 @@ describe("create_case", () => {
     const enquiry = { subject: "New General Enquiry - Pat Example", body: "Name: Pat Example\nRegistration: MJ15 UCT\nPlease inspect my car." };
 
     it("makes the private customer's one-off Case and links the e-mail to it", async () => {
-      const { detail, run } = instruction(website, enquiry);
+      const { detail, run } = await instruction(website, enquiry);
       const result = await run.call("create_case", {
         messageId: detail.summary.id, reason: "The enquiry asks for an inspection.", claimantName: "Pat Example", vehicleRegistration: "mj15uct",
       });
@@ -491,7 +513,7 @@ describe("create_case", () => {
     });
 
     it("waits for staff with no type when the enquiry gives no registration", async () => {
-      const { detail, run } = instruction(website, enquiry);
+      const { detail, run } = await instruction(website, enquiry);
       const result = await run.call("create_case", { messageId: detail.summary.id, reason: "The enquiry asks for an inspection.", claimantName: "Pat Example" });
       assert.equal(result.isError, true);
       assert.match(result.text, /waits for staff/);
@@ -499,7 +521,7 @@ describe("create_case", () => {
     });
 
     it("refuses a name or a registration the enquiry does not write", async () => {
-      const { detail, run } = instruction(website, enquiry);
+      const { detail, run } = await instruction(website, enquiry);
       const wrongPlate = await run.call("create_case", {
         messageId: detail.summary.id, reason: "The enquiry asks for an inspection.", claimantName: "Pat Example", vehicleRegistration: "AB12CDE",
       });
@@ -512,7 +534,7 @@ describe("create_case", () => {
     });
 
     it("writes nothing in a dry run", async () => {
-      const { detail, run } = instruction(website, { ...enquiry, dryRun: true });
+      const { detail, run } = await instruction(website, { ...enquiry, dryRun: true });
       const result = await run.call("create_case", {
         messageId: detail.summary.id, reason: "The enquiry asks for an inspection.", claimantName: "Pat Example", vehicleRegistration: "MJ15 UCT",
       });
@@ -767,6 +789,7 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.equal(classified.isError, false);
     assert.equal(classified.text, "Classified as new-instruction.");
 
+    await lookForExistingJob(run, id);
     const created = await run.call("create_case", {
       messageId: id,
       reason: "Parkers Solicitors desktop inspection instruction.",
@@ -779,5 +802,190 @@ describe("new-instruction workType guidance and desktop inspection fixture (#238
     assert.ok(classifyWrite);
     assert.match(classifyWrite.detail, /^new-instruction \(Inspection\):/);
     assert.ok(pegasus.writes.some((write) => write.kind === "case" && write.messageId === id));
+  });
+});
+
+describe("create_case waits for a look at an existing job (#2474)", () => {
+  const reason = "The letter instructs an inspection.";
+  const pdf = (fileName: string) => ({ fileName, mediaType: "application/pdf" });
+  const photo = (fileName: string) => ({ fileName, mediaType: "image/jpeg" });
+
+  /** A new-instruction e-mail with no Case; its fixture has no folders or mailboxes, so both searches answer unavailable. */
+  function newInstruction(options: { attachments?: { fileName: string; mediaType: string }[]; dryRun?: boolean; pegasus?: (candidates: ReturnType<typeof candidate>[], receiptId: string) => FixturePegasus } = {}) {
+    const receiptId = randomUUID();
+    const detail = mail({
+      outcome: "Classified", category: "new-instruction", caseType: "Inspection", receiptId,
+      ...(options.attachments ? { attachments: options.attachments } : {}),
+    });
+    const candidates = [candidate(detail, { attachmentTexts: (options.attachments ?? []).map(() => "Letter text.") })];
+    const pegasus = options.pegasus?.(candidates, receiptId) ?? new FixturePegasus({ candidates, intake: { [receiptId]: {} } });
+    return { detail, run: harness(candidates, { pegasus, ...(options.dryRun ? { dryRun: true } : {}) }) };
+  }
+
+  it("refuses with nothing looked up, names all three things still to do and writes nothing", async () => {
+    const { detail, run } = newInstruction({ attachments: [pdf("letter.pdf"), pdf("estimate.pdf"), photo("front.jpg")] });
+    const result = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /^Before a Case is created, look for an existing job\./);
+    assert.match(result.text, /search_mailboxes/);
+    assert.match(result.text, /search_old_system_folders/);
+    assert.match(result.text, /read_attachment for attachments 0 and 1\./);
+    assert.deepEqual(run.pegasus.writes, []);
+    assert.equal(run.outcomes.verdicts.size, 0);
+    assert.equal(run.outcomes.failed.size, 0);
+  });
+
+  it("names only what is still missing", async () => {
+    const { detail, run } = newInstruction({ attachments: [pdf("letter.pdf")] });
+    await run.call("search_mailboxes", { messageId: detail.summary.id, query: "AB12CDE" });
+    const result = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(result.isError, true);
+    assert.doesNotMatch(result.text, /search_mailboxes/);
+    assert.match(result.text, /search_old_system_folders; read_attachment for attachment 0\./);
+  });
+
+  it("creates the Case once both searches are made and every non-image attachment is read; an image needs no read", async () => {
+    const { detail, run } = newInstruction({ attachments: [pdf("letter.pdf"), photo("front.jpg")] });
+    await lookForExistingJob(run, detail.summary.id, [0]);
+    const result = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(result.isError, false, result.text);
+    assert.match(result.text, /^Created Case REPLAY-/);
+    assert.deepEqual(run.pegasus.writes.map((write) => write.kind), ["case"]);
+  });
+
+  it("counts a search that answered unavailable or threw, and a refused attachment read", async () => {
+    class Failing extends FixturePegasus {
+      override async searchMailboxes(): Promise<never> {
+        throw new Error("The mailboxes could not be read.");
+      }
+      override async attachmentText(): Promise<never> {
+        throw new Error("The reader is down.");
+      }
+    }
+    const { detail, run } = newInstruction({
+      attachments: [pdf("letter.pdf")],
+      pegasus: (candidates, receiptId) => new Failing({ candidates, intake: { [receiptId]: {} } }),
+    });
+    const mailboxes = await run.call("search_mailboxes", { messageId: detail.summary.id, query: "AB12CDE" });
+    assert.equal(mailboxes.isError, true);
+    const folders = await run.call("search_old_system_folders", { messageId: detail.summary.id, query: "AB12CDE" });
+    assert.match(folders.text, /"state": "unavailable"/);
+    const read = await run.call("read_attachment", { messageId: detail.summary.id, attachmentOrdinal: 0 });
+    assert.equal(read.isError, true);
+    const result = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(result.isError, false, result.text);
+    assert.deepEqual(run.pegasus.writes.map((write) => write.kind), ["case"]);
+  });
+
+  it("does not count a read of an ordinal the e-mail does not have", async () => {
+    const { detail, run } = newInstruction({ attachments: [pdf("letter.pdf")] });
+    await lookForExistingJob(run, detail.summary.id);
+    const past = await run.call("read_attachment", { messageId: detail.summary.id, attachmentOrdinal: 5 });
+    assert.equal(past.isError, true);
+    const result = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /read_attachment for attachment 0\./);
+    assert.deepEqual(run.pegasus.writes, []);
+  });
+
+  it("does not count lookups made for another e-mail", async () => {
+    const first = newInstruction();
+    const second = mail({ outcome: "Classified", category: "new-instruction", caseType: "Inspection" });
+    const secondReceipt = second.summary.intakeReceiptId ?? "";
+    const candidates = [candidate(first.detail), candidate(second)];
+    const run = harness(candidates, { pegasus: new FixturePegasus({ candidates, intake: { [secondReceipt]: {} } }) });
+    await lookForExistingJob(run, first.detail.summary.id);
+    const refused = await run.call("create_case", { messageId: second.summary.id, reason });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /search_mailboxes; search_old_system_folders\./);
+    assert.deepEqual(run.pegasus.writes, []);
+    await lookForExistingJob(run, second.summary.id);
+    const created = await run.call("create_case", { messageId: second.summary.id, reason });
+    assert.equal(created.isError, false, created.text);
+  });
+
+  it("refuses in a dry run too", async () => {
+    const { detail, run } = newInstruction({ dryRun: true });
+    const refused = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /^Before a Case is created, look for an existing job\./);
+    await lookForExistingJob(run, detail.summary.id);
+    const allowed = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.equal(allowed.isError, false, allowed.text);
+    assert.deepEqual(run.pegasus.writes, []);
+  });
+
+  it("keeps the earlier refusals first: an e-mail that is not new-instruction is told to classify it", async () => {
+    const detail = mail({ outcome: "Unclassified" });
+    const run = harness([candidate(detail)]);
+    const result = await run.call("create_case", { messageId: detail.summary.id, reason });
+    assert.match(result.text, /classify it first/);
+  });
+});
+
+describe("the prompt's work tells and existing-job check (#2474)", () => {
+  /** The first column of the table under "### Work type" in docs/product/principals.md. */
+  function workTypeCodes(): string[] {
+    const document = readFileSync(resolve(process.cwd(), "../../docs/product/principals.md"), "utf8");
+    const section = document.split(/^### Work type$/m)[1]?.split(/^### /m)[0] ?? "";
+    const codes = section.split("\n")
+      .filter((line) => line.startsWith("| ") && !line.startsWith("| Principal") && !line.startsWith("| ---"))
+      .map((line) => line.split("|")[1]?.trim() ?? "");
+    return [...new Set(codes)];
+  }
+
+  it("has a line for every Principal in the Work type table, and QDOS with its three tells", () => {
+    const codes = workTypeCodes();
+    assert.ok(codes.length >= 10, `the Work type table read as ${codes.join(", ")}`);
+    const block = SystemPrompt.slice(
+      SystemPrompt.indexOf("How each Principal's instructions look."),
+      SystemPrompt.indexOf("Types (use the code):"));
+    assert.ok(block.length > 0);
+    for (const code of codes) {
+      assert.match(block, new RegExp(`^- ${code}: `, "m"), `the prompt has no line for ${code}`);
+    }
+    assert.match(block, /^- QDOS: /m);
+    assert.match(block, /"AUDIT REPORT NOTIFICATION" is Audit/);
+    assert.match(block, /"ENGINEER NOTIFICATION" is Inspection/);
+    assert.match(block, /"REPORT \+ AUDIT REPORT" it is InspectionAndAudit/);
+  });
+
+  it("pins the challenge to the firm's own report and step 4's refusal sentence", () => {
+    assert.match(SystemPrompt, /A challenge to Collision Engineers' own report is a query, never new work\./);
+    assert.match(SystemPrompt, /It is never an Audit: an Audit is the Principal's own instruction to audit an original report\./);
+    assert.match(SystemPrompt, /Another party's report sent for the firm's comments on a job it already reported on is not an Audit instruction \(see above\)\./);
+    assert.match(SystemPrompt, /create_case refuses until each attachment that is not an image has been read\./);
+    assert.match(SystemPrompt, /create_case refuses until both have been called for the e-mail\./);
+    assert.match(SystemPrompt, /Before create_case, read every attached document \(step 4\)\./);
+  });
+
+  it("says in create_case's description that it refuses until the look is made", () => {
+    const tools = createClassifierTools({
+      pegasus: new FixturePegasus({ candidates: [] }),
+      batch: new Map(),
+      outcomes: newOutcomes(),
+      dryRun: false,
+      log: () => {},
+    });
+    const create = tools.find((item) => item.name === "create_case");
+    assert.match(create?.description ?? "", /refuses until, for this e-mail, search_mailboxes and search_old_system_folders have each been called and every attachment that is not an image has been read/);
+  });
+});
+
+describe("the existing-job replay fixture (#2474)", () => {
+  const fixture = JSON.parse(readFileSync(resolve(process.cwd(), "fixtures/existing-job-consistency-report.json"), "utf8")) as Fixture;
+
+  it("lets the lookups the agent should make find the earlier job, and gives it two documents to read", async () => {
+    const pegasus = new FixturePegasus(fixture);
+    for (const term of ["oak99001", "S900001.001", "ZZ99TST"]) {
+      const folders = await pegasus.searchOldSystemFolders(term, 10);
+      assert.deepEqual(folders.items.map((item) => item.name), ["OAK99001"], term);
+    }
+    const mailboxes = await pegasus.searchMailboxes("oak99001", 10);
+    assert.equal(mailboxes.items.length, 1);
+    const [only] = fixture.candidates;
+    assert.equal(only?.detail.attachments.length, 2);
+    assert.equal(only?.attachmentTexts?.length, 2);
+    assert.equal(only?.detail.summary.caseId, null);
   });
 });
