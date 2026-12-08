@@ -1860,6 +1860,68 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(1, harness.Mva.Count("GET /ere/ere-callback/"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InterruptedHeldSourceNeverReturnsToWaiting(bool duringImport)
+    {
+        using var cancelled = new CancellationTokenSource();
+        var harness = Harness.Create();
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, "<div>not ready</div>"));
+        var waiting = await harness.CompleteAsync(session);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        Script(harness.Mva);
+        harness.Custody.Disposition = CaseArtifactCustodyDisposition.Pending;
+        var retry = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
+            StartUtc, harness.Engineer, force: true, CancellationToken.None);
+        var held = await harness.Gateway.ContinueImportAsync(new(harness.Engineer, retry.Session.Id), default);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingImport, held.State);
+        if (duringImport)
+        {
+            harness.Import.BeforeReturn = () => { cancelled.Cancel(); return Task.FromCanceled(cancelled.Token); };
+        }
+        else
+        {
+            harness.Custody.BeforeStatus = () => { cancelled.Cancel(); cancelled.Token.ThrowIfCancellationRequested(); };
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => harness.ResumeAsync(
+            new(harness.Engineer, held.Id, held.Version, Harness.CaseVersion, Harness.LeaseToken), cancelled.Token));
+
+        var stopped = harness.Store.Material(session.Id).Session;
+        Assert.Equal(GlassRepairEstimateSessionState.Unknown, stopped.State);
+        Assert.Equal(GlassFailure.Interrupted, stopped.FailureCode);
+    }
+
+    [Fact]
+    public async Task InterruptedRetryWithNoFailureCodeSettlesUnknown()
+    {
+        using var cancelled = new CancellationTokenSource();
+        var armed = false;
+        var harness = Harness.Create(transport: inner =>
+            new RetryInterruptedProvider(inner, "/login/index", cancelled, () => armed));
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, "<div>not ready</div>"));
+        var waiting = await harness.CompleteAsync(session);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        var material = harness.Store.Material(session.Id);
+        await harness.Store.SaveAsync(new(material.Session with { FailureCode = null },
+            material.ProtectedProviderState, material.CallbackDigest, material.ResultArtifactsJson),
+            material.Session.Version, default);
+        var withoutCode = harness.Store.Material(session.Id).Session;
+        var retry = await harness.Gateway.PrepareGlassRetryAsync(withoutCode.Id, withoutCode.Version,
+            StartUtc, harness.Engineer, force: true, CancellationToken.None);
+        armed = true;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            harness.Gateway.ContinueImportAsync(new(harness.Engineer, retry.Session.Id), cancelled.Token));
+
+        var stopped = harness.Store.Material(session.Id).Session;
+        Assert.Equal(GlassRepairEstimateSessionState.Unknown, stopped.State);
+        Assert.Equal(GlassFailure.Interrupted, stopped.FailureCode);
+    }
+
     [Fact]
     public async Task AnAbandonedClaimedRetrySettlesUnknownWithoutReplayingTheProvider()
     {
@@ -4227,6 +4289,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
         public List<(Guid Document, Guid Version, Guid Occurrence)> StatusQueries { get; } = [];
 
+        public Action? BeforeStatus { get; set; }
+
         public Guid DocumentIdOf(string kind) => identities[kind].Document;
 
         public Guid OccurrenceIdOf(string kind) => identities[kind].Occurrence;
@@ -4287,6 +4351,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             ActionActor actor, Guid caseId, Guid documentId, Guid versionId, Guid occurrenceId,
             CancellationToken cancellationToken)
         {
+            BeforeStatus?.Invoke();
             StatusQueries.Add((documentId, versionId, occurrenceId));
             var retained = byOccurrenceId[occurrenceId];
             return Task.FromResult(Result(

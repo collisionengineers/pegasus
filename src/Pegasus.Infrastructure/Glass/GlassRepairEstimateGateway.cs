@@ -1958,7 +1958,7 @@ public sealed partial class GlassRepairEstimateGateway(
         var provider = Unprotect(material.ProtectedProviderState);
         var results = Deserialize(material.ResultArtifactsJson);
         var digest = material.CallbackDigest;
-        results.AttemptStage = GlassRetryStage.Proof;
+        results.AttemptStage = results.Source() is null ? GlassRetryStage.Proof : GlassRetryStage.Custody;
         // The accepted return is relayed once. The mark goes into the same
         // claim that precedes the relay, so a claim whose relay never began is
         // told apart from one whose answer was lost.
@@ -1995,7 +1995,7 @@ public sealed partial class GlassRepairEstimateGateway(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            var canWait = results.WaitingSinceUtc is not null
+            var canWait = results.WaitingSinceUtc is not null && !string.IsNullOrWhiteSpace(session.FailureCode)
                 && results.AttemptStage is GlassRetryStage.Proof or GlassRetryStage.Retrieval;
             await WriteAsync(session,
                 canWait ? GlassRepairEstimateSessionState.AwaitingGlass : GlassRepairEstimateSessionState.Unknown,
@@ -3295,7 +3295,7 @@ public sealed partial class GlassRepairEstimateGateway(
     /// fingerprint of the callback that was acted on, each retained artifact's
     /// custody identities, and the Draft the import landed.
     /// </summary>
-    private enum GlassRetryStage { Proof, Start, Retrieval, Other }
+    private enum GlassRetryStage { Proof, Start, Retrieval, Custody, Other }
 
     private sealed class Results
     {
