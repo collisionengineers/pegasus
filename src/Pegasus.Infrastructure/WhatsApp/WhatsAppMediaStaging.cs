@@ -124,7 +124,14 @@ public sealed class FileSystemWhatsAppMediaStaging(string rootPath) : IWhatsAppM
                 var existingHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(existing));
                 if (!string.Equals(existingHash, sha256, StringComparison.Ordinal))
                 {
-                    throw;
+                    var suppliedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content.Span));
+                    if (!string.Equals(suppliedHash, sha256, StringComparison.Ordinal))
+                    {
+                        throw;
+                    }
+
+                    // Replace only a corrupt final file and only with verified bytes.
+                    File.Move(temporaryPath, path, overwrite: true);
                 }
             }
         }

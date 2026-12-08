@@ -513,9 +513,9 @@ public sealed class WhatsAppIngestPersistenceTests
             var paused = new PausingPurgeStore(store);
             var purge = new PurgeExpiredWhatsAppData(paused, staging, new FixedTimeProvider(At));
             var running = purge.ExecuteAsync(CancellationToken.None);
-            await paused.Selected.Task;
             try
             {
+                await paused.Selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
                 var stage = new StageWhatsAppMedia(store, staging, new FixedTimeProvider(At));
                 var result = await stage.ExecuteAsync("second", "new-upload", "image/jpeg", hash, hex, content, CancellationToken.None);
                 Assert.Equal(WhatsAppMediaOutcome.Stored, result.Outcome);
@@ -608,7 +608,7 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
-    public async Task AnExistingPartialHashFileIsNotReportedAsASuccessfulPublication()
+    public async Task AnExistingPartialHashFileIsReplacedOnlyByVerifiedContent()
     {
         var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
         try
@@ -619,9 +619,12 @@ public sealed class WhatsAppIngestPersistenceTests
             var directory = Path.Combine(root, "whatsapp-staging");
             Directory.CreateDirectory(directory);
             await File.WriteAllBytesAsync(Path.Combine(directory, hash), "partial"u8.ToArray());
-            await Assert.ThrowsAsync<IOException>(() => staging.StoreAsync(hash, content, "image/jpeg", CancellationToken.None));
-            Assert.Single(Directory.GetFiles(directory));
+            await Assert.ThrowsAsync<IOException>(() => staging.StoreAsync(hash, "wrong"u8.ToArray(), "image/jpeg", CancellationToken.None));
             Assert.Equal("partial"u8.ToArray(), await File.ReadAllBytesAsync(Path.Combine(directory, hash)));
+            var key = await staging.StoreAsync(hash, content, "image/jpeg", CancellationToken.None);
+            Assert.Equal(WhatsAppMediaKeys.KeyOf(hash), key);
+            Assert.Single(Directory.GetFiles(directory));
+            Assert.Equal(content, await File.ReadAllBytesAsync(Path.Combine(directory, hash)));
         }
         finally
         {
