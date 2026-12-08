@@ -162,6 +162,35 @@ public sealed class WhatsAppCaseAssociationTests
         Assert.Equal(MessageId, Assert.Single(store.ManualLink!.MessageIds));
         Assert.Equal("key", store.ManualLink.OperationKey);
         Assert.Equal("asked by phone", store.ManualLink.Reason);
+        Assert.False(store.ManualLink.EligibleOnly);
+        Assert.Null(store.ManualLink.ExpectedVersions);
+
+        // A link acting only on what was read needs the version of every message; versions alone are refused.
+        var other = Guid.NewGuid();
+        await Assert.ThrowsAsync<ArgumentException>(() => link.ExecuteAsync(
+            Request(staff, [MessageId], "k") with { EligibleOnly = true }, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => link.ExecuteAsync(
+            Request(staff, [MessageId, other], "k") with
+            {
+                EligibleOnly = true,
+                ExpectedVersions = new Dictionary<Guid, long> { [MessageId] = 3 }
+            },
+            CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => link.ExecuteAsync(
+            Request(staff, [MessageId], "k") with
+            {
+                ExpectedVersions = new Dictionary<Guid, long> { [MessageId] = 3 }
+            },
+            CancellationToken.None));
+        await link.ExecuteAsync(
+            Request(staff, [MessageId, MessageId], "k") with
+            {
+                EligibleOnly = true,
+                ExpectedVersions = new Dictionary<Guid, long> { [MessageId] = 3 }
+            },
+            CancellationToken.None);
+        Assert.True(store.ManualLink.EligibleOnly);
+        Assert.Equal(3, Assert.Single(store.ManualLink.ExpectedVersions!).Value);
         await unlink.ExecuteAsync(new(staff, CaseA, MessageId, "  ", " key-2 "), CancellationToken.None);
         Assert.Equal("key-2", store.ManualUnlink!.OperationKey);
         Assert.Null(store.ManualUnlink.Reason);
@@ -232,7 +261,7 @@ public sealed class WhatsAppCaseAssociationTests
             WhatsAppManualCaseLink request, DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
             ManualLink = request;
-            return Task.FromResult(new WhatsAppLinkMessagesResult(request.MessageIds.Count, 0));
+            return Task.FromResult(new WhatsAppLinkMessagesResult(request.MessageIds.Count, 0, []));
         }
 
         public Task<WhatsAppUnlinkResult> UnlinkAsync(

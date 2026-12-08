@@ -171,6 +171,28 @@ public sealed class WhatsAppReadsTests
     }
 
     [Fact]
+    public async Task TheUndecidedListingIsAskedForANormalizedPageAndCutsOffAtTheRulesLookBack()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadWhatsAppChats(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.UndecidedAsync(ActionActor.Principal(Guid.NewGuid()), null, At, CancellationToken.None));
+        Assert.Null(reads.NotRetainedAfter);
+
+        await read.UndecidedAsync(staff, null, At, CancellationToken.None);
+        Assert.Equal(At - ReadWhatsAppChats.YieldToAssociationFor, reads.NotRetainedAfter);
+        Assert.Equal(
+            WhatsAppBurstIntake.FileWait + WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
+            ReadWhatsAppChats.YieldToAssociationFor);
+        Assert.Equal(WhatsAppPage.DefaultTake, reads.Page!.Take);
+        await read.UndecidedAsync(staff, new WhatsAppPage(At, MessageId, 9999), At, CancellationToken.None);
+        Assert.Equal(WhatsAppPage.MaximumTake, reads.Page.Take);
+        Assert.Equal(MessageId, reads.Page.BeforeId);
+    }
+
+    [Fact]
     public async Task TheChatListIsAskedForANormalizedQueryAndAThreadNeedsItsChat()
     {
         var reads = new RecordingReads();
@@ -320,6 +342,16 @@ public sealed class WhatsAppReadsTests
             string text, WhatsAppPage page, CancellationToken cancellationToken)
         {
             Searched = text;
+            return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
+        }
+
+        public DateTimeOffset? NotRetainedAfter { get; private set; }
+
+        public Task<IReadOnlyList<WhatsAppMessageRow>> ListUndecidedAsync(
+            WhatsAppPage page, DateTimeOffset notRetainedAfterUtc, CancellationToken cancellationToken)
+        {
+            Page = page;
+            NotRetainedAfter = notRetainedAfterUtc;
             return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
         }
 
