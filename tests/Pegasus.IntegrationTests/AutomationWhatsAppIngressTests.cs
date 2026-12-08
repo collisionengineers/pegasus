@@ -366,9 +366,12 @@ public sealed class AutomationWhatsAppIngressTests
             Assert.Equal(1, structured.GetProperty("linked").GetInt32());
             Assert.Equal(0, structured.GetProperty("alreadyLinked").GetInt32());
             Assert.Equal(3, structured.GetProperty("left").GetInt32());
-            Assert.Equal(
-                new[] { "linked", "changed", "decided", "not_found" },
-                structured.GetProperty("messages").EnumerateArray().Select(item => item.GetProperty("outcome").GetString()!).ToArray());
+            Assert.Collection(
+                structured.GetProperty("messages").EnumerateArray(),
+                item => Assert.Equal("linked", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("changed", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("decided", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("not_found", item.GetProperty("outcome").GetString()));
         }
 
         using (var replay = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_whatsapp_link_case", new
@@ -391,9 +394,10 @@ public sealed class AutomationWhatsAppIngressTests
         {
             var structured = await ReadStructuredContentAsync(stale);
             Assert.Equal(0, structured.GetProperty("marked").GetInt32());
-            Assert.Equal(
-                new[] { "changed", "not_found" },
-                structured.GetProperty("messages").EnumerateArray().Select(item => item.GetProperty("outcome").GetString()!).ToArray());
+            Assert.Collection(
+                structured.GetProperty("messages").EnumerateArray(),
+                item => Assert.Equal("changed", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("not_found", item.GetProperty("outcome").GetString()));
         }
 
         using (var fresh = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_whatsapp_mark_no_case", new

@@ -856,6 +856,8 @@ public sealed class WhatsAppReadsPersistenceTests
             OriginId = receiptId,
             ReasonCode = "NoRegistration",
             SafeDetail = "No plate read.",
+            RegistrationOperationKey = $"unidentified-register:{receiptId:N}",
+            RegistrationFingerprint = new string('f', 64),
             State = state,
             CreatedAtUtc = At,
             CreatedByActorKind = "SystemWorker",
