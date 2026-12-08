@@ -3108,11 +3108,11 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("Showing 1–5 of 5 suggested links", listHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Dismissed Claims", listHtml, StringComparison.Ordinal);
 
-        var rowMatches = Regex.Matches(listHtml, @"data-wa-suggested-org=""([0-9a-f-]+)""", RegexOptions.IgnoreCase);
-        Assert.Equal(5, rowMatches.Count);
-        var renderedOrgs = rowMatches.Select(m => Guid.Parse(m.Groups[1].Value)).ToArray();
+        var renderedOrgs = Regex.Matches(listHtml, @"data-wa-suggested-org=""([0-9a-f-]+)""", RegexOptions.IgnoreCase)
+            .Select(m => Guid.Parse(m.Groups[1].Value))
+            .ToArray();
         Assert.Equal([broadmoorOrgId, hartwellRepairerId, alderCommercialId, premierClaimsId, ppsClaimsId], renderedOrgs);
-        Assert.Equal(2, Regex.Matches(listHtml, $@"data-wa-suggested-row=""{ppsChatId:D}""").Count);
+        Assert.Equal(2, Regex.Count(listHtml, $@"data-wa-suggested-row=""{ppsChatId:D}"""));
         Assert.Contains($"data-wa-suggested-confirm=\"{hartwellRepairerId:D}\"", listHtml, StringComparison.Ordinal);
         Assert.Contains($"data-wa-suggested-dismiss=\"{hartwellRepairerId:D}\"", listHtml, StringComparison.Ordinal);
         Assert.DoesNotContain($"data-wa-suggested-confirm=\"{alderCommercialId:D}\"", listHtml, StringComparison.Ordinal);
