@@ -221,6 +221,104 @@ public sealed class WhatsAppContactLinkPersistenceTests
                 "SELECT EvidenceKind + N'|' + EvidenceSummary FROM WhatsAppChatContactLinks WHERE State = N'Suggested'"));
     }
 
+    [Fact]
+    public async Task DirectChatVerifiedBusinessNameSuggestsOncePreservesDismissalsAndIgnoresGroupMembers()
+    {
+        const string lidJid = "7766554433@lid";
+        const string phoneDirectJid = "447700900444@s.whatsapp.net";
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var oakwoodId = await AddContactAsync(database, "Oakwood Repairs Ltd", null, "repairer");
+        var riverdaleId = await AddContactAsync(database, "Riverdale Bodyshop", null, "repairer");
+        await AddContactAsync(database, "Inactive Garage", null, "repairer", active: false);
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+            "default",
+            new(
+                Guid.NewGuid(), false, At,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
+                [
+                    new WhatsAppIdentityInput(lidJid, "447700900555@s.whatsapp.net", "447700900555", "Paul Mandy", null, "Oakwood Repairs", false),
+                    new WhatsAppIdentityInput("8877665544@lid", phoneDirectJid, "447700900444", "Alex", null, "Riverdale Bodyshop", false),
+                    new WhatsAppIdentityInput("1122334455@lid", "447700900666@s.whatsapp.net", "447700900666", "Old", null, "Inactive Garage", false)
+                ],
+                [
+                    Chat(lidJid, "Paul Mandy", false),
+                    Chat(phoneDirectJid, "Alex", false),
+                    Chat("1122334455@lid", "Old", false),
+                    Chat(GroupJid, "Workshop chat", true)
+                ],
+                [Roster(GroupJid, "447700900555", "447700900444")],
+                null, null, null, null),
+            Own,
+            At,
+            CancellationToken.None);
+
+        var pass = new SuggestWhatsAppContactLinks(LinksOf(database), Own, new FixedTimeProvider(At));
+
+        // Suggests the two active direct chats (by @lid and by PhoneJid), skips inactive contact and group chat.
+        Assert.Equal(2, await pass.ExecuteAsync(CancellationToken.None));
+        Assert.Equal(0, await pass.ExecuteAsync(CancellationToken.None));
+
+        var lidChatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{lidJid}'");
+        var phoneChatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{phoneDirectJid}'");
+        Assert.Equal(
+            "Suggested|verified_business_name|verified_business_name=OAKWOODREPAIRS",
+            await database.ScalarAsync<string>(
+                $"SELECT State + N'|' + EvidenceKind + N'|' + EvidenceSummary FROM WhatsAppChatContactLinks WHERE ChatId = '{lidChatId:D}' AND OrganizationId = '{oakwoodId:D}'"));
+        Assert.Equal(
+            "Suggested|verified_business_name|verified_business_name=RIVERDALEBODYSHOP",
+            await database.ScalarAsync<string>(
+                $"SELECT State + N'|' + EvidenceKind + N'|' + EvidenceSummary FROM WhatsAppChatContactLinks WHERE ChatId = '{phoneChatId:D}' AND OrganizationId = '{riverdaleId:D}'"));
+        Assert.Equal(
+            0,
+            await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM WhatsAppChatContactLinks l JOIN WhatsAppChats c ON c.Id = l.ChatId WHERE c.ChatJid = N'{GroupJid}'"));
+
+        // Dismissing preserves dismissal across future passes; staff confirmation works normally.
+        var decide = new DecideWhatsAppChatContactLink(LinksOf(database), new FixedTimeProvider(At));
+        await decide.ExecuteAsync(Decision(lidChatId, oakwoodId, WhatsAppLinkAction.Dismiss, 1, "dismiss-vbn-1"), CancellationToken.None);
+        await decide.ExecuteAsync(Decision(phoneChatId, riverdaleId, WhatsAppLinkAction.Confirm, 1, "confirm-vbn-1"), CancellationToken.None);
+
+        Assert.Equal(0, await pass.ExecuteAsync(CancellationToken.None));
+        Assert.Equal(
+            WhatsAppLinkStates.Dismissed,
+            await database.ScalarAsync<string>(
+                $"SELECT State FROM WhatsAppChatContactLinks WHERE ChatId = '{lidChatId:D}' AND OrganizationId = '{oakwoodId:D}'"));
+    }
+
+    [Fact]
+    public async Task TwoLidsSharingAPhoneWithDifferentVerifiedBusinessNamesHoldDirectChatSuggestions()
+    {
+        const string firstLid = "1010101010@lid";
+        const string secondLid = "2020202020@lid";
+        const string sharedPhoneJid = "447700900777@s.whatsapp.net";
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await AddContactAsync(database, "Oakwood Repairs Ltd", null, "repairer");
+        await AddContactAsync(database, "Riverdale Bodyshop", null, "repairer");
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+            "default",
+            new(
+                Guid.NewGuid(), false, At,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
+                [
+                    new WhatsAppIdentityInput(firstLid, sharedPhoneJid, "447700900777", "Paul", null, "Oakwood Repairs", false),
+                    new WhatsAppIdentityInput(secondLid, sharedPhoneJid, "447700900777", "Sam", null, "Riverdale Bodyshop", false)
+                ],
+                [
+                    Chat(firstLid, "Paul", false),
+                    Chat(secondLid, "Sam", false),
+                    Chat(sharedPhoneJid, "Shared Phone", false)
+                ],
+                null, null, null, null, null),
+            Own,
+            At,
+            CancellationToken.None);
+
+        var pass = new SuggestWhatsAppContactLinks(LinksOf(database), Own, new FixedTimeProvider(At));
+
+        Assert.Equal(0, await pass.ExecuteAsync(CancellationToken.None));
+        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppChatContactLinks"));
+    }
+
     private static WhatsAppLinkDecision Decision(
         Guid chatId,
         Guid organizationId,

@@ -352,6 +352,7 @@ public static partial class OperatorLabels
                 WhatsAppLinkEvidence.SharedMembers => string.IsNullOrWhiteSpace(value)
                     ? "Matched by shared group members"
                     : $"Matched by shared group members ({value})",
+                WhatsAppLinkEvidence.VerifiedBusinessName => "Matched by verified business name",
                 WhatsAppLinkEvidence.Name => "Matched by chat name",
                 "audit" => value switch
                 {
