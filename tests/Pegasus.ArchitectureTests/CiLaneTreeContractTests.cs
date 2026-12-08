@@ -73,6 +73,25 @@ public sealed class CiLaneTreeContractTests : IDisposable
     }
 
     [Fact]
+    public void PrincipalWorkTypeDocChangesInvalidateOnlyClassifierTree()
+    {
+        // The mail classifier's prompt contract test reads this document.
+        const string path = "docs/product/principals.md";
+        var repository = CreateSeededRepository();
+        var before = GetPlan(repository);
+
+        Commit(repository, path, "# Principals\n| DFD | tell | Inspection |", "principals update");
+        var after = GetPlan(repository, path);
+
+        Assert.Equal(before.CodeTree, after.CodeTree);
+        Assert.Equal(before.InfrastructureTree, after.InfrastructureTree);
+        Assert.NotEqual(before.ClassifierTree, after.ClassifierTree);
+        Assert.False(after.Code);
+        Assert.False(after.Infrastructure);
+        Assert.True(after.Classifier);
+    }
+
+    [Fact]
     public void WhatsAppClassifierChangesInvalidateOnlyClassifierTree()
     {
         var repository = CreateSeededRepository();

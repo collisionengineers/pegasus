@@ -92,43 +92,48 @@ public sealed class PdfEstimateDocumentParserTests
     }
 
     [Fact]
-    public void NonGlassPdfWithWordStraddlingColumnGapPlacesIdenticallyToDev()
+    public void NonGlassPdfKeepsPdfPigWordBoundaryAndMatchesAudatexReader()
     {
         var pdf = AudatexWithGapWordPdf();
 
         var parsed = new PdfEstimateDocumentParser().Parse(pdf);
         var (rows, glass) = PdfEstimateDocumentParser.ExtractRows(pdf);
         var devEquivalent = AudatexEstimatePdfParser.Parse(rows);
+        var partCodeWords = Assert.Single(rows, row =>
+            row.Words.Any(word => word.Text == "Part") && row.Words.Any(word => word.Text == "Code"));
 
         Assert.False(glass);
         Assert.Equal(RepairSpecificationSourceRoute.AudatexPdf, parsed.Route);
-        Assert.Equal("PartCode", parsed.Lines[0].Description);
+        Assert.Equal("Part Code", string.Join(' ', partCodeWords.Words
+            .Where(word => word.Text is "Part" or "Code")
+            .Select(word => word.Text)));
+        Assert.Equal("Part Code", parsed.Lines[0].Description);
         Assert.Equal(
             devEquivalent.Lines.Select(line => (line.Type, line.Description, line.WorkUnits, line.Price)),
             parsed.Lines.Select(line => (line.Type, line.Description, line.WorkUnits, line.Price)));
     }
 
     [Fact]
-    public void GlassProviderLineWithTightGapStraddlingColumnRemainsRecognised()
+    public void GlassProviderLineCrossingThePartsColumnRemainsRecognised()
     {
         var pdf = CalculationSheetPdf(customHeading: page =>
         {
             var font = page.AddStandard14Font(Standard14Font.Helvetica);
-            // Helvetica 9 pt "Infor" at x=181 ends at x=199.01, 1.19 pt before "mation" at x=200.2.
+            // Information is one PdfPig word at x=181, crossing the parts-number column at x=205.
             return (y, targetPage) =>
             {
                 targetPage.AddText("Glass's", 9, new PdfPoint(148, y), font);
-                targetPage.AddText("Infor", 9, new PdfPoint(181, y), font);
-                targetPage.AddText("mation", 9, new PdfPoint(200.2, y), font);
+                targetPage.AddText("Information", 9, new PdfPoint(181, y), font);
                 targetPage.AddText("Services", 9, new PdfPoint(231, y), font);
             };
         });
 
         var (rows, glass) = PdfEstimateDocumentParser.ExtractRows(pdf);
         var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+        var heading = Assert.Single(rows, row => row.JoinedText == "Glass's Information Services");
 
         Assert.True(glass);
-        Assert.Contains(rows[0].Words, word => word.Text == "Information");
+        Assert.Contains(heading.Words, word => word.Text == "Information");
         Assert.Equal(RepairSpecificationSourceRoute.Glasses, parsed.Route);
         Assert.Equal("Glass's", parsed.ProviderName);
     }
