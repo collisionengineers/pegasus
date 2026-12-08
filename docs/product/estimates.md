@@ -247,6 +247,23 @@ estimate.
 - Audatex works the sundry out after the deduction while Pegasus discounts
   every part line, so an estimate with a deduction totals a few pence below
   the document's parts total.
+- A LABOUR, PAINT WORK, PARTS or Extras section that prints a total above
+  zero and reads no lines refuses the import.
+- The invoice form is the Audatex print with a `Claim Reference:` row and no
+  assessment number or version. Its claim reference and created date name
+  the document, and each page's header ends at that row. Everything else is
+  read and reconciled as on a full report: its time basis prints as
+  `10 WU=1 HR.`, its PAINT WORK column heading prints the paint type where
+  Description stands, and an amount printed alone just above its label
+  (`Total Extras`) is that total.
+- The invoice form's Calculation block gives the paint and material total,
+  `Total Paint/Materials Costs`, placed as Total Paint And Material Cost is.
+  It prints no rate: the labour rate is `Total Panel/Mechanical` over the
+  labour hours (Total Work Units over the time basis), to the penny, and the
+  paint rate is `Total Paintwork` over the paint hours. A rate is kept only
+  when it gives the printed money back to the penny; otherwise there is
+  none, as for a report that prints no rate. The block's other rows are not
+  read.
 - An imported Audatex line is tagged "imported · Auda".
 
 ### Glass's calculation sheets and XML exports
