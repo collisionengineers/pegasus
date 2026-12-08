@@ -441,9 +441,10 @@ never send. EVA submission is not part of it.
 ## WhatsApp
 
 Eleven tools under `automation.whatsapp` read and work the WhatsApp messages
-Pegasus keeps ([whatsapp](whatsapp.md)). Each is the Core use case the
-WhatsApp page and the Case page use, so the same rules, refusals and history
-apply; the Automation Actor, a connector and a member of staff signed in from
+Pegasus keeps ([whatsapp](whatsapp.md)). Where a tool shares a command or read
+with the WhatsApp or Case page, the same rules, refusals and history apply.
+Reader comparison is available through the Automation MCP. The Automation
+Actor, a connector and a member of staff signed in from
 Pegasus Desktop may call them. No tool sends a WhatsApp message, and a grant that
 holds casework holds no WhatsApp tool until WhatsApp is ticked at consent. The
 classifier's run record, `pegasus_classifier_run_record`, is reached from this
