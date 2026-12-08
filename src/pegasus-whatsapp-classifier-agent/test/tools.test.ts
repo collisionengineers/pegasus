@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
+import type { WhatsAppClassifierPegasus } from "../src/contract.js";
 import { FixtureWhatsAppPegasus, parseReplayFixture, type ReplayFixture } from "../src/fixture.js";
 import { newOutcomes } from "../src/runs.js";
 import {
@@ -439,8 +440,12 @@ describe("WhatsApp classifier tools", () => {
       assert.equal(parsed.page.totalMessages, 64);
       if (pageCount === 1) {
         firstPageCandidateCount = parsed.candidateCases.length;
-        assert.equal(parsed.summary.targetMessageIds.length, 58);
       }
+      // Header targetMessageIds is bounded to THIS page's targets (never repeats all 58 on every page).
+      assert.deepEqual(
+        parsed.summary.targetMessageIds,
+        parsed.messages.filter((m) => m.isTarget).map((m) => m.messageId),
+      );
       for (const msg of parsed.messages) {
         seenMessageIds.push(msg.messageId);
         if (msg.isTarget) {
@@ -505,36 +510,48 @@ describe("WhatsApp classifier tools", () => {
     assert.match(blockedLink.text, /cancellation wording/i);
     assert.equal(cancelSetup.pegasus.writes.length, 0);
 
-    // Consistent paged read + stale_version protection:
-    // Loading page 2 MUST NOT refresh a page-1 target's saved expectedVersion after
-    // a live edit, and link_case MUST still re-read full live state and refuse stale_version.
+    // Consistent paged read + full-snapshot pinned expectedVersion protection:
+    // Use two real FixtureWhatsAppPegasus backing fixtures so canonical versions match on
+    // BOTH read and commit boundaries (including default version=1 when version is omitted).
     const editedTargetId: string = firstTargetId;
+    const lateTargetRaw = targetIds[57];
+    assert.ok(lateTargetRaw);
+    const lateTargetId: string = lateTargetRaw;
     const baseMessage: (typeof templateWin.messages)[number] = templateMsg;
-    let page1Edited = false;
-    class MidPageEditPegasus extends FixtureWhatsAppPegasus {
-      override async getWindow(windowId: string) {
-        const detail = await super.getWindow(windowId);
-        if (detail && windowId === "W006") {
-          for (const msg of detail.messages) {
-            msg.version = page1Edited && msg.messageId === editedTargetId ? 2 : 1;
-          }
-          if (page1Edited) {
-            detail.messages.push({
-              ...baseMessage,
-              messageId: "50000000-0000-4000-8000-000000000999",
-              timestampUtc: "2026-12-05T11:59:00Z",
-              body: "Late arrival after page 1 read.",
-              isTarget: false,
-              triageDisposition: "NoCaseNeeded",
-              version: 1,
-            });
-          }
-        }
-        return detail;
+
+    const beforeFixture = structuredClone(largeFixture);
+    const afterFixture = structuredClone(largeFixture);
+    const afterWin = afterFixture.windows[0];
+    assert.ok(afterWin);
+    for (const msg of afterWin.messages) {
+      if (msg.messageId === editedTargetId || msg.messageId === lateTargetId) {
+        msg.version = 2;
       }
     }
+    afterWin.messages.push({
+      ...baseMessage,
+      messageId: "50000000-0000-4000-8000-000000000999",
+      timestampUtc: "2026-12-05T11:59:00Z",
+      body: "Late arrival after page 1 read.",
+      isTarget: false,
+      triageDisposition: "NoCaseNeeded",
+      version: 1,
+    });
 
-    const editPegasus = new MidPageEditPegasus(structuredClone(largeFixture));
+    const beforePegasus = new FixtureWhatsAppPegasus(beforeFixture);
+    const afterPegasus = new FixtureWhatsAppPegasus(afterFixture);
+    let page1Edited = false;
+    const currentBackend = (): FixtureWhatsAppPegasus => (page1Edited ? afterPegasus : beforePegasus);
+    const editPegasus: WhatsAppClassifierPegasus = {
+      listEligibleWindows: (limit, cursor) => currentBackend().listEligibleWindows(limit, cursor),
+      getWindow: (windowId) => currentBackend().getWindow(windowId),
+      searchCases: (query, limit) => currentBackend().searchCases(query, limit),
+      getCase: (caseId) => currentBackend().getCase(caseId),
+      linkCase: (args) => currentBackend().linkCase(args),
+      markNoCase: (args) => currentBackend().markNoCase(args),
+      recordRun: (args) => currentBackend().recordRun(args),
+    };
+
     const editListed = await editPegasus.listEligibleWindows();
     const editBatch = new Map(editListed.items.map((w) => [w.windowId, w]));
     const editOutcomes = newOutcomes();
@@ -560,21 +577,23 @@ describe("WhatsApp classifier tools", () => {
     };
 
     // Calling read_window with a cursor before reading page 1 is rejected cleanly.
-    const unseededCursor = await editCall("read_window", { windowId: "W006", cursor: "5" });
+    const unseededCursor = await editCall("read_window", { windowId: "W006", cursor: "1" });
     assert.equal(unseededCursor.isError, true);
     assert.match(unseededCursor.text, /without cursor first/i);
 
+    // Page 1 pins observed versions (default 1) for ALL 64 messages in the initial snapshot.
     const editPage1Res = await editCall("read_window", { windowId: "W006" });
     assert.equal(editPage1Res.isError, false);
     const editPage1 = JSON.parse(editPage1Res.text) as WhatsAppWindowReadPage;
     assert.ok(editPage1.page.hasMore && editPage1.page.nextCursor !== null);
 
-    // Live edit happens between page 1 and page 2: firstTargetId moves from version 1 -> 2
-    // and a new message arrives in Pegasus.
+    // Live edit happens between page 1 and page 2: both page-1 target (editedTargetId) and
+    // unseen last-page target (lateTargetId) move from default version 1 -> canonical version 2,
+    // and a 65th message arrives in Pegasus.
     page1Edited = true;
 
     // Page 2 serves from the consistent page-1 snapshot (totalMessages still 64) and
-    // must NOT refresh firstTargetId's saved expectedVersion from 1 to 2.
+    // must NOT refresh pinned versions.
     const editPage2Res = await editCall("read_window", {
       windowId: "W006",
       cursor: editPage1.page.nextCursor,
@@ -583,17 +602,29 @@ describe("WhatsApp classifier tools", () => {
     const editPage2 = JSON.parse(editPage2Res.text) as WhatsAppWindowReadPage;
     assert.equal(editPage2.page.totalMessages, 64);
 
+    // Writing either the page-1 target OR the unseen last-page target MUST refuse stale_version.
     const staleWrite = await editCall("link_case", {
       windowId: "W006",
       caseId: "10000000-0000-4000-8000-000000000001",
-      messageIds: [firstTargetId],
+      messageIds: [editedTargetId],
       reason: "Attempt link using stale page-1 version after loading page 2.",
     });
     assert.equal(staleWrite.isError, true);
     assert.match(staleWrite.text, /changed since read_window/i);
-    assert.equal(editPegasus.writes.length, 0);
+    assert.equal(afterPegasus.writes.length, 0);
 
-    // Explicit fresh re-read without cursor refreshes snapshot + version to 2; write now succeeds.
+    const staleLateWrite = await editCall("link_case", {
+      windowId: "W006",
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: [lateTargetId],
+      reason: "Attempt link on changed later-page target before refreshing snapshot.",
+    });
+    assert.equal(staleLateWrite.isError, true);
+    assert.match(staleLateWrite.text, /changed since read_window/i);
+    assert.equal(afterPegasus.writes.length, 0);
+
+    // Explicit fresh re-read without cursor refreshes snapshot + canonical versions to 2;
+    // write now passes BOTH tools.ts check AND FixtureWhatsAppPegasus commit-time expectedVersions check!
     const refreshedPage1Res = await editCall("read_window", { windowId: "W006" });
     assert.equal(refreshedPage1Res.isError, false);
     const refreshedPage1 = JSON.parse(refreshedPage1Res.text) as WhatsAppWindowReadPage;
@@ -602,14 +633,14 @@ describe("WhatsApp classifier tools", () => {
     const freshWrite = await editCall("link_case", {
       windowId: "W006",
       caseId: "10000000-0000-4000-8000-000000000001",
-      messageIds: [firstTargetId],
+      messageIds: [editedTargetId],
       reason: "Link after explicit re-read.",
     });
-    assert.equal(freshWrite.isError, false);
-    assert.equal(editPegasus.writes.length, 1);
+    assert.equal(freshWrite.isError, false, `Expected freshWrite to succeed, got: ${freshWrite.text}`);
+    assert.equal(afterPegasus.writes.length, 1);
   });
 
-  it("emits lossless UTF-8 bounded overflowFragment pages for escaped/UTF-8 oversized single messages and oversized metadata", async () => {
+  it("bounds worst-case escaped/4-byte UTF-8 single messages with visible ellipsis and pages large candidateCases as structured records under ReadWindowMaxResponseChars", async () => {
     const base = loadSyntheticFixture();
     const baseW01 = base.windows.find((w) => w.windowId === "W-SYN-01");
     assert.ok(baseW01);
@@ -618,8 +649,8 @@ describe("WhatsApp classifier tools", () => {
     const baseCase = base.cases[0];
     assert.ok(baseCase);
 
-    // 1) Single legal message whose escaped body + multi-byte UTF-8/emoji caption + quotedBody + pdfText
-    //    far exceeds ReadWindowMaxResponseChars (20,000 UTF-8 bytes) on its own.
+    // 1) Single legal message whose escaped body + 4-byte UTF-8/emoji caption + quotedBody + pdfText
+    //    exceeds ReadWindowMaxResponseChars (20,000 UTF-8 bytes) before adaptive clipping.
     const heavyEscapedBody = `START_BODY ${'"quote\\line"\n'.repeat(280)} END_BODY`;
     const heavyUtf8Caption = `START_UTF8 ${"£—🚗".repeat(900)} END_UTF8`;
     const heavyQuotedBody = `START_QUOTED ${'"q"\n'.repeat(800)} END_QUOTED`;
@@ -655,46 +686,38 @@ describe("WhatsApp classifier tools", () => {
     };
 
     const msgSetup = await setupTools({ fixture: msgOverflowFixture });
-    let msgCursor: string | null = null;
-    const msgChunks: string[] = [];
-    let msgPages = 0;
-
-    for (;;) {
-      const res = await msgSetup.call(
-        "read_window",
-        msgCursor !== null ? { windowId: "W-OVF-MSG", cursor: msgCursor } : { windowId: "W-OVF-MSG" },
-      );
-      assert.equal(res.isError, false, `Oversized message read failed: ${res.text}`);
-      const bytes = Buffer.byteLength(res.text, "utf8");
-      assert.ok(
-        bytes <= ReadWindowMaxResponseChars,
-        `Oversized message page ${msgPages + 1} was ${bytes} UTF-8 bytes (> ${ReadWindowMaxResponseChars})`,
-      );
-      msgPages++;
-      const parsed = JSON.parse(res.text) as WhatsAppWindowReadPage;
-      if (parsed.overflowFragment) {
-        assert.equal(parsed.overflowFragment.kind, "message");
-        assert.equal(parsed.overflowFragment.messageId, oversizedMsgId);
-        msgChunks.push(parsed.overflowFragment.jsonChunk);
-      }
-      if (!parsed.page.hasMore) {
-        break;
-      }
-      assert.ok(parsed.page.nextCursor !== null);
-      msgCursor = parsed.page.nextCursor;
-      assert.ok(msgPages < 30);
+    const msgRes = await msgSetup.call("read_window", { windowId: "W-OVF-MSG" });
+    assert.equal(msgRes.isError, false, `Oversized message read failed: ${msgRes.text}`);
+    const msgBytes = Buffer.byteLength(msgRes.text, "utf8");
+    assert.ok(
+      msgBytes <= ReadWindowMaxResponseChars,
+      `Oversized message page was ${msgBytes} UTF-8 bytes (> ${ReadWindowMaxResponseChars})`,
+    );
+    const parsedMsgPage = JSON.parse(msgRes.text) as WhatsAppWindowReadPage;
+    // If candidateCases was paged onto page 1 before the oversized message, follow nextCursor to the message page.
+    let messageRow = parsedMsgPage.messages[0];
+    if (!messageRow && parsedMsgPage.page.hasMore && parsedMsgPage.page.nextCursor) {
+      const nextRes = await msgSetup.call("read_window", {
+        windowId: "W-OVF-MSG",
+        cursor: parsedMsgPage.page.nextCursor,
+      });
+      assert.equal(nextRes.isError, false);
+      assert.ok(Buffer.byteLength(nextRes.text, "utf8") <= ReadWindowMaxResponseChars);
+      const nextParsed = JSON.parse(nextRes.text) as WhatsAppWindowReadPage;
+      assert.equal(nextParsed.page.hasMore, false);
+      messageRow = nextParsed.messages[0];
     }
+    assert.ok(messageRow, "Expected structured message row");
+    assert.equal(messageRow.messageId, oversizedMsgId);
+    assert.ok(messageRow.body !== null && messageRow.body.startsWith("START_BODY") && messageRow.body.endsWith("…"));
+    assert.ok(messageRow.caption !== null && messageRow.caption.startsWith("START_UTF8") && messageRow.caption.includes("£—🚗") && messageRow.caption.endsWith("…"));
+    assert.ok(messageRow.quotedBody !== null && messageRow.quotedBody.startsWith("START_QUOTED") && messageRow.quotedBody.endsWith("…"));
+    assert.ok(messageRow.pdfText !== null && messageRow.pdfText.startsWith("START_PDF") && messageRow.pdfText.endsWith("…"));
+    // No broken surrogate pairs in clipped 4-byte emoji caption.
+    assert.equal(messageRow.caption.includes("\uFFFD"), false);
 
-    assert.ok(msgChunks.length >= 2, "Expected oversized escaped/UTF-8 message to span multiple fragment pages");
-    const reconstructedMsg = JSON.parse(msgChunks.join("")) as (typeof baseW01.messages)[number];
-    assert.equal(reconstructedMsg.messageId, oversizedMsgId);
-    assert.ok(reconstructedMsg.body?.startsWith("START_BODY") && reconstructedMsg.body.includes('"quote\\line"\n'));
-    assert.ok(reconstructedMsg.caption?.startsWith("START_UTF8") && reconstructedMsg.caption.includes("£—🚗"));
-    assert.ok(reconstructedMsg.quotedBody?.startsWith("START_QUOTED"));
-    assert.ok(reconstructedMsg.pdfText?.startsWith("START_PDF") && reconstructedMsg.pdfText.includes("END_PDF"));
-
-    // 2) Oversized first-page metadata (100 candidateCases exceeding ReadWindowMaxResponseChars)
-    //    must fragment losslessly without losing candidateCases or subsequent messages.
+    // 2) Large candidateCases (100 structured candidate Cases) pages cleanly as structured
+    //    records across bounded pages followed by structured message pages, all <= 20,000 UTF-8 bytes.
     const manyCases: typeof base.cases = [];
     for (let i = 1; i <= 100; i++) {
       manyCases.push({
@@ -727,8 +750,9 @@ describe("WhatsApp classifier tools", () => {
 
     const metaSetup = await setupTools({ fixture: metaOverflowFixture });
     let metaCursor: string | null = null;
-    const metaChunks: string[] = [];
+    const seenCaseIds: string[] = [];
     const seenMetaMessageIds: string[] = [];
+    const seenMetaTargetIds: string[] = [];
     let metaPages = 0;
 
     for (;;) {
@@ -736,22 +760,21 @@ describe("WhatsApp classifier tools", () => {
         "read_window",
         metaCursor !== null ? { windowId: "W-OVF-META", cursor: metaCursor } : { windowId: "W-OVF-META" },
       );
-      assert.equal(res.isError, false, `Oversized metadata read failed: ${res.text}`);
+      assert.equal(res.isError, false, `Paged candidateCases read failed: ${res.text}`);
       const bytes = Buffer.byteLength(res.text, "utf8");
       assert.ok(
         bytes <= ReadWindowMaxResponseChars,
-        `Oversized metadata page ${metaPages + 1} was ${bytes} UTF-8 bytes (> ${ReadWindowMaxResponseChars})`,
+        `Paged candidateCases page ${metaPages + 1} was ${bytes} UTF-8 bytes (> ${ReadWindowMaxResponseChars})`,
       );
       metaPages++;
       const parsed = JSON.parse(res.text) as WhatsAppWindowReadPage;
-      if (parsed.overflowFragment) {
-        assert.equal(parsed.overflowFragment.kind, "metadata");
-        metaChunks.push(parsed.overflowFragment.jsonChunk);
-      } else {
-        for (const msg of parsed.messages) {
-          seenMetaMessageIds.push(msg.messageId);
-        }
+      for (const c of parsed.candidateCases) {
+        seenCaseIds.push(c.caseId);
       }
+      for (const msg of parsed.messages) {
+        seenMetaMessageIds.push(msg.messageId);
+      }
+      seenMetaTargetIds.push(...parsed.summary.targetMessageIds);
       if (!parsed.page.hasMore) {
         break;
       }
@@ -760,22 +783,18 @@ describe("WhatsApp classifier tools", () => {
       assert.ok(metaPages < 30);
     }
 
-    assert.ok(metaChunks.length >= 2, "Expected 100-case metadata to span multiple lossless fragment pages");
-    const reconstructedMeta = JSON.parse(metaChunks.join("")) as {
-      summary: { windowId: string; targetMessageIds: string[] };
-      candidateCases: { caseId: string; caseReference: string }[];
-    };
-    assert.equal(reconstructedMeta.summary.windowId, "W-OVF-META");
-    assert.deepEqual(reconstructedMeta.summary.targetMessageIds, [metaMsgId1, metaMsgId2]);
-    assert.equal(reconstructedMeta.candidateCases.length, 100);
+    assert.ok(metaPages >= 3, "Expected 100 candidateCases + messages to span multiple structured pages");
+    assert.equal(seenCaseIds.length, 100);
+    assert.equal(new Set(seenCaseIds).size, 100);
     assert.deepEqual(seenMetaMessageIds, [metaMsgId1, metaMsgId2]);
+    assert.deepEqual(seenMetaTargetIds, [metaMsgId1, metaMsgId2]);
 
-    // Full-window candidateCases registration still allows linking to candidate #100.
+    // Full-window candidateCases registration allows linking to candidate #100.
     const link100 = await metaSetup.call("link_case", {
       windowId: "W-OVF-META",
       caseId: "10000000-0000-4000-8000-000000000100",
       messageIds: [metaMsgId1],
-      reason: "Matched candidate #100 from fragmented metadata.",
+      reason: "Matched candidate #100 from paged structured candidateCases.",
     });
     assert.equal(link100.isError, false);
     assert.equal(metaSetup.pegasus.writes.length, 1);

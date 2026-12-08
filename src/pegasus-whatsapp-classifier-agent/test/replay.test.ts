@@ -1038,5 +1038,13 @@ describe("runReplay", () => {
     assert.equal(result.record.scores.unadjudicated.byPredictedAction.link_case, 50);
     assert.equal(result.record.scores.unadjudicated.byPredictedAction.abstain, 8);
     assert.equal(result.record.scores.unadjudicated.byPredictedAction.none, 0);
+
+    // Default smoke driver also enumerates all 58 targets cleanly from paged read_window data.
+    const smokeW006 = await runReplay({ fixture: w006Fixture });
+    assert.equal(smokeW006.record.error, undefined, `Unexpected smoke W006 error: ${smokeW006.record.error}`);
+    assert.equal(smokeW006.record.outcome, "success");
+    assert.equal(smokeW006.record.scores.unadjudicated.targetCount, 58);
+    assert.equal(smokeW006.record.scores.unadjudicated.byPredictedAction.link_case, 58);
+    assert.equal(smokeW006.record.scores.unadjudicated.byPredictedAction.none, 0);
   });
 });

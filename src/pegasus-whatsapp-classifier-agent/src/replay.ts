@@ -260,11 +260,9 @@ export function createSmokeCheckDriver(): ReplayDriver {
 
       for (const summary of context.windows) {
         let pageCursor: string | null = null;
-        let resolvedSummary: WhatsAppWindowSummary | undefined;
-        let candidateCases: WhatsAppCandidateCase[] = [];
+        const candidateCases: WhatsAppCandidateCase[] = [];
         const allMessages: WhatsAppWindowMessage[] = [];
-        let metadataChunks: string[] = [];
-        const messageChunks = new Map<string, string[]>();
+        const targetIds: string[] = [];
         let readFailed = false;
 
         for (;;) {
@@ -280,50 +278,21 @@ export function createSmokeCheckDriver(): ReplayDriver {
             break;
           }
           const page = JSON.parse(readResult.text) as WhatsAppWindowReadPage;
-          if (page.overflowFragment) {
-            const frag = page.overflowFragment;
-            if (frag.kind === "metadata") {
-              metadataChunks.push(frag.jsonChunk);
-              if (frag.partIndex === frag.totalParts - 1) {
-                const parsedMeta = JSON.parse(metadataChunks.join("")) as {
-                  summary: WhatsAppWindowSummary;
-                  candidateCases: WhatsAppCandidateCase[];
-                };
-                resolvedSummary = parsedMeta.summary;
-                candidateCases = parsedMeta.candidateCases;
-                metadataChunks = [];
-              }
-            } else {
-              const key = frag.messageId ?? String(page.page.startIndex);
-              const chunks = messageChunks.get(key) ?? [];
-              chunks.push(frag.jsonChunk);
-              messageChunks.set(key, chunks);
-              if (frag.partIndex === frag.totalParts - 1) {
-                allMessages.push(JSON.parse(chunks.join("")) as WhatsAppWindowMessage);
-                messageChunks.delete(key);
-              }
-            }
-          } else {
-            if (!resolvedSummary) {
-              resolvedSummary = page.summary;
-              candidateCases = page.candidateCases;
-            }
-            allMessages.push(...page.messages);
-          }
+          candidateCases.push(...page.candidateCases);
+          allMessages.push(...page.messages);
+          targetIds.push(...page.summary.targetMessageIds);
           if (!page.page?.hasMore || !page.page.nextCursor) {
             break;
           }
           pageCursor = page.page.nextCursor;
         }
-        if (readFailed || !resolvedSummary) {
+        if (readFailed) {
           continue;
         }
         const detail = {
-          summary: resolvedSummary,
           messages: allMessages,
           candidateCases,
         };
-        const targetIds = detail.summary.targetMessageIds;
         if (targetIds.length === 0) {
           continue;
         }
