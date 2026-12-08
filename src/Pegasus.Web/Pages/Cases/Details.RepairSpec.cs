@@ -614,7 +614,8 @@ public sealed partial class DetailsModel
     private Task<bool> ReadGlassBuildOfferAsync(CancellationToken cancellationToken) =>
         CanLaunchGlass
         && !EditingNewEstimate
-        && (GlassSession is null || !GlassRepairEstimateSessionPolicy.OccupiesAccount(GlassSession.State))
+        && (GlassSession is null || (!GlassRepairEstimateSessionPolicy.OccupiesAccount(GlassSession.State)
+            && GlassSession.State != GlassRepairEstimateSessionState.AwaitingGlass))
         && GlassSpecificationId is { } specificationId
         && SelectedEstimate is not { Lines.Count: 0 }
             ? glassSessions.OffersBuildAsync(specificationId, cancellationToken)

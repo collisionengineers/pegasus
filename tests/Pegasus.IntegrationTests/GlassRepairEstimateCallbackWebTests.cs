@@ -331,7 +331,9 @@ public sealed class GlassRepairEstimateCallbackWebTests
         }
         var waiting = Assert.Single(await workspace.SessionsAsync());
         Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        await workspace.SeedOutsideSpecAsync();
         var html = await workspace.CaseHtmlAsync();
+        Assert.DoesNotContain("data-glass-slot=\"ask\"", html, StringComparison.Ordinal);
         Assert.Contains("Waiting for Glass's", html, StringComparison.Ordinal);
         Assert.Contains("Glass's has not sent the estimate yet. Pegasus tries again every 5 minutes for 2 hours.",
             WebUtility.HtmlDecode(html), StringComparison.Ordinal);
