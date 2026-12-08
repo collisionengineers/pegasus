@@ -75,7 +75,7 @@ public sealed class WhatsAppContactLinkPersistenceTests
         const string lidJid = "9988776655@lid";
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var oakwoodId = await AddContactAsync(database, "Oakwood Repairs", "01234 567890", "repairer");
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -197,7 +197,7 @@ public sealed class WhatsAppContactLinkPersistenceTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var oakwoodId = await AddContactAsync(database, "Oakwood Repairs", null, "repairer");
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             Batch(
                 [Chat(GroupJid, "Oakwood chat", true), Chat("120363000000000001@g.us", "New group", true)],
                 [
@@ -350,7 +350,7 @@ public sealed class WhatsAppContactLinkPersistenceTests
     /// <summary>A one-to-one chat with the number 01234 567890 and a group, both read in a batch.</summary>
     private static async Task<Guid> SeedChatsAsync(LocalDbTestDatabase database)
     {
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             Batch(
                 [
                     new WhatsAppChatInput(

@@ -25,6 +25,7 @@ public static partial class OperatorLabels
         public const string SelectChat = "Select a chat to view messages.";
         public const string NoChatsYet = "No chats yet.";
         public const string NoMatchingChats = "No chats match the current filters.";
+        public const string NoSuggestedLinks = "No suggested links.";
         public const string SelectMessages = "Select";
         public const string Manage = "Manage";
         public const string GroupChat = "Group chat";
@@ -66,6 +67,13 @@ public static partial class OperatorLabels
         public const string FileCollectionOff = "Off";
         public const string Save = "Save";
         public const string FileToCase = "File to Case";
+        public const string FileReadyMediaToCase = "File ready media to Case";
+        public const string StartEditingToFileMedia = "Start editing the Case to file media";
+        public const string ReadyFilesSelectionSingleTemplate = "Files ready to file on {ready} of {selected} selected message.";
+        public const string ReadyFilesSelectionPluralTemplate = "Files ready to file on {ready} of {selected} selected messages.";
+        public const string NoSelectedMessageReadyToFile = "No selected message has a file ready to file.";
+        public const string NoSelectedMessageHadReadyFile = "No selected message had a file ready to file.";
+        public const string UnnamedFile = "File";
         public const string RecordChase = "Record chase";
         public const string OpenQuery = "Open query";
         public const string ContactLinkSaved = "Contact link saved.";
@@ -111,6 +119,7 @@ public static partial class OperatorLabels
         public const string NoContact = "No contact";
         public const string DesktopClosed = "WhatsApp Desktop closed";
         public const string ConnectionStale = "WhatsApp connection stale";
+        public const string StoreUnchanged = "WhatsApp store not updating";
 
         // A contact's own page (Administration › Contacts).
         public const string Chat = "Chat";
@@ -224,6 +233,23 @@ public static partial class OperatorLabels
                 : string.Create(CultureInfo.InvariantCulture, $"Showing {skip + 1}–{skip + shown} of {total} chats");
         }
 
+        public static string ShowingSuggestedLinksRange(int skip, int shown, int total)
+        {
+            if (shown <= 0 || total <= 0)
+            {
+                return string.Empty;
+            }
+
+            if (total == 1)
+            {
+                return "Showing 1–1 of 1 suggested link";
+            }
+
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"Showing {skip + 1}–{skip + shown} of {total} suggested links");
+        }
+
         public static string MembersCount(int count) =>
             count == 1 ? "1 member" : string.Create(CultureInfo.InvariantCulture, $"{count} members");
 
@@ -280,6 +306,35 @@ public static partial class OperatorLabels
                 "" => NoContact,
                 _ => Humanise(role!)
             };
+
+        /// <summary>
+        /// A chat's confirmed contacts as one marker: the first one's name and
+        /// role, then how many more contacts there are; none, as No contact.
+        /// </summary>
+        public static string ContactMarker(IReadOnlyList<WhatsAppContactChip> confirmedContacts)
+        {
+            ArgumentNullException.ThrowIfNull(confirmedContacts);
+            if (confirmedContacts.Count == 0)
+            {
+                return NoContact;
+            }
+
+            var first = confirmedContacts[0];
+            var more = confirmedContacts.Count - 1;
+            return more > 0
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{first.ContactName} · {ContactRoleLabel(first.ContactRole)} +{more}")
+                : $"{first.ContactName} · {ContactRoleLabel(first.ContactRole)}";
+        }
+
+        /// <summary>The notice class for a reader's state on a page: red when it fails, amber when it is partial, blue otherwise.</summary>
+        public static string HealthNotice(ServiceHealthState state) => state switch
+        {
+            ServiceHealthState.Failed => "notice--danger",
+            ServiceHealthState.Partial => "notice--warning",
+            _ => "notice--info"
+        };
 
         /// <summary>
         /// Operator-facing evidence sentence for a suggested chat-to-contact link.
@@ -345,15 +400,15 @@ public static partial class OperatorLabels
 
         public static string HealthSummary(WhatsAppBridgeState? state, DateTimeOffset nowUtc)
         {
-            var health = WhatsAppBridgeHealthPolicy.State(state, nowUtc);
-            if (health == ServiceHealthState.Configured || state?.LastHeartbeatUtc is not { } heartbeat)
+            var assessment = WhatsAppBridgeHealthPolicy.Assess(state, nowUtc);
+            if (assessment.State == ServiceHealthState.Configured || state?.LastHeartbeatUtc is not { } heartbeat)
             {
                 return "No recorded activity";
             }
 
             var reportClock = OfficeClock(heartbeat);
             var batchPart = state.LastSuccessfulBatchUtc is { } batch ? $" · Last batch {OfficeClock(batch)}" : string.Empty;
-            if (health == ServiceHealthState.Failed)
+            if (assessment.State == ServiceHealthState.Failed)
             {
                 var faults = state.Report.DecryptionFailureCount
                     + state.Report.ProtobufFailureCount
@@ -363,18 +418,25 @@ public static partial class OperatorLabels
                     : $"Failed · Last report {reportClock}";
             }
 
-            if (health == ServiceHealthState.Partial)
+            if (assessment.State == ServiceHealthState.Partial)
             {
-                return !state.Report.WhatsAppProcessRunning
-                    ? $"Partial · {DesktopClosed} · Last report {reportClock}"
-                    : $"Partial · {ConnectionStale} · Last report {reportClock}";
+                var reason = assessment.Reason switch
+                {
+                    WhatsAppBridgeHealthReason.DesktopClosed => DesktopClosed,
+                    WhatsAppBridgeHealthReason.StoreUnchanged => StoreUnchanged,
+                    _ => ConnectionStale
+                };
+                return $"Partial · {reason} · Last report {reportClock}";
             }
 
             return $"Current · Last report {reportClock}{batchPart}";
         }
 
         public static string HealthTone(WhatsAppBridgeState? state, DateTimeOffset nowUtc) =>
-            WhatsAppBridgeHealthPolicy.State(state, nowUtc) switch
+            HealthTone(WhatsAppBridgeHealthPolicy.State(state, nowUtc));
+
+        public static string HealthTone(ServiceHealthState state) =>
+            state switch
             {
                 ServiceHealthState.Current => "status--green",
                 ServiceHealthState.Partial => "status--amber",
@@ -391,6 +453,92 @@ public static partial class OperatorLabels
 
             var mb = bytes.Value / (1024d * 1024d);
             return string.Create(CultureInfo.InvariantCulture, $"{mb:0.0} MB");
+        }
+
+        public static string ReadyFilesSelectionLine(int readyCount, int selectedCount)
+        {
+            if (readyCount <= 0)
+            {
+                return NoSelectedMessageReadyToFile;
+            }
+
+            var template = selectedCount == 1
+                ? ReadyFilesSelectionSingleTemplate
+                : ReadyFilesSelectionPluralTemplate;
+            return template
+                .Replace("{ready}", readyCount.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                .Replace("{selected}", selectedCount.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+
+        private static string TrimOneTrailingFullStop(string text) =>
+            text.EndsWith('.') ? text[..^1] : text;
+
+        public static string? UnfiledReason(WhatsAppReadyFileOutcome outcome) => outcome.State switch
+        {
+            WhatsAppReadyFileState.WaitingForUpload => WaitingForUpload,
+            WhatsAppReadyFileState.NotOnOfficePc => NotOnOfficePc,
+            WhatsAppReadyFileState.NotCollectedVideo => NotCollectedVideo,
+            WhatsAppReadyFileState.NotCollectedAudio => AudioNotCollected,
+            WhatsAppReadyFileState.NotCollected => NotCollected,
+            WhatsAppReadyFileState.Refused when outcome.Error is { } error => TrimOneTrailingFullStop(CaseLinkErrorText(error)),
+            _ => null
+        };
+
+        public static (string Text, bool IsWarning) LinkAndFileOutcomeNotice(WhatsAppLinkAndFileResult result)
+        {
+            var head = result.Linked == 1
+                ? "Linked 1 message to this Case."
+                : string.Create(CultureInfo.InvariantCulture, $"Linked {result.Linked} messages to this Case.");
+
+            var filedImages = result.Files.Count(file =>
+                file.Target == WhatsAppFileTarget.Image
+                && file.State == WhatsAppReadyFileState.Filed);
+            var filedDocuments = result.Files.Count(file =>
+                file.Target == WhatsAppFileTarget.Document
+                && file.State == WhatsAppReadyFileState.Filed);
+
+            var filedParts = new List<string>(2);
+            if (filedImages > 0)
+            {
+                filedParts.Add(filedImages == 1
+                    ? "1 file filed to Images"
+                    : string.Create(CultureInfo.InvariantCulture, $"{filedImages} files filed to Images"));
+            }
+
+            if (filedDocuments > 0)
+            {
+                filedParts.Add(filedDocuments == 1
+                    ? "1 file filed to Documents"
+                    : string.Create(CultureInfo.InvariantCulture, $"{filedDocuments} files filed to Documents"));
+            }
+
+            var filed = filedParts.Count > 0 ? " " + string.Join(", ", filedParts) + "." : string.Empty;
+
+            var notFiled = new List<string>();
+            foreach (var file in result.Files)
+            {
+                if (UnfiledReason(file) is { } reason)
+                {
+                    var name = string.IsNullOrWhiteSpace(file.FileName) ? UnnamedFile : file.FileName.Trim();
+                    notFiled.Add($"{name} ({reason})");
+                }
+            }
+
+            if (notFiled.Count == 0)
+            {
+                var hasAlreadyFiled = result.Files.Any(file => file.State == WhatsAppReadyFileState.AlreadyFiled);
+                var tail = filed.Length > 0
+                    ? filed
+                    : result.Stop == WhatsAppFilingStop.None && !hasAlreadyFiled
+                        ? " " + NoSelectedMessageHadReadyFile
+                        : string.Empty;
+                return ($"{head}{tail}", false);
+            }
+
+            var count = notFiled.Count == 1
+                ? "1 file was not filed"
+                : string.Create(CultureInfo.InvariantCulture, $"{notFiled.Count} files were not filed");
+            return ($"{head}{filed} {count}: {string.Join(", ", notFiled)}.", true);
         }
 
         public static string CaseLinkErrorText(WhatsAppCaseLinkError error) => error switch

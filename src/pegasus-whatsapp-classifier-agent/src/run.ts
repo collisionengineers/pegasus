@@ -1,0 +1,748 @@
+// Bounded periodic/one-shot sweep runner for the test-instance WhatsApp
+// classifier (PR 06, plans/06-classifier-runtime.md).
+//
+// Uses the exact same guardrails, tool allow-list, model prompt/runner and
+// run-record contract as offline replay (PR 03), aligned with PR 04 (#2520/#2523)
+// wire shapes and ClassifierRunPolicy.OutcomeOf values.
+
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  runModelAgent,
+  type ModelAgentOptions,
+  type ModelAgentResult,
+} from "./agent.js";
+import { assertSameTestOrigin, readWhatsAppConfig, type WhatsAppClassifierConfig } from "./config.js";
+import type {
+  WhatsAppClassifierPegasus,
+  WhatsAppWindowDetail,
+  WhatsAppWindowSummary,
+} from "./contract.js";
+import { EvidenceUnavailableError, PegasusUnavailableError, PegasusWhatsAppClient } from "./pegasus-mcp.js";
+import {
+  attemptsAt,
+  FileReviewedStore,
+  isClosedAt,
+  MemoryReviewedStore,
+  messageFingerprint,
+  reviewedAt,
+  type ReviewedStore,
+  type ScanCursor,
+} from "./reviewed.js";
+import {
+  buildRunFacts,
+  buildRunItems,
+  emptyRun,
+  evaluateBatchTargetCoverage,
+  failedRun,
+  messageOf,
+  newOutcomes,
+  NoVerdict,
+  recordMissingTargetFailures,
+  runKey,
+  type RunEnding,
+  type RunOutcomes,
+} from "./runs.js";
+import {
+  createToolCaller,
+  createWhatsAppClassifierServer,
+  createWhatsAppClassifierTools,
+  type Logger,
+  type ToolCallResult,
+} from "./tools.js";
+
+export const MaxFailedAttempts = 3;
+const ServerListPageSize = 100;
+
+export interface FailedTargetHydration {
+  windowId: string;
+  reason: string;
+  fingerprint?: string;
+}
+
+export interface CollectedWindowBatch {
+  batch: Map<string, WhatsAppWindowSummary>;
+  details: Map<string, WhatsAppWindowDetail>;
+  fingerprints: Map<string, string>;
+  abstainedTargets: Map<string, FailedTargetHydration>;
+  failedTargets: Map<string, FailedTargetHydration>;
+  pagesScanned: number;
+  awaitingDecisionCount: number;
+  nextCursor: ScanCursor | null;
+}
+
+export interface SweepSummary {
+  runId: string;
+  dryRun: boolean;
+  eligibleWindows: number;
+  eligibleTargets: number;
+  verdicts: number;
+  failed: number;
+  outcome: string;
+  costUsd: number;
+  durationMs: number;
+  runLogPath?: string;
+}
+
+export interface LiveAgentContext {
+  windows: readonly WhatsAppWindowSummary[];
+  callTool(name: string, args: Record<string, unknown>): Promise<ToolCallResult>;
+}
+
+export interface RunWhatsAppClassifierOptions {
+  config?: WhatsAppClassifierConfig;
+  pegasus?: WhatsAppClassifierPegasus & { connect?: () => Promise<void>; close?: () => Promise<void> };
+  reviewed?: ReviewedStore;
+  runAgentFn?: (
+    options: ModelAgentOptions,
+    context: LiveAgentContext,
+  ) => Promise<ModelAgentResult>;
+  log?: Logger;
+  now?: () => Date;
+  runId?: string;
+}
+
+/**
+ * Losslessly scans undecided target anchors across cursor pages (up to
+ * config.scanPages), resuming from initialCursor when provided.
+ *
+ * - Busy chats (>11 undecided messages) emit multiple non-overlapping ±5 windows
+ *   by tracking coveredTargets across the batch; anchors already covered by an
+ *   earlier window are skipped without extra getWindow calls.
+ * - Stopping at config.batch mid-page returns the exact anchorCursor of the last
+ *   processed item (NEVER the server's end-of-page cursor), so remaining rows on
+ *   that page are resumed on the next sweep without starvation.
+ * - Per-window hydration errors (e.g. unavailable header or PDF evidence) are
+ *   recorded in failedTargets for recoverable run evidence rather than dropped.
+ */
+export async function collectWindowBatch(
+  config: Pick<WhatsAppClassifierConfig, "batch" | "scanPages">,
+  pegasus: Pick<WhatsAppClassifierPegasus, "listEligibleWindows" | "getWindow">,
+  reviewed: ReviewedStore,
+  initialCursor: ScanCursor | null = null,
+  options?: { wrapToHead?: boolean },
+): Promise<CollectedWindowBatch> {
+  const wrapToHead = options?.wrapToHead ?? true;
+  const batch = new Map<string, WhatsAppWindowSummary>();
+  const details = new Map<string, WhatsAppWindowDetail>();
+  const fingerprints = new Map<string, string>();
+  const abstainedTargets = new Map<string, FailedTargetHydration>();
+  const failedTargets = new Map<string, FailedTargetHydration>();
+  const seenWindows = new Set<string>();
+  const coveredTargets = new Set<string>();
+
+  let cursor: ScanCursor | null = initialCursor ? { ...initialCursor } : null;
+  let pagesScanned = 0;
+  let awaitingDecisionCount = 0;
+  let wrappedToHead = false;
+
+  for (let page = 0; page < config.scanPages; page++) {
+    const pageStartCursor = cursor;
+    const listed = await pegasus.listEligibleWindows(ServerListPageSize, cursor);
+    pagesScanned++;
+    if (page === 0) {
+      awaitingDecisionCount = listed.awaitingDecisionCount;
+    }
+
+    for (let itemIndex = 0; itemIndex < listed.items.length; itemIndex++) {
+      const summary = listed.items[itemIndex]!;
+      const isLastOnPage = itemIndex === listed.items.length - 1;
+
+      if (seenWindows.has(summary.windowId)) {
+        continue;
+      }
+      seenWindows.add(summary.windowId);
+
+      // Skip anchors whose targets were already claimed by an earlier window in this batch.
+      if (
+        summary.targetMessageIds.length > 0
+        && summary.targetMessageIds.every((id) => coveredTargets.has(id.toLowerCase()))
+      ) {
+        continue;
+      }
+
+      // Fast-path skip when listEligibleWindows already supplied the single-anchor fingerprint.
+      if (summary.targetMessageIds.length === 1 && summary.anchorFingerprint) {
+        const onlyId = summary.targetMessageIds[0]!;
+        if (isClosedAt(await reviewed.get(onlyId), summary.anchorFingerprint)) {
+          continue;
+        }
+      }
+
+      let detail: WhatsAppWindowDetail | null;
+      try {
+        detail = await pegasus.getWindow(summary.windowId);
+      } catch (error) {
+        const reason = messageOf(error);
+        const targetBucket = error instanceof EvidenceUnavailableError ? abstainedTargets : failedTargets;
+        for (const targetId of summary.targetMessageIds) {
+          if (coveredTargets.has(targetId.toLowerCase())) {
+            continue;
+          }
+          coveredTargets.add(targetId.toLowerCase());
+          const fp = summary.anchorFingerprint ?? targetId;
+          fingerprints.set(targetId, fp);
+          targetBucket.set(targetId, { windowId: summary.windowId, reason, fingerprint: fp });
+        }
+        continue;
+      }
+
+      if (!detail) {
+        for (const targetId of summary.targetMessageIds) {
+          if (coveredTargets.has(targetId.toLowerCase())) {
+            continue;
+          }
+          coveredTargets.add(targetId.toLowerCase());
+          const fp = summary.anchorFingerprint ?? targetId;
+          fingerprints.set(targetId, fp);
+          failedTargets.set(targetId, {
+            windowId: summary.windowId,
+            reason: `Window ${summary.windowId} was unavailable.`,
+            fingerprint: fp,
+          });
+        }
+        continue;
+      }
+
+      // Restrict batch work strictly to the intersection of the ORIGINAL list
+      // summary targetMessageIds and refreshed eligible target rows so unlisted
+      // recent/rule-held undecided neighbors in ±5 context stay context-only.
+      const listedTargetSet = new Set(summary.targetMessageIds.map((id) => id.toLowerCase()));
+      const msgById = new Map(detail.messages.map((m) => [m.messageId.toLowerCase(), m]));
+      const unreviewedTargets: string[] = [];
+      for (const targetId of detail.summary.targetMessageIds) {
+        const lower = targetId.toLowerCase();
+        if (!listedTargetSet.has(lower)) {
+          continue;
+        }
+        if (coveredTargets.has(lower)) {
+          continue;
+        }
+        const msg = msgById.get(lower);
+        if (!msg) {
+          continue;
+        }
+        const fp = messageFingerprint(msg);
+        fingerprints.set(targetId, fp);
+        if (!isClosedAt(await reviewed.get(targetId), fp)) {
+          unreviewedTargets.push(targetId);
+        }
+      }
+
+      if (unreviewedTargets.length === 0) {
+        continue;
+      }
+
+      for (const id of unreviewedTargets) {
+        coveredTargets.add(id.toLowerCase());
+      }
+
+      const targetLowerSet = new Set(unreviewedTargets.map((id) => id.toLowerCase()));
+      const scopedMessages = detail.messages.map((m) => ({
+        ...m,
+        isTarget: targetLowerSet.has(m.messageId.toLowerCase()),
+      }));
+      const latestTarget = scopedMessages.filter((m) => m.isTarget).at(-1);
+
+      const narrowedSummary: WhatsAppWindowSummary = {
+        ...detail.summary,
+        targetMessageIds: unreviewedTargets,
+        latestTargetUtc: latestTarget?.timestampUtc ?? detail.summary.latestTargetUtc,
+      };
+      batch.set(narrowedSummary.windowId, narrowedSummary);
+      details.set(narrowedSummary.windowId, {
+        ...detail,
+        summary: narrowedSummary,
+        messages: scopedMessages,
+      });
+
+      if (batch.size >= config.batch) {
+        const resumeCursor: ScanCursor | null = isLastOnPage
+          ? (listed.nextCursor ?? null)
+          : (summary.anchorCursor ?? pageStartCursor);
+        return {
+          batch,
+          details,
+          fingerprints,
+          abstainedTargets,
+          failedTargets,
+          pagesScanned,
+          awaitingDecisionCount,
+          nextCursor: resumeCursor,
+        };
+      }
+    }
+
+    cursor = listed.nextCursor ?? null;
+    if (!cursor) {
+      // Reached the end of the undecided stream. If we started mid-stream and
+      // found nothing left at the tail, wrap once to the head within scanPages.
+      if (
+        wrapToHead
+        && initialCursor !== null
+        && !wrappedToHead
+        && batch.size === 0
+        && abstainedTargets.size === 0
+        && failedTargets.size === 0
+        && page + 1 < config.scanPages
+      ) {
+        wrappedToHead = true;
+        continue;
+      }
+      return {
+        batch,
+        details,
+        fingerprints,
+        abstainedTargets,
+        failedTargets,
+        pagesScanned,
+        awaitingDecisionCount,
+        nextCursor: null,
+      };
+    }
+  }
+
+  return {
+    batch,
+    details,
+    fingerprints,
+    abstainedTargets,
+    failedTargets,
+    pagesScanned,
+    awaitingDecisionCount,
+    nextCursor: cursor,
+  };
+}
+
+/**
+ * Persists per-message live reviewed state after a non-dry-run sweep so messages
+ * decided (or failing MaxFailedAttempts times unchanged) are not re-read on
+ * subsequent ticks unless their state changes.
+ */
+export async function recordWindowOutcomes(
+  targetIds: readonly string[],
+  fingerprints: ReadonlyMap<string, string>,
+  outcomes: RunOutcomes,
+  completed: boolean,
+  reviewed: ReviewedStore,
+  log: Logger,
+): Promise<Set<string>> {
+  const setAside = new Set<string>();
+  for (const messageId of targetIds) {
+    const fp = fingerprints.get(messageId) ?? messageId;
+    if (outcomes.verdicts.has(messageId)) {
+      await reviewed.set(messageId, reviewedAt(fp));
+      continue;
+    }
+    if (outcomes.deferred.has(messageId)) {
+      continue;
+    }
+    const lastError = outcomes.failed.get(messageId) ?? (completed ? NoVerdict : undefined);
+    if (lastError === undefined) {
+      continue;
+    }
+    const attempts = attemptsAt(await reviewed.get(messageId), fp) + 1;
+    const giveUp = attempts >= MaxFailedAttempts;
+    await reviewed.set(messageId, {
+      fingerprint: fp,
+      outcome: giveUp ? "failed" : "retrying",
+      attempts,
+      mode: "live",
+    });
+    if (giveUp) {
+      setAside.add(messageId);
+      log("closed as failed: no accepted verdict in any attempt", { messageId, attempts, lastError });
+    }
+  }
+  return setAside;
+}
+
+function writeLocalRunLog(
+  runLogDir: string | undefined,
+  finishedAt: Date,
+  runId: string,
+  payload: Record<string, unknown>,
+): string | undefined {
+  if (!runLogDir) {
+    return undefined;
+  }
+  mkdirSync(runLogDir, { recursive: true });
+  const stamp = finishedAt.toISOString().replaceAll(":", "-").replace(/\.\d{3}Z$/, "Z");
+  const runLogPath = join(runLogDir, `whatsapp-run-${stamp}-${runId.slice(0, 8)}.json`);
+  writeFileSync(runLogPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  return runLogPath;
+}
+
+export async function runWhatsAppClassifier(
+  options: RunWhatsAppClassifierOptions = {},
+): Promise<SweepSummary> {
+  const config = options.config ?? readWhatsAppConfig();
+  assertSameTestOrigin(config.mcpUrl, config.tokenUrl);
+
+  const log: Logger = options.log ?? (() => {});
+  const now = options.now ?? (() => new Date());
+  const startedAt = now();
+  const runId = options.runId ?? randomUUID();
+  const runAgentFn = options.runAgentFn ?? runModelAgent;
+
+  const facts = buildRunFacts({
+    source: "whatsapp",
+    dryRun: config.dryRun,
+    model: config.model,
+    batch: config.batch,
+    scanPages: config.scanPages,
+    maxBudgetUsd: config.maxBudgetUsd,
+  });
+
+  // Dry runs ALWAYS use an isolated in-memory reviewed store so a dry run can
+  // never read, overwrite, or suppress subsequent live write sweeps.
+  // Live write sweeps require a durable reviewedFile (or an injected ReviewedStore)
+  // so the resumable cursor and reviewed fingerprints are never lost between ticks.
+  if (!config.dryRun && options.reviewed === undefined && !config.reviewedFile) {
+    throw new Error(
+      "Live write mode (dryRun=false) requires WA_CLASSIFIER_REVIEWED_FILE (or an injected ReviewedStore) to persist the resumable scan cursor and reviewed state.",
+    );
+  }
+  const activeReviewed: ReviewedStore = config.dryRun
+    ? new MemoryReviewedStore()
+    : (options.reviewed ?? new FileReviewedStore(config.reviewedFile!));
+
+  const ownedClient = options.pegasus === undefined;
+  const pegasus = options.pegasus ?? new PegasusWhatsAppClient(config);
+
+  if (pegasus.connect) {
+    try {
+      await pegasus.connect();
+    } catch (error) {
+      const finishedAt = now();
+      const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
+      if (error instanceof PegasusUnavailableError) {
+        log("pegasus unavailable", { status: error.status });
+        const unavailableEnding: RunEnding = {
+          ...emptyRun("pegasus unavailable"),
+          error: error.message,
+        };
+        const runLogPath = writeLocalRunLog(config.runLogDir, finishedAt, runId, {
+          runId,
+          recordedAtUtc: finishedAt.toISOString(),
+          facts,
+          result: { ...unavailableEnding, durationMs },
+          refusals: [],
+        });
+        return {
+          runId,
+          dryRun: config.dryRun,
+          eligibleWindows: 0,
+          eligibleTargets: 0,
+          verdicts: 0,
+          failed: 0,
+          outcome: "pegasus unavailable",
+          costUsd: 0,
+          durationMs,
+          ...(runLogPath !== undefined ? { runLogPath } : {}),
+        };
+      }
+      const connectFailedEnding = failedRun(error);
+      writeLocalRunLog(config.runLogDir, finishedAt, runId, {
+        runId,
+        recordedAtUtc: finishedAt.toISOString(),
+        facts,
+        result: { ...connectFailedEnding, durationMs },
+        refusals: [],
+      });
+      throw error;
+    }
+  }
+
+  try {
+    try {
+      await pegasus.recordRun({
+        runId,
+        stage: "open",
+        operationKey: runKey("open", runId),
+        facts,
+      });
+    } catch (openError) {
+      const finishedAt = now();
+      const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
+      writeLocalRunLog(config.runLogDir, finishedAt, runId, {
+        runId,
+        recordedAtUtc: finishedAt.toISOString(),
+        facts,
+        result: { ...failedRun(openError), durationMs },
+        refusals: [],
+      });
+      throw openError;
+    }
+
+    const outcomes = newOutcomes();
+    let eligibleWindows = 0;
+    let allRunTargets: string[] = [];
+    let ending: RunEnding;
+
+    try {
+      const initialCursor = config.dryRun ? null : ((await activeReviewed.getCursor?.()) ?? null);
+      const collected = await collectWindowBatch(config, pegasus, activeReviewed, initialCursor);
+
+      // Per Lead PDF1 ruling: target-evidence unavailability (EvidenceUnavailableError)
+      // abstains cleanly for staff; unexpected hydration errors remain failed.
+      const abstainAt = now().toISOString();
+      for (const [messageId, abstained] of collected.abstainedTargets.entries()) {
+        outcomes.verdicts.add(messageId);
+        outcomes.acts.set(messageId, {
+          action: "left_for_staff",
+          reason: abstained.reason,
+          refusal: "evidence_unavailable",
+          at: abstainAt,
+        });
+        outcomes.decisions.set(messageId, {
+          action: "abstain",
+          reason: abstained.reason,
+          refusalCode: "evidence_unavailable",
+        });
+        outcomes.refusals.push({
+          windowId: abstained.windowId,
+          messageId,
+          tool: "read_window",
+          code: "evidence_unavailable",
+          message: abstained.reason,
+        });
+      }
+      for (const [messageId, failure] of collected.failedTargets.entries()) {
+        outcomes.failed.set(messageId, failure.reason);
+        outcomes.refusals.push({
+          windowId: failure.windowId,
+          messageId,
+          tool: "read_window",
+          code: "hydration_failed",
+          message: failure.reason,
+        });
+      }
+
+      eligibleWindows = collected.batch.size;
+      const healthyTargets = [...collected.batch.values()].flatMap((w) => w.targetMessageIds);
+      const abstainedHydrationTargets = [...collected.abstainedTargets.keys()];
+      const failedHydrationTargets = [...collected.failedTargets.keys()];
+      allRunTargets = [...healthyTargets, ...abstainedHydrationTargets, ...failedHydrationTargets];
+
+      if (eligibleWindows === 0 && abstainedHydrationTargets.length === 0 && failedHydrationTargets.length === 0) {
+        if (!config.dryRun) {
+          await activeReviewed.setCursor?.(collected.nextCursor);
+        }
+        // Aligned with #2523 ClassifierRunPolicy.OutcomeOf("nothing eligible") and awaitingDecision = 0 for WhatsApp.
+        ending = emptyRun("nothing eligible", 0);
+      } else if (eligibleWindows === 0 && failedHydrationTargets.length === 0 && abstainedHydrationTargets.length > 0) {
+        const setAside = config.dryRun
+          ? new Set<string>()
+          : await recordWindowOutcomes(
+              allRunTargets,
+              collected.fingerprints,
+              outcomes,
+              true,
+              activeReviewed,
+              log,
+            );
+        if (!config.dryRun) {
+          await activeReviewed.setCursor?.(collected.nextCursor);
+        }
+        const items = buildRunItems(allRunTargets, outcomes, true, setAside);
+        ending = {
+          outcome: "success",
+          eligible: allRunTargets.length,
+          awaitingDecision: 0,
+          candidatesHidden: false,
+          hiddenRuns: 0,
+          verdicts: outcomes.verdicts.size,
+          failed: 0,
+          deferred: 0,
+          turns: 0,
+          costUsd: 0,
+          summary: `Abstained ${abstainedHydrationTargets.length} target(s) due to unavailable target evidence.`,
+          items,
+        };
+      } else if (eligibleWindows === 0 && failedHydrationTargets.length > 0) {
+        const setAside = config.dryRun
+          ? new Set<string>()
+          : await recordWindowOutcomes(
+              allRunTargets,
+              collected.fingerprints,
+              outcomes,
+              false,
+              activeReviewed,
+              log,
+            );
+        if (!config.dryRun) {
+          await activeReviewed.setCursor?.(collected.nextCursor);
+        }
+        const items = buildRunItems(allRunTargets, outcomes, false, setAside);
+        ending = {
+          outcome: "failed: window evidence unavailable",
+          eligible: allRunTargets.length,
+          awaitingDecision: 0,
+          candidatesHidden: false,
+          hiddenRuns: 0,
+          verdicts: 0,
+          failed: outcomes.failed.size,
+          deferred: 0,
+          turns: 0,
+          costUsd: 0,
+          error: "One or more windows could not be hydrated due to unavailable header or PDF evidence.",
+          items,
+        };
+      } else {
+        const toolOptions = {
+          runId,
+          pegasus,
+          batch: collected.batch,
+          outcomes,
+          dryRun: config.dryRun,
+          log,
+          now: () => now().toISOString(),
+        };
+        const tools = createWhatsAppClassifierTools(toolOptions);
+        const server = createWhatsAppClassifierServer(toolOptions);
+        const callTool = createToolCaller(tools);
+
+        const agentResult = await runAgentFn(
+          {
+            anthropicApiKey: config.anthropicApiKey,
+            model: config.model,
+            maxBudgetUsd: config.maxBudgetUsd,
+            server,
+            windowCount: eligibleWindows,
+            targetCount: healthyTargets.length,
+            log,
+          },
+          {
+            windows: [...collected.batch.values()],
+            callTool,
+          },
+        );
+
+        const coverage = evaluateBatchTargetCoverage(collected.batch.values(), outcomes, {
+          completed: agentResult.completed,
+          requireProgressOnIncomplete: false,
+          batchLabel: "Sweep",
+          driverOutcome: agentResult.outcome,
+        });
+
+        const coverageFailed = coverage.failureMessage !== undefined;
+        if (coverageFailed) {
+          recordMissingTargetFailures(coverage, outcomes);
+        }
+
+        const effectiveCompleted = agentResult.completed && !coverageFailed;
+        const setAside = config.dryRun
+          ? new Set<string>()
+          : await recordWindowOutcomes(
+              allRunTargets,
+              collected.fingerprints,
+              outcomes,
+              effectiveCompleted,
+              activeReviewed,
+              log,
+            );
+        if (!config.dryRun) {
+          await activeReviewed.setCursor?.(collected.nextCursor);
+        }
+
+        const items = buildRunItems(allRunTargets, outcomes, effectiveCompleted, setAside);
+
+        if (coverage.failureMessage !== undefined) {
+          ending = failedRun(new Error(coverage.failureMessage), {
+            eligible: allRunTargets.length,
+            awaitingDecision: 0,
+            verdicts: outcomes.verdicts.size,
+            failed: outcomes.failed.size,
+            deferred: outcomes.deferred.size,
+            turns: agentResult.turns,
+            costUsd: agentResult.costUsd,
+            ...(agentResult.summary !== undefined ? { summary: agentResult.summary } : {}),
+            items,
+          });
+        } else {
+          // Aligned with ClassifierRunPolicy.OutcomeOf:
+          // "success" -> Completed, "error_max_turns" | "error_max_budget_usd" -> CutShort, else Failed.
+          const normalizedOutcome = agentResult.completed
+            ? "success"
+            : agentResult.outcome;
+
+          ending = {
+            outcome: normalizedOutcome,
+            eligible: allRunTargets.length,
+            // #2523 specifies awaitingDecision = 0 for WhatsApp runs (message_list has no total backlog count).
+            awaitingDecision: 0,
+            candidatesHidden: false,
+            hiddenRuns: 0,
+            verdicts: outcomes.verdicts.size,
+            failed: outcomes.failed.size,
+            deferred: outcomes.deferred.size,
+            turns: agentResult.turns,
+            costUsd: agentResult.costUsd,
+            ...(agentResult.summary !== undefined ? { summary: agentResult.summary } : {}),
+            items,
+          };
+        }
+      }
+    } catch (error) {
+      const items = buildRunItems(allRunTargets, outcomes, false);
+      ending = failedRun(error, {
+        eligible: allRunTargets.length,
+        verdicts: outcomes.verdicts.size,
+        failed: outcomes.failed.size,
+        deferred: outcomes.deferred.size,
+        items,
+      });
+    }
+
+    const finishedAt = now();
+    const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
+
+    let closeError: unknown;
+    try {
+      await pegasus.recordRun({
+        runId,
+        stage: "close",
+        operationKey: runKey("close", runId),
+        facts,
+        result: {
+          ...ending,
+          durationMs,
+        },
+      });
+    } catch (error) {
+      closeError = error;
+    }
+
+    const runLogPath = writeLocalRunLog(config.runLogDir, finishedAt, runId, {
+      runId,
+      recordedAtUtc: finishedAt.toISOString(),
+      facts,
+      result: { ...ending, durationMs },
+      refusals: outcomes.refusals,
+      ...(closeError !== undefined ? { closeRecordError: messageOf(closeError) } : {}),
+    });
+
+    if (closeError !== undefined) {
+      throw closeError;
+    }
+
+    return {
+      runId,
+      dryRun: config.dryRun,
+      eligibleWindows,
+      eligibleTargets: allRunTargets.length,
+      verdicts: ending.verdicts,
+      failed: ending.failed,
+      outcome: ending.outcome,
+      costUsd: ending.costUsd,
+      durationMs,
+      ...(runLogPath !== undefined ? { runLogPath } : {}),
+    };
+  } finally {
+    if (ownedClient && pegasus.close) {
+      await pegasus.close();
+    }
+  }
+}

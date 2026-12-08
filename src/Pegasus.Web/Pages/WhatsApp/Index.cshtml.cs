@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Cases;
@@ -12,8 +11,8 @@ namespace Pegasus.Web.Pages.WhatsApp;
 /// <summary>
 /// The <c>/WhatsApp</c> operational viewer (v56 Stage 2, PR P6a): chat list,
 /// thread, receipts, members, shared evidence viewer, and manual Case linking
-/// and unlinking. Absent (404) when <c>WhatsApp:BridgeToken</c> is not
-/// configured. Authorisation and refusals stay in Core.
+/// and unlinking. Absent (404) when no WhatsApp reader is configured.
+/// Authorisation and refusals stay in Core.
 /// </summary>
 [Authorize(
     Roles = StaffRoleNames.Administrator + "," + StaffRoleNames.Engineer + "," + StaffRoleNames.User)]
@@ -64,6 +63,8 @@ public sealed class IndexModel(
     public string? ErrorMessage { get; set; }
 
     public WhatsAppChatPage ChatPage { get; private set; } = new([], 0);
+    public WhatsAppSuggestedLinkPage SuggestedLinkPage { get; private set; } = new([], 0);
+    public bool IsSuggestedLinksScope => Scope == WhatsAppChatScope.SuggestedLinks;
     public WhatsAppThread? SelectedThread { get; private set; }
     public IReadOnlyList<WhatsAppThreadMessage> ChronologicalMessages { get; private set; } = [];
     public IReadOnlyList<WhatsAppThreadItem> ThreadItems { get; private set; } = [];
@@ -77,7 +78,9 @@ public sealed class IndexModel(
         || !string.IsNullOrWhiteSpace(Search);
     public bool IsEmptyDeployment => !HasActiveFilters && ChatSkip == 0 && ChatPage.Total == 0;
     public bool HasPreviousChats => ChatSkip > 0;
-    public bool HasMoreChats => ChatSkip + ChatPage.Chats.Count < ChatPage.Total;
+    public bool HasMoreChats => IsSuggestedLinksScope
+        ? ChatSkip + SuggestedLinkPage.Links.Count < SuggestedLinkPage.Total
+        : ChatSkip + ChatPage.Chats.Count < ChatPage.Total;
     public bool IsViewingEarlierPage => BeforeUtc is not null && BeforeId is not null;
     public bool HasEarlierMessages { get; private set; }
     public DateTimeOffset? OldestMessageUtc { get; private set; }
@@ -90,7 +93,8 @@ public sealed class IndexModel(
         WhatsAppChatScope.NeedsCase,
         WhatsAppChatScope.Unread,
         WhatsAppChatScope.Groups,
-        WhatsAppChatScope.Direct
+        WhatsAppChatScope.Direct,
+        WhatsAppChatScope.SuggestedLinks
     ];
 
     public static IReadOnlyList<WhatsAppContactFilter> AvailableContactFilters { get; } =
@@ -130,12 +134,31 @@ public sealed class IndexModel(
 
         try
         {
-            BridgeState = bridgeStates is null ? null : await bridgeStates.GetAsync(cancellationToken);
+            IReadOnlyList<WhatsAppBridgeState> recorded = bridgeStates is null ? [] : await bridgeStates.ListAsync(cancellationToken);
+            var readers = WhatsAppBridgeHealthPolicy.ResolveReaders(whatsAppBridge.Directory.ReaderIds, recorded, NowUtc);
+            BridgeState = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(readers)?.State;
 
             var query = new WhatsAppChatQuery(Scope, Search, ChatSkip, DefaultChatTake, Contact, Category);
-            ChatPage = await readChats.ListAsync(actor, query, cancellationToken);
+            Guid? defaultChatId;
+            if (IsSuggestedLinksScope)
+            {
+                SuggestedLinkPage = await readChats.ListSuggestedLinksAsync(actor, query, cancellationToken);
+                if (SuggestedLinkPage.Links.Count == 0 && SuggestedLinkPage.Total > 0 && ChatSkip > 0)
+                {
+                    ChatSkip = ((SuggestedLinkPage.Total - 1) / DefaultChatTake) * DefaultChatTake;
+                    SuggestedLinkPage = await readChats.ListSuggestedLinksAsync(
+                        actor, query with { Skip = ChatSkip }, cancellationToken);
+                }
 
-            var targetChatId = ChatId ?? (ChatPage.Chats.Count > 0 ? ChatPage.Chats[0].ChatId : (Guid?)null);
+                defaultChatId = SuggestedLinkPage.Links.Count > 0 ? SuggestedLinkPage.Links[0].ChatId : (Guid?)null;
+            }
+            else
+            {
+                ChatPage = await readChats.ListAsync(actor, query, cancellationToken);
+                defaultChatId = ChatPage.Chats.Count > 0 ? ChatPage.Chats[0].ChatId : (Guid?)null;
+            }
+
+            var targetChatId = ChatId ?? defaultChatId;
             if (targetChatId is { } id && id != Guid.Empty)
             {
                 ChatId = id;
@@ -515,15 +538,6 @@ public sealed class IndexModel(
         ChatId = chatId;
         return RedirectToCurrent();
     }
-
-    public string SerializeReceipts(IReadOnlyList<WhatsAppReceiptRow> receipts) =>
-        JsonSerializer.Serialize(receipts.Select(r => new
-        {
-            name = string.IsNullOrWhiteSpace(r.ReceiverName) ? OperatorLabels.WhatsApp.Recipient : r.ReceiverName,
-            delivered = r.DeliveredAtUtc is { } d ? OperatorLabels.OfficeTime(d) : "—",
-            read = r.ReadAtUtc is { } rd ? OperatorLabels.OfficeTime(rd) : "—",
-            played = r.PlayedAtUtc is { } p ? OperatorLabels.OfficeTime(p) : "—"
-        }));
 
     /// <summary>
     /// Resolves a quoted reply's bare stanza id against stored provider ids

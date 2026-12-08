@@ -4,9 +4,9 @@ using Pegasus.Core.Identity;
 namespace Pegasus.Core.Operations;
 
 /// <summary>
-/// What the mail classifier did with one message of its batch in one run.
-/// The six acts that change something come first; a dry run
-/// records them as what it would have done.
+/// What a classifier did with one message of its batch in one run. The seven
+/// acts that change something come first; a dry run records them as what it
+/// would have done.
 /// </summary>
 public enum ClassifierRunAction
 {
@@ -16,6 +16,9 @@ public enum ClassifierRunAction
     OneOffCase,
     TriageOpened,
     QueryOpened,
+
+    /// <summary>A WhatsApp message was marked as needing no Case; the category is the decision.</summary>
+    Marked,
     Left,
     LeftForStaff,
     Deferred,
@@ -46,6 +49,18 @@ public enum ClassifierRunEnvironment
     Test
 }
 
+/// <summary>
+/// Which classifier a run is: the mail classifier's, or the WhatsApp
+/// classifier's, whose messages are WhatsApp's and whose acts are a link or a
+/// mark. The source is bound to the scope the caller holds and to the run
+/// already stored under its id, so one classifier never records for the other.
+/// </summary>
+public enum ClassifierRunSource
+{
+    Mail,
+    WhatsApp
+}
+
 /// <summary>The settings a run started with, as the classifier reports them.</summary>
 public sealed record ClassifierRunFacts(
     bool DryRun,
@@ -53,7 +68,8 @@ public sealed record ClassifierRunFacts(
     int Batch,
     int ScanPages,
     decimal MaxBudgetUsd,
-    string AgentVersion);
+    string AgentVersion,
+    ClassifierRunSource Source = ClassifierRunSource.Mail);
 
 /// <summary>One message of the batch and what the run did with it.</summary>
 public sealed record ClassifierRunItem(
@@ -136,7 +152,8 @@ public sealed record ClassifierRunSummary(
     int HiddenRuns,
     decimal? CostUsd,
     int? DurationMs,
-    IReadOnlyDictionary<ClassifierRunAction, int> Actions);
+    IReadOnlyDictionary<ClassifierRunAction, int> Actions,
+    ClassifierRunSource Source = ClassifierRunSource.Mail);
 
 /// <summary>One message row of a run's detail, with the message as Pegasus shows it where this deployment holds it.</summary>
 public sealed record ClassifierRunItemView(
@@ -158,6 +175,7 @@ public sealed record ClassifierRunDetail(
     IReadOnlyList<ClassifierRunItemView> Items,
     bool ItemsCut);
 
+/// <param name="Source">Whose runs: null for every classifier's.</param>
 /// <param name="Take">Rows to return; the caller asks for one more than it shows to know whether more follow.</param>
 public sealed record ClassifierRunFilter(
     DateTimeOffset FromUtc,
@@ -167,7 +185,8 @@ public sealed record ClassifierRunFilter(
     bool OldestFirst,
     int Skip,
     int Take,
-    DateTimeOffset NowUtc);
+    DateTimeOffset NowUtc,
+    ClassifierRunSource? Source = null);
 
 /// <summary>
 /// The figures a deployment's health row is read from: the newest runs
@@ -307,7 +326,24 @@ public static class ClassifierRunPolicy
         or ClassifierRunAction.CaseCreated
         or ClassifierRunAction.OneOffCase
         or ClassifierRunAction.TriageOpened
-        or ClassifierRunAction.QueryOpened;
+        or ClassifierRunAction.QueryOpened
+        or ClassifierRunAction.Marked;
+
+    /// <summary>The source as the classifier sends it and the row keeps it: the enum name in lower case.</summary>
+    public static string WireName(ClassifierRunSource source) => source switch
+    {
+        ClassifierRunSource.Mail => "mail",
+        ClassifierRunSource.WhatsApp => "whatsapp",
+        _ => throw new ArgumentOutOfRangeException(nameof(source), source, "Unknown classifier source.")
+    };
+
+    /// <summary>The source a wire name names, or null for one no classifier sends.</summary>
+    public static ClassifierRunSource? SourceFromWire(string? name) => name?.Trim().ToLowerInvariant() switch
+    {
+        "mail" => ClassifierRunSource.Mail,
+        "whatsapp" => ClassifierRunSource.WhatsApp,
+        _ => null
+    };
 
     /// <summary>
     /// How a closed run ended, from the outcome the classifier reports:
@@ -498,6 +534,11 @@ public sealed class RecordClassifierRun(IClassifierRunStore store, TimeProvider 
         if (facts.Batch < 0 || facts.ScanPages < 0 || facts.MaxBudgetUsd < 0)
         {
             throw new ArgumentException("A run's batch, scan pages and budget are zero or more.", nameof(facts));
+        }
+
+        if (!Enum.IsDefined(facts.Source))
+        {
+            throw new ArgumentException("A run names which classifier it is.", nameof(facts));
         }
 
         return facts with

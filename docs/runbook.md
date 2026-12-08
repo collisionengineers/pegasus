@@ -911,13 +911,22 @@ without a release, as an Azure write under exact-target approval:
 
 ## WhatsApp reader
 
-WhatsApp is off until the Web carries `WhatsApp:BridgeToken`
+WhatsApp is off until the Web carries at least one `WhatsApp:Readers:<id>:Token`
 ([configuration](engineering/configuration.md#whatsapp)); until then
-`/api/whatsapp` answers 404. To turn it on, set the token as a secret on the
-Web App, restart the Web, and give the reader the same value
-([below](#the-reader-on-the-office-pc)). Rotating it is the same two steps;
-the old token is refused at once and the refusal is a
-`whatsapp_bridge_token_rejected` security event.
+`/api/whatsapp` answers 404. In local env-file settings
+(`WhatsApp__Readers__<id>__Token`), `<id>` must be `1` to `32` lowercase ASCII
+letters, digits and single internal underscores, starting and ending with a
+letter or digit (for example `cealex_may25`, no `-`, `__` or trailing `_`),
+because the env-file key validator rejects hyphens and `__` separates
+configuration sections (including a trailing `_` colliding with `__Token`),
+even though general `WhatsApp:Readers:<id>:Token` configuration syntax
+(`WhatsAppReaderIds.IsValid`) permits hyphens, repeated underscores and a
+trailing underscore. To turn it on,
+set each reader's token as a secret on the Web App, restart the Web, and give
+each office PC reader its own value ([below](#the-reader-on-the-office-pc)).
+Rotating a reader's token keeps its configured `<id>` unchanged; the old token
+is refused at once and the refusal is a `whatsapp_bridge_token_rejected`
+security event.
 
 ### The reader on the office PC
 
@@ -953,12 +962,11 @@ key ring protected for that account, its position (`cursor.json.gz`) and
   is is decided when the message arrives, so an older message Pegasus still
   holds keeps what was decided then.
 
-The reader reports to Administration › Health. A WhatsApp row that reads
-"No recorded activity" means nothing has reached Pegasus since the token was
-set; "Needs attention" with a reason means the reader reported records it
-could not decrypt or decode; the same state without a reason means the
-reader has been silent for five minutes or WhatsApp Desktop is closed on the
-office PC. The row raises no alert.
+Each configured reader reports to Administration › Health on its own row. A row
+that reads "No recorded activity" means nothing has reached Pegasus for that
+reader since it was configured; "Needs attention" names its reason: decrypt or
+undecoded faults, WhatsApp Desktop closed on that office PC, or the reader
+silent for five minutes. No WhatsApp row raises an alert.
 
 The hourly sweep offers each chat's likely contacts to staff as Suggested
 links and logs `Suggested N WhatsApp chat links to contacts.` only when it
