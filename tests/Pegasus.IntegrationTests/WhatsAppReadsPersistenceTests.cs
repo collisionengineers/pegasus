@@ -104,6 +104,51 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task MediaFilterMatchesHasFileAcrossScopesBeforePagingRegardlessOfKeptOrRevoked()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 62);
+        var contact = await AddContactAsync(database, "Media filter contact");
+        await ApplyAsync(database,
+            Message("media-hash", ContactChat, At, "hash"),
+            Message("media-name", ContactChat, At, "name"),
+            Message("media-revoked", ContactChat, At, "revoked"),
+            Message("media-missing", ContactChat, At, "missing"));
+        foreach (var id in new[] { "media-hash", "media-name", "media-revoked", "media-missing" })
+        {
+            await LinkAsync(database, caseId, id, automatic: false);
+        }
+        await ConfirmChatAsync(database, ContactChat, contact, WhatsAppLinkStates.Confirmed);
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET FileHash = REPLICATE(N'A', 64) WHERE ProviderMessageId IN (N'media-hash', N'media-revoked')");
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET FileName = N'photo.jpg', StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'B', 64) WHERE ProviderMessageId = N'media-name'");
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = '2031-05-06T10:31:00+00:00' WHERE ProviderMessageId = N'media-revoked'");
+        var reads = new EfWhatsAppReads(Factory(database));
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var has = new WhatsAppPage(null, null, 10) { MessageFilter = new(null, false, null, true) };
+        var hasNot = has with { MessageFilter = new(null, false, null, false) };
+        var omitted = has with { MessageFilter = new(null, false, null) };
+        var chat = await reads.ListThreadAsync(chatId, has, CancellationToken.None);
+        var cases = await reads.ListForCaseAsync(caseId, has, CancellationToken.None);
+        var contacts = await reads.ListFromContactAsync(contact, WhatsAppContactFeedFilter.None, has, CancellationToken.None);
+        Assert.Equal(3, chat.Count);
+        Assert.Equal(3, cases.Count);
+        Assert.Equal(3, contacts.Count);
+        Assert.All(chat, row => Assert.True(row.Message.HasFile));
+        Assert.Contains(chat, row => row.Message.ProviderMessageId == "media-hash" && !row.Message.FileKept);
+        Assert.Contains(chat, row => row.Message.ProviderMessageId == "media-name" && row.Message.FileKept);
+        Assert.Contains(chat, row => row.Message.ProviderMessageId == "media-revoked" && row.Message.Revoked);
+        Assert.Equal("media-missing", Assert.Single(await reads.ListThreadAsync(chatId, hasNot, CancellationToken.None)).Message.ProviderMessageId);
+        Assert.Equal("media-missing", Assert.Single(await reads.ListForCaseAsync(caseId, hasNot, CancellationToken.None)).ProviderMessageId);
+        Assert.Equal("media-missing", Assert.Single(await reads.ListFromContactAsync(contact, WhatsAppContactFeedFilter.None, hasNot, CancellationToken.None)).ProviderMessageId);
+        Assert.Equal(4, (await reads.ListForCaseAsync(caseId, omitted, CancellationToken.None)).Count);
+        var first = Assert.Single(await reads.ListForCaseAsync(caseId, has with { Take = 1 }, CancellationToken.None));
+        var next = new WhatsAppPage(first.TimestampUtc, first.MessageId, 2) { MessageFilter = has.MessageFilter };
+        var rest = await reads.ListForCaseAsync(caseId, next, CancellationToken.None);
+        Assert.Equal(2, rest.Count);
+        Assert.DoesNotContain(rest, row => row.MessageId == first.MessageId);
+    }
+
+    [Fact]
     public async Task AContactsFeedHoldsEveryMessageOfItsConfirmedChatsAndOnlyThose()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

@@ -13,7 +13,8 @@ public enum WhatsAppMessageDirection
 public sealed record WhatsAppMessageListFilter(
     WhatsAppMessageDirection? Direction,
     bool UnreadOnly,
-    DateTimeOffset? UntilUtc);
+    DateTimeOffset? UntilUtc,
+    bool? HasMedia = null);
 
 /// <summary>
 /// One page of messages, newest first, read after the last message of the

@@ -962,6 +962,14 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             {
                 messages = messages.Where(message => message.IsUnreadInChat);
             }
+            if (filter.HasMedia is true)
+            {
+                messages = messages.Where(message => message.FileHash != null || message.FileName != null);
+            }
+            else if (filter.HasMedia is false)
+            {
+                messages = messages.Where(message => message.FileHash == null && message.FileName == null);
+            }
             if (filter.UntilUtc is { } until)
             {
                 messages = messages.Where(message => message.TimestampUtc < until);

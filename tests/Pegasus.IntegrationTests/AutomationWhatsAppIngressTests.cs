@@ -282,6 +282,7 @@ public sealed class AutomationWhatsAppIngressTests
         {
             ["direction"] = "inbound",
             ["unreadOnly"] = true,
+            ["hasMedia"] = false,
             ["untilUtc"] = At
         };
         foreach (var scope in new[] { "chatId", "caseId", "undecidedOnly" })
@@ -300,6 +301,51 @@ public sealed class AutomationWhatsAppIngressTests
                 Assert.Equal(-32602, error.GetProperty("code").GetInt32());
                 Assert.Contains(name, error.GetProperty("message").GetString(), StringComparison.Ordinal);
             }
+        }
+    }
+
+    [Fact]
+    public async Task ClassifierQueueRefusesEitherMediaFilterValue()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        foreach (var value in new[] { true, false })
+        {
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_message_list", new { undecidedOnly = true, hasMedia = value }));
+            using var response = await ReadJsonRpcAsync(refused);
+            var error = response.RootElement.GetProperty("error");
+            Assert.Equal(-32602, error.GetProperty("code").GetInt32());
+            Assert.Contains("hasMedia", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task MessageListBindsMediaTrueFalseAndOmitted()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET FileName = N'photo.jpg' WHERE ProviderMessageId = N'm-2'");
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        using (var media = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_message_list", new { chatId, hasMedia = true })))
+        {
+            var row = Assert.Single((await ReadStructuredContentAsync(media)).GetProperty("messages").EnumerateArray());
+            Assert.Equal("m-2", row.GetProperty("providerMessageId").GetString());
+            Assert.True(row.GetProperty("hasFile").GetBoolean());
+            Assert.False(row.GetProperty("fileKept").GetBoolean());
+        }
+        using (var noMedia = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_message_list", new { chatId, hasMedia = false })))
+        {
+            Assert.Equal(2, (await ReadStructuredContentAsync(noMedia)).GetProperty("messages").GetArrayLength());
+        }
+        using (var all = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_message_list", new { chatId })))
+        {
+            Assert.Equal(3, (await ReadStructuredContentAsync(all)).GetProperty("messages").GetArrayLength());
         }
     }
 
