@@ -2488,11 +2488,12 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var completed = await harness.CompleteAsync(session);
 
         Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
-        Assert.Single(harness.Import.Requests);
-        Assert.NotEmpty(harness.Import.Requests[0].Lines);
+        // The import is asked for the kept XML itself: its lines are the estimate, and no PDF is kept.
+        var imported = Assert.Single(harness.Import.Requests);
         var retained = Assert.Single(harness.Custody.Retained);
         Assert.Equal(GlassRepairEstimateGateway.XmlOccurrenceIdentity(session.Id), retained.OccurrenceIdentity);
         Assert.Equal(Encoding.UTF8.GetBytes(xml), retained.Content);
+        Assert.Equal(retained.Sha256, imported.Sha256);
     }
 
     /// <summary>
