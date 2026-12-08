@@ -291,13 +291,14 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             return new([], 0);
         }
 
-        // Order matches WhatsAppLinkEvidence.ViewRank: phone, shared_members, name, then audit
-        // (contact_details/mail, messages, name_only/other), then chat name, contact name and link id.
+        // Order matches WhatsAppLinkEvidence.ViewRank: phone, shared_members, verified_business_name/name,
+        // then audit (contact_details/mail, messages, name_only/other), then chat name, contact name and link id.
         var rows = await suggestions
             .OrderBy(item =>
                 item.Link.EvidenceKind == WhatsAppLinkEvidence.Phone ? 0
                 : item.Link.EvidenceKind == WhatsAppLinkEvidence.SharedMembers ? 1
-                : item.Link.EvidenceKind == WhatsAppLinkEvidence.Name ? 2
+                : item.Link.EvidenceKind == WhatsAppLinkEvidence.VerifiedBusinessName
+                    || item.Link.EvidenceKind == WhatsAppLinkEvidence.Name ? 2
                 : item.Link.EvidenceKind == WhatsAppLinkEvidence.Audit
                     ? (item.Link.EvidenceSummary == "audit=contact_details" || item.Link.EvidenceSummary == "audit=mail" ? 3
                         : item.Link.EvidenceSummary == "audit=messages" ? 4

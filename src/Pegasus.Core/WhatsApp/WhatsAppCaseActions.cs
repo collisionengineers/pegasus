@@ -86,6 +86,12 @@ public sealed record WhatsAppFileToCaseResult(Guid DocumentOccurrenceId, bool Al
 /// <summary>The shared checks of the three actions a message's link offers.</summary>
 internal static class WhatsAppCaseActionRules
 {
+    /// <summary>
+    /// The source identity a WhatsApp file filed on a Case stands under,
+    /// followed by the message's id.
+    /// </summary>
+    public const string FiledSourceIdentityPrefix = "whatsapp:";
+
     public static void RequireRequest(ActionActor actor, Guid caseId, Guid messageId, string operationKey)
     {
         ArgumentNullException.ThrowIfNull(actor);
@@ -158,7 +164,7 @@ public sealed class FileWhatsAppMediaToCase(
                 content,
                 request.Target == WhatsAppFileTarget.Image ? DocumentSemanticRole.Image : DocumentSemanticRole.Other,
                 request.Actor.Kind == ActorKind.Automation ? DocumentSource.Automation : DocumentSource.StaffUpload,
-                $"whatsapp:{message.MessageId:N}",
+                $"{WhatsAppCaseActionRules.FiledSourceIdentityPrefix}{message.MessageId:N}",
                 request.Actor,
                 $"{operationKey}-document",
                 request.ExpectedCaseVersion,

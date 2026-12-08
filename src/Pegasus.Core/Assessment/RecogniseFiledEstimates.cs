@@ -1,6 +1,7 @@
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Core.Assessment;
 
@@ -145,10 +146,11 @@ public static class FiledEstimateTypePolicy
     /// Whether a filed file's type is one nobody chose, so its header may set
     /// it: a mailed attachment as intake filed it (Instruction or
     /// Correspondence: an Audatex estimate is neither), an upload left
-    /// on the picker's Other, or the Repair Spec import's dropped
-    /// file, which offers no choice. Never a file whose type was changed
-    /// after filing, one the Automation Actor added with its type, a
-    /// generated one, an original source or an Audit report.
+    /// on the picker's Other, the Repair Spec import's dropped
+    /// file, which offers no choice, or a WhatsApp file the Automation
+    /// Actor filed to its Case, which offers no type either. Never a file
+    /// whose type was changed after filing, one the Automation Actor added
+    /// with its type, a generated one, an original source or an Audit report.
     /// </summary>
     public static bool MayType(
         DocumentSource source,
@@ -166,6 +168,9 @@ public static class FiledEstimateTypePolicy
                 role == DocumentSemanticRole.Other
                 || (role == DocumentSemanticRole.ExternalEstimate
                     && sourceOccurrenceIdentity?.StartsWith(ImportDropIdentityPrefix, StringComparison.Ordinal) == true),
+            DocumentSource.Automation =>
+                role == DocumentSemanticRole.Other
+                && sourceOccurrenceIdentity?.StartsWith(WhatsAppCaseActionRules.FiledSourceIdentityPrefix, StringComparison.Ordinal) == true,
             _ => false
         };
 }
