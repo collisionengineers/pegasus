@@ -127,6 +127,8 @@ public static partial class OperatorLabels
             (ClassifierRunAction.TriageOpened, true) => "Would open Triage",
             (ClassifierRunAction.QueryOpened, false) => "Opened query",
             (ClassifierRunAction.QueryOpened, true) => "Would open query",
+            (ClassifierRunAction.Marked, false) => "Marked",
+            (ClassifierRunAction.Marked, true) => "Would mark",
             (ClassifierRunAction.Left, _) => "Left as it is",
             (ClassifierRunAction.LeftForStaff, _) => "Left for staff",
             (ClassifierRunAction.Deferred, _) => "Left until the next run",
@@ -147,6 +149,7 @@ public static partial class OperatorLabels
                 ClassifierRunAction.OneOffCase => count == 1 ? "one-off Case" : "one-off Cases",
                 ClassifierRunAction.TriageOpened => count == 1 ? "Triage opened" : "Triages opened",
                 ClassifierRunAction.QueryOpened => count == 1 ? "query opened" : "queries opened",
+                ClassifierRunAction.Marked => "marked",
                 ClassifierRunAction.Left => "left as it is",
                 ClassifierRunAction.LeftForStaff => "left for staff",
                 ClassifierRunAction.Deferred => "left until the next run",
@@ -166,6 +169,7 @@ public static partial class OperatorLabels
                 null or "" => "—",
                 "correspondence" => Inbox.Correspondence,
                 _ when MailCategories.TryParse(code, out var category) => MailClassification(category),
+                _ when WhatsApp.TriageDecisionLabel(code) is { } decision => decision,
                 _ => Humanise(code)
             };
 

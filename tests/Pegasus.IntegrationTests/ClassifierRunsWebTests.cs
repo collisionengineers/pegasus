@@ -74,6 +74,43 @@ public sealed partial class ClassifierRunsWebTests
     }
 
     [Fact]
+    public async Task WhatsAppMarkedRunsAndMailRunsRenderInTheListAndDetail()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = CreateClient(factory);
+        var mail = await SeedAsync(factory, Now.AddMinutes(-30), "success", 0m,
+            [Item(ClassifierRunAction.Classified, "cancellation")]);
+        var facts = Facts with { Source = ClassifierRunSource.WhatsApp };
+        var marked = await SeedAsync(factory, Now.AddMinutes(-20), "success", 0m,
+            [Item(ClassifierRunAction.Marked, "NoCaseNeeded")], facts);
+        var dry = await SeedAsync(factory, Now.AddMinutes(-10), "success", 0m,
+            [Item(ClassifierRunAction.Marked, "PrePegasusCase")], facts with { DryRun = true });
+
+        var html = Decoded(await GetHtmlAsync(client, Page));
+        Assert.Contains("1 classified", Row(html, mail), StringComparison.Ordinal);
+        Assert.Contains("1 marked", Row(html, marked), StringComparison.Ordinal);
+        Assert.Contains("1 marked (proposed)", Row(html, dry), StringComparison.Ordinal);
+        var detail = Section(Decoded(await GetHtmlAsync(client, $"{Page}?Run={marked}&RunEnvironment=Test")), "data-classifier-run-detail");
+        Assert.Contains("Marked", detail, StringComparison.Ordinal);
+        Assert.Contains("No Case needed", detail, StringComparison.Ordinal);
+        var dryDetail = Section(Decoded(await GetHtmlAsync(client, $"{Page}?Run={dry}&RunEnvironment=Test")), "data-classifier-run-detail");
+        Assert.Contains("Would mark", dryDetail, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.PrePegasus, dryDetail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EveryClassifierActionHasLabelsInBothModes()
+    {
+        foreach (var action in Enum.GetValues<ClassifierRunAction>())
+        {
+            Assert.NotEmpty(OperatorLabels.ClassifierRuns.Action(action, dryRun: false));
+            Assert.NotEmpty(OperatorLabels.ClassifierRuns.Action(action, dryRun: true));
+            Assert.NotEmpty(OperatorLabels.ClassifierRuns.ActionCount(action, 1, dryRun: false));
+            Assert.NotEmpty(OperatorLabels.ClassifierRuns.ActionCount(action, 1, dryRun: true));
+        }
+    }
+
+    [Fact]
     public async Task TheRunsAreListedNewestFirstWithTheirHealthFiltersAndDialog()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -200,16 +237,18 @@ public sealed partial class ClassifierRunsWebTests
         DateTimeOffset startedAtUtc,
         string outcome,
         decimal cost,
-        ClassifierRunItem[] items)
+        ClassifierRunItem[] items,
+        ClassifierRunFacts? facts = null)
     {
         var runId = Guid.NewGuid();
         await WithStoreAsync(factory, async store =>
         {
-            await store.OpenAsync(new(runId, Facts, "pegasus-automation", startedAtUtc), CancellationToken.None);
+            var runFacts = facts ?? Facts;
+            await store.OpenAsync(new(runId, runFacts, "pegasus-automation", startedAtUtc), CancellationToken.None);
             await store.CloseAsync(
                 new(
                     runId,
-                    Facts,
+                    runFacts,
                     "pegasus-automation",
                     startedAtUtc.AddMinutes(1),
                     new(outcome, items.Length, 0, false, 0, items.Length, 0, 0, 6, cost, 60_000, null, "The run's summary.", items),
