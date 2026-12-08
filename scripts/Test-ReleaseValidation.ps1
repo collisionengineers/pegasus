@@ -1125,11 +1125,13 @@ try {
     Assert-NoCall -Result $result -Case $case -Patterns $writes
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'promoted before refusing.' $result.Diagnostic
 
+    # The explicitly named MAJOR is valid after operator approval; this case
+    # then proves it still needs a manifest built with that exact version.
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity `
-        -Arguments @('-Execute', '-Version', '1.2.0', '-Route', 'Normal', '-ApprovedReleaseSha', $releaseSha, '-ApprovedManifestSha256', $artifacts.ManifestSha256)
-    $case = 'Version the manifest was not built for'
+        -Arguments @('-Execute', '-Version', '2.0.0', '-Route', 'Normal', '-ApprovedReleaseSha', $releaseSha, '-ApprovedManifestSha256', $artifacts.ManifestSha256)
+    $case = 'MAJOR version the manifest was not built for'
     Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('run the read-only run with -Version 1.2.0 first')) $case 'did not name the missing build.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('run the read-only run with -Version 2.0.0 first')) $case 'did not name the missing build.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns $writes
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'promoted before refusing.' $result.Diagnostic
 
