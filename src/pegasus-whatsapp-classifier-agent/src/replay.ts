@@ -19,7 +19,7 @@ import {
   MaximumBatchWindows,
   MaximumScanPages,
 } from "./config.js";
-import type { WhatsAppWindowDetail, WhatsAppWindowSummary } from "./contract.js";
+import type { WhatsAppCandidateCase, WhatsAppWindowMessage, WhatsAppWindowSummary } from "./contract.js";
 import {
   combineBlindedInputAndKey,
   FixtureWhatsAppPegasus,
@@ -35,10 +35,12 @@ import {
   buildRunFacts,
   buildRunItems,
   emptyRun,
+  evaluateBatchTargetCoverage,
   exitCodeForOutcome,
   failedRun,
   messageOf,
   newOutcomes,
+  recordMissingTargetFailures,
   runKey,
   type RunEnding,
   type RunOutcomes,
@@ -50,15 +52,15 @@ import {
   type ReplayRecord,
 } from "./scoring.js";
 import {
+  createToolCaller,
   createWhatsAppClassifierServer,
   createWhatsAppClassifierTools,
   type Logger,
+  type ToolCallResult,
+  type WhatsAppWindowReadPage,
 } from "./tools.js";
 
-export interface ToolCallResult {
-  text: string;
-  isError: boolean;
-}
+export type { ToolCallResult };
 
 export interface ReplayDriverContext {
   windows: readonly WhatsAppWindowSummary[];
@@ -113,6 +115,7 @@ export function createModelReplayDriver(options: ModelReplayDriverOptions): Repl
       const effectiveBudgetUsd = context.maxBudgetUsd !== undefined
         ? Math.min(perCallMaxBudgetUsd, context.maxBudgetUsd)
         : perCallMaxBudgetUsd;
+      const batchTargetCount = context.windows.reduce((sum, win) => sum + win.targetMessageIds.length, 0);
       const res = await invoke(
         {
           anthropicApiKey: options.anthropicApiKey,
@@ -120,6 +123,7 @@ export function createModelReplayDriver(options: ModelReplayDriverOptions): Repl
           maxBudgetUsd: effectiveBudgetUsd,
           server: context.server,
           windowCount: context.windows.length,
+          targetCount: batchTargetCount,
           log: context.log,
         },
         context,
@@ -255,13 +259,40 @@ export function createSmokeCheckDriver(): ReplayDriver {
       await context.callTool("list_eligible_windows", {});
 
       for (const summary of context.windows) {
-        turns++;
-        const readResult = await context.callTool("read_window", { windowId: summary.windowId });
-        if (readResult.isError) {
+        let pageCursor: string | null = null;
+        const candidateCases: WhatsAppCandidateCase[] = [];
+        const allMessages: WhatsAppWindowMessage[] = [];
+        const targetIds: string[] = [];
+        let readFailed = false;
+
+        for (;;) {
+          turns++;
+          const readResult = await context.callTool(
+            "read_window",
+            pageCursor !== null
+              ? { windowId: summary.windowId, cursor: pageCursor }
+              : { windowId: summary.windowId },
+          );
+          if (readResult.isError) {
+            readFailed = true;
+            break;
+          }
+          const page = JSON.parse(readResult.text) as WhatsAppWindowReadPage;
+          candidateCases.push(...page.candidateCases);
+          allMessages.push(...page.messages);
+          targetIds.push(...page.summary.targetMessageIds);
+          if (!page.page?.hasMore || !page.page.nextCursor) {
+            break;
+          }
+          pageCursor = page.page.nextCursor;
+        }
+        if (readFailed) {
           continue;
         }
-        const detail = JSON.parse(readResult.text) as WhatsAppWindowDetail;
-        const targetIds = detail.summary.targetMessageIds;
+        const detail = {
+          messages: allMessages,
+          candidateCases,
+        };
         if (targetIds.length === 0) {
           continue;
         }
@@ -477,23 +508,7 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
       };
       const tools = createWhatsAppClassifierTools(toolOptions);
       const server = createWhatsAppClassifierServer(toolOptions);
-
-      const callTool = async (name: string, args: Record<string, unknown>): Promise<ToolCallResult> => {
-        const found = tools.find((item) => item.name === name);
-        if (!found) {
-          return { text: `Unknown tool '${name}'.`, isError: true };
-        }
-        const result = await (
-          found.handler as unknown as (
-            toolArgs: unknown,
-            extra: unknown,
-          ) => Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>
-        )(args, {});
-        return {
-          text: result.content.map((block) => block.text ?? "").join(""),
-          isError: result.isError === true,
-        };
-      };
+      const callTool = createToolCaller(tools);
 
       log("replay batch start", {
         batchIndex,
@@ -525,34 +540,26 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
         batchSummaries.push(driverOut.summary);
       }
 
-      // Count explicit decisions made on this batch's targets (link_case,
-      // mark_no_case, explicit leave_messages, and guardrail-enforced abstentions).
-      const decidedLower = new Set<string>();
-      for (const id of outcomes.decisions.keys()) {
-        decidedLower.add(id.toLowerCase());
-      }
-      let decidedInBatch = 0;
-      for (const targetId of batchTargetIds) {
-        if (decidedLower.has(targetId.toLowerCase())) {
-          decidedInBatch++;
-        }
-      }
-      const missingWindows: WhatsAppWindowSummary[] = [];
-      for (const win of collected.batch.values()) {
-        if (
-          win.targetMessageIds.length > 0
-          && win.targetMessageIds.every((id) => !decidedLower.has(id.toLowerCase()))
-        ) {
-          missingWindows.push(win);
-        }
-      }
+      // Shared per-target coverage check (also enforced in live run.ts):
+      // - When driver reports completion, EVERY eligible target in the batch
+      //   must have an explicit link_case, mark_no_case, or leave_messages decision
+      //   (including guardrail-enforced abstentions).
+      // - For model_replay, a nonempty batch with zero explicit decisions fails
+      //   regardless of completion signal.
+      const coverage = evaluateBatchTargetCoverage(collected.batch.values(), outcomes, {
+        completed: driverOut.completed,
+        requireProgressOnIncomplete: driver.kind === "model_replay",
+        batchLabel: `Batch ${batchIndex}`,
+        driverOutcome: driverOut.outcome,
+      });
 
       log("replay batch complete", {
         batchIndex,
         windows: collected.batch.size,
-        targets: batchTargetIds.length,
-        decided: decidedInBatch,
-        missingWindows: missingWindows.length,
+        targets: coverage.totalTargets,
+        decided: coverage.decidedTargets,
+        missingTargets: coverage.missingTargetIds.length,
+        missingWindows: coverage.missingByWindow.length,
         completed: driverOut.completed,
         outcome: driverOut.outcome ?? (driverOut.completed ? "success" : "incomplete"),
         turns: driverOut.turns,
@@ -560,38 +567,9 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
         totalCostUsd,
       });
 
-      // A nonempty model batch with zero explicit decisions fails regardless of
-      // the model's completion signal. Also fail any scripted batch that claims
-      // completed=true while producing zero explicit decisions.
-      const zeroDecisionFailure =
-        batchTargetIds.length > 0
-        && decidedInBatch === 0
-        && (driver.kind === "model_replay" || driverOut.completed);
-
-      if (zeroDecisionFailure) {
-        const reported = driverOut.outcome ?? (driverOut.completed ? "success" : "incomplete");
-        errorMessage = `Batch ${batchIndex} produced zero explicit decisions for ${batchTargetIds.length} eligible target(s) across ${collected.batch.size} window(s) (driver outcome: ${reported}).`;
-        for (const targetId of batchTargetIds) {
-          if (!outcomes.failed.has(targetId)) {
-            outcomes.failed.set(targetId, errorMessage);
-          }
-        }
-        completed = false;
-        break;
-      }
-
-      // When a batch claims completion, every nonempty window in the batch must
-      // have at least one explicit decision (no silently skipped whole windows).
-      if (driverOut.completed && missingWindows.length > 0) {
-        const missingIds = missingWindows.map((w) => w.windowId);
-        errorMessage = `Batch ${batchIndex} completed without explicit decisions for ${missingWindows.length} of ${collected.batch.size} window(s): ${missingIds.join(", ")}.`;
-        for (const win of missingWindows) {
-          for (const targetId of win.targetMessageIds) {
-            if (!outcomes.failed.has(targetId)) {
-              outcomes.failed.set(targetId, errorMessage);
-            }
-          }
-        }
+      if (coverage.failureMessage !== undefined) {
+        errorMessage = coverage.failureMessage;
+        recordMissingTargetFailures(coverage, outcomes);
         completed = false;
         break;
       }
