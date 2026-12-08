@@ -406,10 +406,24 @@ public sealed class AutomationWhatsAppIngressTests
                 item => Assert.Equal("not_found", item.GetProperty("outcome").GetString()));
         }
 
-        using (var fresh = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_whatsapp_mark_no_case", new
+        // "Second plate AB12" is a sibling of the "First" message the link just made, so the rule's own evidence
+        // now names that Case for it and the mark yields; the other chat's message has no such claim and is marked.
+        using (var ruleHasIt = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_whatsapp_mark_no_case", new
         {
             messageIds = new[] { second }, decision = "NoCaseNeeded", operationKey = "mcp:wa-mark-e3", reason = "Chatter.",
             eligibleOnly = true, expectedVersions = new[] { new { messageId = second, version = 1 } }
+        })))
+        {
+            var structured = await ReadStructuredContentAsync(ruleHasIt);
+            Assert.Equal(0, structured.GetProperty("marked").GetInt32());
+            Assert.Equal("rule_points_elsewhere", structured.GetProperty("messages")[0].GetProperty("outcome").GetString());
+        }
+
+        var other = await MessageIdAsync(factory, "m-other");
+        using (var fresh = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_whatsapp_mark_no_case", new
+        {
+            messageIds = new[] { other }, decision = "NoCaseNeeded", operationKey = "mcp:wa-mark-e4", reason = "Chatter.",
+            eligibleOnly = true, expectedVersions = new[] { new { messageId = other, version = 1 } }
         })))
         {
             Assert.Equal(1, (await ReadStructuredContentAsync(fresh)).GetProperty("marked").GetInt32());
