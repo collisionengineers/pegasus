@@ -1,48 +1,77 @@
 # Operations history
 
 One line for each dated record that [operations](operations.md) no longer
-holds: Releases 39 to 10.0.0 and the intake wipes, observations, data changes
+holds: Releases 39 to 1.18.0 and the intake wipes, observations, data changes
 and test-instance records between them. Rows from Release 124 onward link to
 their full text at commit `dd1662589` (`docs/operations.md` before it became
-current estate only), Release 6.0.0's to commit `0bc39556c`, Release 7.0.0's to commit `cf712c1ef`, Release 8.0.0's to commit `050ec01f9`, and Releases 9.0.0 and 10.0.0's, written after the fact, to commit `130277870`; earlier rows
+current estate only), Release 1.13.0's to commit `0bc39556c`, Release 1.14.0's to commit `cf712c1ef`, Release 1.15.0's to commit `050ec01f9`, and Releases 1.16.0 and 1.17.0's, written after the fact, to commit `130277870`; earlier rows
 link to commit `5a7c2b75c` (before the split of 28 October 2026). [Operations](operations.md) keeps the current
 estate and the latest release record. Source is the application source SHA
 the record names; route is the word the record uses, and kind names what an
 observation was.
 
+## Release number lookup
+
+| Previous number | Current number |
+| --- | --- |
+| 1.0.0 | 1.0.0 |
+| 2.0.0 | 1.1.0 |
+| 2.1.0 | 1.2.0 |
+| 2.2.0 | 1.3.0 |
+| 2.3.0 | 1.4.0 |
+| 2.3.1 | 1.4.1 |
+| 2.4.0 | 1.5.0 |
+| 2.4.1 | 1.5.1 |
+| 3.0.0 | 1.6.0 |
+| 3.0.1 | 1.6.1 |
+| 3.0.2 | 1.6.2 |
+| 4.0.0 | 1.7.0 |
+| 5.0.0 | 1.8.0 |
+| 5.1.0 | 1.9.0 |
+| 5.2.0 | 1.10.0 |
+| 5.3.0 | 1.11.0 |
+| 5.3.1 | 1.11.1 |
+| 5.4.0 | 1.12.0 |
+| 6.0.0 | 1.13.0 |
+| 7.0.0 | 1.14.0 |
+| 8.0.0 | 1.15.0 |
+| 9.0.0 | 1.16.0 |
+| 10.0.0 | 1.17.0 |
+| 11.0.0 | 1.18.0 |
+
 | Record | Date | Route or kind | Source | Full record |
 | --- | --- | --- | --- | --- |
-| Release 10.0.0 (deployment live) | 7 December 2026 | destructive | `1762df603` | [record](https://github.com/collisionengineers/pegasus/blob/130277870f8a991274f743d4a5b4a4f65c023184/docs/operations.md#release-1000---7-december-2026-deployment-live) |
-| Release 9.0.0 (deployment live) | 7 December 2026 | destructive | `d49fcfc8b` | [record](https://github.com/collisionengineers/pegasus/blob/130277870f8a991274f743d4a5b4a4f65c023184/docs/operations.md#release-900---7-december-2026-deployment-live) |
-| Release 8.0.0 (deployment live) | 4 December 2026 | destructive | `cf712c1ef` | [record](https://github.com/collisionengineers/pegasus/blob/050ec01f987ec446b779e8a62ba888ae633cf6c0/docs/operations.md#release-800---4-december-2026-deployment-live) |
-| Release 7.0.0 (deployment live) | 3 December 2026 | destructive | `0bc39556c` | [record](https://github.com/collisionengineers/pegasus/blob/cf712c1efc9a7986f3db509046702267ff7924c4/docs/operations.md#release-700---3-december-2026-deployment-live) |
-| Release 6.0.0 (deployment live) | 30 November 2026 | destructive | `5335d3d4f` | [record](https://github.com/collisionengineers/pegasus/blob/0bc39556cacdf3e5143cd4408b2998eed0be37a7/docs/operations.md#release-600---30-november-2026-deployment-live) |
+| Release 1.17.0 (deployment live) | 7 December 2026 | destructive | `1762df603` | [record](https://github.com/collisionengineers/pegasus/blob/130277870f8a991274f743d4a5b4a4f65c023184/docs/operations.md#release-1170---7-december-2026-deployment-live) |
+| Release 1.16.0 (deployment live) | 7 December 2026 | destructive | `d49fcfc8b` | [record](https://github.com/collisionengineers/pegasus/blob/130277870f8a991274f743d4a5b4a4f65c023184/docs/operations.md#release-1160---7-december-2026-deployment-live) |
+| Release 1.15.0 (deployment live) | 4 December 2026 | destructive | `cf712c1ef` | [record](https://github.com/collisionengineers/pegasus/blob/050ec01f987ec446b779e8a62ba888ae633cf6c0/docs/operations.md#release-1150---4-december-2026-deployment-live) |
+| Release 1.14.0 (deployment live) | 3 December 2026 | destructive | `0bc39556c` | [record](https://github.com/collisionengineers/pegasus/blob/cf712c1efc9a7986f3db509046702267ff7924c4/docs/operations.md#release-1140---3-december-2026-deployment-live) |
+| Release 1.13.0 (deployment live) | 30 November 2026 | destructive | `5335d3d4f` | [record](https://github.com/collisionengineers/pegasus/blob/0bc39556cacdf3e5143cd4408b2998eed0be37a7/docs/operations.md#release-1130---30-november-2026-deployment-live) |
 | Page p95 reading (read-only observation) | 30 November 2026 | observation |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#page-p95-reading---30-november-2026-read-only-observation) |
-| Release 5.4.0 (deployment live) | 25 November 2026 | normal | `b47e6c87a` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-540---25-november-2026-deployment-live) |
-| Release 5.3.1 (deployment live) | 24 November 2026 | normal | `cb15bc185` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-531---24-november-2026-deployment-live) |
-| Release 5.3.0 (deployment live) | 23 November 2026 | additive | `839f81144` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-530---23-november-2026-deployment-live) |
+| Release 1.12.0 (deployment live) | 25 November 2026 | normal | `b47e6c87a` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-1120---25-november-2026-deployment-live) |
+| Release 1.11.1 (deployment live) | 24 November 2026 | normal | `cb15bc185` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-1111---24-november-2026-deployment-live) |
+| Release 1.11.0 (deployment live) | 23 November 2026 | additive | `839f81144` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-1110---23-november-2026-deployment-live) |
 | QDOS26191-p type corrected in the database | 23 November 2026 | data change |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#qdos26191-p-type-corrected-in-the-database---23-november-2026) |
 | Box allowance and Worker grant on CaseDocuments | 23 November 2026 | data change |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#box-allowance-and-worker-grant-on-casedocuments---23-november-2026) |
 | Repository returned to GitHub | 22 November 2026 | repository |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#repository-returned-to-github---22-november-2026) |
-| Release 5.2.0 (deployment live) | 21 November 2026 | normal | `be9eda50a` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-520---21-november-2026-deployment-live) |
-| Release 5.1.0 (deployment live) | 19 November 2026 | additive | `bd0326dbd` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-510---19-november-2026-deployment-live) |
-| Release 5.0.0 (deployment live) | 18 November 2026 | destructive | `3a723b35f` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-500---18-november-2026-deployment-live) |
+| Release 1.10.0 (deployment live) | 21 November 2026 | normal | `be9eda50a` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-1100---21-november-2026-deployment-live) |
+| Release 1.9.0 (deployment live) | 19 November 2026 | additive | `bd0326dbd` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-190---19-november-2026-deployment-live) |
+| Release 1.8.0 (deployment live) | 18 November 2026 | destructive | `3a723b35f` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-180---18-november-2026-deployment-live) |
 | Test instance OCR and old-system folder settings | 17 November 2026 | test instance |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#test-instance-ocr-and-old-system-folder-settings---17-november-2026) |
-| Release 4.0.0 (deployment live) | 16 November 2026 | destructive | `427ab1c79` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-400---16-november-2026-deployment-live) |
-| Release 3.0.2 (deployment live) | 12 November 2026 | additive | `2af9e0c22` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-302---12-november-2026-deployment-live) |
-| Release 3.0.1 (deployment live) | 11 November 2026 | normal | `23ba38779` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-301---11-november-2026-deployment-live) |
+| Release 1.7.0 (deployment live) | 16 November 2026 | destructive | `427ab1c79` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-170---16-november-2026-deployment-live) |
+| Release 1.6.2 (deployment live) | 12 November 2026 | additive | `2af9e0c22` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-162---12-november-2026-deployment-live) |
+| Release 1.6.1 (deployment live) | 11 November 2026 | normal | `23ba38779` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-161---11-november-2026-deployment-live) |
 | Production Worker mail move grant | 11 November 2026 | observation |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#production-worker-mail-move-grant---11-november-2026) |
 | Test instance OCR identity admitted | 11 November 2026 | test instance |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#test-instance-ocr-identity-admitted---11-november-2026) |
-| Release 3.0.0 (deployment live) | 11 November 2026 | destructive | `55dd3f0c2` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-300---11-november-2026-deployment-live) |
+| Release 1.6.0 (deployment live) | 11 November 2026 | destructive | `55dd3f0c2` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-160---11-november-2026-deployment-live) |
 | Test instance MCP connector | 10 November 2026 | test instance |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#test-instance-mcp-connector---10-november-2026) |
-| Release 2.4.1 (deployment live) | 9 November 2026 | normal | `d12183132` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-241---9-november-2026-deployment-live) |
-| Release 2.4.0 (deployment live) | 9 November 2026 | additive | `d71972b20` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-240---9-november-2026-deployment-live) |
-| Release 2.3.1 (deployment live) | 9 November 2026 | normal | `827ac16b5` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-231---9-november-2026-deployment-live) |
-| Release 2.3.0 (deployment live) | 7 November 2026 | additive | `cc9f0a034` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-230---7-november-2026-deployment-live) |
-| Release 2.2.0 (deployment live) | 6 November 2026 | normal | `b520be664` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-220---6-november-2026-deployment-live) |
-| Release 2.1.0 (deployment live) | 6 November 2026 | normal | `4089b220b` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-210---6-november-2026-deployment-live) |
+| Release 1.5.1 (deployment live) | 9 November 2026 | normal | `d12183132` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-151---9-november-2026-deployment-live) |
+| Release 1.5.0 (deployment live) | 9 November 2026 | additive | `d71972b20` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-150---9-november-2026-deployment-live) |
+| Release 1.4.1 (deployment live) | 9 November 2026 | normal | `827ac16b5` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-141---9-november-2026-deployment-live) |
+| Release 1.4.0 (deployment live) | 7 November 2026 | additive | `cc9f0a034` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-140---7-november-2026-deployment-live) |
+| Release 1.3.0 (deployment live) | 6 November 2026 | normal | `b520be664` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-130---6-november-2026-deployment-live) |
+| Release 1.2.0 (deployment live) | 6 November 2026 | normal | `4089b220b` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-120---6-november-2026-deployment-live) |
 | Inspection location register cleanup | 5 November 2026 | data change |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#inspection-location-register-cleanup---5-november-2026) |
-| Release 2.0.0 (deployment live, destructive migration) | 5 November 2026 | destructive | `a6b5cd387` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-200---5-november-2026-deployment-live-destructive-migration) |
+| Release 1.1.0 (deployment live, destructive migration) | 5 November 2026 | destructive | `a6b5cd387` | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#release-110---5-november-2026-deployment-live-destructive-migration) |
 | Test instance Automation MCP and classifier | 5 November 2026 | test instance |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#test-instance-automation-mcp-and-classifier---5-november-2026) |
 | Test Case removal | 5 November 2026 | data change |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#test-case-removal---5-november-2026) |
 | Test instance on dev's tip | 5 November 2026 | test instance |  | [record](https://github.com/collisionengineers/pegasus/blob/dd1662589a4a43be4af6302ca86378afe9596672/docs/operations.md#test-instance-on-devs-tip---5-november-2026) |
