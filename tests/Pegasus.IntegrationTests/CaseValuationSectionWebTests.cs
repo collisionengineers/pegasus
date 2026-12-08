@@ -1892,12 +1892,13 @@ public sealed partial class CaseValuationSectionWebTests
 
     /// <summary>
     /// An automatic Glass's valuation that came back empty because Glass's
-    /// holds no data for the plate says so on the Glass's card, in the
-    /// sentence a press of Get valuation gives (operator, 8 December 2026), as
-    /// information; no other source's card says anything.
+    /// holds no data for the plate says so in the Glass's card's one notice,
+    /// in the sentence a press of Get valuation gives (operator, 8 December
+    /// 2026), as information and in the refusal's place; no other source's
+    /// card draws a notice while reading.
     /// </summary>
     [Fact]
-    public async Task AnAutomaticGlassValuationWithNoDataSaysWhyOnTheGlassCard()
+    public async Task AnAutomaticGlassValuationWithNoDataSaysWhyInTheGlassCardsNotice()
     {
         var store = new RecordingCaseDetailsStore();
         var valuation = new RecordingValuationSection(store.CaseId);
@@ -1905,20 +1906,23 @@ public sealed partial class CaseValuationSectionWebTests
 
         var read = await ReadValuationAsync(store, valuation);
 
-        var notice = AutomaticNotice(EntryCard(read, "glasses"));
-        Assert.Contains("class=\"notice notice--info valuation-card-note\"", notice, StringComparison.Ordinal);
+        var (tag, notice) = CardNotice(EntryCard(read, "glasses"));
+        Assert.Contains("class=\"notice notice--info valuation-card-note\"", tag, StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", tag, StringComparison.Ordinal);
         Assert.Contains(
-            ">" + CaseWorkspaceLabels.Valuation.NotValued(ValuationSource.Glasses, GuideValuationNotValuedReason.NoVehicleData) + "<",
+            "<span data-valuation-refused>"
+                + CaseWorkspaceLabels.Valuation.NotValued(ValuationSource.Glasses, GuideValuationNotValuedReason.NoVehicleData)
+                + "</span>",
             WebUtility.HtmlDecode(notice),
             StringComparison.Ordinal);
-        Assert.DoesNotContain("problem-dialog", notice, StringComparison.Ordinal);
+        Assert.Contains("<span data-valuation-unavailable hidden=\"hidden\">", notice, StringComparison.Ordinal);
         foreach (var (source, _) in GuideSources.Where(guide => !string.Equals(guide.Slug, "glasses", StringComparison.Ordinal)))
         {
-            Assert.DoesNotContain("data-valuation-automatic", EntryCard(read, source), StringComparison.Ordinal);
+            Assert.DoesNotContain("data-valuation-notice", EntryCard(read, source), StringComparison.Ordinal);
         }
     }
 
-    /// <summary>A vehicle too old for Glass's says Glass's own age sentence on the card.</summary>
+    /// <summary>A vehicle too old for Glass's says Glass's own age sentence in the card's notice.</summary>
     [Fact]
     public async Task AnAutomaticGlassValuationRefusedForAgeSaysTheAgeSentence()
     {
@@ -1926,17 +1930,17 @@ public sealed partial class CaseValuationSectionWebTests
         var valuation = new RecordingValuationSection(store.CaseId);
         valuation.SetAutomatic(new(AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.VehicleAge));
 
-        var notice = AutomaticNotice(EntryCard(await ReadValuationAsync(store, valuation), "glasses"));
+        var (_, notice) = CardNotice(EntryCard(await ReadValuationAsync(store, valuation), "glasses"));
 
         Assert.Contains(
-            ">" + CaseWorkspaceLabels.Valuation.VehicleAgeNotValued + "<",
+            "<span data-valuation-refused>" + CaseWorkspaceLabels.Valuation.VehicleAgeNotValued + "</span>",
             WebUtility.HtmlDecode(notice),
             StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// An automatic Glass's valuation Glass's could not answer, twice, says the
-    /// card's unavailable sentence with its Report a problem.
+    /// An automatic Glass's valuation Glass's could not answer, twice, shows the
+    /// card's notice with its unavailable sentence and Report a problem.
     /// </summary>
     [Fact]
     public async Task AnUnavailableAutomaticGlassValuationSaysSoWithReportAProblem()
@@ -1945,17 +1949,19 @@ public sealed partial class CaseValuationSectionWebTests
         var valuation = new RecordingValuationSection(store.CaseId);
         valuation.SetAutomatic(new(AutomaticRequestOutcome.Unavailable, null));
 
-        var notice = AutomaticNotice(EntryCard(await ReadValuationAsync(store, valuation), "glasses"));
+        var (tag, notice) = CardNotice(EntryCard(await ReadValuationAsync(store, valuation), "glasses"));
 
-        Assert.Contains("class=\"notice notice--danger valuation-card-note\"", notice, StringComparison.Ordinal);
+        Assert.Contains("class=\"notice notice--danger valuation-card-note\"", tag, StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", tag, StringComparison.Ordinal);
         Assert.Contains(
-            CaseWorkspaceLabels.Valuation.UnavailableLead(ValuationSource.Glasses),
+            "<span data-valuation-unavailable>" + CaseWorkspaceLabels.Valuation.UnavailableLead(ValuationSource.Glasses),
             WebUtility.HtmlDecode(notice),
             StringComparison.Ordinal);
         Assert.Contains(
             "data-dialog-open=\"problem-dialog\">" + CaseWorkspaceLabels.Valuation.ReportAProblem + "</button>.",
             notice,
             StringComparison.Ordinal);
+        Assert.Contains("<span data-valuation-refused hidden=\"hidden\"></span>", notice, StringComparison.Ordinal);
     }
 
     /// <summary>The notice goes once a Glass's valuation is recorded on the work.</summary>
@@ -1969,7 +1975,7 @@ public sealed partial class CaseValuationSectionWebTests
 
         var read = await ReadValuationAsync(store, valuation);
 
-        Assert.DoesNotContain("data-valuation-automatic", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-valuation-notice", EntryCard(read, "glasses"), StringComparison.Ordinal);
     }
 
     /// <summary>A request made for another work than the one on show says nothing here.</summary>
@@ -1983,7 +1989,7 @@ public sealed partial class CaseValuationSectionWebTests
 
         var read = await ReadValuationAsync(store, valuation);
 
-        Assert.DoesNotContain("data-valuation-automatic", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-valuation-notice", EntryCard(read, "glasses"), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1998,52 +2004,80 @@ public sealed partial class CaseValuationSectionWebTests
 
         var read = await ReadValuationAsync(store, valuation);
 
-        Assert.DoesNotContain("data-valuation-automatic", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-valuation-notice", EntryCard(read, "glasses"), StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// While editing, the notice stands beside the card's own Get valuation;
-    /// on a card whose source is not connected the standing notice already
-    /// says it is unavailable, so the automatic one is not said again.
+    /// While editing a card whose source is not connected, its standing notice
+    /// is the card's one notice and already says it is unavailable, once.
     /// </summary>
     [Fact]
-    public async Task WhileEditingTheAutomaticGlassNoticeIsNotSaidTwice()
+    public async Task WhileEditingANotConnectedGlassCardTheUnavailableSentenceIsSaidOnce()
     {
         var store = new RecordingCaseDetailsStore();
         var valuation = new RecordingValuationSection(store.CaseId);
         valuation.SetAutomatic(new(AutomaticRequestOutcome.Unavailable, null));
-        var lead = CaseWorkspaceLabels.Valuation.UnavailableLead(ValuationSource.Glasses);
+        using var workspace = await EnterEngineerEditModeAsync(store, valuation.Register);
 
-        using (var workspace = await EnterEngineerEditModeAsync(store, valuation.Register))
-        {
-            var card = EntryCard(
-                await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation"), "glasses");
-            Assert.DoesNotContain("data-valuation-automatic", card, StringComparison.Ordinal);
-            Assert.Single(Regex.Matches(WebUtility.HtmlDecode(card), Regex.Escape(lead), RegexOptions.CultureInvariant));
-        }
+        var card = EntryCard(
+            await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation"), "glasses");
 
-        using (var workspace = await EnterEngineerEditModeAsync(store, services =>
-        {
-            valuation.Register(services);
-            services.AddSingleton<IGuideValuationProvider>(
-                new FakeGuideValuationProvider(ValuationSource.Glasses, 12_500m, 10_250m));
-        }))
-        {
-            var card = EntryCard(
-                await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation"), "glasses");
-            Assert.Contains("data-valuation-get", card, StringComparison.Ordinal);
-            Assert.Contains(lead, WebUtility.HtmlDecode(AutomaticNotice(card)), StringComparison.Ordinal);
-        }
+        var (tag, _) = CardNotice(card);
+        Assert.Contains("data-valuation-not-connected", tag, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(
+            WebUtility.HtmlDecode(card),
+            Regex.Escape(CaseWorkspaceLabels.Valuation.UnavailableLead(ValuationSource.Glasses)),
+            RegexOptions.CultureInvariant));
     }
 
-    /// <summary>The card's automatic notice, from its opening tag to its close.</summary>
-    private static string AutomaticNotice(string card)
+    /// <summary>
+    /// While editing a connected Glass's card, the automatic answer is shown
+    /// once at load in the card's own notice, the element Get valuation's
+    /// script writes its answer into, so a press of the same answer replaces
+    /// it rather than standing beside it; the card draws no second notice.
+    /// </summary>
+    [Fact]
+    public async Task WhileEditingAConnectedGlassCardTheAutomaticAnswerIsTheCardsOneNotice()
     {
-        var hook = card.IndexOf("data-valuation-automatic", StringComparison.Ordinal);
-        Assert.True(hook >= 0, "The Glass's card must say why its automatic valuation is empty.");
-        var start = card.LastIndexOf("<div", hook, StringComparison.Ordinal);
-        var end = card.IndexOf("</div>", hook, StringComparison.Ordinal) + "</div>".Length;
-        return card[start..end];
+        var store = new RecordingCaseDetailsStore();
+        var valuation = new RecordingValuationSection(store.CaseId);
+        valuation.SetAutomatic(new(AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.NoVehicleData));
+        var sentence = CaseWorkspaceLabels.Valuation.NotValued(ValuationSource.Glasses, GuideValuationNotValuedReason.NoVehicleData);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ICaseDataQueries>(services, store);
+            services.AddSingleton<IGuideValuationProvider>(
+                new NotValuedGuideValuationProvider(ValuationSource.Glasses, GuideValuationNotValuedReason.NoVehicleData));
+        });
+
+        var card = EntryCard(
+            await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation"), "glasses");
+
+        Assert.Contains("data-valuation-get", card, StringComparison.Ordinal);
+        var (tag, notice) = CardNotice(card);
+        Assert.DoesNotContain("hidden", tag, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-valuation-not-connected", tag, StringComparison.Ordinal);
+        Assert.Contains("<span data-valuation-refused>" + sentence + "</span>", WebUtility.HtmlDecode(notice), StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(WebUtility.HtmlDecode(card), Regex.Escape(sentence), RegexOptions.CultureInvariant));
+        Assert.DoesNotContain("data-valuation-automatic", card, StringComparison.Ordinal);
+
+        // A press answers the same sentence, which the script writes into that element.
+        using var response = await PostGetValuationAsync(workspace, ValuationSource.Glasses, "2026-08", asJson: true);
+        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("not_valued", answer.RootElement.GetProperty("status").GetString());
+        Assert.Equal(sentence, answer.RootElement.GetProperty("message").GetString());
+    }
+
+    /// <summary>
+    /// The card's one notice: its opening tag and the whole element. A card
+    /// drawing a second notice element fails here.
+    /// </summary>
+    private static (string Tag, string Element) CardNotice(string card)
+    {
+        var tag = Assert.Single(Regex.Matches(card, "<div[^>]*data-valuation-notice[^>]*>", RegexOptions.CultureInvariant));
+        var end = card.IndexOf("</div>", tag.Index, StringComparison.Ordinal) + "</div>".Length;
+        return (tag.Value, card[tag.Index..end]);
     }
 
     /// <summary>The scripted Glass's, answering the Case's own 42,000 miles.</summary>

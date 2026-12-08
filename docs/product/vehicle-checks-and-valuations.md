@@ -621,9 +621,12 @@ not answer twice or was not connected. "The card shows exactly what a press
 of Get valuation would have shown for that reason. The notice goes once a
 Glass's valuation is recorded. No new wording" (operator, 8 December 2026).
 It shows only for a settled request made for the work on show, not while the
-request still waits, and not once that work holds a Glass's valuation. While
-editing a card whose source is not connected, the standing unavailable notice
-already says so, and it is not said twice.
+request still waits, and not once that work holds a Glass's valuation. It is
+the card's one notice, the one Get valuation answers in: a press replaces it
+with its own answer, and a valuation fetched puts it away. While editing a
+card whose source is not connected, the standing notice is that notice: it
+already says the source is unavailable, and a reason Glass's gave for not
+valuing takes that sentence's place.
 
 ### Glass's
 
