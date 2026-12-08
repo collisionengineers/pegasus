@@ -2,6 +2,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.ThirdPartyReports;
 using Pegasus.Core.Custody;
+using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Core.ImageIntake;
 
@@ -69,7 +70,8 @@ public sealed class ImageIntakeCasePairing(
     ICommittedExternalWorkPublisher committedExternalWorkPublisher,
     IIntakeReceiptQueries receiptQueries,
     FillCaseFromVehicleCapture? captureFill = null,
-    IImageIntakeSourceReads? sourceReads = null) : IImageIntakeCasePairing
+    IImageIntakeSourceReads? sourceReads = null,
+    IWhatsAppBurstStore? burstStore = null) : IImageIntakeCasePairing
 {
     /// <summary>
     /// A known intake Principal is a hard scope on the candidate Cases, the
@@ -213,13 +215,16 @@ public sealed class ImageIntakeCasePairing(
     /// here, on the pass that repeats for a record still awaiting its Case,
     /// never at registration: the chat is known from the token the origin
     /// receipt was submitted under, which a message keeps only once its burst
-    /// was marked submitted, and a burst is submitted before that mark. While
-    /// no kept message carries the token the chat cannot be read and the pass
-    /// waits, so a chat confirmed to one Principal never merges into another
-    /// Principal's Case in that interval; an identified chat with no known
-    /// Principal pairs as before, unscoped. Nothing is recorded where the
-    /// chat has none or several active Principals, is confirmed to a Claim
-    /// Source or Repairer, or the record already carries one.
+    /// was marked submitted, and a burst is published before that mark. While
+    /// no kept message carries the token and the burst's first message says the
+    /// mark is still to come, the chat cannot be read and the pass waits, so a
+    /// chat confirmed to one Principal never merges into another Principal's
+    /// Case in that interval; once the mark can never come (the message
+    /// revoked, pruned or set aside) the record pairs unscoped, as it did
+    /// before a chat could be read. An identified chat with no known Principal
+    /// pairs as before, unscoped. Nothing is recorded where the chat has none
+    /// or several active Principals, is confirmed to a Claim Source or
+    /// Repairer, or the record already carries one.
     /// </summary>
     private async Task<(bool AwaitingChat, Guid? PrincipalId)> KnownPrincipalAsync(
         ImageIntakeDetail detail,
@@ -234,10 +239,11 @@ public sealed class ImageIntakeCasePairing(
             return (false, detail.Record.PrincipalId);
         }
 
-        var source = await sourceReads.ReadAsync([originReceipt.SourceIdentity.ExternalReceiptToken], cancellationToken);
+        var memberToken = originReceipt.SourceIdentity.ExternalReceiptToken;
+        var source = await sourceReads.ReadAsync([memberToken], cancellationToken);
         if (source is null)
         {
-            return (true, null);
+            return (await IsBurstPendingAsync(memberToken, cancellationToken), null);
         }
 
         if (source.PrincipalToRecord is not { } principal)
@@ -249,6 +255,24 @@ public sealed class ImageIntakeCasePairing(
             new(detail.Record.Id, principal.Id, actor, detail.LifecycleVersion),
             cancellationToken);
         return (false, principal.Id);
+    }
+
+    /// <summary>
+    /// Whether no kept message carrying <paramref name="memberToken"/> means
+    /// the mark is still to come. Durable evidence decides: the burst's first
+    /// message, which the token names, kept and unrevoked with no mark, is
+    /// pending; gone, revoked or marked means the chat can be read or never
+    /// will, so nothing is waited for. A token that is not a burst's is not
+    /// waited for either.
+    /// </summary>
+    private async Task<bool> IsBurstPendingAsync(string memberToken, CancellationToken cancellationToken)
+    {
+        if (burstStore is null || !WhatsAppBurstIntake.TryReadFirstMessageId(memberToken, out var firstMessageId))
+        {
+            return false;
+        }
+
+        return await burstStore.MarkStateAsync(firstMessageId, cancellationToken) == WhatsAppBurstMarkState.Pending;
     }
 
     public async Task<ImageIntakePairingResult> PairRegisteredReceiptAsync(
