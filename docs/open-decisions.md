@@ -151,7 +151,9 @@ once its answer is written into the doc that owns it.
     item was made from, is deleted after the retention days, whether or not
     its chat is linked to a contact; a message deleted on the office PC for
     that PC alone is kept in Pegasus until then.
-  - The words Administration shows for the reader's health and settings.
+  - The words Administration shows for the reader's health and settings, and
+    that a Case's WhatsApp tab shows the reader's state only while no reader
+    is current.
   - Whether the audit's well-evidenced chat attributions start as confirmed
     links in production or all start as suggestions.
   - Image bursts: a gap of 75 seconds, 90 seconds of quiet before a burst

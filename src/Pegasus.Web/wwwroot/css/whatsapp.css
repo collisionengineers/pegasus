@@ -1139,6 +1139,15 @@ a.wa-media-row-name {
   min-width: 240px;
 }
 
+/* All from contact: a tick stands beside each message that can be linked,
+   and the list shows them while selecting, as the WhatsApp page's thread does. */
+.wa-case-feed-list .wa-msg:not(.wa-msg--no-tick) .wa-case-card {
+  flex: 1 1 auto;
+}
+.wa-case-feed-list.is-selecting .wa-msg-tick-wrap {
+  opacity: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wa-scope-tab,
   .wa-chat-row,

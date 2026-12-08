@@ -177,9 +177,11 @@
     }
 
     if (t.closest('[data-wa-prepare-link]')) {
+      // Every host is filled: the WhatsApp page's Link to Case dialog, and a
+      // Case tab's bulk bar, whose own submit button carries the attribute and
+      // so posts once the ids are in.
       const ids = collectSelectedIds();
-      const host = document.querySelector('[data-wa-selected-inputs]');
-      if (host) {
+      document.querySelectorAll('[data-wa-selected-inputs]').forEach((host) => {
         host.innerHTML = '';
         ids.forEach((id) => {
           const inp = document.createElement('input');
@@ -188,7 +190,7 @@
           inp.value = id;
           host.appendChild(inp);
         });
-      }
+      });
       return;
     }
 

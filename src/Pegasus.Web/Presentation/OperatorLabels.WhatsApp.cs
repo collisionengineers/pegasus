@@ -281,6 +281,21 @@ public static partial class OperatorLabels
                 _ => Humanise(role!)
             };
 
+        /// <summary>A chat's confirmed contacts as one marker: the first one's role, then how many more there are.</summary>
+        public static string ContactRolesMarker(IReadOnlyList<WhatsAppContactChip> confirmedContacts)
+        {
+            ArgumentNullException.ThrowIfNull(confirmedContacts);
+            if (confirmedContacts.Count == 0)
+            {
+                return NoContact;
+            }
+
+            var more = confirmedContacts.Count - 1;
+            return more > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{ContactRoleLabel(confirmedContacts[0].ContactRole)} +{more}")
+                : ContactRoleLabel(confirmedContacts[0].ContactRole);
+        }
+
         /// <summary>
         /// Operator-facing evidence sentence for a suggested chat-to-contact link.
         /// Audit-seeded evidence words (audit=contact_details|mail|messages|name_only)
