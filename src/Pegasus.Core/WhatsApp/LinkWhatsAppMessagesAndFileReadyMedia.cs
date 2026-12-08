@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.WhatsApp;
@@ -107,6 +108,16 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
     public const int MaximumOperationKeyLength = LinkWhatsAppMessagesToCase.MaximumOperationKeyLength;
 
     /// <summary>
+    /// Whether a Case's workflow can take files from the bulk filing action:
+    /// standard, unarchived, non-terminal, and not Held (v63 letter K).
+    /// </summary>
+    public static bool CanFileToCase(CaseWorkflowRecord? workflow) =>
+        workflow is not null
+        && workflow.Archive is null
+        && !CaseLifecycleRules.IsTerminal(workflow.State)
+        && workflow.State != CaseLifecycleState.Held;
+
+    /// <summary>
     /// Each filing's key is made from the Case and the message together: the
     /// first thirty-two characters of the SHA-256 of their ids, as the stores
     /// hash an operation key, so it fits the sixty characters an action allows
@@ -193,9 +204,9 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                 try
                 {
                     var current = await workflows.GetAsync(request.CaseId, cancellationToken);
-                    if (current is null)
+                    if (current is null || !CanFileToCase(current))
                     {
-                        // Nothing can be filed on a Case whose workflow is gone; what was filed stands.
+                        // Nothing more can be filed once the Case is gone, archived, closed or Held; what was filed stands.
                         stop = WhatsAppFilingStop.EditSessionEnded;
                         files.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, message.FileName));
                         continue;

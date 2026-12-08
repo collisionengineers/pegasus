@@ -163,6 +163,32 @@ public sealed class LinkAndFileReadyMediaTests
         Assert.Single(h.Add.Commands);
     }
 
+    [Theory]
+    [InlineData(CaseLifecycleState.Held, false)]
+    [InlineData(CaseLifecycleState.PrincipalCancelled, false)]
+    [InlineData(CaseLifecycleState.Review, true)]
+    public async Task WhenTheCaseBecomesHeldClosedOrArchivedBetweenWritesTheEarlierFilingStandsAndLaterFilesAreNotTried(
+        CaseLifecycleState stateAfterFirstWrite,
+        bool archivedAfterFirstWrite)
+    {
+        var h = new Harness(
+            versionAfterFirstWrite: 8,
+            stateAfterFirstWrite: stateAfterFirstWrite,
+            archivedAfterFirstWrite: archivedAfterFirstWrite);
+        h.Hold(Pdf, "application/pdf", "blob-pdf");
+        h.Hold(Photo, "image/jpeg", "blob-photo");
+
+        var result = await h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [Pdf, Photo], null, "link-file-transition", 7, Token), CancellationToken.None);
+
+        Assert.Equal(WhatsAppFilingStop.EditSessionEnded, result.Stop);
+        Assert.Equal(
+            [WhatsAppReadyFileState.Filed, WhatsAppReadyFileState.NotTried],
+            result.Files.Select(file => file.State).ToArray());
+        Assert.Single(h.Add.Commands);
+        Assert.Empty(h.Leases.Claims);
+    }
+
     [Fact]
     public async Task AnAutomationLeaseStandsAcrossTheWritesSoNoneIsClaimedAgain()
     {
@@ -284,9 +310,13 @@ public sealed class LinkAndFileReadyMediaTests
         public ScriptedCaseLeases Leases { get; }
         public LinkWhatsAppMessagesAndFileReadyMedia UseCase { get; }
 
-        public Harness(long versionAfterFirstWrite, Exception? claimRefusal = null)
+        public Harness(
+            long versionAfterFirstWrite,
+            Exception? claimRefusal = null,
+            CaseLifecycleState stateAfterFirstWrite = CaseLifecycleState.Review,
+            bool archivedAfterFirstWrite = false)
         {
-            Workflows = new FakeWorkflows(versionAfterFirstWrite);
+            Workflows = new FakeWorkflows(versionAfterFirstWrite, stateAfterFirstWrite, archivedAfterFirstWrite);
             Leases = new ScriptedCaseLeases { ClaimRefusal = claimRefusal };
             var time = new FixedTime(At);
             UseCase = new LinkWhatsAppMessagesAndFileReadyMedia(
@@ -390,7 +420,10 @@ public sealed class LinkAndFileReadyMediaTests
     }
 
     /// <summary>The Case's workflow as read between writes: each read gives the version after the write before it.</summary>
-    private sealed class FakeWorkflows(long versionAfterFirstWrite) : ICaseWorkflowQueries
+    private sealed class FakeWorkflows(
+        long versionAfterFirstWrite,
+        CaseLifecycleState stateAfterFirstWrite = CaseLifecycleState.Review,
+        bool archivedAfterFirstWrite = false) : ICaseWorkflowQueries
     {
         public int Reads { get; private set; }
 
@@ -398,7 +431,7 @@ public sealed class LinkAndFileReadyMediaTests
         {
             Reads++;
             return Task.FromResult<CaseWorkflowRecord?>(
-                CaseQueryRulesTests.Workflow(CaseLifecycleState.Review, false) with
+                CaseQueryRulesTests.Workflow(stateAfterFirstWrite, false, archivedAfterFirstWrite) with
                 {
                     CaseId = caseId,
                     Version = versionAfterFirstWrite + Reads - 1

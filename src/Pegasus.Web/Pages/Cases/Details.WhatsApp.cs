@@ -246,7 +246,7 @@ public sealed partial class DetailsModel
             caseVersion,
             activeLeaseToken,
             CanEditCase: !isTriage && !isArchived && !isClosed && activeLeaseToken is not null,
-            CanFileReadyMedia: !isTriage && !isArchived && !isClosed && !isHeld && activeLeaseToken is not null,
+            CanFileReadyMedia: !isTriage && LinkWhatsAppMessagesAndFileReadyMedia.CanFileToCase(frame?.Workflow) && activeLeaseToken is not null,
             CanRecordChase: canRecordChase,
             CanOpenQuery: canOpenQuery,
             activeMode,
@@ -311,10 +311,7 @@ public sealed partial class DetailsModel
             if (fileReadyMedia && !isTriage && linkAndFileReadyMedia is not null)
             {
                 var workflow = await caseWorkflows.GetAsync(id, cancellationToken);
-                var cannotFileToCase = workflow is null
-                    || workflow.Archive is not null
-                    || CaseLifecycleRules.IsTerminal(workflow.State)
-                    || workflow.State == CaseLifecycleState.Held;
+                var cannotFileToCase = !LinkWhatsAppMessagesAndFileReadyMedia.CanFileToCase(workflow);
                 if (cannotFileToCase || expectedVersion is not { } version || string.IsNullOrWhiteSpace(editLeaseToken))
                 {
                     // No edit session, or a closed/Held Case (v63 letters C and K): the selection is still linked, and nothing is filed.
