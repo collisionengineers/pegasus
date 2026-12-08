@@ -58,7 +58,7 @@
       if (readyEl) {
         const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;
         readyEl.textContent = readyCount > 0
-          ? `Files ready to file on ${readyCount} of ${selectedCount} selected messages.`
+          ? `Files ready to file on ${readyCount} of ${selectedCount} selected ${selectedCount === 1 ? 'message' : 'messages'}.`
           : (readyEl.dataset.waReadyNone || 'No selected message has a file ready to file.');
       }
     }

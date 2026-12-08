@@ -2288,7 +2288,8 @@ public sealed class WhatsAppPagesWebTests
     {
         Assert.Equal("No selected message has a file ready to file.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(0, 0));
         Assert.Equal("No selected message has a file ready to file.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(0, 2));
-        Assert.Equal("Files ready to file on 1 of 1 selected messages.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(1, 1));
+        Assert.Equal("Files ready to file on 1 of 1 selected message.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(1, 1));
+        Assert.Equal("Files ready to file on 1 of 2 selected messages.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(1, 2));
         Assert.Equal("Files ready to file on 2 of 3 selected messages.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(2, 3));
 
         var id1 = Guid.NewGuid();
@@ -2352,6 +2353,18 @@ public sealed class WhatsAppPagesWebTests
             Stop: WhatsAppFilingStop.EditSessionEnded));
         Assert.False(endedWarn);
         Assert.Equal("Linked 1 message to this Case.", endedText);
+
+        var (partFiledText, partFiledWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
+            Linked: 2,
+            AlreadyLinked: 0,
+            Files:
+            [
+                new(id1, WhatsAppReadyFileState.Filed, WhatsAppFileTarget.Image, Guid.NewGuid(), null, "front.jpg"),
+                new(id2, WhatsAppReadyFileState.NotTried, WhatsAppFileTarget.Document, null, null, "estimate.pdf")
+            ],
+            Stop: WhatsAppFilingStop.EditSessionEnded));
+        Assert.False(partFiledWarn);
+        Assert.Equal("Linked 2 messages to this Case. 1 file filed to Images.", partFiledText);
     }
 
     [Fact]

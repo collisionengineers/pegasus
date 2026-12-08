@@ -360,9 +360,11 @@ what they made.
   an unticked choice beside **Link to Case** on every non-archived standard
   Case. While an open, non-Held Case is being edited under its edit lease, the
   choice can be ticked, and a line beside it counts ready files on the
-  selection (**Files ready to file on {ready} of {selected} selected
-  messages.**, or **No selected message has a file ready to file.** when none
-  is ready or none is selected). Ticked, linking the ticked messages also files
+  selection (**Files ready to file on 1 of 1 selected message.** when one
+  message is selected, **Files ready to file on {ready} of {selected} selected
+  messages.** otherwise, or **No selected message has a file ready to file.**
+  when none is ready or none is selected). Ticked, linking the ticked messages
+  also files
   each one's held file once, as **File to Case** files it, under the same edit
   lease (because a member of staff's write ends that lease, it is claimed again
   between files, as the holder's next write would claim it; if the Case becomes
@@ -380,9 +382,10 @@ what they made.
   (even while holding an edit lease), the choice stays visible and cannot be
   ticked, with **Start editing the Case to file media** beside it, while **Link
   to Case** still works. If the edit session ended before submit or mid-batch,
-  the messages are still linked, remaining files stay unfiled, and **Start
-  editing the Case to perform this action.** shows. A Triage Case shows no
-  choice, and the choice is not offered on `/WhatsApp`.
+  the messages are still linked, any files already filed are reported (untried
+  files are not listed), and **Start editing the Case to perform this action.**
+  shows. A Triage Case shows no choice, and the choice is not offered on
+  `/WhatsApp`.
 - **Chase** and **Query**: a chase recorded, or a query opened, from the
   message goes through the Case's own chase and query with the channel
   WhatsApp, and is kept on the link. A message's link keeps one of each.

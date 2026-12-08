@@ -70,7 +70,7 @@ public sealed class WhatsAppSelectionScriptContractTests
 
         Assert.Contains("const readyEl = bar.querySelector('[data-wa-ready-count]');", update, StringComparison.Ordinal);
         Assert.Contains("const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;", update, StringComparison.Ordinal);
-        Assert.Contains("`Files ready to file on ${readyCount} of ${selectedCount} selected messages.`", update, StringComparison.Ordinal);
+        Assert.Contains("`Files ready to file on ${readyCount} of ${selectedCount} selected ${selectedCount === 1 ? 'message' : 'messages'}.`", update, StringComparison.Ordinal);
         Assert.Contains("readyEl.dataset.waReadyNone || 'No selected message has a file ready to file.'", update, StringComparison.Ordinal);
 
         var caseMarkup = File.ReadAllText(Path.Combine(

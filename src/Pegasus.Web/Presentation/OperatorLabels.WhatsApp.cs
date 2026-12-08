@@ -435,7 +435,9 @@ public static partial class OperatorLabels
 
         public static string ReadyFilesSelectionLine(int readyCount, int selectedCount) =>
             readyCount > 0
-                ? string.Create(CultureInfo.InvariantCulture, $"Files ready to file on {readyCount} of {selectedCount} selected messages.")
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Files ready to file on {readyCount} of {selectedCount} selected {(selectedCount == 1 ? "message" : "messages")}.")
                 : NoSelectedMessageReadyToFile;
 
         public static string? UnfiledReason(WhatsAppReadyFileOutcome outcome) => outcome.State switch
