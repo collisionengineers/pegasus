@@ -468,6 +468,78 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
+    public async Task MediaLeasesSerializeTheSameHashAcrossStoreInstances()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var first = StoreOf(database);
+        var second = StoreOf(database);
+        var key = WhatsAppMediaKeys.KeyOf(new string('A', 64));
+        var otherKey = WhatsAppMediaKeys.KeyOf(new string('B', 64));
+        await using (await first.AcquireMediaLeaseAsync(key, CancellationToken.None))
+        {
+            await using var independent = await second.AcquireMediaLeaseAsync(otherKey, CancellationToken.None);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                await using var same = await second.AcquireMediaLeaseAsync(key, timeout.Token);
+            });
+            Assert.NotNull(failure);
+            Assert.True(timeout.IsCancellationRequested);
+        }
+        await using var released = await second.AcquireMediaLeaseAsync(key, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ANewReferenceAfterPurgeSelectionKeepsTheStagedBytes()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var content = "shared file"u8.ToArray();
+        var digest = SHA256.HashData(content);
+        var hex = Convert.ToHexString(digest);
+        var hash = Convert.ToBase64String(digest);
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var staging = new FileSystemWhatsAppMediaStaging(root);
+            var key = await staging.StoreAsync(hex, content, "image/jpeg", CancellationToken.None);
+            await store.ApplyBatchAsync("first", Batch(messages:
+            [
+                Message("old-purge", GroupJid, at: At.AddDays(-20), type: "image", fileHash: hash),
+                Message("new-upload", GroupJid, at: At, type: "image", fileHash: hash)
+            ]), OwnNumbers, At, CancellationToken.None);
+            await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'{key}' WHERE ProviderMessageId = N'old-purge'");
+            await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 1");
+            var paused = new PausingPurgeStore(store);
+            var purge = new PurgeExpiredWhatsAppData(paused, staging, new FixedTimeProvider(At));
+            var running = purge.ExecuteAsync(CancellationToken.None);
+            await paused.Selected.Task;
+            try
+            {
+                var stage = new StageWhatsAppMedia(store, staging, new FixedTimeProvider(At));
+                var result = await stage.ExecuteAsync("second", "new-upload", "image/jpeg", hash, hex, content, CancellationToken.None);
+                Assert.Equal(WhatsAppMediaOutcome.Stored, result.Outcome);
+            }
+            finally
+            {
+                paused.Resume.TrySetResult();
+            }
+            var summary = await running;
+            Assert.Equal(1, summary.DeletedMessages);
+            Assert.Equal(0, summary.DeletedFiles);
+            Assert.Equal(content, (await staging.ReadAsync(key, CancellationToken.None))!.Value.ToArray());
+            Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'new-upload' AND StagedBlobKey IS NOT NULL"));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task TheRetentionDaysAreTheStoredSetting()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -485,11 +557,11 @@ public sealed class WhatsAppIngestPersistenceTests
         try
         {
             var staging = new FileSystemWhatsAppMediaStaging(root);
-            var hash = new string('D', 64);
+            var hash = Convert.ToHexString(SHA256.HashData("first"u8));
             var key = await staging.StoreAsync(hash, "first"u8.ToArray(), "image/png", CancellationToken.None);
             Assert.Equal("whatsapp-staging/" + hash, key);
             // Content is named by its hash, so a second write of the name leaves the first.
-            Assert.Equal(key, await staging.StoreAsync(hash, "second"u8.ToArray(), "image/png", CancellationToken.None));
+            Assert.Equal(key, await staging.StoreAsync(hash, "first"u8.ToArray(), "image/png", CancellationToken.None));
             Assert.Equal("first"u8.ToArray(), (await staging.ReadAsync(key, CancellationToken.None))!.Value.ToArray());
 
             await staging.DeleteAsync(key, CancellationToken.None);
@@ -507,6 +579,83 @@ public sealed class WhatsAppIngestPersistenceTests
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+    }
+
+    [Fact]
+    public async Task CancelledPublicationLeavesNoPartialHashFileAndRetryPublishesCompleteContent()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var staging = new FileSystemWhatsAppMediaStaging(root);
+            var content = "complete file"u8.ToArray();
+            var hash = Convert.ToHexString(SHA256.HashData(content));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                staging.StoreAsync(hash, content, "image/jpeg", new CancellationToken(canceled: true)));
+            Assert.Empty(Directory.GetFiles(Path.Combine(root, "whatsapp-staging")));
+            var key = await staging.StoreAsync(hash, content, "image/jpeg", CancellationToken.None);
+            Assert.Equal(content, (await staging.ReadAsync(key, CancellationToken.None))!.Value.ToArray());
+            Assert.Single(Directory.GetFiles(Path.Combine(root, "whatsapp-staging")));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AnExistingPartialHashFileIsNotReportedAsASuccessfulPublication()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var staging = new FileSystemWhatsAppMediaStaging(root);
+            var content = "complete file"u8.ToArray();
+            var hash = Convert.ToHexString(SHA256.HashData(content));
+            var directory = Path.Combine(root, "whatsapp-staging");
+            Directory.CreateDirectory(directory);
+            await File.WriteAllBytesAsync(Path.Combine(directory, hash), "partial"u8.ToArray());
+            await Assert.ThrowsAsync<IOException>(() => staging.StoreAsync(hash, content, "image/jpeg", CancellationToken.None));
+            Assert.Single(Directory.GetFiles(directory));
+            Assert.Equal("partial"u8.ToArray(), await File.ReadAllBytesAsync(Path.Combine(directory, hash)));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class PausingPurgeStore(IWhatsAppStore inner) : IWhatsAppStore
+    {
+        public TaskCompletionSource Selected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<WhatsAppApplyResult> ApplyBatchAsync(string readerId, WhatsAppIngestBatch batch, WhatsAppOwnNumbers ownNumbers,
+            DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.ApplyBatchAsync(readerId, batch, ownNumbers, nowUtc, cancellationToken);
+        public Task<WhatsAppBridgeInstructions> GetInstructionsAsync(CancellationToken cancellationToken) => inner.GetInstructionsAsync(cancellationToken);
+        public Task<WhatsAppMediaTarget?> FindMediaTargetAsync(string providerMessageId, CancellationToken cancellationToken) => inner.FindMediaTargetAsync(providerMessageId, cancellationToken);
+        public Task<bool> RecordStagedMediaAsync(string readerId, string providerMessageId, string storageKey, string sha256,
+            long byteCount, DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.RecordStagedMediaAsync(readerId, providerMessageId, storageKey, sha256, byteCount, nowUtc, cancellationToken);
+        public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) => inner.AcquireMediaLeaseAsync(storageKey, cancellationToken);
+        public Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken) => inner.IsMediaReferencedAsync(storageKey, cancellationToken);
+        public Task<int> GetRetentionDaysAsync(CancellationToken cancellationToken) => inner.GetRetentionDaysAsync(cancellationToken);
+        public async Task<WhatsAppPurgeResult> PurgeExpiredAsync(DateTimeOffset cutoffUtc, int maximumMessages, CancellationToken cancellationToken)
+        {
+            var result = await inner.PurgeExpiredAsync(cutoffUtc, maximumMessages, cancellationToken);
+            Selected.TrySetResult();
+            await Resume.Task.WaitAsync(cancellationToken);
+            return result;
         }
     }
 

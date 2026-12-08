@@ -591,6 +591,86 @@ internal sealed class EfWhatsAppStore(
         }
     }
 
+    public async Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        if (!WhatsAppMediaKeys.IsKey(storageKey))
+        {
+            throw new ArgumentException("The staged WhatsApp file name is not valid.", nameof(storageKey));
+        }
+
+        var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        try
+        {
+            await context.Database.OpenConnectionAsync(cancellationToken);
+            var resource = "pegasus:whatsapp:" + storageKey;
+            await using var command = context.Database.GetDbConnection().CreateCommand();
+            command.CommandTimeout = 0;
+            command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive', @LockOwner = 'Session', @DbPrincipal = 'public'; SELECT @result;";
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = "@resource";
+            parameter.Value = resource;
+            command.Parameters.Add(parameter);
+            var result = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), System.Globalization.CultureInfo.InvariantCulture);
+            if (result < 0)
+            {
+                throw new InvalidOperationException("Could not acquire the WhatsApp media lease.");
+            }
+
+            return new WhatsAppMediaLease(context, resource);
+        }
+        catch
+        {
+            // A cancelled acquire can have reached SQL before its response was lost.
+            // Discard the physical session rather than returning a possible lock to the pool.
+            if (context.Database.GetDbConnection() is SqlConnection connection)
+            {
+                SqlConnection.ClearPool(connection);
+            }
+            await context.DisposeAsync();
+            throw;
+        }
+    }
+
+    public async Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+            .AnyAsync(item => item.StagedBlobKey == storageKey, cancellationToken);
+    }
+
+    private sealed class WhatsAppMediaLease(PegasusDbContext context, string resource) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await using var command = context.Database.GetDbConnection().CreateCommand();
+                command.CommandText = "DECLARE @result int; EXEC @result = sys.sp_releaseapplock @Resource = @resource, @LockOwner = 'Session', @DbPrincipal = 'public'; SELECT @result;";
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = "@resource";
+                parameter.Value = resource;
+                command.Parameters.Add(parameter);
+                var result = Convert.ToInt32(await command.ExecuteScalarAsync(CancellationToken.None), System.Globalization.CultureInfo.InvariantCulture);
+                if (result < 0)
+                {
+                    throw new InvalidOperationException("Could not release the WhatsApp media lease.");
+                }
+            }
+            catch
+            {
+                if (context.Database.GetDbConnection() is SqlConnection connection)
+                {
+                    SqlConnection.ClearPool(connection);
+                }
+                throw;
+            }
+            finally
+            {
+                await context.DisposeAsync();
+            }
+        }
+    }
+
     public async Task<int> GetRetentionDaysAsync(CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);

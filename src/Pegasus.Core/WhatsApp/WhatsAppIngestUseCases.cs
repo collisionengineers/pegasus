@@ -136,6 +136,8 @@ public sealed class StageWhatsAppMedia(
             return new(WhatsAppMediaOutcome.HashMismatch);
         }
 
+        var storageKey = WhatsAppMediaKeys.KeyOf(hex);
+        await using var lease = await store.AcquireMediaLeaseAsync(storageKey, cancellationToken);
         var key = await staging.StoreAsync(hex, content, type, cancellationToken);
         return await store.RecordStagedMediaAsync(
             readerId,
@@ -176,11 +178,17 @@ public sealed class PurgeExpiredWhatsAppData(
         var days = await store.GetRetentionDaysAsync(cancellationToken);
         var cutoffUtc = timeProvider.GetUtcNow() - TimeSpan.FromDays(days);
         var purged = await store.PurgeExpiredAsync(cutoffUtc, BatchSize, cancellationToken);
+        var deletedFiles = 0;
         foreach (var key in purged.UnreferencedMediaKeys)
         {
-            await staging.DeleteAsync(key, cancellationToken);
+            await using var lease = await store.AcquireMediaLeaseAsync(key, cancellationToken);
+            if (!await store.IsMediaReferencedAsync(key, cancellationToken))
+            {
+                await staging.DeleteAsync(key, cancellationToken);
+                deletedFiles++;
+            }
         }
 
-        return new(purged.DeletedMessages, purged.UnreferencedMediaKeys.Count);
+        return new(purged.DeletedMessages, deletedFiles);
     }
 }

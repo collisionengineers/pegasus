@@ -244,6 +244,16 @@ public sealed class WhatsAppIngestTests
             return Task.FromResult(true);
         }
 
+        public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) =>
+            Task.FromResult<IAsyncDisposable>(new NoopLease());
+
+        public Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken) => Task.FromResult(false);
+
+        private sealed class NoopLease : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+
         public Task<int> GetRetentionDaysAsync(CancellationToken cancellationToken) => Task.FromResult(RetentionDays);
 
         public Task<WhatsAppPurgeResult> PurgeExpiredAsync(

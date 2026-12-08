@@ -609,6 +609,12 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             string providerMessageId, string storageKey, string sha256, long byteCount, DateTimeOffset nowUtc,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<int> GetRetentionDaysAsync(CancellationToken cancellationToken) => Task.FromResult(14);
 
         public Task<Pegasus.Core.WhatsApp.WhatsAppPurgeResult> PurgeExpiredAsync(
