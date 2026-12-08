@@ -230,11 +230,17 @@ public static partial class OperatorLabels
             _ => null
         };
 
+        public static string DeletedMessagesNotice(int count) => count == 1
+            ? "Left unchanged: 1 message deleted."
+            : string.Create(CultureInfo.InvariantCulture, $"Left unchanged: {count} messages deleted.");
+
         public static (string Text, bool IsWarning) MarkOutcomeNotice(
             WhatsAppTriageDecision decision,
             IReadOnlyList<WhatsAppMarkedMessage> outcomes)
         {
             ArgumentNullException.ThrowIfNull(outcomes);
+            var deleted = outcomes.Count(item => item.Outcome == WhatsAppMarkOutcome.Revoked);
+            if (deleted == outcomes.Count && deleted > 0) return (ActionNotApplied, true);
             var label = TriageDecisionLabel(decision);
             var marked = 0;
             var alreadySame = 0;
@@ -277,6 +283,13 @@ public static partial class OperatorLabels
                 skips.Add(different == 1
                     ? "1 already marked differently"
                     : string.Create(CultureInfo.InvariantCulture, $"{different} already marked differently"));
+            }
+
+            if (deleted > 0)
+            {
+                skips.Add(deleted == 1
+                    ? "1 message deleted"
+                    : string.Create(CultureInfo.InvariantCulture, $"{deleted} messages deleted"));
             }
 
             if (notFound > 0)

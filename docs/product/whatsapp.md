@@ -195,6 +195,13 @@ past retention with it and the system never links it again.
   Case's history.
 - A revoked message cannot be newly linked to a Case or marked by staff or
   Automation. A standing link made before revocation can still be unlinked.
+  If a Link or Mark selection includes deleted messages, the other messages
+  are processed and the notice reports **Left unchanged: 1 message deleted.**
+  (or **Left unchanged: {n} messages deleted.**). Mark combines other skipped
+  messages in one clause, for example **Marked 2 messages as No Case needed.
+  Left unchanged: 1 stands linked to a Case, 1 message deleted.** A selection
+  consisting only of deleted messages receives the existing action-not-applied
+  notice. On the Case, a skipped deleted message has no ready file to file.
 - **Marking** a message that is undecided and stands linked to no Case as
   `NoCaseNeeded` (chatter that belongs to no Case) or `PrePegasusCase` (a job
   dealt with before Pegasus held Cases) records who decided and when, with

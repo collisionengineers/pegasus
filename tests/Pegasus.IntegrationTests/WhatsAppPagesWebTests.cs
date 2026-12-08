@@ -3282,6 +3282,19 @@ public sealed class WhatsAppPagesWebTests
         Assert.False(alreadyWarn);
         Assert.Equal("Already marked as No Case needed; nothing changed.", alreadyMarked);
 
+        var (mixedDeleted, mixedDeletedWarning) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
+            WhatsAppTriageDecision.NoCaseNeeded,
+            [new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked), new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked),
+             new(Guid.NewGuid(), WhatsAppMarkOutcome.StandsLinked), new(Guid.NewGuid(), WhatsAppMarkOutcome.Revoked)]);
+        Assert.True(mixedDeletedWarning);
+        Assert.Equal("Marked 2 messages as No Case needed. Left unchanged: 1 stands linked to a Case, 1 message deleted.", mixedDeleted);
+        var (pluralDeleted, pluralDeletedWarning) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
+            WhatsAppTriageDecision.NoCaseNeeded,
+            [new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked), new(Guid.NewGuid(), WhatsAppMarkOutcome.Revoked),
+             new(Guid.NewGuid(), WhatsAppMarkOutcome.Revoked)]);
+        Assert.True(pluralDeletedWarning);
+        Assert.Equal("Marked 1 message as No Case needed. Left unchanged: 2 messages deleted.", pluralDeleted);
+
         var (preMark, preWarn) = OperatorLabels.WhatsApp.MarkOutcomeNotice(
             WhatsAppTriageDecision.PrePegasusCase,
             [new(Guid.NewGuid(), WhatsAppMarkOutcome.Marked)]);
@@ -4145,6 +4158,8 @@ public sealed class WhatsAppPagesWebTests
         using var factory = ConfiguredPagesFactory(baseFactory);
         using var client = IntakeWebDriver.CreateClient(factory);
         var (caseId, _, _, revokedId, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var linkableId = await SeedTextMessageAsync(factory.Services, "wa-v64-mixed-link");
+        var markableId = await SeedTextMessageAsync(factory.Services, "wa-v64-mixed-mark");
         Guid chatId;
         string caseReference;
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -4169,6 +4184,21 @@ public sealed class WhatsAppPagesWebTests
             new("messageIds", revokedId.ToString("D")), new("operationKey", "wa-v64-revoked-viewer-mark"));
         await RefusedAsync($"/Cases/{caseId:D}?handler=LinkWhatsApp", new("messageIds", revokedId.ToString("D")),
             new("operationKey", "wa-v64-revoked-case-link"));
+        async Task MixedAsync(string url, string expected, params KeyValuePair<string, string>[] fields)
+        {
+            var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+            using var response = await client.PostAsync(url, new FormUrlEncodedContent(
+                fields.Prepend(new KeyValuePair<string, string>("__RequestVerificationToken", token))));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            using var page = await client.GetAsync(response.Headers.Location!);
+            Assert.Contains(expected, WebUtility.HtmlDecode(await page.Content.ReadAsStringAsync()), StringComparison.Ordinal);
+        }
+        await MixedAsync("/WhatsApp?handler=LinkMessages", $"Linked to {caseReference}. Left unchanged: 1 message deleted.",
+            new("ChatId", chatId.ToString("D")), new("caseReference", caseReference),
+            new("messageIds", revokedId.ToString("D")), new("messageIds", linkableId.ToString("D")), new("operationKey", "wa-v64-mixed-link"));
+        await MixedAsync("/WhatsApp?handler=MarkMessages", "Marked 1 message as No Case needed. Left unchanged: 1 message deleted.",
+            new("ChatId", chatId.ToString("D")), new("decision", "NoCaseNeeded"),
+            new("messageIds", revokedId.ToString("D")), new("messageIds", markableId.ToString("D")), new("operationKey", "wa-v64-mixed-mark"));
         await using var verify = factory.Services.CreateAsyncScope();
         var verificationFactory = verify.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using var verificationContext = await verificationFactory.CreateDbContextAsync();

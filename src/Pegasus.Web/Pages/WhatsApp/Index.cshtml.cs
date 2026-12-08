@@ -308,10 +308,18 @@ public sealed class IndexModel(
         try
         {
             var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
-            await linkMessages.ExecuteAsync(
+            var result = await linkMessages.ExecuteAsync(
                 new WhatsAppManualCaseLink(actor, matched.CaseId, ids, reason, key),
                 cancellationToken);
-            StatusMessage = OperatorLabels.WhatsApp.LinkedTo(matched.Reference);
+            var deleted = result.Messages.Count(item => item.Outcome == WhatsAppLinkMessageOutcome.Revoked);
+            if (deleted > 0)
+            {
+                WarningMessage = $"{OperatorLabels.WhatsApp.LinkedTo(matched.Reference)} {OperatorLabels.WhatsApp.DeletedMessagesNotice(deleted)}";
+            }
+            else
+            {
+                StatusMessage = OperatorLabels.WhatsApp.LinkedTo(matched.Reference);
+            }
         }
         catch (WhatsAppCaseLinkException ex)
         {

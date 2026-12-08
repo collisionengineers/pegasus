@@ -36,12 +36,6 @@ internal sealed class EfWhatsAppTriageStore(
         // The rows are held from here, as a link holds them, so a link and a
         // mark on one message stand in order.
         var messages = await WhatsAppMessageEligibility.LockAsync(context, ids, track: true, cancellationToken);
-        // Ordinary actions refuse revoked input under the message lock.
-        // Guarded classifier actions keep their existing per-item outcome.
-        if (!request.EligibleOnly && messages.Values.Any(message => message.RevokedAtUtc is not null))
-        {
-            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
-        }
         var linked = (await context.Set<WhatsAppMessageCaseLinkEntity>()
                 .AsNoTracking()
                 .Where(link => ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null)
@@ -69,6 +63,10 @@ internal sealed class EfWhatsAppTriageStore(
             if (!messages.TryGetValue(id, out var message))
             {
                 outcomes.Add(new(id, WhatsAppMarkOutcome.NotFound));
+            }
+            else if (!request.EligibleOnly && message.RevokedAtUtc is not null)
+            {
+                outcomes.Add(new(id, WhatsAppMarkOutcome.Revoked));
             }
             else if (string.Equals(message.TriageDisposition, decision, StringComparison.Ordinal))
             {
@@ -125,6 +123,11 @@ internal sealed class EfWhatsAppTriageStore(
                     PolicyVersion);
                 outcomes.Add(new(id, WhatsAppMarkOutcome.Marked));
             }
+        }
+
+        if (!request.EligibleOnly && outcomes.All(item => item.Outcome == WhatsAppMarkOutcome.Revoked))
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
         if (outcomes.Any(item => item.Outcome == WhatsAppMarkOutcome.Marked))

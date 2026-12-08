@@ -166,8 +166,16 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
         var needsRefresh = false;
         var needsClaim = false;
 
+        var revoked = link.Messages.Where(item => item.Outcome == WhatsAppLinkMessageOutcome.Revoked)
+            .Select(item => item.MessageId).ToHashSet();
         foreach (var messageId in messageIds)
         {
+            if (revoked.Contains(messageId))
+            {
+                files.Add(new(messageId, WhatsAppReadyFileState.NoReadyFile, null, null, null));
+                continue;
+            }
+
             if (stop != WhatsAppFilingStop.None)
             {
                 files.Add(new(messageId, WhatsAppReadyFileState.NotTried, null, null, null));

@@ -233,7 +233,7 @@ public enum WhatsAppLinkMessageOutcome
     /// <summary>The message carries a decision already (EligibleOnly only).</summary>
     Decided,
 
-    /// <summary>The message was revoked (EligibleOnly only).</summary>
+    /// <summary>The message was revoked.</summary>
     Revoked,
 
     /// <summary>The message is not at the version the caller read (EligibleOnly only).</summary>
