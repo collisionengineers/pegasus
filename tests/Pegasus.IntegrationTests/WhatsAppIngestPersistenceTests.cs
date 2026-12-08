@@ -146,6 +146,31 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
+    public async Task AReaderDetectsItsOwnEditAndReceiptAfterAnotherReaderAndIgnoresAReplay()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        var states = new EfWhatsAppBridgeStateStore(factory);
+        var initial = Batch(messages: [Message("reader-change", GroupJid, body: "before")]);
+        await store.ApplyBatchAsync("first", initial, OwnNumbers, At, CancellationToken.None);
+        await store.ApplyBatchAsync("second", initial, OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        var edit = Batch(messages: [Message("reader-change", GroupJid, body: "after", editedAt: At.AddMinutes(2))]);
+        await store.ApplyBatchAsync("first", edit, OwnNumbers, At.AddMinutes(3), CancellationToken.None);
+        await store.ApplyBatchAsync("second", edit, OwnNumbers, At.AddMinutes(4), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(4), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        await store.ApplyBatchAsync("second", edit with { SentAtUtc = At.AddMinutes(5) }, OwnNumbers, At.AddMinutes(5), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(4), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        var receipt = Batch(receipts: [new("reader-change", MemberOne, null, At.AddMinutes(6), null, null)]);
+        await store.ApplyBatchAsync("first", receipt, OwnNumbers, At.AddMinutes(7), CancellationToken.None);
+        await store.ApplyBatchAsync("second", receipt, OwnNumbers, At.AddMinutes(8), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(8), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        await store.ApplyBatchAsync("second", receipt, OwnNumbers, At.AddMinutes(9), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(8), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+    }
+
+    [Fact]
     public async Task APictureAPlaceAPollAnEventAndAReceiversNameAreKeptAndAReplayOrALaterBatchWithoutThemClearsNone()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

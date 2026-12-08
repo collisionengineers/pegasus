@@ -111,6 +111,7 @@ public static partial class OperatorLabels
         public const string NoContact = "No contact";
         public const string DesktopClosed = "WhatsApp Desktop closed";
         public const string ConnectionStale = "WhatsApp connection stale";
+        public const string StoreUnchanged = "WhatsApp store not updating";
 
         // A contact's own page (Administration › Contacts).
         public const string Chat = "Chat";
@@ -363,9 +364,13 @@ public static partial class OperatorLabels
 
             if (assessment.State == ServiceHealthState.Partial)
             {
-                return assessment.Reason == WhatsAppBridgeHealthReason.DesktopClosed
-                    ? $"Partial · {DesktopClosed} · Last report {reportClock}"
-                    : $"Partial · {ConnectionStale} · Last report {reportClock}";
+                var reason = assessment.Reason switch
+                {
+                    WhatsAppBridgeHealthReason.DesktopClosed => DesktopClosed,
+                    WhatsAppBridgeHealthReason.StoreUnchanged => StoreUnchanged,
+                    _ => ConnectionStale
+                };
+                return $"Partial · {reason} · Last report {reportClock}";
             }
 
             return $"Current · Last report {reportClock}{batchPart}";

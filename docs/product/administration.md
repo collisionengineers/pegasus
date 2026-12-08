@@ -403,8 +403,12 @@ has no row.
 - Each WhatsApp reader row reads **Working** while that reader's last report is
   under five minutes old, WhatsApp Desktop is open and it reports no fault;
   **Needs attention** with its reason when it has been silent for five minutes,
-  WhatsApp Desktop is closed on that office PC, or the reader reports records
-  it could not decrypt or decode; and **No recorded activity** until that
+  WhatsApp Desktop is closed on that office PC, the store has not changed for
+  more than two working hours, or the reader reports records it could not
+  decrypt or decode. Working hours are Monday–Friday 08:30–17:30 London time;
+  a genuine accepted change or a later WAL write is evidence of activity.
+  The store reason is **WhatsApp store not updating**; **No recorded activity**
+  applies until that
   reader has reported. No WhatsApp row raises an alert.
 - If any read fails, the page shows its unavailable notice instead of the
   table, never an empty or partial table, answers 200 and logs a Warning.

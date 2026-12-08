@@ -128,7 +128,10 @@ public sealed record WhatsAppBridgeState(
     WhatsAppBridgeHealthReport Report,
     DateTimeOffset? LastHeartbeatUtc,
     DateTimeOffset? LastSuccessfulBatchUtc,
-    string? LastFailureCode);
+    string? LastFailureCode)
+{
+    public DateTimeOffset? LastStoreChangeUtc { get; init; }
+}
 
 /// <summary>Why a reader stands in its current health state.</summary>
 public enum WhatsAppBridgeHealthReason
@@ -146,7 +149,7 @@ public enum WhatsAppBridgeHealthReason
 /// The assessed health of one reader: its Service health state, the specific
 /// reason, any fault code (<see cref="FailureCode"/>), the reason code shown on
 /// Service health (<see cref="ReasonCode"/>), and the latest store-change time
-/// across <c>LastWalWriteUtc</c> and <c>LastSuccessfulBatchUtc</c>.
+/// across <c>LastWalWriteUtc</c> and <c>LastStoreChangeUtc</c>.
 /// </summary>
 public sealed record WhatsAppBridgeHealthAssessment(
     ServiceHealthState State,
@@ -201,6 +204,8 @@ public static class WhatsAppBridgeHealthPolicy
     public const string UndecodedRecordsCode = "undecoded_records";
     public const string DesktopClosedCode = "whatsapp_desktop_closed";
     public const string ConnectionStaleCode = "whatsapp_connection_stale";
+    public const string StoreUnchangedCode = "whatsapp_store_unchanged";
+    public static readonly TimeSpan StoreStaleAfter = TimeSpan.FromHours(2);
 
     /// <summary>Configured reader id plus last reported host machine name when distinct.</summary>
     public static string ReaderLabel(string readerId, string? hostMachineName)
@@ -213,8 +218,8 @@ public static class WhatsAppBridgeHealthPolicy
 
     /// <summary>
     /// The latest evidence that the reader's WhatsApp store changed: the newer
-    /// of <c>LastWalWriteUtc</c> and <c>LastSuccessfulBatchUtc</c>, so Windows
-    /// directory mtime lag on an open WAL handle never masks live batches.
+    /// of <c>LastWalWriteUtc</c> and <c>LastStoreChangeUtc</c>. A replayed
+    /// accepted batch is not evidence of a store change.
     /// </summary>
     public static DateTimeOffset? LastStoreActivityUtc(WhatsAppBridgeState? state)
     {
@@ -223,11 +228,11 @@ public static class WhatsAppBridgeHealthPolicy
             return null;
         }
 
-        return (state.Report.LastWalWriteUtc, state.LastSuccessfulBatchUtc) switch
+        return (state.Report.LastWalWriteUtc, state.LastStoreChangeUtc) switch
         {
-            ({ } wal, { } batch) => wal >= batch ? wal : batch,
+            ({ } wal, { } change) => wal >= change ? wal : change,
             ({ } wal, null) => wal,
-            (null, { } batch) => batch,
+            (null, { } change) => change,
             _ => null
         };
     }
@@ -272,8 +277,8 @@ public static class WhatsAppBridgeHealthPolicy
     /// <summary>
     /// Assesses one reader: configured until it has reported; failed on
     /// decryption or undecoded faults; partial when silent over five minutes,
-    /// when WhatsApp Desktop is closed, or (when an explicit threshold is
-    /// given) when its store has not changed within that threshold; current
+    /// when WhatsApp Desktop is closed, or when its store has not changed
+    /// within the working-time threshold; current
     /// otherwise.
     /// </summary>
     public static WhatsAppBridgeHealthAssessment Assess(
@@ -305,12 +310,49 @@ public static class WhatsAppBridgeHealthPolicy
             return new(ServiceHealthState.Partial, WhatsAppBridgeHealthReason.DesktopClosed, null, DesktopClosedCode, lastStore);
         }
 
-        if (storeStaleAfter is { } limit && lastStore is { } changed && nowUtc - changed > limit)
+        if (lastStore is { } changed && WorkingTimeExceeds(changed, nowUtc, storeStaleAfter ?? StoreStaleAfter))
         {
-            return new(ServiceHealthState.Partial, WhatsAppBridgeHealthReason.StoreUnchanged, null, null, lastStore);
+            return new(ServiceHealthState.Partial, WhatsAppBridgeHealthReason.StoreUnchanged, null, StoreUnchangedCode, lastStore);
         }
 
         return new(ServiceHealthState.Current, WhatsAppBridgeHealthReason.None, null, null, lastStore);
+    }
+
+    private static bool WorkingTimeExceeds(DateTimeOffset fromUtc, DateTimeOffset untilUtc, TimeSpan limit)
+    {
+        if (fromUtc >= untilUtc)
+        {
+            return false;
+        }
+
+        var day = LondonCalendar.DateAt(fromUtc);
+        var lastDay = LondonCalendar.DateAt(untilUtc);
+        var elapsed = TimeSpan.Zero;
+        while (day <= lastDay)
+        {
+            if (day.DayOfWeek is not DayOfWeek.Saturday and not DayOfWeek.Sunday)
+            {
+                var start = LondonCalendar.ToUtc(day.ToDateTime(new TimeOnly(8, 30)));
+                var end = LondonCalendar.ToUtc(day.ToDateTime(new TimeOnly(17, 30)));
+                var overlapStart = start > fromUtc ? start : fromUtc;
+                var overlapEnd = end < untilUtc ? end : untilUtc;
+                if (overlapEnd > overlapStart)
+                {
+                    elapsed += overlapEnd - overlapStart;
+                    if (elapsed > limit)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (day == lastDay)
+            {
+                break;
+            }
+            day = day.AddDays(1);
+        }
+        return false;
     }
 
     /// <summary>
