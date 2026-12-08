@@ -1367,13 +1367,20 @@ public sealed class WhatsAppPagesWebTests
 
     private static readonly byte[] PngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
-    /// <summary>A second ready file on the business chat: a kept image on a message no Case holds.</summary>
-    private static async Task<Guid> SeedReadyImageAsync(IServiceProvider services, string providerId, string hash, string mimeType)
+    /// <summary>
+    /// How FileWhatsAppMediaToCase names the document add it makes under a filing's key; the
+    /// occurrence stores that name while the filing's history keeps the bare key.
+    /// </summary>
+    private const string DocumentKeySuffix = "-document";
+
+    /// <summary>A second ready file on the business chat: a kept image on a message no Case holds, under the SHA-256 of its bytes.</summary>
+    private static async Task<Guid> SeedReadyImageAsync(IServiceProvider services, string providerId, string mimeType)
     {
         await using var scope = services.CreateAsyncScope();
         var staging = scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>();
         var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
         var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(3);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(PngBytes));
         var key = await staging.StoreAsync(hash, new ReadOnlyMemory<byte>(PngBytes), mimeType, CancellationToken.None);
         var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using (var context = await dbFactory.CreateDbContextAsync())
@@ -1392,7 +1399,7 @@ public sealed class WhatsAppPagesWebTests
                 MimeType = mimeType,
                 FileSize = PngBytes.Length,
                 FileHash = hash,
-                IsMediaLocallyCached = true,
+                IsMediaLocallyCachedOnHost = true,
                 TriageDisposition = "Undecided",
                 RetainedAtUtc = now,
                 UpdatedAtUtc = now
@@ -1416,7 +1423,7 @@ public sealed class WhatsAppPagesWebTests
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = ConfiguredPagesFactory(baseFactory);
         var (inspectionId, _, keptId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
-        var secondId = await SeedReadyImageAsync(factory.Services, "wa-link-file-png", new string('C', 64), "image/png");
+        var secondId = await SeedReadyImageAsync(factory.Services, "wa-link-file-png", "image/png");
 
         await using var scope = factory.Services.CreateAsyncScope();
         var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
@@ -1446,7 +1453,9 @@ public sealed class WhatsAppPagesWebTests
                 .ToListAsync();
             Assert.Equal(2, occurrences.Count);
             Assert.Equal(
-                new[] { keptId, secondId }.Select(id => LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(id)).Order(StringComparer.Ordinal).ToArray(),
+                new[] { keptId, secondId }
+                    .Select(id => LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(id) + DocumentKeySuffix)
+                    .Order(StringComparer.Ordinal).ToArray(),
                 occurrences.Select(item => item.OperationKey).Order(StringComparer.Ordinal).ToArray());
             var links = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
                 .Where(item => item.CaseId == inspectionId && item.UnlinkedAtUtc == null)
@@ -1520,7 +1529,7 @@ public sealed class WhatsAppPagesWebTests
         var key = LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(keptId);
         await using var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         var occurrences = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
-            .Where(item => item.OperationKey == key)
+            .Where(item => item.OperationKey == key + DocumentKeySuffix)
             .ToListAsync();
         Assert.Equal(2, occurrences.Count);
         Assert.Equal(2, occurrences.Select(item => item.CaseId).Distinct().Count());

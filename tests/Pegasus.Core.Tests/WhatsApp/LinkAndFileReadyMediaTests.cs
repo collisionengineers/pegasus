@@ -63,11 +63,13 @@ public sealed class LinkAndFileReadyMediaTests
                 Assert.Null(none.CaseDocumentId);
             });
 
-        // Each filing's key is the message's own, within the sixty characters an action allows.
+        // Each filing's key is the message's own, within the sixty characters an action allows; the document add
+        // FileWhatsAppMediaToCase makes under it carries the key with the suffix it gives every add.
         Assert.Equal(
-            [LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Pdf), LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Photo)],
+            [LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Pdf) + "-document", LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Photo) + "-document"],
             h.Add.Commands.Select(command => command.OperationKey).ToArray());
-        Assert.All(h.Add.Commands, command => Assert.InRange(command.OperationKey.Length, 1, LinkWhatsAppMessagesToCase.MaximumOperationKeyLength));
+        Assert.InRange(LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Pdf).Length, 1, LinkWhatsAppMessagesToCase.MaximumOperationKeyLength);
+        Assert.Equal(LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Pdf), h.Links.FiledKeys[0]);
 
         // The first write carries the page's version and lease; the second the version read again and a lease claimed again.
         Assert.Equal(7, h.Add.Commands[0].ExpectedCaseVersion);
@@ -249,11 +251,14 @@ public sealed class LinkAndFileReadyMediaTests
         public Task<WhatsAppLinkedMessage?> ReadAsync(Guid caseId, Guid messageId, CancellationToken cancellationToken) =>
             Task.FromResult(messages.TryGetValue(messageId, out var held) ? held.Message : null);
 
+        public List<string> FiledKeys { get; } = [];
+
         public Task RecordFiledAsync(
             ActionActor actor, Guid caseId, Guid messageId, Guid documentOccurrenceId, string operationKey,
             DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
             messages[messageId].Message = messages[messageId].Message with { PromotedCaseDocumentId = documentOccurrenceId };
+            FiledKeys.Add(operationKey);
             return Task.CompletedTask;
         }
 
