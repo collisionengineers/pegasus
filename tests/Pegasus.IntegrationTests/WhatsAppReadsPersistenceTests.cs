@@ -1033,12 +1033,15 @@ public sealed class WhatsAppReadsPersistenceTests
                 Assert.Equal("dismissed", item.Disposition);
             });
 
-        // A window around a message with no photograph has none, and one beside a revoked photograph takes nothing from it.
+        // A window around a message with no photograph has none; one beside a revoked photograph
+        // carries the live photograph's reads and nothing under the revoked one's key.
         Assert.Empty((await reads.ReadWindowAsync(after, 1, 0, CancellationToken.None))!.PlateReads);
         var besideRevoked = (await reads.ReadWindowAsync(after, 2, 0, CancellationToken.None))!;
         Assert.Equal(3, besideRevoked.Messages.Count);
         Assert.False(besideRevoked.PlateReads.ContainsKey(revoked));
-        Assert.Empty(besideRevoked.PlateReads);
+        var live = Assert.Single(besideRevoked.PlateReads);
+        Assert.Equal(shot, live.Key);
+        Assert.Equal(["AB12CDE", "CD99EFG"], live.Value.Select(item => item.Registration).ToArray());
     }
 
     private static long UnidentifiedSequence;
