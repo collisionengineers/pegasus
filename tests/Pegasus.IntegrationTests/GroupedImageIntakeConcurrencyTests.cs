@@ -1,10 +1,14 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Custody;
+using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Authentication;
 
 namespace Pegasus.IntegrationTests;
 
@@ -292,7 +296,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
     }
 
     [Fact]
-    public async Task AWaitingUploadIsRegisteredBySweepPastTheWindowAndNeverEscapedToUnidentified()
+    public async Task AMatchingManualUploadRegistersImmediatelyWithoutWaitingForTheEscapeWindow()
     {
         using var factory = new IntakeWebApplicationFactory(
             "Development",
@@ -300,7 +304,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"));
         using var client = IntakeWebDriver.CreateClient(factory);
         _ = await ImageIntakeTestData.SeedInstructionCaseAsync(
-            factory, client, "AB12 CDE", "WAIT-SWEEP-01");
+            factory, client, "AB12 CDE", "NOWAIT-01");
         var upload = await IntakeWebDriver.UploadAsync(
             client,
             "vehicle.png",
@@ -310,31 +314,1877 @@ public sealed class GroupedImageIntakeConcurrencyTests
         var processed = await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
         var receiptId = IntakeWebDriver.ReceiptId(processed);
 
-        // Inside the window the upload waits: the sweep lists it, re-drives it
-        // and registers nothing, neither an Image intake nor an Unidentified item.
-        Guid groupId;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
+            Assert.NotNull(await scope.ServiceProvider.GetRequiredService<IImageIntakeQueries>()
+                .GetByOriginReceiptAsync(receiptId, CancellationToken.None));
+            Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+            Assert.Empty(await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .ListPendingImageGroupReceiptsAsync(10));
+        }
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+    }
+
+    [Fact]
+    public async Task ADuplicateManualUploadWhoseFilesAreAllOnOneCaseClosesAsDiscardedWithZeroImageRecordsUnidentifiedOrHolding()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "DUP-CLOSE-01");
+
+        byte[] photoOne = [.. TinyPngBytes, 1];
+        byte[] photoTwo = [.. TinyPngBytes, 2];
+
+        // File both photos onto the Case first via declared Case uploads.
+        var form1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var declared1 = await IntakeWebDriver.PostUploadAsync(
+            client, form1.AntiforgeryToken, "photo-1.png", "image/png", photoOne,
+            form1.ExternalReceiptToken, declaredCaseId: caseId);
+        var declaredReceipt1 = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(factory, declared1));
+
+        var form2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var declared2 = await IntakeWebDriver.PostUploadAsync(
+            client, form2.AntiforgeryToken, "photo-2.png", "image/png", photoTwo,
+            form2.ExternalReceiptToken, declaredCaseId: caseId);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, declared2);
+
+        // Now submit the exact same bytes as a 2-file bare manual group AND as a 1-file bare manual upload.
+        var groupForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var bareGroup = await IntakeWebDriver.PostUploadManyAsync(
+            client, groupForm.AntiforgeryToken, groupForm.ExternalReceiptToken,
+            [("photo-1.png", "image/png", photoOne), ("photo-2.png", "image/png", photoTwo)]);
+        var groupId = Guid.Parse(bareGroup.Location!.OriginalString.Split('/').Last());
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, bareGroup);
+
+        var singleForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var bareSingle = await IntakeWebDriver.PostUploadAsync(
+            client, singleForm.AntiforgeryToken, "photo-1.png", "image/png", photoOne,
+            singleForm.ExternalReceiptToken);
+        var singleStagedId = IntakeWebDriver.ReceiptId(bareSingle);
+        var singleReceiptId = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(factory, bareSingle));
+
+        // Zero ImageIntakes, zero Unidentified items, zero CreateImageCaseCustody work, zero Box holding.
+        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
             var groups = scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>();
-            var pending = await groups.ListPendingImageGroupReceiptsAsync(10);
-            Assert.Equal(receiptId, Assert.Single(pending));
-            var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
-                .GetAsync(receiptId, CancellationToken.None);
-            groupId = (await groups.FindForMemberSourceAsync(receipt!.SourceIdentity))!.Id;
+            var group = Assert.IsType<IntakeSubmissionGroup>(await groups.GetAsync(groupId));
+            Assert.NotNull(group.Discard);
+            Assert.Equal(nameof(ActorKind.SystemWorker), group.Discard!.ActorKind);
+            Assert.Empty(await groups.ListPendingImageGroupReceiptsAsync(10));
+        }
+
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            Assert.False(await db.ExternalWorkItems.AsNoTracking()
+                .AnyAsync(item => item.Kind == ExternalWorkKinds.CreateImageCaseCustody));
+            var history = await db.IntakeSubmissionGroupHistory.AsNoTracking()
+                .Where(item => item.GroupId == groupId && item.EventType == "submission_discarded")
+                .ToListAsync();
+            Assert.Single(history);
+            Assert.Equal(nameof(ActorKind.SystemWorker), history[0].ActorKind);
+
+            var singleAssets = await db.IntakeAssets.AsNoTracking()
+                .Where(item => item.IntakeReceiptId == singleReceiptId)
+                .ToListAsync();
+            Assert.All(singleAssets, asset =>
+            {
+                Assert.Null(asset.CustodyStatus);
+                Assert.Null(asset.BoxParentFolderId);
+            });
+        }
+
+        // Both old upload URLs show the existing discarded wording.
+        var groupHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId:D}");
+        Assert.Contains("Upload discarded", groupHtml, StringComparison.Ordinal);
+        var singleHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Status/{singleStagedId:D}");
+        Assert.Contains("Upload discarded", singleHtml, StringComparison.Ordinal);
+
+        // Even if the Case copy is later unlinked, replay and sweep still never register the discarded uploads.
+        await using (var unlinkScope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var workflows = unlinkScope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>();
+            var leases = unlinkScope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>();
+            var receipts = unlinkScope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>();
+            var mutations = unlinkScope.ServiceProvider.GetRequiredService<IIntakeMutationStore>();
+            var workflow = await workflows.GetAsync(caseId, CancellationToken.None);
+            var lease = await leases.ClaimAsync(
+                new ClaimCaseEditLeaseRequest(caseId, workflow!.Version, actor, "unlink-case-copy-lease"),
+                CancellationToken.None);
+            var receipt = await receipts.GetAsync(declaredReceipt1, CancellationToken.None);
+            await mutations.ReverseLinkAsync(
+                new(declaredReceipt1, caseId, receipt!.Version, lease.Version, lease.Token,
+                    actor, "unlink-case-copy", "Unlinked after duplicate group closed."),
+                DateTimeOffset.UtcNow, CancellationToken.None);
+
+            await IntakeWebDriver.ReplayCompletedWorkAsync(unlinkScope.ServiceProvider, singleReceiptId);
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(unlinkScope.ServiceProvider);
+            Assert.Empty(await unlinkScope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+    }
+
+    [Fact]
+    public async Task AMixedManualGroupWithCoveredImageAndUnmatchedDocumentSuppressesRegistrationWithoutDiscardingTheGroup()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "MIXED-DUP-01");
+
+        byte[] photoBytes = [.. TinyPngBytes, 7];
+        var declaredForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var declared = await IntakeWebDriver.PostUploadAsync(
+            client, declaredForm.AntiforgeryToken, "photo.png", "image/png", photoBytes,
+            declaredForm.ExternalReceiptToken, declaredCaseId: caseId);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, declared);
+
+        // Bare 2-file upload: same photo + an unmatched instruction email NOT on the Case.
+        var unmatchedEmail = IntakeTestEvidence.CreateEmail(
+            "unmatched-estimate.eml",
+            "QDOS instruction\r\nClaimant Name: Mixed Claimant\r\nClaim Number: MIXED-NEW-99\r\nVehicle Registration: XY99 ZZZ");
+        var groupForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var bareGroup = await IntakeWebDriver.PostUploadManyAsync(
+            client, groupForm.AntiforgeryToken, groupForm.ExternalReceiptToken,
+            [
+                ("photo.png", "image/png", photoBytes),
+                (unmatchedEmail.FileName, unmatchedEmail.MediaType, unmatchedEmail.Content)
+            ]);
+        var groupId = Guid.Parse(bareGroup.Location!.OriginalString.Split('/').Last());
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, bareGroup);
+
+        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await using var scope = factory.Services.CreateAsyncScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        var groups = scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>();
+        var group = Assert.IsType<IntakeSubmissionGroup>(await groups.GetAsync(groupId));
+        // The group is NOT discarded so staff keep their review of the unmatched document.
+        Assert.Null(group.Discard);
+        Assert.Empty(await groups.ListPendingImageGroupReceiptsAsync(10));
+    }
+
+    [Fact]
+    public async Task ActualEfReverseLinkPreventsLaterRegistrationAndSkipsSweep()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "REV-LINK-01");
+
+        // Declared Case upload links the manual receipt in the uploading staff member's name.
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var declared = await IntakeWebDriver.PostUploadAsync(
+            client, form.AntiforgeryToken, "photo.png", "image/png", [.. TinyPngBytes, 9],
+            form.ExternalReceiptToken, declaredCaseId: caseId);
+        var receiptId = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(factory, declared));
+
+        // Reverse that link through the real EF mutation store.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var workflows = scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>();
+            var leases = scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>();
+            var receipts = scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>();
+            var mutations = scope.ServiceProvider.GetRequiredService<IIntakeMutationStore>();
+            var workflow = await workflows.GetAsync(caseId, CancellationToken.None);
+            var lease = await leases.ClaimAsync(
+                new ClaimCaseEditLeaseRequest(caseId, workflow!.Version, actor, "reverse-manual-lease"),
+                CancellationToken.None);
+            var before = await receipts.GetAsync(receiptId, CancellationToken.None);
+            await mutations.ReverseLinkAsync(
+                new(receiptId, caseId, before!.Version, lease.Version, lease.Token,
+                    actor, "reverse-manual-link", "Wrong Case."),
+                DateTimeOffset.UtcNow, CancellationToken.None);
+
+            // Real EF mapper retains ManualAssociationActorKind after reversal.
+            var after = await receipts.GetAsync(receiptId, CancellationToken.None);
+            Assert.NotNull(after);
+            Assert.Null(after!.CurrentCaseId);
+            Assert.Equal(ActorKind.Staff, after.ManualAssociationActorKind);
+            Assert.False(after.AssociationWasStaffDecision);
+
+            // Sweep excludes the staff-touched manual submission, and replay neither registers nor makes Unidentified.
+            Assert.Empty(await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>()
+                .ListPendingImageGroupReceiptsAsync(10));
+            await IntakeWebDriver.ReplayCompletedWorkAsync(scope.ServiceProvider, receiptId);
             await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
             Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
         }
         Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+    }
 
-        await BackDateGroupPastTheWindowAsync(factory, groupId);
+    [Fact]
+    public async Task AnIncompleteManualGroupWhoseFailedMemberAndImageAreBothOnOneCaseDiscardsOnceWithZeroUnidentifiedOrHolding()
+    {
+        // Reproduces EO16JTZ: a 2-file manual group where the non-image sibling
+        // failed processing (so it has no IntakeReceipt row), yet both immutable
+        // SourceHash values are already held on one common non-archived Case.
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("EO16JTZ"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "EO16 JTZ", "EO16-DUP-01");
+
+        byte[] photoOne = [.. TinyPngBytes, 31];
+        var estimateOne = IntakeTestEvidence.CreateEmail(
+            "MARC2535-one.eml",
+            "Estimate document one for EO16 JTZ");
+
+        // File both hashes onto the Case first.
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "tmp344C-one.png", "image/png", photoOne,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+        var c2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c2.AntiforgeryToken, estimateOne.FileName, estimateOne.MediaType, estimateOne.Content,
+            c2.ExternalReceiptToken, declaredCaseId: caseId));
+
+        // Path 1: bare 2-file group arrives when Case already holds both hashes,
+        // and member 1 fails before creating an IntakeReceipt.
+        var g1Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g1Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g1Form.AntiforgeryToken, g1Form.ExternalReceiptToken,
+            [
+                ("tmp344C-one.png", "image/png", photoOne),
+                (estimateOne.FileName, estimateOne.MediaType, estimateOne.Content)
+            ]);
+        var g1Id = Guid.Parse(g1Upload.Location!.OriginalString.Split('/').Last());
+
+        Guid g1Member0StagedId;
+        Guid g1Member1StagedId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g1Id));
+            var ordered = group.Members.OrderBy(member => member.Ordinal).ToArray();
+            g1Member0StagedId = ordered[0].StagedReceiptId;
+            g1Member1StagedId = ordered[1].StagedReceiptId;
+        }
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == g1Member1StagedId)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(item => item.State, "failed")
+                    .SetProperty(item => item.FailureCode, "unsupported_format"));
+        }
+
+        // First delivery of member 0, completed replay, AND aged sweep past escape window.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var completed0 = await IntakeWebDriver.DrainStagedAsync(scope.ServiceProvider, g1Member0StagedId);
+            await IntakeWebDriver.ReplayCompletedWorkAsync(scope.ServiceProvider, completed0.ProcessedReceiptId);
+        }
+        await BackDateGroupPastTheWindowAsync(factory, g1Id);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
-            Assert.NotNull(await scope.ServiceProvider.GetRequiredService<IImageIntakeQueries>()
-                .GetByOriginReceiptAsync(receiptId, CancellationToken.None));
-            Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
         }
+
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, g1Id);
+
+        // Path 2: bare 2-file group arrives BEFORE the Case copy, so first
+        // delivery leaves it pending; then both hashes reach the Case; then the
+        // aged sweep runs past the escape window and discards it instead of
+        // creating a U-item or holding files.
+        byte[] photoTwo = [.. TinyPngBytes, 32];
+        var estimateTwo = IntakeTestEvidence.CreateEmail(
+            "MARC2535-two.eml",
+            "Estimate document two for EO16 JTZ");
+        var g2Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g2Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g2Form.AntiforgeryToken, g2Form.ExternalReceiptToken,
+            [
+                ("tmp344C-two.png", "image/png", photoTwo),
+                (estimateTwo.FileName, estimateTwo.MediaType, estimateTwo.Content)
+            ]);
+        var g2Id = Guid.Parse(g2Upload.Location!.OriginalString.Split('/').Last());
+
+        Guid g2Member0StagedId;
+        Guid g2Member1StagedId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g2Id));
+            var ordered = group.Members.OrderBy(member => member.Ordinal).ToArray();
+            g2Member0StagedId = ordered[0].StagedReceiptId;
+            g2Member1StagedId = ordered[1].StagedReceiptId;
+        }
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == g2Member1StagedId)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(item => item.State, "failed")
+                    .SetProperty(item => item.FailureCode, "unsupported_format"));
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            _ = await IntakeWebDriver.DrainStagedAsync(scope.ServiceProvider, g2Member0StagedId);
+            var stillOpen = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g2Id));
+            Assert.Null(stillOpen.Discard);
+        }
+
+        // Now staff re-upload both files onto the Case.
+        var c3 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c3.AntiforgeryToken, "tmp344C-two.png", "image/png", photoTwo,
+            c3.ExternalReceiptToken, declaredCaseId: caseId));
+        var c4 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c4.AntiforgeryToken, estimateTwo.FileName, estimateTwo.MediaType, estimateTwo.Content,
+            c4.ExternalReceiptToken, declaredCaseId: caseId));
+
+        await BackDateGroupPastTheWindowAsync(factory, g2Id);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+        }
+
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, g2Id);
+    }
+
+    [Fact]
+    public async Task ACompleteDuplicateManualUploadWithUnreadableRegistrationDiscardsInsteadOfUnidentified()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "NR26 UUU", "NOREAD-DUP-01");
+
+        byte[] photoOne = [.. TinyPngBytes, 41];
+        byte[] photoTwo = [.. TinyPngBytes, 42];
+
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "noread-1.png", "image/png", photoOne,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+        var c2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c2.AntiforgeryToken, "noread-2.png", "image/png", photoTwo,
+            c2.ExternalReceiptToken, declaredCaseId: caseId));
+
+        // 2-file group whose photos have no readable VRM: must discard, not become Unidentified.
+        var groupForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var groupUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, groupForm.AntiforgeryToken, groupForm.ExternalReceiptToken,
+            [("noread-1.png", "image/png", photoOne), ("noread-2.png", "image/png", photoTwo)]);
+        var groupId = Guid.Parse(groupUpload.Location!.OriginalString.Split('/').Last());
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, groupUpload);
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, groupId);
+
+        // Single-file manual upload with no readable VRM: must also discard, not become Unidentified.
+        var singleForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var singleUpload = await IntakeWebDriver.PostUploadAsync(
+            client, singleForm.AntiforgeryToken, "noread-1.png", "image/png", photoOne,
+            singleForm.ExternalReceiptToken);
+        var singleReceiptId = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(factory, singleUpload));
+
+        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await using var scope = factory.Services.CreateAsyncScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var singleAssets = await db.IntakeAssets.AsNoTracking()
+            .Where(item => item.IntakeReceiptId == singleReceiptId)
+            .ToArrayAsync();
+        Assert.All(singleAssets, asset => Assert.Null(asset.CustodyStatus));
+    }
+
+    [Fact]
+    public async Task UnidentifiedWriteRechecksManualUploadCaseCoverageUnderGroupLock()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "UR26 UUU", "UNID-RACE-01");
+
+        byte[] photoOne = [.. TinyPngBytes, 51];
+        byte[] photoTwo = [.. TinyPngBytes, 52];
+
+        var groupForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var groupUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, groupForm.AntiforgeryToken, groupForm.ExternalReceiptToken,
+            [("race-1.png", "image/png", photoOne), ("race-2.png", "image/png", photoTwo)]);
+        var groupId = Guid.Parse(groupUpload.Location!.OriginalString.Split('/').Last());
+
+        // Move the bare group's staged work to Dispatched without processing it
+        // so the subsequent ProcessQueuedAsync calls for c1/c2 do not drain the
+        // older bare group first and register it as group_no_accepted_vrm.
+        await using (var dispatchScope = factory.Services.CreateAsyncScope())
+        {
+            var dispatcher = new DispatchPendingIntakeWork(
+                dispatchScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                dispatchScope.ServiceProvider.GetRequiredService<TimeProvider>());
+            _ = await dispatcher.ExecuteAsync(10, CancellationToken.None);
+        }
+
+        // File both hashes onto the Case before the Unidentified write runs.
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "race-1.png", "image/png", photoOne,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+        var c2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c2.AntiforgeryToken, "race-2.png", "image/png", photoTwo,
+            c2.ExternalReceiptToken, declaredCaseId: caseId));
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+            var register = scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>();
+            var outcome = await register.ExecuteIfEligibleAsync(
+                ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                    group, "group_processing_incomplete"),
+                CancellationToken.None);
+            Assert.True(outcome.Suppressed);
+            Assert.Null(outcome.Result);
+        }
+
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, groupId);
+    }
+
+    [Fact]
+    public async Task HoldingCallsStayZeroWhenCoverageTimesOutBeforeRetryOrWhenCaseCoverageWinsRaceBeforeUnidentified()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "HD26 ZER", "HOLD-GUARD-01");
+
+        // Part 1: Already-covered no-read manual group hits a transient
+        // TimeoutException during coverage check on attempt 1, then retries on
+        // attempt 2. External Box holding calls (CaseId is null) must stay 0
+        // across both attempts.
+        byte[] photoOne = [.. TinyPngBytes, 71];
+        byte[] photoTwo = [.. TinyPngBytes, 72];
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "hold-1.png", "image/png", photoOne,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+        var c2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c2.AntiforgeryToken, "hold-2.png", "image/png", photoTwo,
+            c2.ExternalReceiptToken, declaredCaseId: caseId));
+
+        var g1Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g1Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g1Form.AntiforgeryToken, g1Form.ExternalReceiptToken,
+            [("hold-1.png", "image/png", photoOne), ("hold-2.png", "image/png", photoTwo)]);
+        var g1Id = Guid.Parse(g1Upload.Location!.OriginalString.Split('/').Last());
+
+        Guid[] g1Staged;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g1Id));
+            g1Staged = group.Members.OrderBy(member => member.Ordinal).Select(member => member.StagedReceiptId).ToArray();
+        }
+
+        // Dispatch both members to ready-to-claim state without processing yet.
+        await using (var dispatchScope = factory.Services.CreateAsyncScope())
+        {
+            var dispatcher = new DispatchPendingIntakeWork(
+                dispatchScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                dispatchScope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+
+        // Attempt 1 on member 0: TrySettleManualUploadAsync throws TimeoutException.
+        var failOnce = new FailFirstSettlementImageIntakeStore(
+            factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            factory.Services.GetRequiredService<TimeProvider>());
+        var holdingCounter = new SharedCounter();
+
+        await using (var attempt1Scope = factory.Services.CreateAsyncScope())
+        {
+            var holdingSpy = new CountingHoldingCustody(
+                attempt1Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                holdingCounter);
+            var processor1 = CreateProcessorWithCustomStoreAndHolding(
+                attempt1Scope.ServiceProvider, failOnce, holdingSpy);
+            var firstOutcome = await processor1.ProcessAsync(g1Staged[0], CancellationToken.None);
+            Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, firstOutcome.Outcome);
+        }
+        Assert.Equal(0, holdingCounter.Value);
+        await using (var checkScope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Empty(await checkScope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+
+        // Make retry immediately due and re-dispatch, then run attempt 2.
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == g1Staged[0])
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.DueAtUtc, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        }
+        await using (var dispatchScope = factory.Services.CreateAsyncScope())
+        {
+            var dispatcher = new DispatchPendingIntakeWork(
+                dispatchScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                dispatchScope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+        await using (var attempt2Scope = factory.Services.CreateAsyncScope())
+        {
+            var holdingSpy = new CountingHoldingCustody(
+                attempt2Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                holdingCounter);
+            var processor2 = CreateProcessorWithCustomStoreAndHolding(
+                attempt2Scope.ServiceProvider, failOnce, holdingSpy);
+            var secondOutcome = await processor2.ProcessAsync(g1Staged[0], CancellationToken.None);
+            Assert.Equal(QueuedIntakeProcessingOutcome.Completed, secondOutcome.Outcome);
+        }
+        Assert.Equal(0, holdingCounter.Value);
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, g1Id);
+
+        // Part 2: Competing Case coverage arrives right before
+        // RegisterUnidentifiedSubmissionGroup runs (escape/Unidentified race).
+        // The guarded Unidentified writer must suppress and discard BEFORE any
+        // external Box holding call starts.
+        byte[] photoThree = [.. TinyPngBytes, 73];
+        byte[] photoFour = [.. TinyPngBytes, 74];
+        var g2Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g2Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g2Form.AntiforgeryToken, g2Form.ExternalReceiptToken,
+            [("race-hold-1.png", "image/png", photoThree), ("race-hold-2.png", "image/png", photoFour)]);
+        var g2Id = Guid.Parse(g2Upload.Location!.OriginalString.Split('/').Last());
+        var g2Member0ReceiptId = await DrainFirstMemberReceiptAsync(factory, g2Id);
+
+        // Now competing Case uploads arrive for both files.
+        var c3 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c3.AntiforgeryToken, "race-hold-1.png", "image/png", photoThree,
+            c3.ExternalReceiptToken, declaredCaseId: caseId));
+        var c4 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c4.AntiforgeryToken, "race-hold-2.png", "image/png", photoFour,
+            c4.ExternalReceiptToken, declaredCaseId: caseId));
+
+        await using (var raceScope = factory.Services.CreateAsyncScope())
+        {
+            var holdingSpy = new CountingHoldingCustody(
+                raceScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                holdingCounter);
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await raceScope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g2Id));
+            var member0 = Assert.IsType<IntakeReceipt>(
+                await raceScope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                    .GetAsync(g2Member0ReceiptId, CancellationToken.None));
+            var processIntake = CreateProcessIntakeWithHolding(raceScope.ServiceProvider, holdingSpy);
+            var registerUnidentified = raceScope.ServiceProvider.GetRequiredService<IRegisterUnidentified>();
+            var imageIntakeStore = raceScope.ServiceProvider.GetRequiredService<IImageIntakeStore>();
+            var registered = await new RegisterUnidentifiedSubmissionGroup(
+                    processIntake, registerUnidentified, imageIntakeStore)
+                .ExecuteAsync(
+                    group.Channel,
+                    ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                        group, "group_processing_incomplete"),
+                    [member0],
+                    CancellationToken.None);
+            Assert.False(registered);
+        }
+
+        Assert.Equal(0, holdingCounter.Value);
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, g2Id);
+    }
+
+    [Fact]
+    public async Task TwoFreshManualGroupsWithTheSamePlateRegisterConcurrentlyWithoutDeadlock()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var workerActor = ActionActor.SystemWorker(ImageIntakeAutomation.ActorId);
+
+        const int pairCount = 4;
+        var expectedReferences = new HashSet<string>(StringComparer.Ordinal);
+        for (var pair = 0; pair < pairCount; pair++)
+        {
+            byte[] photoLeft = [.. TinyPngBytes, (byte)(80 + (pair * 2))];
+            byte[] photoRight = [.. TinyPngBytes, (byte)(81 + (pair * 2))];
+
+            var formLeft = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+            var uploadLeft = await IntakeWebDriver.PostUploadManyAsync(
+                client, formLeft.AntiforgeryToken, formLeft.ExternalReceiptToken,
+                [($"same-plate-l1-{pair}.png", "image/png", photoLeft), ($"same-plate-l2-{pair}.png", "image/png", photoLeft)]);
+            var groupLeft = Guid.Parse(uploadLeft.Location!.OriginalString.Split('/').Last());
+            var receiptLeft = await DrainFirstMemberReceiptAsync(factory, groupLeft);
+            var originLeft = await ResolveOriginAsync(factory, receiptLeft);
+
+            var formRight = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+            var uploadRight = await IntakeWebDriver.PostUploadManyAsync(
+                client, formRight.AntiforgeryToken, formRight.ExternalReceiptToken,
+                [($"same-plate-r1-{pair}.png", "image/png", photoRight), ($"same-plate-r2-{pair}.png", "image/png", photoRight)]);
+            var groupRight = Guid.Parse(uploadRight.Location!.OriginalString.Split('/').Last());
+            var receiptRight = await DrainFirstMemberReceiptAsync(factory, groupRight);
+            var originRight = await ResolveOriginAsync(factory, receiptRight);
+
+            using var startGate = new ManualResetEventSlim(false);
+            var leftTask = Task.Run(async () =>
+            {
+                startGate.Wait();
+                var store = new EfImageIntakeStore(contextFactory);
+                return await store.RegisterOrSettleAsync(
+                    new RegisterImageIntakeRequest(
+                        originLeft, "SP26CON", workerActor, $"same-plate-left:{groupLeft:N}",
+                        "Concurrent same-plate registration.",
+                        SubmissionGroupId: groupLeft, AllowManualDuplicateSettlement: true),
+                    CancellationToken.None);
+            });
+            var rightTask = Task.Run(async () =>
+            {
+                startGate.Wait();
+                var store = new EfImageIntakeStore(contextFactory);
+                return await store.RegisterOrSettleAsync(
+                    new RegisterImageIntakeRequest(
+                        originRight, "SP26CON", workerActor, $"same-plate-right:{groupRight:N}",
+                        "Concurrent same-plate registration.",
+                        SubmissionGroupId: groupRight, AllowManualDuplicateSettlement: true),
+                    CancellationToken.None);
+            });
+
+            startGate.Set();
+            var outcomes = await Task.WhenAll(leftTask, rightTask);
+            Assert.All(outcomes, outcome =>
+            {
+                Assert.False(outcome.Suppressed);
+                Assert.NotNull(outcome.Record);
+                Assert.True(expectedReferences.Add(outcome.Record!.ImageIntakeReference));
+            });
+        }
+
+        Assert.Equal(pairCount * 2, expectedReferences.Count);
+        Assert.Equal(pairCount * 2, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+    }
+
+    [Fact]
+    public async Task TwoUnrelatedManualGroupsRegisterUnidentifiedConcurrentlyOnEmptyIndexWithoutDeadlock()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+
+        var f1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var u1 = await IntakeWebDriver.PostUploadManyAsync(
+            client, f1.AntiforgeryToken, f1.ExternalReceiptToken,
+            [("u-conc-a1.png", "image/png", [.. TinyPngBytes, 91]), ("u-conc-a2.png", "image/png", [.. TinyPngBytes, 92])]);
+        var g1Id = Guid.Parse(u1.Location!.OriginalString.Split('/').Last());
+
+        var f2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var u2 = await IntakeWebDriver.PostUploadManyAsync(
+            client, f2.AntiforgeryToken, f2.ExternalReceiptToken,
+            [("u-conc-b1.png", "image/png", [.. TinyPngBytes, 93]), ("u-conc-b2.png", "image/png", [.. TinyPngBytes, 94])]);
+        var g2Id = Guid.Parse(u2.Location!.OriginalString.Split('/').Last());
+
+        IntakeSubmissionGroup g1;
+        IntakeSubmissionGroup g2;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var groups = scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>();
+            g1 = Assert.IsType<IntakeSubmissionGroup>(await groups.GetAsync(g1Id));
+            g2 = Assert.IsType<IntakeSubmissionGroup>(await groups.GetAsync(g2Id));
+        }
+
+        using var startGate = new ManualResetEventSlim(false);
+        var t1 = Task.Run(async () =>
+        {
+            startGate.Wait();
+            var store = new EfUnidentifiedStore(contextFactory);
+            return await store.RegisterIfEligibleAsync(
+                ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(g1, "group_processing_incomplete"),
+                CancellationToken.None);
+        });
+        var t2 = Task.Run(async () =>
+        {
+            startGate.Wait();
+            var store = new EfUnidentifiedStore(contextFactory);
+            return await store.RegisterIfEligibleAsync(
+                ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(g2, "group_processing_incomplete"),
+                CancellationToken.None);
+        });
+
+        startGate.Set();
+        var results = await Task.WhenAll(t1, t2);
+        Assert.All(results, attempt =>
+        {
+            Assert.False(attempt.Suppressed);
+            Assert.NotNull(attempt.Result);
+        });
+        Assert.NotEqual(results[0].Result!.Item.Reference, results[1].Result!.Item.Reference);
+    }
+
+    [Fact]
+    public async Task AgedEscapeInterruptedAtBoxHoldingPublishesNoOpenUnidentifiedItemAndRecoversOnNextSweep()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        // Uncovered 2-file aged manual group: member 0 processed, member 1 never processed.
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, form.AntiforgeryToken, form.ExternalReceiptToken,
+            [("escape-box-1.png", "image/png", [.. TinyPngBytes, 95]), ("escape-box-2.png", "image/png", [.. TinyPngBytes, 96])]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+        _ = await DrainFirstMemberReceiptAsync(factory, groupId);
+        await BackDateGroupPastTheWindowAsync(factory, groupId);
+
+        // Pass 1: Box holding fails on the first file -> must NOT publish an Open U-item.
+        var boxFailureGate = new SharedCounter();
+        await using (var pass1Scope = factory.Services.CreateAsyncScope())
+        {
+            var failOnceHolding = new FailFirstHoldingCustody(
+                pass1Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                boxFailureGate);
+            var processIntake = CreateProcessIntakeWithHolding(pass1Scope.ServiceProvider, failOnceHolding);
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(pass1Scope.ServiceProvider, processIntake);
+            var registerGroup = new RegisterUnidentifiedSubmissionGroup(
+                processIntake,
+                pass1Scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>(),
+                pass1Scope.ServiceProvider.GetRequiredService<IImageIntakeStore>());
+            var sweep = new ReconcileGroupedImageIntake(
+                pass1Scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>(),
+                pass1Scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>(),
+                pass1Scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                processor,
+                registerGroup);
+            var pass1 = await sweep.ExecuteAsync(10);
+            Assert.Equal(0, pass1.Escaped);
+            Assert.Equal(1, pass1.Failures);
+        }
+
+        await using (var midScope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Empty(await midScope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+
+        // Pass 2: ordinary next sweep with Box recovered -> confirms holding and publishes one U-item.
+        await using (var pass2Scope = factory.Services.CreateAsyncScope())
+        {
+            var recoveredHolding = new FailFirstHoldingCustody(
+                pass2Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                boxFailureGate);
+            var processIntake = CreateProcessIntakeWithHolding(pass2Scope.ServiceProvider, recoveredHolding);
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(pass2Scope.ServiceProvider, processIntake);
+            var registerGroup = new RegisterUnidentifiedSubmissionGroup(
+                processIntake,
+                pass2Scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>(),
+                pass2Scope.ServiceProvider.GetRequiredService<IImageIntakeStore>());
+            var sweep = new ReconcileGroupedImageIntake(
+                pass2Scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>(),
+                pass2Scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>(),
+                pass2Scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                processor,
+                registerGroup);
+            var pass2 = await sweep.ExecuteAsync(10);
+            Assert.Equal(1, pass2.Escaped);
+            Assert.Equal(0, pass2.Failures);
+            Assert.Single(await pass2Scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+
+        Assert.All(await MemberCustodyAsync(factory, groupId), status => Assert.Equal("confirmed", status));
+    }
+
+    [Fact]
+    public async Task PostWindowRegistrationTimeoutRetriesAndRegistersVehicleImagesWithZeroUnidentifiedOrHolding()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("PW26REG"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        // Complete 2-file manual group with one confident plate, back-dated past escape window.
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, form.AntiforgeryToken, form.ExternalReceiptToken,
+            [("pw-1.png", "image/png", [.. TinyPngBytes, 97]), ("pw-2.png", "image/png", [.. TinyPngBytes, 98])]);
+        var groupId = Guid.Parse(upload.Location!.OriginalString.Split('/').Last());
+
+        Guid[] stagedIds;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+            stagedIds = group.Members.OrderBy(member => member.Ordinal).Select(member => member.StagedReceiptId).ToArray();
+        }
+        // Drain member 0 (pending), then drain member 1 with a failing registration
+        // so both receipts exist at NeedsSorting, then back-date past the window.
+        await using (var dispatchScope = factory.Services.CreateAsyncScope())
+        {
+            var dispatcher = new DispatchPendingIntakeWork(
+                dispatchScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                dispatchScope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+        await using (var s0 = factory.Services.CreateAsyncScope())
+        {
+            await ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(s0.ServiceProvider).ExecuteAsync(stagedIds[0]);
+        }
+        await using (var s1 = factory.Services.CreateAsyncScope())
+        {
+            // Process member 1 with a non-transient failure on register so both
+            // receipts finish evaluation at NeedsSorting without registering yet.
+            var deferringRegister = new DeferFirstRegisterImageIntake(
+                s1.ServiceProvider.GetRequiredService<IRegisterImageIntake>(),
+                new SharedCounter(),
+                new InvalidOperationException("Deferred initial registration."));
+            var automation = ActivatorUtilities.CreateInstance<ImageIntakeAutomation>(
+                s1.ServiceProvider, (IRegisterImageIntake)deferringRegister);
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+                s1.ServiceProvider, (IImageIntakeAutomation)automation);
+            await processor.ExecuteAsync(stagedIds[1]);
+        }
+        await BackDateGroupPastTheWindowAsync(factory, groupId);
+
+        // Post-window sweep pass 1: ExecuteOrSettleAsync hits a one-shot TimeoutException.
+        var holdingCounter = new SharedCounter();
+        var registerTimeoutGate = new SharedCounter();
+
+        await using (var pass1Scope = factory.Services.CreateAsyncScope())
+        {
+            var holdingSpy = new CountingHoldingCustody(
+                pass1Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                holdingCounter);
+            var failOnceRegister = new DeferFirstRegisterImageIntake(
+                pass1Scope.ServiceProvider.GetRequiredService<IRegisterImageIntake>(),
+                registerTimeoutGate,
+                new TimeoutException("Synthetic SQL timeout in ExecuteOrSettleAsync."));
+            var processIntake = CreateProcessIntakeWithHolding(pass1Scope.ServiceProvider, holdingSpy);
+            var automation = ActivatorUtilities.CreateInstance<ImageIntakeAutomation>(
+                pass1Scope.ServiceProvider, (IRegisterImageIntake)failOnceRegister);
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+                pass1Scope.ServiceProvider, processIntake, (IImageIntakeAutomation)automation);
+            var registerGroup = new RegisterUnidentifiedSubmissionGroup(
+                processIntake,
+                pass1Scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>(),
+                pass1Scope.ServiceProvider.GetRequiredService<IImageIntakeStore>());
+            var sweep = new ReconcileGroupedImageIntake(
+                pass1Scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>(),
+                pass1Scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>(),
+                pass1Scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                processor,
+                registerGroup);
+            var pass1 = await sweep.ExecuteAsync(10);
+            Assert.Equal(0, pass1.Escaped);
+            Assert.True(pass1.Failures >= 1);
+        }
+        Assert.Equal(0, holdingCounter.Value);
+        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await using (var checkScope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Empty(await checkScope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+
+        // Post-window sweep pass 2: ExecuteOrSettleAsync succeeds -> registers Vehicle images, zero U-items, zero holding.
+        await using (var pass2Scope = factory.Services.CreateAsyncScope())
+        {
+            var holdingSpy = new CountingHoldingCustody(
+                pass2Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                holdingCounter);
+            var recoveredRegister = new DeferFirstRegisterImageIntake(
+                pass2Scope.ServiceProvider.GetRequiredService<IRegisterImageIntake>(),
+                registerTimeoutGate,
+                new TimeoutException("Already fired on pass 1."));
+            var processIntake = CreateProcessIntakeWithHolding(pass2Scope.ServiceProvider, holdingSpy);
+            var automation = ActivatorUtilities.CreateInstance<ImageIntakeAutomation>(
+                pass2Scope.ServiceProvider, (IRegisterImageIntake)recoveredRegister);
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+                pass2Scope.ServiceProvider, processIntake, (IImageIntakeAutomation)automation);
+            var registerGroup = new RegisterUnidentifiedSubmissionGroup(
+                processIntake,
+                pass2Scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>(),
+                pass2Scope.ServiceProvider.GetRequiredService<IImageIntakeStore>());
+            var sweep = new ReconcileGroupedImageIntake(
+                pass2Scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>(),
+                pass2Scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>(),
+                pass2Scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                processor,
+                registerGroup);
+            var pass2 = await sweep.ExecuteAsync(10);
+            Assert.Equal(0, pass2.Escaped);
+            Assert.Equal(0, pass2.Failures);
+            Assert.Empty(await pass2Scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+        Assert.Equal(0, holdingCounter.Value);
         Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+    }
+
+    [Fact]
+    public async Task UnidentifiedWriteAndCompetingCaseLinkSerializeUnderSharedLockInBothCommitOrders()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "UL26 SER", "UNID-LINK-01");
+        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+
+        // --- Order 1: Staff LinkAsync of a same-hash receipt wins the shared lock before RegisterIfEligibleAsync ---
+        byte[] photoOne = [.. TinyPngBytes, 101];
+        var r1Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var r1Id = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.PostUploadAsync(
+                client, r1Form.AntiforgeryToken, "unid-link-1.png", "image/png", photoOne,
+                r1Form.ExternalReceiptToken)));
+
+        var g1Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g1Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g1Form.AntiforgeryToken, g1Form.ExternalReceiptToken,
+            [("unid-link-1a.png", "image/png", photoOne), ("unid-link-1b.png", "image/png", photoOne)]);
+        var g1Id = Guid.Parse(g1Upload.Location!.OriginalString.Split('/').Last());
+        IntakeSubmissionGroup g1;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            g1 = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g1Id));
+        }
+
+        var lease1 = await ClaimLeaseAsync(factory, caseId, staffActor, "unid-link-lease-1");
+        var caseVersion1 = await CaseVersionAsync(factory, caseId);
+        var r1Version = await ReceiptVersionAsync(factory, r1Id);
+        var linkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowLinkCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var linkPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<IntakeManualAssociationEntity>()
+                .Any(entry => entry.Entity.IntakeReceiptId == r1Id && entry.Entity.IsActive),
+            linkPaused,
+            allowLinkCommit);
+
+        var linkTask1 = Task.Run(async () =>
+        {
+            var mutations = new EfIntakeMutationStore(linkPausingFactory);
+            await mutations.LinkAsync(
+                new LinkIntakeRequest(
+                    r1Id, caseId, r1Version, caseVersion1, lease1.Token,
+                    staffActor, $"unid-link-first:{r1Id:N}", "Staff link wins shared lock."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+        await linkPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var unidTask1 = Task.Run(async () =>
+        {
+            var store = new EfUnidentifiedStore(contextFactory);
+            return await store.RegisterIfEligibleAsync(
+                ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                    g1, "group_processing_incomplete"),
+                CancellationToken.None);
+        });
+
+        await Task.Delay(150);
+        Assert.False(unidTask1.IsCompleted, "RegisterIfEligibleAsync must wait on the shared settlement lock while LinkAsync commits.");
+
+        allowLinkCommit.TrySetResult();
+        await linkTask1.WaitAsync(TimeSpan.FromSeconds(10));
+        var unidAttempt1 = await unidTask1.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(unidAttempt1.Suppressed);
+        Assert.Null(unidAttempt1.Result);
+        await using (var verify1 = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await verify1.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g1Id));
+            Assert.NotNull(group.Discard);
+        }
+
+        // --- Order 2: RegisterIfEligibleAsync wins the shared lock before staff LinkAsync of a same-hash receipt ---
+        byte[] photoTwo = [.. TinyPngBytes, 102];
+        var r2Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var r2Id = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.PostUploadAsync(
+                client, r2Form.AntiforgeryToken, "unid-link-2.png", "image/png", photoTwo,
+                r2Form.ExternalReceiptToken)));
+
+        var g2Form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var g2Upload = await IntakeWebDriver.PostUploadManyAsync(
+            client, g2Form.AntiforgeryToken, g2Form.ExternalReceiptToken,
+            [("unid-link-2a.png", "image/png", photoTwo), ("unid-link-2b.png", "image/png", photoTwo)]);
+        var g2Id = Guid.Parse(g2Upload.Location!.OriginalString.Split('/').Last());
+        IntakeSubmissionGroup g2;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            g2 = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(g2Id));
+        }
+
+        var lease2 = await ClaimLeaseAsync(factory, caseId, staffActor, "unid-link-lease-2");
+        var caseVersion2 = await CaseVersionAsync(factory, caseId);
+        var r2Version = await ReceiptVersionAsync(factory, r2Id);
+        var unidPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowUnidCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unidPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<UnidentifiedItemEntity>()
+                .Any(entry => entry.Entity.OriginId == g2Id),
+            unidPaused,
+            allowUnidCommit);
+
+        var unidTask2 = Task.Run(async () =>
+        {
+            var store = new EfUnidentifiedStore(unidPausingFactory);
+            return await store.RegisterIfEligibleAsync(
+                ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                    g2, "group_processing_incomplete"),
+                CancellationToken.None);
+        });
+        await unidPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var linkTask2 = Task.Run(async () =>
+        {
+            var mutations = new EfIntakeMutationStore(contextFactory);
+            await mutations.LinkAsync(
+                new LinkIntakeRequest(
+                    r2Id, caseId, r2Version, caseVersion2, lease2.Token,
+                    staffActor, $"unid-link-second:{r2Id:N}", "Staff link waits for U-item commit."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+
+        await Task.Delay(150);
+        Assert.False(linkTask2.IsCompleted, "LinkAsync must wait on the shared settlement lock while RegisterIfEligibleAsync commits.");
+
+        allowUnidCommit.TrySetResult();
+        var unidAttempt2 = await unidTask2.WaitAsync(TimeSpan.FromSeconds(10));
+        await linkTask2.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(unidAttempt2.Suppressed);
+        Assert.NotNull(unidAttempt2.Result);
+    }
+
+    [Fact]
+    public async Task ApplicationLockTimeoutRaisesTransientTimeoutException()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        // Seed the target Case BEFORE acquiring the manual settlement lock:
+        // SeedInstructionCaseAsync uses a ManualUpload instruction PDF, which
+        // legitimately takes the manual settlement lock during processing.
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "WA26 FRE", "WA-NO-LOCK-01");
+        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+
+        await using var holder = await contextFactory.CreateDbContextAsync();
+        await using var holderTx = await holder.Database.BeginReadCommittedAsync(CancellationToken.None);
+        await holder.Database.AcquireExclusiveAppLockAsync(
+            holderTx,
+            EfImageIntakeStore.ManualSettlementLockResource,
+            "Holder lock failed.",
+            CancellationToken.None);
+
+        await using var waiter = await contextFactory.CreateDbContextAsync();
+        await using var waiterTx = await waiter.Database.BeginReadCommittedAsync(CancellationToken.None);
+        var error = await Assert.ThrowsAsync<TimeoutException>(() =>
+            waiter.Database.AcquireExclusiveAppLockAsync(
+                waiterTx,
+                EfImageIntakeStore.ManualSettlementLockResource,
+                "The manual image intake settlement could not be serialized.",
+                CancellationToken.None,
+                lockTimeout: TimeSpan.FromMilliseconds(200)));
+
+        Assert.True(IntakeExceptionPolicy.IsTransientFailure(error));
+        Assert.Contains("sp_getapplock returned -1", error.Message, StringComparison.Ordinal);
+
+        // End-to-end: while the lock is held, ProcessQueuedIntake hitting the
+        // real sp_getapplock -1 timeout goes to RetryScheduled (never
+        // Completed, never Box holding, never Unidentified).
+        var gForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var gUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, gForm.AntiforgeryToken, gForm.ExternalReceiptToken,
+            [("lock-to-1.png", "image/png", [.. TinyPngBytes, 105]), ("lock-to-2.png", "image/png", [.. TinyPngBytes, 106])]);
+        var gId = Guid.Parse(gUpload.Location!.OriginalString.Split('/').Last());
+        Guid staged0;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(gId));
+            staged0 = group.Members.OrderBy(member => member.Ordinal).First().StagedReceiptId;
+            var dispatcher = new DispatchPendingIntakeWork(
+                scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                scope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+
+        var holdingCounter = new SharedCounter();
+        var shortTimeoutFactory = new ShortTimeoutDbContextFactory(contextFactory, timeoutSeconds: 1);
+        var timedOutStore = new EfImageIntakeStore(shortTimeoutFactory, factory.Services.GetRequiredService<TimeProvider>());
+        await using (var retryScope = factory.Services.CreateAsyncScope())
+        {
+            var holdingSpy = new CountingHoldingCustody(
+                retryScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                holdingCounter);
+            var processor = CreateProcessorWithCustomStoreAndHolding(
+                retryScope.ServiceProvider, timedOutStore, holdingSpy);
+            var result = await processor.ProcessAsync(staged0, CancellationToken.None);
+            Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, result.Outcome);
+            Assert.Empty(await retryScope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+        Assert.Equal(0, holdingCounter.Value);
+
+        // WhatsApp declared Case uploads do NOT contend on the manual
+        // settlement lock even while holderTx holds it exclusively.
+        await using (var waScope = factory.Services.CreateAsyncScope())
+        {
+            var waReceiptId = await AllocationTestData.SubmitAndProcessAsync(
+                waScope.ServiceProvider,
+                new IntakeSource(
+                    "whatsapp-photo.png",
+                    "image/png",
+                    (byte[])[.. TinyPngBytes, 107],
+                    DateTimeOffset.UtcNow,
+                    "system-worker:whatsapp-burst",
+                    new(IntakeSourceChannel.WhatsApp, $"wa:{Guid.NewGuid():N}")),
+                $"wa-submit:{Guid.NewGuid():N}");
+            var mutations = waScope.ServiceProvider.GetRequiredService<IIntakeMutationStore>();
+            var outcome = await mutations.LinkDeclaredDestinationAsync(
+                new DeclaredDestinationLinkRequest(
+                    waReceiptId,
+                    caseId,
+                    ActionActor.SystemWorker("whatsapp-burst"),
+                    $"wa-declared:{waReceiptId:N}",
+                    "Declared WhatsApp burst."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+            Assert.Equal(DeclaredDestinationLinkOutcome.Linked, outcome);
+        }
+    }
+
+    [Fact]
+    public async Task OnceAGroupReachesBoxHoldingSettlementNeverDiscardsItAndLeavesItForStaff()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "BH26 STY", "HELD-STAY-01");
+
+        byte[] photoOne = [.. TinyPngBytes, 111];
+        byte[] photoTwo = [.. TinyPngBytes, 112];
+        var gForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var gUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, gForm.AntiforgeryToken, gForm.ExternalReceiptToken,
+            [("held-1.png", "image/png", photoOne), ("held-2.png", "image/png", photoTwo)]);
+        var groupId = Guid.Parse(gUpload.Location!.OriginalString.Split('/').Last());
+        var member0ReceiptId = await DrainFirstMemberReceiptAsync(factory, groupId);
+
+        // Simulate Box holding confirming member 0 before a competing Case
+        // upload finishes filing the matching bytes.
+        await using (var holdScope = factory.Services.CreateAsyncScope())
+        {
+            var member0 = Assert.IsType<IntakeReceipt>(
+                await holdScope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                    .GetAsync(member0ReceiptId, CancellationToken.None));
+            await holdScope.ServiceProvider.GetRequiredService<ProcessIntake>()
+                .HoldAssetsAsync(member0, CancellationToken.None);
+        }
+
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "held-1.png", "image/png", photoOne,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+        var c2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c2.AntiforgeryToken, "held-2.png", "image/png", photoTwo,
+            c2.ExternalReceiptToken, declaredCaseId: caseId));
+
+        // Settlement must NOT discard the already-held group; the U-item
+        // finishes publishing so staff see it instead of orphaned Box files.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+            var member0 = Assert.IsType<IntakeReceipt>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                    .GetAsync(member0ReceiptId, CancellationToken.None));
+            var settled = await scope.ServiceProvider.GetRequiredService<IImageIntakeStore>()
+                .TrySettleManualUploadAsync(
+                    member0.SourceIdentity,
+                    ActionActor.SystemWorker(ImageIntakeAutomation.ActorId),
+                    requireFullGroupCoverage: true,
+                    CancellationToken.None);
+            Assert.False(settled);
+
+            var attempt = await scope.ServiceProvider.GetRequiredService<IRegisterUnidentified>()
+                .ExecuteIfEligibleAsync(
+                    ImageIntakeGroupRoutingPolicy.BuildUnidentifiedRegistrationRequest(
+                        group, "group_processing_incomplete"),
+                    CancellationToken.None);
+            Assert.False(attempt.Suppressed);
+            Assert.NotNull(attempt.Result);
+
+            var reloaded = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+            Assert.Null(reloaded.Discard);
+            Assert.Single(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DuplicateManualGroupOfPlainPdfAndPhotoDiscardsWithZeroHoldingInEitherDeliveryOrder(
+        bool pdfDrainsFirst)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("DP26 PDF"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "DP26 PDF", pdfDrainsFirst ? "PDF-FIRST-01" : "PHOTO-FIRST-01");
+
+        var plainPdfBytes = IntakeTestEvidence.CreatePdf(
+            "Estimate summary with no vehicle registration for DP26 PDF.");
+        byte[] photoBytes = [.. TinyPngBytes, pdfDrainsFirst ? (byte)121 : (byte)122];
+
+        // File both the plain PDF and the photo onto the Case first.
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "plain-estimate.pdf", "application/pdf", plainPdfBytes,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+        var c2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c2.AntiforgeryToken, "vehicle.png", "image/png", photoBytes,
+            c2.ExternalReceiptToken, declaredCaseId: caseId));
+
+        // Submit the exact same two files as a bare manual group.
+        var gForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var gUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, gForm.AntiforgeryToken, gForm.ExternalReceiptToken,
+            [
+                ("plain-estimate.pdf", "application/pdf", plainPdfBytes),
+                ("vehicle.png", "image/png", photoBytes)
+            ]);
+        var groupId = Guid.Parse(gUpload.Location!.OriginalString.Split('/').Last());
+
+        Guid[] stagedIds;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+            stagedIds = group.Members.OrderBy(member => member.Ordinal).Select(member => member.StagedReceiptId).ToArray();
+            var dispatcher = new DispatchPendingIntakeWork(
+                scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                scope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+
+        var drainOrder = pdfDrainsFirst
+            ? new[] { stagedIds[0], stagedIds[1] }
+            : new[] { stagedIds[1], stagedIds[0] };
+        var holdingCounter = new SharedCounter();
+        foreach (var stagedId in drainOrder)
+        {
+            await using var drainScope = factory.Services.CreateAsyncScope();
+            var holdingSpy = new CountingHoldingCustody(
+                drainScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
+                holdingCounter);
+            var processIntake = CreateProcessIntakeWithHolding(drainScope.ServiceProvider, holdingSpy);
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+                drainScope.ServiceProvider, processIntake);
+            _ = await processor.ProcessAsync(stagedId, CancellationToken.None);
+        }
+
+        Assert.Equal(0, holdingCounter.Value);
+        await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, groupId);
+    }
+
+    [Fact]
+    public async Task PartialCoveragePlainPdfDrainedFirstStillSuppressesCoveredPhotoWithoutDiscardingGroup()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("PC26 PDF"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "PC26 PDF", "PARTIAL-PDF-FIRST-01");
+
+        byte[] photoBytes = [.. TinyPngBytes, 123];
+        var unmatchedPdfBytes = IntakeTestEvidence.CreatePdf(
+            "Unmatched plain estimate PDF not filed on the Case.");
+
+        // Only the photo is on the Case; the plain PDF is new and unmatched.
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "vehicle.png", "image/png", photoBytes,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+
+        var gForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var gUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, gForm.AntiforgeryToken, gForm.ExternalReceiptToken,
+            [
+                ("unmatched-estimate.pdf", "application/pdf", unmatchedPdfBytes),
+                ("vehicle.png", "image/png", photoBytes)
+            ]);
+        var groupId = Guid.Parse(gUpload.Location!.OriginalString.Split('/').Last());
+
+        Guid[] stagedIds;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+            stagedIds = group.Members.OrderBy(member => member.Ordinal).Select(member => member.StagedReceiptId).ToArray();
+            var dispatcher = new DispatchPendingIntakeWork(
+                scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                scope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+
+        // Drain the unmatched plain PDF FIRST (enters Box holding), then the covered photo SECOND.
+        foreach (var stagedId in stagedIds)
+        {
+            await using var drainScope = factory.Services.CreateAsyncScope();
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(drainScope.ServiceProvider);
+            _ = await processor.ProcessAsync(stagedId, CancellationToken.None);
+        }
+
+        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+            var groups = scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>();
+            var group = Assert.IsType<IntakeSubmissionGroup>(await groups.GetAsync(groupId));
+            Assert.Null(group.Discard);
+            Assert.Empty(await groups.ListPendingImageGroupReceiptsAsync(10));
+        }
+    }
+
+    [Fact]
+    public async Task CaseEvidenceConcurrencySerializesCompetingUnlinkAndLinkWithRegistrationInBothCommitOrders()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "CC26 SER", "CONC-SER-01");
+        var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var workerActor = ActionActor.SystemWorker(ImageIntakeAutomation.ActorId);
+        var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+
+        // --- Commit Order 1: Real ReverseLinkAsync wins the VRM app lock before RegisterOrSettleAsync ---
+        byte[] photoA = [.. TinyPngBytes, 61];
+        var bareFormA = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var bareUploadA = await IntakeWebDriver.PostUploadManyAsync(
+            client, bareFormA.AntiforgeryToken, bareFormA.ExternalReceiptToken,
+            [("conc-a-1.png", "image/png", photoA), ("conc-a-2.png", "image/png", photoA)]);
+        var groupA = Guid.Parse(bareUploadA.Location!.OriginalString.Split('/').Last());
+        var bareReceiptA = await DrainFirstMemberReceiptAsync(factory, groupA);
+        var originA = await ResolveOriginAsync(factory, bareReceiptA);
+
+        var caseFormA = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var caseReceiptA = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.PostUploadAsync(
+                client, caseFormA.AntiforgeryToken, "conc-a.png", "image/png", photoA,
+                caseFormA.ExternalReceiptToken, declaredCaseId: caseId)));
+
+        var leaseA = await ClaimLeaseAsync(factory, caseId, staffActor, "conc-lease-a");
+        var caseVersionA = await CaseVersionAsync(factory, caseId);
+        var caseReceiptAVersion = await ReceiptVersionAsync(factory, caseReceiptA);
+        var unlinkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowUnlinkCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var unlinkPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<IntakeManualAssociationEntity>()
+                .Any(entry => entry.Entity.IntakeReceiptId == caseReceiptA && !entry.Entity.IsActive),
+            unlinkPaused,
+            allowUnlinkCommit);
+
+        var unlinkTask = Task.Run(async () =>
+        {
+            var mutations = new EfIntakeMutationStore(unlinkPausingFactory);
+            await mutations.ReverseLinkAsync(
+                new ReverseIntakeLinkRequest(
+                    caseReceiptA, caseId, caseReceiptAVersion, caseVersionA, leaseA.Token,
+                    staffActor, $"conc-reverse-a:{caseReceiptA:N}", "Competing staff unlink commits first."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+        await unlinkPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var registerTaskA = Task.Run(async () =>
+        {
+            var store = new EfImageIntakeStore(contextFactory);
+            return await store.RegisterOrSettleAsync(
+                new RegisterImageIntakeRequest(
+                    originA, "CC26SER", workerActor, $"conc-order1:{groupA:N}",
+                    "Concurrent order-1 registration.",
+                    SubmissionGroupId: groupA, AllowManualDuplicateSettlement: true),
+                CancellationToken.None);
+        });
+
+        await Task.Delay(150);
+        Assert.False(registerTaskA.IsCompleted, "VRM application lock must hold RegisterOrSettleAsync until ReverseLinkAsync commits.");
+
+        allowUnlinkCommit.TrySetResult();
+        await unlinkTask.WaitAsync(TimeSpan.FromSeconds(10));
+        var outcomeA = await registerTaskA.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(outcomeA.Suppressed);
+        Assert.NotNull(outcomeA.Record);
+
+        // --- Commit Order 2: Real LinkAsync wins the VRM app lock before negative-lookup RegisterOrSettleAsync ---
+        byte[] photoB = [.. TinyPngBytes, 62];
+        var caseFormB = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var caseReceiptB = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.PostUploadAsync(
+                client, caseFormB.AntiforgeryToken, "conc-b.png", "image/png", photoB,
+                caseFormB.ExternalReceiptToken)));
+
+        var bareFormB = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var bareUploadB = await IntakeWebDriver.PostUploadManyAsync(
+            client, bareFormB.AntiforgeryToken, bareFormB.ExternalReceiptToken,
+            [("conc-b-1.png", "image/png", photoB), ("conc-b-2.png", "image/png", photoB)]);
+        var groupB = Guid.Parse(bareUploadB.Location!.OriginalString.Split('/').Last());
+        var bareReceiptB = await DrainFirstMemberReceiptAsync(factory, groupB);
+        var originB = await ResolveOriginAsync(factory, bareReceiptB);
+
+        var leaseB = await ClaimLeaseAsync(factory, caseId, staffActor, "conc-lease-b");
+        var caseVersionB = await CaseVersionAsync(factory, caseId);
+        var caseReceiptBVersion = await ReceiptVersionAsync(factory, caseReceiptB);
+        var linkPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowLinkCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var linkPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<IntakeManualAssociationEntity>()
+                .Any(entry => entry.Entity.IntakeReceiptId == caseReceiptB && entry.Entity.IsActive),
+            linkPaused,
+            allowLinkCommit);
+
+        var linkTask = Task.Run(async () =>
+        {
+            var mutations = new EfIntakeMutationStore(linkPausingFactory);
+            await mutations.LinkAsync(
+                new LinkIntakeRequest(
+                    caseReceiptB, caseId, caseReceiptBVersion, caseVersionB, leaseB.Token,
+                    staffActor, $"conc-link-b:{caseReceiptB:N}", "Competing staff link commits first."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+        await linkPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var registerTaskB = Task.Run(async () =>
+        {
+            var store = new EfImageIntakeStore(contextFactory);
+            return await store.RegisterOrSettleAsync(
+                new RegisterImageIntakeRequest(
+                    originB, "CC26SER", workerActor, $"conc-order2:{groupB:N}",
+                    "Concurrent order-2 registration.",
+                    SubmissionGroupId: groupB, AllowManualDuplicateSettlement: true),
+                CancellationToken.None);
+        });
+
+        await Task.Delay(150);
+        Assert.False(registerTaskB.IsCompleted, "VRM application lock must hold negative-lookup RegisterOrSettleAsync until LinkAsync commits.");
+
+        allowLinkCommit.TrySetResult();
+        await linkTask.WaitAsync(TimeSpan.FromSeconds(10));
+        var outcomeB = await registerTaskB.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(outcomeB.Suppressed);
+        Assert.Null(outcomeB.Record);
+
+        await using (var verifyB = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await verifyB.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupB));
+            Assert.NotNull(group.Discard);
+        }
+
+        // --- Commit Order 3: RegisterOrSettleAsync discard wins the VRM app lock before real ReverseLinkAsync ---
+        byte[] photoC = [.. TinyPngBytes, 63];
+        var bareFormC = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var bareUploadC = await IntakeWebDriver.PostUploadManyAsync(
+            client, bareFormC.AntiforgeryToken, bareFormC.ExternalReceiptToken,
+            [("conc-c-1.png", "image/png", photoC), ("conc-c-2.png", "image/png", photoC)]);
+        var groupC = Guid.Parse(bareUploadC.Location!.OriginalString.Split('/').Last());
+        var bareReceiptC = await DrainFirstMemberReceiptAsync(factory, groupC);
+        var originC = await ResolveOriginAsync(factory, bareReceiptC);
+
+        var caseFormC = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var caseReceiptC = IntakeWebDriver.ReceiptId(await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.PostUploadAsync(
+                client, caseFormC.AntiforgeryToken, "conc-c.png", "image/png", photoC,
+                caseFormC.ExternalReceiptToken, declaredCaseId: caseId)));
+
+        var leaseC = await ClaimLeaseAsync(factory, caseId, staffActor, "conc-lease-c");
+        var caseVersionC = await CaseVersionAsync(factory, caseId);
+        var caseReceiptCVersion = await ReceiptVersionAsync(factory, caseReceiptC);
+        var discardPaused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowDiscardCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var discardPausingFactory = new PauseBeforeSavingFactory(
+            contextFactory,
+            context => context.ChangeTracker.Entries<IntakeSubmissionGroupEntity>()
+                .Any(entry => entry.Entity.Id == groupC && entry.Entity.DiscardedAtUtc is not null),
+            discardPaused,
+            allowDiscardCommit);
+
+        var discardTask = Task.Run(async () =>
+        {
+            var store = new EfImageIntakeStore(discardPausingFactory);
+            return await store.RegisterOrSettleAsync(
+                new RegisterImageIntakeRequest(
+                    originC, "CC26SER", workerActor, $"conc-order3:{groupC:N}",
+                    "Concurrent order-3 registration.",
+                    SubmissionGroupId: groupC, AllowManualDuplicateSettlement: true),
+                CancellationToken.None);
+        });
+
+        await discardPaused.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // While the discard holds the shared settlement lock, a competing real
+        // ReverseLinkAsync on Case C must block until the discard commits.
+        var competingUnlinkTask = Task.Run(async () =>
+        {
+            var mutations = new EfIntakeMutationStore(contextFactory);
+            await mutations.ReverseLinkAsync(
+                new ReverseIntakeLinkRequest(
+                    caseReceiptC, caseId, caseReceiptCVersion, caseVersionC, leaseC.Token,
+                    staffActor, $"conc-reverse-c:{caseReceiptC:N}", "Competing unlink waits on discard lock."),
+                DateTimeOffset.UtcNow,
+                CancellationToken.None);
+        });
+
+        await Task.Delay(150);
+        Assert.False(competingUnlinkTask.IsCompleted, "Real ReverseLinkAsync must block while RegisterOrSettleAsync holds the VRM application lock.");
+
+        allowDiscardCommit.TrySetResult();
+        var outcomeC = await discardTask.WaitAsync(TimeSpan.FromSeconds(10));
+        await competingUnlinkTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(outcomeC.Suppressed);
+        Assert.Null(outcomeC.Record);
+        await using (var verifyC = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await verifyC.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupC));
+            Assert.NotNull(group.Discard);
+            Assert.Null(await verifyC.ServiceProvider.GetRequiredService<IImageIntakeQueries>()
+                .GetByOriginReceiptAsync(bareReceiptC, CancellationToken.None));
+        }
+    }
+
+    private static async Task AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(
+        IntakeWebApplicationFactory factory,
+        Guid groupId)
+    {
+        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await using var scope = factory.Services.CreateAsyncScope();
+        Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+        var groups = scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>();
+        var group = Assert.IsType<IntakeSubmissionGroup>(await groups.GetAsync(groupId));
+        Assert.NotNull(group.Discard);
+        Assert.Equal(nameof(ActorKind.SystemWorker), group.Discard!.ActorKind);
+        Assert.All(await MemberCustodyAsync(factory, groupId), status => Assert.Null(status));
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var discards = await db.IntakeSubmissionGroupHistory.AsNoTracking()
+            .Where(item => item.GroupId == groupId && item.EventType == "submission_discarded")
+            .ToArrayAsync();
+        Assert.Single(discards);
+    }
+
+    private static async Task<Guid> DrainFirstMemberReceiptAsync(
+        IntakeWebApplicationFactory factory,
+        Guid groupId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var group = Assert.IsType<IntakeSubmissionGroup>(
+            await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+        var stagedId = group.Members.OrderBy(member => member.Ordinal).First().StagedReceiptId;
+        var workStore = scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>();
+        // Move pending items to Dispatched without executing siblings so only
+        // member 0 is processed (neither DueAtUtc ties nor later ProcessQueuedAsync
+        // calls will accidentally drain sibling members before the test wants).
+        var dispatcher = new DispatchPendingIntakeWork(
+            workStore,
+            new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+            scope.ServiceProvider.GetRequiredService<TimeProvider>());
+        _ = await dispatcher.ExecuteAsync(100, CancellationToken.None);
+        var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(scope.ServiceProvider);
+        _ = await processor.ProcessAsync(stagedId, CancellationToken.None);
+        var completed = await workStore.GetCompletedEvaluationAsync(stagedId, CancellationToken.None);
+        return Assert.IsType<IntakeEvaluationRevision>(completed).ProcessedReceiptId;
+    }
+
+    private static async Task<ImageIntakeOrigin> ResolveOriginAsync(
+        IntakeWebApplicationFactory factory,
+        Guid receiptId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var origin = await scope.ServiceProvider.GetRequiredService<IImageIntakeOriginResolver>()
+            .ResolveOriginAsync(receiptId, CancellationToken.None);
+        return Assert.IsType<ImageIntakeOrigin>(origin);
+    }
+
+    private static ProcessIntake CreateProcessIntakeWithHolding(
+        IServiceProvider services,
+        ICaseArtifactCustody custody) =>
+        ActivatorUtilities.CreateInstance<ProcessIntake>(
+            services,
+            new RetainIncomingArtifact(
+                custody,
+                services.GetRequiredService<IIncomingArtifactRetentionStore>()));
+
+    private static ProcessQueuedIntake CreateProcessorWithCustomStoreAndHolding(
+        IServiceProvider services,
+        IImageIntakeStore imageIntakeStore,
+        ICaseArtifactCustody custody)
+    {
+        var processIntake = CreateProcessIntakeWithHolding(services, custody);
+        var automation = ActivatorUtilities.CreateInstance<ImageIntakeAutomation>(
+            services,
+            imageIntakeStore);
+        return ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+            services,
+            processIntake,
+            (IImageIntakeAutomation)automation);
+    }
+
+    private sealed class SharedCounter
+    {
+        private int count;
+
+        public int Value => Volatile.Read(ref count);
+
+        public int Increment() => Interlocked.Increment(ref count);
+
+        public bool TryTakeFirst() => Interlocked.Exchange(ref count, 1) == 0;
+    }
+
+    private sealed class FailFirstHoldingCustody(
+        ICaseArtifactCustody inner,
+        SharedCounter gate) : ICaseArtifactCustody
+    {
+        public Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (request.CaseId is null && gate.TryTakeFirst())
+            {
+                throw new IOException("Synthetic Box holding interruption.");
+            }
+
+            return inner.RetainAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class DeferFirstRegisterImageIntake(
+        IRegisterImageIntake inner,
+        SharedCounter gate,
+        Exception firstException) : IRegisterImageIntake
+    {
+        public Task<ImageIntakeRecord> ExecuteAsync(
+            RegisterImageIntakeRequest request,
+            CancellationToken cancellationToken = default) =>
+            inner.ExecuteAsync(request, cancellationToken);
+
+        public Task<RegisterImageIntakeOutcome> ExecuteOrSettleAsync(
+            RegisterImageIntakeRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            if (gate.TryTakeFirst())
+            {
+                return Task.FromException<RegisterImageIntakeOutcome>(firstException);
+            }
+
+            return inner.ExecuteOrSettleAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class CountingHoldingCustody(
+        ICaseArtifactCustody inner,
+        SharedCounter counter) : ICaseArtifactCustody
+    {
+        public Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (request.CaseId is null)
+            {
+                counter.Increment();
+            }
+
+            return inner.RetainAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class FailFirstSettlementImageIntakeStore(
+        IDbContextFactory<PegasusDbContext> contextFactory,
+        TimeProvider timeProvider) : IImageIntakeStore
+    {
+        private readonly EfImageIntakeStore inner = new(contextFactory, timeProvider);
+        private int failedOnce;
+
+        public Task<bool> TrySettleManualUploadAsync(
+            IntakeSourceIdentity sourceIdentity,
+            ActionActor actor,
+            bool requireFullGroupCoverage = false,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref failedOnce, 1) == 0)
+            {
+                throw new TimeoutException("Synthetic SQL timeout during manual duplicate coverage check.");
+            }
+
+            return inner.TrySettleManualUploadAsync(sourceIdentity, actor, requireFullGroupCoverage, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<ImageIntakeSummary>> ListPendingPairingAsync(int maximumItems, Guid? caseId, CancellationToken cancellationToken) =>
+            inner.ListPendingPairingAsync(maximumItems, caseId, cancellationToken);
+        public Task<ImageIntakeOperationReplay?> ProbeRegisterReplayAsync(RegisterImageIntakeRequest request, CancellationToken cancellationToken) =>
+            inner.ProbeRegisterReplayAsync(request, cancellationToken);
+        public Task<ImageIntakeRecord> RegisterAsync(RegisterImageIntakeRequest request, CancellationToken cancellationToken) =>
+            inner.RegisterAsync(request, cancellationToken);
+        public Task<RegisterImageIntakeOutcome> RegisterOrSettleAsync(RegisterImageIntakeRequest request, CancellationToken cancellationToken) =>
+            inner.RegisterOrSettleAsync(request, cancellationToken);
+        public Task EnsureRegisteredReceiptDecisionAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
+            inner.EnsureRegisteredReceiptDecisionAsync(intakeReceiptId, cancellationToken);
+        public Task<ImageIntakeRecord> CorrectRegistrationAsync(CorrectImageIntakeRegistrationRequest request, CancellationToken cancellationToken) =>
+            inner.CorrectRegistrationAsync(request, cancellationToken);
+        public Task<ImageIntakeRecord> MergeAsync(MergeImageInitiatedCaseRequest request, CancellationToken cancellationToken) =>
+            inner.MergeAsync(request, cancellationToken);
+        public Task<ImageIntakeRecord> CloseAsync(CloseImageInitiatedCaseRequest request, CancellationToken cancellationToken) =>
+            inner.CloseAsync(request, cancellationToken);
+        public Task<IReadOnlyList<ImageIntakeSummary>> ListAsync(bool? associated, ImageInitiatedCaseState? state, CancellationToken cancellationToken) =>
+            inner.ListAsync(associated, state, cancellationToken);
+        public Task<ImageIntakeDetail?> GetAsync(Guid id, CancellationToken cancellationToken) =>
+            inner.GetAsync(id, cancellationToken);
+        public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken) =>
+            inner.ExistsAsync(id, cancellationToken);
+        public Task<ImageIntakeDetail?> GetByReferenceAsync(string imageIntakeReference, CancellationToken cancellationToken) =>
+            inner.GetByReferenceAsync(imageIntakeReference, cancellationToken);
+        public Task<ImageIntakeDetail?> GetByOriginReceiptAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
+            inner.GetByOriginReceiptAsync(intakeReceiptId, cancellationToken);
+        public Task<ImageIntakeRecord?> GetRecordByOriginReceiptAsync(Guid intakeReceiptId, CancellationToken cancellationToken) =>
+            inner.GetRecordByOriginReceiptAsync(intakeReceiptId, cancellationToken);
+        public Task<IReadOnlyList<ImageIntakeSummary>> ListForCaseAsync(Guid caseId, CancellationToken cancellationToken) =>
+            inner.ListForCaseAsync(caseId, cancellationToken);
+        public Task<IReadOnlyList<ImageIntakeSummary>> SearchByRegistrationAsync(string normalizedVehicleRegistration, CancellationToken cancellationToken) =>
+            inner.SearchByRegistrationAsync(normalizedVehicleRegistration, cancellationToken);
+        public Task<IReadOnlyList<ImageIntakeImage>> ListImagesAsync(Guid imageIntakeId, CancellationToken cancellationToken) =>
+            inner.ListImagesAsync(imageIntakeId, cancellationToken);
+        public Task<IReadOnlyDictionary<Guid, IReadOnlyList<ImageIntakeImage>>> ListImagesAsync(IReadOnlyCollection<Guid> imageIntakeIds, CancellationToken cancellationToken) =>
+            inner.ListImagesAsync(imageIntakeIds, cancellationToken);
+    }
+
+    private static async Task<CaseEditLease> ClaimLeaseAsync(
+        IntakeWebApplicationFactory factory,
+        Guid caseId,
+        ActionActor actor,
+        string operationKey)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var workflows = scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>();
+        var leases = scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>();
+        var workflow = await workflows.GetAsync(caseId, CancellationToken.None);
+        return await leases.ClaimAsync(
+            new ClaimCaseEditLeaseRequest(caseId, workflow!.Version, actor, operationKey),
+            CancellationToken.None);
+    }
+
+    private static async Task<long> CaseVersionAsync(
+        IntakeWebApplicationFactory factory,
+        Guid caseId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>()
+            .GetAsync(caseId, CancellationToken.None);
+        return workflow!.Version;
+    }
+
+    private static async Task<long> ReceiptVersionAsync(
+        IntakeWebApplicationFactory factory,
+        Guid receiptId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var receipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+        return receipt!.Version;
+    }
+
+    private sealed class ShortTimeoutDbContextFactory(
+        IDbContextFactory<PegasusDbContext> inner,
+        int timeoutSeconds) : IDbContextFactory<PegasusDbContext>
+    {
+        public PegasusDbContext CreateDbContext()
+        {
+            var context = inner.CreateDbContext();
+            context.Database.SetCommandTimeout(timeoutSeconds);
+            return context;
+        }
+    }
+
+    private sealed class PauseBeforeSavingFactory(
+        IDbContextFactory<PegasusDbContext> inner,
+        Func<PegasusDbContext, bool> shouldPause,
+        TaskCompletionSource paused,
+        TaskCompletionSource allowCommit) : IDbContextFactory<PegasusDbContext>
+    {
+        public PegasusDbContext CreateDbContext()
+        {
+            var context = inner.CreateDbContext();
+            context.SavingChanges += (_, _) =>
+            {
+                if (shouldPause(context))
+                {
+                    paused.TrySetResult();
+                    allowCommit.Task.GetAwaiter().GetResult();
+                }
+            };
+            return context;
+        }
     }
 
     [Fact]

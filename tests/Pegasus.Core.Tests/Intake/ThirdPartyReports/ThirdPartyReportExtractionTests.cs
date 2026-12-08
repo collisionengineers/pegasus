@@ -88,6 +88,228 @@ public sealed partial class ThirdPartyReportExtractionTests
         """;
 
     /// <summary>
+    /// A Connexus total-loss report, the shape PCH audit originals print
+    /// (report 00085915): the total-loss title carries its category, the
+    /// repair schedule's "Repairable parts" and the salvage paragraph's
+    /// "repairable salvage" never name the report's outcome, and the salvage
+    /// paragraph states the category the title prints.
+    /// </summary>
+    private const string ConnexusTotalLossCatS = """
+        Mr Robert Cull                                                                      Date: 03/12/2026
+        Duck End Barn
+        Duck End                                                                       Our Ref: 00085915/GC
+        Dunmow                                                                        Your Ref: 588269 \ FUL11259SMT
+        Essex
+
+
+                                              Total Loss Report - Cat S
+        Dear Sirs,
+        Client/Insured: Mr Robert Cull
+
+            Vehicle: BMW X6 XDRIVE40D M SPORT AUTO                 Colour: Black                              Speedo: 105000      Miles
+           Reg No: F11RWC                Registered: Jun 2015          Type: 4 Door Coupe                      Trans: Automatic
+            Vin No: WBAKV420100H15075                MOT Exp:
+
+             Vehicle Value: £13,390.00              Repair Cost: £12,403.63 inc VAT         (92.63% of PAV)       Roadworthy: No
+
+        REPAIR SCHEDULE
+        New parts required:-Rear Bumper Cover
+        Repairable parts:-Repair Outer Rear Panel, Repair Inner Rear Panel, Repair Lower Tailgate
+
+        SALVAGE
+        We are not aware of any outstanding recovery charge nor have we been advised that any storage charges are
+        accruing. Under the current salvage categorisation matrix, within the scope of our inspection, we consider that
+        this is Category S, (Structural damage) and can be sold as repairable salvage. We suggest that the sale of the
+        salvage will realise in the order of £2,678.00.
+
+        Greg Cook
+        Connexus Vehicle Assessors
+        """;
+
+    /// <summary>
+    /// The Connexus total-loss report whose history records an earlier
+    /// Category S loss (report 00085991): the title and the salvage paragraph
+    /// say Cat N, and neither the comments' "Previous total loss" nor the
+    /// MIAFTR history's "Cat S" moves the reading.
+    /// </summary>
+    private const string ConnexusTotalLossCatN = """
+        Mr Shisir Shaki                                                                         Date: 07/12/2026
+        55 Greenslade Road
+        Barking                                                                              Our Ref: 00085991/PK
+        Essex                                                                                Your Ref: 588771 \ .
+
+
+                                                  Total Loss Report - Cat N
+        Dear Sirs,
+        Client/Insured: Mr Shisir Shaki
+
+            Vehicle: TOYOTA PRIUS T4 VVT-I CVT                         Colour: Black                               Speedo: 192000      Miles
+           Reg No: DX65EOE                Registered: Nov 2016            Type: 5 Door Hatchback                    Trans: CVT
+            Vin No: ZVW30-0417019                        MOT Exp:
+
+             Vehicle Value: £3,158.00                   Repair Cost: £5,189.26 inc VAT          (164.32% of PAV)       Roadworthy: No
+
+        ENGINEER'S COMMENTS
+        Previous total loss I have deducted £789.60 off valuation
+
+        VRM and VIN Category S Insurance Loss. Vehicle Structurally Damaged But Repairable-Insurer Decided Not to
+        repair TOYOTA PRIUS T4 24/10/2025
+
+        VEHICLE HISTORY CHECK
+        An entry exists on the MIAFTR register with a loss dated on 24/10/2025. Cat S Structural Damage - Not Stolen -
+        recorded on 24/10/2025.
+
+        REPAIR SCHEDULE
+        Repairable parts:-Repair R/R Side Panel
+
+        SALVAGE
+        We are not aware of any outstanding recovery charge nor have we been advised that any storage charges are
+        accruing. Under the current salvage categorisation matrix this would be Category 'N' meaning there was no apparent
+        structural damage evident within the scope of our inspection.
+
+        Phil Kendrick AQP CAE AMIMI
+        Connexus Vehicle Assessors
+        """;
+
+    /// <summary>
+    /// The Exclusive total-loss report (ET588259): the letterhead prints
+    /// "Exclusive Assessors" without "Vehicle", and the claim reference is
+    /// not an EHR one, so the bodyshop signature claims it. Its vehicle block
+    /// prints each cell as a label and value row, the shape a colonless
+    /// Speedo prints.
+    /// </summary>
+    private const string ExclusiveTotalLossCatN = """
+                                                       Exclusive Assessors
+                                                       Floor 2, St George's House, 56 Peter Street, Manchester M2 3NQ
+
+         Mrs Tasmin Fiddy                                                                                                    Date: 03/12/2026
+          2 Flint Cottage, Watton Road                                                                                      Our Ref: EVA-1330
+         Norwich                                                                                                             Your Ref: 588259
+
+
+                                                        TOTAL LOSS REPORT - Cat N
+
+        Dear Sirs,
+
+        Client: Mrs Tasmin Fiddy
+
+         Vehicle                      Volkswagen Touareg V6 R-Line TDI          Colour                         Black
+
+         Reg No                       VW02TAZ                                   Speedo                         117,467 miles
+
+         Registered                   Mar 2015                                  Type                           SUV
+
+         Vin No                       WVGZZZ7PZFD006567                         Trans                          automatic
+
+         Roadworthy                   No
+
+                 Vehicle Value                              Repair Cost                          % of PAV              Roadworthy
+
+                £10,834.00                            £8,666.93 inc VAT                            80%                      No
+
+        SALVAGE
+        We are not aware of any outstanding recovery charge nor have we been advised that any storage charges are accruing. Under the
+        current salvage categorisation matrix this would be Category 'N' meaning there was no apparent structural damage evident within
+        the scope of our inspection.
+
+        Jeff Parr CAE AMIMI
+        Exclusive Assessors
+        """;
+
+    /// <summary>
+    /// A repairable report whose body cites an earlier total-loss report: the
+    /// citation is mid-sentence, never a title line, so the anchored outcome
+    /// rule keeps the report's own verdict and no salvage category is read
+    /// from it.
+    /// </summary>
+    private const string EarlierTotalLossCitation = """
+
+        We note that this vehicle was previously recorded as a total loss and was the subject of
+        an earlier Total Loss Report dated 24/10/2025, a Category S salvage.
+        """;
+
+    /// <summary>
+    /// The photo sheet that follows a Connexus report in the same pack
+    /// (00085915): only image file names and the reference header, so it is
+    /// image evidence, never the report.
+    /// </summary>
+    private const string ConnexusPhotoSheet = """
+            Our Ref:   85915   Your Ref: 588269                     Page 1
+
+
+
+        PDFImage001.jpg                           PDFImage002.jpg
+
+
+
+        PDFImage003.jpg                           PDFImage004.jpg
+        """;
+
+    /// <summary>
+    /// The Audatex estimate export under Connexus's own letterhead (the
+    /// DX65EOE pack): it prints the estimate title and the Audatex system,
+    /// and the estimate signature denies it by that letterhead, so no widened
+    /// report title claims it either.
+    /// </summary>
+    private const string ConnexusAudatexEstimate = """
+        CONNEXUS VEHICLE ASSESSORS                                                                    Tel: 0845 6777067
+        780 MANDARIN COURT
+        WARRINGTON
+        CHESHIRE
+        WA1 1GG
+        engineer@connexus.co.uk
+        Assessment Number: PK005843                                                  Bodyshop Full Estimate Report
+        Version: connexus/2                                                                  Printed: 07/12/2026
+
+        This estimate has been produced using the Audatex System
+        """;
+
+    /// <summary>
+    /// The request letter itself (the LT63YFU pack): it names the Connexus
+    /// audit and asks for the original engineer's report, and no report
+    /// signature claims a letter.
+    /// </summary>
+    private const string ConnexusAuditRequest = """
+        To:   Collision Engineers Ltd
+        Date: 7th December 2026
+        From: Sam Barnes
+
+                       URGENT NEW INSTRUCTION (Connexus Audit Report)
+
+        Claim Number:    588609
+        Registration No: LT63YFU
+        Vehicle Driveable:     No
+        Hire Company:   Connexus Vehicle Solutions
+
+                               IMPORTANT NOTES
+
+        Audit Report needed – please find original engineers report
+        """;
+
+    /// <summary>
+    /// A cover letter under the assessor's own letterhead that awaits the
+    /// report: it prints the instruction heading and quotes the report's
+    /// title in prose and once as a line of its own, and is still not the
+    /// report.
+    /// </summary>
+    private const string ConnexusCoverLetter = """
+        URGENT NEW INSTRUCTION (Connexus Audit Report)
+
+        Claim Number:    588269
+        Registration No: F11RWC
+
+        We are instructed on this claim and we await the Total Loss Report
+        from the original engineer. The documents we hold are:
+
+        Total Loss Report - 588269
+
+        Please proceed and revert by return.
+
+        Greg Cook
+        Connexus Vehicle Assessors
+        """;
+
+    /// <summary>
     /// The Connexus cost narrative, wrapped mid-sentence exactly as the reader
     /// wraps it. The initial and the agreed labour are both printed and must
     /// both survive as separate amount roles.
@@ -235,6 +457,334 @@ public sealed partial class ThirdPartyReportExtractionTests
         Assert.Equal(ThirdPartyDocumentRole.EngineerReport, result.Selection.DocumentRole);
         Assert.Equal("Connexus Vehicle Assessors", result.Selection.Issuer.NormalizedValue);
         Assert.Equal(SourceCandidateDisposition.Usable, result.Selection.Issuer.Disposition);
+    }
+
+    [Fact]
+    public void AConnexusTotalLossReportIsSelectedFromItsOwnPrintedTitle()
+    {
+        var result = Read(ConnexusTotalLossCatS);
+
+        Assert.Equal(ThirdPartySelectionOutcome.Selected, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyReportFamily.Connexus, result.Selection.Family);
+        Assert.Equal(ThirdPartyDocumentRole.EngineerReport, result.Selection.DocumentRole);
+        Assert.Equal("Connexus Vehicle Assessors", result.Selection.Issuer.NormalizedValue);
+        Assert.Single(result.Selection.Matches);
+    }
+
+    [Fact]
+    public void TheExclusiveLetterheadWithoutVehicleNamesItsOwnIssuer()
+    {
+        var result = Read(ExclusiveTotalLossCatN);
+
+        // No EHR claim reference, so the bodyshop signature claims it alone.
+        // The issuer row records the family's own name; the printed
+        // letterhead, without "Vehicle", is its raw evidence.
+        Assert.Equal(ThirdPartySelectionOutcome.Selected, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyReportFamily.EvaBodyshop, result.Selection.Family);
+        Assert.Equal(ThirdPartyDocumentRole.EngineerReport, result.Selection.DocumentRole);
+        Assert.Equal("Exclusive Vehicle Assessors", result.Selection.Issuer.NormalizedValue);
+        Assert.Equal("Exclusive Assessors", result.Selection.Issuer.RawValue);
+        Assert.Single(result.Selection.Matches);
+    }
+
+    [Fact]
+    public void TheErehrClaimReferenceKeepsItsOwnFamilyOnATotalLossTitle()
+    {
+        var result = Read(ExclusiveTotalLossCatN.Replace(
+            "Your Ref: 588259", "Your Ref: EHR588259", StringComparison.Ordinal));
+
+        Assert.Equal(ThirdPartyReportFamily.ExclusiveErehr, result.Selection.Family);
+        Assert.Single(result.Selection.Matches);
+    }
+
+    [Theory]
+    [InlineData("Exclusive Vehicle Assessors")]
+    [InlineData("Exclusive Assessors")]
+    [InlineData("Exclusive VehicleAssessors")]
+    [InlineData("ExclusiveVehicle Assessors")]
+    public void TheExclusiveLetterheadSpacingIsLooseWithOrWithoutVehicle(string letterhead)
+    {
+        var result = Read(ExclusiveErehrHeader.Replace(
+            "Exclusive Vehicle Assessors", letterhead, StringComparison.Ordinal));
+
+        Assert.Equal(ThirdPartyReportFamily.ExclusiveErehr, result.Selection.Family);
+    }
+
+    /// <summary>
+    /// The annotated heading shapes the instance's own documents print: each
+    /// title with its dash-suffixed annotations is read whole, whatever
+    /// letters the annotations carry, and the report keeps its verdict and
+    /// its title's own salvage category.
+    /// </summary>
+    [Theory]
+    [InlineData("Amended Report")]
+    [InlineData("Supplementary Report")]
+    [InlineData("Cat N")]
+    [InlineData("Cat N - Supplementary Report")]
+    [InlineData("Cat N - Amended Report")]
+    [InlineData("Cat S - Amended Report")]
+    public void EveryAnnotatedNarrativeHeadingTheInstancePrintsIsRead(string annotation)
+    {
+        var heading = annotation is "Amended Report"
+            ? "REPAIRABLE REPORT - " + annotation
+            : annotation is "Supplementary Report"
+                ? "Engineer Repairable Report - " + annotation
+                : "TOTAL LOSS REPORT - " + annotation;
+        var text = ConnexusTotalLossCatS.Replace(
+            "Total Loss Report - Cat S", heading, StringComparison.Ordinal);
+        // The salvage paragraph's own category worded away, the title is the
+        // category's only reader.
+        var titleOnly = text.Replace(
+            "this is Category S, (Structural damage) and can be sold as repairable salvage",
+            "this is recorded in the report's title and can be sold as repairable salvage",
+            StringComparison.Ordinal);
+
+        var result = Read(text);
+
+        Assert.Equal(ThirdPartyReportFamily.Connexus, result.Selection.Family);
+        // A total-loss title carries its category; a repairable title names
+        // its own outcome.
+        Assert.Equal(
+            annotation.StartsWith("Cat", StringComparison.Ordinal) ? "total_loss" : "repairable",
+            Cells(text).Outcome);
+        // The title's own category with its revision suffix; a repairable
+        // title carries none.
+        var expectedTitleCategory = annotation switch
+        {
+            "Cat N" or "Cat N - Supplementary Report" or "Cat N - Amended Report" => "N",
+            "Cat S - Amended Report" => "S",
+            _ => null
+        };
+        Assert.Equal(
+            expectedTitleCategory,
+            Value(Read(titleOnly), ThirdPartyReportFields.SalvageCategory, string.Empty));
+    }
+
+    [Fact]
+    public void ATitleCategoryThatConflictsWithTheSalvageParagraphIsFlagged()
+    {
+        // The double-annotated title carries its own category; when the
+        // salvage paragraph prints a different one, both stay on the record
+        // as a conflict rather than one silently winning.
+        var text = ConnexusTotalLossCatS.Replace(
+            "Total Loss Report - Cat S",
+            "TOTAL LOSS REPORT - Cat N - Supplementary Report",
+            StringComparison.Ordinal);
+
+        var rows = Read(text).Candidates
+            .Where(row => row.Field == ThirdPartyReportFields.SalvageCategory)
+            .ToArray();
+
+        Assert.Equal(2, rows.Length);
+        Assert.All(rows, row => Assert.Equal(SourceCandidateDisposition.Conflicting, row.Disposition));
+        Assert.Collection(
+            rows.Select(row => row.NormalizedValue).Order(),
+            value => Assert.Equal("N", value),
+            value => Assert.Equal("S", value));
+    }
+
+    [Fact]
+    public void APhotoSheetThatFollowsTheReportIsNotOne()
+    {
+        var result = Read(ConnexusPhotoSheet);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NonReportDocumentRole, result.Selection.Reason);
+        Assert.Equal(ThirdPartyDocumentRole.ImageEvidence, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void AnAudatexEstimateUnderTheReportLetterheadIsNotAReport()
+    {
+        var result = Read(ConnexusAudatexEstimate);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NoDocumentSignature, result.Selection.Reason);
+        Assert.Null(result.Candidate);
+        Assert.False(ThirdPartyReportAnalysis.IsRecordable(result));
+    }
+
+    [Fact]
+    public void TheRequestLetterItselfIsNotAReport()
+    {
+        var result = Read(ConnexusAuditRequest);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NoDocumentSignature, result.Selection.Reason);
+        Assert.Null(result.Candidate);
+        Assert.False(ThirdPartyReportAnalysis.IsRecordable(result));
+    }
+
+    [Fact]
+    public void ACoverLetterAwaitingTheReportIsNotOne()
+    {
+        var result = Read(ConnexusCoverLetter);
+
+        // The title is quoted in prose and once as a line of its own, but the
+        // letter prints the instruction heading, and a document that only
+        // quotes the report's title is not the report.
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NoDocumentSignature, result.Selection.Reason);
+        Assert.Null(result.Candidate);
+        Assert.False(ThirdPartyReportAnalysis.IsRecordable(result));
+    }
+
+    [Fact]
+    public void ATitleMentionedInProseIsNotAReportHeading()
+    {
+        var result = Read("""
+            Please find the Engineer Repairable Report enclosed with this letter,
+            and the Total Loss Report to follow.
+
+            Connexus Vehicle Assessors
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NoDocumentSignature, result.Selection.Reason);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void AReportCarryingAppendedPhotographFileNamesStaysTheReport()
+    {
+        var result = Read(ExclusiveTotalLossCatN + """
+
+            IMG_0001.jpg
+            IMG_0002.jpg
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.Selected, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyReportFamily.EvaBodyshop, result.Selection.Family);
+        Assert.Single(result.Selection.Matches);
+        Assert.NotNull(result.Candidate);
+    }
+
+    [Fact]
+    public void AReportWithAnEmbeddedFeeInvoiceStaysTheReport()
+    {
+        var result = Read(ExclusiveTotalLossCatN + """
+
+            INVOICE
+            Total Due £866.72
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.Selected, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyReportFamily.EvaBodyshop, result.Selection.Family);
+        Assert.Single(result.Selection.Matches);
+    }
+
+    [Fact]
+    public void ACompanionSheetThatMentionsTheReportInProseKeepsItsOwnRole()
+    {
+        // The photo sheet mentions the report it belongs to; only an actual
+        // report heading suppresses the companion roles, so the sheet stays
+        // image evidence.
+        var result = Read("""
+            IMG_0001.jpg
+            IMG_0002.jpg
+            Photos for the Total Loss Report
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NonReportDocumentRole, result.Selection.Reason);
+        Assert.Equal(ThirdPartyDocumentRole.ImageEvidence, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void AnInvoiceThatMentionsTheReportInProseKeepsItsOwnRole()
+    {
+        var result = Read("""
+            INVOICE
+            Total Due £125.00
+            Fee for Total Loss Report
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NonReportDocumentRole, result.Selection.Reason);
+        Assert.Equal(ThirdPartyDocumentRole.Invoice, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void TheShortExclusiveLetterheadAloneStaysEligibleForCompanionRoles()
+    {
+        // A photo sheet under the short letterhead is not a report: the
+        // letterhead without "Vehicle" names no issuer until a report heading
+        // stands under it.
+        var result = Read("""
+            Exclusive Assessors
+            IMG_0001.jpg
+            IMG_0002.jpg
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyDocumentRole.ImageEvidence, result.Selection.DocumentRole);
+    }
+
+    [Fact]
+    public void AnInvoiceThatListsTheReportTitleAsALineKeepsItsOwnRole()
+    {
+        // The invoice lists the report as a line of its own, but no narrative
+        // issuer stands behind the title: the suppression needs both, so the
+        // invoice keeps its role.
+        var result = Read("""
+            INVOICE
+            Description
+            Total Loss Report
+            Total Due £125.00
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartySelectionReason.NonReportDocumentRole, result.Selection.Reason);
+        Assert.Equal(ThirdPartyDocumentRole.Invoice, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void APhotoSheetCaptionedWithTheReportTitleKeepsItsOwnRole()
+    {
+        var result = Read("""
+            Total Loss Report
+            IMG_0001.jpg
+            IMG_0002.jpg
+            """);
+
+        Assert.Equal(ThirdPartySelectionOutcome.NotApplicable, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyDocumentRole.ImageEvidence, result.Selection.DocumentRole);
+        Assert.Null(result.Candidate);
+    }
+
+    [Fact]
+    public void AReportThatQuotesTheInstructionWordsInProseStaysAReport()
+    {
+        var text = ConnexusTotalLossCatS + """
+
+            We received an urgent new instruction from the principal on 02 December 2026 and
+            attended the same day.
+            """;
+        var result = Read(text);
+
+        // The denial is the printed instruction heading on a line of its own;
+        // a report that quotes the words in prose keeps its family.
+        Assert.Equal(ThirdPartySelectionOutcome.Selected, result.Selection.Outcome);
+        Assert.Equal(ThirdPartyReportFamily.Connexus, result.Selection.Family);
+        Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    [Fact]
+    public void ARepairableReportThatCitesAnEarlierTotalLossReportKeepsItsOwnTitle()
+    {
+        var result = Read(ConnexusHeader + EarlierTotalLossCitation);
+
+        var outcome = Row(result, ThirdPartyReportFields.Outcome, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, outcome!.Disposition);
+        Assert.Equal("Repairable", outcome.NormalizedValue);
+        Assert.Equal(
+            SourceCandidateDisposition.Missing,
+            Row(result, ThirdPartyReportFields.SalvageCategory, string.Empty)!.Disposition);
     }
 
     [Fact]
@@ -727,6 +1277,9 @@ public sealed partial class ThirdPartyReportExtractionTests
     [Theory]
     [InlineData(nameof(ConnexusHeader))]
     [InlineData(nameof(ConnexusCosts))]
+    [InlineData(nameof(ConnexusTotalLossCatS))]
+    [InlineData(nameof(ConnexusTotalLossCatN))]
+    [InlineData(nameof(ExclusiveTotalLossCatN))]
     [InlineData(nameof(MontgomeryCosts))]
     [InlineData(nameof(LairdSupplement))]
     [InlineData(nameof(LairdTotalLoss))]
@@ -945,6 +1498,9 @@ public sealed partial class ThirdPartyReportExtractionTests
     {
         nameof(ConnexusHeader) => ConnexusHeader,
         nameof(ConnexusCosts) => ConnexusHeader + "\n" + ConnexusCosts,
+        nameof(ConnexusTotalLossCatS) => ConnexusTotalLossCatS,
+        nameof(ConnexusTotalLossCatN) => ConnexusTotalLossCatN,
+        nameof(ExclusiveTotalLossCatN) => ExclusiveTotalLossCatN,
         nameof(MontgomeryCosts) => MontgomeryCosts,
         nameof(LairdSupplement) => LairdSupplement,
         nameof(LairdTotalLoss) => LairdTotalLoss,

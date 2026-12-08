@@ -17,6 +17,14 @@ Pegasus is Collision Engineers' case-management and reporting application.
 - Subtract before you add: the simplest correct design, reusing the existing
   owner. A new doc, term, feature flag, skill, cache, edit-authority concept
   or plan names the one it replaces, or shows that none exists.
+- Shared functions (registration, vehicle lookup, MOT mileage, money,
+  phone numbers, `.doc` and `.msg` reading, the WhatsApp reader and its JSON)
+  also live in the
+  [collision-packages](https://github.com/collisionengineers/collision-packages)
+  repository. Before changing one, decide whether the change belongs to the
+  package or to Pegasus:
+  [shared packages](docs/architecture.md#shared-packages) lists what each
+  package does, which ones Pegasus uses and where a change goes.
 - Efficiency needs a number: build only to bring a page under its
   [budget](docs/engineering.md#page-budgets) or save 100 ms at p95, shown
   before and after in the PR.
@@ -54,6 +62,11 @@ Policy: [engineering](docs/engineering.md#verification). Commands:
 - A verified defect becomes one issue per defect group through
   `record-issue`; a finding that is a choice is a question, and one that fits
   an existing plan joins it.
+- A check that can only be made later (a Query Store after window, a
+  reading after a day of use, a live check due on a date) is not left as a
+  sentence to remember: the agent offers to set up an automated job for it,
+  scheduled for when it is due, within the boundaries below, and notes the
+  job on the issue that owes the check.
 
 ## Boundaries
 
@@ -76,8 +89,12 @@ Policy: [engineering](docs/engineering.md#verification). Commands:
 
 `main` is the live deployment and moves only after a release's full smoke,
 or by the promotion-only route. `dev` is what the test instance runs; a
-change is vetted there and released to `main` as a Semantic Version, and a
-fix is a PATCH of `dev`'s tip ([details](docs/engineering.md#branches-and-releases)).
+change is vetted there and released to `main` as a Semantic Version: PATCH
+when every change is a bug fix, MINOR for any release that adds or changes
+behaviour or has a migration (destructive or not; its class is in the release
+record), and MAJOR only when the operator names a new generation of Pegasus.
+The release script never proposes MAJOR; a fix is a PATCH of `dev`'s tip
+([details](docs/engineering.md#branches-and-releases)).
 Agents do not merge pull requests, close issues, push to `dev` or `main`,
 force-push or rebase unless the operator says so for that case; the
 rulesets' one bypass is the operator's account, so this rule is procedural.

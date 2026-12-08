@@ -500,6 +500,28 @@ public sealed class EfContactDirectoryAdministration(
 
     private static PrincipalAdministrationDetails ToPrincipalChoice(PrincipalEntity item) => new(item.Organization.Name, new(item.Id, item.OrganizationId, item.Code, item.SequenceLineageId, item.PredecessorId, item.SuccessorId, item.IsActive, item.Version, 0, PrincipalInspectionModePolicy.Parse(item.InspectionMode), EfOrganizationAdministration.ReadReportSending(item.ReportSendingRulesJson), SendFromMailbox: item.SendFromMailbox, ReportImages: item.ReportImages));
     private static string ToCode(ContactRole role) => role switch { ContactRole.Principal => "principal", ContactRole.ClaimSource => "claim_source", ContactRole.Repairer => "repairer", _ => throw new ArgumentOutOfRangeException(nameof(role)) };
-    private static ContactRole ParseRole(string role) => role switch { "principal" => ContactRole.Principal, "claim_source" => ContactRole.ClaimSource, "repairer" => ContactRole.Repairer, _ => throw new InvalidOperationException("The contact role is invalid.") };
+    internal static ContactRole ParseRole(string role) => role switch { "principal" => ContactRole.Principal, "claim_source" => ContactRole.ClaimSource, "repairer" => ContactRole.Repairer, _ => throw new InvalidOperationException("The contact role is invalid.") };
+
+    /// <summary>
+    /// The one way a contact's address reads as a line: its address, then its
+    /// postcode unless the address already ends with it. Empty when the
+    /// contact holds neither.
+    /// </summary>
+    internal static string FullAddress(string? address, string? postcode)
+    {
+        var street = address?.Trim();
+        var code = postcode?.Trim();
+        if (!string.IsNullOrEmpty(street) && !string.IsNullOrEmpty(code)
+            && street.EndsWith(code, StringComparison.OrdinalIgnoreCase))
+        {
+            code = null;
+        }
+
+        var parts = new[] { street, code }
+            .Where(part => !string.IsNullOrWhiteSpace(part))
+            .Select(part => part!)
+            .ToArray();
+        return parts.Length == 0 ? string.Empty : string.Join(", ", parts);
+    }
     private static bool IsRetryable(Exception error) => error is ContactDirectoryException { Error: ContactDirectoryError.StaleVersion or ContactDirectoryError.DuplicateOrganizationName or ContactDirectoryError.DuplicatePrincipalCode } || error is SqlException { Number: 1205 or 2601 or 2627 } || error.InnerException is not null && IsRetryable(error.InnerException);
 }

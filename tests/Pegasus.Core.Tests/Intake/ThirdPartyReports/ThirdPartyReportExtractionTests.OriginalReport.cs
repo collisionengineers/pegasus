@@ -100,6 +100,259 @@ public sealed partial class ThirdPartyReportExtractionTests
     }
 
     [Fact]
+    public void AConnexusTotalLossReportFillsEveryOriginalReportCell()
+    {
+        var reading = Cells(ConnexusTotalLossCatS);
+
+        Assert.Equal("Connexus Vehicle Assessors", reading.Assessor);
+        Assert.Equal("2026-12-03", reading.ReportDate);
+        Assert.Equal("unroadworthy", reading.Roadworthiness);
+        Assert.Equal("total_loss", reading.Outcome);
+        Assert.False(reading.OutcomeUnreadable);
+    }
+
+    [Fact]
+    public void TheTotalLossTitleCarriesItsSalvageCategory()
+    {
+        // The salvage paragraph's own category worded away, the title alone
+        // carries it, and the row keeps the title's printed words.
+        var result = Read(ConnexusTotalLossCatS.Replace(
+            "this is Category S, (Structural damage) and can be sold as repairable salvage",
+            "this is recorded in the report's title and can be sold as repairable salvage",
+            StringComparison.Ordinal));
+        var row = Row(result, ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("S", row.NormalizedValue);
+        Assert.Equal("Total Loss Report - Cat S", row.RawValue);
+    }
+
+    [Fact]
+    public void AReportWhoseHistoryRecordsAnEarlierCategoryKeepsTheCurrentOne()
+    {
+        var result = Read(ConnexusTotalLossCatN);
+
+        Assert.Equal("total_loss", Cells(ConnexusTotalLossCatN).Outcome);
+        Assert.Equal("N", Value(result, ThirdPartyReportFields.SalvageCategory, string.Empty));
+    }
+
+    [Fact]
+    public void AHistoryThatQuotesTheMatrixSentenceForTheOldCategoryDoesNotConflict()
+    {
+        // The vehicle history quotes the salvage paragraph's own sentence for
+        // the earlier Category S loss, before the SALVAGE section states the
+        // current one: the sentence is read only where the report states it.
+        var text = ConnexusTotalLossCatN.Replace(
+            "An entry exists on the MIAFTR register with a loss dated on 24/10/2025. Cat S Structural Damage - Not Stolen -",
+            "The previous engineer recorded, under the salvage categorisation matrix, that this was Category S.",
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+        Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    /// <summary>
+    /// The pch5 fixture's SALVAGE paragraph, as the salvage tests replace it
+    /// with the shapes they prove.
+    /// </summary>
+    private const string SalvageParagraph = """
+        SALVAGE
+        We are not aware of any outstanding recovery charge nor have we been advised that any storage charges are
+        accruing. Under the current salvage categorisation matrix this would be Category 'N' meaning there was no apparent
+        structural damage evident within the scope of our inspection.
+        """;
+
+    [Fact]
+    public void AHistoryPrintedStraightAfterTheSalvageSectionDoesNotConflict()
+    {
+        // The salvage paragraph is absent and a history section that quotes
+        // the matrix sentence follows straight after the SALVAGE heading: the
+        // section boundary ends the salvage paragraph there, and the title's
+        // own category stands.
+        var text = ConnexusTotalLossCatN.Replace(
+            SalvageParagraph,
+            """
+            SALVAGE
+            No assessment made.
+            VEHICLE HISTORY
+            Under the previous salvage categorisation matrix this was Category S.
+            """,
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+        Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    /// <summary>
+    /// The shapes the instance's reports print, each with the title's own
+    /// category worded away so the paragraph is the category's only reader:
+    /// the matrix sentence starts on the first line after the SALVAGE heading
+    /// (30 of 52) or wraps onto the second (22 of 52), and the wrap may fall
+    /// inside the matched phrase itself. An ordinary lowercase continuation
+    /// line is not a heading, so the paragraph keeps it.
+    /// </summary>
+    [Theory]
+    [InlineData("first line")]
+    [InlineData("wrapped line")]
+    [InlineData("phrase wrap")]
+    public void TheSalvageParagraphReadsBothPrintedShapes(string shape)
+    {
+        var body = shape switch
+        {
+            "first line" => """
+                Under the current salvage categorisation matrix this would be Category 'N' meaning there was no
+                apparent structural damage evident within the scope of our inspection.
+                """,
+            "wrapped line" => """
+                Under the current
+                salvage categorisation matrix this would be Category 'N' meaning there was no
+                apparent structural damage evident within the scope of our inspection.
+                """,
+            _ => """
+                Under the current salvage
+                categorisation matrix this would be Category 'N' meaning there was no
+                apparent structural damage evident within the scope of our inspection.
+                """
+        };
+        var text = ConnexusTotalLossCatN
+            .Replace("Total Loss Report - Cat N", "Total Loss Report", StringComparison.Ordinal)
+            .Replace(SalvageParagraph, "SALVAGE\n" + body, StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+    }
+
+    [Fact]
+    public void ABreakInsideTheMatchedPhraseIsNotCrossed()
+    {
+        // A blank line breaks the paragraph inside the matched phrase itself:
+        // the phrase does not cross it, so the title's category stands without
+        // a false conflict against an unread one.
+        var text = ConnexusTotalLossCatN.Replace(
+            SalvageParagraph,
+            """
+            SALVAGE
+            Under the current salvage categorisation
+
+            matrix this would be Category 'S'.
+            """,
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+    }
+
+    [Fact]
+    public void APaddedSalvageLineWithNoSentenceReadsNoCategoryWithoutBacktracking()
+    {
+        // "salvage" followed by a run of padding spaces and no matrix
+        // sentence: the wrap is one character per repetition, so the failed
+        // match is linear however the text is padded, and nothing is read.
+        var text = ConnexusTotalLossCatN
+            .Replace("Total Loss Report - Cat N", "Total Loss Report", StringComparison.Ordinal)
+            .Replace(
+                SalvageParagraph,
+                "SALVAGE\nthe salvage" + new string(' ', 200) + "value is low.",
+                StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Missing, row!.Disposition);
+    }
+
+    [Fact]
+    public void TheSalvageSentenceStopsAtAFooterLine()
+    {
+        // A page footer interrupts the sentence before its category: the
+        // paragraph ends there, so the title's category stands alone rather
+        // than conflicting with an unread one.
+        var text = ConnexusTotalLossCatN.Replace(
+            SalvageParagraph,
+            """
+            SALVAGE
+            Under the current salvage categorisation matrix
+            Page: 2
+            this would be Category 'S'.
+            """,
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+    }
+
+    [Fact]
+    public void TheSalvageSentenceStopsAtABlankLine()
+    {
+        // A blank line breaks the paragraph before its category: the sentence
+        // does not continue past it.
+        var text = ConnexusTotalLossCatN.Replace(
+            SalvageParagraph,
+            """
+            SALVAGE
+            Under the current salvage categorisation matrix
+
+            this would be Category 'S'.
+            """,
+            StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("N", row.NormalizedValue);
+    }
+
+    [Fact]
+    public void TheSalvageParagraphCarriesTheCategoryWhenTheTitleDoesNot()
+    {
+        // The title's own category annotation worded away, the SALVAGE
+        // paragraph alone states it.
+        var text = ConnexusTotalLossCatS.Replace(
+            "Total Loss Report - Cat S", "Total Loss Report", StringComparison.Ordinal);
+
+        var row = Row(Read(text), ThirdPartyReportFields.SalvageCategory, string.Empty);
+
+        Assert.Equal(SourceCandidateDisposition.Usable, row!.Disposition);
+        Assert.Equal("S", row.NormalizedValue);
+        Assert.Equal("total_loss", Cells(text).Outcome);
+    }
+
+    [Fact]
+    public void TheExclusiveTotalLossReportFillsItsCellsAndCategory()
+    {
+        var reading = Cells(ExclusiveTotalLossCatN);
+
+        // The assessor cell records the family's own issuer name; the
+        // letterhead without "Vehicle" is the raw evidence beside it.
+        Assert.Equal("Exclusive Vehicle Assessors", reading.Assessor);
+        Assert.Equal("2026-12-03", reading.ReportDate);
+        Assert.Equal("total_loss", reading.Outcome);
+        Assert.Equal(
+            "N",
+            Value(Read(ExclusiveTotalLossCatN), ThirdPartyReportFields.SalvageCategory, string.Empty));
+    }
+
+    [Fact]
+    public void ARepairableReportCitingAnEarlierTotalLossReportStaysRepairable()
+    {
+        var reading = Cells(ConnexusHeader + EarlierTotalLossCitation);
+
+        Assert.Equal("repairable", reading.Outcome);
+        Assert.False(reading.OutcomeUnreadable);
+    }
+
+    [Fact]
     public void TheExclusiveNarrativeFillsEveryOriginalReportCell()
     {
         var reading = Cells(ExclusiveErehrHeader);
@@ -243,6 +496,7 @@ public sealed partial class ThirdPartyReportExtractionTests
 
         Assert.Equal(46954L, reading.Mileage);
         Assert.Equal("miles", reading.MileageUnit);
+        Assert.Equal("LD71JHJ", reading.Registration);
     }
 
     [Fact]

@@ -18,7 +18,8 @@ public enum ThirdPartyReportFamily
     Laird,
     Montgomery,
     SPrint,
-    JohnRBell
+    JohnRBell,
+    Audaglass
 }
 
 /// <summary>
@@ -110,7 +111,9 @@ public sealed record ThirdPartyDocumentSignature(
     ThirdPartyDocumentRole Role,
     string IssuerPattern,
     IReadOnlyList<string> Required,
-    IReadOnlyList<string> Negative);
+    IReadOnlyList<string> Negative,
+    IReadOnlyList<string>? RequiredHeadings = null,
+    IReadOnlyList<string>? NegativeHeadings = null);
 
 /// <summary>One signature that matched, with the page its issuer evidence sits on.</summary>
 public sealed record ThirdPartyDocumentSignatureMatch(
@@ -184,6 +187,12 @@ internal sealed record ThirdPartySourcePage(
     /// </summary>
     internal static string Flatten(string text) => Whitespace.Replace(Normalize(text), " ");
 
+    /// <summary>
+    /// One document's text with the same normalisation and its line breaks
+    /// kept, so a required heading is matched as the line it prints on.
+    /// </summary>
+    internal static string NormalizeLines(string text) => Normalize(text);
+
     private static string Normalize(string text) => text
         .Replace("\r\n", "\n", StringComparison.Ordinal)
         .Replace('\r', '\n')
@@ -200,7 +209,7 @@ internal sealed record ThirdPartySourcePage(
 public static class ThirdPartyReportProfiles
 {
     /// <summary>Versioned with the signature table; recorded on every candidate.</summary>
-    public const string ProfileVersion = "third-party-report-profiles/4";
+    public const string ProfileVersion = "third-party-report-profiles/11";
 
     /// <summary>The document role recorded on a selected report's candidates.</summary>
     public const string ReportDocumentRole = "third-party-engineer-report";
@@ -220,10 +229,59 @@ public static class ThirdPartyReportProfiles
     /// <summary>Laird's own report signature.</summary>
     internal const string LairdSignatureKey = "laird/2";
 
-    private const string ExclusiveIssuer = @"Exclusive\s*Vehicle\s*Assessors";
+    /// <summary>
+    /// Exclusive's letterhead, with or without "Vehicle": the firm prints both
+    /// "Exclusive Vehicle Assessors" and "Exclusive Assessors". The spacing
+    /// inside the letterhead is loose either way, as it was before the short
+    /// form was accepted.
+    /// </summary>
+    private const string ExclusiveIssuer = @"Exclusive\s*(?:Vehicle\s*)?Assessors";
     private const string ConnexusIssuer = @"Connexus\s*Vehicle\s*Assessors";
+    private const string AudaglassIssuer = @"AUDAGLASS\s+ENGINEERING\s+LTD";
     private const string ErehrClaimReference = @"Your\s+Ref\s*:?\s*(?:ER)?EHR\s*\d{4,}";
     private const string RepairableReportTitle = @"REPAIRABLE\s+REPORT";
+
+    /// <summary>
+    /// The total-loss narrative title, with its dash-suffixed category
+    /// annotation ("Total Loss Report - Cat S"). A PCH audit's original
+    /// report prints it where a repairable report prints its own title.
+    /// </summary>
+    private const string TotalLossReportTitle = @"Total\s+Loss\s+Report";
+
+    /// <summary>
+    /// The narrative report titles, required as printed headings on a line of
+    /// their own, with their dash-suffixed annotations ("- Amended Report",
+    /// "- Cat S"): a document that only mentions a title in prose — a cover
+    /// letter awaiting the report, an instruction quoting it — is not the
+    /// report itself. Matched against the line-preserving document text, not
+    /// the flattened form, so a heading line is told apart from a mention.
+    /// </summary>
+    private const string NarrativeReportTitleHeading =
+        "^[ \\t]*(?:(?:Engineer\\s+Repairable\\s+Report|" + RepairableReportTitle + "|"
+        + TotalLossReportTitle + ")(?:[ \\t]*-[ \\t]*[^\\n]*)?)[ \\t]*$";
+
+    /// <summary>
+    /// The heading an instruction letter prints when it commissions the work:
+    /// on a line of its own, alone or with its parenthesised commissioning
+    /// party ("URGENT NEW INSTRUCTION (Connexus Audit Report)",
+    /// "URGENT NEW INSTRUCTION (Total Claims Solutions)"). A letter that
+    /// awaits or encloses a report is not the report however the report's
+    /// title is quoted, and the letter prints this heading of its own; a
+    /// report whose body quotes the words in prose keeps them.
+    /// </summary>
+    private const string InstructionLetterHeading =
+        "^[ \\t]*URGENT\\s+NEW\\s+INSTRUCTION(?:[ \\t]*\\([^)\\n]*\\))?[ \\t]*$";
+
+    /// <summary>
+    /// An actual narrative report: one of the narrative issuers' letterheads
+    /// somewhere in the document, and a narrative report title printed as a
+    /// heading line. The companion roles are denied this and only this, so a
+    /// stand-alone companion that mentions a report, or prints its title as a
+    /// line of its own without the issuer behind it, keeps its own role.
+    /// </summary>
+    private const string NarrativeReportAndTitleHeading =
+        @"(?s)\A(?=.*(?:" + ConnexusIssuer + @"|" + ExclusiveIssuer + @"))(?=.*"
+        + NarrativeReportTitleHeading + ")";
 
     /// <summary>
     /// The printed heading that distinguishes a Laird supplement from a full
@@ -246,18 +304,24 @@ public static class ThirdPartyReportProfiles
         // not the bare word.
         new("connexus/1", "1", "Connexus Vehicle Assessors", ThirdPartyReportFamily.Connexus,
             ThirdPartyDocumentRole.EngineerReport, ConnexusIssuer,
-            [@"Engineer\s+Repairable\s+Report"], []),
+            [], [],
+            RequiredHeadings: [NarrativeReportTitleHeading],
+            NegativeHeadings: [InstructionLetterHeading]),
 
         // Exclusive issues both the EREHR-referenced reports and the bodyshop
         // reports; the printed claim-reference role is the only proved
         // difference, so it is required by one and denied to the other.
         new("exclusive-erehr/1", "1", "Exclusive Vehicle Assessors", ThirdPartyReportFamily.ExclusiveErehr,
             ThirdPartyDocumentRole.EngineerReport, ExclusiveIssuer,
-            [RepairableReportTitle, ErehrClaimReference], [ConnexusIssuer]),
+            [ErehrClaimReference], [ConnexusIssuer],
+            RequiredHeadings: [NarrativeReportTitleHeading],
+            NegativeHeadings: [InstructionLetterHeading]),
 
         new("eva-bodyshop/1", "1", "Exclusive Vehicle Assessors", ThirdPartyReportFamily.EvaBodyshop,
             ThirdPartyDocumentRole.EngineerReport, ExclusiveIssuer,
-            [RepairableReportTitle], [ErehrClaimReference, ConnexusIssuer]),
+            [], [ErehrClaimReference, ConnexusIssuer],
+            RequiredHeadings: [NarrativeReportTitleHeading],
+            NegativeHeadings: [InstructionLetterHeading]),
 
         // Laird's footer domain is its issuer evidence: the vehicle-history PDF
         // names "Laird Assessors" as a dealer without being a Laird report.
@@ -281,25 +345,47 @@ public static class ThirdPartyReportProfiles
             ThirdPartyDocumentRole.EngineerReport, @"John\s*R\.?\s*Bell",
             [@"(?:Engineer'?s?\s+Report|Repairable\s+Report|Assessment\s+Report)", @"(?:MY\s+REF|CLAIM\s+NO)"], []),
 
+        // Audaglass Engineering reports generated in GtEstimate Web. Plain
+        // estimate exports share the GtEstimate footer and Vehicle Details
+        // block without the engineer report heading, Claim Summary,
+        // Repair&Vehicle Details or Audaglass issuer.
+        new("audaglass/1", "1", "Audaglass Engineering Ltd", ThirdPartyReportFamily.Audaglass,
+            ThirdPartyDocumentRole.EngineerReport, AudaglassIssuer,
+            [
+                @"Engineer\s+Report(?:\s+w/o\s+Images)?",
+                @"Claim\s+Summary",
+                @"Estimate\s+Details",
+                @"Repair&Vehicle\s+Details",
+                @"Vehicle\s+Details",
+                @"GtEstimate\s+Web"
+            ], []),
+
         // Negative roles. Each is routed to its own existing owner and emits no
-        // report verdict. The negatives are the overlaps the corpus proves:
-        // engineer reports mention Audatex and carry a "vehicle history check"
-        // section, and two report families embed their own fee invoice.
+        // report verdict. The flat negatives are the overlaps the corpus
+        // proves: engineer reports mention Audatex and carry a "vehicle history
+        // check" section, and two report families embed their own fee invoice.
+        // A narrative report title denies these roles as a printed heading
+        // (NegativeHeadings), so an actual report is never claimed as a
+        // companion, while a stand-alone companion that merely mentions a
+        // report in prose keeps its own role.
         new("audatex-estimate/1", "1", null, null,
             ThirdPartyDocumentRole.Estimate, @"Full\s+Estimate\s+Report",
-            [@"Audatex"], [RepairableReportTitle, @"Vehicle\s*Assessors", @"laird-assessors\.com"]),
+            [@"Audatex"], [@"Vehicle\s*Assessors", @"laird-assessors\.com"],
+            NegativeHeadings: [NarrativeReportAndTitleHeading]),
 
         new("motorcheck-vehicle-history/1", "1", null, null,
             ThirdPartyDocumentRole.VehicleHistory, @"Vehicle\s+History\s+Check",
-            [@"Major\s+issues", @"Minor\s+issues"], [@"Vehicle\s*Assessors", RepairableReportTitle]),
+            [@"Major\s+issues", @"Minor\s+issues"], [@"Vehicle\s*Assessors"],
+            NegativeHeadings: [NarrativeReportAndTitleHeading]),
 
         new("invoice/1", "1", null, null,
             ThirdPartyDocumentRole.Invoice, @"INVOICE",
             [@"(?:Total|Amount)\s+Due"],
             [
-                RepairableReportTitle, @"Vehicle\s*Assessors", @"laird-assessors\.com",
+                @"Vehicle\s*Assessors", @"laird-assessors\.com",
                 @"Automotive\s+Claims\s+Assessors", @"Montgomery\s*Assessors"
-            ]),
+            ],
+            NegativeHeadings: [NarrativeReportAndTitleHeading]),
 
         // The Laird domain and the Supplementary heading are denied here for
         // the same reason the invoice signature denies them: a report that
@@ -311,11 +397,13 @@ public static class ThirdPartyReportProfiles
             ThirdPartyDocumentRole.ImageEvidence, @"\.(?:jpe?g|png)\b",
             [],
             [
-                RepairableReportTitle, @"Vehicle\s*Assessors", @"Assessment\s+Report",
+                @"Vehicle\s*Assessors", @"Assessment\s+Report",
                 @"Full\s+Estimate\s+Report", @"Vehicle\s+History\s+Check",
                 @"Consulting\s+Motor\s+Engineers", @"Automotive\s+Claims\s+Assessors",
-                @"laird-assessors\.com", SupplementaryReportTitle
-            ]),
+                @"laird-assessors\.com", SupplementaryReportTitle,
+                AudaglassIssuer
+            ],
+            NegativeHeadings: [NarrativeReportAndTitleHeading]),
 
         // Tractable's PDF never prints its own name (its logo is an image),
         // so the layout is the evidence: the preliminary AI estimate or quote
@@ -328,6 +416,24 @@ public static class ThirdPartyReportProfiles
 
     private static readonly CompiledSignature[] Compiled =
         [.. SignatureTable.Select(CompiledSignature.Compile)];
+
+    // Recognising an Audaglass report changes no filed type (operator ruling
+    // on the mileage plan, D31), so filing reads the table as it stood before
+    // that family: its own signature does not count, and the photo sheet
+    // signature does not deny its issuer.
+    private static readonly CompiledSignature[] FilingCompiled =
+    [
+        .. SignatureTable
+            .Where(signature => signature.Family != ThirdPartyReportFamily.Audaglass)
+            .Select(signature => string.Equals(signature.Key, ImageEvidenceSignatureKey, StringComparison.Ordinal)
+                ? signature with
+                {
+                    Negative = [.. signature.Negative.Where(negative =>
+                        !string.Equals(negative, AudaglassIssuer, StringComparison.Ordinal))]
+                }
+                : signature)
+            .Select(CompiledSignature.Compile)
+    ];
 
     private static readonly string[] KnownIssuerList =
         SignatureTable
@@ -373,9 +479,10 @@ public static class ThirdPartyReportProfiles
         }
 
         var document = Document(pages);
+        var lines = LinesDocument(pages);
         return Compiled.Any(candidate =>
             candidate.Signature.Role is not (ThirdPartyDocumentRole.ImageEvidence or ThirdPartyDocumentRole.VehicleCapture)
-            && candidate.Matches(document));
+            && candidate.Matches(document, lines));
     }
 
     /// <summary>
@@ -408,20 +515,34 @@ public static class ThirdPartyReportProfiles
         }
 
         var document = Document(pages);
-        var matched = Compiled.Where(candidate => candidate.Matches(document)).Take(2).ToArray();
+        var lines = LinesDocument(pages);
+        var matched = Compiled.Where(candidate => candidate.Matches(document, lines)).Take(2).ToArray();
         return matched is [{ Signature.Role: ThirdPartyDocumentRole.VehicleCapture }];
     }
 
     /// <summary>
-    /// Every signature one document's flattened text
-    /// (<see cref="ThirdPartySourcePage.Flatten"/>) matches, evaluated as
-    /// <see cref="Select"/> evaluates them.
+    /// Every signature one document's own text matches for filing: the table
+    /// without the Audaglass family, as it stood before that family was
+    /// recognised. The document's text is read flattened for the issuer and
+    /// negative signals and line-preserving for the required headings, the
+    /// same distinction <see cref="Select"/> makes.
     /// </summary>
-    internal static IReadOnlyList<ThirdPartyDocumentSignature> MatchingSignatures(string flatDocument) =>
-        [.. Compiled.Where(candidate => candidate.Matches(flatDocument)).Select(candidate => candidate.Signature)];
+    internal static IReadOnlyList<ThirdPartyDocumentSignature> FilingSignatures(string documentText) =>
+        [.. FilingCompiled.Where(candidate =>
+                candidate.Matches(
+                    ThirdPartySourcePage.Flatten(documentText),
+                    ThirdPartySourcePage.NormalizeLines(documentText)))
+            .Select(candidate => candidate.Signature)];
 
     private static string Document(IReadOnlyList<ThirdPartySourcePage> pages) =>
         string.Join(' ', pages.Select(page => page.Flat));
+
+    /// <summary>
+    /// One document's text with its line breaks kept, so a required heading is
+    /// matched as the line it prints on.
+    /// </summary>
+    private static string LinesDocument(IReadOnlyList<ThirdPartySourcePage> pages) =>
+        string.Join("\n", pages.Select(page => page.Text));
 
     /// <summary>
     /// Selects the issuer family or the explicit non-report role for one source.
@@ -445,11 +566,12 @@ public static class ThirdPartyReportProfiles
         }
 
         var document = Document(pages);
+        var lines = LinesDocument(pages);
         var matches = new List<ThirdPartyDocumentSignatureMatch>();
         CompiledSignature? single = null;
         foreach (var candidate in Compiled)
         {
-            if (!candidate.Matches(document))
+            if (!candidate.Matches(document, lines))
             {
                 continue;
             }
@@ -562,19 +684,32 @@ public static class ThirdPartyReportProfiles
         ThirdPartyDocumentSignature Signature,
         Regex Issuer,
         IReadOnlyList<Regex> Required,
-        IReadOnlyList<Regex> Negative)
+        IReadOnlyList<Regex> Negative,
+        IReadOnlyList<Regex> RequiredHeadings,
+        IReadOnlyList<Regex> NegativeHeadings)
     {
         public static CompiledSignature Compile(ThirdPartyDocumentSignature signature) =>
             new(
                 signature,
                 ThirdPartyRegex.Create(signature.IssuerPattern),
                 [.. signature.Required.Select(ThirdPartyRegex.Create)],
-                [.. signature.Negative.Select(ThirdPartyRegex.Create)]);
+                [.. signature.Negative.Select(ThirdPartyRegex.Create)],
+                [.. (signature.RequiredHeadings ?? []).Select(ThirdPartyRegex.CreateMultiline)],
+                [.. (signature.NegativeHeadings ?? []).Select(ThirdPartyRegex.CreateMultiline)]);
 
-        public bool Matches(string document) =>
-            Issuer.IsMatch(document)
-            && Required.All(required => required.IsMatch(document))
-            && !Negative.Any(negative => negative.IsMatch(document));
+        /// <summary>
+        /// The signature's signals on one document: the issuer, every required
+        /// signal, every required heading line on the line-preserving text and
+        /// none of the negatives or negative heading lines. The heading
+        /// signals are what tell a printed title or a printed instruction
+        /// heading from a document that merely mentions one.
+        /// </summary>
+        public bool Matches(string flatDocument, string lineDocument) =>
+            Issuer.IsMatch(flatDocument)
+            && Required.All(required => required.IsMatch(flatDocument))
+            && RequiredHeadings.All(heading => heading.IsMatch(lineDocument))
+            && !Negative.Any(negative => negative.IsMatch(flatDocument))
+            && !NegativeHeadings.Any(heading => heading.IsMatch(lineDocument));
 
         public ThirdPartyDocumentSignatureMatch Describe(IReadOnlyList<ThirdPartySourcePage> pages)
         {

@@ -1,3 +1,4 @@
+using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -32,7 +33,7 @@ public sealed partial class PhotoCaptureWebTests
     /// <summary>
     /// A mileage typed on a photo link replaces the DVSA estimate in its own
     /// row, and the estimate's unit with it, so the Case holds one mileage
-    /// fact; a later lookup, which fills only a field with no fact, leaves it.
+    /// fact; a later exact same-day MOT reading has document rank and replaces it.
     /// The fill's history keeps the
     /// estimate it replaced.
     /// </summary>
@@ -67,7 +68,69 @@ public sealed partial class PhotoCaptureWebTests
 
         await RecordDvsaLookupAsync(factory, caseId, "RY65OFG", miles: 52_000);
 
-        await AssertTypedMileageAsync(factory, caseId);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var mileage = await db.CaseDataFields.SingleAsync(value => value.WorkId == caseId
+            && value.ValueKind == CaseDataCodes.Fact && value.FieldName == CaseDataFieldNames.VehicleMileage);
+        Assert.Equal("52000", mileage.Value);
+        Assert.Equal(CaseDataCodes.VehicleLookup, mileage.SourceKind);
+    }
+
+    [Theory]
+    [InlineData(145137L, true)]
+    [InlineData(150000L, false)]
+    public async Task AStalePostKeepsTheFillUnlessThePersonChangedTheMileage(long posted, bool unchanged)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
+        await SeedCaseRegistrationAsync(factory, caseId, "RY65OFG");
+        await SeedDvsaMileageEstimateAsync(factory, caseId, "145137");
+        var link = await IssueLinkAsync(factory, caseId);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var workflows = scope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>();
+        var initial = await workflows.GetAsync(caseId, default);
+        var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, initial!.Version, Issuer, "stale-mileage-lease"), default);
+        using (var typed = await SendAsync(client, HttpMethod.Post, $"{Api}/details", link.Token,
+            new StringContent(JsonSerializer.Serialize(new { details = new { mileage = 48250 } }),
+                Encoding.UTF8, "application/json")))
+        {
+            Assert.Equal(HttpStatusCode.OK, typed.StatusCode);
+        }
+        await SendAndDrainAsync(factory, client, link, FirstOverview, seed: 1);
+        await StandingCaptureDriver.CompleteAsync(client, link.Token.Value);
+        await StandingCaptureDriver.SettleAsync(factory);
+
+        var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(caseId, initial.Version, Issuer, "stale-mileage-save", null, lease.Token)
+            {
+                Vehicle = new("RY65OFG", "Ford", null,
+                    new(posted, CaseOdometerUnit.Miles, null), null),
+                MileageUnchangedSinceOpen = unchanged
+            }, default);
+
+        Assert.Equal(48250, saved.Data.Vehicle.Mileage.Fact?.Value);
+        if (unchanged)
+        {
+            Assert.Null(saved.Data.Vehicle.Mileage.Confirmed);
+            var nextLease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, saved.Version, Issuer, "second-stale-mileage-lease"), default);
+            var second = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, saved.Version, Issuer, "second-stale-mileage-save", null, nextLease.Token)
+                {
+                    Vehicle = new("RY65OFG", "Ford", "Focus", new(posted, CaseOdometerUnit.Miles, null), null),
+                    MileageUnchangedSinceOpen = true
+                }, default);
+            Assert.Equal(48250, second.Data.Vehicle.Mileage.Fact?.Value);
+            Assert.Null(second.Data.Vehicle.Mileage.Confirmed);
+        }
+        else
+        {
+            Assert.Equal(posted, saved.Data.Vehicle.Mileage.Confirmed?.Value);
+            Assert.Equal(CaseDataSourceKind.StaffCorrection, saved.Data.Vehicle.Mileage.Confirmed?.Source.Kind);
+        }
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Equal(!unchanged, await db.WorkMileageCandidates.AnyAsync(item => item.WorkId == caseId && item.SourceKind == "Staff"));
     }
 
     /// <summary>
@@ -274,7 +337,7 @@ public sealed partial class PhotoCaptureWebTests
         Assert.Equal(CaseDataCodes.PhotoLink, mileage.SourceKind);
         Assert.Equal(PhotoCaptureCaseFields.PolicyKey, mileage.PolicyKey);
         var unit = Assert.Single(facts, value => value.FieldName == CaseDataFieldNames.VehicleMileageUnit);
-        Assert.Equal(nameof(VehicleMileageUnit.Miles), unit.Value);
+        Assert.Equal("miles", unit.Value);
         Assert.Equal(CaseDataCodes.PhotoLink, unit.SourceKind);
     }
 
@@ -290,6 +353,7 @@ public sealed partial class PhotoCaptureWebTests
             .Where(item => item.AggregateId == aggregateId && item.EventKind == EfPhotoCaptureCaseWriter.FilledEventType)
             .ToListAsync());
         Assert.NotNull(history.BeforeJson);
+        Assert.Contains("\"mileageChange\":\"Replaced\"", history.AfterJson, StringComparison.Ordinal);
         using var before = JsonDocument.Parse(history.BeforeJson);
         var replaced = before.RootElement.GetProperty("facts").EnumerateArray()
             .ToDictionary(fact => fact.GetProperty("fieldName").GetString()!, fact => fact);
@@ -301,6 +365,10 @@ public sealed partial class PhotoCaptureWebTests
         var unit = replaced[CaseDataFieldNames.VehicleMileageUnit];
         Assert.Equal(nameof(VehicleMileageUnit.Miles), unit.GetProperty("value").GetString());
         Assert.Equal(CaseDataCodes.VehicleLookup, unit.GetProperty("sourceKind").GetString());
+        var retained = await db.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceKind == nameof(MileageCandidateSource.MotEstimate));
+        Assert.Equal(long.Parse(miles, System.Globalization.CultureInfo.InvariantCulture), retained.Value);
+        Assert.True(await db.WorkMileageDecisions.AnyAsync(item => item.CandidateId == retained.Id && item.Decision == "Replaced"));
     }
 
     /// <summary>

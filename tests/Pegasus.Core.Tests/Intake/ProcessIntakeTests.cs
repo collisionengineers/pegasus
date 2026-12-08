@@ -1021,6 +1021,39 @@ public sealed class ProcessIntakeTests
     }
 
     /// <summary>
+    /// A video a message carries beside its photographs is neither a photograph
+    /// nor a document carrier: the receipt stays image-only material, its one
+    /// selected photograph is the JPEG, and the video is kept as an attachment.
+    /// </summary>
+    [Fact]
+    public async Task AVideoAttachmentIsNeitherAPhotographNorADocumentCarrier()
+    {
+        var photograph = new IntakeAssetCandidate(
+            "outer message, attachment 1: damage.jpg", "damage.jpg", "image/jpeg", new byte[121_652],
+            IntakeAssetKind.Attachment, IntakeAssetDisposition.Attachment, WidthPixels: 547, HeightPixels: 650);
+        var video = new IntakeAssetCandidate(
+            "outer message, attachment 2: walkaround.mp4", "walkaround.mp4", "video/mp4", new byte[2048],
+            IntakeAssetKind.Attachment, IntakeAssetDisposition.Attachment);
+        var readResult = Readable(transportEvidence: []) with { Assets = [photograph, video] };
+        var source = CreateSource() with
+        {
+            FileName = "photos.eml",
+            MediaType = "message/rfc822",
+            SourceIdentity = new(IntakeSourceChannel.ManualUpload, $"video-attachment:{Guid.NewGuid():N}")
+        };
+
+        var receipt = await CreateSut(new StubReader(readResult), new RecordingStore())
+            .ExecuteAsync(source);
+
+        Assert.Contains(receipt.AssetRecords, asset => asset.FileName == "walkaround.mp4" && asset.Kind == IntakeAssetKind.Attachment);
+        Assert.DoesNotContain(receipt.Evidence, item => item.Signal == IntakeEvidenceSignals.RecognizedNonImageDocument);
+        Assert.True(ImageIntakeLifecycleRules.IsImageOnlyMaterial(receipt));
+        Assert.True(ImageIntakeLifecycleRules.IsImageAutomationEligible(receipt));
+        var selected = Assert.Single(InstructionEvidenceImages.Select(receipt.AssetRecords));
+        Assert.Equal("damage.jpg", selected.FileName);
+    }
+
+    /// <summary>
     /// A PDF with a readable text layer
     /// is a document whatever its issuer, an image-only PDF a source carries is
     /// a document too, and one signal covers the whole source, so its loose

@@ -5,12 +5,15 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Intake;
+using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
@@ -28,6 +31,59 @@ public sealed partial class CaseAcceptanceReplayTests
     private static readonly ActionActor AcceptingActor = ActionActor.Staff(
         Guid.Parse("11111111-1111-1111-1111-111111111111"),
         [StaffRole.Administrator]);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LinkingReceiptQueuesOnlyItsPhotosOnceWhenReaderEnabled(bool enabled)
+    {
+        using var original = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
+        using var factory = original.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<DashboardReaderGate>();
+            services.AddSingleton(new DashboardReaderGate(enabled));
+        }));
+        var origin = await CreateReadyReceiptAsync(factory.Services, PrincipalCode);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var accepted = await scope.ServiceProvider.GetRequiredService<IAcceptIntake>().ExecuteAsync(
+            new(origin.Id, origin.Version, AcceptingActor, "dashboard:accept", CaseType.Inspection,
+                PrincipalCode, new(true, true)), CancellationToken.None);
+        var incoming = await CreateReadyReceiptAsync(factory.Services, PrincipalCode);
+        var oldPhoto = Guid.NewGuid();
+        var firstPhoto = Guid.NewGuid();
+        var secondPhoto = Guid.NewGuid();
+        var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            foreach (var (id, receipt) in new[] { (oldPhoto, origin.Id), (firstPhoto, incoming.Id), (secondPhoto, incoming.Id) })
+                db.IntakeAssets.Add(new IntakeAssetEntity
+                {
+                    Id = id, IntakeReceiptId = receipt, SourceLabel = "photo.jpg", FileName = "photo.jpg",
+                    MediaType = "image/jpeg", Kind = "attachment", Disposition = "attachment", ContentLength = 1,
+                    ContentHash = new string('A', 64), StorageKey = id.ToString("N")
+                });
+            await db.SaveChangesAsync();
+        }
+        var caseId = accepted.Identity.CaseId;
+        var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, 0, AcceptingActor, "dashboard:lease"), CancellationToken.None);
+        var request = new LinkIntakeRequest(incoming.Id, caseId, incoming.Version, lease.Version, lease.Token,
+            AcceptingActor, "dashboard:link", "Link the received item.");
+        var linker = scope.ServiceProvider.GetRequiredService<ILinkIntake>();
+        await linker.ExecuteAsync(request, CancellationToken.None);
+        await linker.ExecuteAsync(request, CancellationToken.None);
+        await using var verify = await dbFactory.CreateDbContextAsync();
+        var keys = await verify.ExternalWorkItems.Where(item => item.Kind == ExternalWorkKinds.DashboardPhoto)
+            .Select(item => item.OperationKey).ToListAsync();
+        Assert.Equal(enabled ? 2 : 0, keys.Count);
+        if (enabled)
+        {
+            Assert.Contains(keys, key => key.Contains(firstPhoto.ToString("N"), StringComparison.Ordinal));
+            Assert.Contains(keys, key => key.Contains(secondPhoto.ToString("N"), StringComparison.Ordinal));
+            Assert.DoesNotContain(keys, key => key.Contains(oldPhoto.ToString("N"), StringComparison.Ordinal));
+        }
+    }
 
 
     [Fact]

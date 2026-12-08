@@ -56,24 +56,54 @@ internal sealed partial class EfVehicleCaptureFill(
             var caseDataFields = await context.CaseDataFields
                 .Where(item => item.WorkId == workId)
                 .ToListAsync(cancellationToken);
+            var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(caseDataFields);
             var registration = EfVehicleWorkflowStore.CurrentRegistration(
                 caseDataFields
                     .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
                     .Select(item => (item.ValueKind, item.Value)));
-            if (!string.Equals(registration, reading.Registration, StringComparison.Ordinal))
-            {
-                return;
-            }
+            var sourceReceivedAt = await context.IntakeReceipts.Where(item => item.Id == reading.ReceiptId)
+                .Select(item => (DateTimeOffset?)item.ReceivedAtUtc).SingleOrDefaultAsync(cancellationToken) ?? now;
+            var beforeMileage = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileage);
+            var beforeMileageUnit = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileageUnit);
+            var mileageApplied = reading.Mileage is { } mileage
+                && await WorkMileageWriter.OfferAsync(context, caseId, workId, caseDataFields,
+                    new WorkMileageOffer(MileageCandidateSource.Document, mileage, VehicleMileageUnit.Miles,
+                        CaseDataCodes.IntakeEvidence, reading.IntakeAssetId.ToString("D"), reading.SourceLabel,
+                        VehicleCaptureFill.PolicyKey, VehicleCaptureFill.PolicyVersion, sourceReceivedAt, reading.Registration,
+                        RecordedAtUtc: now),
+                    cancellationToken);
+            var printedRegistration = string.IsNullOrWhiteSpace(reading.Registration) ? null
+                : WorkMileagePolicy.NormalizeRegistration(reading.Registration);
+            var matchesRegistration = printedRegistration is not null
+                && string.Equals(registration, printedRegistration, StringComparison.Ordinal);
+            var facts = matchesRegistration ? FillCaseData(context, caseDataFields, workId, reading) : [];
 
-            var facts = FillCaseData(context, caseDataFields, workId, reading);
-            var vinFilled = await FillVinAsync(context, workId, reading.Vin, now, cancellationToken);
+            if (mileageApplied)
+            {
+                facts.Add(CaseDataFieldNames.VehicleMileage);
+                facts.Add(CaseDataFieldNames.VehicleMileageUnit);
+            }
+            var vinFilled = matchesRegistration
+                ? await FillVinAsync(context, workId, reading.Vin, now, cancellationToken) : null;
             if (facts.Count == 0 && vinFilled is null)
             {
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 return;
             }
 
             var beforeVersion = workflow.Version;
             CaseMutationGuard.Advance(workflow);
+            if (mileageApplied && workId == caseId && workflow.State == nameof(CaseLifecycleState.NotReady))
+            {
+                var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                    .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+                if (snapshot is not null)
+                {
+                    CaseInstructionCompleteness.CompleteIfPresent(snapshot);
+                    await CaseInstructionCompleteness.ApplyReadinessAsync(context, workflow, snapshot, now, cancellationToken);
+                }
+            }
             // The work showed no VIN before the fill, whatever blank row it held.
             var filled = new Dictionary<string, string?>(StringComparer.Ordinal);
             if (vinFilled is not null)
@@ -81,7 +111,9 @@ internal sealed partial class EfVehicleCaptureFill(
                 filled[AssessmentVocabulary.VehicleVin] = null;
             }
 
-            var resultJson = JsonSerializer.Serialize(new { Filled = filled, Facts = facts }, JsonOptions);
+            var mileageAfter = CaseDataFieldValues.Accepted(caseDataFields, CaseDataFieldNames.VehicleMileage);
+            var mileageChange = !mileageApplied ? null : mileageAfter is null ? "Cleared" : beforeMileage is null ? "Filled" : "Replaced";
+            var resultJson = JsonSerializer.Serialize(new { Filled = filled, Facts = facts, MileageChange = mileageChange }, JsonOptions);
             const string reason = "The capture document filled the Case's empty vehicle details.";
             var operationKey = $"vehicle-capture:{reading.IntakeAssetId:N}:{caseId:N}";
             context.CaseWorkflowEvents.Add(new()
@@ -114,17 +146,23 @@ internal sealed partial class EfVehicleCaptureFill(
                 Outcome = "Succeeded",
                 CorrelationId = operationKey,
                 Reason = reason,
-                BeforeJson = null,
+                BeforeJson = mileageApplied ? JsonSerializer.Serialize(new { Mileage = beforeMileage, MileageUnit = beforeMileageUnit }, JsonOptions) : null,
                 AfterJson = resultJson,
                 PolicyVersion = $"{VehicleCaptureFill.PolicyKey}/v{VehicleCaptureFill.PolicyVersion}"
             });
 
             // Make, model, mileage and accident date print on the report.
-            var freshness = facts.Count > 0
+            var mileageFreshness = CaseReportFreshness.ClassifyVehicle(
+                beforeVehicle, EfVehicleLookupWorkStore.ReportVehicleDependencies(caseDataFields));
+            var otherReportFactsFilled = facts.Any(field =>
+                field != CaseDataFieldNames.VehicleMileage && field != CaseDataFieldNames.VehicleMileageUnit);
+            var freshness = otherReportFactsFilled
                 ? CaseReportFreshnessDecision.Stale(CaseReportStaleReasons.AssessmentFactsChanged)
-                : CaseReportFreshness.ClassifyAssessment(
-                    filled,
-                    new Dictionary<string, string?>(StringComparer.Ordinal) { [AssessmentVocabulary.VehicleVin] = vinFilled });
+                : mileageFreshness.IsStale
+                    ? mileageFreshness
+                    : CaseReportFreshness.ClassifyAssessment(
+                        filled,
+                        new Dictionary<string, string?>(StringComparer.Ordinal) { [AssessmentVocabulary.VehicleVin] = vinFilled });
             if (freshness.IsStale)
             {
                 await EfCaseReportGenerationStore.MarkWorkStaleAsync(
@@ -185,17 +223,15 @@ internal sealed partial class EfVehicleCaptureFill(
 
         foreach (var (fieldName, value) in VehicleCaptureFill.CaseDataValues(reading))
         {
+            if (fieldName == CaseDataFieldNames.VehicleMileage)
+            {
+                continue;
+            }
             Fill(fieldName, fieldName switch
             {
-                CaseDataFieldNames.VehicleMileage => CaseDataCodes.Integer,
                 CaseDataFieldNames.IncidentDate => CaseDataCodes.Date,
                 _ => CaseDataCodes.Text
             }, value);
-        }
-
-        if (filled.Contains(CaseDataFieldNames.VehicleMileage))
-        {
-            Fill(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, VehicleMileageUnit.Miles.ToString());
         }
 
         return filled;

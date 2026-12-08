@@ -94,6 +94,9 @@ public sealed class ReturnCaseToReviewTests
             return Task.FromResult(_current);
         }
 
+        public Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyDictionary<Guid, Guid?>> GetAssignedEngineersAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CaseWorkflowRecord> StartWorkAsync(CaseMutationRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CaseWorkflowRecord> HoldAsync(PutCaseOnHoldRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();

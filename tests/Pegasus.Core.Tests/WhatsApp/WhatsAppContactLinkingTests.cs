@@ -48,7 +48,24 @@ public sealed class WhatsAppContactLinkingTests
         Assert.Equal(3, WhatsAppLinkEvidence.Rank(WhatsAppLinkEvidence.Audit, "audit=other"));
         Assert.Equal(3, WhatsAppLinkEvidence.Rank(WhatsAppLinkEvidence.Audit));
         Assert.Equal(0, WhatsAppLinkEvidence.Rank(WhatsAppLinkEvidence.Phone));
+        Assert.Equal(2, WhatsAppLinkEvidence.Rank(WhatsAppLinkEvidence.VerifiedBusinessName));
         Assert.Equal(3, WhatsAppLinkEvidence.Rank(WhatsAppLinkEvidence.Staff));
+    }
+
+    [Fact]
+    public void SuggestedLinksViewRankOrdersLiveEvidenceBeforeAuditEvidence()
+    {
+        Assert.Equal(0, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Phone, "phone=447700900001"));
+        Assert.Equal(1, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.SharedMembers, "shared_members=3"));
+        Assert.Equal(2, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.VerifiedBusinessName, "verified_business_name=OAKWOOD"));
+        Assert.Equal(2, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Name, "name=OAKWOOD"));
+        Assert.Equal(3, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=contact_details"));
+        Assert.Equal(3, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=mail"));
+        Assert.Equal(4, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=messages"));
+        Assert.Equal(5, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=name_only"));
+        Assert.Equal(5, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit, "audit=other"));
+        Assert.Equal(5, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Audit));
+        Assert.Equal(6, WhatsAppLinkEvidence.ViewRank(WhatsAppLinkEvidence.Staff));
     }
 
     [Fact]
@@ -203,6 +220,50 @@ public sealed class WhatsAppContactLinkingTests
         Assert.Equal(RepairerId, only.OrganizationId);
     }
 
+    [Fact]
+    public void DirectChatVerifiedBusinessNameSuggestsOneUniqueActiveContactAndHoldsGroupsAndConflicts()
+    {
+        var oakwood = Contact(OakwoodId, "Oakwood Repairs Ltd", "01234 567890", ContactRole.Repairer);
+        var other = Contact(RepairerId, "Riverdale Bodyshop", "01234 567899", ContactRole.ClaimSource);
+        var secondOakwood = Contact(SecondOakwoodId, "Oakwood Repairs Limited", null, ContactRole.ClaimSource);
+
+        // Direct chat with a person's display name and a unique verified business name suggests Oakwood.
+        var direct = Chat(ChatId, "Paul Mandy", isGroup: false, counterparty: "447700900555", NoMembers, verifiedBusinessName: "Oakwood Repairs");
+        var directMatch = Assert.Single(WhatsAppContactMatcher.Suggest(Input(chats: [direct], contacts: [oakwood, other]), Own));
+        Assert.Equal(OakwoodId, directMatch.OrganizationId);
+        Assert.Equal(WhatsAppLinkEvidence.VerifiedBusinessName, directMatch.EvidenceKind);
+        Assert.Equal("verified_business_name=OAKWOODREPAIRS", directMatch.EvidenceSummary);
+
+        // Group chat never uses VerifiedBusinessName (direct chats only).
+        var group = Chat(ChatId, "Workshop Group", isGroup: true, counterparty: null, NoMembers, verifiedBusinessName: "Oakwood Repairs");
+        Assert.Empty(WhatsAppContactMatcher.Suggest(Input(chats: [group], contacts: [oakwood]), Own));
+
+        // Ambiguous verified business name (two active contacts share NameKey) suggests neither.
+        Assert.Empty(WhatsAppContactMatcher.Suggest(Input(chats: [direct], contacts: [oakwood, secondOakwood]), Own));
+
+        // Conflict with phone match is held: phone match stays, conflicting verified business name is not offered.
+        var phoneConflict = Chat(ChatId, "Paul Mandy", isGroup: false, counterparty: "441234567899", NoMembers, verifiedBusinessName: "Oakwood Repairs");
+        var phoneOnly = Assert.Single(WhatsAppContactMatcher.Suggest(Input(chats: [phoneConflict], contacts: [oakwood, other]), Own));
+        Assert.Equal(RepairerId, phoneOnly.OrganizationId);
+        Assert.Equal(WhatsAppLinkEvidence.Phone, phoneOnly.EvidenceKind);
+
+        // Conflict with chat display name is held: display name match stays, conflicting verified business name is not offered.
+        var nameConflict = Chat(ChatId, "Riverdale Bodyshop", isGroup: false, counterparty: "447700900555", NoMembers, verifiedBusinessName: "Oakwood Repairs");
+        var nameOnly = Assert.Single(WhatsAppContactMatcher.Suggest(Input(chats: [nameConflict], contacts: [oakwood, other]), Own));
+        Assert.Equal(RepairerId, nameOnly.OrganizationId);
+        Assert.Equal(WhatsAppLinkEvidence.Name, nameOnly.EvidenceKind);
+
+        // Agreement with phone keeps stronger phone evidence.
+        var phoneAgrees = Chat(ChatId, "Paul Mandy", isGroup: false, counterparty: "441234567890", NoMembers, verifiedBusinessName: "Oakwood Repairs");
+        var phoneWins = Assert.Single(WhatsAppContactMatcher.Suggest(Input(chats: [phoneAgrees], contacts: [oakwood]), Own));
+        Assert.Equal(WhatsAppLinkEvidence.Phone, phoneWins.EvidenceKind);
+
+        // Dismissed pair is never suggested again; own number direct chat suggests nothing.
+        Assert.Empty(WhatsAppContactMatcher.Suggest(Input(chats: [direct], contacts: [oakwood], links: [(ChatId, OakwoodId)]), Own));
+        var ownDirect = Chat(ChatId, "CE Desk", isGroup: false, counterparty: "447700900123", NoMembers, verifiedBusinessName: "Oakwood Repairs");
+        Assert.Empty(WhatsAppContactMatcher.Suggest(Input(chats: [ownDirect], contacts: [oakwood]), Own));
+    }
+
     [Theory]
     [InlineData(null, WhatsAppLinkAction.Confirm, WhatsAppLinkStates.Confirmed)]
     [InlineData(WhatsAppLinkStates.Suggested, WhatsAppLinkAction.Confirm, WhatsAppLinkStates.Confirmed)]
@@ -276,8 +337,13 @@ public sealed class WhatsAppContactLinkingTests
         new(actor, ChatId, OakwoodId, action, null, note, key);
 
     private static WhatsAppChatFacts Chat(
-        Guid id, string name, bool isGroup, string? counterparty, IReadOnlyList<string> members) =>
-        new(id, name, isGroup, counterparty, members);
+        Guid id,
+        string name,
+        bool isGroup,
+        string? counterparty,
+        IReadOnlyList<string> members,
+        string? verifiedBusinessName = null) =>
+        new(id, name, isGroup, counterparty, members, verifiedBusinessName);
 
     private static WhatsAppContactFacts Contact(Guid id, string name, string? telephone, ContactRole role) =>
         new(id, name, telephone, role);

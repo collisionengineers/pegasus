@@ -28,12 +28,36 @@ internal sealed class EfWhatsAppContactLinks(
             .AsNoTracking()
             .Select(item => new { item.ChatId, item.ParticipantJid, item.PhoneNormalized })
             .ToListAsync(cancellationToken);
-        // Most chats and members are known by an @lid id; the reader reports the number it maps to separately.
-        var phoneByLid = await context.Set<WhatsAppIdentityMappingEntity>()
+        // Most chats and members are known by an @lid id; the reader reports the number
+        // and any verified business name it maps to separately.
+        var identities = await context.Set<WhatsAppIdentityMappingEntity>()
             .AsNoTracking()
-            .Where(item => item.NormalizedUkPhone != null)
-            .Select(item => new { item.LidJid, Phone = item.NormalizedUkPhone! })
-            .ToDictionaryAsync(item => item.LidJid, item => item.Phone, StringComparer.Ordinal, cancellationToken);
+            .Where(item => item.NormalizedUkPhone != null || item.PhoneJid != null || item.VerifiedBusinessName != null)
+            .Select(item => new
+            {
+                item.LidJid,
+                item.PhoneJid,
+                item.NormalizedUkPhone,
+                item.VerifiedBusinessName
+            })
+            .ToListAsync(cancellationToken);
+        var phoneByLid = identities
+            .Where(item => item.NormalizedUkPhone is not null)
+            .ToDictionary(item => item.LidJid, item => item.NormalizedUkPhone!, StringComparer.Ordinal);
+        var phoneJidByLid = identities
+            .Where(item => !string.IsNullOrWhiteSpace(item.PhoneJid))
+            .ToDictionary(item => item.LidJid, item => item.PhoneJid!, StringComparer.Ordinal);
+        var verifiedByLid = identities
+            .Where(item => !string.IsNullOrWhiteSpace(item.VerifiedBusinessName))
+            .ToLookup(item => item.LidJid, item => item.VerifiedBusinessName!, StringComparer.Ordinal);
+        var verifiedByPhoneJid = identities
+            .Where(item => !string.IsNullOrWhiteSpace(item.PhoneJid) && !string.IsNullOrWhiteSpace(item.VerifiedBusinessName))
+            .ToLookup(item => item.PhoneJid!, item => item.VerifiedBusinessName!, StringComparer.Ordinal);
+        var verifiedByPhone = identities
+            .Where(item => !string.IsNullOrWhiteSpace(item.NormalizedUkPhone) && !string.IsNullOrWhiteSpace(item.VerifiedBusinessName))
+            .Select(item => (Phone: WhatsAppIngestPolicy.NormalizePhone(item.NormalizedUkPhone), Name: item.VerifiedBusinessName!))
+            .Where(item => item.Phone.Length > 0)
+            .ToLookup(item => item.Phone, item => item.Name, StringComparer.Ordinal);
         var organizations = await context.Set<OrganizationEntity>()
             .AsNoTracking()
             .Select(item => new { item.Id, item.Name, item.Telephone, item.Role, item.Active })
@@ -55,12 +79,27 @@ internal sealed class EfWhatsAppContactLinks(
 
         var confirmed = links.Where(item => item.State == WhatsAppLinkStates.Confirmed).ToList();
         return new WhatsAppLinkingInput(
-            [.. chats.Select(item => new WhatsAppChatFacts(
-                item.Id,
-                item.DisplayName,
-                item.IsGroup,
-                item.CounterpartyPhoneNormalized ?? (phoneByLid.TryGetValue(item.ChatJid, out var counterparty) ? counterparty : null),
-                phonesByChat.TryGetValue(item.Id, out var phones) ? phones : []))],
+            [.. chats.Select(item =>
+            {
+                var counterpartyPhone = item.CounterpartyPhoneNormalized
+                    ?? (phoneByLid.TryGetValue(item.ChatJid, out var counterparty) ? counterparty : null);
+                var verifiedBusinessName = item.IsGroup
+                    ? null
+                    : ResolveDirectVerifiedBusinessName(
+                        item.ChatJid,
+                        counterpartyPhone,
+                        phoneJidByLid,
+                        verifiedByLid,
+                        verifiedByPhoneJid,
+                        verifiedByPhone);
+                return new WhatsAppChatFacts(
+                    item.Id,
+                    item.DisplayName,
+                    item.IsGroup,
+                    counterpartyPhone,
+                    phonesByChat.TryGetValue(item.Id, out var phones) ? phones : [],
+                    verifiedBusinessName);
+            })],
             [.. organizations
                 .Where(item => item.Active && roleByOrganization.ContainsKey(item.Id))
                 .Select(item => new WhatsAppContactFacts(
@@ -323,6 +362,40 @@ internal sealed class EfWhatsAppContactLinks(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(after.Id, after.State, after.Version, false);
+    }
+
+    private static string? ResolveDirectVerifiedBusinessName(
+        string chatJid,
+        string? counterpartyPhone,
+        Dictionary<string, string> phoneJidByLid,
+        ILookup<string, string> verifiedByLid,
+        ILookup<string, string> verifiedByPhoneJid,
+        ILookup<string, string> verifiedByPhone)
+    {
+        // Gather verified business names across every identity key that maps to
+        // this direct chat (LID, phone JID, mapped phone JID and normalized
+        // phone). Any disagreement across keys is ambiguous and held.
+        var candidates = new List<string>();
+        candidates.AddRange(verifiedByLid[chatJid]);
+        candidates.AddRange(verifiedByPhoneJid[chatJid]);
+        if (phoneJidByLid.TryGetValue(chatJid, out var mappedPhoneJid)
+            && !string.Equals(mappedPhoneJid, chatJid, StringComparison.Ordinal))
+        {
+            candidates.AddRange(verifiedByPhoneJid[mappedPhoneJid]);
+        }
+
+        var normalizedPhone = WhatsAppIngestPolicy.NormalizePhone(counterpartyPhone);
+        if (normalizedPhone.Length > 0)
+        {
+            candidates.AddRange(verifiedByPhone[normalizedPhone]);
+        }
+
+        var distinct = candidates
+            .Select(name => (Name: name, Key: WhatsAppContactMatcher.NameKey(name)))
+            .Where(item => item.Key.Length > 0)
+            .DistinctBy(item => item.Key, StringComparer.Ordinal)
+            .ToList();
+        return distinct.Count == 1 ? distinct[0].Name : null;
     }
 
     private static string? NoteOf(string note) => note.Length == 0 ? null : note;

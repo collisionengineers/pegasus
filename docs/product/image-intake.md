@@ -19,8 +19,12 @@ through the same Core commands, take the decisions it leaves to people.
   Unidentified item.
 - A group of images (a multi-file upload, a photo link's batch) is judged as
   one: one outcome and one reference for the whole group.
-- A manual upload whose photographs match a Case waits for staff, even for a
-  single match.
+- A manual upload whose photographs read one registration registers an Image
+  intake record straight away, even when an eligible Case already carries that
+  registration; the upload still offers **Add to an existing case**, and the
+  matching Case's page shows the unassigned record. An undecided manual upload
+  whose files are already held on one non-archived Case is closed automatically
+  as discarded instead of registering a duplicate.
 - An Image intake record is never a Case/PO. It merges into one Case, or staff
   close it with a reason. Nothing is deleted or reused.
 
@@ -30,6 +34,7 @@ One Core policy decides which images are photographs, before any image is
 kept as its own asset. Its purpose is to keep vehicle photographs and filter
 out everything else a source carries: signatures, logos, letterhead,
 charts and other recurring graphics. It applies to every image a source carries: attached,
+inside an attached ZIP archive,
 inline in an e-mail body, or embedded in a PDF or Word document.
 
 - A directly uploaded image is always kept.
@@ -75,7 +80,8 @@ carrying photographs.
   item, whatever its issuer. A PDF counts when it is carried by an e-mail or
   has a text layer; a PDF uploaded on its own with no text layer (a PDF of
   photographs) and a vehicle-capture document are not carriers, and a Word
-  document uploaded on its own is the source, not a carried file.
+  document uploaded on its own is the source, not a carried file. A document
+  inside an attached ZIP archive is carried like an attached one.
 - A carrier's photographs are still selected. They are filed as Case images
   with it once its Case is matched, the known graphics left out.
 - On mail, the photographs inside a carrier and those attached beside it are
@@ -137,9 +143,9 @@ of digits alone does not count.
 | Any photograph's read failed technically or recognition was unavailable | One Unidentified item, Technical processing failure | Same |
 | Two or more distinct registrations | One Unidentified item, Conflicting identification | Same |
 | No usable registration | One Unidentified item, No usable identification | Same |
-| One registration that matches exactly one eligible formal Case | Filed on that Case as evidence, with no Image intake or Box folder | Waits for staff ([below](#manual-uploads-that-match-a-case)) |
+| One registration that matches exactly one eligible formal Case | Filed on that Case as evidence, with no Image intake or Box folder | Registers one Image intake ([below](#manual-uploads-that-match-a-case)) |
 | One registration that matches no eligible Case | Registers one Image intake | Registers one Image intake |
-| One registration that matches several eligible Cases | Registers one Image intake | Waits for staff; registers once the match is declined or the wait ends |
+| One registration that matches several eligible Cases | Registers one Image intake | Registers one Image intake ([below](#manual-uploads-that-match-a-case)) |
 
 - A Case matches when its confirmed registration equals the read exactly. A
   read one character longer than a standard registration whose fifth
@@ -207,21 +213,30 @@ association, a registration or an Unidentified outcome.
 Staff confirm every image destination on a manual upload; matching only
 supplies suggestions ([intake](intake.md) owns the upload pages).
 
-- A single image or a group whose one registration matches one or more
-  eligible Cases registers nothing while it waits: no Image intake and no Box
-  folder. The upload offers the matched Cases, even when exactly one matches.
-- **Add to an existing case** files the images on the chosen Case.
-- Declining the match (Leave or Cancel), or leaving it undecided until the
-  escape window closes, registers the group as one Image intake with its Box
-  folder at that point. The wait never escapes to Unidentified.
-- After a decline or an expired wait, the record carries the registration as
-  read, even when it is one character short of a matched Case's. Staff
-  correct the as-read registration on the record.
-- Once staff have linked or unlinked any member of the group, the group
-  keeps their per-member decisions and gains no automatic link. It merges
-  only once every member is linked.
-- A discarded upload registers and associates nothing, and a replay of its
-  work cannot change that.
+- A single image or a group whose photographs read one registration registers
+  an Image intake record straight away with its Box folder, even when one or
+  more eligible Cases already carry that registration; there is no match wait.
+  The record carries the registration as read, and staff correct a misread
+  registration on the record.
+- The upload still offers **Add to an existing case** with the matched Cases,
+  which links and merges the registered record. Every non-archived Case with
+  that registration also shows matching unassigned Vehicle images on its page
+  so staff can review and link them there.
+- An undecided manual upload whose image members' bytes are all already held by
+  currently-associated receipts on one non-archived Case (whose filed documents
+  have not been logically removed) never registers a duplicate Image intake.
+  When every file in the upload is already on that Case, Pegasus closes the
+  upload automatically as discarded — every retained file stays kept, it never
+  registers later even if the Case copy is unlinked, and its upload page shows
+  the discarded state. When a mixed upload also holds material not on that Case
+  (such as an estimate), no Vehicle images record registers and the upload
+  stays open for staff to handle the unmatched file.
+- Once staff have linked or unlinked any member of a manual group, the group
+  keeps their per-member decisions: it neither registers an Image intake nor
+  routes remaining members to Unidentified, and gains no automatic link. It
+  merges only once every member is linked.
+- A discarded upload registers, holds and associates nothing, and a replay of
+  its work cannot change that.
 
 ## Photo link batches
 
@@ -270,10 +285,15 @@ filed by the Worker's minute step as one submission per burst, channel
 - An image whose file cannot be read, or is larger than a file may be, or
   whose burst names a submission that no longer matches, is set aside: it is
   not tried again, and the Worker logs a warning with how many.
-- The WhatsApp message keeps the token its image was submitted under
-  (`MediaBurstKey`) and, once the receipt exists, the receipt
-  (`IntakeReceiptId`), so a settled message is not filed twice and is not
-  purged while the item exists.
+- Before submitting a burst, Pegasus durably claims its ordered messages,
+  submission token and declared Case (writing each message's `MediaBurstKey` in
+  the same transaction), so retries after a crash or overlapping passes replay
+  the original burst rather than allocating a message twice; a pending claim
+  whose staged file is temporarily missing waits without blocking other bursts
+  or overwriting tokens of already-published receipts, and claimed messages and
+  pending staged files are held back from retention purge. Once the receipt
+  exists, the message keeps it (`IntakeReceiptId`) so it is not filed twice and
+  is not purged while the item exists.
 
 ## Image intake records
 
@@ -300,6 +320,25 @@ Instruction-initiated Case".
 - Staff with the casework right, and the Automation Actor, may record,
   replace or clear the record's known Principal; "Not known" is a real
   choice. This needs no reason. Both may close the record with a reason.
+- **Principal from the chat.** When a record's photographs came from a chat
+  confirmed to a Principal's organisation and exactly one active Principal
+  stands behind it, the pairing records that Principal as the record's known
+  Principal on the pass that finds the Case, before any candidate is counted,
+  and never over one already recorded. A chat with no Principal, or several,
+  and a chat confirmed to a Claim Source or Repairer, records nothing: the
+  record's page lists the Principals suggested and staff or the Automation
+  choose ([whatsapp](whatsapp.md#where-it-appears)). The system acts without
+  the record's edit lease, as a merge does. The chat is read from the first
+  message the record's token names, so a chat confirmed to one Principal is
+  known before any candidate is counted, whether or not the running sweep has
+  marked the burst; with only another Principal's Case carrying the plate,
+  nothing merges. A token whose first message is gone or revoked names no
+  chat, and the record pairs as an unlinked chat would. Where two Principals'
+  Cases share the plate, the timer lists the record for the pass only while
+  its chat is confirmed to a Principal contact, since that is what can settle
+  it; a record whose chat names no Principal stays unassigned for staff. A
+  record from an identified chat with no known Principal pairs as before,
+  without a scope.
 - Staff with the casework right may correct the registration of a record
   Awaiting instruction while editing it. The correction is a named history
   event that states the old and the new registration, the Image reference
@@ -322,8 +361,10 @@ Instruction-initiated Case".
   Images ([work-centre](work-centre.md)).
 - The record shows its photographs, custody, registration reading and
   history. A record a photo link made names Photo link as its source, with
-  what the sender typed. It offers Open Triage when a Triage Case shares its
-  origin receipt. It exposes no Box link.
+  what the sender typed. A record made from a WhatsApp chat names its Image
+  Source and suggested Principal
+  ([whatsapp](whatsapp.md#where-it-appears)). It offers Open Triage when a
+  Triage Case shares its origin receipt. It exposes no Box link.
 
 ## Pairing and merge
 
@@ -345,9 +386,10 @@ below find exactly one target. Otherwise staff decide.
   record's. A registered registration is never completed from a near miss. A
   multi-member group also needs the scoped candidate set to be exactly one
   Case.
-- **Manual uploads.** A Case that existed when the images registered stays
-  the staff decision the upload offered. Only a Case created afterwards pairs
-  by itself, and a Case that existed plus a later one is not a unique match.
+- **Manual uploads.** A Case that existed when the images registered stays a
+  staff decision, offered on the upload and on that Case's page. Only a Case
+  created afterwards pairs by itself, and a Case that existed plus a later one
+  is not a unique match.
 - **When it runs.** On registration, when a Case is accepted, on replay of
   either, and on the reconciliation timer, which retries the oldest records
   Awaiting instruction (linked-but-unmerged ones included). Both arrival
@@ -384,7 +426,9 @@ below find exactly one target. Otherwise staff decide.
   complete them again. A Triage Case records no image completeness.
 - **Seen.** Pairing shows as the derived Associated with Case label on the
   origin receipt, the merge event on the Case's history, and a Vehicle
-  images paired Needs attention item ([work-centre](work-centre.md)). Nobody
+  images paired Needs attention item ([work-centre](work-centre.md)). A
+  record made from a chat leaves the burst's messages linked to the Case it
+  merged into ([whatsapp](whatsapp.md#case-links)). Nobody
   is notified personally, except for a photo link's capture
   ([photo-capture](photo-capture.md)).
 
@@ -410,10 +454,17 @@ There is no separate "blocked" outcome.
 - One item covers one source occurrence or one submission group. Group
   membership is permanent; each member keeps its own file name, receipt,
   custody and chronology.
+- Mailbox photographs that register a Vehicle images record leave the Inbox's
+  No Case Found scope immediately (and stay out if staff later close the
+  record). Until the record merges into a Case, the Inbox shows its Image
+  reference linking to `/VehicleImages/{id}` and reads **Vehicle images** (or
+  **Closed** once staff close it) across the list, message dialog and Type
+  select; once linked or merged, the message follows the Case
+  ([mailbox](mailbox.md)).
 - Mailbox photographs that become Unidentified keep their message's
   classification; the message links to the same item. A photo-only e-mail
-  with no Case is listed both in No Case Found and as Unidentified until it
-  is linked.
+  with no Case and no Vehicle images record is listed both in No Case Found
+  and as Unidentified until it is linked.
 - **Reference.** `U` and a positive unpadded number from its own sequence,
   never reused. It is never accepted where a Case/PO, Audit reference, Image
   reference or Principal identifier is required. Work that can still be
@@ -443,7 +494,16 @@ There is no separate "blocked" outcome.
   registers images and dismisses readings through the same Core commands.
 - **Register images** on an upload group's item registers the whole group as
   one Image intake under the registration staff enter, while no member has
-  reached a Case or an Image intake. The item resolves to that record.
+  reached a Case or an Image intake. The item resolves to that record. For an
+  Unidentified item whose photographs came from a WhatsApp chat, the record
+  shows any UK vehicle registration named in the chat within fifteen minutes
+  before the burst's first message through fifteen minutes after its last
+  message, together with the messages naming it. Register images prefills the
+  one agreeing pending plate reading when the photographs produced one, stays
+  blank when the photographs produced conflicting pending readings, and falls
+  back to the chat's single registration only when the photographs offered no
+  pending reading. Staff always confirm; nothing registers by itself from chat
+  text.
 - **Resolving** needs an operation key, the expected version, a reason and a
   destination that exists. Each resolution appends permanent history with
   actor, time, target and before and after state. A replay returns the

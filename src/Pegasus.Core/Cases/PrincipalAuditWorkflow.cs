@@ -43,6 +43,13 @@ public static class PrincipalAuditWorkflowPolicy
     public const string NoOriginalReport =
         "An original report can be recorded only for an Audit of an original engineer report.";
 
+    /// <summary>
+    /// The refusal when saving third-party original-report fields on a
+    /// standalone Audit Case's second Audit work rather than its first Audit.
+    /// </summary>
+    public const string OriginalReportFirstAuditOnly =
+        "Original report fields can be saved only on the first audit.";
+
     public static string ToCode(AuditWorkflowKind workflow) => workflow switch
     {
         AuditWorkflowKind.OriginalEngineerReport => OriginalEngineerReportCode,

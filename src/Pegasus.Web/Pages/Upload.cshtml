@@ -27,7 +27,9 @@
      data-upload-select
      data-max-files="@UploadModel.MaximumFileCount"
      data-max-bytes="@UploadModel.MaximumFileBytes"
-     data-max-total="@UploadModel.MaximumTotalBytes">
+     data-max-total="@UploadModel.MaximumTotalBytes"
+     data-saving-label="@Labels.SavingUpload"
+     data-uncertain-error="@Labels.UploadConnectionUncertain">
     <form method="post" enctype="multipart/form-data" data-upload-form data-upload-fetch>
         <input asp-for="ExternalReceiptToken" type="hidden" />
         @if (declaredCase is not null)
@@ -101,7 +103,10 @@
         @* A native reset empties the file input with no script at all;
            upload.js also empties its own roster on reset. *@
         <footer class="record-bar" data-select-actions>
-            <p data-select-summary></p>
+            <div class="up-transfer">
+                <p data-select-summary></p>
+                <div class="up-progress up-progress--determinate" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden data-select-progress></div>
+            </div>
             <div class="record-bar-end">
                 <button type="reset" class="btn">@Labels.Clear</button>
                 <button type="submit" class="btn btn--primary" data-select-submit data-busy-label="@OperatorLabels.Busy.Uploading">

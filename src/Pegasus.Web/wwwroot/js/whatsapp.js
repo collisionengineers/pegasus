@@ -7,6 +7,157 @@
   // Remembers the last loaded Case WhatsApp tab URL per Case across Files redraws (Link/Unlink/catch-up).
   const lastTabUrlByCase = new Map();
   let selectModeExplicit = false;
+  let activeFileUnits = [];
+
+  function parseJsonAttr(value) {
+    if (!value) return null;
+    try { return JSON.parse(value); } catch (_) { return null; }
+  }
+
+  function fillSelectedInputs(ids) {
+    document.querySelectorAll('[data-wa-selected-inputs]').forEach((host) => {
+      host.innerHTML = '';
+      ids.forEach((id) => {
+        const inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = 'messageIds';
+        inp.value = id;
+        host.appendChild(inp);
+      });
+    });
+  }
+
+  function renderFileModalForCase(caseId) {
+    const dialog = document.getElementById('wa-file-case-dialog');
+    if (!dialog) return;
+    const summary = dialog.querySelector('[data-wa-file-summary]');
+    const inputsHost = dialog.querySelector('[data-wa-file-inputs]');
+    const submitBtn = dialog.querySelector('[data-wa-file-submit]');
+
+    const selectedUnits = activeFileUnits.length;
+    let readyUnits = 0;
+    let readyFiles = 0;
+    const unready = [];
+    const targetMsgIds = [];
+
+    activeFileUnits.forEach((unit) => {
+      if (!unit || !Array.isArray(unit.files)) return;
+      let unitHasReady = false;
+      unit.files.forEach((f) => {
+        if (!Array.isArray(f.cases) || !f.cases.includes(caseId)) return;
+        targetMsgIds.push(f.id);
+        const alreadyFiled = Array.isArray(f.filedCases) && f.filedCases.includes(caseId);
+        if (f.kept && !alreadyFiled) {
+          unitHasReady = true;
+          readyFiles++;
+        } else if (!f.kept && !alreadyFiled && f.unreadyReason) {
+          unready.push(`${f.name} (${f.unreadyReason})`);
+        }
+      });
+      if (unitHasReady) readyUnits++;
+    });
+
+    if (inputsHost) {
+      inputsHost.innerHTML = '';
+      Array.from(new Set(targetMsgIds)).forEach((id) => {
+        const inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = 'messageIds';
+        inp.value = id;
+        inputsHost.appendChild(inp);
+      });
+    }
+
+    if (summary) {
+      summary.innerHTML = '';
+      const strong = document.createElement('strong');
+      if (readyUnits > 0) {
+        const tpl = selectedUnits === 1
+          ? (summary.dataset.waModalOne || '')
+          : (summary.dataset.waModalMany || '');
+        strong.textContent = tpl
+          .replace('{ready}', String(readyUnits))
+          .replace('{selected}', String(selectedUnits))
+          .replace('{files}', String(readyFiles))
+          .replace('{fileWord}', readyFiles === 1 ? 'file' : 'files');
+      } else {
+        strong.textContent = summary.dataset.waModalNone || '';
+      }
+      summary.appendChild(strong);
+      if (unready.length > 0) {
+        const sub = document.createElement('span');
+        sub.className = 'wa-dialog-summary-sub';
+        sub.textContent = `Not ready: ${unready.join(', ')}.`;
+        summary.appendChild(sub);
+      }
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = !caseId || readyFiles === 0;
+    }
+  }
+
+  function populateFileDialog(units) {
+    const dialog = document.getElementById('wa-file-case-dialog');
+    if (!dialog) return;
+    activeFileUnits = units;
+    const select = dialog.querySelector('[data-wa-file-case-select]');
+    const caseMap = new Map();
+    activeFileUnits.forEach((u) => {
+      (u?.cases || []).forEach((c) => {
+        if (c && c.id && !caseMap.has(c.id)) caseMap.set(c.id, c.label || c.ref || c.id);
+      });
+    });
+
+    if (select) {
+      select.innerHTML = '';
+      caseMap.forEach((ref, id) => {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = ref;
+        select.appendChild(opt);
+      });
+      // Prefer the first linked Case that has an unfiled ready file.
+      let defaultId = select.options.length > 0 ? select.options[0].value : '';
+      for (const [id] of caseMap) {
+        const hasReady = activeFileUnits.some((u) =>
+          (u?.files || []).some((f) =>
+            (f.cases || []).includes(id) && f.kept && !(f.filedCases || []).includes(id)));
+        if (hasReady) {
+          defaultId = id;
+          break;
+        }
+      }
+      if (defaultId) select.value = defaultId;
+      renderFileModalForCase(select.value);
+    }
+  }
+
+  function populateCaseSelect(select, cases) {
+    if (!select) return;
+    select.innerHTML = '';
+    (cases || []).forEach((c) => {
+      if (!c || !c.id) return;
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.textContent = c.label || c.ref || c.id;
+      select.appendChild(opt);
+    });
+  }
+
+  function renderDialogSummary(host, heading, snippet) {
+    if (!host) return;
+    host.innerHTML = '';
+    const strong = document.createElement('strong');
+    strong.textContent = heading;
+    host.appendChild(strong);
+    if (snippet) {
+      const sub = document.createElement('span');
+      sub.className = 'wa-dialog-summary-sub';
+      sub.textContent = snippet;
+      host.appendChild(sub);
+    }
+  }
 
   function collectSelectedIds() {
     const ids = [];
@@ -35,8 +186,9 @@
       if (row) row.classList.toggle('is-checked', cb.checked);
     });
 
+    const selectedCount = checkedBoxes.length;
     const selectedIds = collectSelectedIds();
-    const active = selectModeExplicit || checkedBoxes.length > 0;
+    const active = selectModeExplicit || selectedCount > 0;
 
     if (pane) pane.classList.toggle('is-selecting', active);
     if (toggle) toggle.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -45,13 +197,35 @@
       bar.hidden = !active;
       const countEl = bar.querySelector('[data-wa-selected-count]');
       if (countEl) {
-        countEl.textContent = selectedIds.length === 0
+        countEl.textContent = selectedCount === 0
           ? (countEl.dataset.waEmptyHint || '')
-          : `${selectedIds.length} selected`;
+          : `${selectedCount} selected`;
       }
       const linkBtn = bar.querySelector('[data-wa-prepare-link]');
       if (linkBtn) {
         linkBtn.disabled = selectedIds.length === 0;
+      }
+      const fileBtn = bar.querySelector('[data-wa-prepare-file]');
+      if (fileBtn) {
+        const anyLinkedMedia = checkedBoxes.some((cb) => !!cb.dataset.waFileMeta);
+        fileBtn.disabled = selectedIds.length === 0 || !anyLinkedMedia;
+      }
+      bar.querySelectorAll('[data-wa-bulk-mark]').forEach((btn) => {
+        btn.disabled = selectedIds.length === 0;
+      });
+      const readyEl = bar.querySelector('[data-wa-ready-count]');
+      if (readyEl) {
+        const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;
+        if (readyCount > 0) {
+          const template = selectedCount === 1
+            ? (readyEl.dataset.waReadyOne || '')
+            : (readyEl.dataset.waReadyMany || '');
+          readyEl.textContent = template
+            .replace('{ready}', String(readyCount))
+            .replace('{selected}', String(selectedCount));
+        } else {
+          readyEl.textContent = readyEl.dataset.waReadyNone || '';
+        }
       }
     }
   }
@@ -144,6 +318,10 @@
       updateSelectionUi();
       return;
     }
+    if (t.matches('[data-wa-file-case-select]')) {
+      renderFileModalForCase(t.value);
+      return;
+    }
     if (t.matches('[data-case-wa-feed-select]') || t.matches('[data-case-wa-filter-select]')) {
       const form = t.closest('[data-case-wa-contact-form]');
       const host = t.closest('[data-case-whatsapp-host]');
@@ -171,15 +349,18 @@
       selectModeExplicit = !selectModeExplicit;
       if (!selectModeExplicit) {
         document.querySelectorAll('[data-wa-msg-tick]:checked').forEach((cb) => { cb.checked = false; });
+        document.querySelectorAll('[data-wa-bulk-bar] [name="fileReadyMedia"]:checked').forEach((cb) => { cb.checked = false; });
       }
       updateSelectionUi();
       return;
     }
 
     if (t.closest('[data-wa-prepare-link]')) {
+      // Every host is filled: the WhatsApp page's Link to Case dialog, and a
+      // Case tab's bulk bar, whose own submit button carries the attribute and
+      // so posts once the ids are in.
       const ids = collectSelectedIds();
-      const host = document.querySelector('[data-wa-selected-inputs]');
-      if (host) {
+      document.querySelectorAll('[data-wa-selected-inputs]').forEach((host) => {
         host.innerHTML = '';
         ids.forEach((id) => {
           const inp = document.createElement('input');
@@ -188,6 +369,69 @@
           inp.value = id;
           host.appendChild(inp);
         });
+      });
+      return;
+    }
+
+    if (t.closest('[data-wa-bulk-mark]')) {
+      fillSelectedInputs(collectSelectedIds());
+      return;
+    }
+
+    if (t.closest('[data-wa-prepare-file]')) {
+      const units = Array.from(document.querySelectorAll('[data-wa-msg-tick]:checked'))
+        .map((cb) => parseJsonAttr(cb.dataset.waFileMeta));
+      populateFileDialog(units);
+      return;
+    }
+
+    const msgFileBtn = t.closest('[data-wa-msg-file]');
+    if (msgFileBtn) {
+      const meta = parseJsonAttr(msgFileBtn.dataset.waFileMeta);
+      populateFileDialog(meta ? [meta] : []);
+      return;
+    }
+
+    const chaseBtn = t.closest('[data-wa-chase-open]');
+    if (chaseBtn) {
+      const dialog = document.getElementById('wa-chase-dialog');
+      if (dialog) {
+        dialog.querySelector('[data-wa-action-failure]')?.remove();
+        const idInput = dialog.querySelector('[data-wa-chase-msg-id]');
+        const casesSelect = dialog.querySelector('[data-wa-chase-cases]');
+        const recipientInput = dialog.querySelector('[data-wa-chase-recipient]');
+        const outcomeInput = dialog.querySelector('[data-wa-chase-outcome]');
+        const contentInput = dialog.querySelector('[data-wa-chase-content]');
+        const summary = dialog.querySelector('[data-wa-chase-summary]');
+        if (idInput) idInput.value = chaseBtn.dataset.waMsgId || '';
+        populateCaseSelect(casesSelect, parseJsonAttr(chaseBtn.dataset.waCases));
+        if (recipientInput) recipientInput.value = chaseBtn.dataset.waChatName || '';
+        if (outcomeInput) outcomeInput.value = '';
+        if (contentInput) contentInput.value = '';
+        renderDialogSummary(
+          summary,
+          `Outbound message · ${chaseBtn.dataset.waMsgTime || ''}`,
+          chaseBtn.dataset.waMsgSnippet || '');
+      }
+      return;
+    }
+
+    const queryBtn = t.closest('[data-wa-query-open]');
+    if (queryBtn) {
+      const dialog = document.getElementById('wa-query-dialog');
+      if (dialog) {
+        dialog.querySelector('[data-wa-action-failure]')?.remove();
+        const idInput = dialog.querySelector('[data-wa-query-msg-id]');
+        const casesSelect = dialog.querySelector('[data-wa-query-cases]');
+        const detailsInput = dialog.querySelector('[data-wa-query-details]');
+        const summary = dialog.querySelector('[data-wa-query-summary]');
+        if (idInput) idInput.value = queryBtn.dataset.waMsgId || '';
+        populateCaseSelect(casesSelect, parseJsonAttr(queryBtn.dataset.waCases));
+        if (detailsInput) detailsInput.value = '';
+        renderDialogSummary(
+          summary,
+          `Inbound message from ${queryBtn.dataset.waMsgSender || ''} · ${queryBtn.dataset.waMsgTime || ''}`,
+          queryBtn.dataset.waMsgSnippet || '');
       }
       return;
     }
@@ -195,6 +439,7 @@
     if (t.closest('[data-wa-clear-selection]')) {
       selectModeExplicit = false;
       document.querySelectorAll('[data-wa-msg-tick]:checked').forEach((cb) => { cb.checked = false; });
+      document.querySelectorAll('[data-wa-bulk-bar] [name="fileReadyMedia"]:checked').forEach((cb) => { cb.checked = false; });
       updateSelectionUi();
       return;
     }

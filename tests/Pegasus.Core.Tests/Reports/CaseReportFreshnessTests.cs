@@ -154,13 +154,13 @@ public sealed class CaseReportFreshnessTests
     }
 
     /// <summary>
-    /// FAO The Court and Include statement of truth are on until recorded
+    /// Include statement of truth is on until recorded
     /// off, so a save that records "true" for one the Case never
     /// recorded changes nothing the report prints.
     /// </summary>
     [Theory]
-    [InlineData(AssessmentVocabulary.ReportFaoTheCourt)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth)]
+    [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment)]
     public void RecordingADefaultOnSwitchAsOnLeavesTheReportCurrent(string path)
     {
         var before = new Dictionary<string, string?>(StringComparer.Ordinal);
@@ -180,8 +180,8 @@ public sealed class CaseReportFreshnessTests
     /// what the report prints, whether the Case recorded it before or not.
     /// </summary>
     [Theory]
-    [InlineData(AssessmentVocabulary.ReportFaoTheCourt)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth)]
+    [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment)]
     public void TurningADefaultOnSwitchOffMakesTheReportStale(string path)
     {
         var absent = new Dictionary<string, string?>(StringComparer.Ordinal);
@@ -462,6 +462,20 @@ public sealed class CaseReportFreshnessTests
             CaseVehicleMileageSourcePolicy.OnlineData);
 
         var decision = CaseReportFreshness.ClassifyVehicle(dependencies, dependencies);
+
+        Assert.False(decision.IsStale);
+        Assert.Null(decision.ReasonCode);
+    }
+
+    [Fact]
+    public void MileageUnitSpellingAloneDoesNotStaleTheReport()
+    {
+        var before = new CaseReportVehicleDependencies(
+            "RENAULT", "CAPTUR", "2016", 121_823, "Miles",
+            CaseVehicleMileageSourcePolicy.OnlineData);
+        var after = before with { MileageUnit = "miles" };
+
+        var decision = CaseReportFreshness.ClassifyVehicle(before, after);
 
         Assert.False(decision.IsStale);
         Assert.Null(decision.ReasonCode);

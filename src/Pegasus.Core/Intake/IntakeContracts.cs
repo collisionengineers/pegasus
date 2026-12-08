@@ -215,6 +215,15 @@ public static class IntakeEvidenceSignals
     /// upload (Add evidence on a Case page): no identification ran.
     /// </summary>
     public const string DeclaredDestination = "declared-destination";
+
+    /// <summary>
+    /// A file the source carries that the reader passed over: a file type it
+    /// does not read, a video over the cap it keeps, an archive it could not
+    /// or did not open. Its detail is the line <see cref="PassedOverAttachments"/>
+    /// writes, which the receipt's evidence and the Case's history both show.
+    /// A passed-over file never stops the rest of the message being read.
+    /// </summary>
+    public const string AttachmentNotKept = "attachment-not-kept";
 }
 
 /// <summary>
@@ -753,12 +762,18 @@ public sealed record InstructionFieldCandidate(
     public string SourceValue => RawValue ?? Value;
 }
 
+/// <param name="PickedCandidate">
+/// The place in <paramref name="Candidates"/> of the reading staff picked
+/// from Create Case's Mileage source list, so the new Case records the pick
+/// as staff's over that reading's provenance. Null when nothing was picked.
+/// </param>
 public sealed record InstructionReviewField(
     string Name,
     string? SuggestedValue,
     IReadOnlyList<InstructionFieldCandidate> Candidates,
     bool IsDefaulted,
-    bool HasConflict)
+    bool HasConflict,
+    int? PickedCandidate = null)
 {
     /// <summary>
     /// The existing case field this profile binds to its typed instruction
@@ -1333,6 +1348,12 @@ public enum IntakeResolutionKind
     CorrectDraft
 }
 
+/// <param name="MileageReading">
+/// The mileage reading staff picked on the create screen: its place in the
+/// receipt's stored "Vehicle mileage" readings, or null when none was picked.
+/// The figure is the reading's own, never the posted one, and a picked reading
+/// is staff's choice that keeps its source (operator, 7 December 2026).
+/// </param>
 public sealed record ResolveIntakeRequest(
     Guid ReceiptId,
     long ExpectedVersion,
@@ -1340,7 +1361,8 @@ public sealed record ResolveIntakeRequest(
     string OperationKey,
     string Reason,
     IntakeResolutionKind Kind,
-    InstructionDraft? CorrectedDraft);
+    InstructionDraft? CorrectedDraft,
+    int? MileageReading = null);
 
 public sealed record ReevaluateIntakeRequest(
     Guid ReceiptId,

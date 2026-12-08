@@ -1,9 +1,15 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 using Pegasus.Web.WhatsApp;
 
@@ -12,8 +18,8 @@ namespace Pegasus.Web.Pages.WhatsApp;
 /// <summary>
 /// The <c>/WhatsApp</c> operational viewer (v56 Stage 2, PR P6a): chat list,
 /// thread, receipts, members, shared evidence viewer, and manual Case linking
-/// and unlinking. Absent (404) when <c>WhatsApp:BridgeToken</c> is not
-/// configured. Authorisation and refusals stay in Core.
+/// and unlinking. Absent (404) when no WhatsApp reader is configured.
+/// Authorisation and refusals stay in Core.
 /// </summary>
 [Authorize(
     Roles = StaffRoleNames.Administrator + "," + StaffRoleNames.Engineer + "," + StaffRoleNames.User)]
@@ -23,6 +29,16 @@ public sealed class IndexModel(
     ReadWhatsAppChats readChats,
     LinkWhatsAppMessagesToCase linkMessages,
     UnlinkWhatsAppMessageFromCase unlinkMessage,
+    MarkWhatsAppMessagesNoCase markMessages,
+    FileWhatsAppMediaToCase fileMedia,
+    IWhatsAppCaseActionLinks caseActionLinks,
+    RecordWhatsAppCaseChase recordCaseChase,
+    OpenWhatsAppCaseQuery openCaseQuery,
+    OneCommandEdit oneCommandEdit,
+    ICaseWorkflowQueries caseWorkflows,
+    IGetCaseKind getCaseKind,
+    IGetCasePageFrame getCasePageFrame,
+    IDescribeCaseEditAuthorityHolder describeEditAuthorityHolder,
     DecideWhatsAppChatContactLink decideContactLink,
     SetWhatsAppChatFileIntake setFileIntake,
     ISearchCases searchCases,
@@ -32,6 +48,7 @@ public sealed class IndexModel(
 {
     public const int DefaultChatTake = 50;
     public const int DefaultMessageTake = 50;
+    private const int MaximumCookieNoticeBytes = 1500;
 
     [BindProperty(SupportsGet = true)]
     public WhatsAppChatScope Scope { get; set; } = WhatsAppChatScope.All;
@@ -61,13 +78,39 @@ public sealed class IndexModel(
     public string? StatusMessage { get; set; }
 
     [TempData]
+    public string? WarningMessage { get; set; }
+
+    [TempData]
     public string? ErrorMessage { get; set; }
 
+    [TempData]
+    public Guid? RetryFileCaseId { get; set; }
+
+    [TempData]
+    public string? RetryFileMessageIds { get; set; }
+
+    private string? _inPlaceWarningMessage;
+    private string? _inPlaceErrorMessage;
+    private Guid? _inPlaceRetryFileCaseId;
+    private List<Guid> _inPlaceRetryFileMessageIds = [];
+
+    public string? DisplayWarningMessage => _inPlaceWarningMessage ?? WarningMessage;
+    public string? DisplayErrorMessage => _inPlaceErrorMessage ?? ErrorMessage;
+    public Guid? DisplayRetryFileCaseId => _inPlaceRetryFileCaseId ?? RetryFileCaseId;
+    public IReadOnlyList<Guid> DisplayRetryFileMessageIds =>
+        _inPlaceRetryFileMessageIds.Count > 0
+            ? _inPlaceRetryFileMessageIds
+            : ParseRetryIds(RetryFileMessageIds);
+
     public WhatsAppChatPage ChatPage { get; private set; } = new([], 0);
+    public WhatsAppSuggestedLinkPage SuggestedLinkPage { get; private set; } = new([], 0);
+    public bool IsSuggestedLinksScope => Scope == WhatsAppChatScope.SuggestedLinks;
     public WhatsAppThread? SelectedThread { get; private set; }
     public IReadOnlyList<WhatsAppThreadMessage> ChronologicalMessages { get; private set; } = [];
     public IReadOnlyList<WhatsAppThreadItem> ThreadItems { get; private set; } = [];
     public IReadOnlyList<WhatsAppThreadGroup> ThreadGroups { get; private set; } = [];
+    public IReadOnlyDictionary<Guid, CaseWorkflowRecord?> LinkedCaseWorkflows { get; private set; } =
+        new Dictionary<Guid, CaseWorkflowRecord?>();
     public WhatsAppBridgeState? BridgeState { get; private set; }
     public DateTimeOffset NowUtc { get; private set; }
     public bool HasActiveFilters =>
@@ -77,12 +120,19 @@ public sealed class IndexModel(
         || !string.IsNullOrWhiteSpace(Search);
     public bool IsEmptyDeployment => !HasActiveFilters && ChatSkip == 0 && ChatPage.Total == 0;
     public bool HasPreviousChats => ChatSkip > 0;
-    public bool HasMoreChats => ChatSkip + ChatPage.Chats.Count < ChatPage.Total;
+    public bool HasMoreChats => IsSuggestedLinksScope
+        ? ChatSkip + SuggestedLinkPage.Links.Count < SuggestedLinkPage.Total
+        : ChatSkip + ChatPage.Chats.Count < ChatPage.Total;
     public bool IsViewingEarlierPage => BeforeUtc is not null && BeforeId is not null;
     public bool HasEarlierMessages { get; private set; }
     public DateTimeOffset? OldestMessageUtc { get; private set; }
     public Guid? OldestMessageId { get; private set; }
     public bool CanManageContacts { get; private set; }
+    public ActionDialogFailure? DialogFailure { get; private set; }
+
+    public sealed record ActionDialogFailure(
+        string Kind, Guid CaseId, string CaseReference, Guid MessageId, string Error,
+        string? Recipient, string? Outcome, string? Content);
 
     public static IReadOnlyList<WhatsAppChatScope> AvailableScopes { get; } =
     [
@@ -90,7 +140,8 @@ public sealed class IndexModel(
         WhatsAppChatScope.NeedsCase,
         WhatsAppChatScope.Unread,
         WhatsAppChatScope.Groups,
-        WhatsAppChatScope.Direct
+        WhatsAppChatScope.Direct,
+        WhatsAppChatScope.SuggestedLinks
     ];
 
     public static IReadOnlyList<WhatsAppContactFilter> AvailableContactFilters { get; } =
@@ -130,12 +181,31 @@ public sealed class IndexModel(
 
         try
         {
-            BridgeState = bridgeStates is null ? null : await bridgeStates.GetAsync(cancellationToken);
+            IReadOnlyList<WhatsAppBridgeState> recorded = bridgeStates is null ? [] : await bridgeStates.ListAsync(cancellationToken);
+            var readers = WhatsAppBridgeHealthPolicy.ResolveReaders(whatsAppBridge.Directory.ReaderIds, recorded, NowUtc);
+            BridgeState = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(readers)?.State;
 
             var query = new WhatsAppChatQuery(Scope, Search, ChatSkip, DefaultChatTake, Contact, Category);
-            ChatPage = await readChats.ListAsync(actor, query, cancellationToken);
+            Guid? defaultChatId;
+            if (IsSuggestedLinksScope)
+            {
+                SuggestedLinkPage = await readChats.ListSuggestedLinksAsync(actor, query, cancellationToken);
+                if (SuggestedLinkPage.Links.Count == 0 && SuggestedLinkPage.Total > 0 && ChatSkip > 0)
+                {
+                    ChatSkip = ((SuggestedLinkPage.Total - 1) / DefaultChatTake) * DefaultChatTake;
+                    SuggestedLinkPage = await readChats.ListSuggestedLinksAsync(
+                        actor, query with { Skip = ChatSkip }, cancellationToken);
+                }
 
-            var targetChatId = ChatId ?? (ChatPage.Chats.Count > 0 ? ChatPage.Chats[0].ChatId : (Guid?)null);
+                defaultChatId = SuggestedLinkPage.Links.Count > 0 ? SuggestedLinkPage.Links[0].ChatId : (Guid?)null;
+            }
+            else
+            {
+                ChatPage = await readChats.ListAsync(actor, query, cancellationToken);
+                defaultChatId = ChatPage.Chats.Count > 0 ? ChatPage.Chats[0].ChatId : (Guid?)null;
+            }
+
+            var targetChatId = ChatId ?? defaultChatId;
             if (targetChatId is { } id && id != Guid.Empty)
             {
                 ChatId = id;
@@ -157,6 +227,7 @@ public sealed class IndexModel(
                     ChronologicalMessages = [.. slice.Reverse()];
                     ThreadItems = BuildThreadItems(ChronologicalMessages, raw.Header.Chat.Name);
                     ThreadGroups = BuildThreadGroups(ThreadItems, raw.Header.Chat.Name);
+                    LinkedCaseWorkflows = await LoadLinkedCaseWorkflowsAsync(ChronologicalMessages, cancellationToken);
                 }
             }
         }
@@ -215,17 +286,19 @@ public sealed class IndexModel(
 
         var trimmedRef = caseReference?.Trim();
         var ids = (messageIds ?? []).Where(id => id != Guid.Empty).Distinct().ToArray();
-        if (string.IsNullOrWhiteSpace(trimmedRef) || ids.Length == 0)
+        if (string.IsNullOrWhiteSpace(trimmedRef) || ids.Length == 0 || ids.Length > LinkWhatsAppMessagesToCase.MaximumMessages)
         {
             ErrorMessage = OperatorLabels.ActionNotApplied;
             return RedirectToCurrent();
         }
 
-        var searchResult = await searchCases.ExecuteAsync(
-            new(actor, new CaseSearchFilters(Query: trimmedRef, IncludeTriage: true), PageSize: 10),
-            cancellationToken);
-        var matched = searchResult.Items.FirstOrDefault(
-            item => string.Equals(item.Reference, trimmedRef, StringComparison.OrdinalIgnoreCase));
+        if (!await AreSelectedChatMessagesAsync(actor, ids, cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        var matched = await readChats.CaseByReferenceAsync(actor, trimmedRef, cancellationToken);
         if (matched is null)
         {
             ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.CaseNotFound);
@@ -235,10 +308,18 @@ public sealed class IndexModel(
         try
         {
             var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
-            await linkMessages.ExecuteAsync(
+            var result = await linkMessages.ExecuteAsync(
                 new WhatsAppManualCaseLink(actor, matched.CaseId, ids, reason, key),
                 cancellationToken);
-            StatusMessage = OperatorLabels.WhatsApp.LinkedTo(matched.Reference);
+            var deleted = result.Messages.Count(item => item.Outcome == WhatsAppLinkMessageOutcome.Revoked);
+            if (deleted > 0)
+            {
+                WarningMessage = $"{OperatorLabels.WhatsApp.LinkedTo(matched.Reference)} {OperatorLabels.WhatsApp.DeletedMessagesNotice(deleted)}";
+            }
+            else
+            {
+                StatusMessage = OperatorLabels.WhatsApp.LinkedTo(matched.Reference);
+            }
         }
         catch (WhatsAppCaseLinkException ex)
         {
@@ -289,6 +370,520 @@ public sealed class IndexModel(
             ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error);
         }
         catch (ArgumentException)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+
+        return RedirectToCurrent();
+    }
+
+    private async Task<bool> AreSelectedChatMessagesAsync(ActionActor actor, Guid[] ids, CancellationToken cancellationToken)
+    {
+        if (ChatId is null || ChatId == Guid.Empty || ids.Length == 0) return false;
+        var found = await readChats.ActionTargetsAsync(actor, ids, cancellationToken);
+        return found.Count == ids.Length && found.All(item => item.ChatId == ChatId);
+    }
+
+    public async Task<IActionResult> OnPostMarkMessagesAsync(
+        WhatsAppTriageDecision decision,
+        Guid[]? messageIds,
+        string? reason,
+        string? operationKey,
+        CancellationToken cancellationToken)
+    {
+        if (!whatsAppBridge.IsConfigured)
+        {
+            return NotFound();
+        }
+
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        var ids = (messageIds ?? []).Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (ids.Length == 0 || ids.Length > MarkWhatsAppMessagesNoCase.MaximumMessages || !Enum.IsDefined(decision))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        if (!await AreSelectedChatMessagesAsync(actor, ids, cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        try
+        {
+            var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
+            var outcomes = await markMessages.ExecuteAsync(
+                new WhatsAppMarkNoCase(actor, ids, decision, reason, key),
+                cancellationToken);
+            var (noticeText, isWarning) = OperatorLabels.WhatsApp.MarkOutcomeNotice(decision, outcomes);
+            if (isWarning)
+            {
+                WarningMessage = noticeText;
+            }
+            else
+            {
+                StatusMessage = noticeText;
+            }
+        }
+        catch (WhatsAppCaseLinkException ex)
+        {
+            ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error);
+        }
+        catch (ArgumentException)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+
+        return RedirectToCurrent();
+    }
+
+    public async Task<IActionResult> OnPostFileToCaseAsync(
+        Guid caseId,
+        Guid[]? messageIds,
+        string? operationKey,
+        CancellationToken cancellationToken)
+    {
+        if (!whatsAppBridge.IsConfigured)
+        {
+            return NotFound();
+        }
+
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        if (!StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework))
+        {
+            return Forbid();
+        }
+
+        var ids = (messageIds ?? []).Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (caseId == Guid.Empty || ids.Length == 0 || ids.Length > LinkWhatsAppMessagesToCase.MaximumMessages)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        if (!await AreSelectedChatMessagesAsync(actor, ids, cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        var workflow = await caseWorkflows.GetAsync(caseId, cancellationToken);
+        if (workflow is null)
+        {
+            ErrorMessage = await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
+                ? OperatorLabels.WhatsApp.CaseCannotTakeFilesFromWhatsApp
+                : OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.CaseNotFound);
+            return RedirectToCurrent();
+        }
+
+        if (!LinkWhatsAppMessagesAndFileReadyMedia.CanFileToCase(workflow))
+        {
+            ErrorMessage = OperatorLabels.WhatsApp.CaseCannotTakeFilesFromWhatsApp;
+            return RedirectToCurrent();
+        }
+
+        var caseRef = workflow.Identity.Reference;
+        var outcomes = new List<WhatsAppReadyFileOutcome>(ids.Length);
+        var remainingRetryIds = new List<Guid>();
+        var stoppedByLease = false;
+        var stoppedByCaseState = false;
+        Exception? leaseStopException = null;
+        var currentWorkflow = workflow;
+        var refreshWorkflow = false;
+        var baseKey = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
+        var fileIndex = 0;
+
+        try
+        {
+            foreach (var messageId in ids)
+            {
+                var linked = await caseActionLinks.ReadAsync(caseId, messageId, cancellationToken);
+                if (linked is null)
+                {
+                    outcomes.Add(new(messageId, WhatsAppReadyFileState.NotOnCase, null, null, null));
+                    continue;
+                }
+
+                if (linked.PromotedCaseDocumentId is { } earlier)
+                {
+                    outcomes.Add(new(messageId, WhatsAppReadyFileState.AlreadyFiled, null, earlier, null, linked.FileName));
+                    continue;
+                }
+
+                if (linked.Revoked || linked.StagedBlobKey is null || linked.MimeType is null)
+                {
+                    outcomes.Add(new(
+                        messageId,
+                        LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(linked),
+                        null,
+                        null,
+                        null,
+                        linked.FileName));
+                    continue;
+                }
+
+                var target = InstructionEvidenceImages.IsImage(linked.MimeType.Trim())
+                    ? WhatsAppFileTarget.Image
+                    : WhatsAppFileTarget.Document;
+
+                if (stoppedByLease)
+                {
+                    outcomes.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, linked.FileName));
+                    remainingRetryIds.Add(messageId);
+                    continue;
+                }
+
+                if (stoppedByCaseState)
+                {
+                    outcomes.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, linked.FileName));
+                    continue;
+                }
+
+                if (refreshWorkflow)
+                {
+                    currentWorkflow = await caseWorkflows.GetAsync(caseId, cancellationToken);
+                    if (!LinkWhatsAppMessagesAndFileReadyMedia.CanFileToCase(currentWorkflow))
+                    {
+                        stoppedByCaseState = true;
+                        outcomes.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, linked.FileName));
+                        continue;
+                    }
+
+                    refreshWorkflow = false;
+                }
+
+                try
+                {
+                    var fileKey = LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(caseId, messageId);
+                    var leaseKey = OneCommandEditAuthority.DeriveOperationKey(
+                        baseKey,
+                        string.Create(CultureInfo.InvariantCulture, $":f{fileIndex++}"));
+                    var filing = await oneCommandEdit.RunAsync(
+                        caseId,
+                        isTriageCase: false,
+                        currentWorkflow!.Version,
+                        actor,
+                        leaseKey,
+                        claim => fileMedia.ExecuteAsync(
+                            new WhatsAppFileToCase(actor, caseId, messageId, target, fileKey, claim.Version, claim.Token),
+                            cancellationToken),
+                        cancellationToken);
+                    outcomes.Add(filing.AlreadyFiled
+                        ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filing.DocumentOccurrenceId, null, linked.FileName)
+                        : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null, linked.FileName));
+                    if (!filing.AlreadyFiled)
+                    {
+                        refreshWorkflow = true;
+                    }
+                }
+                catch (WhatsAppCaseLinkException ex)
+                {
+                    outcomes.Add(new(messageId, WhatsAppReadyFileState.Refused, target, null, ex.Error, linked.FileName));
+                }
+                catch (Exception ex) when (ex is CaseEditLeaseConflictException or CaseEditLeaseExpiredException or CaseVersionConflictException)
+                {
+                    stoppedByLease = true;
+                    leaseStopException = ex;
+                    outcomes.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, linked.FileName));
+                    remainingRetryIds.Add(messageId);
+                }
+            }
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+
+        if (outcomes.All(item => item.State == WhatsAppReadyFileState.NotOnCase))
+        {
+            ErrorMessage = OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.LinkNotFound);
+            return RedirectToCurrent();
+        }
+
+        var filedCount = outcomes.Count(item => item.State == WhatsAppReadyFileState.Filed);
+
+        if (stoppedByLease && leaseStopException is not null)
+        {
+            var leaseReason = await DescribeCaseLeaseConflictAsync(caseId, caseRef, actor, leaseStopException, cancellationToken);
+            if (leaseStopException is CaseVersionConflictException)
+            {
+                var prefix = filedCount > 0 ? OperatorLabels.WhatsApp.FileToCaseOutcomeNotice(caseRef, outcomes).Text + " " : string.Empty;
+                return await RespondWithNoticeAsync(
+                    isError: filedCount == 0, isWarning: filedCount > 0, prefix + leaseReason,
+                    retryCaseId: null, retryIds: [], cancellationToken);
+            }
+            if (filedCount == 0)
+            {
+                return await RespondWithNoticeAsync(
+                    isError: true,
+                    isWarning: false,
+                    leaseReason,
+                    caseId,
+                    remainingRetryIds,
+                    cancellationToken);
+            }
+
+            var totalReady = filedCount + remainingRetryIds.Count;
+            var midBatchText = OperatorLabels.WhatsApp.FileToCaseMidBatchStopNotice(
+                caseRef, filedCount, totalReady, leaseReason);
+            return await RespondWithNoticeAsync(
+                isError: false,
+                isWarning: true,
+                midBatchText,
+                caseId,
+                remainingRetryIds,
+                cancellationToken);
+        }
+
+        if (stoppedByCaseState)
+        {
+            if (filedCount == 0)
+            {
+                ErrorMessage = OperatorLabels.WhatsApp.CaseCannotTakeFilesFromWhatsApp;
+                return RedirectToCurrent();
+            }
+
+            var (filedSummary, _) = OperatorLabels.WhatsApp.FileToCaseOutcomeNotice(caseRef, outcomes);
+            return await RespondWithNoticeAsync(
+                isError: false,
+                isWarning: true,
+                $"{filedSummary} {OperatorLabels.WhatsApp.CaseCannotTakeFilesFromWhatsApp}",
+                retryCaseId: null,
+                retryIds: [],
+                cancellationToken);
+        }
+
+        var (noticeText, isWarning) = OperatorLabels.WhatsApp.FileToCaseOutcomeNotice(caseRef, outcomes);
+        if (isWarning)
+        {
+            return await RespondWithNoticeAsync(
+                isError: false,
+                isWarning: true,
+                noticeText,
+                retryCaseId: null,
+                retryIds: [],
+                cancellationToken);
+        }
+
+        StatusMessage = noticeText;
+        return RedirectToCurrent();
+    }
+
+    private async Task<IActionResult> ShowActionFailureAsync(
+        string kind, Guid caseId, string? caseReference, Guid messageId, string error,
+        string? recipient, string? outcome, string? content, CancellationToken cancellationToken)
+    {
+        DialogFailure = new(kind, caseId, caseReference ?? string.Empty, messageId, error, recipient, outcome, content);
+        var page = await OnGetAsync(cancellationToken);
+        if (DialogFailure is { CaseReference.Length: 0 } failure)
+        {
+            var reference = ChronologicalMessages.SelectMany(item => item.Message.Cases)
+                .FirstOrDefault(item => item.CaseId == caseId)?.CaseReference;
+            DialogFailure = failure with { CaseReference = reference ?? string.Empty };
+        }
+        return page;
+    }
+
+    public async Task<IActionResult> OnPostRecordChaseAsync(
+        Guid caseId,
+        Guid messageId,
+        string? targetParty,
+        string? outcome,
+        string? note,
+        string? operationKey,
+        CancellationToken cancellationToken)
+    {
+        if (!whatsAppBridge.IsConfigured)
+        {
+            return NotFound();
+        }
+
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        if (!StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework))
+        {
+            return Forbid();
+        }
+
+        if (caseId == Guid.Empty
+            || messageId == Guid.Empty
+            || string.IsNullOrWhiteSpace(targetParty)
+            || string.IsNullOrWhiteSpace(outcome))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        if (!await AreSelectedChatMessagesAsync(actor, [messageId], cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        var workflow = await caseWorkflows.GetAsync(caseId, cancellationToken);
+        if (workflow is null)
+        {
+            var error = await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
+                ? OperatorLabels.ActionNotApplied
+                : OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.CaseNotFound);
+            return await ShowActionFailureAsync("chase", caseId, null, messageId, error, targetParty, outcome, note, cancellationToken);
+        }
+
+        var caseRef = workflow.Identity.Reference;
+        var existingLink = await caseActionLinks.ReadAsync(caseId, messageId, cancellationToken);
+        if (existingLink is null)
+        {
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId,
+                OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.LinkNotFound), targetParty, outcome, note, cancellationToken);
+        }
+
+        if (existingLink.CaseManualChaseId is not null)
+        {
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId,
+                OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.AlreadyRecorded), targetParty, outcome, note, cancellationToken);
+        }
+
+        var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
+        var trimmedTarget = targetParty.Trim();
+        var trimmedOutcome = outcome.Trim();
+        var trimmedNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+
+        try
+        {
+            await oneCommandEdit.RunAsync(
+                caseId,
+                isTriageCase: false,
+                workflow.Version,
+                actor,
+                OneCommandEditAuthority.DeriveOperationKey(key, ":lease"),
+                claim => recordCaseChase.ExecuteAsync(
+                    new WhatsAppChaseOnMessage(
+                        messageId,
+                        new ManualChaseRecord(
+                            caseId,
+                            claim.Version,
+                            claim.Token,
+                            actor,
+                            key,
+                            RecordWhatsAppCaseChase.Channel,
+                            trimmedTarget,
+                            clock.GetUtcNow(),
+                            trimmedOutcome,
+                            trimmedNote)),
+                    cancellationToken),
+                cancellationToken);
+            StatusMessage = OperatorLabels.WhatsApp.ChaseRecordedOn(caseRef);
+        }
+        catch (WhatsAppCaseLinkException ex)
+        {
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId,
+                OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error), targetParty, outcome, note, cancellationToken);
+        }
+        catch (Exception ex) when (ex is CaseEditLeaseConflictException or CaseEditLeaseExpiredException or CaseVersionConflictException)
+        {
+            var error = await DescribeCaseLeaseConflictAsync(caseId, caseRef, actor, ex, cancellationToken);
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId, error, targetParty, outcome, note, cancellationToken);
+        }
+        catch (InvalidOperationException ex) when (IsKnownManualChaseRefusal(ex.Message))
+        {
+            return await ShowActionFailureAsync("chase", caseId, caseRef, messageId, ex.Message, targetParty, outcome, note, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+
+        return RedirectToCurrent();
+    }
+
+    public async Task<IActionResult> OnPostOpenQueryAsync(
+        Guid caseId,
+        Guid messageId,
+        string? details,
+        string? operationKey,
+        CancellationToken cancellationToken)
+    {
+        if (!whatsAppBridge.IsConfigured)
+        {
+            return NotFound();
+        }
+
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        if (!StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework))
+        {
+            return Forbid();
+        }
+
+        if (caseId == Guid.Empty || messageId == Guid.Empty)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        if (!await AreSelectedChatMessagesAsync(actor, [messageId], cancellationToken))
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+            return RedirectToCurrent();
+        }
+
+        var workflow = await caseWorkflows.GetAsync(caseId, cancellationToken);
+        if (workflow is null)
+        {
+            var error = await getCaseKind.ExecuteAsync(caseId, cancellationToken) == CaseType.Triage
+                ? OperatorLabels.ActionNotApplied
+                : OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.CaseNotFound);
+            return await ShowActionFailureAsync("query", caseId, null, messageId, error, null, null, details, cancellationToken);
+        }
+
+        var caseRef = workflow.Identity.Reference;
+        try
+        {
+            var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
+            var trimmedDetails = string.IsNullOrWhiteSpace(details) ? null : details.Trim();
+            await openCaseQuery.ExecuteAsync(
+                new WhatsAppQueryOnMessage(actor, caseId, messageId, key, trimmedDetails),
+                cancellationToken);
+            StatusMessage = OperatorLabels.WhatsApp.QueryOpenedOn(caseRef);
+        }
+        catch (WhatsAppCaseLinkException ex)
+        {
+            return await ShowActionFailureAsync("query", caseId, caseRef, messageId,
+                OperatorLabels.WhatsApp.CaseLinkErrorText(ex.Error), null, null, details, cancellationToken);
+        }
+        catch (InvalidOperationException ex) when (string.Equals(
+            ex.Message, CaseQueryRules.ReportNotSentRefusal, StringComparison.Ordinal))
+        {
+            return await ShowActionFailureAsync("query", caseId, caseRef, messageId, ex.Message, null, null, details, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException)
         {
             ErrorMessage = OperatorLabels.ActionNotApplied;
         }
@@ -516,15 +1111,6 @@ public sealed class IndexModel(
         return RedirectToCurrent();
     }
 
-    public string SerializeReceipts(IReadOnlyList<WhatsAppReceiptRow> receipts) =>
-        JsonSerializer.Serialize(receipts.Select(r => new
-        {
-            name = string.IsNullOrWhiteSpace(r.ReceiverName) ? OperatorLabels.WhatsApp.Recipient : r.ReceiverName,
-            delivered = r.DeliveredAtUtc is { } d ? OperatorLabels.OfficeTime(d) : "—",
-            read = r.ReadAtUtc is { } rd ? OperatorLabels.OfficeTime(rd) : "—",
-            played = r.PlayedAtUtc is { } p ? OperatorLabels.OfficeTime(p) : "—"
-        }));
-
     /// <summary>
     /// Resolves a quoted reply's bare stanza id against stored provider ids
     /// (<c>{fromMe}_{chatJid}_{stanzaId}</c>, optionally followed by <c>_{authorJid}</c> in groups).
@@ -601,7 +1187,8 @@ public sealed class IndexModel(
                         break;
                     }
 
-                    if (!SameStandingCases(first.Message.Cases, next.Message.Cases))
+                    if (!SameStandingCases(first.Message.Cases, next.Message.Cases)
+                        || !string.Equals(first.Message.Decision, next.Message.Decision, StringComparison.Ordinal))
                     {
                         break;
                     }
@@ -763,6 +1350,285 @@ public sealed class IndexModel(
         var name = OperatorLabels.WhatsApp.SenderDisplayName(
             msg.FromMe, msg.IsCollisionEngineersSender, msg.SenderName, msg.SenderPhone, chatName);
         return $"{side}:name:{name}";
+    }
+
+    private async Task<IActionResult> RespondWithNoticeAsync(
+        bool isError,
+        bool isWarning,
+        string noticeText,
+        Guid? retryCaseId,
+        List<Guid> retryIds,
+        CancellationToken cancellationToken)
+    {
+        var serializedRetry = retryCaseId is not null && retryIds.Count > 0
+            ? string.Join(",", retryIds.Select(id => id.ToString("N")))
+            : null;
+        var totalBytes = Encoding.UTF8.GetByteCount(noticeText)
+            + (serializedRetry is null ? 0 : Encoding.UTF8.GetByteCount(serializedRetry));
+        if (totalBytes > MaximumCookieNoticeBytes)
+        {
+            WarningMessage = null;
+            ErrorMessage = null;
+            RetryFileCaseId = null;
+            RetryFileMessageIds = null;
+            _inPlaceWarningMessage = isWarning ? noticeText : null;
+            _inPlaceErrorMessage = isError ? noticeText : null;
+            _inPlaceRetryFileCaseId = retryCaseId;
+            _inPlaceRetryFileMessageIds = retryIds;
+            return await OnGetAsync(cancellationToken);
+        }
+
+        if (isError)
+        {
+            ErrorMessage = noticeText;
+        }
+        else if (isWarning)
+        {
+            WarningMessage = noticeText;
+        }
+
+        if (serializedRetry is not null)
+        {
+            RetryFileCaseId = retryCaseId;
+            RetryFileMessageIds = serializedRetry;
+        }
+
+        return RedirectToCurrent();
+    }
+
+    private async Task<string> DescribeCaseLeaseConflictAsync(
+        Guid caseId,
+        string caseReference,
+        ActionActor actor,
+        Exception exception,
+        CancellationToken cancellationToken)
+    {
+        if (exception is CaseEditLeaseConflictException)
+        {
+            var frame = await getCasePageFrame.ExecuteAsync(new GetCaseSectionQuery(caseId, actor), cancellationToken);
+            if (frame?.ActiveEditLease is { } activeLease)
+            {
+                var isSelf = CaseEditAuthority.IsHolder(activeLease.HolderKind, activeLease.Holder, actor);
+                if (isSelf)
+                {
+                    return EditModeDisplay.CaseHeldBy(CaseEditAuthorityHolder.Unnamed, isSelf: true);
+                }
+
+                var holder = await describeEditAuthorityHolder.ExecuteAsync(
+                    activeLease.HolderKind,
+                    activeLease.Holder,
+                    actor,
+                    cancellationToken);
+                var editorName = holder.IsAutomation
+                    ? CaseEditAuthorityHolder.AutomationName
+                    : string.IsNullOrWhiteSpace(holder.DisplayName)
+                        ? "another member of staff"
+                        : holder.DisplayName;
+                return OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited(caseReference, editorName);
+            }
+
+            return OperatorLabels.WhatsApp.CaseCurrentlyBeingEdited(caseReference, "another member of staff");
+        }
+
+        return Pegasus.Web.Pages.Cases.CaseMutationPageModel.ClaimLeaseFailureMessage(exception);
+    }
+
+    private static bool IsKnownManualChaseRefusal(string message) =>
+        string.Equals(message, RecordManualCaseChase.NotReadyRefusal, StringComparison.Ordinal)
+        || string.Equals(message, RecordManualCaseChase.NoDueWorkRefusal, StringComparison.Ordinal)
+        || string.Equals(message, RecordManualCaseChase.NotScheduledRefusal, StringComparison.Ordinal);
+
+    private static List<Guid> ParseRetryIds(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return [];
+        }
+
+        var result = new List<Guid>();
+        foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (Guid.TryParse(part, out var id) && id != Guid.Empty)
+            {
+                result.Add(id);
+            }
+        }
+
+        return result;
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, CaseWorkflowRecord?>> LoadLinkedCaseWorkflowsAsync(
+        IReadOnlyList<WhatsAppThreadMessage> messages,
+        CancellationToken cancellationToken)
+    {
+        var distinctCaseIds = messages
+            .SelectMany(item => item.Message.Cases)
+            .Select(chip => chip.CaseId)
+            .Distinct()
+            .ToList();
+        var found = await caseWorkflows.GetManyAsync(distinctCaseIds, cancellationToken);
+        return found.ToDictionary(item => item.Key, item => (CaseWorkflowRecord?)item.Value);
+    }
+
+    public string? SerializeFileMeta(
+        WhatsAppThreadItem item,
+        bool hasConfirmedContact,
+        bool? autoIngestOverride)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (item.Primary.Message.Revoked)
+        {
+            return null;
+        }
+
+        var cases = item.Messages
+            .SelectMany(x => x.Message.Cases)
+            .GroupBy(c => c.CaseId)
+            .Select(g => g.First())
+            .Select(c => new
+            {
+                id = c.CaseId.ToString("D"),
+                @ref = c.CaseReference,
+                label = OperatorLabels.WhatsApp.FileCaseOptionLabel(
+                    c.CaseReference,
+                    LinkedCaseWorkflows.GetValueOrDefault(c.CaseId))
+            })
+            .ToList();
+        if (cases.Count == 0)
+        {
+            return null;
+        }
+
+        var files = new List<object>();
+        foreach (var entry in item.Messages)
+        {
+            var pm = entry.Message;
+            if (pm.Revoked
+                || string.Equals(pm.MessageType, "sticker", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var hasMedia = pm.FileKept || pm.HasFile || !string.IsNullOrWhiteSpace(pm.FileName);
+            if (!hasMedia)
+            {
+                continue;
+            }
+
+            var name = string.IsNullOrWhiteSpace(pm.FileName) ? OperatorLabels.WhatsApp.UnnamedFile : pm.FileName.Trim();
+            var linkedCaseIds = pm.Cases.Select(c => c.CaseId.ToString("D")).Distinct().ToArray();
+            if (pm.FileKept && !string.IsNullOrWhiteSpace(pm.MimeType))
+            {
+                var filedCaseIds = pm.Cases
+                    .Where(c => c.PromotedCaseDocumentId is not null)
+                    .Select(c => c.CaseId.ToString("D"))
+                    .Distinct()
+                    .ToArray();
+                files.Add(new
+                {
+                    id = pm.MessageId.ToString("D"),
+                    name,
+                    kept = true,
+                    cases = linkedCaseIds,
+                    filedCases = filedCaseIds,
+                    unreadyReason = (string?)null
+                });
+            }
+            else
+            {
+                var unreadyReason = UnreadyMediaLabel(pm, hasConfirmedContact, autoIngestOverride);
+                files.Add(new
+                {
+                    id = pm.MessageId.ToString("D"),
+                    name,
+                    kept = false,
+                    cases = linkedCaseIds,
+                    filedCases = Array.Empty<string>(),
+                    unreadyReason
+                });
+            }
+        }
+
+        if (files.Count == 0)
+        {
+            return null;
+        }
+
+        return JsonSerializer.Serialize(new { cases, files });
+    }
+
+    public bool CanRecordChase(Guid caseId) =>
+        LinkedCaseWorkflows.GetValueOrDefault(caseId) is { Archive: null, State: CaseLifecycleState.NotReady, DueWork.State: CaseDueWorkState.Scheduled };
+
+    public bool CanOpenQuery(Guid caseId) =>
+        LinkedCaseWorkflows.GetValueOrDefault(caseId) is { } workflow && CaseQueryRules.CanOpen(workflow);
+
+    public string SerializeChaseCaseTargets(IEnumerable<WhatsAppCaseChip> chips) =>
+        JsonSerializer.Serialize(
+            chips
+                .GroupBy(c => c.CaseId)
+                .Select(g => g.First())
+                .Select(c => new
+                {
+                    id = c.CaseId.ToString("D"),
+                    @ref = c.CaseReference,
+                    label = OperatorLabels.WhatsApp.ChaseCaseOptionLabel(
+                        c.CaseReference,
+                        LinkedCaseWorkflows.GetValueOrDefault(c.CaseId))
+                }));
+
+    public string SerializeQueryCaseTargets(IEnumerable<WhatsAppCaseChip> chips) =>
+        JsonSerializer.Serialize(
+            chips
+                .GroupBy(c => c.CaseId)
+                .Select(g => g.First())
+                .Select(c => new
+                {
+                    id = c.CaseId.ToString("D"),
+                    @ref = c.CaseReference,
+                    label = OperatorLabels.WhatsApp.QueryCaseOptionLabel(
+                        c.CaseReference,
+                        LinkedCaseWorkflows.GetValueOrDefault(c.CaseId))
+                }));
+
+    public static string MessageSnippet(WhatsAppMessageRow message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var raw = !string.IsNullOrWhiteSpace(message.Body)
+            ? message.Body
+            : !string.IsNullOrWhiteSpace(message.Caption)
+                ? message.Caption
+                : !string.IsNullOrWhiteSpace(message.FileName)
+                    ? message.FileName
+                    : OperatorLabels.WhatsApp.FallbackMessageTypeLabel(message.MessageType);
+        var trimmed = raw.Trim();
+        return trimmed.Length > 140 ? trimmed[..137] + "…" : trimmed;
+    }
+
+    private static string UnreadyMediaLabel(
+        WhatsAppMessageRow pm,
+        bool hasConfirmedContact,
+        bool? autoIngestOverride)
+    {
+        if (OperatorLabels.WhatsApp.IsVideoType(pm.MimeType, pm.MessageType))
+        {
+            return OperatorLabels.WhatsApp.NotCollectedVideo;
+        }
+
+        if (string.Equals(pm.MessageType, "audio", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(pm.MessageType, "ptt", StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(pm.MimeType)
+                && pm.MimeType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)))
+        {
+            return OperatorLabels.WhatsApp.AudioNotCollected;
+        }
+
+        return OperatorLabels.WhatsApp.UncachedMediaLabel(
+            isVideo: false,
+            pm.LinkAsksForFile,
+            pm.CachedOnOfficePc,
+            hasConfirmedContact,
+            autoIngestOverride);
     }
 
     private RedirectToPageResult RedirectToCurrent() =>

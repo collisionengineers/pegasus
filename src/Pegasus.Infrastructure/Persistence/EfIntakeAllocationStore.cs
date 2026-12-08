@@ -26,6 +26,20 @@ internal sealed partial class EfIntakeAllocationStore(
         return entity is null ? null : Map(entity);
     }
 
+    public async Task<IntakeAllocationAttempt?> GetOriginalAsync(
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var retry = ToCode(IntakeAllocationAttemptKind.StaffRetry);
+        var entity = await context.IntakeAllocationAttempts
+            .AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receiptId && item.Kind != retry)
+            .OrderBy(item => item.AttemptNumber)
+            .FirstOrDefaultAsync(cancellationToken);
+        return entity is null ? null : Map(entity);
+    }
+
     public async Task<BeginIntakeAllocationResult> BeginAsync(
         BeginIntakeAllocationAttempt request,
         CancellationToken cancellationToken)

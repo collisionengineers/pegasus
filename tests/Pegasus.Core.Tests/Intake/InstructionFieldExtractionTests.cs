@@ -36,6 +36,20 @@ public sealed class InstructionFieldExtractionTests
             ["Date of Instruction"],
             IsValidTyped: value => InstructionFieldEngine.ParseDate(value) is not null);
 
+    [Theory]
+    [InlineData("46954", 46954L, null)]
+    [InlineData("90 560 miles", 90560L, "miles")]
+    [InlineData("12,345.0 mls", 12345L, "miles")]
+    [InlineData("51200 kms", 51200L, "kilometres")]
+    [InlineData("51,200 Kilometres", 51200L, "kilometres")]
+    [InlineData("approx 51200", null, null)]
+    [InlineData("51k", null, null)]
+    public void APrintedMileageKeepsItsNumberAndUnit(string printed, long? mileage, string? unit)
+    {
+        Assert.Equal(mileage, InstructionFieldEngine.ParseMileage(printed));
+        Assert.Equal(unit, DocumentMileage.UnitOf(printed));
+    }
+
     [Fact]
     public void AHeaderLabelBindsToTheCellAlignedBeneathIt()
     {

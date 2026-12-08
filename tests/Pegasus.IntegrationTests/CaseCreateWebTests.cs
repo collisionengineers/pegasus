@@ -12,6 +12,8 @@ using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.PrincipalApi;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
@@ -79,6 +81,551 @@ public sealed partial class CaseCreateWebTests
         Assert.Contains($"<option value=\"{PrincipalCode}\"></option>", form.Html, StringComparison.Ordinal);
         // The Private customer record is reached by its tick, not offered as a code.
         Assert.DoesNotContain("<option value=\"PRIVATE\"></option>", form.Html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("miles", "50921 Miles", 50921L, 50921L, false, "Document", 2, "Miles", "intake_evidence")]
+    [InlineData("comma", "12,345", 12345L, 12345L, false, "Document", 2, "Miles", "intake_evidence")]
+    [InlineData("kilometres", "80467 km", 80467L, 80467L, false, "Document", 2, "Kilometres", "intake_evidence")]
+    [InlineData("space-decimal", "50 921.0 Miles", 50921L, 50921L, false, "Document", 2, "Miles", "intake_evidence")]
+    [InlineData("leading-zero", "00050921 km", 50921L, 50921L, false, "Document", 2, "Kilometres", "intake_evidence")]
+    [InlineData("unparseable", "unknown", 50921L, 50921L, false, "Staff", 1, "Miles", "staff_correction")]
+    [InlineData("unparseable-other", "unknown", 50921L, 50921L, false, "Document", 2, "Miles", "intake_evidence")]
+    [InlineData("number-edit", "50921 Miles", 50921L, 50922L, false, "Staff", 1, "Miles", "staff_correction")]
+    [InlineData("km-number-edit", "80467 km", 80467L, 80468L, false, "Staff", 1, "Kilometres", "staff_correction")]
+    [InlineData("other-candidate", "50921 Miles", 50921L, 12345L, false, "Staff", 1, "Miles", "staff_correction")]
+    [InlineData("principal", "50921", 50921L, 50921L, true, "Document", 2, "Miles", "principal_api")]
+    [InlineData("principal-unit", "50921", 50921L, 50921L, true, "Document", 2, "Kilometres", "principal_api")]
+    [InlineData("multiple", "50921 Miles", 50921L, 50921L, false, "Document", 2, "Miles", "intake_evidence")]
+    public async Task ReviewedMileageKeepsItsSourceUnlessItsNumberChanges(
+        string scenario, string printed, long extracted, long posted, bool principal,
+        string expectedSource, int expectedRank, string expectedUnit, string expectedDataSource)
+    {
+        _ = scenario;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var source = principal ? IntakeEvidenceSource.PrincipalDeclaration : IntakeEvidenceSource.PdfContent;
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", extracted, "Keyed circumstances from the retained document.",
+            new DateOnly(2031, 3, 4), null,
+            VehicleMileageUnit: scenario == "principal-unit" ? "kilometres" : null);
+        IReadOnlyList<InstructionReviewField> fields = principal
+            ? PrincipalInstructionPolicy.ReviewFields(draft, new PrincipalInstruction(CaseType.Inspection, null, draft))
+                .Where(item => item.Name is "Vehicle mileage" or "Vehicle mileage unit").ToArray()
+            : [new InstructionReviewField("Vehicle mileage", printed,
+                scenario == "multiple"
+                    ? [new("50,921 miles", source, "first.pdf"), new(printed, source, "selected.pdf")]
+                    : scenario == "other-candidate"
+                        ? [new(printed, source, "instruction.pdf"), new("12345", source, "other.pdf")]
+                        : scenario == "unparseable-other"
+                            ? [new(printed, source, "instruction.pdf"), new("50921", source, "other.pdf")]
+                        : [new(printed, source, "instruction.pdf")], false, false)];
+        var receipt = await StoreReceiptAsync(factory.Services, fields, draft);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var postedFields = KeyedFields();
+        postedFields["VehicleMileage"] = posted.ToString(CultureInfo.InvariantCulture);
+        using var response = await PostCreateAsync(client, form, postedFields);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
+        Assert.Equal(expectedSource, candidate.SourceKind);
+        Assert.Equal(expectedRank, candidate.Rank);
+        Assert.Equal(expectedUnit, candidate.Unit);
+        Assert.Equal(expectedDataSource, candidate.DataSourceKind);
+        if (scenario == "multiple") Assert.Equal("PdfContent:selected.pdf", candidate.DataSourceLabel);
+        Assert.Equal(posted, candidate.Value);
+        var saved = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal(posted.ToString(CultureInfo.InvariantCulture),
+            CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileage));
+        if (printed.EndsWith("km", StringComparison.Ordinal) || scenario == "principal-unit")
+            Assert.Equal("kilometres", CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileageUnit));
+        if (scenario == "principal-unit")
+            Assert.Equal("principal_api", CaseDataFieldValues.AcceptedField(saved, CaseDataFieldNames.VehicleMileageUnit)?.SourceKind);
+        if (scenario == "miles")
+        {
+            var pending = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.Equal("NotCheckedYet", pending.CheckOutcome);
+            var now = RecordedAtUtc.AddDays(1);
+            var lookup = new VehicleLookupResult("AB12CDE", VehicleLookupOutcome.Current, "fixture", "1", "response",
+                now, now, now, null,
+                [new MotTestObservation(DateOnly.FromDateTime(now.UtcDateTime), "PASSED", null, 100000, VehicleMileageUnit.Miles)], null);
+            await WorkMileageRejudge.ApplyAsync(context, caseId, caseId, saved, lookup, null, now, default);
+            await context.SaveChangesAsync();
+            var judged = await context.WorkMileageDecisions.Where(item => item.CandidateId == candidate.Id)
+                .OrderByDescending(item => item.Sequence).FirstAsync();
+            Assert.NotEqual("NotCheckedYet", judged.CheckOutcome);
+            Assert.NotNull(judged.CheckVerdict);
+        }
+    }
+
+    /// <summary>
+    /// The Mileage source list's line reaches the server with every post; the
+    /// server decides: the line the suggestion stands on keeps the document's
+    /// figure, another line is a pick whose figure and unit are the reading's
+    /// whatever the box holds untouched, and a typed box is staff's. Every
+    /// offered reading the figure does not stand on is saved with the new
+    /// Case as pick-only, and a pick names its reading.
+    /// </summary>
+    [Theory]
+    [InlineData("kept", 0, null, "Document", 50921L, "Miles", "PdfContent:instruction.pdf")]
+    [InlineData("picked", 1, null, "Staff", 80467L, "Kilometres", "PdfContent:report.pdf")]
+    [InlineData("picked-box", 1, 80467L, "Staff", 80467L, "Kilometres", "PdfContent:report.pdf")]
+    [InlineData("typed", 1, 12345L, "Staff", 12345L, "Miles", null)]
+    public async Task TheServerDecidesWhetherTheMileageSourceIsAPick(
+        string scenario, int reading, long? box, string expectedSource, long expectedValue, string expectedUnit,
+        string? expectedLabel)
+    {
+        _ = scenario;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var receipt = await StoreReceiptAsync(factory.Services, TwoReadings("80467 km"), TwoReadingsDraft());
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = (box ?? 50921L).ToString(CultureInfo.InvariantCulture);
+        posted["VehicleMileageReading"] = reading.ToString(CultureInfo.InvariantCulture);
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var saved = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal(expectedValue.ToString(CultureInfo.InvariantCulture),
+            CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileage));
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceKind == expectedSource && !item.PickOnly);
+        Assert.Equal(expectedValue, candidate.Value);
+        var retained = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId && item.PickOnly).ToListAsync();
+        Assert.Equal(expectedSource == "Document" ? 1 : 2, retained.Count);
+        Assert.Equal(retained.Count, retained.Select(item => item.Occurrence).Distinct(StringComparer.Ordinal).Count());
+        if (expectedLabel is not null)
+        {
+            Assert.Equal(expectedLabel, candidate.DataSourceLabel);
+            Assert.Equal(expectedUnit, candidate.Unit);
+        }
+
+        var pickOnly = await context.WorkMileageCandidates
+            .Where(item => item.WorkId == caseId && item.PickOnly)
+            .ToListAsync();
+        Assert.Equal(
+            reading == 0 ? "PdfContent:report.pdf" : "PdfContent:instruction.pdf;PdfContent:report.pdf",
+            string.Join(';', pickOnly.Select(item => item.DataSourceLabel).Order(StringComparer.Ordinal)));
+        Assert.Equal(
+            expectedSource == "Staff" && expectedLabel is not null
+                ? (Guid?)pickOnly.Single(item => item.DataSourceLabel == "PdfContent:report.pdf").Id
+                : null,
+            candidate.PickedCandidateId);
+
+        // A pick is staff's choice over the reading's own provenance.
+        var accepted = CaseDataFieldValues.AcceptedField(saved, CaseDataFieldNames.VehicleMileage);
+        Assert.Equal(reading == 1 && box != 12345L, accepted?.ValueKind == CaseDataCodes.Confirmed
+            && accepted.SourceKind == CaseDataCodes.IntakeEvidence);
+    }
+
+    /// <summary>
+    /// A picked kilometre reading keeps its unit whatever word the document
+    /// prints after it: the new Case's mileage, its unit, the staff row and
+    /// the kept reading all say kilometres.
+    /// </summary>
+    [Theory]
+    [InlineData("estimated", "47,000 km estimated")]
+    [InlineData("extrapolated", "47,000 km Extrapolated")]
+    [InlineData("researched", "47,000 km researched on the MOT website")]
+    [InlineData("viewed", "47,000 km Viewed")]
+    [InlineData("provided-by", "47,000 km Provided by the repairing garage")]
+    public async Task APickedKilometreReadingKeepsItsUnitWhateverWordFollowsIt(string word, string printed)
+    {
+        _ = word;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var receipt = await StoreReceiptAsync(factory.Services, TwoReadings(printed), TwoReadingsDraft());
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = "50921";
+        posted["VehicleMileageReading"] = "1";
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var saved = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+
+        Assert.Equal("47000", CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileage));
+        Assert.Equal("kilometres", CaseDataFieldValues.Accepted(saved, CaseDataFieldNames.VehicleMileageUnit));
+        var staff = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceKind == "Staff");
+        Assert.Equal(nameof(VehicleMileageUnit.Kilometres), staff.Unit);
+        var kept = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.PickOnly && item.DataSourceLabel == "PdfContent:report.pdf");
+        Assert.Equal(nameof(VehicleMileageUnit.Kilometres), kept.Unit);
+        Assert.Equal(kept.Id, staff.PickedCandidateId);
+    }
+
+    [Fact]
+    public async Task AnAcceptanceWhosePickNoLongerNamesTheReadingIsRefused()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IAllocateIntake>();
+                services.AddScoped<IAllocateIntake>(provider => new StalePickAllocation(
+                    provider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                    ActivatorUtilities.CreateInstance<AllocateIntake>(provider)));
+            }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var receipt = await StoreReceiptAsync(factory.Services, TwoReadings("80467 km"), TwoReadingsDraft());
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = "50921";
+        posted["VehicleMileageReading"] = "1";
+        using var response = await PostCreateAsync(client, form, posted);
+
+        // The acceptance refuses the changed item: the allocation records a
+        // conflict and returns to the Create screen, and no Case is made.
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal($"/Cases/Create?receiptId={receipt.Id:D}", response.Headers.Location?.OriginalString);
+        Assert.Equal(0, await CountAsync(factory.Services, "Cases"));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var updated = Assert.IsType<IntakeReceipt>(
+            await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(receipt.Id, CancellationToken.None));
+        Assert.Equal(IntakeAllocationFailureKind.ConcurrencyConflict, updated.AllocationState?.FailureKind);
+    }
+
+    /// <summary>
+    /// Moves the picked place off the reading between the draft correction and
+    /// the acceptance, as a writer that changed the readings would.
+    /// </summary>
+    private sealed class StalePickAllocation(
+        IDbContextFactory<PegasusDbContext> contexts,
+        IAllocateIntake inner) : IAllocateIntake
+    {
+        public Task<IntakeAllocationResult?> AttemptAutomaticAsync(
+            IntakeReceipt receipt,
+            Guid evaluationId,
+            CancellationToken cancellationToken = default) =>
+            inner.AttemptAutomaticAsync(receipt, evaluationId, cancellationToken);
+
+        public async Task<IntakeAllocationResult> AttemptStaffCreateAsync(
+            AcceptIntakeRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            await using (var context = await contexts.CreateDbContextAsync(cancellationToken))
+            {
+                var stored = await context.IntakeReceipts.SingleAsync(item => item.Id == request.ReceiptId, cancellationToken);
+                var fields = EfIntakeReceiptStore.DeserializeFields(stored.FieldsJson);
+                Assert.Contains(fields, field => field.PickedCandidate == 1);
+                stored.FieldsJson = EfIntakeReceiptStore.SerializeFields(fields
+                    .Select(field => field.PickedCandidate is null ? field : field with { PickedCandidate = 9 })
+                    .ToArray());
+                await context.SaveChangesAsync(cancellationToken);
+            }
+
+            return await inner.AttemptStaffCreateAsync(request, cancellationToken);
+        }
+
+        public Task<IntakeAllocationResult> RetryAsync(
+            RetryIntakeAllocationRequest request,
+            CancellationToken cancellationToken = default) =>
+            inner.RetryAsync(request, cancellationToken);
+    }
+
+    [Fact]
+    public async Task AMileageReadingTheListDoesNotOfferIsRefused()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var receipt = await StoreReceiptAsync(factory.Services, TwoReadings("0 miles"), TwoReadingsDraft());
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = "50921";
+        posted["VehicleMileageReading"] = "1";
+        using var response = await PostCreateAsync(client, form, posted);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("This item changed while you were working.", await response.Content.ReadAsStringAsync(),
+            StringComparison.Ordinal);
+    }
+
+    private static InstructionReviewField[] TwoReadings(string second) =>
+    [
+        new("Vehicle mileage", "50921 Miles",
+            [new("50921 Miles", IntakeEvidenceSource.PdfContent, "instruction.pdf"),
+                new(second, IntakeEvidenceSource.PdfContent, "report.pdf")], false, false)
+    ];
+
+    private static InstructionDraft TwoReadingsDraft() =>
+        new(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50921, "Keyed circumstances from the retained document.",
+            new DateOnly(2031, 3, 4), null);
+
+    [Theory]
+    [InlineData("text-match", "50921", 50921L)]
+    [InlineData("number-match", "50,921", 50921L)]
+    [InlineData("different", "50921", 50922L)]
+    public async Task EnteringMileageIntoAConflictingBlankIsAlwaysStaff(
+        string scenario, string firstReading, long typed)
+    {
+        _ = scenario;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", null, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", null,
+                [new(firstReading, IntakeEvidenceSource.PdfContent, "instruction.pdf"),
+                 new("60000", IntakeEvidenceSource.EmailBody, "email")], false, true)], draft);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = typed.ToString(CultureInfo.InvariantCulture);
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
+        Assert.Equal("Staff", candidate.SourceKind);
+        Assert.Equal(1, candidate.Rank);
+        Assert.Equal(typed, candidate.Value);
+        Assert.Equal("Miles", candidate.Unit);
+    }
+
+    /// <summary>
+    /// The create screen offers each mileage reading found in the e-mail and
+    /// its attachments, Custom first (operator, 7 December 2026): one line per
+    /// document and figure, named by the document's own file name. A reading
+    /// with "Viewed" after it is a reading; a figure the document marks
+    /// estimated carries that word; a figure staff typed, a zero and other
+    /// words are not offered. The same figure in another unit, or in another
+    /// document of the same name, is its own line.
+    /// </summary>
+    [Fact]
+    public async Task TheCreateScreenListsTheMileageReadingsFound()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var (readings, assets) = MileageReadingsFound();
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
+
+        var agreed = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft, assets);
+        var text = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, agreed.Id)).Html);
+
+        Assert.Contains("<label for=\"draft-vehicle-mileage-source\">Mileage source</label>", text, StringComparison.Ordinal);
+        Assert.Matches(
+            "<select id=\"draft-vehicle-mileage-source\" name=\"VehicleMileageReading\" data-mileage-reading-list data-mileage-box=\"draft-vehicle-mileage\">\\s*"
+            + "<option value=\"\">Custom</option>\\s*"
+            + "<option value=\"0\" data-value=\"50921\" selected=\"selected\">Extracted · Instruction.pdf · 50,921 miles</option>\\s*"
+            + "<option value=\"1\" data-value=\"48000\">Extracted · Report.pdf · 48,000 kilometres</option>\\s*"
+            + "<option value=\"5\" data-value=\"51000\">Extracted · 51,000 miles</option>\\s*"
+            + "<option value=\"6\" data-value=\"47000\">Extracted · Survey.pdf · 47,000 miles · estimated</option>\\s*"
+            + "<option value=\"7\" data-value=\"46000\">Extracted · Check.pdf · 46,000 miles</option>\\s*"
+            + "<option value=\"9\" data-value=\"48000\">Extracted · Report.pdf · 48,000 miles</option>\\s*"
+            + "<option value=\"10\" data-value=\"52000\">Extracted · Report, page 2.pdf · 52,000 miles</option>\\s*"
+            + "<option value=\"11\" data-value=\"48000\">Extracted · Report.pdf · 48,000 kilometres</option>\\s*"
+            + "</select>",
+            text);
+        Assert.DoesNotContain("name=\"VehicleMileageReadingOpened\"", text, StringComparison.Ordinal);
+
+        // Each receipt stores assets of its own, named as the first's.
+        var disagreed = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", null, readings, false, true)], draft with { VehicleMileage = null },
+            MileageReadingsFound().Assets);
+        var blank = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, disagreed.Id)).Html);
+
+        Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", blank, StringComparison.Ordinal);
+        Assert.Contains("<option value=\"0\" data-value=\"50921\">Extracted · Instruction.pdf · 50,921 miles</option>", blank, StringComparison.Ordinal);
+
+        // A draft whose mileage was cleared opens on Custom, though the
+        // receipt's suggestion still names a reading.
+        var cleared = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft with { VehicleMileage = null },
+            MileageReadingsFound().Assets);
+        var clearedHtml = WebUtility.HtmlDecode((await OpenCreateScreenAsync(client, cleared.Id)).Html);
+
+        Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", clearedHtml, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A post the screen refuses shows the list as it was posted: Custom stays
+    /// Custom though the box opened on a document's reading, and a picked
+    /// reading stays picked.
+    /// </summary>
+    [Theory]
+    [InlineData("custom", "", "12345")]
+    [InlineData("picked", "1", "48000")]
+    public async Task ARefusedPostKeepsTheMileageSourceItSent(string scenario, string posted, string figure)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var (readings, assets) = MileageReadingsFound();
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", "50921 Miles", readings, false, false)], draft, assets);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var fields = KeyedFields();
+        fields["PrincipalCode"] = string.Empty;
+        fields["VehicleMileage"] = figure;
+        fields["VehicleMileageReading"] = posted;
+
+        using var response = await PostCreateAsync(client, form, fields);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var text = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+        if (scenario == "custom")
+        {
+            Assert.Contains("<option value=\"\" selected=\"selected\">Custom</option>", text, StringComparison.Ordinal);
+            Assert.Contains("<option value=\"0\" data-value=\"50921\">Extracted", text, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("<option value=\"\">Custom</option>", text, StringComparison.Ordinal);
+            Assert.Contains("<option value=\"1\" data-value=\"48000\" selected=\"selected\">Extracted", text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The mileage readings of one e-mail and its attachments, with the
+    /// receipt's assets that name their documents: two attachments both named
+    /// Report.pdf, and one whose name contains ", page ".
+    /// </summary>
+    private static (IReadOnlyList<InstructionFieldCandidate> Readings, IReadOnlyList<IntakeAssetRecord> Assets) MileageReadingsFound()
+    {
+        const string mail = "uploaded mail.eml";
+        string[] files = ["Instruction.pdf", "Report.pdf", "Old.pdf", "Survey.pdf", "Check.pdf", "Quote.pdf", "Report, page 2.pdf", "Report.pdf"];
+        IntakeAssetRecord[] assets = files.Select((file, index) => new IntakeAssetRecord(
+            Guid.NewGuid(), $"{mail}, attachment {index + 1}: {file}", file, "application/pdf",
+            IntakeAssetKind.Attachment, IntakeAssetDisposition.Attachment, 1024,
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{index}:{file}"))),
+            $"test-attachment-{index + 1}", null, null, null, null)).ToArray();
+        string Page(int attachment, int page) => $"{assets[attachment - 1].SourceLabel}, page {page}";
+        IReadOnlyList<InstructionFieldCandidate> readings =
+        [
+            new("50921 Miles", IntakeEvidenceSource.PdfContent, Page(1, 1)),
+            new("48,000 km", IntakeEvidenceSource.PdfContent, Page(2, 3)),
+            new("50,921 miles", IntakeEvidenceSource.PdfContent, Page(1, 2)),
+            new("60000", IntakeEvidenceSource.StaffCorrection, "staff"),
+            new("0", IntakeEvidenceSource.PdfContent, Page(3, 1)),
+            new("51000", IntakeEvidenceSource.EmailBody, mail + ", message body"),
+            new("47,000 miles estimated", IntakeEvidenceSource.PdfContent, Page(4, 1)),
+            new("46,000 Viewed", IntakeEvidenceSource.PdfContent, Page(5, 1)),
+            new("45,000 approx", IntakeEvidenceSource.PdfContent, Page(6, 1)),
+            new("48,000 miles", IntakeEvidenceSource.PdfContent, Page(2, 4)),
+            new("52,000", IntakeEvidenceSource.PdfContent, Page(7, 1)),
+            new("48,000 km", IntakeEvidenceSource.PdfContent, Page(8, 1))
+        ];
+        return (readings, assets);
+    }
+
+    [Theory]
+    [InlineData("cleared-text-match", "50921", 50921L, false)]
+    [InlineData("cleared-number-match", "50,921", 50921L, false)]
+    [InlineData("cleared-different", "50921", 50922L, false)]
+    [InlineData("unreadable", "not recorded", 50921L, true)]
+    public async Task NonconflictingBlankWithRetainedCandidateBecomesStaff(
+        string scenario, string candidateText, long typed, bool suggested)
+    {
+        _ = scenario;
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", suggested ? null : 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", candidateText,
+                [new(candidateText, IntakeEvidenceSource.PdfContent, "instruction.pdf")], false, false)], draft);
+        if (!suggested)
+        {
+            await using var correctionScope = factory.Services.CreateAsyncScope();
+            await correctionScope.ServiceProvider.GetRequiredService<IIntakeMutationStore>().ResolveAsync(
+                new(receipt.Id, receipt.Version, StaffActor, "clear-intake-draft", "Clear the extracted mileage",
+                    IntakeResolutionKind.CorrectDraft, draft with { VehicleMileage = null }), RecordedAtUtc, default);
+        }
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = typed.ToString(CultureInfo.InvariantCulture);
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
+        Assert.Equal("Staff", candidate.SourceKind);
+        Assert.Equal(1, candidate.Rank);
+        Assert.Equal(typed, candidate.Value);
+    }
+
+    [Fact]
+    public async Task ClearingIntakeMileageDoesNotCreateAStaffClear()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50921, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(factory.Services,
+            [new("Vehicle mileage", "50921 Miles", [new("50921 Miles", IntakeEvidenceSource.PdfContent, "instruction.pdf")], false, false)], draft);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = string.Empty;
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var fields = await context.CaseDataFields.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Null(CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        // The reading the screen listed is kept to be picked later; nothing
+        // else is recorded for the cleared box.
+        Assert.Empty(await context.WorkMileageCandidates.Where(item => item.WorkId == caseId && !item.PickOnly).ToListAsync());
+        var empty = await context.WorkMileageEmptyStates.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal("NoCandidate", empty.Reason);
+        Assert.True(await WorkMileageWriter.OfferAsync(context, caseId, caseId, fields,
+            new WorkMileageOffer(MileageCandidateSource.Document, 60000, VehicleMileageUnit.Miles,
+                CaseDataCodes.IntakeEvidence, "later-document", "later report", "reader", 1,
+                RecordedAtUtc.AddDays(1), "AB12CDE"), default));
+        await context.SaveChangesAsync();
+        Assert.Equal("60000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+    }
+
+    [Fact]
+    public async Task AutomationIntakeAcceptKeepsUnchangedMileageAndItsPrintedUnit()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        await SeedPrincipalAsync(mcpFactory.Services, PrincipalCode);
+        var draft = new InstructionDraft(PrincipalCode, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 80467, "Circumstances", new DateOnly(2031, 3, 4), null);
+        var receipt = await StoreReceiptAsync(mcpFactory.Services,
+            [new("Vehicle mileage", "80467 km", [new("80467 km", IntakeEvidenceSource.PdfContent, "instruction.pdf")], false, false)], draft);
+        using var client = mcpFactory.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(client, "automation.intake");
+        using var get = await AutomationMcpTestSupport.PostMcpAsync(client, token,
+            AutomationMcpTestSupport.ToolCallPayload(1, "pegasus_intake_get", new { receiptId = receipt.Id }));
+        var detail = await AutomationMcpTestSupport.ReadStructuredContentAsync(get);
+        var version = detail.GetProperty("version").GetInt64();
+        using var response = await AutomationMcpTestSupport.PostMcpAsync(client, token,
+            AutomationMcpTestSupport.ToolCallPayload(2, "pegasus_intake_action", new
+            {
+                receiptId = receipt.Id, action = "accept", expectedReceiptVersion = version,
+                vehicleMileage = 80467L, operationKey = "mcp:intake-unchanged-mileage"
+            }));
+        var accepted = await AutomationMcpTestSupport.ReadStructuredContentAsync(response);
+        Assert.Equal("Succeeded", accepted.GetProperty("allocationStatus").GetString());
+        var caseId = accepted.GetProperty("caseId").GetGuid();
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var candidate = await context.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId && !item.PickOnly);
+        Assert.Equal("Document", candidate.SourceKind);
+        Assert.Equal(2, candidate.Rank);
+        Assert.Equal("Kilometres", candidate.Unit);
     }
 
     [Fact]
@@ -344,6 +891,130 @@ public sealed partial class CaseCreateWebTests
             .Where(item => item.Id == caseId)
             .Select(item => item.InstructionComplete)
             .SingleAsync());
+    }
+
+    /// <summary>
+    /// A Case created without accident circumstances has a complete instruction
+    /// and enters Review as soon as its images are complete.
+    /// </summary>
+    [Fact]
+    public async Task ManualCaseWithoutAccidentCircumstancesEntersReviewWithImages()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+
+        var form = await OpenManualCaseScreenAsync(client);
+        var fields = KeyedFields();
+        fields.Remove("AccidentCircumstances");
+        fields["VehicleMileageUnit"] = "miles";
+        using var response = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(response);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        Assert.True(await context.Cases.AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => item.InstructionComplete)
+            .SingleAsync());
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
+            .SingleAsync(item => item.WorkId == caseId);
+        Assert.Empty(CaseInstructionCompleteness.Missing(snapshot));
+        using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
+        {
+            var html = await record.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("Instructions incomplete", html, StringComparison.Ordinal);
+        }
+
+        var workflowVersion = await context.CaseWorkflows.AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.Version)
+            .SingleAsync();
+        var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, workflowVersion, StaffActor, Guid.NewGuid().ToString("N")) { TakeOver = true },
+            CancellationToken.None);
+        var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(caseId, lease.Version, StaffActor, "no-circumstances-images", null, lease.Token)
+            {
+                Completeness = new(null, true)
+            },
+            CancellationToken.None);
+
+        Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
+        Assert.Equal(
+            nameof(CaseLifecycleState.Review),
+            (await context.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).State);
+    }
+
+    /// <summary>
+    /// A Case created without a claim number and without accident circumstances
+    /// names only the claim number as missing and moves to Review once the
+    /// claim number is saved (with images complete) while circumstances stay blank.
+    /// </summary>
+    [Fact]
+    public async Task ManualCaseMissingClaimNumberAndCircumstancesEntersReviewWhenClaimNumberIsSaved()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+
+        var form = await OpenManualCaseScreenAsync(client);
+        var fields = KeyedFields();
+        fields.Remove("ClaimNumber");
+        fields.Remove("AccidentCircumstances");
+        fields["VehicleMileageUnit"] = "miles";
+        using var response = await PostCreateAsync(client, form, fields);
+        var caseId = AssertCaseRedirect(response);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        Assert.False(await context.Cases.AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => item.InstructionComplete)
+            .SingleAsync());
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: false)
+            .SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal("Claim number", Assert.Single(CaseInstructionCompleteness.Missing(snapshot)));
+        using (var record = await client.GetAsync($"/Cases/{caseId:D}"))
+        {
+            var html = await record.Content.ReadAsStringAsync();
+            Assert.Contains("Instructions incomplete", html, StringComparison.Ordinal);
+            Assert.Contains("Case requirements &#xB7; Claim number<", html, StringComparison.Ordinal);
+        }
+
+        var workflowVersion = await context.CaseWorkflows.AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.Version)
+            .SingleAsync();
+        var lease = await scope.ServiceProvider.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, workflowVersion, StaffActor, Guid.NewGuid().ToString("N")) { TakeOver = true },
+            CancellationToken.None);
+        var saved = await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(caseId, lease.Version, StaffActor, "supply-claim-number-only", null, lease.Token)
+            {
+                Overview = new(
+                    fields["ClaimantName"],
+                    null,
+                    null,
+                    "HK-2031-001",
+                    new DateOnly(2031, 3, 4),
+                    null,
+                    null,
+                    null,
+                    null),
+                Completeness = new(null, true)
+            },
+            CancellationToken.None);
+
+        Assert.True(saved.Completeness.Values.InstructionComplete);
+        Assert.Equal(CaseLifecycleState.Review, saved.Data.State);
+        Assert.True(await context.Cases.AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => item.InstructionComplete)
+            .SingleAsync());
+        Assert.Equal(
+            nameof(CaseLifecycleState.Review),
+            (await context.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).State);
     }
 
     /// <summary>
@@ -1039,6 +1710,87 @@ public sealed partial class CaseCreateWebTests
     }
 
     [Fact]
+    public async Task RepeatedCreateWithTwoReadingsDoesNotDuplicateRetainedRows()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+        var receipt = await StoreReceiptAsync(factory.Services, TwoReadings("80467 km"), TwoReadingsDraft());
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["VehicleMileage"] = "50921";
+        posted["VehicleMileageReading"] = "1";
+        using var first = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(first);
+        using var replay = await PostCreateAsync(client, form, posted);
+        Assert.Equal(caseId, AssertCaseRedirect(replay));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var rows = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId).ToListAsync();
+        Assert.Equal(2, rows.Count(item => item.PickOnly));
+        var staff = Assert.Single(rows, item => item.SourceKind == nameof(MileageCandidateSource.Staff));
+        Assert.Contains(rows, item => item.Id == staff.PickedCandidateId && item.PickOnly);
+    }
+
+    [Fact]
+    public async Task QdosAcceptanceRetainsEachPrintedRegistrationThroughCorrection()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, QdosPrincipal.Code);
+        var draft = new InstructionDraft(QdosPrincipal.Code, "Hand Keyed Claimant", "HK-2031-001", "AB12CDE",
+            "Example Make", "Example Model", 50000, "Circumstances", new DateOnly(2031, 3, 4), null);
+        InstructionReviewField[] fields =
+        [
+            new("Vehicle registration", "AB12CDE",
+            [
+                new("AB12CDE", IntakeEvidenceSource.PdfContent, "instruction"),
+                new("AB12CDE", IntakeEvidenceSource.PdfContent, "same-car"),
+                new("ZZ99ZZZ", IntakeEvidenceSource.PdfContent, "other-car")
+            ], false, false),
+            new("Vehicle mileage", "50000",
+            [
+                new("50000", IntakeEvidenceSource.PdfContent, "instruction"),
+                new("60000", IntakeEvidenceSource.PdfContent, "same-car"),
+                new("70000", IntakeEvidenceSource.PdfContent, "other-car"),
+                new("80000", IntakeEvidenceSource.PdfContent, "no-plate")
+            ], false, false)
+        ];
+        var receipt = await StoreReceiptAsync(factory.Services, fields, draft, extractionPolicyKey: QdosInstructionExtractionPolicy.Key);
+        var form = await OpenCreateScreenAsync(client, receipt.Id);
+        var posted = KeyedFields();
+        posted["PrincipalCode"] = QdosPrincipal.Code;
+        posted["VehicleMileage"] = "50000";
+        posted["VehicleMileageReading"] = "0";
+        using var response = await PostCreateAsync(client, form, posted);
+        var caseId = AssertCaseRedirect(response);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var rows = await context.WorkMileageCandidates.Where(item => item.WorkId == caseId && item.PickOnly).ToListAsync();
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("AB12CDE", Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:same-car").Registration);
+        Assert.Equal("ZZ99ZZZ", Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:other-car").Registration);
+        Assert.Null(Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:no-plate").Registration);
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true).SingleAsync(item => item.WorkId == caseId);
+        var registration = CaseDataFieldValues.AcceptedField(snapshot.Fields, CaseDataFieldNames.VehicleRegistration)!;
+        registration.Value = "BB22BBB";
+        var now = DateTimeOffset.UtcNow;
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, "AB12CDE", now, default);
+        await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, "AB12CDE", now, default);
+        await context.SaveChangesAsync();
+        await using var verificationScope = factory.Services.CreateAsyncScope();
+        var persisted = verificationScope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+        var sameCar = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:same-car");
+        var latest = await persisted.WorkMileageDecisions.AsNoTracking().Where(item => item.CandidateId == sameCar.Id)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Withdrawn", latest.Decision);
+        var otherCar = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:other-car");
+        Assert.Equal("ZZ99ZZZ", (await persisted.WorkMileageCandidates.AsNoTracking().SingleAsync(item => item.Id == otherCar.Id)).Registration);
+        var noPlate = Assert.Single(rows, item => item.DataSourceLabel == "PdfContent:no-plate");
+        Assert.Null((await persisted.WorkMileageCandidates.AsNoTracking().SingleAsync(item => item.Id == noPlate.Id)).Registration);
+    }
+
+    [Fact]
     public async Task RepeatedCreateSubmissionWithChangedAcceptanceIntentIsRejected()
     {
         using var factory = new IntakeWebApplicationFactory();
@@ -1510,7 +2262,8 @@ public sealed partial class CaseCreateWebTests
         IReadOnlyList<InstructionReviewField> fields,
         InstructionDraft? draft,
         IReadOnlyList<IntakeAssetRecord>? assets = null,
-        MailClassificationResult? classification = null)
+        MailClassificationResult? classification = null,
+        string extractionPolicyKey = "create_screen_test_policy")
     {
         var token = Guid.NewGuid().ToString("N");
         var sourceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
@@ -1536,7 +2289,7 @@ public sealed partial class CaseCreateWebTests
                 null,
                 "create_screen_test_reader",
                 "1",
-                "create_screen_test_policy",
+                extractionPolicyKey,
                 1,
                 assets,
                 MailClassificationDecision: classification),

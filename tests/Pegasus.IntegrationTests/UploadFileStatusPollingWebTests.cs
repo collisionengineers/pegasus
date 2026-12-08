@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.IntegrationTests;
 
@@ -44,6 +45,10 @@ public sealed class UploadFileStatusPollingWebTests
         var member = Assert.Single(answer.GetProperty("members").EnumerateArray());
         Assert.Equal(stagedReceiptId, member.GetProperty("id").GetGuid());
         Assert.Equal("received", member.GetProperty("state").GetString());
+        Assert.Equal(OperatorLabels.Upload.StateReceived, member.GetProperty("label").GetString());
+        Assert.Equal("is-running", member.GetProperty("tone").GetString());
+        Assert.False(member.GetProperty("retrying").GetBoolean());
+        Assert.Equal("pending", answer.GetProperty("phase").GetString());
         Assert.Equal(0, counter.WholeReceiptReads());
 
         var page = await IntakeWebDriver.GetHtmlAsync(client, upload.Location!.OriginalString);
@@ -109,8 +114,16 @@ public sealed class UploadFileStatusPollingWebTests
         var answer = json.RootElement;
         Assert.True(answer.GetProperty("moving").GetBoolean());
         Assert.Equal(30000, answer.GetProperty("nextDelayMs").GetInt32());
+        Assert.Equal("pending", answer.GetProperty("phase").GetString());
+        Assert.Equal(1, answer.GetProperty("retryingCount").GetInt32());
+        var member = Assert.Single(answer.GetProperty("members").EnumerateArray());
+        Assert.Equal(OperatorLabels.Upload.StateRetrying, member.GetProperty("label").GetString());
+        Assert.Equal("is-running", member.GetProperty("tone").GetString());
+        Assert.True(member.GetProperty("retrying").GetBoolean());
         var page = await IntakeWebDriver.GetHtmlAsync(retryDueClient, upload.Location!.OriginalString);
         Assert.Contains("data-auto-refresh=\"30000\"", page, StringComparison.Ordinal);
+        Assert.Contains("<details class=\"up-files\" open", page, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.Upload.PendingProgressSentence(0, 1, 1), page, StringComparison.Ordinal);
     }
 
     [Fact]

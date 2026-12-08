@@ -26,7 +26,13 @@ public sealed record OriginalReportReading(
     string? Outcome,
     bool OutcomeUnreadable,
     long? Mileage = null,
-    string? MileageUnit = null);
+    string? MileageUnit = null,
+    string? Registration = null,
+    string? MileageReaderVersion = null,
+    string? MileageRawText = null,
+    long? CandidateMileage = null,
+    string? CandidateMileageUnit = null,
+    bool MileageNotReading = false);
 
 /// <summary>
 /// A printed outcome or status as the report's reading left it: the usable
@@ -151,7 +157,12 @@ public static class OriginalReportPrefillPolicy
             MileageUnit(
                 candidate.Vehicle.MileageUnit?.Value,
                 candidate.Vehicle.MileageUnit?.Source.Disposition,
-                candidate.Vehicle.Mileage?.Source.Unit));
+                candidate.Vehicle.Mileage?.Source.Unit),
+            candidate.Vehicle.Registration?.Value,
+            candidate.Vehicle.Mileage?.Source.ReaderVersion,
+            candidate.Vehicle.Mileage?.Source.RawValue,
+            InstructionFieldEngine.ParseMileage(candidate.Vehicle.Mileage?.Source.NormalizedValue),
+            candidate.Vehicle.Mileage?.Source.Disposition == SourceCandidateDisposition.Ambiguous);
     }
 
     /// <summary>
@@ -168,7 +179,12 @@ public static class OriginalReportPrefillPolicy
         PrintedOutcome? printedOutcome,
         PrintedOutcome? printedStatus,
         long? mileage = null,
-        string? mileageUnit = null)
+        string? mileageUnit = null,
+        string? registration = null,
+        string? mileageReaderVersion = null,
+        string? mileageRawText = null,
+        long? candidateMileage = null,
+        bool mileageNotReading = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sha256);
         var outcome = Outcome(printedOutcome);
@@ -191,7 +207,13 @@ public static class OriginalReportPrefillPolicy
             unreadable ? null : outcome.Code ?? status.Code,
             unreadable,
             odometer,
-            odometerUnit);
+            odometerUnit,
+            registration,
+            mileageReaderVersion,
+            mileageRawText,
+            candidateMileage ?? mileage,
+            mileageUnit,
+            mileageNotReading);
     }
 
     /// <summary>

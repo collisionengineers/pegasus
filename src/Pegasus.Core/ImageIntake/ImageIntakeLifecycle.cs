@@ -15,6 +15,15 @@ public sealed class RegisterImageIntake(
         RegisterImageIntakeRequest request,
         CancellationToken cancellationToken)
     {
+        var outcome = await ExecuteOrSettleAsync(request, cancellationToken);
+        return outcome.Record
+            ?? throw new InvalidOperationException("The image intake registration was suppressed.");
+    }
+
+    public async Task<RegisterImageIntakeOutcome> ExecuteOrSettleAsync(
+        RegisterImageIntakeRequest request,
+        CancellationToken cancellationToken)
+    {
         ImageIntakeLifecycleRules.ValidateRegister(request);
         // Register images by hand is refused for a Principal API submission;
         // the system worker's automatic registration is not.
@@ -22,16 +31,16 @@ public sealed class RegisterImageIntake(
         var replay = await _store.ProbeRegisterReplayAsync(request, cancellationToken);
         if (replay is not null)
         {
-            return replay.Result;
+            return new(replay.Result);
         }
 
-        var registered = await _store.RegisterAsync(request, cancellationToken);
-        if (registered.PendingExternalWorkId is { } workItemId)
+        var outcome = await _store.RegisterOrSettleAsync(request, cancellationToken);
+        if (outcome.Record is { PendingExternalWorkId: { } workItemId })
         {
             await committedExternalWorkPublisher.PublishAsync(workItemId, cancellationToken);
         }
 
-        return registered;
+        return outcome;
     }
 }
 
@@ -62,13 +71,18 @@ public static class ImageIntakeLifecycleRules
     /// Recording, replacing or clearing the known principal is casework, not a
     /// lifecycle transition, so it takes no operation key and no reason. A
     /// null principal is the `Not known` state and is accepted; only an empty
-    /// identifier is rejected.
+    /// identifier is rejected. Staff and the Automation hold the record's edit
+    /// lease; the system worker is the pairing recording the Principal of the
+    /// chat the photographs came from, and holds none.
     /// </summary>
     public static void ValidateSetPrincipal(SetImageIntakePrincipalRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(request.Actor, nameof(request));
-        StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
+        if (request.Actor.Kind != ActorKind.SystemWorker)
+        {
+            StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
+        }
         RequireId(request.ImageIntakeId, nameof(request.ImageIntakeId));
         if (request.PrincipalId == Guid.Empty)
         {

@@ -108,7 +108,7 @@ their effects are in [principals](principals.md).
 ### A Contact's page
 
 The page shows the type read-only and only that type's sections. An active
-Principal has the tabs **Contact**, **Report generation**, **Sending rules**
+Principal has the tabs **Contact**, **Report generation**, **Report sending**
 and **Principal API**, each its own address (`?tab=`) so each works without
 script; while photo capture is on, any Contact also has **Photo links**. A
 tab's save returns to that tab with its notice; **Save contact** returns to
@@ -147,7 +147,13 @@ the Contacts list.
   Pause or Resume, Replace link, Retire link), its saved addresses and its
   link defaults ([photo-capture](photo-capture.md)).
 
-### Sending rules
+### Report sending
+
+The addressee is the Principal's name and address or typed lines. The
+Principal mode has separate FAO The Court ticks for the report (on by
+default) and fee note (off by default). Typed lines print as entered, with
+blank lines removed. The image pack never adds an FAO line. The setting has
+its own save above the sending rules.
 
 The tab edits a Principal's report sending rules; what each fact and action
 means at send is in [reports-and-sending](reports-and-sending.md).
@@ -321,10 +327,12 @@ stored whatever the host composes. What each does is in
   Glass's starts on; the other four start off. One Save ("Save automatic
   requests") writes only the switches that changed, each as attributed
   history.
-- Where `WhatsApp:BridgeToken` is configured, a **WhatsApp** panel stands
-  below the table with the reader's state chip and an **Open WhatsApp** link
-  opening `/WhatsApp` ([whatsapp](whatsapp.md)). Where WhatsApp is not
-  configured, the panel is absent and nothing is read for it.
+- Where at least one reader is configured under `WhatsApp:Readers:<id>:Token`,
+  a **WhatsApp** panel stands below the table with an overall state chip, one
+  row per configured reader (including readers that have never reported) and an
+  **Open WhatsApp** link opening `/WhatsApp` ([whatsapp](whatsapp.md)). Where
+  no WhatsApp reader is configured, the panel is absent and nothing is read for
+  it.
 
 ### Logins
 
@@ -386,24 +394,37 @@ has no row.
   (Microsoft Graph); Receiving dispatch (Worker); External work, one row per
   retryable failed item named by its kind, or one row for the queue when
   nothing has failed (Box or Worker); AI jobs; Automation clients; and,
-  only where WhatsApp is configured, WhatsApp (the office PC's reader).
+  only where WhatsApp readers are configured, one WhatsApp row per configured
+  reader (named by its configured id and last reported host machine name).
 - State reads **Working**, **Needs attention** or **No recorded activity**.
   A failed poll shows its reason; a completed poll older than the Inbox's
   stale threshold ([mailbox](mailbox.md)) needs attention; Send to AI
   switched off reads No recorded activity; a failed AI job needs attention.
-- WhatsApp reads **Working** while the reader's last report is under five
-  minutes old and it reports no fault, **Needs attention** when it is older
-  or WhatsApp is closed on the office PC, or when the reader reports records
-  it could not decrypt or decode (its reason shows), and **No recorded
-  activity** until it has reported. The row never raises an alert.
+- Each WhatsApp reader row reads **Working** while that reader's last report is
+  under five minutes old, WhatsApp Desktop is open and it reports no fault;
+  **Needs attention** with its reason when it has been silent for five minutes,
+  WhatsApp Desktop is closed on that office PC, the store has not changed for
+  more than two working hours, or the reader reports records it could not
+  decrypt or decode. Working hours are Monday–Friday 08:30–17:30 London time;
+  a genuine new message delivered in a normal batch, a changed message or
+  recipient receipt previously seen from that reader, or a later WAL write is
+  evidence of activity. An initial bootstrap establishes a baseline; an older bootstrap,
+  retries and omitted fields do not move the activity time. Without a source
+  version, an ordinary delta cannot always be distinguished from an old replay.
+  The evidence does not establish whether other store records changed when
+  the WAL time is unchanged. The store reason is **WhatsApp store not updating**;
+  **No recorded activity** applies until that reader has reported. No WhatsApp row raises an alert.
 - If any read fails, the page shows its unavailable notice instead of the
   table, never an empty or partial table, answers 200 and logs a Warning.
 
 ## Mail classifier
 
-The runs the mail classifier records of itself ([automation](automation.md)).
-The page is "Mail classifier", with the sections "Health" and "Runs"; its
-other words are the classifier-runs labels in the code.
+The runs the mail classifier records of itself ([automation](automation.md)),
+and the WhatsApp classifier's with them: a run keeps which classifier's it
+is, and a WhatsApp run's items show the chat and the sender where a mail
+run's show the subject and the sender. The page is "Mail classifier", with
+the sections "Health" and "Runs"; its other words are the classifier-runs
+labels in the code, which are the mail classifier's for a WhatsApp run too.
 
 - Production shows its own runs. The hosted test instance shows its own
   and, where given the read, production's (read when the page opens, never
@@ -461,6 +482,15 @@ and To (To before From shows "Choose a valid date range."); 50 a page. A
 row opens the retained original, Open message where it came by e-mail, the
 processing evidence and the actions that apply ([intake](intake.md)).
 
+- A received file that stands on an existing Case (a direct upload on a Case,
+  Add evidence, an e-mail matched or linked to its Case, a merged Image intake,
+  or a photo link or WhatsApp burst filed on a Case) reads **Added to Case**,
+  with **Became** linking that Case; **Case created** stays for a receipt that
+  made a new Case, and **No Case Found** stays for received files that no Case
+  holds. The Outcome filter includes **Added to Case**.
+- A receipt whose Image intake was staff-closed reads **Closed** with its
+  closure reason and **Became** linking the Image reference, as a closed
+  Unidentified item does.
 - The actions are **Re-evaluate with current policy**, **Retry OCR** and
   **Retry allocation**, each needing a reason ("Give a reason for this
   action.") of up to 500 characters ("The reason must be 500 characters or
@@ -491,8 +521,9 @@ Reports are counted by sending, never by Generate; Reports sent and Re-send
 are defined in the [glossary](../../CONTEXT.md), and the Work Centre counts
 the same way ([work-centre](work-centre.md)).
 
-- A report is one work's report: an Inspection report, or the Audit report
-  of a standalone Audit or of an Inspection + Audit Case, which has two.
+- A report is one work's report: an Inspection report, or an Audit report
+  (one on an unpaired standalone Audit, two on a paired standalone Audit or
+  an Inspection + Audit Case).
 - A report counts once in Reports sent, at the first Pegasus report e-mail
   that carried it, seen in Sent Items; one e-mail carrying both is a send of
   each. Each later send is a Re-send. Generating again changes nothing.
@@ -508,20 +539,24 @@ the same way ([work-centre](work-centre.md)).
 - **Engineer activity** (Engineers): queries per person (a dispute or
   amendment request is a query), credited to the Case's assigned Engineer;
   reports sent, split Inspection and Audit; re-sends; each send credited to
-  its sender. Turnaround runs from the instruction's receipt to each first send; for
-  Audit work it runs from when that work began (Create audit, on an
-  Inspection + Audit Case).
+  its sender. Turnaround runs from the instruction's receipt to each first
+  send; for a created Audit work it runs from when that work began (Create
+  audit, on an Inspection + Audit or paired standalone Audit Case).
   Automation's sends are their own row. **Person** narrows this report, its
   CSV and its workbook sheet only.
 - **Reports by Principal** and **By month** (Principals): reports sent,
   re-sends and agreed fees per Principal, and per Principal and London
   month for invoicing; a Principal with no send is left out. **Work** (All,
   Inspection, Audit) picks the figures shown; the CSVs and workbook keep
-  every total with its Inspection and Audit columns.
+  every total with its Inspection and Audit columns. Both reports of a
+  paired standalone Audit count in Audit sends, re-sends and agreed fees.
 - **Outcomes** (Principals): reports sent by the outcome each carried
   (Repairable, Total loss, Cash in lieu, Contract repair), adding up to
   Reports sent, and the Audit reports that Agrees or Differs with the report
-  they review. **Turnaround**: each Principal's average time to first send.
+  they review (the third-party original report for a standalone Audit's
+  primary work; Collision Engineers' primary work for a created Audit work
+  on an Inspection + Audit or paired standalone Audit Case). **Turnaround**:
+  each Principal's average time to first send.
 - **Queues**: now, whatever the period: Cases held and open Triages per
   Principal with the oldest of each, and open Unidentified items with the
   oldest; with none, "Nothing is currently held."
@@ -544,15 +579,20 @@ One row per report, open or closed, as a CSV or a one-sheet workbook.
   one is refused; a failed read refuses the download.
 - An Inspection + Audit Case has two rows, Inspection then Audit, named by
   **Report**; the Audit's row is listed before Create audit, its report
-  cells blank. The Case's own facts (Case/PO, Principal, Case type,
-  Received date, Stage, Assigned engineer) are on each row; **Audit
-  reference** is on the Audit row only; each report's measures and claim,
-  vehicle and party details are its own. Case-wide counts read N/A on an
-  Inspection + Audit Case's Audit row, so a total counts each Case once.
+  cells blank. A standalone Audit Case has one Audit row before Create audit
+  and two Audit rows afterwards, its primary Audit then its `ap.` second
+  Audit. The Case's own facts (Case/PO, Principal, Case type, Received date,
+  Stage, Assigned engineer) are on each row; **Audit reference** is on the
+  created Audit work's row only (`a.` on Inspection + Audit, `ap.` on a
+  paired standalone Audit); each report's measures and claim, vehicle and
+  party details are its own. Case-wide counts read N/A on a created Audit
+  work's row, so a total counts each Case once.
 - **N/A** means the column does not apply; blank means nothing is recorded
-  yet. **Original firm** and **Original outcome** are the reviewed
-  report's (on an Inspection + Audit Case, Collision Engineers Ltd and the
-  Inspection's); **Audit agrees with original** reads Agrees or Differs.
+  yet. **Original firm** and **Original outcome** are the reviewed report's
+  (the third-party assessor and original outcome on a standalone Audit's
+  primary row; Collision Engineers Ltd and the primary work's outcome on an
+  Inspection + Audit Case's Audit row or a paired standalone Audit's second
+  Audit row); **Audit agrees with original** reads Agrees or Differs.
 - **Outcome** is the work's outcome now; a salvage category of N/A reads
   **Not categorised**; **Agreed fee** is the first send's, blank until sent;
   **Repair cost** and **Sign-off engineer** are the latest confirmed

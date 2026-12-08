@@ -1141,7 +1141,7 @@ public static partial class OperatorLabels
             // or outcome that succeeded, red for one that did not, amber for
             // waiting on someone or something, navy for in hand, neutral for
             // settled. One table owns this; pages pass the label, never a tone.
-            "case created" or "ready for case allocation" or "linked" or "linked to case" or "email linked" or "reply linked"
+            "case created" or "added to case" or "ready for case allocation" or "linked" or "linked to case" or "email linked" or "reply linked"
                 or "vehicle images" or "triage"
                 or "vehicle images registered" or "sent" or "report sent" or "delivered" or "saved" or "stored" or "document stored"
                 or "approved" or "accepted" or "applied" or "resolved" or "done" or "registered" or "connected"

@@ -379,6 +379,26 @@ public sealed partial class AssessmentReportRendererTests
         Assert.DoesNotContain("Statement of Truth", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SecondAuditReportAndFeeNoteUseApReferenceAndSlug()
+    {
+        await using var provider = RendererProvider();
+        var renderer = provider.GetRequiredService<IAssessmentReportRenderer>();
+        var snapshot = ReadySnapshot() with { OurReference = "ap.PCH26012-p" };
+
+        var feeNote = await new GenerateAssessmentReportDraft(renderer)
+            .ExecuteAsync(snapshot, CaseReportArtifactKind.FeeNote);
+        var report = await new GenerateAssessmentReportDraft(renderer)
+            .ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport);
+
+        Assert.Equal("AP_PCH26012_P_fee_note.pdf", feeNote.SuggestedFileName);
+        Assert.Equal("AP_PCH26012_P_report.pdf", report.SuggestedFileName);
+        Assert.Contains("ap.PCH26012-p", string.Join(" ", PageTexts(feeNote.Pdf)), StringComparison.Ordinal);
+        var reportText = string.Join(" ", PageTexts(report.Pdf));
+        Assert.Contains("ap.PCH26012-p", reportText, StringComparison.Ordinal);
+        Assert.Contains(Squeeze(AssessmentReportWording.FeeNoteTitle), Squeeze(reportText), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// A Principal's own fee note VAT number, at its longest, replaces the
     /// standard one on every fee note page, in the company block and in the
@@ -427,7 +447,7 @@ public sealed partial class AssessmentReportRendererTests
         await using var provider = RendererProvider();
         var draft = new GenerateAssessmentReportDraft(provider.GetRequiredService<IAssessmentReportRenderer>());
         var snapshot = ReadySnapshot();
-        Assert.True(snapshot.Content.AddressToTheCourt);
+        Assert.True(snapshot.ReportFaoTheCourt);
         var addressee = snapshot.ReportFor[0];
 
         var report = PageTexts((await draft.ExecuteAsync(snapshot, CaseReportArtifactKind.AssessmentReport)).Pdf);
@@ -448,9 +468,34 @@ public sealed partial class AssessmentReportRendererTests
         Assert.DoesNotContain(AssessmentReportWording.FaoTheCourt, feeNote, StringComparison.Ordinal);
 
         var off = PageTexts((await draft.ExecuteAsync(
-            snapshot with { Content = snapshot.Content with { AddressToTheCourt = false } },
+            snapshot with { ReportFaoTheCourt = false },
             CaseReportArtifactKind.AssessmentReport)).Pdf);
         Assert.DoesNotContain(AssessmentReportWording.FaoTheCourt, string.Join(" ", off), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Desktop Assessment opens page 2 while its switch is on and is left out
+    /// when it is off; the first wording block then opens the page, and
+    /// "Vehicle located at:" still prints on page 1 (operator, 4 and 8
+    /// December 2026).
+    /// </summary>
+    [Fact]
+    public async Task DesktopAssessmentPrintsExactlyWhileItsSwitchIsOn()
+    {
+        await using var provider = RendererProvider();
+        var draft = new GenerateAssessmentReportDraft(provider.GetRequiredService<IAssessmentReportRenderer>());
+        var ready = ReadySnapshot();
+        Assert.True(ready.Content.IncludeDesktopAssessment);
+
+        var on = PageTexts((await draft.ExecuteAsync(ready, CaseReportArtifactKind.AssessmentReport)).Pdf);
+        var off = PageTexts((await draft.ExecuteAsync(
+            ready with { Content = ready.Content with { IncludeDesktopAssessment = false } },
+            CaseReportArtifactKind.AssessmentReport)).Pdf);
+
+        Assert.Contains(AssessmentReportWording.DesktopAssessmentHeading, on[1], StringComparison.Ordinal);
+        var offText = string.Join(" ", off);
+        Assert.DoesNotContain(AssessmentReportWording.DesktopAssessmentHeading, offText, StringComparison.Ordinal);
+        Assert.Contains("Vehicle located at:", off[0], StringComparison.Ordinal);
     }
 
     /// <summary>

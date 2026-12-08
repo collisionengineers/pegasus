@@ -57,7 +57,7 @@ is set only when an approval names a Web region other than the platform region.
   needed (an `infra/` or `azure.yaml` change, or an azd environment that
   differs from the one the previous release retained). It runs when its
   candidate has passed on the test instance, at any hour: the restart is the
-  outage, and there is no window and no staff notice.
+  outage. Before deployment, the script gives the chosen shutdown notice or records an explicit skip.
 - **Normal after an additive migration.** The migration runs first, with the
   runtime grants and the head check, and the packages deploy as above.
 - **Destructive.** An explicitly approved short outage: the
@@ -86,13 +86,14 @@ separates the two. The live version is the highest `v*` tag on `main`; the
 released SHA gets its annotated tag `v<version>` in the promotion push after
 the smoke. Nothing in source carries a release version:
 `Directory.Build.props` stamps `0.0.0-dev` into every build that is not a
-release, the test instance included. The read-only run proposes the next
-version: PATCH when every pull request merged into `dev` in the range
-closes only `type:bug` issues, MINOR otherwise; when the range adds a migration it
-also names MAJOR as the alternative for a non-additive, destructive route. The
-approval names the version it grants; the script refuses one that is not one
-step above the live version, or not the one the manifest was built with. A
-fix is a PATCH of `dev`'s tip; there is no hotfix branch from `main`.
+release, the test instance included. The read-only run proposes PATCH when
+every change is a bug fix, and MINOR for any release that adds or changes
+behaviour or has a migration, destructive or not; the migration class is in
+the release record. MAJOR is only when the operator names a new generation of
+Pegasus. The release script never proposes MAJOR. The approval names the
+version it grants; the script checks it is the next version after the live
+version, or the first Semantic Version, and that the manifest was built with
+it. A fix is a PATCH of `dev`'s tip; there is no hotfix branch from `main`.
 The version replaces the release counter: the record is "Release 1.0.0" and
 the retained folder `release-<version>-<sha8>`.
 
@@ -132,8 +133,8 @@ deployable candidate the instance is not serving, prints the live
 version and the proposed next one, then builds the artifacts at that
 version in a detached worktree at `../pegasus-worktrees/release-<sha8>` and
 validates them. It writes nothing to GitHub or Azure. `-PreflightOnly` stops
-before the build; `-Version <v>` builds another version than the proposal,
-the MAJOR when the agent classifies the range's migration as non-additive.
+before the build; `-Version <v>` builds another version than the proposal;
+MAJOR is permitted only when the operator names a new generation of Pegasus.
 
 Read the report. A candidate whose push-to-`dev` run or any pull request
 merged into `dev` in the range is not green waits; nothing is waived, and `-Execute` refuses it.
@@ -156,13 +157,22 @@ after the message, and a moved head needs a fresh message. The agent never
 retries a refused promotion with a rebase, a reset, an unleased push or a
 different SHA.
 
+The first release installing the countdown cannot warn through the old Web app:
+use `-SkipCountdown` and record that skip in the release entry. Thereafter each
+Normal or Destructive deployment explicitly supplies `-CountdownMinutes` from
+1 to 15, or `-SkipCountdown`; promotion-only takes neither. The countdown runs
+before any deployment or estate change. A 75-second lead-in lets each open shell
+learn the schedule before the chosen countdown begins; allow the lead-in plus
+the chosen minutes. Staff receive the applicable 15, 10,
+5, 4, 3, 2 and 1 minute warnings. A resumed outage is not delayed again.
+
 ## 3. The approved run
 
 ```powershell
 pwsh ./scripts/Invoke-Release.ps1 -Execute -Version <v> -Route Normal `
-  -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> [-Provision]
+  -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> -CountdownMinutes <1-15> [-Provision]
 pwsh ./scripts/Invoke-Release.ps1 -Execute -Version <v> -Route Destructive `
-  -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> -ApprovedOldWebSourceSha <sha>
+  -ApprovedReleaseSha <sha> -ApprovedManifestSha256 <hash> -ApprovedOldWebSourceSha <sha> -CountdownMinutes <1-15>
 pwsh ./scripts/Invoke-Release.ps1 -PromoteOnly -ApprovedReleaseSha <sha>
 ```
 

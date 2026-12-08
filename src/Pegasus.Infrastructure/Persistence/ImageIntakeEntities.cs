@@ -127,3 +127,20 @@ internal sealed class ImageVrmSuggestionEntity
     public string? DispositionOperationKey { get; set; }
     public DateTimeOffset? DisposedAtUtc { get; set; }
 }
+
+internal sealed class DashboardMileageReadingEntity
+{
+    public Guid Id { get; set; }
+    public Guid IntakeReceiptId { get; set; }
+    public IntakeReceiptEntity IntakeReceipt { get; set; } = null!;
+    public Guid IntakeAssetId { get; set; }
+    public IntakeAssetEntity IntakeAsset { get; set; } = null!;
+    public required string ContentHash { get; set; }
+    public bool LabelledDashboard { get; set; }
+    public int? Figure { get; set; }
+    public required string Unit { get; set; }
+    public double? Confidence { get; set; }
+    public string? DeclineReason { get; set; }
+    public required string EngineVersion { get; set; }
+    public required string OperationKey { get; set; }
+}

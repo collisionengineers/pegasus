@@ -82,7 +82,10 @@ public sealed record AssessmentReportProjectionInput(
     bool IncludeVehicleImages = true,
     string? VatNumber = null,
     UlaInvoiceSnapshot? PrincipalInvoice = null,
-    bool InitialReport = false);
+    bool InitialReport = false,
+    bool ReportFaoTheCourt = true,
+    bool FeeNoteFaoTheCourt = false,
+    bool TypedAddressee = false);
 
 /// <summary>
 /// Either a snapshot ready to render, or the enumerated reasons it is not —
@@ -201,8 +204,9 @@ public static class AssessmentReportProjection
             Outcome: reportOutcome,
             LegalStatus: Field(fields, AssessmentVocabulary.LegalStatus)!,
             UnroadworthyReason: Field(fields, AssessmentVocabulary.UnroadworthyReason),
-            // Every assessment is image based: the report carries
-            // Desktop Assessment and prints what Inspect at holds.
+            // Every assessment is recorded as image based; whether the report
+            // carries Desktop Assessment is its report content switch's, and
+            // it prints what Inspect at holds.
             AssessmentMethod: ImageBasedMethod,
             LocationAddress: locationAddress,
             EngineerValue: ParseMoney(Field(fields, AssessmentVocabulary.ValueEngineer)) ?? 0m,
@@ -247,7 +251,10 @@ public static class AssessmentReportProjection
             // An initial report has no invoice: the invoice comes with the
             // report after the repairer's invoice.
             PrincipalInvoice: input.InitialReport ? null : input.PrincipalInvoice,
-            InitialReport: input.InitialReport);
+            InitialReport: input.InitialReport,
+            ReportFaoTheCourt: input.ReportFaoTheCourt,
+            FeeNoteFaoTheCourt: input.FeeNoteFaoTheCourt,
+            TypedAddressee: input.TypedAddressee);
 
         return new(snapshot, []);
     }
@@ -305,7 +312,7 @@ public static class AssessmentReportProjection
     {
         var mileageSource = assessment.CaseOwned.MileageSource;
         var mileage = assessment.CaseOwned.Mileage;
-        var mileageUnit = assessment.CaseOwned.MileageUnit ?? "miles";
+        var mileageUnit = CaseOdometer.UnitOf(mileage, assessment.CaseOwned.MileageUnit) ?? "miles";
         var mileageDescription = mileage is { } value
             ? $"{value.ToString("N0", CultureInfo.GetCultureInfo("en-GB"))} {mileageUnit}"
             : AssessmentReportWording.NoMileage;

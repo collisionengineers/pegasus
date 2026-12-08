@@ -184,6 +184,11 @@ public sealed class EditModel(
     [BindProperty] public string? AuditReportNameInitial { get; set; }
     [BindProperty] public string? ReportSettingsOperationKey { get; set; } = NewOperationKey();
     [BindProperty] public string? ReportSendingOperationKey { get; set; } = NewOperationKey();
+    [BindProperty] public PrincipalReportAddresseeMode AddresseeMode { get; set; }
+    [BindProperty] public string? AddresseeLines { get; set; }
+    [BindProperty] public bool AddresseeReportFao { get; set; }
+    [BindProperty] public bool AddresseeFeeFao { get; set; }
+
     // The Principal's stored sending rules, as the Sending rules tab draws them.
     public PrincipalReportSendingRules ReportSendingRules { get; private set; } = PrincipalReportSendingRules.Default;
     public IReadOnlyList<ContactChoice> ClaimSourceChoices { get; private set; } = [];
@@ -550,6 +555,36 @@ public sealed class EditModel(
     public Task<IActionResult> OnPostRemoveRuleAsync(Guid id, CancellationToken cancellationToken) => SaveSendingAsync(id, SendingSave.Remove, cancellationToken);
     public Task<IActionResult> OnPostMoveRuleAsync(Guid id, CancellationToken cancellationToken) => SaveSendingAsync(id, SendingSave.Move, cancellationToken);
 
+    public async Task<IActionResult> OnPostSaveAddresseeAsync(Guid id, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor)) return Forbid();
+        if (id == Guid.Empty) return BadRequest();
+        ContactId = id;
+        Tab = ReportSendingTab;
+        ClearModelStatePreservingErrors(nameof(PrincipalExpectedVersion), nameof(ExpectedVersion), nameof(ReportSendingOperationKey),
+            nameof(AddresseeMode), nameof(AddresseeLines), nameof(AddresseeReportFao), nameof(AddresseeFeeFao));
+        var expected = PrincipalExpectedVersion;
+        var posted = (AddresseeMode, AddresseeLines, AddresseeReportFao, AddresseeFeeFao);
+        if (!await LoadPrincipalAsync(actor, cancellationToken, readCredential: false)) return NotFound();
+        if (!IsOperationKeyValid(ReportSendingOperationKey)) ModelState.AddModelError(string.Empty, OperatorLabels.PrincipalAdministration.FormExpired);
+        if (ModelState.IsValid)
+        {
+            try
+            {
+                await updatePrincipalReportSending.ExecuteAsync(new(Principal!.Id, expected, actor, ReportSendingOperationKey!,
+                    Principal.ReportSending, ExpectedVersion, new(AddresseeMode, AddresseeLines, AddresseeReportFao, AddresseeFeeFao)), cancellationToken);
+                TempData["AdministrationStatus"] = OperatorLabels.PrincipalAdministration.ReportSendingUpdated;
+                return RedirectToPage(new { id = ContactId, tab = Tab });
+            }
+            catch (ArgumentException) { ModelState.AddModelError(nameof(AddresseeLines), OperatorLabels.PrincipalAdministration.AddresseeRequired); }
+            catch (OrganizationAdministrationException exception) { ModelState.AddModelError(string.Empty, PrincipalAdministrationErrorMessage(exception)); }
+            catch (StaffAuthorizationException) { return Forbid(); }
+        }
+        await PopulateAsync(actor, cancellationToken);
+        (AddresseeMode, AddresseeLines, AddresseeReportFao, AddresseeFeeFao) = posted;
+        return Page();
+    }
+
     private enum SendingSave { Rule, EveryCase, Remove, Move }
 
     private async Task<IActionResult> SaveSendingAsync(Guid id, SendingSave save, CancellationToken cancellationToken)
@@ -870,6 +905,10 @@ public sealed class EditModel(
         AuditReportNameInitial = Principal.ReportNames.AuditInitial;
         CredentialVersion = Credential?.Version ?? 0;
         ReportSendingRules = Principal.ReportSending;
+        AddresseeMode = Principal.ReportAddressee.Mode;
+        AddresseeLines = Principal.ReportAddressee.TypedLines;
+        AddresseeReportFao = Principal.ReportAddressee.ReportFaoTheCourt;
+        AddresseeFeeFao = Principal.ReportAddressee.FeeNoteFaoTheCourt;
     }
 
     private void CopyFrom(ContactDirectoryRecord contact)

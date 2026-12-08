@@ -21,6 +21,140 @@ public sealed class EfUnidentifiedStore(
         var fingerprint = Fingerprint(request);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var result = await RegisterInTransactionAsync(
+            context, request, operationKey, fingerprint, cancellationToken);
+        if (!result.IsReplay)
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return result;
+    }
+
+    public async Task<UnidentifiedRegistrationAttempt> RegisterIfEligibleAsync(
+        RegisterUnidentifiedRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        UnidentifiedValidation.ValidateRegister(request);
+        var operationKey = request.OperationKey.Trim();
+        var fingerprint = Fingerprint(request);
+        var manualChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.ManualUpload);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        Guid? manualGroupId = null;
+        Guid? originReceiptId = null;
+        if (request.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup)
+        {
+            manualGroupId = await context.IntakeSubmissionGroups.AsNoTracking()
+                .Where(item => item.Id == request.Origin.Id && item.SourceChannel == manualChannel)
+                .Select(item => (Guid?)item.Id)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+        else if (request.Origin.Kind == UnidentifiedOriginKind.Receipt)
+        {
+            var receipt = await context.IntakeReceipts.AsNoTracking()
+                .Where(item => item.Id == request.Origin.Id && item.SourceChannel == manualChannel)
+                .Select(item => new { item.Id, item.ExternalReceiptToken })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (receipt is not null)
+            {
+                originReceiptId = receipt.Id;
+                var parentTokens = GroupedIntakeMemberToken.ParentTokenCandidates(receipt.ExternalReceiptToken)
+                    .ToArray();
+                manualGroupId = await context.IntakeSubmissionGroups.AsNoTracking()
+                    .Where(item => item.SourceChannel == manualChannel
+                        && parentTokens.Contains(item.SubmissionToken))
+                    .Select(item => (Guid?)item.Id)
+                    .FirstOrDefaultAsync(cancellationToken);
+            }
+        }
+
+        if (manualGroupId is null)
+        {
+            return new(await RegisterAsync(request, cancellationToken));
+        }
+
+        // Read committed under the fixed exclusive settlement application lock
+        // taken FIRST, before the submission group lock or UnidentifiedSequences,
+        // so a competing discard, staff Link/ReverseLink, or Case upload cannot
+        // mismatch keys or race past coverage before the U-item insert.
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            EfImageIntakeStore.ManualSettlementLockResource,
+            "The manual image intake settlement could not be serialized.",
+            cancellationToken);
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [IntakeSubmissionGroups] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {manualGroupId.Value}",
+            cancellationToken);
+        var existingByOp = await context.Set<UnidentifiedItemEntity>().SingleOrDefaultAsync(
+            item => item.RegistrationOperationKey == operationKey, cancellationToken);
+        if (existingByOp is not null)
+        {
+            EnsureRegistrationReplay(existingByOp, request);
+            return new(new(Map(existingByOp), true));
+        }
+
+        var originKind = request.Origin.Kind.ToString();
+        var existingByOrigin = await context.Set<UnidentifiedItemEntity>().SingleOrDefaultAsync(
+            item => item.OriginKind == originKind && item.OriginId == request.Origin.Id,
+            cancellationToken);
+        if (existingByOrigin is not null)
+        {
+            if (!string.Equals(existingByOrigin.RegistrationFingerprint, fingerprint, StringComparison.Ordinal))
+            {
+                throw new UnidentifiedOperationConflictException();
+            }
+
+            return new(new(Map(existingByOrigin), true));
+        }
+
+        var lockedGroup = await context.IntakeSubmissionGroups
+            .Include(item => item.Members)
+            .SingleOrDefaultAsync(item => item.Id == manualGroupId.Value, cancellationToken);
+        if (lockedGroup is not null)
+        {
+            var requireFullGroupCoverage = request.Origin.Kind == UnidentifiedOriginKind.SubmissionGroup
+                && string.Equals(request.SafeDetail.Trim(), "group_processing_incomplete", StringComparison.Ordinal);
+            var settlement = await EfImageIntakeStore.EvaluateAndSettleLockedGroupAsync(
+                context,
+                lockedGroup,
+                originReceiptId,
+                request.Actor,
+                request.CreatedAtUtc,
+                requireFullGroupCoverage,
+                cancellationToken);
+            if (settlement == EfImageIntakeStore.ManualGroupSettlementOutcome.Discarded)
+            {
+                await context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return new(null, Suppressed: true);
+            }
+
+            if (settlement == EfImageIntakeStore.ManualGroupSettlementOutcome.Suppressed)
+            {
+                return new(null, Suppressed: true);
+            }
+        }
+
+        var result = await RegisterInTransactionAsync(
+            context, request, operationKey, fingerprint, cancellationToken);
+        if (!result.IsReplay)
+        {
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return new(result);
+    }
+
+    private static async Task<UnidentifiedRegisterResult> RegisterInTransactionAsync(
+        PegasusDbContext context,
+        RegisterUnidentifiedRequest request,
+        string operationKey,
+        string fingerprint,
+        CancellationToken cancellationToken)
+    {
         // The sequence row is the first lock, so registrations queue on it and
         // each reads the one before it (pattern CaseIdentityAllocator).
         await context.Database.ExecuteSqlAsync(
@@ -99,8 +233,6 @@ public sealed class EfUnidentifiedStore(
             OperationKey = operationKey
         });
 
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
         return new(Map(entity), false);
     }
 

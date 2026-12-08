@@ -98,9 +98,6 @@ internal sealed class ReportPreparationMcpTools(
     AutomationMcpAuditor auditor,
     OneCommandEdit leases)
 {
-    private const string WorkDescription =
-        "current (the default; the Audit once a Case has one) or inspection (the Inspection report of a Case that has its Audit).";
-
     private static readonly CodeMeaningItem[] StandardBlocks =
     [
         .. ReportWordingComposition.Standard.Select(block => new CodeMeaningItem(block.Key, block.Title)),
@@ -117,7 +114,7 @@ internal sealed class ReportPreparationMcpTools(
     [Description("Reads the report's wording blocks for one work as the Report section offers them, in print order: each block's key, heading, wording, place, whether it is on the report, whether it is a paragraph the Engineer wrote (manual) or wording written in place of the composed sentence (handEdited), and, for a standard block, the sentence composed from the Case's fields and its standard heading. A block with nothing to say and no change is not offered. available is false while the Case's report cannot yet be projected, and then there are no blocks. Also lists the standard block keys and headings.")]
     public async Task<ReportWordingToolResult> GetWordingAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
-        [Description(WorkDescription)] string? work = null,
+        [Description(ReportMcpTools.WorkDescription)] string? work = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -126,10 +123,11 @@ internal sealed class ReportPreparationMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                var selector = ReportMcpTools.ParseWork(work);
+                var (selector, workName) = await ReportMcpTools.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var version = await CaseVersionAsync(caseId, context.Actor, cancellationToken);
                 return await WordingResultAsync(
-                    caseId, selector, version, context.Actor, null, context.TraceIdentifier, cancellationToken);
+                    caseId, selector, workName, version, context.Actor, null, context.TraceIdentifier, cancellationToken);
             },
             cancellationToken);
     }
@@ -148,7 +146,7 @@ internal sealed class ReportPreparationMcpTools(
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The blocks to change, each named by its key once.")] IReadOnlyList<ReportWordingBlockToolInput> blocks,
-        [Description(WorkDescription)] string? work = null,
+        [Description(ReportMcpTools.WorkDescription)] string? work = null,
         [Description("Why the wording is being changed (case history reason).")] string? reason = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
@@ -160,7 +158,8 @@ internal sealed class ReportPreparationMcpTools(
             async (context, key) =>
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
-                var selector = ReportMcpTools.ParseWork(work);
+                var (selector, workName) = await ReportMcpTools.ReadWorkAsync(
+                    getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var changes = RequireWordingChanges(blocks);
                 var saved = await leases.RunCaseAsync(
                     caseId,
@@ -183,7 +182,7 @@ internal sealed class ReportPreparationMcpTools(
                     },
                     cancellationToken);
                 return await WordingResultAsync(
-                    caseId, selector, saved.Version, context.Actor, key,
+                    caseId, selector, workName, saved.Version, context.Actor, key,
                     AutomationMcpAuditor.CorrelationId(context, key), cancellationToken);
             },
             cancellationToken);
@@ -287,6 +286,7 @@ internal sealed class ReportPreparationMcpTools(
     private async Task<ReportWordingToolResult> WordingResultAsync(
         Guid caseId,
         CaseWorkSelector selector,
+        string workName,
         long caseVersion,
         ActionActor actor,
         string? operationKey,
@@ -303,7 +303,7 @@ internal sealed class ReportPreparationMcpTools(
         var presentation = snapshot?.Presentation();
         return new ReportWordingToolResult(
             caseId,
-            ReportMcpTools.WorkName(selector),
+            workName,
             caseVersion,
             snapshot is not null,
             [

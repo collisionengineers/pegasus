@@ -272,6 +272,25 @@ function Write-FakeReleaseCli {
     #>
     param([Parameter(Mandatory)][string] $Directory)
 
+    Set-Content -LiteralPath (Join-Path $Directory 'Invoke-Sqlcmd.ps1') -Encoding ascii -Value @'
+[CmdletBinding()]
+param($ServerInstance, $Database, $AccessToken, $Query, [switch]$AbortOnError)
+if ($env:PEGASUS_TEST_SQL_MODE -eq 'forbid') { throw 'Schedule SQL must not be called.' }
+if ($Query -like '*INSERT dbo.ShutdownSchedule*') {
+    Add-Content $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH 'sql countdown-acquire'
+    if ($Query -notlike '*DATEADD(second, 75, @now)*') { throw 'Missing 75-second lead-in.' }
+    if ($env:PEGASUS_TEST_SQL_MODE -eq 'fail-acquire') { throw 'Fixture acquisition failed.' }
+    return
+}
+if ($Query -like '*AS Remaining*') { Add-Content $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH 'sql countdown-wait'; [pscustomobject]@{ Remaining = 0 }; return }
+if ($Query -like '*DELETE FROM dbo.ShutdownSchedule*') {
+    Add-Content $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH 'sql countdown-clear'
+    if ($Query -notmatch "WHERE Slot = 1 AND ReleaseId = '[0-9a-f-]{36}'") { throw 'The clear is not owner-scoped.' }
+    if ($env:PEGASUS_TEST_SQL_MODE -eq 'fail-clear') { throw 'Fixture clear failed.' }
+    return
+}
+throw 'Unexpected SQL query in release fixture.'
+'@
     Set-Content -LiteralPath (Join-Path $Directory 'az.ps1') -Encoding ascii -Value @'
 param([Parameter(ValueFromRemainingArguments)][string[]] $Arguments)
 $joined = $Arguments -join ' '
@@ -583,8 +602,11 @@ function Invoke-ReleaseCase {
         # The azd environment without one key, or with another classifier
         # activation than approved (#1931).
         [string] $EnvironmentWithout = '',
-        [string] $ClassifierActivation = ''
+        [string] $ClassifierActivation = '',
+        [string] $SqlMode = '',
+        [switch] $WithoutCountdownChoice
     )
+    if (-not $WithoutCountdownChoice -and $Arguments -contains '-Execute' -and $Arguments -notcontains '-CountdownMinutes' -and $Arguments -notcontains '-SkipCountdown') { $Arguments += '-SkipCountdown' }
     $script:caseIndex++
     $caseRoot = Join-Path $root ("case-{0:D3}" -f $script:caseIndex)
     New-Item -ItemType Directory -Path $caseRoot | Out-Null
@@ -610,6 +632,7 @@ function Invoke-ReleaseCase {
     $env:PEGASUS_TEST_MIGRATION_HEAD = $MigrationHead
     $env:PEGASUS_TEST_REAL_SMOKE_PATH = $productionSmoke
     $env:PEGASUS_TEST_FULL_SMOKE = $FullSmoke
+    $env:PEGASUS_TEST_SQL_MODE = $SqlMode
     try {
         $output = @(& pwsh -NoLogo -NoProfile -File $releaseScript @Arguments -RepositoryRoot $WorkRoot -PollSeconds 0 2>&1 | ForEach-Object { "$_" })
         $exitCode = $LASTEXITCODE
@@ -618,7 +641,7 @@ function Invoke-ReleaseCase {
         $env:PATH = $savedPath
         foreach ($name in 'PEGASUS_TEST_AZ_ARGUMENTS_PATH', 'PEGASUS_TEST_RELEASE_STATE_PATH', 'PEGASUS_TEST_AZD_VALUES_PATH',
             'PEGASUS_TEST_AZ_COMPILED_TEMPLATE_PATH', 'PEGASUS_TEST_AZ_SETTING_NAMES', 'PEGASUS_TEST_MIGRATION_HEAD',
-            'PEGASUS_TEST_REAL_SMOKE_PATH', 'PEGASUS_TEST_FULL_SMOKE') {
+            'PEGASUS_TEST_REAL_SMOKE_PATH', 'PEGASUS_TEST_FULL_SMOKE', 'PEGASUS_TEST_SQL_MODE') {
             Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
         }
     }
@@ -900,6 +923,26 @@ try {
     Assert-True ($result.ExitCode -eq 0) $case 'should pass once the reference resolves.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault reference smoke passed (pegasus-prod-worker-252ow37gij: 2 resolved).')) $case 'did not report 2 resolved references.' $result.Diagnostic
 
+    $workerAppSettingDuplicates = @{ value = @(
+        @{ name = 'Box__ClientSecret'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'box-client-secret'; details = '' } },
+        @{ name = 'APPSETTING_Box__ClientSecret'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'box-client-secret'; details = '' } },
+        @{ name = 'Dvla__ApiKey'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvla-api-key'; details = '' } },
+        @{ name = 'APPSETTING_Dvla__ApiKey'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvla-api-key'; details = '' } }
+    ) } | ConvertTo-Json -Depth 5 -Compress
+    $result = Invoke-WorkerSmoke -Settings (New-ExactSettings 'false') -ExpectedActivation 'approved-live-worker' -KeyVaultRefsJson $workerAppSettingDuplicates
+    $case = 'Worker smoke deduplicating APPSETTING_ Key Vault references'
+    Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault reference smoke passed (pegasus-prod-worker-252ow37gij: 2 resolved).')) $case 'counted APPSETTING_ duplicates separately.' $result.Diagnostic
+
+    $workerAppSettingDeniedDuplicates = @{ value = @(
+        @{ name = 'Dvla__ApiKey'; properties = @{ status = 'AccessToKeyVaultDenied'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvla-api-key'; details = 'Denied.' } },
+        @{ name = 'APPSETTING_Dvla__ApiKey'; properties = @{ status = 'AccessToKeyVaultDenied'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvla-api-key'; details = 'Denied.' } }
+    ) } | ConvertTo-Json -Depth 5 -Compress
+    $result = Invoke-WorkerSmoke -Settings (New-ExactSettings 'false') -ExpectedActivation 'approved-live-worker' -KeyVaultRefsJson $workerAppSettingDeniedDuplicates
+    $case = 'Worker smoke reporting a denied APPSETTING_ duplicate once'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
+    Assert-True (([regex]::Matches($result.Output, 'Dvla__ApiKey')).Count -eq 1 -and -not $result.Output.Contains('APPSETTING_')) $case 'reported APPSETTING_ prefix or duplicated the error.' $result.Diagnostic
+
     $result = Invoke-WorkerSmoke -Settings (New-ExactSettings 'true') -ExpectedActivation 'disabled' -ExpectedClassifierState 'Stopped'
     $case = 'Classifier absent'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
@@ -986,6 +1029,25 @@ try {
     $writes = @('az webapp deploy*', 'az webapp stop*', 'az webapp start*', 'az functionapp stop*', 'az functionapp start*',
         'az functionapp deployment source config-zip*', 'az functionapp config appsettings set*', 'azd provision*', 'azd env set*')
 
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -WithoutCountdownChoice
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Choose exactly one')) 'Countdown choice required' 'did not refuse a missing choice.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case 'Countdown choice required' -Patterns $writes
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '15', '-SkipCountdown')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Choose exactly one')) 'Countdown choices conflict' 'did not refuse both choices.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case 'Countdown choices conflict' -Patterns $writes
+
+    foreach ($invalid in '0', '16') {
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', $invalid)) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+        Assert-True ($result.ExitCode -ne 0) "Invalid countdown $invalid" 'did not reject the duration.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case "Invalid countdown $invalid" -Patterns $writes
+    }
+    foreach ($choice in 'skip', 'minutes') {
+        $option = if ($choice -eq 'skip') { @('-SkipCountdown') } else { @('-CountdownMinutes', '1') }
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments (@('-PromoteOnly', '-ApprovedReleaseSha', $releaseSha) + $option) -Estate (New-Estate -NewSha $releaseSha)
+        Assert-True ($result.ExitCode -ne 0) 'Promotion-only rejects countdown options' 'did not reject the option.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case 'Promotion-only rejects countdown options' -Patterns $writes
+    }
+
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -Estate (New-Estate -NewSha $releaseSha -WebVersion '0.1.0-alpha.1') -MigrationHead $identity
     $case = 'Preflight only'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
@@ -1014,6 +1076,37 @@ try {
     & git -C $fixture.Work push --quiet origin "refs/tags/v$liveVersion"
     if ($LASTEXITCODE -ne 0) { throw 'Unable to tag the fixture main branch.' }
 
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    $case = 'Countdown precedes normal deployment and clears after failure'
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-acquire') -ge 0) $case 'did not schedule.' $result.Diagnostic
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-wait') -gt (Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-acquire')) $case 'did not wait.' $result.Diagnostic
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-clear') -gt (Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-wait')) $case 'did not clear.' $result.Diagnostic
+    $normalWrite = Get-CallIndex -Calls $result.Calls -Pattern 'az webapp deploy*'
+    $normalWait = Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-wait'
+    Assert-True ($normalWrite -ge 0 -and $normalWait -ge 0 -and $normalWrite -gt $normalWait) $case 'the first Web deployment did not follow the wait.' $result.Diagnostic
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeDestructive + @('-ApprovedOldWebSourceSha', $oldWebSha, '-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    $case = 'Countdown precedes destructive containment'
+    $waitIndex = Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-wait'
+    $workerIndex = Get-CallIndex -Calls $result.Calls -Pattern 'az functionapp config appsettings set*'
+    Assert-True ($waitIndex -ge 0 -and $workerIndex -ge 0 -and $waitIndex -lt $workerIndex) $case 'did not precede worker changes.' $result.Diagnostic
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'sql countdown-clear') -ge 0) $case 'did not clear.' $result.Diagnostic
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-SkipCountdown')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'forbid'
+    Assert-NoCall -Result $result -Case 'Skip touches no schedule' -Patterns @('sql countdown-*')
+    Assert-True ((Get-CallIndex -Calls $result.Calls -Pattern 'az webapp deploy*') -ge 0) 'Skip touches no schedule' 'did not reach deployment.' $result.Diagnostic
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'fail-acquire'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Fixture acquisition failed')) 'Failed acquisition' 'did not fail.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case 'Failed acquisition' -Patterns ($writes + @('sql countdown-clear'))
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity -SqlMode 'fail-clear'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Unable to clear the shutdown notice') -and $result.Output.Contains('Fixture clear failed') -and $result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) 'Failed clear' 'did not warn about cleanup.' $result.Diagnostic
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha -WebSourceSha $releaseSha) -MigrationHead $identity -SqlMode 'forbid'
+    Assert-NoCall -Result $result -Case 'Already activated release does not wait again' -Patterns @('sql countdown-*')
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeDestructive + @('-ApprovedOldWebSourceSha', $oldWebSha, '-CountdownMinutes', '1')) -Estate (New-Estate -NewSha $releaseSha -WebState 'Stopped' -WebServing $false) -MigrationHead $identity
+    Assert-NoCall -Result $result -Case 'Resumed stopped release does not wait again' -Patterns @('sql countdown-acquire', 'sql countdown-wait')
+
+
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity `
         -Arguments @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $releaseSha, '-ApprovedManifestSha256', ('0' * 64))
     $case = 'Manifest SHA-256 mismatch'
@@ -1028,13 +1121,15 @@ try {
         -Arguments @('-Execute', '-Version', '1.3.0', '-Route', 'Normal', '-ApprovedReleaseSha', $releaseSha, '-ApprovedManifestSha256', $artifacts.ManifestSha256)
     $case = 'Version not one step above the live one'
     Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('1.3.0 is not one step above the live v1.0.0: the next versions are 1.0.1 (PATCH), 1.1.0 (MINOR) or 2.0.0 (MAJOR)')) $case 'did not name the next versions.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('1.3.0 is not one step above the live v1.0.0: the next versions are 1.0.1 (PATCH), 1.1.0 (MINOR) or 2.0.0 (MAJOR, only on the operator''s word)')) $case 'did not name the next versions.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns $writes
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'promoted before refusing.' $result.Diagnostic
 
+    # The explicitly named MAJOR is valid after operator approval; this case
+    # then proves it still needs a manifest built with that exact version.
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity `
         -Arguments @('-Execute', '-Version', '2.0.0', '-Route', 'Normal', '-ApprovedReleaseSha', $releaseSha, '-ApprovedManifestSha256', $artifacts.ManifestSha256)
-    $case = 'Version the manifest was not built for'
+    $case = 'MAJOR version the manifest was not built for'
     Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
     Assert-True ($result.Output.Contains('run the read-only run with -Version 2.0.0 first')) $case 'did not name the missing build.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns $writes
@@ -1434,6 +1529,8 @@ try {
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
     Assert-True ($result.Output.Contains('azd environment: complete')) $case 'did not report the environment complete.' $result.Diagnostic
 
+    # The operator may name a MAJOR when declaring a new generation; the
+    # proposal itself never chooses one.
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly', '-Version', '2.0.0') -Estate (New-Estate -NewSha $proposalSha) -MigrationHead $identity
     $case = 'Preflight with a given version'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
@@ -1467,6 +1564,48 @@ try {
     Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 8 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Web template secret grants.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-worker-252ow37gij / pegasus-prod-worker-id-252ow37gij): 7 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Worker template secret grants.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-classifier-252ow37gij / pegasus-prod-classifier-id-252ow37gij): 2 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Classifier template secret grants.' $result.Diagnostic
+
+    $sevenResolvedWorkerWithDuplicates = @(
+        @{ name = 'Graph__ChangeNotificationClientState'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'graph-secret'; details = '' } },
+        @{ name = 'APPSETTING_Graph__ChangeNotificationClientState'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'graph-secret'; details = '' } },
+        @{ name = 'Box__ConfigJson'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'box-config'; details = '' } },
+        @{ name = 'APPSETTING_Box__ConfigJson'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'box-config'; details = '' } },
+        @{ name = 'Box__ClientSecret'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'box-secret'; details = '' } },
+        @{ name = 'APPSETTING_Box__ClientSecret'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'box-secret'; details = '' } },
+        @{ name = 'Dvla__ApiKey'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvla-secret'; details = '' } },
+        @{ name = 'APPSETTING_Dvla__ApiKey'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvla-secret'; details = '' } },
+        @{ name = 'Dvsa__ClientId'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvsa-client-id'; details = '' } },
+        @{ name = 'APPSETTING_Dvsa__ClientId'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvsa-client-id'; details = '' } },
+        @{ name = 'Dvsa__ClientSecret'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvsa-client-secret'; details = '' } },
+        @{ name = 'APPSETTING_Dvsa__ClientSecret'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvsa-client-secret'; details = '' } },
+        @{ name = 'Dvsa__ApiKey'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvsa-secret'; details = '' } },
+        @{ name = 'APPSETTING_Dvsa__ApiKey'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvsa-secret'; details = '' } }
+    )
+    $twoResolvedClassifierWithDuplicates = @(
+        @{ name = 'PEGASUS_CLIENT_SECRET'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'automation-mcp-client-secret'; details = '' } },
+        @{ name = 'APPSETTING_PEGASUS_CLIENT_SECRET'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'automation-mcp-client-secret'; details = '' } },
+        @{ name = 'ANTHROPIC_API_KEY'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'anthropic-api-key'; details = '' } },
+        @{ name = 'APPSETTING_ANTHROPIC_API_KEY'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'anthropic-api-key'; details = '' } }
+    )
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -MigrationHead $identity `
+        -Estate (New-Estate -NewSha $proposalSha -WorkerKeyVaultReferences $sevenResolvedWorkerWithDuplicates -ClassifierKeyVaultReferences $twoResolvedClassifierWithDuplicates)
+    $case = 'Preflight deduplicating Flex Consumption APPSETTING_ Key Vault references'
+    Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-worker-252ow37gij): 7 resolved.')) $case 'did not report exact 7 Worker references.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-classifier-252ow37gij): 2 resolved.')) $case 'did not report exact 2 Classifier references.' $result.Diagnostic
+    Assert-True (-not $result.Output.Contains('dropped by candidate ignored')) $case 'counted APPSETTING_ duplicates as dropped.' $result.Diagnostic
+
+    $deniedWorkerWithDuplicates = @(
+        @{ name = 'Dvla__ApiKey'; properties = @{ status = 'AccessToKeyVaultDenied'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvla-api-key'; details = 'Denied.' } },
+        @{ name = 'APPSETTING_Dvla__ApiKey'; properties = @{ status = 'AccessToKeyVaultDenied'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvla-api-key'; details = 'Denied.' } },
+        @{ name = 'APPSETTING_Dvsa__ApiKey'; properties = @{ status = 'SecretNotFound'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'dvsa-api-key'; details = 'Missing.' } }
+    )
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -MigrationHead $identity `
+        -Estate (New-Estate -NewSha $proposalSha -WorkerKeyVaultReferences $deniedWorkerWithDuplicates)
+    $case = 'Preflight reporting denied Flex Consumption APPSETTING_ references cleanly under unprefixed names'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
+    Assert-True (([regex]::Matches($result.Output, 'Dvla__ApiKey')).Count -eq 1 -and $result.Output.Contains('Dvsa__ApiKey') -and -not $result.Output.Contains('APPSETTING_')) $case 'reported APPSETTING_ prefix or duplicated an unresolved reference.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns $writes
 
     $mixedWebRefs = @(
         @{ name = 'Box__ClientSecret'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'box-client-secret'; details = '' } },
@@ -1559,7 +1698,7 @@ try {
     # --- A template that drops a setting the live package requires (#2165) ---
     # dev gains a commit whose template no longer sets one of the settings the
     # package on main requires at start-up. Provisioning first would restart
-    # that package onto settings it stops on (Release 5.2.0), so the read-only
+    # that package onto settings it stops on (Release 1.10.0), so the read-only
     # run names the setting and the approved run stops the Web App, puts the
     # package on the stopped site, provisions and starts it.
     $fixtureTemplatePath = Join-Path $fixture.Work 'infra/modules/platform.bicep'

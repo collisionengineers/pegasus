@@ -16,7 +16,9 @@ namespace Pegasus.Core.Intake.ThirdPartyReports;
 /// the photographs inside it are filed as Image on their own.</item>
 /// </list>
 /// Anything else, and any document a report signature claims, has no type
-/// here and is filed as an Instruction.
+/// here and is filed as an Instruction. A video or an archive prints nothing
+/// and is Other. Recognising Audaglass reports changed
+/// no filed type, so the Audaglass signature takes no part here.
 /// </summary>
 public static class IntakeAttachmentTypePolicy
 {
@@ -42,7 +44,7 @@ public static class IntakeAttachmentTypePolicy
         }
 
         var document = ThirdPartySourcePage.Flatten(documentText);
-        var signatures = ThirdPartyReportProfiles.MatchingSignatures(document);
+        var signatures = ThirdPartyReportProfiles.FilingSignatures(documentText);
         if (signatures.Any(signature => signature.Role is ThirdPartyDocumentRole.EngineerReport
                 or ThirdPartyDocumentRole.VehicleCapture))
         {
@@ -62,4 +64,17 @@ public static class IntakeAttachmentTypePolicy
             _ => null
         };
     }
+
+    /// <summary>
+    /// The type a new Case's mailed attachment is filed with when nothing it
+    /// prints can say: a video or an archive is Other, as a photo sheet is.
+    /// Null for any other type, which is filed as an Instruction.
+    /// </summary>
+    public static DocumentSemanticRole? UnprintedFilingType(string? mediaType) =>
+        mediaType is not null
+        && (string.Equals(mediaType, IntakeUploadFilePolicy.Mp4MediaType, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, IntakeUploadFilePolicy.MovMediaType, StringComparison.OrdinalIgnoreCase)
+            || IntakeUploadFilePolicy.IsArchiveMediaType(mediaType))
+            ? DocumentSemanticRole.Other
+            : null;
 }

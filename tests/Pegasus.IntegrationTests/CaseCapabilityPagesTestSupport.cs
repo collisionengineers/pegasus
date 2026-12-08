@@ -985,6 +985,9 @@ internal static partial class CaseWebTestSupport
 
         public List<SaveCaseWorkspaceRequest> Saves { get; } = [];
         public CaseDataProjection? DataOverride { get; set; }
+
+        /// <summary>The figures the Case page offers for the mileage; none unless a test sets them.</summary>
+        public IReadOnlyList<MileageSourceLine> MileageSources { get; set; } = [];
         public CaseWorkspaceClaimSource? ClaimSource { get; set; }
 
         /// <summary>The directory Repairer the Case is linked to, as the Case copied it.</summary>
@@ -1087,7 +1090,8 @@ internal static partial class CaseWebTestSupport
                 query.Frame ?? FocusedFrame(),
                 query.AssessmentWorkspace?.Data ?? query.Data ?? DataOverride ?? CreateData(),
                 query.AssessmentWorkspace?.LatestVehicleObservation ?? VehicleLookupEvidence?.LatestObservation,
-                sectionAssessment));
+                sectionAssessment,
+                MileageSources));
         }
 
         Task<CaseValuationSection?> IGetCaseValuationSection.ExecuteAsync(
@@ -1172,7 +1176,8 @@ internal static partial class CaseWebTestSupport
             _now.AddDays(-2))
         {
             HasOpenQuery = workflow.HasOpenQuery,
-            DueAtUtc = SummaryDueAtUtc
+            DueAtUtc = SummaryDueAtUtc,
+            AuditWorkflow = AuditWorkflow
         };
 
         private CaseEditLeaseSnapshot? ActiveLease() => _leaseHolder is null
@@ -1185,7 +1190,9 @@ internal static partial class CaseWebTestSupport
             return new(CreateSummary(workflow), workflow, ActiveLease(), Works: Works)
             {
                 EditRequest = EditRequest,
-                AuditLimit = AuditLimit
+                AuditLimit = AuditLimit,
+                PrimaryOriginalReportOutcome = PrimaryOriginalReportOutcome,
+                PrimaryAssessmentOutcome = PrimaryAssessmentOutcome
             };
         }
 
@@ -1195,6 +1202,10 @@ internal static partial class CaseWebTestSupport
         /// </summary>
         public Task<CaseDataProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             Task.FromResult<CaseDataProjection?>(caseId == CaseId ? DataOverride ?? CreateData() : null);
+
+        public Task<IReadOnlyList<MileageSourceLine>> GetMileageSourcesAsync(
+            Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult(caseId == CaseId ? MileageSources : (IReadOnlyList<MileageSourceLine>)[]);
 
         Task<CaseWorkflowRecord?> ICaseWorkflowQueries.GetAsync(
             Guid caseId,
@@ -1208,6 +1219,9 @@ internal static partial class CaseWebTestSupport
             Guid caseId,
             string operationKey,
             CancellationToken cancellationToken) => Task.FromResult(false);
+
+        Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> ICaseWorkflowQueries.GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         Task<IReadOnlyDictionary<Guid, Guid?>> ICaseWorkflowQueries.GetAssignedEngineersAsync(
             IReadOnlyCollection<Guid> caseIds,
@@ -1227,13 +1241,18 @@ internal static partial class CaseWebTestSupport
             Task.FromResult<IReadOnlyList<DirectoryInspectionLocation>>(
                 caseId == CaseId ? DirectoryInspectionLocations : []);
 
+        Task<IReadOnlyList<ImageSourceInspectionAddress>> IInspectionAddressChoicesQueries.GetImageSourceAddressesAsync(
+            Guid caseId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ImageSourceInspectionAddress>>([]);
+
         /// <summary>
         /// The case as it currently stands, so a refused editor's proposed values have something to
         /// be compared against rather than an empty "the case now holds" column.
         /// </summary>
         private CaseDataProjection CreateData() =>
             new(
-                new(CaseId, "QDOS", 2031, 42, "QDOS3100042"),
+                new(CaseId, PrincipalCode, 2031, 42, CaseReference),
                 new(
                     Guid.NewGuid(),
                     IntakeSourceChannel.Mailbox,
@@ -1413,7 +1432,7 @@ internal static partial class CaseWebTestSupport
         private CaseWorkflowRecord CreateWorkflow() =>
             new CaseWorkflowRecord(
                 CaseId,
-                new(CaseId, "QDOS", 2031, 42, "QDOS3100042"),
+                new(CaseId, PrincipalCode, 2031, 42, CaseReference),
                 State,
                 AssignedEngineerId,
                 null,
@@ -1430,7 +1449,8 @@ internal static partial class CaseWebTestSupport
                 AssignedEngineerId = AssignedEngineerId,
                 ReportSentEvidence = ReportSentEvidence,
                 HasOpenQuery = HasOpenQuery,
-                Archive = Archive
+                Archive = Archive,
+                AuditWorkflow = AuditWorkflow
             };
 
         Task<CaseDueWork> IRecordManualCaseChase.ExecuteAsync(

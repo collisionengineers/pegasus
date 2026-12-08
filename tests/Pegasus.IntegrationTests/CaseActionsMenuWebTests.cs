@@ -376,9 +376,9 @@ public sealed class CaseActionsMenuWebTests
 
     /// <summary>
     /// Create audit is listed, after Correct principal, on every Inspection +
-    /// Audit Case and never on another type (operator, 1 October 2026). It is
-    /// live exactly where Core's Audit policy finds no refusal, whether or not
-    /// the Inspection report is sent; otherwise it is greyed out and its hover
+    /// Audit and Audit Case and never on another type (operator, 1 October and
+    /// 7 December 2026). It is live exactly where Core's Audit policy finds no
+    /// refusal, whether or not the first report is sent; otherwise it is greyed out and its hover
     /// title states the refusal, and no dialog is rendered. The dialog and the
     /// post are covered by <see cref="CaseViewsWebTests"/>.
     /// </summary>
@@ -388,8 +388,10 @@ public sealed class CaseActionsMenuWebTests
     [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.Review, false, false, null)]
     [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.Held, true, false, "A held case cannot have an audit created from it.")]
     [InlineData(CaseType.InspectionAndAudit, CaseLifecycleState.ReportSent, true, true, "This case already has its audit.")]
+    [InlineData(CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, null)]
+    [InlineData(CaseType.Audit, CaseLifecycleState.ReportSent, true, true, "This case already has its audit.")]
     [InlineData(CaseType.Inspection, CaseLifecycleState.ReportSent, true, false, null)]
-    public async Task CreateAuditIsListedOnEveryInspectionAndAuditCaseAndLiveWhereTheAuditPolicyAccepts(
+    public async Task CreateAuditIsListedOnAuditCasesAndLiveWhereTheAuditPolicyAccepts(
         CaseType caseType, CaseLifecycleState state, bool sent, bool auditExists, string? condition)
     {
         var store = new RecordingCaseDetailsStore
@@ -407,7 +409,7 @@ public sealed class CaseActionsMenuWebTests
 
         var html = await workspace.GetWorkspaceAsync();
         var bar = WebUtility.HtmlDecode(RecordBar(html));
-        var listed = caseType == CaseType.InspectionAndAudit;
+        var listed = caseType is CaseType.InspectionAndAudit or CaseType.Audit;
         var live = listed && condition is null;
 
         Assert.Equal(listed, bar.Contains("data-create-audit", StringComparison.Ordinal));
@@ -433,6 +435,26 @@ public sealed class CaseActionsMenuWebTests
         Assert.Equal(
             caseType == CaseType.InspectionAndAudit,
             WebUtility.HtmlDecode(html).Contains("data-case-type-chip>Inspection + Audit<", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task CreateAuditIsGreyedOutOnAGarageAudit()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            SummaryCaseType = CaseType.Audit,
+            AuditWorkflow = AuditWorkflowKind.GarageAuthorisationAndInvoice,
+            AssignedEngineerId = Guid.NewGuid()
+        };
+        using var workspace = await EnterEditModeAsync(store, _ => { });
+
+        var html = await workspace.GetWorkspaceAsync();
+        var bar = WebUtility.HtmlDecode(RecordBar(html));
+
+        const string condition = "A garage audit cannot have an audit created from it.";
+        Assert.Contains($"<span class=\"menu-gated\" title=\"{condition}\" data-create-audit-condition=\"{condition}\">", bar, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog=\"case-create-audit-dialog\"", html, StringComparison.Ordinal);
     }
 
     /// <summary>

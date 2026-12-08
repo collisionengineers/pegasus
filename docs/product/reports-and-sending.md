@@ -45,21 +45,30 @@ names and sending rules.
   (`reference/rendererref1`) or the old case manager's wording, never a
   placeholder; the one exception is the `TOTAL LOSS` badge without a
   category. Every page carries the template's header, footer and type.
-- **Report For** is the Principal's name, address lines and postcode (printed
-  once; no address prints the name alone). While **FAO The Court** is on,
-  the assessment report alone prints `FAO The Court` above it. A one-off Case
+- **Report For** follows the Principal's Report sending addressee: its name
+  and address, or typed lines. In name-and-address mode the report's FAO tick
+  starts on and adds `FAO The Court`; the fee note's separate tick starts off.
+  The image pack never adds the FAO line. Typed lines print on all three
+  documents without an additional FAO line. A one-off Case
   under the Private customer record is addressed, on the report and the fee
   note's Bill To, to the Claimant's name and address (name alone without
-  one), with no Your Ref when there is no claim number.
+  one), with no Your Ref when there is no claim number. It uses the Private
+  customer Principal's FAO ticks even when that record has typed lines.
 - The statement of truth is Core's accepted wording; no Case edits it. Its
   Glass's guide sentence prints only with **Disclose guide source** on and a
   Glass's guide used. **Include statement of truth** off leaves out its
   heading and the two court declarations; the parts-price caveat, fee-note
   paragraph and sign-off still print.
 - Vehicle Details prints the template's eight facts; unprinted facts
-  (transmission, colour, MOT expiry, equity) stale nothing. Every report
-  carries the Desktop Assessment section; "Vehicle located at:" prints the
-  place, or Image Based Assessment.
+  (transmission, colour, MOT expiry, equity) stale nothing. "Vehicle
+  located at:" prints the place, or Image Based Assessment, whether or not
+  the report carries the Desktop Assessment section.
+- **Desktop Assessment** opens page 2, before the wording blocks, while its
+  tick under Report wording is on, and is left out when it is off. A new
+  Case of a Physical address Principal starts with it off; any other Case,
+  including every Case made before 8 December 2026, starts with it on. It
+  is set once, when the Case is made: a later change to the Case's Inspect
+  at or to the Principal's Inspection mode does not move it.
 - Repairs Required lists Repair lines only; Audatex "Specialist …" labour
   lines print as Specialist by hours under Additional Operations.
 - The sign-off is the Case's Sign-off Engineer: name and signature image
@@ -80,8 +89,9 @@ Settlement (Contract Repair on a contract repair) and Salvage.
   wording. The Engineer may rename, move, take off and put back blocks and
   add a paragraph ("New paragraph" until named). Wording equal to the
   composed sentence or heading is no change.
-- The settings list ticks each offered block, then Disclose guide source,
-  FAO The Court and Include statement of truth (the last two start on). The
+- The settings list ticks Desktop Assessment first, then each offered
+  block, then Disclose guide source and Include statement of truth (which
+  starts on). The
   PAV commentary tick reads "PAV commentary"; it and Unrelated damage print
   exactly while ticked.
 - PAV commentary prints the PAV commentary text (up to 4,000
@@ -309,17 +319,24 @@ An Audit report uses the Inspection report's template, wording and layout;
 only reference and provenance differ ([cases](cases.md) owns references).
 
 - Each report belongs to one work and is generated, staled and sent on its
-  own, with its own fee note and fee; image choices are shared. Both print the
-  Case's [Received date](cases.md#received-date), so changing it stales both.
-- Once the Audit exists, the Inspection report is generated and sent from
-  the Inspection view on its own work, without changing the Case's state,
-  while the Case is Not ready, Review, Report preparation or Report sent.
+  own, with its own fee note (both embedded and separate, named from its
+  reference such as `AP_PCH26012_P_fee_note.pdf`) and fee; image choices are
+  shared. Both print the Case's [Received date](cases.md#received-date), so
+  changing it stales both.
+- Once a created Audit work exists, the primary work's report (the
+  Inspection report on an Inspection + Audit Case, or the first Audit on a
+  paired standalone Audit Case) is generated and sent from its own view on
+  its own work, without changing the Case's state, while the Case is Not
+  ready, Review, Report preparation or Report sent.
 - One e-mail may carry both: either view offers the other work's confirmed
-  report as its own tick, each keeping its own name and send count.
-- On the Audit view the Send report dialog is headed "Report · a.{Case/PO}",
-  and an "Original report" card shows the original repair cost, the salvage
-  value on a total loss and the Engineer's Value with its frozen guide in
-  brackets (an older generation shows its one guide, or no brackets).
+  report as its own tick, each keeping its own name and send count (a
+  custom name collision between the two numbers the later attachment).
+- On the Audit view the Send report dialog is headed with the Audit work's
+  reference (`a.{Case/PO}` on Inspection + Audit, `ap.{base}` on a paired
+  standalone Audit), and an "Original report" card shows the primary
+  report's repair cost, salvage value on a total loss and Engineer's Value
+  with its frozen guide in brackets (an older generation shows its one
+  guide, or no brackets).
 - Each report counts once, at its first send ([work-centre](work-centre.md),
   [administration](administration.md)).
 
@@ -328,22 +345,22 @@ only reference and provenance differ ([cases](cases.md) owns references).
 A report's name is fixed at generation and names both the filed copy and the
 attachment.
 
-- **Standard name**: `{Case/PO} {REG} {Outcome} report.pdf`, one dot added
+- **Standard name**: `{Reference} {REG} {Outcome} report.pdf`, one dot added
   per earlier send of that work's report; an initial report's send is not
-  one. The registration prints once: it is dropped whenever the Case/PO
+  one. The registration prints once: it is dropped whenever the reference
   already contains it, so a one-off reads `AB12CDE-p Repairable report.pdf`
-  (likewise its repeats and its `a.` Audit).
+  (likewise its repeats, its `a.` Audit and its `ap.` second Audit).
 - **Initial report**: `{Case/PO} {REG} {Outcome} initial report.pdf`, the
   registration dropped likewise, never dotted.
 - **Principal's names** (Report generation settings): an Inspection and an
   Audit name, each with First send and Re-send patterns, and the Audit an
   Initial pattern for its initial report, using `{REG}`, `{CASE REF}` (the
-  report's Our Ref, `a.` and `-p` included) and `{OUTCOME}` in any case. An
-  empty token leaves nothing; an empty pattern, or one whose tokens are all
-  empty, gives the standard name (the standard initial name for Initial). A
-  report made after its work was sent is filed under Re-send, and the
-  attachment takes Re-send whenever its work was sent before. PCH's Audit
-  report takes the standard name.
+  report's Our Ref, `a.`, `ap.` and `-p` included) and `{OUTCOME}` in any
+  case. An empty token leaves nothing; an empty pattern, or one whose tokens
+  are all empty, gives the standard name (the standard initial name for
+  Initial). A report made after its work was sent is filed under Re-send,
+  and the attachment takes Re-send whenever its work was sent before. PCH's
+  Audit reports (both `a.` and `ap.`) take the standard name.
 - Unfileable characters become `_`; a pattern that could pass 120 characters
   or uses another token is refused on save. The hint reads "Use {REG}, {CASE
   REF} and {OUTCOME}. Empty: the standard name.", the buttons' group
@@ -409,7 +426,7 @@ Case" or "Rule N: …". A Claim Source is copied only by a rule.
 
 ## Report sending rules
 
-Each Principal's rules are edited on its Sending rules tab
+Each Principal's rules are edited on its Report sending tab
 ([administration](administration.md); each Principal's own rules are
 [principals](principals.md)'s): an "On every Case" list of actions and
 numbered rules, each "If … Then …". Send from,
@@ -419,10 +436,11 @@ numbered rules, each "If … Then …". Send from,
   by "and"; a condition is a fact, "is" or "is not", and alternative values.
   Facts: Claim Source, Repairer, Outcome, Case type, Sender (the original
   sender), Reference prefix (letters before the report reference's dot:
-  `a.PCH26118` has `a`; "A reference prefix is letters only.") and Previous
-  job (another Case of the Principal with this registration has a sent
-  report; read "Previous job" or "No previous job") and In hire (the Case's
-  In hire fact, [case-workspace](case-workspace.md): Yes, No or Not told).
+  `a.PCH26118` has `a`, `ap.PCH26118` has `ap`; "A reference prefix is
+  letters only.") and Previous job (another Case of the Principal with this
+  registration has a sent report; read "Previous job" or "No previous job")
+  and In hire (the Case's In hire fact, [case-workspace](case-workspace.md):
+  Yes, No or Not told).
   A Case where staff have not set In hire is Not told, so a condition "In
   hire is Not told" holds for it and "is not Yes" does too.
 - Case type Inspection or Audit reads the report being sent (on an

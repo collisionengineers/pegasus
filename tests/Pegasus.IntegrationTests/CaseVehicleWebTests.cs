@@ -1,3 +1,5 @@
+using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
+using MotMileageNoFillReason = CollisionEngineers.MotMileage.MotMileageNoFillReason;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -269,6 +271,60 @@ public sealed class CaseVehicleWebTests
     }
 
     /// <summary>
+    /// 7 December 2026: an empty box whose lookup made no estimate because the
+    /// newest MOT reading is over 18 months old reads "No recent MOT" with the
+    /// Lookup tag, as "No MOT history" does; that one takes precedence, as any
+    /// figure does, and every other reason for no estimate reads as empty.
+    /// </summary>
+    [Theory]
+    [InlineData("over-18-months", "older", false, CaseWorkspaceLabels.Vehicle.NoRecentMot)]
+    [InlineData("single-reading", "single", false, OperatorLabels.CaseWorkspace.AbsentValue)]
+    [InlineData("no-tests", "none", false, CaseWorkspaceLabels.Vehicle.NoMotHistory)]
+    [InlineData("figure-present", "older", true, "42,000 mi")]
+    public async Task AnEmptyMileageSaysWhyTheLookupGaveNone(
+        string scenario, string history, bool figure, string expected)
+    {
+        _ = scenario;
+        var store = new RecordingCaseDetailsStore
+        {
+            VehicleLookupEvidence = history switch
+            {
+                "older" => NoEstimateEvidence(MotMileageNoFillReason.ReadingOlderThanLimit),
+                "single" => NoEstimateEvidence(MotMileageNoFillReason.SingleReadingLifetimeProjection),
+                _ => NoMotHistoryEvidence()
+            }
+        };
+        if (!figure)
+        {
+            var data = await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None)
+                ?? throw new InvalidOperationException("The vehicle fixture did not return case data.");
+            store.DataOverride = data with
+            {
+                Vehicle = data.Vehicle with { Mileage = new(null, null, null), MileageUnit = new(null, null, null) }
+            };
+        }
+
+        var html = await ReadOnlyVehicleSectionAsync(store);
+
+        Assert.Contains(expected, MileageCell(html), StringComparison.Ordinal);
+        const string lookupLabel =
+            "<span class=\"lbl\">Mileage<span class=\"src-tag src-tag--lookup\" data-provenance-word=\"Lookup\">Lookup</span></span>";
+        if (!figure && history != "single")
+        {
+            Assert.Contains(lookupLabel, html, StringComparison.Ordinal);
+        }
+        if (history == "single")
+        {
+            Assert.Contains("<span class=\"lbl\">Mileage</span>", html, StringComparison.Ordinal);
+            Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.NoRecentMot, html, StringComparison.Ordinal);
+        }
+        if (figure)
+        {
+            Assert.DoesNotContain(CaseWorkspaceLabels.Vehicle.NoRecentMot, html, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// A lookup fills the fields the case left empty, so the values themselves
     /// are the lookup's answer and each says so.
     /// </summary>
@@ -303,10 +359,11 @@ public sealed class CaseVehicleWebTests
     }
 
     /// <summary>
-    /// The mileage source follows the figure and is never picked (operator, 12
-    /// October 2026): a looked-up figure reads Lookup, in edit mode as well,
-    /// and a figure staff typed reads Custom. The cell carries the words the
-    /// script swaps in as soon as the box is edited.
+    /// The mileage source follows the figure (operator, 12 October 2026): a
+    /// looked-up figure reads Lookup and a figure staff typed reads Custom. With
+    /// no figures kept for the car there is nothing to pick, so the cell reads
+    /// the source in edit mode as well. The cell carries the words the script
+    /// swaps in as soon as the box is edited.
     /// </summary>
     [Fact]
     public async Task TheMileageSourceFollowsTheFigure()
@@ -357,6 +414,121 @@ public sealed class CaseVehicleWebTests
         Assert.Matches(
             "<span class=\"lbl\">Mileage source</span>\\s*<div class=\"fv\">Custom</div>",
             staffHtml);
+    }
+
+    /// <summary>
+    /// While the record edits, the Mileage source lists the figures kept for
+    /// this car (operator, 7 December 2026): Custom first, then each figure as
+    /// its source word, the document's file name where there is one, the figure
+    /// and unit, the document's own word for a figure it did not read, and
+    /// "failed MOT check". The figure the box stands on is chosen, and each line
+    /// carries the figure and unit the script puts in the boxes.
+    /// </summary>
+    [Fact]
+    public async Task TheMileageSourceListsTheFiguresKeptForTheCar()
+    {
+        var store = new RecordingCaseDetailsStore { VehicleLookupEvidence = LookupEvidence() };
+        var data = await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None)
+            ?? throw new InvalidOperationException("The vehicle fixture did not return case data.");
+        store.DataOverride = data with
+        {
+            Vehicle = data.Vehicle with { Mileage = LookedUp(49_089L), MileageUnit = LookedUp("Miles") }
+        };
+        var lookupId = Guid.NewGuid();
+        var instructionId = Guid.NewGuid();
+        var reportId = Guid.NewGuid();
+        var document = new CaseDataSource(CaseDataSourceKind.IntakeEvidence, "intake", "PdfContent:uploaded Instruction.pdf, page 1", "intake", 1);
+        store.MileageSources =
+        [
+            new(lookupId, LookedUp(49_089L).Fact!.Source, null, 49_089L, VehicleMileageUnit.Miles,
+                MileageCandidateQualifier.Reading, FailedMotCheck: false, Current: true),
+            new(instructionId, document, "Instruction.pdf", 50_921L, VehicleMileageUnit.Miles,
+                MileageCandidateQualifier.Reading, FailedMotCheck: false, Current: false),
+            new(reportId, document, "Report.pdf", 80_467L, VehicleMileageUnit.Kilometres,
+                MileageCandidateQualifier.Estimated, FailedMotCheck: true, Current: false)
+        ];
+        using var workspace = await EnterEditModeAsync(store, _ => { });
+
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=vehicle");
+        var text = System.Net.WebUtility.HtmlDecode(html);
+
+        Assert.Matches(
+            "<div class=\"fc\" data-mileage-source data-mileage-opened=\"49089\"",
+            html);
+        Assert.Contains("<label for=\"edit-mileage-source\">Mileage source</label>", html, StringComparison.Ordinal);
+        // The list posts the line it stands on with every save; no page-held
+        // "opened" value decides whether it is a pick.
+        Assert.DoesNotContain("mileageSourceOpened", html, StringComparison.Ordinal);
+        Assert.Matches(
+            "<select id=\"edit-mileage-source\" class=\"fi\" name=\"mileageSourceId\" form=\"case-edit-form\">\\s*"
+            + "<option value=\"\" data-typed-choice>Custom</option>\\s*"
+            + $"<option value=\"{lookupId:D}\" selected=\"selected\"\\s+data-value=\"49089\" data-unit=\"miles\"\\s+data-word=\"Lookup\">",
+            html);
+        Assert.Contains("Lookup · 49,089 miles</option>", text, StringComparison.Ordinal);
+        Assert.Contains(
+            $"<option value=\"{instructionId:D}\"",
+            html,
+            StringComparison.Ordinal);
+        Assert.Contains("Extracted · Instruction.pdf · 50,921 miles</option>", text, StringComparison.Ordinal);
+        Assert.Matches(
+            $"<option value=\"{reportId:D}\"\\s+data-value=\"80467\" data-unit=\"kilometres\"\\s+data-word=\"Extracted\">",
+            html);
+        Assert.Contains(
+            "Extracted · Report.pdf · 80,467 kilometres · estimated · failed MOT check</option>",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains("data-typed-with=\"edit-mileage\"", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// With the box empty the list stands on no line: the cell shows the
+    /// absent value and Custom is not chosen, so leaving the list saves
+    /// nothing; with a typed figure it stands on Custom.
+    /// </summary>
+    [Fact]
+    public async Task TheMileageSourceListStandsOnTheBoxsFigure()
+    {
+        var emptyStore = new RecordingCaseDetailsStore { VehicleLookupEvidence = LookupEvidence() };
+        var data = await emptyStore.GetAsync(emptyStore.CaseId, CaseWorkSelector.Current, CancellationToken.None)
+            ?? throw new InvalidOperationException("The vehicle fixture did not return case data.");
+        emptyStore.DataOverride = data with { Vehicle = data.Vehicle with { Mileage = new(null, null, null) } };
+        var document = new CaseDataSource(CaseDataSourceKind.IntakeEvidence, "intake", "PdfContent:uploaded Instruction.pdf", "intake", 1);
+        emptyStore.MileageSources =
+        [
+            new(Guid.NewGuid(), document, "Instruction.pdf", 50_921L, VehicleMileageUnit.Miles,
+                MileageCandidateQualifier.Reading, FailedMotCheck: false, Current: false)
+        ];
+        using (var emptyWorkspace = await EnterEditModeAsync(emptyStore, _ => { }))
+        {
+            var emptyHtml = await GetHtmlAsync(emptyWorkspace.Client, $"/Cases/{emptyStore.CaseId:D}?section=vehicle");
+            Assert.Matches(
+                "name=\"mileageSourceId\" form=\"case-edit-form\">\\s*"
+                + $"<option value=\"\" selected hidden>{Regex.Escape(OperatorLabels.CaseWorkspace.AbsentValue)}</option>\\s*"
+                + "<option value=\"\" data-typed-choice>Custom</option>",
+                System.Net.WebUtility.HtmlDecode(emptyHtml));
+        }
+
+        var staffStore = new RecordingCaseDetailsStore();
+        var staffData = await staffStore.GetAsync(staffStore.CaseId, CaseWorkSelector.Current, CancellationToken.None)
+            ?? throw new InvalidOperationException("The vehicle fixture did not return case data.");
+        staffStore.DataOverride = staffData with
+        {
+            Vehicle = staffData.Vehicle with
+            {
+                Mileage = new(
+                    new(52_000L, CaseDataValueKind.Fact, new(CaseDataSourceKind.StaffCorrection, "staff", "Staff edit", "case-edit", 1)),
+                    null,
+                    null)
+            }
+        };
+        staffStore.MileageSources = emptyStore.MileageSources;
+        using var staffWorkspace = await EnterEditModeAsync(staffStore, _ => { });
+        var staffHtml = await GetHtmlAsync(staffWorkspace.Client, $"/Cases/{staffStore.CaseId:D}?section=vehicle");
+        Assert.Matches(
+            "name=\"mileageSourceId\" form=\"case-edit-form\">\\s*"
+            + "<option value=\"\" data-typed-choice selected=\"selected\">Custom</option>",
+            staffHtml);
+        Assert.DoesNotContain("selected hidden", staffHtml, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -804,6 +976,29 @@ public sealed class CaseVehicleWebTests
             null,
             recordedAtUtc);
         return new(caseId, null, notFound, [notFound]);
+    }
+
+    /// <summary>A lookup with one MOT test that made no estimate, for the reason given.</summary>
+    private static CaseVehicleEvidence NoEstimateEvidence(MotMileageNoFillReason reason)
+    {
+        var caseId = Guid.NewGuid();
+        var recordedAtUtc = new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero);
+        VehicleLookupObservation answered = new(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            caseId,
+            1,
+            VehicleLookupOutcome.Current,
+            "AB12CDE",
+            new("dvla-ves+dvsa-mot-history", "1", "response-1", recordedAtUtc, null, null),
+            new("Ford", "Transit", 2018, null, "Diesel"),
+            [new(new DateOnly(2028, 1, 10), "PASSED", null, 30_000, VehicleMileageUnit.Miles)],
+            null,
+            null,
+            null,
+            recordedAtUtc,
+            EstimateNoFillReason: reason);
+        return new(caseId, null, answered, [answered]);
     }
 
     /// <summary>DVSA's answer for a vehicle that has not had its first MOT.</summary>

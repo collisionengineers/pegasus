@@ -23,6 +23,10 @@ public sealed class WhatsAppReadsTests
         var whole = new WhatsAppPage(At, MessageId, 10).Normalized();
         Assert.Equal(At, whole.BeforeUtc);
         Assert.Equal(MessageId, whole.BeforeId);
+        var filter = new WhatsAppMessageListFilter(WhatsAppMessageDirection.Outbound, true, At);
+        var filtered = new WhatsAppPage(null, null, 9999) { MessageFilter = filter }.Normalized();
+        Assert.Equal(filter, filtered.MessageFilter);
+        Assert.Equal(WhatsAppPage.MaximumTake, filtered.Take);
     }
 
     [Fact]
@@ -75,6 +79,24 @@ public sealed class WhatsAppReadsTests
         await Assert.ThrowsAsync<StaffAuthorizationException>(
             () => read.ContactsAsync(ActionActor.Principal(Guid.NewGuid()), CaseId, CancellationToken.None));
         await Assert.ThrowsAsync<ArgumentException>(() => read.ContactsAsync(staff, Guid.Empty, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task APagesDetailsAreReadOnlyForStaffAndAutomation()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadCaseWhatsApp(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.DetailsAsync(ActionActor.Principal(Guid.NewGuid()), [], CancellationToken.None));
+        Assert.Equal(0, reads.DetailReads);
+
+        await read.DetailsAsync(staff, [], CancellationToken.None);
+        Assert.Equal(1, reads.DetailReads);
+        await Assert.ThrowsAsync<ArgumentNullException>(
+            () => read.DetailsAsync(staff, null!, CancellationToken.None));
+        Assert.Equal(1, reads.DetailReads);
     }
 
     [Theory]
@@ -153,6 +175,33 @@ public sealed class WhatsAppReadsTests
     }
 
     [Fact]
+    public async Task TheUndecidedListingIsAskedForANormalizedPageAndCutsOffAtTheRulesLookBack()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadWhatsAppChats(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.UndecidedAsync(ActionActor.Principal(Guid.NewGuid()), null, At, CancellationToken.None));
+        Assert.Null(reads.NotRetainedAfter);
+
+        await read.UndecidedAsync(staff, null, At, CancellationToken.None);
+        Assert.Equal(At - ReadWhatsAppChats.YieldToAssociationFor, reads.NotRetainedAfter);
+        Assert.Equal(
+            WhatsAppBurstIntake.FileWait + WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
+            ReadWhatsAppChats.YieldToAssociationFor);
+        Assert.Equal(WhatsAppPage.DefaultTake, reads.Page!.Take);
+        var page = new WhatsAppPage(At, MessageId, 9999)
+        {
+            MessageFilter = new(WhatsAppMessageDirection.Outbound, true, At)
+        };
+        await read.UndecidedAsync(staff, page, At, CancellationToken.None);
+        Assert.Equal(WhatsAppPage.MaximumTake, reads.Page.Take);
+        Assert.Equal(MessageId, reads.Page.BeforeId);
+        Assert.Null(reads.Page.MessageFilter);
+    }
+
+    [Fact]
     public async Task TheChatListIsAskedForANormalizedQueryAndAThreadNeedsItsChat()
     {
         var reads = new RecordingReads();
@@ -183,6 +232,36 @@ public sealed class WhatsAppReadsTests
 
         Assert.Null(await read.ThreadAsync(staff, MessageId, null, CancellationToken.None));
         Assert.Null(reads.Page);
+    }
+
+    [Fact]
+    public async Task TheSuggestedLinksListRequiresStaffAndNormalizesQueryToSuggestedLinksScope()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadWhatsAppChats(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var principal = ActionActor.Principal(Guid.NewGuid());
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.ListSuggestedLinksAsync(principal, null, CancellationToken.None));
+        Assert.Null(reads.SuggestedLinks);
+
+        await read.ListSuggestedLinksAsync(
+            staff,
+            new(WhatsAppChatScope.Groups, "  oakwood  ", -5, 9999, WhatsAppContactFilter.Repairer, "  All "),
+            CancellationToken.None);
+        Assert.Equal(WhatsAppChatScope.SuggestedLinks, reads.SuggestedLinks!.Scope);
+        Assert.Equal("oakwood", reads.SuggestedLinks.Search);
+        Assert.Equal(0, reads.SuggestedLinks.Skip);
+        Assert.Equal(WhatsAppPage.MaximumTake, reads.SuggestedLinks.Take);
+        Assert.Equal(WhatsAppContactFilter.Repairer, reads.SuggestedLinks.Contact);
+        Assert.Equal("All", reads.SuggestedLinks.AuditSeedCategory);
+
+        await read.ListSuggestedLinksAsync(staff, null, CancellationToken.None);
+        Assert.Equal(WhatsAppChatScope.SuggestedLinks, reads.SuggestedLinks.Scope);
+        Assert.Equal(WhatsAppContactFilter.Any, reads.SuggestedLinks.Contact);
+        Assert.Null(reads.SuggestedLinks.Search);
+        Assert.Equal(WhatsAppPage.DefaultTake, reads.SuggestedLinks.Take);
     }
 
     [Fact]
@@ -247,8 +326,12 @@ public sealed class WhatsAppReadsTests
 
     private sealed class RecordingReads : IWhatsAppReads
     {
+        public Task<WhatsAppCaseTarget?> FindCaseByReferenceAsync(string reference, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<WhatsAppActionTarget>> ReadActionTargetsAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public WhatsAppPage? Page { get; private set; }
         public WhatsAppChatQuery? Chats { get; private set; }
+        public WhatsAppChatQuery? SuggestedLinks { get; private set; }
         public string? Searched { get; private set; }
         public WhatsAppMediaReference? Media { get; set; }
 
@@ -256,6 +339,13 @@ public sealed class WhatsAppReadsTests
         {
             Chats = query;
             return Task.FromResult(new WhatsAppChatPage([], 0));
+        }
+
+        public Task<WhatsAppSuggestedLinkPage> ListSuggestedLinksAsync(
+            WhatsAppChatQuery query, CancellationToken cancellationToken)
+        {
+            SuggestedLinks = query;
+            return Task.FromResult(new WhatsAppSuggestedLinkPage([], 0));
         }
 
         public Task<WhatsAppChatHeader?> ReadChatAsync(Guid chatId, CancellationToken cancellationToken) =>
@@ -305,6 +395,16 @@ public sealed class WhatsAppReadsTests
             return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
         }
 
+        public DateTimeOffset? NotRetainedAfter { get; private set; }
+
+        public Task<IReadOnlyList<WhatsAppMessageRow>> ListUndecidedAsync(
+            WhatsAppPage page, DateTimeOffset notRetainedAfterUtc, CancellationToken cancellationToken)
+        {
+            Page = page;
+            NotRetainedAfter = notRetainedAfterUtc;
+            return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
+        }
+
         public Task<int> CountForCaseAsync(Guid caseId, CancellationToken cancellationToken) => Task.FromResult(3);
 
         public Task<IReadOnlyList<WhatsAppCaseContact>> ListCaseContactsAsync(
@@ -326,6 +426,17 @@ public sealed class WhatsAppReadsTests
             Filter = filter;
             Page = page;
             return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
+        }
+
+        public int DetailReads { get; private set; }
+
+        public Task<WhatsAppPageDetails> ReadPageDetailsAsync(
+            IReadOnlyList<WhatsAppMessageRow> page, CancellationToken cancellationToken)
+        {
+            DetailReads++;
+            return Task.FromResult(new WhatsAppPageDetails(
+                new Dictionary<Guid, IReadOnlyList<WhatsAppReceiptRow>>(),
+                new Dictionary<Guid, IReadOnlyList<WhatsAppContactChip>>()));
         }
 
         public Task<WhatsAppMediaReference?> FindMediaAsync(Guid messageId, CancellationToken cancellationToken) =>

@@ -1,3 +1,4 @@
+using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Vehicle;
 
@@ -54,8 +55,8 @@ public sealed class CaseVehicleMileageSourcePolicyTests
         // An exact MOT reading, a staff figure or no source is not an estimate.
         Assert.False(CaseVehicleMileageSourcePolicy.IsEstimated(estimated with
         {
-            PolicyKey = VehicleMileagePolicy.MethodKey,
-            PolicyVersion = VehicleMileagePolicy.MethodVersion
+            PolicyKey = CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodKey,
+            PolicyVersion = CollisionEngineers.MotMileage.VehicleMileagePolicy.MethodVersion
         }));
         Assert.False(CaseVehicleMileageSourcePolicy.IsEstimated(
             estimated with { Kind = CaseDataSourceKind.StaffCorrection }));

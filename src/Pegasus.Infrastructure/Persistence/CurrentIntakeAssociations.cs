@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -57,8 +56,59 @@ internal static class CurrentIntakeAssociations
     /// one statement.
     /// </summary>
     internal static IQueryable<IntakeReceiptEntity> ReceiptsHoldingNoCase(PegasusDbContext context) =>
-        context.IntakeReceipts.FromSqlInterpolated(
-            FormattableStringFactory.Create(ReceiptsHoldingNoCaseSql(hashJoins: false)));
+        context.IntakeReceipts.FromSqlRaw(ReceiptsHoldingNoCaseSql(hashJoins: false));
+
+    /// <summary>
+    /// The one definition of a Principal's receipts: routed to it, or standing
+    /// with one of its Cases (active manual association, accepted link with no
+    /// manual row, latest allocation attempt with no reversed manual row, or
+    /// Triage origin).
+    /// </summary>
+    internal static string PrincipalReceiptIdsSql(string principalParameter, bool hashJoins)
+    {
+        var inner = hashJoins ? "INNER HASH JOIN" : "INNER JOIN";
+        var left = hashJoins ? "LEFT OUTER HASH JOIN" : "LEFT OUTER JOIN";
+        return $"""
+            SELECT [rd].[IntakeReceiptId]
+            FROM [dbo].[IntakeMailRouteDecisions] AS [rd]
+            WHERE [rd].[PrincipalCode] = {principalParameter}
+            UNION
+            SELECT [ma].[IntakeReceiptId]
+            FROM [dbo].[Principals] AS [p]
+            {inner} [dbo].[Cases] AS [c] ON [c].[PrincipalId] = [p].[Id]
+            {inner} [dbo].[IntakeManualAssociations] AS [ma] ON [ma].[CaseId] = [c].[Id]
+            WHERE [p].[Code] = {principalParameter} AND [ma].[IsActive] = 1
+            UNION
+            SELECT [cil].[IntakeReceiptId]
+            FROM [dbo].[Principals] AS [p]
+            {inner} [dbo].[Cases] AS [c] ON [c].[PrincipalId] = [p].[Id]
+            {inner} [dbo].[CaseIntakeLinks] AS [cil] ON [cil].[CaseId] = [c].[Id]
+            {left} [dbo].[IntakeManualAssociations] AS [ma] ON [ma].[IntakeReceiptId] = [cil].[IntakeReceiptId]
+            WHERE [p].[Code] = {principalParameter} AND [ma].[IntakeReceiptId] IS NULL
+            UNION
+            SELECT [la].[IntakeReceiptId]
+            FROM [dbo].[Principals] AS [p]
+            {inner} [dbo].[Cases] AS [c] ON [c].[PrincipalId] = [p].[Id]
+            {inner} (
+                SELECT [IntakeReceiptId], [CaseId]
+                FROM (
+                    SELECT [IntakeReceiptId], [CaseId],
+                        ROW_NUMBER() OVER (PARTITION BY [IntakeReceiptId] ORDER BY [AttemptNumber] DESC) AS [rn]
+                    FROM [dbo].[IntakeAllocationAttempts]
+                ) AS [aa]
+                WHERE [aa].[rn] = 1
+            ) AS [la] ON [la].[CaseId] = [c].[Id]
+            {left} [dbo].[IntakeManualAssociations] AS [ma]
+                ON [ma].[IntakeReceiptId] = [la].[IntakeReceiptId] AND [ma].[IsActive] = 0
+            WHERE [p].[Code] = {principalParameter} AND [ma].[IntakeReceiptId] IS NULL
+            UNION
+            SELECT [t].[OriginReceiptId]
+            FROM [dbo].[Principals] AS [p]
+            {inner} [dbo].[Cases] AS [c] ON [c].[PrincipalId] = [p].[Id]
+            {inner} [dbo].[Triage] AS [t] ON [t].[CaseId] = [c].[Id]
+            WHERE [p].[Code] = {principalParameter}
+            """;
+    }
 
     /// <summary>The same composable receipt set used by the Inbox and other consumers.</summary>
     internal static string ReceiptsHoldingNoCaseSql(bool hashJoins)

@@ -560,6 +560,7 @@
 
     // ---- the edit session: save as you go, heartbeat, catching up ---------
     function caseForm() { return document.getElementById('case-edit-form'); }
+    var mileageRevision = 0;
     function editorFor(control) {
         var form = control.form || (control.closest ? control.closest('form') : null);
         return form && editorLabels[form.getAttribute('id')] ? form : null;
@@ -649,6 +650,12 @@
     document.addEventListener('change', function (event) {
         var control = event.target;
         if (!editorFor(control)) { return; }
+        // A pick from the Mileage source list and a change of unit change the
+        // mileage as typing does: a save that lands after it must not take
+        // the boxes as what it sent.
+        if (control.name === 'mileageSourceId' || control.name === 'vehicleMileageUnit') {
+            mileageRevision += 1;
+        }
         if (typedChoice(control)) { return; }
         if (compositeOf(control)) { scheduleCommit(); return; }
         // A simple cell commits as it is left. A value the browser cannot
@@ -664,6 +671,11 @@
     document.addEventListener('input', function (event) {
         var control = event.target;
         if (!editorFor(control)) { return; }
+        if (event.isTrusted && control.name === 'vehicleMileage') {
+            mileageRevision += 1;
+            var mileageFlag = caseForm().elements.namedItem('mileageTyped');
+            if (mileageFlag) { mileageFlag.value = 'true'; }
+        }
         // A press on a radio is an input too, and a composite's would wait
         // out the idle and then save.
         if (typedChoice(control)) { return; }
@@ -672,6 +684,22 @@
         // commit after the idle.
         if (!event.isTrusted || control.type === 'hidden' || compositeOf(control)) { scheduleCommit(); }
     });
+    // A guide card's figures stand as the ask that gave them only while they
+    // are those figures: a person's own edit of the retail, the trade or the
+    // month leaves the card tied to no ask. The fill from Get valuation is a
+    // script's event, never trusted, so it keeps the link it has just set.
+    function forgetPricedAtOnEdit(event) {
+        var control = event.target;
+        if (!event.isTrusted || !control || !control.matches
+            || !control.matches('[data-valuation-retail], [data-valuation-trade], [data-valuation-entry-month]')) {
+            return;
+        }
+        var card = control.closest('[data-valuation-entry]');
+        var pricedAt = card ? card.querySelector('[data-valuation-priced-at]') : null;
+        if (pricedAt) { pricedAt.value = ''; }
+    }
+    document.addEventListener('input', forgetPricedAtOnEdit);
+    document.addEventListener('change', forgetPricedAtOnEdit);
     document.addEventListener('focusout', function (event) {
         if (commitTimer === null) { return; }
         var host = compositeOf(event.target);
@@ -1572,7 +1600,8 @@
         var written = parsed.querySelector('[data-estimate-written]');
         var detail = {
             estimateRows: command && command.estimateRows ? command.estimateRows : null,
-            written: written ? written.value : ''
+            written: written ? written.value : '',
+            sent: command && command.sent ? command.sent : null
         };
         var owned = '#' + id + ' [data-carry-forward], [data-carry-forward][form="' + id + '"]';
         Array.prototype.forEach.call(parsed.querySelectorAll(owned), function (input) {
@@ -1648,6 +1677,29 @@
             });
             carryForward(parsed, command);
             markSent(command.sent);
+            if (command.mileageRevision === mileageRevision) {
+                var mileageForm = caseForm();
+                var savedMileageFlag = mileageForm ? mileageForm.elements.namedItem('mileageTyped') : null;
+                if (savedMileageFlag) { savedMileageFlag.value = 'false'; }
+                if (mileageForm) {
+                    var mileageBox = mileageForm.elements.namedItem('vehicleMileage');
+                    var mileageUnit = mileageForm.elements.namedItem('vehicleMileageUnit');
+                    var openedMileage = mileageForm.elements.namedItem('mileageOpened');
+                    var openedUnit = mileageForm.elements.namedItem('mileageUnitOpened');
+                    if (mileageBox && openedMileage) { openedMileage.value = mileageBox.value; }
+                    if (mileageUnit && openedUnit) { openedUnit.value = mileageUnit.value; }
+                    // The Mileage source cell describes what was saved: the
+                    // figure it opened on and the word it read, so editing
+                    // back to an earlier figure reads Custom.
+                    var sourceCell = mileageBox && mileageBox.closest('[data-section="vehicle"]')
+                        ? mileageBox.closest('[data-section="vehicle"]').querySelector('[data-mileage-source]') : null;
+                    var sourceRead = sourceCell ? sourceCell.querySelector('.fv') : null;
+                    if (sourceCell && sourceRead) {
+                        sourceCell.setAttribute('data-mileage-opened', mileageBox.value);
+                        sourceCell.setAttribute('data-source-word', sourceRead.classList.contains('empty') ? '' : sourceRead.textContent);
+                    }
+                }
+            }
             if (command.wording && command.wording.panel.isConnected) {
                 command.wording.panel.pegasusWording.landed(command.wording.state);
             }
@@ -1795,6 +1847,15 @@
         // The whole record drawn afresh leaves no section to follow a save.
         if (!keepSections) { redrawWanted = false; }
         if (commitLanded) {
+            // The commit has carried what it carried: a card of a section that
+            // was not drawn afresh no longer holds the ask it sent. A box a
+            // fill set after the commit was sent still holds its own ask.
+            (command.sent || []).forEach(function (state) {
+                var box = state.control;
+                if (box.matches && box.matches('[data-valuation-priced-at]') && box.value === state.value) {
+                    box.value = '';
+                }
+            });
             setCommitStatus('saved', clockNow());
             // The sections showing what the save changed follow it.
             redrawWanted = true;
@@ -1932,7 +1993,9 @@
         var isCommit = !!command && command.editor === 'case-edit-form'
             && record.getAttribute('data-case-editing') === 'true';
         if (isCommit) {
+            body.set('mileageScriptRan', 'true');
             commitInFlight = true;
+            command.mileageRevision = mileageRevision;
             setCommitStatus('saving');
             // Wording left out of the commit was not sent, so a landed commit
             // does not mark it sent: its section still holds it, and no catch
@@ -3078,6 +3141,14 @@
 // staff typed is Custom. It reads Custom as soon as the box differs from the
 // figure the section opened with, or once a typed figure has been sent; the
 // server renders the same after the save.
+//
+// While the record edits, the Mileage source is a list of the figures kept for
+// this car, Custom first (operator, 7 December 2026). Picking one puts its
+// figure and unit in the boxes and the change commits as any choice does; the
+// server takes the figure from the posted line, so a post without this script
+// still picks it. A pick is not typing (mileageTyped stays as it was). Typing
+// in the box, or changing the unit, makes it Custom. Once a save lands, the
+// cell's opened figure and word are what was saved.
 (function () {
     'use strict';
 
@@ -3090,7 +3161,40 @@
             }
             box.dataset.mileageSourceBound = 'true';
             var read = cell.querySelector('.fv');
-            box.addEventListener('input', function () {
+            var picker = cell.querySelector('#edit-mileage-source');
+            var unit = section.querySelector('#edit-mileage-unit');
+            var custom = picker ? picker.querySelector('option[data-typed-choice]') : null;
+            if (picker) {
+                picker.addEventListener('change', function () {
+                    var option = picker.options[picker.selectedIndex];
+                    var figure = option ? option.getAttribute('data-value') : null;
+                    if (figure === null) {
+                        // Custom: the figure is the one staff type next.
+                        box.focus();
+                        return;
+                    }
+                    box.value = figure;
+                    if (unit && option.getAttribute('data-unit')) {
+                        unit.value = option.getAttribute('data-unit');
+                    }
+                    // A pick is not typing: the posted line says it is a pick,
+                    // and the server takes the figure from that line.
+                    var word = option.getAttribute('data-word') || '';
+                    read.textContent = word || cell.getAttribute('data-absent-word');
+                    read.classList.toggle('empty', !word);
+                });
+                if (unit) {
+                    unit.addEventListener('change', function (event) {
+                        if (!event.isTrusted || !custom) { return; }
+                        custom.selected = true;
+                        var word = box.value === '' ? '' : cell.getAttribute('data-custom-word');
+                        read.textContent = word || cell.getAttribute('data-absent-word');
+                        read.classList.toggle('empty', !word);
+                    });
+                }
+            }
+            box.addEventListener('input', function (event) {
+                if (custom && event.isTrusted) { custom.selected = true; }
                 var opened = cell.getAttribute('data-mileage-opened') || '';
                 var unchanged = box.value === opened && box.defaultValue === opened;
                 var word = box.value === '' ? ''
@@ -3945,6 +4049,44 @@
                 });
             }
 
+            // The calculator as it stood before a figure typed on a Manual card
+            // not recorded yet chose it, so clearing that figure before any
+            // save puts it all back. A section drawn afresh starts without it.
+            var manualTyped = null;
+            function beforeManualTyping() {
+                var box = section.querySelector('[data-valuation-value="engineer"]');
+                return {
+                    radio: section.querySelector('[data-valuation-basis]:checked'),
+                    chosen: chosenCard(),
+                    name: basisName ? basisName.textContent : null,
+                    useDisabled: useInput ? useInput.disabled : true,
+                    source: sourceInput ? sourceInput.value : '',
+                    sourceDisabled: sourceInput ? sourceInput.disabled : true,
+                    value: box ? box.value : null,
+                    proposal: lastProposal,
+                    preview: host ? host.innerHTML : null
+                };
+            }
+            function restoreBeforeManualTyping(before) {
+                window.clearTimeout(timer);
+                if (inFlight) { inFlight.abort(); inFlight = null; }
+                busy(false);
+                section.querySelectorAll('[data-valuation-basis]').forEach(function (radio) {
+                    radio.checked = radio === before.radio;
+                });
+                if (sourceInput) { sourceInput.value = before.source; sourceInput.disabled = before.sourceDisabled; }
+                if (useInput) { useInput.disabled = before.useDisabled; }
+                markChosen(before.chosen, null);
+                if (basisName && before.name !== null) { basisName.textContent = before.name; }
+                if (host && before.preview !== null) {
+                    host.innerHTML = before.preview;
+                    paintAmounts(host.querySelector('[data-valuation-proposal]'));
+                }
+                fill(section, '[data-valuation-value="engineer"]', before.value);
+                lastProposal = before.proposal;
+                remember();
+            }
+
             // The card the Engineer last decided on: the last card clicked, or
             // the last Get valuation pressed. A lookup's answer chooses its
             // card only while that card is still the decision.
@@ -3954,6 +4096,9 @@
             // Save. A card with no retail has no figure to use, so it says so
             // on its own card instead.
             function use(card) {
+                // A later choice of another card is the Engineer's: clearing
+                // the earlier typed Manual figure no longer puts anything back.
+                if (manualTyped && card !== manualTyped.card) { manualTyped = null; }
                 lastDecision = card;
                 if (!useInput) {
                     return;
@@ -3994,6 +4139,11 @@
 
             section.addEventListener('change', function (event) {
                 var control = event.target;
+                // Turning the market research switch is a later choice too.
+                if (control && control.closest && control.closest('[data-valuation-research-switch]')) {
+                    manualTyped = null;
+                    return;
+                }
                 if (control && control.matches && control.matches('[data-valuation-basis]') && control.checked) {
                     // A Basis radio reached from the keyboard is the same decision.
                     use(control.closest('[data-valuation-card]'));
@@ -4013,6 +4163,15 @@
             });
             section.addEventListener('pegasus:carried-forward', function (event) {
                 if (event.target === savedInput) { paintSaved(true); }
+                // A landed save that carried the typed Manual figure recorded
+                // its card: from then on it clears as a recorded card does.
+                if (event.target === savedInput && manualTyped && event.detail && event.detail.sent) {
+                    var typedBox = manualTyped.card.querySelector('[data-valuation-retail]');
+                    var carried = event.detail.sent.some(function (state) {
+                        return state.control === typedBox && parseFloat(state.value) > 0;
+                    });
+                    if (carried) { manualTyped = null; }
+                }
             });
             section.addEventListener('input', function (event) {
                 var typed = event.target;
@@ -4022,8 +4181,11 @@
                     paintSaved(false);
                     if (event.isTrusted) {
                         // Typed over by the Engineer: that figure is their own,
-                        // so the decision to use the calculated one is withdrawn.
+                        // so the decision to use the calculated one is withdrawn,
+                        // and clearing an earlier typed Manual figure no longer
+                        // puts anything back.
                         lastProposal = null;
+                        manualTyped = null;
                         clearUse();
                     }
                     return;
@@ -4047,6 +4209,30 @@
                 if (typed && typed.matches && typed.matches('[data-valuation-retail]')) {
                     // A retail typed into a card answers its "enter the retail" sentence.
                     if (parseFloat(typed.value) > 0) { needsRetail(typed.closest('[data-valuation-card]'), false); }
+                    // Typing a figure on the market research card's Manual side
+                    // is the decision to use it (operator, 5 December 2026: "if
+                    // the user enters a market research value here that goes in
+                    // the engineers value"). Clearing what was typed puts the
+                    // calculator back as it stood before, as if the box had never
+                    // been touched.
+                    var typing = typed.closest('[data-valuation-typing-chooses]');
+                    if (typing && event.isTrusted) {
+                        if (parseFloat(typed.value) > 0) {
+                            if (typing !== chosenCard()) {
+                                // Only a card not recorded yet (it has no Basis
+                                // radio) is put back when cleared; a recorded
+                                // card's figure clears as any recorded card's.
+                                var unrecorded = !typing.querySelector('[data-valuation-basis]');
+                                var standingBefore = unrecorded ? beforeManualTyping() : null;
+                                use(typing);
+                                manualTyped = unrecorded ? { card: typing, before: standingBefore } : null;
+                            }
+                        } else if (manualTyped && manualTyped.card === typing && typed.value.trim() === '') {
+                            restoreBeforeManualTyping(manualTyped.before);
+                            manualTyped = null;
+                            return;
+                        }
+                    }
                 }
                 // A figure typed on a card valued only as it stands today is
                 // the current month's: its greyed month box follows.
@@ -4090,7 +4276,8 @@
                     // A pressed button's own content is taken over by the busy
                     // state before the click reaches the card, so a target no
                     // longer in the card was a button's.
-                    if (!target.closest || !card.contains(target) || target.closest('button, a')) {
+                    if (!target.closest || !card.contains(target)
+                        || target.closest('button, a, [data-valuation-research-switch]')) {
                         return;
                     }
                     if (target.closest('input') && !(parseFloat(shown(card, '[data-valuation-retail]', 'data-retail')) > 0)) {
@@ -4187,6 +4374,10 @@
                         fill(card, '[data-valuation-retail]', answer.retail);
                         fill(card, '[data-valuation-trade]', answer.trade);
                         fill(card, '[data-valuation-entry-month]', answer.guideMonth);
+                        // Which ask gave these figures, so the save can say what
+                        // the card was priced by; the box carries no words.
+                        var pricedAt = card.querySelector('[data-valuation-priced-at]');
+                        if (pricedAt) { pricedAt.value = answer.answerId || ''; }
                         // The section chooses the card while it is the last
                         // decision, and the calculation follows the new
                         // figures. The Engineer's Value box is left as it
@@ -4255,6 +4446,61 @@
         var card = notice.closest('[data-valuation-source-card]');
         var entry = cardSaid(card);
         if (entry) { entry.notice = visible ? { message: message || null, tone: tone || null, figures: figures(card) } : null; }
+    }
+
+    bind(document);
+    (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bind);
+})();
+
+// The market research card's Manual / AI switch (operator, 5 December 2026:
+// "a toggle switch in the corner manual/ai"). Each side is a card of its own
+// in the same place, and the switch shows one or the other: it records
+// nothing. Without script both cards stand and the switch is not shown; here
+// it is shown, on the side the section opens on, and the other card is put
+// away. The side the Engineer turned to stays across a section drawn afresh
+// while the page is open; leaving the page lets it go.
+(function () {
+    'use strict';
+
+    // The side, for the Case it was turned on.
+    var turnedTo = null;
+
+    function show(section, side, focus) {
+        var shown = null;
+        section.querySelectorAll('[data-valuation-research-side]').forEach(function (card) {
+            var on = card.getAttribute('data-valuation-research-side') === side;
+            card.hidden = !on;
+            if (on) { shown = card; }
+        });
+        if (!shown) { return; }
+        shown.querySelectorAll('[data-valuation-research-switch] input').forEach(function (input) {
+            input.checked = input.value === side;
+        });
+        if (focus) {
+            var checked = shown.querySelector('[data-valuation-research-switch] input:checked');
+            if (checked) { checked.focus(); }
+        }
+    }
+
+    function bind(root) {
+        var opening = null;
+        root.querySelectorAll('[data-valuation-research-switch]').forEach(function (group) {
+            if (group.dataset.researchSwitchBound === 'true') { return; }
+            group.dataset.researchSwitchBound = 'true';
+            var section = group.closest('.record-section') || document;
+            var checked = group.querySelector('input:checked');
+            if (!opening && checked) { opening = { section: section, side: checked.value }; }
+            group.hidden = false;
+            group.addEventListener('change', function (event) {
+                var input = event.target;
+                if (!input || !input.checked) { return; }
+                turnedTo = { path: window.location.pathname, side: input.value };
+                show(section, input.value, true);
+            });
+        });
+        if (!opening) { return; }
+        var side = turnedTo && turnedTo.path === window.location.pathname ? turnedTo.side : opening.side;
+        show(opening.section, side, false);
     }
 
     bind(document);
@@ -5400,8 +5646,7 @@
             }
             panel.dataset.wordingBound = 'true';
             // The settings (v45): each item's tick shows or hides its block,
-            // the statement's tick its two court declarations. FAO The Court
-            // has no block.
+            // the statement's tick its two court declarations.
             function shownBy(key) {
                 return key === 'statement'
                     ? panel.querySelector('[data-sot-court]')

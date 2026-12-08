@@ -14,7 +14,7 @@ Its stable frame is:
 2. sticky 56px Case ribbon;
 3. sticky 40px section row;
 4. Case sections;
-5. Figures (+ Original report on the Audit view) + Next action + Report not ready context aside.
+5. Figures (+ Original report on the created Audit's view) + Next action + Report not ready context aside.
 
 The ribbon owns:
 
@@ -43,42 +43,54 @@ There is no working-set strip above the ribbon, and no strip of view tabs replac
 
 ## Inspection and Audit views
 
-An Inspection + Audit Case whose Audit has been created has two views of one record
-([case-workspace](../../../../docs/product/case-workspace.md)):
+An Inspection + Audit or standalone Audit Case whose Audit has been created has two views of
+one record ([case-workspace](../../../../docs/product/case-workspace.md)). The primary view is the
+first report's: the Inspection, or a standalone Audit Case's first Audit.
 
 - The **Views** card renders only once the Case has its Audit; only Pinned notes sits above it.
-  Its rows are "Inspection · {Case/PO}" with a "Report sent" chip, dot included, only when the Inspection report
-  was sent (none when the Audit was created first) and "Audit · a.{Case/PO}" with the Case
-  state chip; the current view is plain, the other a link (`?view=inspection|audit`,
-  server-rendered). The Audit view is the default. Without an Audit there is no card and `view`
-  is ignored; a standalone Audit and a Triage Case have one view.
+  Its rows are "Inspection · {Case/PO}" ("Audit · {Case/PO}" on a standalone Audit Case) with a
+  "Report sent" chip, dot included, only when that report was sent (none when the Audit was
+  created first) and "Audit · {Audit reference}" with the Case state chip; the current view is
+  plain, the other a link (server-rendered). The Audit view (`?view=audit`) is the default; the
+  primary view is `?view=inspection`, or `?view=primary` on a standalone Audit Case. A read with
+  the other type's key redirects without `view` and a post with it is not found
+  (`CaseViewRouteFilter`). Without an Audit there is no card; a Triage Case has one view.
+- Take a label or key that depends on the Case type from `PrimaryViewLabel` and
+  `PrimaryViewRoute`; do not write "Inspection" or `inspection` for the primary view.
 - Do not add a view switch to the ribbon or the section row, and do not put the Audit reference on
   the ribbon.
-- **The Inspection view edits the Inspection's own values**: the
+- **The primary view edits the primary report's own values**: the
   same section-head Edit, the one Case lease and the one Save form as the Audit view, in the
   same geometry. Do not reintroduce a read-only label or a per-view lease. A save there changes
   nothing of the Case's state, due date, completeness or matching.
-- Carry `view` on everything the Inspection view renders that comes back to the Case: section
+- Carry `view` on everything the primary view renders that comes back to the Case: section
   links, Refresh, previews, lazy section loads, the Next action's links, and every POST form
   (hidden `view`), whose handler writes the view's work (`WorkOf(view)`) and returns to that view.
-- The Next action is the viewed work's: the Inspection view states
-  the Inspection report's own step and lists its blockers, nothing once a send of that report
-  is accepted; the Audit view states the Audit's. Once the report is stored on an Inspection +
-  Audit Case with no Audit, sent or not, the step is Create audit with the Actions menu's own
-  control (`data-dialog-open` or the `.menu-gated` span with its reason). Send report ends at
-  the accepted send (Submitted), not at the observed Sent item.
+- The Next action is the viewed work's: the primary view states
+  that report's own step and lists its blockers, nothing once a send of that report
+  is accepted; the Audit view states the Audit's. Once the report is stored and unsent on an
+  Inspection + Audit Case with no Audit, or on an unpaired PCH standalone Audit Case on the
+  Original engineer report workflow where `AuditPolicy.TakesAuditStep` holds (primary original
+  report or Collision Engineers' outcome is Total loss), the step is Create audit with the Actions menu's own control (`data-dialog-open`
+  or the `.menu-gated` span with its reason) and Send report beside it; never decide the rule
+  in Razor, and never draw Create audit beside another step or before the report is stored.
+  Any other standalone Audit's step stays Send report. Send report ends at the accepted send
+  (Submitted), not at the observed Sent item.
 - Report in the Audit view shows the Audit report alone; the Views
-  card is the route to the Inspection report, and the aside's Original report card after
-  Figures holds the Inspection report's own figures as generated. Only the Send
+  card is the route to the primary report, and the aside's Original report card after
+  Figures holds the primary report's own figures as generated. A standalone Audit Case's
+  Original report section, the third party's report, is drawn on its primary view only once the
+  Audit exists. Only the Send
   report dialog names the other work's report: Files rows (`data-report-attach-other`) whose
   first tick is that report under its delivery file name, unticked, then its own documents,
-  each "Inspection · {kind}"; reading shows no delivery cells. The delivery form is that dialog, opened from the section head's Send report
+  each "Inspection · {kind}" ("Audit · {kind}" on a standalone Audit Case); reading shows no
+  delivery cells. The delivery form is that dialog, opened from the section head's Send report
   primary and the aside's Send report step while editing with the report stored
   (`data-dialog-open="case-send-report-dialog"`); a refused send returns with
-  `?dialog=send-report`. In the Inspection view the card is the Inspection
+  `?dialog=send-report`. In the primary view the card is the primary
   report with its Generate and Send report controls, before and after it is sent,
   and the Actions menu's Mark report sent takes its evidence;
-  every form carries `view=inspection` and acts on the Inspection's own work, never on the
+  every form carries that view's key and acts on the primary work, never on the
   Case's state. Files shows the audit folder chip after the Case folder chip, mirroring its
   states and tones.
 - The words "View" and "Changed from Inspection" belonged to rejected options and are not used.
@@ -108,7 +120,7 @@ Important ownership decisions:
 - Inspection owns inspection and storage-location details; Storage per day and Recovery charge are
   Engineer figures recorded in Decisions. Decisions has no Costs, hire & delays or Salvage
   sub-panel, and no temporary repair rows: the facts no document printed are not recorded.
-- Vehicle owns one accepted mileage field with provenance rows, not multiple competing mileage boxes.
+- Vehicle owns one accepted mileage field with provenance rows and a Mileage source list, not multiple competing mileage boxes.
 - Damage owns the Plan damage clicker and engineering damage facts.
 - Valuation owns the guide cards, the valuation calculation, the Engineer's Value box, the On the report content switches and the market research space.
 - Repair Spec owns specification tabs, header/lines, Import, Send to AI and Compare.
@@ -202,7 +214,7 @@ offered while a colleague holds it. Typical entries include:
   opens and acting through its own posts, which return with `?dialog=alerts`; no lease, no reason;
 - Place on Hold / Release Hold;
 - Correct principal;
-- Create audit, the one item always listed (on an Inspection + Audit Case, in every state): when
+- Create audit, the one item always listed (on an Inspection + Audit or Audit Case, in every state): when
   Core refuses it, or a colleague holds the lease, it renders disabled inside a `.menu-gated`
   span whose `title` states the reason on hover. Do not extend this
   treatment to other items, beyond Archive above, without the same explicit instruction.
@@ -216,7 +228,8 @@ Do not surface the same lifecycle action again inside arbitrary section bodies.
 The sources are guide cards in a grid. In order:
 
 1. the guide cards, three to a row (two at 1180px and below, one at 760px and below): Glass's,
-   Brego, Super CAP, CAP, Cazana, then AI market research and each earlier research;
+   Brego, Super CAP, CAP, Cazana, then market research (its Manual or AI side) and each earlier
+   AI research;
 2. Value increases: every active preset with its figure, then Add 20 % VAT with its amount, then
    two Other… rows, in two columns;
 3. the deductions: Condition deduction, then a Previous total loss tick box with a −10 % / −20 %
@@ -266,9 +279,19 @@ so a box clicked to choose its card keeps its caret. A card with no retail answe
 There are no Retail value or Trade value boxes: those report values are the chosen card's.
 
 AI market research is a card of its own: its latest figures, the Valuation month and its own Get
-valuation, present before any research has run and not offered in the Inspection view. While a
+valuation, present before any research has run and not offered in the primary view. While a
 job runs the card reads Researching for its month; a recorded research card states the month,
 mileage and date it was asked with. Do not put a research row or button above the sources.
+
+The market research card has a Manual / AI switch in its head's corner, where a guide card's Get
+valuation sits: the previous total loss switch's `case-layout-switch` pair, with the words Manual
+and AI and nothing else. Each side is a card of its own in the same grid cell; the script hides
+the side not shown, so the flip does not move the grid, and without script both cards stand and
+the switch is not shown. Manual is one Retail box of the Case form (no Trade, month or Get
+valuation); typing a figure there chooses the card, and a click chooses it like a guide card. The
+switch records nothing; it shows in both modes and opens on Manual while the typed card is the
+chosen basis, otherwise on AI. A click on the switch never chooses the card. The AI card that
+carries the switch has no AI tag of its own; earlier research cards keep theirs.
 
 The calculator has no Apply: its result fills the Engineer's Value
 box, and a save records a calculation that changed since the last save, or one the Engineer chose
@@ -377,7 +400,7 @@ The context aside contains the Pinned notes card (first, only while a note is pi
 navy heading, each note's writer and written time beside the filled pin that unpins it, then its text; never
 amber or a warning triangle), the Views card (only once an Audit exists), the Linked cases card (only
 while a Triage Case is linked), then Figures, the Original report card
-(only on the Audit view of an Inspection + Audit Case), Next action and Report
+(only on the created Audit's view), Next action and Report
 not ready. The Original report card never reuses the standalone Audit section's
 `section-original-report` id.
 

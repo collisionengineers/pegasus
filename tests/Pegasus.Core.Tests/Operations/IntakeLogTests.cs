@@ -7,7 +7,7 @@ namespace Pegasus.Core.Tests.Operations;
 public sealed class IntakeLogTests
 {
     [Theory]
-    [InlineData(IntakeDecision.CaseCreated, false, false, false, IntakeLogOutcome.CaseCreated)]
+    [InlineData(IntakeDecision.CaseCreated, false, false, false, IntakeLogOutcome.NoCaseFound)]
     [InlineData(IntakeDecision.ImageIntakeRegistered, false, false, false, IntakeLogOutcome.VehicleImages)]
     [InlineData(IntakeDecision.NeedsSorting, false, false, false, IntakeLogOutcome.NoCaseFound)]
     [InlineData(IntakeDecision.NeedsSorting, true, false, false, IntakeLogOutcome.Triage)]
@@ -20,6 +20,44 @@ public sealed class IntakeLogTests
     public void TheOutcomeReadsInOperatorWords(
         IntakeDecision decision, bool triageOpened, bool unidentifiedClosed, bool processingFailed, IntakeLogOutcome expected) =>
         Assert.Equal(expected, IntakeLogPolicy.Outcome(decision, triageOpened, unidentifiedClosed, processingFailed));
+
+    [Theory]
+    [InlineData(IntakeDecision.CaseCreated, true, false, false, false, false, IntakeLogOutcome.CaseCreated)]
+    [InlineData(IntakeDecision.NeedsSorting, true, false, false, false, false, IntakeLogOutcome.CaseCreated)]
+    [InlineData(IntakeDecision.NeedsSorting, false, true, false, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.CaseCreated, false, true, false, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.ImageIntakeRegistered, false, true, false, true, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.Unsupported, false, true, false, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.OcrRequired, false, true, false, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.TechnicalFailure, false, true, true, false, false, IntakeLogOutcome.AddedToCase)]
+    [InlineData(IntakeDecision.NeedsSorting, false, false, false, true, false, IntakeLogOutcome.VehicleImages)]
+    [InlineData(IntakeDecision.ImageIntakeRegistered, false, false, false, true, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.Unsupported, false, false, false, true, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.OcrRequired, false, false, false, true, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.TechnicalFailure, false, false, false, true, true, IntakeLogOutcome.Closed)]
+    [InlineData(IntakeDecision.TechnicalFailure, false, false, true, true, true, IntakeLogOutcome.Closed)]
+    public void CurrentCaseDestinationWinsOverReaderAndProcessingFailuresAndImageIntakeCloseReadsClosed(
+        IntakeDecision decision,
+        bool createdCase,
+        bool addedToCase,
+        bool processingFailed,
+        bool imageIntakeRegistered,
+        bool imageIntakeClosed,
+        IntakeLogOutcome expected) =>
+        Assert.Equal(
+            expected,
+            IntakeLogPolicy.Outcome(
+                decision,
+                triageOpened: false,
+                unidentifiedClosed: false,
+                processingFailed: processingFailed,
+                allocationFailed: false,
+                ocrFailed: false,
+                unidentifiedRegistered: false,
+                createdCase: createdCase,
+                addedToCase: addedToCase,
+                imageIntakeRegistered: imageIntakeRegistered,
+                imageIntakeClosed: imageIntakeClosed));
 
     [Theory]
     [InlineData(true, IntakeLogOutcome.Unidentified)]
@@ -56,6 +94,7 @@ public sealed class IntakeLogTests
     [InlineData(IntakeLogOutcome.NoCaseFound, false)]
     [InlineData(IntakeLogOutcome.Closed, false)]
     [InlineData(IntakeLogOutcome.CaseCreated, false)]
+    [InlineData(IntakeLogOutcome.AddedToCase, false)]
     [InlineData(IntakeLogOutcome.Triage, false)]
     [InlineData(IntakeLogOutcome.VehicleImages, false)]
     public void FailedIntakeCountsEveryRetryableFailure(IntakeLogOutcome outcome, bool counted)

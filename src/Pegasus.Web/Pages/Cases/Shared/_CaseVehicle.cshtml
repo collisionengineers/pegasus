@@ -50,17 +50,31 @@
     var observation = section?.LatestVehicleObservation;
     var noMotHistory = mileageValue is null
         && Pegasus.Core.Vehicle.VehicleMileagePolicy.HasNoMotHistory(observation, registration);
+    // A history whose newest reading is over 18 months old makes no estimate,
+    // and the empty box says so the same way (operator, 7 December 2026: "No
+    // recent MOT"); the other reasons for no estimate read as empty.
+    var noRecentMot = mileageValue is null && !noMotHistory
+        && Pegasus.Core.Vehicle.VehicleMileagePolicy.HasNoRecentMot(observation, registration);
+    var lookupSaysWhy = noMotHistory || noRecentMot;
     var mileageText = mileageValue is { } odometer
         ? unitWord is null ? odometer.Value.ToString("N0") : $"{odometer.Value:N0} {unitWord}"
-        : noMotHistory ? VehicleLabels.NoMotHistory : null;
+        : noMotHistory ? VehicleLabels.NoMotHistory
+        : noRecentMot ? VehicleLabels.NoRecentMot : null;
     // The figure's own source: a figure staff typed is Custom (operator, 12
     // October 2026), and one the lookup estimated from the MOT history is
-    // Estimated (16 October 2026). Nothing is picked; editing the figure reads
-    // Custom at once.
+    // Estimated (16 October 2026). A figure staff picked from the list names
+    // the source picked (7 December 2026); editing the figure reads Custom at
+    // once.
     var mileageSourceWord = mileageValue is null ? null
         : mileageValue.Source?.Kind is null or CaseDataSourceKind.StaffCorrection ? VehicleLabels.MileageSourceCustom
-        : CaseVehicleMileageSourcePolicy.IsEstimated(mileageValue.Source) ? VehicleLabels.MileageSourceEstimated
-        : OperatorLabels.SourceTag(mileageValue.Source)?.Word;
+        : VehicleLabels.MileageSourceWord(mileageValue.Source);
+    // The figures kept for this car, offered while the record edits: Custom
+    // first, then each figure with its source (operator, 7 December 2026).
+    // With none kept the cell reads the figure's source alone.
+    var mileageSources = section?.MileageSources ?? Array.Empty<Pegasus.Core.Vehicle.MileageSourceLine>();
+    var picksSource = editFields && mileageSources.Count > 0;
+    var currentSource = mileageSources.FirstOrDefault(line => line.Current);
+    var typedSource = currentSource is null && mileageSourceWord == VehicleLabels.MileageSourceCustom;
     var condition = Model.AssessmentEditorValue(AssessmentVocabulary.VehicleCondition);
     var conditionCodes = AssessmentVocabulary.Definitions[AssessmentVocabulary.VehicleCondition].Codes ?? [];
     var canEditCondition = Model.CanEditAssessmentField(AssessmentVocabulary.VehicleCondition);
@@ -70,7 +84,7 @@
     var lookupLine = VehicleLabels.LookupLine(observation);
     // The lookup fills the current work: the Inspection view offers it once
     // the lookup names the work it was asked from.
-    var offersLookup = Model.CanEditCaseFields && !string.IsNullOrWhiteSpace(registration) && !Model.IsInspectionView;
+    var offersLookup = Model.CanEditCaseFields && !string.IsNullOrWhiteSpace(registration) && !Model.IsPrimaryView;
     // Run Experian check replaces the Vehicle history text, so it is offered
     // only where that text is editable and there is a registration to check;
     // otherwise it is absent, never disabled.
@@ -211,17 +225,42 @@
                 @* One mileage box, with the provenance the report's source code
                    is read from. *@
                 <div class="fc @Ro(editFields)">
-                    @{ Lbl(editFields, "edit-mileage", VehicleLabels.Mileage, noMotHistory ? OperatorLabels.SourceTagWord.Lookup : OperatorLabels.SourceTag(mileageValue?.Source)); }
-                    <div class="@ValueClass(mileageText) @(noMotHistory ? null : "mono")" data-vehicle-mileage-read>@Value(mileageText)</div>
+                    @{ Lbl(editFields, "edit-mileage", VehicleLabels.Mileage, lookupSaysWhy ? OperatorLabels.SourceTagWord.Lookup : OperatorLabels.SourceTag(mileageValue?.Source)); }
+                    <div class="@ValueClass(mileageText) @(lookupSaysWhy ? null : "mono")" data-vehicle-mileage-read>@Value(mileageText)</div>
                     @if (editFields)
                     {
+                        <input type="hidden" name="mileageTyped" value="false" form="case-edit-form" />
+                        <input type="hidden" name="mileageOpenedPresent" value="true" form="case-edit-form" />
+                        <input type="hidden" name="mileageOpened" value="@mileageValue?.Value" form="case-edit-form" />
+                        <input type="hidden" name="mileageUnitOpened" value="@(unitWord == "km" ? "kilometres" : "miles")" form="case-edit-form" />
                         <input id="edit-mileage" class="fi mono" name="vehicleMileage" type="number" min="0" step="1" inputmode="numeric" form="case-edit-form" value="@mileageValue?.Value" />
                     }
                 </div>
-                <div class="fc ro" data-mileage-source data-mileage-opened="@mileageValue?.Value"
+                <div class="fc @Ro(picksSource)" data-mileage-source data-mileage-opened="@mileageValue?.Value"
                      data-source-word="@mileageSourceWord" data-custom-word="@VehicleLabels.MileageSourceCustom" data-absent-word="@OperatorLabels.CaseWorkspace.AbsentValue">
-                    @{ Lbl(false, string.Empty, VehicleLabels.MileageSourceLabel); }
+                    @{ Lbl(picksSource, "edit-mileage-source", VehicleLabels.MileageSourceLabel); }
                     <div class="@ValueClass(mileageSourceWord)">@Value(mileageSourceWord)</div>
+                    @if (picksSource)
+                    {
+                        @* The list posts the line it stands on with every save;
+                           the server takes the figure and unit from that
+                           candidate, and one the figure already stands on is
+                           no pick. Custom says a figure will be typed, so
+                           choosing it saves nothing (data-typed-choice). *@
+                        <select id="edit-mileage-source" class="fi" name="mileageSourceId" form="case-edit-form">
+                            @if (currentSource is null && !typedSource)
+                            {
+                                <option value="" selected hidden>@Value(mileageSourceWord)</option>
+                            }
+                            <option value="" data-typed-choice selected="@typedSource">@VehicleLabels.MileageSourceCustom</option>
+                            @foreach (var line in mileageSources)
+                            {
+                                <option value="@line.CandidateId" selected="@line.Current"
+                                        data-value="@line.Value" data-unit="@VehicleLabels.MileageUnitWord(line.Unit)"
+                                        data-word="@VehicleLabels.MileageSourceWord(line.Source)">@VehicleLabels.MileageSourceLine(line)</option>
+                            }
+                        </select>
+                    }
                 </div>
                 <div class="fc @Ro(canEditCondition)" data-field="@AssessmentVocabulary.VehicleCondition">
                     @{ Lbl(canEditCondition, "edit-vehicle-condition", VehicleLabels.PreIncidentCondition, Model.AssessmentSourceTag(AssessmentVocabulary.VehicleCondition)); }

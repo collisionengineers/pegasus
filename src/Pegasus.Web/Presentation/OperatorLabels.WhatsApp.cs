@@ -1,6 +1,9 @@
 using System.Globalization;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Web.Presentation;
 
@@ -25,6 +28,7 @@ public static partial class OperatorLabels
         public const string SelectChat = "Select a chat to view messages.";
         public const string NoChatsYet = "No chats yet.";
         public const string NoMatchingChats = "No chats match the current filters.";
+        public const string NoSuggestedLinks = "No suggested links.";
         public const string SelectMessages = "Select";
         public const string Manage = "Manage";
         public const string GroupChat = "Group chat";
@@ -33,6 +37,10 @@ public static partial class OperatorLabels
         public const string LinkedContact = "Linked contact";
         public const string NoContactLinked = "No contact linked.";
         public const string SelectMessagesHint = "Select messages to link to a Case";
+        public const string SelectMessagesShortHint = "Select messages";
+        public const string NoCaseNeeded = "No Case needed";
+        public const string PrePegasus = "Pre-Pegasus";
+        public const string Retry = "Retry";
         public const string Query = "Query";
         public const string SystemNotice = "System notice";
         public const string Poll = "Poll";
@@ -66,8 +74,25 @@ public static partial class OperatorLabels
         public const string FileCollectionOff = "Off";
         public const string Save = "Save";
         public const string FileToCase = "File to Case";
+        public const string FileReadyMediaToCase = "File ready media to Case";
+        public const string StartEditingToFileMedia = "Start editing the Case to file media";
+        public const string ReadyFilesSelectionSingleTemplate = "Files ready to file on {ready} of {selected} selected message.";
+        public const string ReadyFilesSelectionPluralTemplate = "Files ready to file on {ready} of {selected} selected messages.";
+        public const string ReadyFilesModalSingleTemplate = "Files ready to file on {ready} of {selected} selected message ({files} {fileWord}).";
+        public const string ReadyFilesModalPluralTemplate = "Files ready to file on {ready} of {selected} selected messages ({files} {fileWord}).";
+        public const string NoSelectedMessageReadyToFile = "No selected message has a file ready to file.";
+        public const string NoSelectedMessageHadReadyFile = "No selected message had a file ready to file.";
+        public const string UnnamedFile = "File";
         public const string RecordChase = "Record chase";
         public const string OpenQuery = "Open query";
+        public const string FileToCaseLeaseHint =
+            "JPEG and PNG files are filed to Case Images; PDFs and other files to Case Documents. Pegasus briefly claims the Case edit lease for this action and refuses if a colleague is editing the Case.";
+        public const string RecordChaseLeaseHint =
+            "Recorded on the Case with channel WhatsApp. Briefly claims the Case edit lease and refuses if a colleague is editing or the Case is not Not ready with due work scheduled.";
+        public const string OpenQueryHint =
+            "Opened on the Case with channel WhatsApp once the report has been sent. Needs no Case edit lease.";
+        public const string CaseCannotTakeFilesFromWhatsApp =
+            "Closed, Held, archived and Triage Cases cannot take files from WhatsApp.";
         public const string ContactLinkSaved = "Contact link saved.";
         public const string ContactDismissed = "Suggested link dismissed.";
         public const string ContactUnlinked = "Contact link removed.";
@@ -111,6 +136,7 @@ public static partial class OperatorLabels
         public const string NoContact = "No contact";
         public const string DesktopClosed = "WhatsApp Desktop closed";
         public const string ConnectionStale = "WhatsApp connection stale";
+        public const string StoreUnchanged = "WhatsApp store not updating";
 
         // A contact's own page (Administration › Contacts).
         public const string Chat = "Chat";
@@ -128,7 +154,260 @@ public static partial class OperatorLabels
         public static string KeptMessagesFrom(DateTimeOffset receivedAtUtc) =>
             $"Kept messages from {OfficeDate(receivedAtUtc)} onwards";
 
+        public static string ChaseCaseOptionLabel(string caseReference, CaseWorkflowRecord? workflow)
+        {
+            if (workflow is null)
+            {
+                return $"{caseReference} · Triage (no scheduled due work)";
+            }
+
+            if (workflow.State == CaseLifecycleState.NotReady
+                && workflow.DueWork is { State: CaseDueWorkState.Scheduled })
+            {
+                return $"{caseReference} · Not ready (due work scheduled)";
+            }
+
+            return $"{caseReference} · {CaseStage(workflow.State)} (no scheduled due work)";
+        }
+
+        public static string QueryCaseOptionLabel(string caseReference, CaseWorkflowRecord? workflow)
+        {
+            if (workflow is null)
+            {
+                return $"{caseReference} · Triage (report not sent)";
+            }
+
+            return CaseQueryRules.CanOpen(workflow)
+                ? $"{caseReference} · {CaseStage(workflow.State)}"
+                : $"{caseReference} · {CaseStage(workflow.State)} (report not sent)";
+        }
+
+        public static string FileCaseOptionLabel(string caseReference, CaseWorkflowRecord? workflow)
+        {
+            if (workflow is null)
+            {
+                return $"{caseReference} · Triage";
+            }
+
+            if (workflow.Archive is not null)
+            {
+                return $"{caseReference} · Archived";
+            }
+
+            if (CaseLifecycleRules.IsTerminal(workflow.State))
+            {
+                return $"{caseReference} · {ClosedStage}";
+            }
+
+            if (workflow.State == CaseLifecycleState.Held)
+            {
+                return $"{caseReference} · {CaseStage(workflow.State)}";
+            }
+
+            return $"{caseReference} · Open ({CaseStage(workflow.State)})";
+        }
+
         public static string LinkedTo(string caseReference) => $"Linked to {caseReference}.";
+
+        public static string ChaseRecordedOn(string caseReference) => $"Chase recorded on {caseReference}.";
+
+        public static string QueryOpenedOn(string caseReference) => $"Query opened on {caseReference}.";
+
+        public static string CaseCurrentlyBeingEdited(string caseReference, string editorName) =>
+            $"{caseReference} is currently being edited by {editorName}. Try again once they finish.";
+
+        public static string TriageDecisionLabel(WhatsAppTriageDecision decision) => decision switch
+        {
+            WhatsAppTriageDecision.NoCaseNeeded => NoCaseNeeded,
+            WhatsAppTriageDecision.PrePegasusCase => PrePegasus,
+            _ => Humanise(decision.ToString())
+        };
+
+        public static string? TriageDecisionLabel(string? decision) => decision switch
+        {
+            nameof(WhatsAppTriageDecision.NoCaseNeeded) => NoCaseNeeded,
+            nameof(WhatsAppTriageDecision.PrePegasusCase) => PrePegasus,
+            _ => null
+        };
+
+        public static string DeletedMessagesNotice(int count) => count == 1
+            ? "Left unchanged: 1 message deleted."
+            : string.Create(CultureInfo.InvariantCulture, $"Left unchanged: {count} messages deleted.");
+
+        public static (string Text, bool IsWarning) MarkOutcomeNotice(
+            WhatsAppTriageDecision decision,
+            IReadOnlyList<WhatsAppMarkedMessage> outcomes)
+        {
+            ArgumentNullException.ThrowIfNull(outcomes);
+            var deleted = outcomes.Count(item => item.Outcome == WhatsAppMarkOutcome.Revoked);
+            if (deleted == outcomes.Count && deleted > 0) return (ActionNotApplied, true);
+            var label = TriageDecisionLabel(decision);
+            var marked = 0;
+            var alreadySame = 0;
+            var linked = 0;
+            var different = 0;
+            var notFound = 0;
+
+            foreach (var item in outcomes)
+            {
+                switch (item.Outcome)
+                {
+                    case WhatsAppMarkOutcome.Marked:
+                        marked++;
+                        break;
+                    case WhatsAppMarkOutcome.AlreadyMarked:
+                        alreadySame++;
+                        break;
+                    case WhatsAppMarkOutcome.StandsLinked:
+                        linked++;
+                        break;
+                    case WhatsAppMarkOutcome.AlreadyDecided:
+                        different++;
+                        break;
+                    case WhatsAppMarkOutcome.NotFound:
+                        notFound++;
+                        break;
+                }
+            }
+
+            var skips = new List<string>(3);
+            if (linked > 0)
+            {
+                skips.Add(linked == 1
+                    ? "1 stands linked to a Case"
+                    : string.Create(CultureInfo.InvariantCulture, $"{linked} stand linked to a Case"));
+            }
+
+            if (different > 0)
+            {
+                skips.Add(different == 1
+                    ? "1 already marked differently"
+                    : string.Create(CultureInfo.InvariantCulture, $"{different} already marked differently"));
+            }
+
+            if (deleted > 0)
+            {
+                skips.Add(deleted == 1
+                    ? "1 message deleted"
+                    : string.Create(CultureInfo.InvariantCulture, $"{deleted} messages deleted"));
+            }
+
+            if (notFound > 0)
+            {
+                var found = outcomes.Where(item => item.Outcome != WhatsAppMarkOutcome.NotFound).ToList();
+                var prefix = found.Count == 0 ? null : MarkOutcomeNotice(decision, found).Text;
+                var missing = CaseLinkErrorText(WhatsAppCaseLinkError.MessageNotFound);
+                return (prefix is null ? missing : $"{prefix} {missing}", true);
+            }
+
+            if (marked > 0 && skips.Count == 0)
+            {
+                var mWord = marked == 1
+                    ? "1 message"
+                    : string.Create(CultureInfo.InvariantCulture, $"{marked} messages");
+                var sameNote = alreadySame > 0
+                    ? string.Create(CultureInfo.InvariantCulture, $" ({alreadySame} already marked)")
+                    : string.Empty;
+                return ($"Marked {mWord} as {label}.{sameNote}", false);
+            }
+
+            if (marked > 0 && skips.Count > 0)
+            {
+                var mWord = marked == 1
+                    ? "1 message"
+                    : string.Create(CultureInfo.InvariantCulture, $"{marked} messages");
+                return ($"Marked {mWord} as {label}. Left unchanged: {string.Join(", ", skips)}.", true);
+            }
+
+            if (alreadySame > 0 && skips.Count == 0)
+            {
+                return ($"Already marked as {label}; nothing changed.", false);
+            }
+
+            if (skips.Count > 0)
+            {
+                return ($"No messages marked: {string.Join(", ", skips)}.", true);
+            }
+
+            return (ActionNotApplied, true);
+        }
+
+        public static (string Text, bool IsWarning) FileToCaseOutcomeNotice(
+            string caseReference,
+            IReadOnlyList<WhatsAppReadyFileOutcome> files)
+        {
+            ArgumentNullException.ThrowIfNull(files);
+            var filedImages = files.Count(file =>
+                file.Target == WhatsAppFileTarget.Image
+                && file.State == WhatsAppReadyFileState.Filed);
+            var filedDocuments = files.Count(file =>
+                file.Target == WhatsAppFileTarget.Document
+                && file.State == WhatsAppReadyFileState.Filed);
+
+            var filedParts = new List<string>(2);
+            if (filedImages > 0)
+            {
+                filedParts.Add(filedImages == 1
+                    ? "1 file filed to Images"
+                    : string.Create(CultureInfo.InvariantCulture, $"{filedImages} files filed to Images"));
+            }
+
+            if (filedDocuments > 0)
+            {
+                filedParts.Add(filedDocuments == 1
+                    ? "1 file filed to Documents"
+                    : string.Create(CultureInfo.InvariantCulture, $"{filedDocuments} files filed to Documents"));
+            }
+
+            var hasAlreadyFiled = files.Any(file => file.State == WhatsAppReadyFileState.AlreadyFiled);
+            var notFiled = new List<string>();
+            foreach (var file in files)
+            {
+                if (UnfiledReason(file) is { } reason)
+                {
+                    var name = string.IsNullOrWhiteSpace(file.FileName) ? UnnamedFile : file.FileName.Trim();
+                    notFiled.Add($"{name} ({reason})");
+                }
+            }
+
+            if (notFiled.Count == 0)
+            {
+                var head = filedParts.Count > 0
+                    ? $"{string.Join(", ", filedParts)} on {caseReference}."
+                    : hasAlreadyFiled
+                        ? $"Already filed on {caseReference}; nothing added."
+                        : NoSelectedMessageHadReadyFile;
+                return (head, false);
+            }
+
+            var count = notFiled.Count == 1
+                ? "1 file was not filed"
+                : string.Create(CultureInfo.InvariantCulture, $"{notFiled.Count} files were not filed");
+            if (filedParts.Count > 0)
+            {
+                return ($"{string.Join(", ", filedParts)} on {caseReference}. {count}: {string.Join(", ", notFiled)}.", true);
+            }
+
+            if (hasAlreadyFiled)
+            {
+                return ($"Already filed on {caseReference}; nothing added. {count}: {string.Join(", ", notFiled)}.", true);
+            }
+
+            return ($"{count}: {string.Join(", ", notFiled)}.", true);
+        }
+
+        public static string FileToCaseMidBatchStopNotice(
+            string caseReference,
+            int filedCount,
+            int totalAttemptedCount,
+            string reason)
+        {
+            var remaining = Math.Max(1, totalAttemptedCount - filedCount);
+            var remWord = remaining == 1 ? "file" : "files";
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"Filed {filedCount} of {totalAttemptedCount} files to {caseReference} before the edit session ended ({TrimOneTrailingFullStop(reason)}). Retry files only the remaining {remWord}.");
+        }
 
         public static string UnlinkExistingRoleFirst(string? role) =>
             string.IsNullOrWhiteSpace(role)
@@ -224,6 +503,23 @@ public static partial class OperatorLabels
                 : string.Create(CultureInfo.InvariantCulture, $"Showing {skip + 1}–{skip + shown} of {total} chats");
         }
 
+        public static string ShowingSuggestedLinksRange(int skip, int shown, int total)
+        {
+            if (shown <= 0 || total <= 0)
+            {
+                return string.Empty;
+            }
+
+            if (total == 1)
+            {
+                return "Showing 1–1 of 1 suggested link";
+            }
+
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"Showing {skip + 1}–{skip + shown} of {total} suggested links");
+        }
+
         public static string MembersCount(int count) =>
             count == 1 ? "1 member" : string.Create(CultureInfo.InvariantCulture, $"{count} members");
 
@@ -282,6 +578,35 @@ public static partial class OperatorLabels
             };
 
         /// <summary>
+        /// A chat's confirmed contacts as one marker: the first one's name and
+        /// role, then how many more contacts there are; none, as No contact.
+        /// </summary>
+        public static string ContactMarker(IReadOnlyList<WhatsAppContactChip> confirmedContacts)
+        {
+            ArgumentNullException.ThrowIfNull(confirmedContacts);
+            if (confirmedContacts.Count == 0)
+            {
+                return NoContact;
+            }
+
+            var first = confirmedContacts[0];
+            var more = confirmedContacts.Count - 1;
+            return more > 0
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{first.ContactName} · {ContactRoleLabel(first.ContactRole)} +{more}")
+                : $"{first.ContactName} · {ContactRoleLabel(first.ContactRole)}";
+        }
+
+        /// <summary>The notice class for a reader's state on a page: red when it fails, amber when it is partial, blue otherwise.</summary>
+        public static string HealthNotice(ServiceHealthState state) => state switch
+        {
+            ServiceHealthState.Failed => "notice--danger",
+            ServiceHealthState.Partial => "notice--warning",
+            _ => "notice--info"
+        };
+
+        /// <summary>
         /// Operator-facing evidence sentence for a suggested chat-to-contact link.
         /// Audit-seeded evidence words (audit=contact_details|mail|messages|name_only)
         /// are proposed for operator sign-off in PR P6a ("Waiting for the operator").
@@ -297,6 +622,7 @@ public static partial class OperatorLabels
                 WhatsAppLinkEvidence.SharedMembers => string.IsNullOrWhiteSpace(value)
                     ? "Matched by shared group members"
                     : $"Matched by shared group members ({value})",
+                WhatsAppLinkEvidence.VerifiedBusinessName => "Matched by verified business name",
                 WhatsAppLinkEvidence.Name => "Matched by chat name",
                 "audit" => value switch
                 {
@@ -343,15 +669,15 @@ public static partial class OperatorLabels
 
         public static string HealthSummary(WhatsAppBridgeState? state, DateTimeOffset nowUtc)
         {
-            var health = WhatsAppBridgeHealthPolicy.State(state, nowUtc);
-            if (health == ServiceHealthState.Configured || state?.LastHeartbeatUtc is not { } heartbeat)
+            var assessment = WhatsAppBridgeHealthPolicy.Assess(state, nowUtc);
+            if (assessment.State == ServiceHealthState.Configured || state?.LastHeartbeatUtc is not { } heartbeat)
             {
                 return "No recorded activity";
             }
 
             var reportClock = OfficeClock(heartbeat);
             var batchPart = state.LastSuccessfulBatchUtc is { } batch ? $" · Last batch {OfficeClock(batch)}" : string.Empty;
-            if (health == ServiceHealthState.Failed)
+            if (assessment.State == ServiceHealthState.Failed)
             {
                 var faults = state.Report.DecryptionFailureCount
                     + state.Report.ProtobufFailureCount
@@ -361,18 +687,25 @@ public static partial class OperatorLabels
                     : $"Failed · Last report {reportClock}";
             }
 
-            if (health == ServiceHealthState.Partial)
+            if (assessment.State == ServiceHealthState.Partial)
             {
-                return !state.Report.WhatsAppProcessRunning
-                    ? $"Partial · {DesktopClosed} · Last report {reportClock}"
-                    : $"Partial · {ConnectionStale} · Last report {reportClock}";
+                var reason = assessment.Reason switch
+                {
+                    WhatsAppBridgeHealthReason.DesktopClosed => DesktopClosed,
+                    WhatsAppBridgeHealthReason.StoreUnchanged => StoreUnchanged,
+                    _ => ConnectionStale
+                };
+                return $"Partial · {reason} · Last report {reportClock}";
             }
 
             return $"Current · Last report {reportClock}{batchPart}";
         }
 
         public static string HealthTone(WhatsAppBridgeState? state, DateTimeOffset nowUtc) =>
-            WhatsAppBridgeHealthPolicy.State(state, nowUtc) switch
+            HealthTone(WhatsAppBridgeHealthPolicy.State(state, nowUtc));
+
+        public static string HealthTone(ServiceHealthState state) =>
+            state switch
             {
                 ServiceHealthState.Current => "status--green",
                 ServiceHealthState.Partial => "status--amber",
@@ -389,6 +722,92 @@ public static partial class OperatorLabels
 
             var mb = bytes.Value / (1024d * 1024d);
             return string.Create(CultureInfo.InvariantCulture, $"{mb:0.0} MB");
+        }
+
+        public static string ReadyFilesSelectionLine(int readyCount, int selectedCount)
+        {
+            if (readyCount <= 0)
+            {
+                return NoSelectedMessageReadyToFile;
+            }
+
+            var template = selectedCount == 1
+                ? ReadyFilesSelectionSingleTemplate
+                : ReadyFilesSelectionPluralTemplate;
+            return template
+                .Replace("{ready}", readyCount.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                .Replace("{selected}", selectedCount.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+
+        private static string TrimOneTrailingFullStop(string text) =>
+            text.EndsWith('.') ? text[..^1] : text;
+
+        public static string? UnfiledReason(WhatsAppReadyFileOutcome outcome) => outcome.State switch
+        {
+            WhatsAppReadyFileState.WaitingForUpload => WaitingForUpload,
+            WhatsAppReadyFileState.NotOnOfficePc => NotOnOfficePc,
+            WhatsAppReadyFileState.NotCollectedVideo => NotCollectedVideo,
+            WhatsAppReadyFileState.NotCollectedAudio => AudioNotCollected,
+            WhatsAppReadyFileState.NotCollected => NotCollected,
+            WhatsAppReadyFileState.Refused when outcome.Error is { } error => TrimOneTrailingFullStop(CaseLinkErrorText(error)),
+            _ => null
+        };
+
+        public static (string Text, bool IsWarning) LinkAndFileOutcomeNotice(WhatsAppLinkAndFileResult result)
+        {
+            var head = result.Linked == 1
+                ? "Linked 1 message to this Case."
+                : string.Create(CultureInfo.InvariantCulture, $"Linked {result.Linked} messages to this Case.");
+
+            var filedImages = result.Files.Count(file =>
+                file.Target == WhatsAppFileTarget.Image
+                && file.State == WhatsAppReadyFileState.Filed);
+            var filedDocuments = result.Files.Count(file =>
+                file.Target == WhatsAppFileTarget.Document
+                && file.State == WhatsAppReadyFileState.Filed);
+
+            var filedParts = new List<string>(2);
+            if (filedImages > 0)
+            {
+                filedParts.Add(filedImages == 1
+                    ? "1 file filed to Images"
+                    : string.Create(CultureInfo.InvariantCulture, $"{filedImages} files filed to Images"));
+            }
+
+            if (filedDocuments > 0)
+            {
+                filedParts.Add(filedDocuments == 1
+                    ? "1 file filed to Documents"
+                    : string.Create(CultureInfo.InvariantCulture, $"{filedDocuments} files filed to Documents"));
+            }
+
+            var filed = filedParts.Count > 0 ? " " + string.Join(", ", filedParts) + "." : string.Empty;
+
+            var notFiled = new List<string>();
+            foreach (var file in result.Files)
+            {
+                if (UnfiledReason(file) is { } reason)
+                {
+                    var name = string.IsNullOrWhiteSpace(file.FileName) ? UnnamedFile : file.FileName.Trim();
+                    notFiled.Add($"{name} ({reason})");
+                }
+            }
+
+            if (notFiled.Count == 0)
+            {
+                var hasAlreadyFiled = result.Files.Any(file => file.State == WhatsAppReadyFileState.AlreadyFiled);
+                var tail = filed.Length > 0
+                    ? filed
+                    : result.Stop == WhatsAppFilingStop.None && !hasAlreadyFiled
+                        ? " " + NoSelectedMessageHadReadyFile
+                        : string.Empty;
+                return ($"{head}{tail}", false);
+            }
+
+            var count = notFiled.Count == 1
+                ? "1 file was not filed"
+                : string.Create(CultureInfo.InvariantCulture, $"{notFiled.Count} files were not filed");
+            return ($"{head}{filed} {count}: {string.Join(", ", notFiled)}.", true);
         }
 
         public static string CaseLinkErrorText(WhatsAppCaseLinkError error) => error switch

@@ -663,7 +663,12 @@ public sealed record OpenCaseQueryRequest(
     string OperationKey,
     Guid? RetainedMessageId,
     CaseQueryChannel? Channel,
-    string? Details);
+    string? Details)
+{
+    /// <summary>The standing WhatsApp message link to update in the same transaction as the query.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? WhatsAppMessageId { get; init; }
+}
 
 /// <summary>
 /// Marks one query done, or reopens one Done query. No edit lease, expected
@@ -688,6 +693,10 @@ public sealed record AssignCaseQueryRequest(
 public interface ICaseWorkflowQueries
 {
     Task<CaseWorkflowRecord?> GetAsync(Guid caseId, CancellationToken cancellationToken);
+
+    /// <summary>The workflows of the requested Cases in one read; absent Cases are omitted.</summary>
+    Task<IReadOnlyDictionary<Guid, CaseWorkflowRecord>> GetManyAsync(
+        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken);
 
     /// <summary>
     /// The assigned engineer of each listed Case, in one read. A Case with no

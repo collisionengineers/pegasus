@@ -23,10 +23,10 @@ copies the azd environment back to the primary checkout, retains the
 artifacts and prints the record skeleton for docs/operations.md.
 
 Releases are Semantic Versions from 1.0.0. The live version is the
-highest v* tag on main; the read-only run proposes the next one from the
-range and builds it unless -Version says otherwise; the approved run
-refuses a version that is not one step above the live one, or not the one
-the manifest was built with.
+highest v* tag on main; the read-only run proposes PATCH or MINOR from the
+range and builds it unless -Version says otherwise. MAJOR is only when the
+operator names a new generation of Pegasus. The approved run refuses a
+version that is not one step above live, or not the one the manifest was built with.
 
 A destructive run that failed after containment is resumed with the same
 -Execute line: the script reads where it is (Web Stopped and the migration
@@ -76,6 +76,14 @@ param(
     [ValidatePattern('^[0-9a-f]{40}$')]
     [string] $ApprovedOldWebSourceSha,
 
+    # Every deployment explicitly chooses a notice duration or skips it.
+    [Parameter(ParameterSetName = 'Execute')]
+    [ValidateRange(1, 15)]
+    [int] $CountdownMinutes,
+
+    [Parameter(ParameterSetName = 'Execute')]
+    [switch] $SkipCountdown,
+
     # Promote the exact SHA and stop: no build, no Azure write.
     [Parameter(Mandatory, ParameterSetName = 'PromoteOnly')]
     [switch] $PromoteOnly,
@@ -85,10 +93,10 @@ param(
     [ValidatePattern('^[0-9a-f]{40}$')]
     [string] $ApprovedReleaseSha,
 
-    # The Semantic Version the release carries. The read-only run
-    # proposes one from the live tag and the range and builds it unless
-    # given here; the approved run names the one the approval granted, one
-    # step above the live version and the one the manifest was built with.
+    # The Semantic Version the release carries. The read-only run proposes
+    # PATCH or MINOR from the live tag and range; MAJOR is only when the
+    # operator names a new generation of Pegasus. The approved run names the
+    # version the approval granted, one step above live and built in manifest.
     [Parameter(ParameterSetName = 'Prepare')]
     [Parameter(Mandatory, ParameterSetName = 'Execute')]
     [ValidatePattern('^\d+\.\d+\.\d+$')]
@@ -102,6 +110,10 @@ param(
     [ValidateRange(0, 60)]
     [int] $PollSeconds = 5
 )
+
+if ($Execute -and (($PSBoundParameters.ContainsKey('CountdownMinutes')) -eq [bool]$SkipCountdown)) {
+    throw 'Choose exactly one of -CountdownMinutes or -SkipCountdown.'
+}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -264,8 +276,9 @@ function Get-NextVersions {
 }
 
 function Assert-VersionStep {
-    # The first Semantic Version is 1.0.0; after it a release is
-    # exactly one step above the live version. Returns the step.
+    # The first Semantic Version is 1.0.0; after it the approval must name
+    # exactly one step above live. MAJOR remains valid because the operator
+    # names the approved version; Get-ProposedVersion never selects it.
     param([version] $Live, [Parameter(Mandatory)][string] $Candidate)
     if ($null -eq $Live) {
         if ($Candidate -ne '1.0.0') { throw "No v* tag on main: the first Semantic Version is 1.0.0, not $Candidate." }
@@ -273,22 +286,21 @@ function Assert-VersionStep {
     }
     $next = Get-NextVersions -Live $Live
     foreach ($step in $next.Keys) { if ($next[$step] -eq [version]$Candidate) { return $step } }
-    throw "$Candidate is not one step above the live v${Live}: the next versions are $($next.PATCH) (PATCH), $($next.MINOR) (MINOR) or $($next.MAJOR) (MAJOR)."
+    throw "$Candidate is not one step above the live v${Live}: the next versions are $($next.PATCH) (PATCH), $($next.MINOR) (MINOR) or $($next.MAJOR) (MAJOR, only on the operator's word)."
 }
 
 function Get-ProposedVersion {
-    # PATCH when every pull request in the range closes only type:bug
-    # issues, MAJOR when the route is destructive, MINOR otherwise. The route
-    # is classified after the preflight, so a range that adds a migration is
-    # proposed both ways. A proposal: the approval names the version.
+    # PATCH when every change is a bug fix and there is no migration; MINOR
+    # when the range changes behaviour or adds any migration. MAJOR is never
+    # proposed; the operator names a new generation when approving one.
     param([version] $Live, [Parameter(Mandatory)][bool] $BugFixesOnly, [Parameter(Mandatory)][string] $BugFixesReason, [Parameter(Mandatory)][bool] $AddsMigration)
     if ($null -eq $Live) {
-        return [pscustomobject]@{ Version = '1.0.0'; Step = 'first'; Reason = 'no v* tag on main, so the first Semantic Version is 1.0.0'; Alternative = '' }
+        return [pscustomobject]@{ Version = '1.0.0'; Step = 'first'; Reason = 'no v* tag on main, so the first Semantic Version is 1.0.0' }
     }
     $next = Get-NextVersions -Live $Live
-    $step = if ($BugFixesOnly) { 'PATCH' } else { 'MINOR' }
-    $alternative = if ($AddsMigration) { "$($next.MAJOR) (MAJOR) if the migration is non-additive and the route destructive" } else { '' }
-    return [pscustomobject]@{ Version = [string]$next[$step]; Step = $step; Reason = $BugFixesReason; Alternative = $alternative }
+    $step = if ($BugFixesOnly -and -not $AddsMigration) { 'PATCH' } else { 'MINOR' }
+    $reason = if ($AddsMigration) { 'the range includes a migration' } else { $BugFixesReason }
+    return [pscustomobject]@{ Version = [string]$next[$step]; Step = $step; Reason = $reason }
 }
 
 function Get-RemoteTagSha {
@@ -448,6 +460,82 @@ function Read-MigrationHead {
     return $head.Trim()
 }
 
+# The SQL token is reused for the countdown and refreshed after ten minutes
+# or a failed SQL read. A retry never repeats the atomic acquisition.
+$script:shutdownSqlToken = ''
+$script:shutdownSqlTokenAt = [DateTimeOffset]::MinValue
+function Invoke-ShutdownSql {
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Query)
+    if (-not (Get-Command Invoke-Sqlcmd -ErrorAction SilentlyContinue)) {
+        throw 'The SqlServer PowerShell module is required for the shutdown countdown.'
+    }
+    if ([string]::IsNullOrWhiteSpace($script:shutdownSqlToken) -or
+        ([DateTimeOffset]::UtcNow - $script:shutdownSqlTokenAt).TotalMinutes -ge 10) {
+        $script:shutdownSqlToken = (Invoke-Az -Failure 'Unable to obtain an Azure SQL access token.' -Arguments @(
+            'account', 'get-access-token', '--resource', 'https://database.windows.net/', '--query', 'accessToken', '--output', 'tsv')).Trim()
+        if ([string]::IsNullOrWhiteSpace($script:shutdownSqlToken)) { throw 'Unable to obtain an Azure SQL access token.' }
+        $script:shutdownSqlTokenAt = [DateTimeOffset]::UtcNow
+    }
+    try {
+        return @(Invoke-Sqlcmd -ServerInstance "tcp:$($Values['AZURE_SQL_SERVER_FQDN']),1433" `
+            -Database $Values['AZURE_SQL_DATABASE_NAME'] -AccessToken $script:shutdownSqlToken -AbortOnError -ErrorAction Stop -Query $Query)
+    }
+    catch {
+        $script:shutdownSqlToken = ''
+        throw
+    }
+}
+
+function Wait-ShutdownCountdown {
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][guid] $ReleaseId)
+    # The fixed primary key and serializable range lock make acquisition atomic,
+    # including when a crashed run has left an expired row behind.
+    $query = @"
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DELETE FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1 AND EndsAt <= SYSUTCDATETIME();
+IF EXISTS (SELECT 1 FROM dbo.ShutdownSchedule WITH (UPDLOCK, HOLDLOCK) WHERE Slot = 1)
+    THROW 51000, 'A shutdown countdown is already scheduled.', 1;
+DECLARE @now datetime2 = SYSUTCDATETIME();
+DECLARE @starts datetime2 = DATEADD(second, 75, @now);
+INSERT dbo.ShutdownSchedule (Slot, ReleaseId, StartsAt, EndsAt)
+VALUES (1, '$ReleaseId', @starts, DATEADD(minute, $CountdownMinutes, @starts));
+COMMIT;
+"@
+    Invoke-ShutdownSql -Values $Values -Query $query | Out-Null
+    $script:countdownAcquired = $true
+    $previousMinutes = -1
+    do {
+        # Poll SQL's authoritative clock and ensure our schedule still exists;
+        # neither the release machine's clock nor a sleep duration decides T.
+        $row = @()
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+                $row = @(Invoke-ShutdownSql -Values $Values -Query "SELECT DATEDIFF_BIG(millisecond, SYSUTCDATETIME(), EndsAt) AS Remaining FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'")
+                break
+            }
+            catch {
+                if ($attempt -eq 3) { throw }
+                Write-Warning 'Unable to read the shutdown countdown; retrying.'
+                Start-Sleep -Seconds 2
+            }
+        }
+        if ($row.Count -ne 1) { throw 'The shutdown countdown no longer exists.' }
+        $remaining = [long]$row[0].Remaining
+        $minutes = [int][Math]::Ceiling([Math]::Max(0, $remaining) / 60000.0)
+        if ($minutes -ne $previousMinutes) {
+            Write-Host "Shutdown countdown: approximately $minutes minute(s) until the scheduled shutdown."
+            $previousMinutes = $minutes
+        }
+        if ($remaining -gt 0) { Start-Sleep -Milliseconds ([int][Math]::Min($remaining, 30000)) }
+    } while ($remaining -gt 0)
+}
+
+function Clear-ShutdownCountdown {
+    param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][guid] $ReleaseId)
+    Invoke-ShutdownSql -Values $Values -Query "DELETE FROM dbo.ShutdownSchedule WHERE Slot = 1 AND ReleaseId = '$ReleaseId'" | Out-Null
+}
+
 function Get-CandidateMigrationIdentity {
     # The newest migration source at the candidate, by the same rule as
     # Get-PegasusMigrationIdentity, read from the tree without a checkout.
@@ -470,8 +558,9 @@ function Get-AzdEnvironmentHash {
 function Get-RetainedAzdEnvironmentHash {
     # The hash the previous release retained beside its artifacts; null when
     # no release has retained one yet. Folders are release-<version>-<sha8>
-    # from 1.0.0 and release-<n>-<sha8> before it; the newest Semantic
-    # Version comes first, then the highest counter.
+    # with the release labels in operations history (including the same-commit
+    # renumbering); pre-SemVer counters keep release-<n>-<sha8>. Semantic
+    # labels sort numerically before the highest counter.
     $retained = @(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot 'artifacts/releases') -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match '^release-(\d+\.\d+\.\d+|\d+)-[0-9a-f]{8}$' } |
         Sort-Object -Descending -Property @{ Expression = { ($_.Name -split '-')[1].Contains('.') } }, @{ Expression = {
@@ -543,7 +632,7 @@ function Get-LostStartupSettings {
     # whose setting the live template sets and the candidate's does not; and
     # a warm-up path or status the candidate adds or changes, which the live
     # package cannot answer. Provisioning first would restart the live
-    # package onto settings it stops on (Release 5.2.0), and deploying first
+    # package onto settings it stops on (Release 1.10.0), and deploying first
     # would start the new package without its own, so the normal route stops
     # the site for both. A file that cannot be read is a refusal, never "none".
     param([Parameter(Mandatory)][string] $LiveSha, [Parameter(Mandatory)][string] $CandidateSha)
@@ -659,7 +748,7 @@ function Publish-FunctionApp {
     # For a Flex Consumption app the CLI reports the deployment id only as a
     # warning on stderr ('... for deployment id "<guid>"'); its stdout is the
     # status poll's dictionary, which carried no id on Releases 1.0.0 and
-    # 2.0.0 (#1932). Both streams are read: the lines go to the host as they
+    # 1.1.0 (#1932). Both streams are read: the lines go to the host as they
     # always did, and the id comes from the JSON when it has one, else from
     # that warning.
     param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $PackagePath, [Parameter(Mandatory)][string] $Label)
@@ -936,7 +1025,7 @@ function Invoke-Provision {
     # deployment state and skips a provision that shows no change. The
     # destructive route writes the Worker Disabled census outside Bicep, so
     # that comparison cannot see the drift and left the census disabled on
-    # Releases 134, 136 and 2.0.0 (#1857); --no-state applies the template.
+    # Releases 134, 136 and 1.1.0 (#1857); --no-state applies the template.
     param(
         [Parameter(Mandatory)][string] $Root,
         [Parameter(Mandatory)][ValidateSet('disabled', 'approved-live-worker')][string] $ExpectedLiveWorkerActivation,
@@ -1406,7 +1495,7 @@ function Invoke-Preflight {
     $proposal = $null
     if ($deployable.Count -gt 0) {
         $proposal = Get-ProposedVersion -Live $live -BugFixesOnly $bugFixesOnly -BugFixesReason $bugFixesReason -AddsMigration ($migrationFiles.Count -gt 0)
-        Write-Host "Proposed: $($proposal.Version) ($($proposal.Step): $($proposal.Reason))$(if ($proposal.Alternative) { "; or $($proposal.Alternative)" })"
+        Write-Host "Proposed: $($proposal.Version) ($($proposal.Step): $($proposal.Reason))"
         if ($Version) {
             $step = Assert-VersionStep -Live $live -Candidate $Version
             Write-Host "Build version: $Version ($step, given)"
@@ -1503,8 +1592,8 @@ function Write-ApprovalRequest {
     Write-Host "  Old Web SHA        $($Preflight.ServingSha) (destructive route only; the approval names it and a window)"
     Write-Host ''
     $provisionArgument = if ($Preflight.ProvisionNeeded) { ' -Provision' } else { '' }
-    Write-Host "Normal route:      pwsh ./scripts/Invoke-Release.ps1 -Execute -Version $($Build.Version) -Route Normal -ApprovedReleaseSha $($Preflight.DevSha) -ApprovedManifestSha256 $($Build.ManifestSha256)$provisionArgument"
-    Write-Host "Destructive route: pwsh ./scripts/Invoke-Release.ps1 -Execute -Version $($Build.Version) -Route Destructive -ApprovedReleaseSha $($Preflight.DevSha) -ApprovedManifestSha256 $($Build.ManifestSha256) -ApprovedOldWebSourceSha $($Preflight.ServingSha)"
+    Write-Host "Normal route:      pwsh ./scripts/Invoke-Release.ps1 -Execute -Version $($Build.Version) -Route Normal -ApprovedReleaseSha $($Preflight.DevSha) -ApprovedManifestSha256 $($Build.ManifestSha256) -CountdownMinutes <1-15>$provisionArgument"
+    Write-Host "Destructive route: pwsh ./scripts/Invoke-Release.ps1 -Execute -Version $($Build.Version) -Route Destructive -ApprovedReleaseSha $($Preflight.DevSha) -ApprovedManifestSha256 $($Build.ManifestSha256) -ApprovedOldWebSourceSha $($Preflight.ServingSha) -CountdownMinutes <1-15>"
 }
 
 # --- Approved run ----------------------------------------------------------------
@@ -1810,11 +1899,38 @@ switch ($PSCmdlet.ParameterSetName) {
                 }
             }
         }
-        if ($Route -eq 'Normal') {
-            Invoke-NormalRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+        $countdownId = [guid]::NewGuid()
+        $countdownValues = $null
+        $script:countdownAcquired = $false
+        try {
+            # An interrupted deployment already stopped or activated needs recovery,
+            # not another countdown against an unavailable or replaced Web.
+            $siteBeforeRoute = Get-WebSite
+            $servingBeforeRoute = if ([string]$siteBeforeRoute.state -ceq 'Running') { Get-WebVersion } else { $null }
+            $alreadyActivated = $null -ne $servingBeforeRoute -and [string]$servingBeforeRoute.sourceSha -ceq $ApprovedReleaseSha
+            if ($SkipCountdown) {
+                if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'explicitly skipped' }
+            }
+            elseif ([string]$siteBeforeRoute.state -ceq 'Running' -and -not $alreadyActivated) {
+                $countdownValues = $executeValues
+                Wait-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId
+                Set-RecordValue 'Shutdown notice' "$CountdownMinutes minute countdown completed"
+            }
+            else {
+                if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'resumed after shutdown or activation; no second countdown' }
+            }
+            if ($Route -eq 'Normal') {
+                Invoke-NormalRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+            }
+            else {
+                Invoke-DestructiveRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+            }
         }
-        else {
-            Invoke-DestructiveRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+        finally {
+            if ($script:countdownAcquired) {
+                try { Clear-ShutdownCountdown -Values $countdownValues -ReleaseId $countdownId }
+                catch { Write-Warning "Unable to clear the shutdown notice; it expires at its deadline. $($_.Exception.Message)" }
+            }
         }
         # main records what is live: it moves only now, after the full smoke.
         # A failed release has left it at the SHA still serving.

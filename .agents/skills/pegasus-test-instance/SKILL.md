@@ -177,12 +177,22 @@ For the WhatsApp reader on the office PC
 on there, also append:
 
 ```text
-WhatsApp__BridgeToken=<a long random token>
+WhatsApp__Readers__<id>__Token=<a long random token>
 ```
 
-It is a secret: never print it. Without the line nothing of WhatsApp is
-composed and the reader's endpoints answer 404. The same token goes in the
-reader's own configuration on the office PC.
+Each office PC reader gets its own `<id>` and distinct token. In this local env
+file, `<id>` must be `1` to `32` lowercase ASCII letters, digits or single
+internal underscores, starting and ending with a letter or digit (for example
+`WhatsApp__Readers__cealex_may25__Token=<a long random token>`, no `-`, `__`
+or trailing `_`): the env-file validator (`Read-PegasusLocalSettingsFile`)
+requires keys to match `^[A-Za-z_][A-Za-z0-9_]*$` and rejects hyphens (`-`),
+and `__` splits configuration sections (so `__` inside `<id>` or a trailing `_`
+before `__Token` misbinds the key), even though general
+`WhatsApp:Readers:<id>:Token` configuration syntax (`WhatsAppReaderIds.IsValid`)
+permits hyphens, repeated underscores and a trailing underscore. Each token is
+a secret: never print it. Without at least one reader line nothing of WhatsApp
+is composed and the reader's endpoints answer 404. Each reader's own token goes
+in its configuration on that office PC.
 
 For sign-in from Pegasus Desktop
 ([automation](../../../docs/product/automation.md)), when

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -39,9 +40,9 @@ public sealed class WhatsAppIngestPersistenceTests
             receipts: [new("m-1", MemberOne, "Member", At.AddMinutes(-2), null, null)],
             identities: [new("1234@lid", "447700900001@s.whatsapp.net", "447700900001", "Member", null, null, true)]);
 
-        var first = await store.ApplyBatchAsync(batch, OwnNumbers, At, CancellationToken.None);
+        var first = await store.ApplyBatchAsync("default", batch, OwnNumbers, At, CancellationToken.None);
         Assert.Equal(new WhatsAppApplyResult(3, 0), first);
-        var replay = await store.ApplyBatchAsync(batch, OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        var replay = await store.ApplyBatchAsync("default", batch, OwnNumbers, At.AddMinutes(1), CancellationToken.None);
         Assert.Equal(new WhatsAppApplyResult(0, 0), replay);
 
         Assert.Equal(3, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages"));
@@ -57,6 +58,207 @@ public sealed class WhatsAppIngestPersistenceTests
         // The replay changed nothing it had stored: versions stay at 1.
         Assert.Equal(0, await database.ScalarAsync<int>(
             "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE Version <> 1"));
+    }
+
+    [Fact]
+    public async Task ThreeReadersConcurrentlyRetainOneMessageAndKeepSeparateObservations()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var batch = Batch(messages: [Message("shared-reader-message", GroupJid)]);
+        await Task.WhenAll(
+            store.ApplyBatchAsync("first", batch, OwnNumbers, At, CancellationToken.None),
+            store.ApplyBatchAsync("second", batch, OwnNumbers, At.AddSeconds(2), CancellationToken.None),
+            store.ApplyBatchAsync("third", batch, OwnNumbers, At.AddSeconds(5), CancellationToken.None));
+        await store.ApplyBatchAsync("first", batch, OwnNumbers, At.AddSeconds(10), CancellationToken.None);
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages"));
+        Assert.Equal(3, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageReaderObservations"));
+        await store.ApplyBatchAsync("first", Batch(messages: [Message("only-first", GroupJid)]),
+            OwnNumbers, At, CancellationToken.None);
+        var comparison = new EfWhatsAppReaderComparison(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options));
+        var report = await comparison.ReadAsync(At.AddSeconds(-1), At.AddMinutes(1),
+            ["first", "second", "third"], CancellationToken.None);
+        Assert.All(report.Readers, reader => Assert.Equal(1, reader.SharedMessages));
+        Assert.Equal(1, report.Readers[0].OnlyReaderMessages);
+        Assert.Equal(0, report.Readers[1].OnlyReaderMessages);
+        Assert.Equal(0d, report.Readers[0].MeanFirstReceiptLagSeconds);
+        Assert.Equal(2d, report.Readers[1].MeanFirstReceiptLagSeconds);
+        Assert.Equal(5d, report.Readers[2].MeanFirstReceiptLagSeconds);
+        var crossing = await comparison.ReadAsync(At.AddSeconds(1), At.AddMinutes(1),
+            ["first", "second", "third"], CancellationToken.None);
+        Assert.All(crossing.Readers, reader =>
+        {
+            Assert.Equal(0, reader.OnlyReaderMessages);
+            Assert.Equal(0, reader.SharedMessages);
+        });
+    }
+
+    [Fact]
+    public async Task RepeatedMediaPutsCountBytesByReaderWithoutDuplicatingTheMessageReference()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        await store.ApplyBatchAsync("first", Batch(messages: [Message("shared-media", GroupJid)]), OwnNumbers, At, CancellationToken.None);
+        var digest = new string('A', 64);
+        var key = WhatsAppMediaKeys.KeyOf(digest);
+        await Task.WhenAll(
+            store.RecordStagedMediaAsync("first", "shared-media", key, digest, 10, At, CancellationToken.None),
+            store.RecordStagedMediaAsync("second", "shared-media", key, digest, 10, At.AddSeconds(1), CancellationToken.None),
+            store.RecordStagedMediaAsync("third", "shared-media", key, digest, 10, At.AddSeconds(2), CancellationToken.None));
+        await store.RecordStagedMediaAsync("first", "shared-media", key, digest, 10, At.AddSeconds(3), CancellationToken.None);
+        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE StagedBlobKey IS NOT NULL"));
+        Assert.Equal(3, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMediaReaderObservations"));
+        Assert.Equal(40L, await database.ScalarAsync<long>("SELECT SUM(PutBytes) FROM WhatsAppMediaReaderObservations"));
+        Assert.Equal(4L, await database.ScalarAsync<long>("SELECT SUM(PutCount) FROM WhatsAppMediaReaderObservations"));
+        var comparison = new EfWhatsAppReaderComparison(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options));
+        var report = await comparison.ReadAsync(At.AddSeconds(-1), At.AddMinutes(1),
+            ["first", "second", "third"], CancellationToken.None);
+        Assert.All(report.Readers, reader => Assert.Equal(1, reader.SharedMedia));
+        Assert.Equal(20, report.Readers[0].RetainedMediaPutBytes);
+        Assert.Equal(1d, report.Readers[1].MeanMediaFirstReceiptLagSeconds);
+        var crossing = await comparison.ReadAsync(At.AddMilliseconds(500), At.AddMinutes(1),
+            ["first", "second", "third"], CancellationToken.None);
+        Assert.All(crossing.Readers, reader =>
+        {
+            Assert.Equal(0, reader.OnlyReaderMedia);
+            Assert.Equal(0, reader.SharedMedia);
+        });
+    }
+
+    [Fact]
+    public async Task ThreeReadersUploadingTheSameImageKeepOneStagedFile()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        byte[] image = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+        var digest = SHA256.HashData(image);
+        var fileHash = Convert.ToBase64String(digest);
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await store.ApplyBatchAsync("first", Batch(messages: [Message("image-reader", GroupJid,
+                type: "image", fileHash: fileHash)]), OwnNumbers, At, CancellationToken.None);
+            await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 1");
+            var stage = new StageWhatsAppMedia(store, new FileSystemWhatsAppMediaStaging(root), TimeProvider.System);
+            var results = await Task.WhenAll(
+                stage.ExecuteAsync("first", "image-reader", "image/jpeg", fileHash, null, image, CancellationToken.None),
+                stage.ExecuteAsync("second", "image-reader", "image/jpeg", fileHash, null, image, CancellationToken.None),
+                stage.ExecuteAsync("third", "image-reader", "image/jpeg", fileHash, null, image, CancellationToken.None));
+            Assert.All(results, result => Assert.Equal(WhatsAppMediaOutcome.Stored, result.Outcome));
+            Assert.Single(Directory.GetFiles(Path.Combine(root, "whatsapp-staging")));
+            Assert.Equal(3, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMediaReaderObservations"));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task NewMessagesAdvanceEachReadersActivityButReplaysDoNot()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        var states = new EfWhatsAppBridgeStateStore(factory);
+        var message = Batch(messages: [Message("new-activity", GroupJid, body: "new")]);
+        await store.ApplyBatchAsync("first", message, OwnNumbers, At, CancellationToken.None);
+        await store.ApplyBatchAsync("second", message, OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        Assert.Equal(At, (await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        Assert.Equal(At.AddMinutes(1), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        await store.ApplyBatchAsync("second", message with { BatchId = Guid.NewGuid() }, OwnNumbers, At.AddMinutes(2), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(1), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        var another = Batch(messages: [Message("another-activity", GroupJid, body: "another")]);
+        await store.ApplyBatchAsync("second", another, OwnNumbers, At.AddMinutes(3), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(3), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        Assert.Equal(At, (await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+    }
+
+    [Fact]
+    public async Task AReaderDetectsItsOwnEditAndReceiptAfterAnotherReaderAndIgnoresAReplay()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        var states = new EfWhatsAppBridgeStateStore(factory);
+        var initial = Batch(messages: [Message("reader-change", GroupJid, body: "before")]);
+        await store.ApplyBatchAsync("first", initial, OwnNumbers, At, CancellationToken.None);
+        await store.ApplyBatchAsync("second", initial, OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        var edit = Batch(messages: [Message("reader-change", GroupJid, body: "after", editedAt: At.AddMinutes(2))]);
+        await store.ApplyBatchAsync("first", edit, OwnNumbers, At.AddMinutes(3), CancellationToken.None);
+        await store.ApplyBatchAsync("second", edit, OwnNumbers, At.AddMinutes(4), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(4), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        await store.ApplyBatchAsync("second", edit with { SentAtUtc = At.AddMinutes(5) }, OwnNumbers, At.AddMinutes(5), CancellationToken.None);
+        var oldBootstrap = initial with { IsBootstrapChunk = true, BatchId = Guid.NewGuid(), SentAtUtc = At.AddMinutes(6) };
+        await store.ApplyBatchAsync("second", oldBootstrap, OwnNumbers, At.AddMinutes(6), CancellationToken.None);
+        await store.ApplyBatchAsync("second", edit, OwnNumbers, At.AddMinutes(6).AddSeconds(30), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(4), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        var receipt = Batch(receipts: [new("reader-change", MemberOne, null, At.AddMinutes(6), null, null)]);
+        await store.ApplyBatchAsync("first", receipt, OwnNumbers, At.AddMinutes(7), CancellationToken.None);
+        await store.ApplyBatchAsync("second", receipt, OwnNumbers, At.AddMinutes(8), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(8), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+        await store.ApplyBatchAsync("second", receipt, OwnNumbers, At.AddMinutes(9), CancellationToken.None);
+        await store.ApplyBatchAsync("second", Batch(receipts: [new("reader-change", MemberOne, null, null, null, null)]),
+            OwnNumbers, At.AddMinutes(10), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(8), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+    }
+
+    [Fact]
+    public async Task ConcurrentChangesKeepTheNewestReaderActivityTime()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        var states = new EfWhatsAppBridgeStateStore(factory);
+        await states.RecordAsync("first",
+            new WhatsAppBridgeHealthReport("PC", true, 1, 1, 0, 0, 0, null, false, null, null),
+            batchAccepted: false, At, CancellationToken.None);
+        await Task.WhenAll(
+            store.ApplyBatchAsync("first", Batch(messages: [Message("concurrent-a", GroupJid)]), OwnNumbers, At.AddMinutes(1), CancellationToken.None),
+            store.ApplyBatchAsync("first", Batch(messages: [Message("concurrent-b", GroupJid)]), OwnNumbers, At.AddMinutes(2), CancellationToken.None));
+        Assert.Equal(At.AddMinutes(2), (await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+    }
+
+    [Fact]
+    public async Task BootstrapAndRestartEstablishTheSameBaselineWithoutInventingMovement()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        var states = new EfWhatsAppBridgeStateStore(factory);
+        await states.RecordAsync("first",
+            new WhatsAppBridgeHealthReport("PC", true, 1, 1, 0, 0, 0, null, false, null, null),
+            batchAccepted: false, At, CancellationToken.None);
+        var first = Message("bootstrap", GroupJid) with { FreshRegistrations = ["AB12CDE", "XY98ZYX"] };
+        var bootstrap = Batch(messages: [first], receipts: [new("bootstrap", MemberOne, null, At, null, null)])
+            with { IsBootstrapChunk = true };
+        await store.ApplyBatchAsync("first", bootstrap, OwnNumbers, At, CancellationToken.None);
+        Assert.Null((await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        await store.ApplyBatchAsync("first", Batch(messages: [Message("bootstrap", GroupJid, body: null)]),
+            OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        Assert.Null((await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        // A reader observation written before evidence existed is an unknown baseline.
+        await database.ExecuteAsync("UPDATE WhatsAppMessageReaderObservations SET PayloadJson = NULL");
+        await store.ApplyBatchAsync("first", Batch(messages: [first]), OwnNumbers, At.AddMinutes(2), CancellationToken.None);
+        Assert.Null((await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        var reversed = first with { FreshRegistrations = ["XY98ZYX", "AB12CDE"] };
+        var restart = Batch(messages: [reversed], receipts: [new("bootstrap", MemberOne, "Name", At, null, null)])
+            with { IsBootstrapChunk = true, SentAtUtc = At.AddMinutes(5) };
+        await store.ApplyBatchAsync("first", restart, OwnNumbers, At.AddMinutes(5), CancellationToken.None);
+        Assert.Null((await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        var edited = Batch(messages: [Message("bootstrap", GroupJid, body: "new", editedAt: At.AddMinutes(6))])
+            with { IsBootstrapChunk = true };
+        await store.ApplyBatchAsync("first", edited, OwnNumbers, At.AddMinutes(7), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(7), (await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
     }
 
     [Fact]
@@ -77,11 +279,11 @@ public sealed class WhatsAppIngestPersistenceTests
             ],
             receipts: [new("m-picture", MemberOne, "Member", At, null, null)]);
 
-        Assert.Equal(new WhatsAppApplyResult(5, 0), await store.ApplyBatchAsync(batch, OwnNumbers, At, CancellationToken.None));
+        Assert.Equal(new WhatsAppApplyResult(5, 0), await store.ApplyBatchAsync("default", batch, OwnNumbers, At, CancellationToken.None));
         Assert.Equal(
             new WhatsAppApplyResult(0, 0),
-            await store.ApplyBatchAsync(batch, OwnNumbers, At.AddMinutes(1), CancellationToken.None));
-        await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default", batch, OwnNumbers, At.AddMinutes(1), CancellationToken.None));
+        await store.ApplyBatchAsync("default",
             Batch(
                 messages:
                 [
@@ -114,7 +316,7 @@ public sealed class WhatsAppIngestPersistenceTests
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var store = StoreOf(database);
 
-        var applied = await store.ApplyBatchAsync(
+        var applied = await store.ApplyBatchAsync("default",
             Batch(
                 chats: [Chat("ABC@g.us", "Upper"), Chat("abc@g.us", "Lower")],
                 messages: [Message("Msg-A", "ABC@g.us"), Message("msg-a", "abc@g.us")]),
@@ -132,14 +334,14 @@ public sealed class WhatsAppIngestPersistenceTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var store = StoreOf(database);
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(chats: [Chat(GroupJid, "Garage group", isGroup: true)], messages: [Message("m-1", GroupJid, ack: 1)]),
             OwnNumbers, At, CancellationToken.None);
 
         var edited = Message(
             "m-1", GroupJid, body: "Corrected text", ack: 3, editedAt: At.AddMinutes(2),
             reactions: [new WhatsAppReactionInput(MemberOne, "👍", At.AddMinutes(3))]);
-        var updated = await store.ApplyBatchAsync(Batch(messages: [edited]), OwnNumbers, At.AddMinutes(4), CancellationToken.None);
+        var updated = await store.ApplyBatchAsync("default", Batch(messages: [edited]), OwnNumbers, At.AddMinutes(4), CancellationToken.None);
         Assert.Equal(new WhatsAppApplyResult(0, 1), updated);
         await using (var reading = await database.CreateContextAsync())
         {
@@ -152,9 +354,9 @@ public sealed class WhatsAppIngestPersistenceTests
         }
 
         var revoked = Message("m-1", GroupJid, body: null, ack: 3, editedAt: null, revokedAt: At.AddMinutes(5));
-        await store.ApplyBatchAsync(Batch(messages: [revoked]), OwnNumbers, At.AddMinutes(6), CancellationToken.None);
+        await store.ApplyBatchAsync("default", Batch(messages: [revoked]), OwnNumbers, At.AddMinutes(6), CancellationToken.None);
         // A later batch that says nothing of the revocation or the edit does not undo either.
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(messages: [Message("m-1", GroupJid, body: null, ack: 3)]), OwnNumbers, At.AddMinutes(7), CancellationToken.None);
 
         await using var context = await database.CreateContextAsync();
@@ -167,15 +369,63 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
+    public async Task OlderAndUnversionedSnapshotsDoNotUndoATimestampedEdit()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        await store.ApplyBatchAsync("default",
+            Batch(messages:
+            [
+                Message("edit-order", GroupJid, body: "latest", editedAt: At.AddMinutes(3)) with { FreshRegistrations = ["AB12CDE"] },
+                Message("edit-order", GroupJid, body: "older in batch", editedAt: At.AddMinutes(2)) with { FreshRegistrations = ["XY98ZYX"] }
+            ]),
+            OwnNumbers, At, CancellationToken.None);
+        await store.ApplyBatchAsync("default",
+            Batch(messages: [Message("edit-order", GroupJid, body: "older", editedAt: At.AddMinutes(2))]),
+            OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        await store.ApplyBatchAsync("default",
+            Batch(messages: [Message("edit-order", GroupJid, body: "unversioned") with { FreshRegistrations = ["XY98ZYX"] }]),
+            OwnNumbers, At.AddMinutes(2), CancellationToken.None);
+
+        await using var context = await database.CreateContextAsync();
+        var message = await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking().SingleAsync();
+        Assert.Equal("latest", message.Body);
+        Assert.Equal("[\"AB12CDE\"]", message.FreshRegistrationsJson);
+        Assert.Equal(At.AddMinutes(3), message.LatestEditTimestampUtc);
+    }
+
+    [Fact]
+    public async Task ASparseReaderSnapshotKeepsKnownMediaAndSenderDetails()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var rich = Message("sparse", GroupJid, body: "known", type: "image", fileHash: "hash") with
+        {
+            MimeType = "image/jpeg", FileSize = 12, SenderDisplayName = "Sender", QuotedStanzaId = "quoted"
+        };
+        await store.ApplyBatchAsync("first", Batch(messages: [rich]), OwnNumbers, At, CancellationToken.None);
+        await store.ApplyBatchAsync("second", Batch(messages: [Message("sparse", GroupJid, body: null, type: "image")]),
+            OwnNumbers, At.AddSeconds(1), CancellationToken.None);
+        await using var context = await database.CreateContextAsync();
+        var kept = await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking().SingleAsync();
+        Assert.Equal("known", kept.Body);
+        Assert.Equal("hash", kept.FileHash);
+        Assert.Equal("image/jpeg", kept.MimeType);
+        Assert.Equal(12, kept.FileSize);
+        Assert.Equal("Sender", kept.SenderDisplayName);
+        Assert.Equal("quoted", kept.QuotedStanzaId);
+    }
+
+    [Fact]
     public async Task AReplacedRosterDropsTheMembersItDoesNotListAndAnotherChatKeepsItsMembers()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var store = StoreOf(database);
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(participants: [Roster(GroupJid, replace: true, MemberOne, MemberTwo), Roster(OtherChatJid, replace: true, MemberOne)]),
             OwnNumbers, At, CancellationToken.None);
 
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(participants: [Roster(GroupJid, replace: true, MemberOne)]), OwnNumbers, At, CancellationToken.None);
         Assert.Equal(1, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM WhatsAppGroupParticipants p JOIN WhatsAppChats c ON c.Id = p.ChatId WHERE c.ChatJid = N'{GroupJid}'"));
@@ -183,7 +433,7 @@ public sealed class WhatsAppIngestPersistenceTests
             $"SELECT COUNT(*) FROM WhatsAppGroupParticipants p JOIN WhatsAppChats c ON c.Id = p.ChatId WHERE c.ChatJid = N'{OtherChatJid}'"));
 
         // A roster that does not replace only adds and updates.
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(participants: [Roster(GroupJid, replace: false, MemberTwo)]), OwnNumbers, At, CancellationToken.None);
         Assert.Equal(2, await database.ScalarAsync<int>(
             $"SELECT COUNT(*) FROM WhatsAppGroupParticipants p JOIN WhatsAppChats c ON c.Id = p.ChatId WHERE c.ChatJid = N'{GroupJid}'"));
@@ -194,7 +444,7 @@ public sealed class WhatsAppIngestPersistenceTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var store = StoreOf(database);
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(messages:
             [
                 Message("img-1", GroupJid, type: "image", fileHash: "aGFzaC1vbmU="),
@@ -203,13 +453,13 @@ public sealed class WhatsAppIngestPersistenceTests
             ]),
             OwnNumbers, At, CancellationToken.None);
 
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(mediaCached: [new("aGFzaC1vbmU=", At, 1024)]), OwnNumbers, At, CancellationToken.None);
         Assert.Equal(2, await database.ScalarAsync<int>(
             "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE IsMediaLocallyCachedOnHost = 1"));
 
         // The same messages sent again without the flag stay marked.
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(messages: [Message("img-1", GroupJid, type: "image", fileHash: "aGFzaC1vbmU=")]),
             OwnNumbers, At, CancellationToken.None);
         Assert.Equal(2, await database.ScalarAsync<int>(
@@ -221,7 +471,7 @@ public sealed class WhatsAppIngestPersistenceTests
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var store = StoreOf(database);
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(
                 chats: [Chat(GroupJid, "Confirmed"), Chat(OtherChatJid, "Suggested only"), Chat("111@g.us", "Override on"), Chat("222@g.us", "Override off")],
                 messages: [Message("img-1", GroupJid, type: "image", fileHash: "aGFzaA==", cached: true)]),
@@ -241,9 +491,9 @@ public sealed class WhatsAppIngestPersistenceTests
         Assert.Empty(instructions.RequestedMedia);
 
         var key = WhatsAppMediaKeys.KeyOf(new string('C', 64));
-        Assert.True(await store.RecordStagedMediaAsync("img-1", key, new string('C', 64), At, CancellationToken.None));
+        Assert.True(await store.RecordStagedMediaAsync("default", "img-1", key, new string('C', 64), 1, At, CancellationToken.None));
         Assert.Empty((await store.GetInstructionsAsync(CancellationToken.None)).RequestedMedia);
-        Assert.False(await store.RecordStagedMediaAsync("nope", key, new string('C', 64), At, CancellationToken.None));
+        Assert.False(await store.RecordStagedMediaAsync("default", "nope", key, new string('C', 64), 1, At, CancellationToken.None));
 
         // With the setting off, a confirmed link alone no longer makes a chat wanted; an override still does.
         await database.ExecuteAsync("UPDATE WorkflowConfigurations SET WhatsAppAutoIngestLinkedChatImages = 0");
@@ -264,7 +514,7 @@ public sealed class WhatsAppIngestPersistenceTests
         var cutoff = At.AddDays(-14);
         var sharedKey = WhatsAppMediaKeys.KeyOf(new string('A', 64));
         var lonelyKey = WhatsAppMediaKeys.KeyOf(new string('B', 64));
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             Batch(
                 chats: [Chat(GroupJid, "Garage group", isGroup: true)],
                 messages:
@@ -320,6 +570,78 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
+    public async Task MediaLeasesSerializeTheSameHashAcrossStoreInstances()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var first = StoreOf(database);
+        var second = StoreOf(database);
+        var key = WhatsAppMediaKeys.KeyOf(new string('A', 64));
+        var otherKey = WhatsAppMediaKeys.KeyOf(new string('B', 64));
+        await using (await first.AcquireMediaLeaseAsync(key, CancellationToken.None))
+        {
+            await using var independent = await second.AcquireMediaLeaseAsync(otherKey, CancellationToken.None);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                await using var same = await second.AcquireMediaLeaseAsync(key, timeout.Token);
+            });
+            Assert.NotNull(failure);
+            Assert.True(timeout.IsCancellationRequested);
+        }
+        await using var released = await second.AcquireMediaLeaseAsync(key, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ANewReferenceAfterPurgeSelectionKeepsTheStagedBytes()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var content = "shared file"u8.ToArray();
+        var digest = SHA256.HashData(content);
+        var hex = Convert.ToHexString(digest);
+        var hash = Convert.ToBase64String(digest);
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var staging = new FileSystemWhatsAppMediaStaging(root);
+            var key = await staging.StoreAsync(hex, content, "image/jpeg", CancellationToken.None);
+            await store.ApplyBatchAsync("first", Batch(messages:
+            [
+                Message("old-purge", GroupJid, at: At.AddDays(-20), type: "image", fileHash: hash),
+                Message("new-upload", GroupJid, at: At, type: "image", fileHash: hash)
+            ]), OwnNumbers, At, CancellationToken.None);
+            await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'{key}' WHERE ProviderMessageId = N'old-purge'");
+            await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 1");
+            var paused = new PausingPurgeStore(store);
+            var purge = new PurgeExpiredWhatsAppData(paused, staging, new FixedTimeProvider(At));
+            var running = purge.ExecuteAsync(CancellationToken.None);
+            try
+            {
+                await paused.Selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                var stage = new StageWhatsAppMedia(store, staging, new FixedTimeProvider(At));
+                var result = await stage.ExecuteAsync("second", "new-upload", "image/jpeg", hash, hex, content, CancellationToken.None);
+                Assert.Equal(WhatsAppMediaOutcome.Stored, result.Outcome);
+            }
+            finally
+            {
+                paused.Resume.TrySetResult();
+            }
+            var summary = await running;
+            Assert.Equal(1, summary.DeletedMessages);
+            Assert.Equal(0, summary.DeletedFiles);
+            Assert.Equal(content, (await staging.ReadAsync(key, CancellationToken.None))!.Value.ToArray());
+            Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'new-upload' AND StagedBlobKey IS NOT NULL"));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task TheRetentionDaysAreTheStoredSetting()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -337,11 +659,11 @@ public sealed class WhatsAppIngestPersistenceTests
         try
         {
             var staging = new FileSystemWhatsAppMediaStaging(root);
-            var hash = new string('D', 64);
+            var hash = Convert.ToHexString(SHA256.HashData("first"u8));
             var key = await staging.StoreAsync(hash, "first"u8.ToArray(), "image/png", CancellationToken.None);
             Assert.Equal("whatsapp-staging/" + hash, key);
             // Content is named by its hash, so a second write of the name leaves the first.
-            Assert.Equal(key, await staging.StoreAsync(hash, "second"u8.ToArray(), "image/png", CancellationToken.None));
+            Assert.Equal(key, await staging.StoreAsync(hash, "first"u8.ToArray(), "image/png", CancellationToken.None));
             Assert.Equal("first"u8.ToArray(), (await staging.ReadAsync(key, CancellationToken.None))!.Value.ToArray());
 
             await staging.DeleteAsync(key, CancellationToken.None);
@@ -359,6 +681,86 @@ public sealed class WhatsAppIngestPersistenceTests
             {
                 Directory.Delete(root, recursive: true);
             }
+        }
+    }
+
+    [Fact]
+    public async Task CancelledPublicationLeavesNoPartialHashFileAndRetryPublishesCompleteContent()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var staging = new FileSystemWhatsAppMediaStaging(root);
+            var content = "complete file"u8.ToArray();
+            var hash = Convert.ToHexString(SHA256.HashData(content));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                staging.StoreAsync(hash, content, "image/jpeg", new CancellationToken(canceled: true)));
+            Assert.Empty(Directory.GetFiles(Path.Combine(root, "whatsapp-staging")));
+            var key = await staging.StoreAsync(hash, content, "image/jpeg", CancellationToken.None);
+            Assert.Equal(content, (await staging.ReadAsync(key, CancellationToken.None))!.Value.ToArray());
+            Assert.Single(Directory.GetFiles(Path.Combine(root, "whatsapp-staging")));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AnExistingPartialHashFileIsReplacedOnlyByVerifiedContent()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var staging = new FileSystemWhatsAppMediaStaging(root);
+            var content = "complete file"u8.ToArray();
+            var hash = Convert.ToHexString(SHA256.HashData(content));
+            var directory = Path.Combine(root, "whatsapp-staging");
+            Directory.CreateDirectory(directory);
+            await File.WriteAllBytesAsync(Path.Combine(directory, hash), "partial"u8.ToArray());
+            await Assert.ThrowsAsync<IOException>(() => staging.StoreAsync(hash, "wrong"u8.ToArray(), "image/jpeg", CancellationToken.None));
+            Assert.Equal("partial"u8.ToArray(), await File.ReadAllBytesAsync(Path.Combine(directory, hash)));
+            var key = await staging.StoreAsync(hash, content, "image/jpeg", CancellationToken.None);
+            Assert.Equal(WhatsAppMediaKeys.KeyOf(hash), key);
+            Assert.Single(Directory.GetFiles(directory));
+            Assert.Equal(content, await File.ReadAllBytesAsync(Path.Combine(directory, hash)));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private sealed class PausingPurgeStore(IWhatsAppStore inner) : IWhatsAppStore
+    {
+        public TaskCompletionSource Selected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<WhatsAppApplyResult> ApplyBatchAsync(string readerId, WhatsAppIngestBatch batch, WhatsAppOwnNumbers ownNumbers,
+            DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.ApplyBatchAsync(readerId, batch, ownNumbers, nowUtc, cancellationToken);
+        public Task<WhatsAppBridgeInstructions> GetInstructionsAsync(CancellationToken cancellationToken) => inner.GetInstructionsAsync(cancellationToken);
+        public Task<WhatsAppMediaTarget?> FindMediaTargetAsync(string providerMessageId, CancellationToken cancellationToken) => inner.FindMediaTargetAsync(providerMessageId, cancellationToken);
+        public Task<bool> RecordStagedMediaAsync(string readerId, string providerMessageId, string storageKey, string sha256,
+            long byteCount, DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.RecordStagedMediaAsync(readerId, providerMessageId, storageKey, sha256, byteCount, nowUtc, cancellationToken);
+        public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) => inner.AcquireMediaLeaseAsync(storageKey, cancellationToken);
+        public Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken) => inner.IsMediaReferencedAsync(storageKey, cancellationToken);
+        public Task<int> GetRetentionDaysAsync(CancellationToken cancellationToken) => inner.GetRetentionDaysAsync(cancellationToken);
+        public async Task<WhatsAppPurgeResult> PurgeExpiredAsync(DateTimeOffset cutoffUtc, int maximumMessages, CancellationToken cancellationToken)
+        {
+            var result = await inner.PurgeExpiredAsync(cutoffUtc, maximumMessages, cancellationToken);
+            Selected.TrySetResult();
+            await Resume.Task.WaitAsync(cancellationToken);
+            return result;
         }
     }
 

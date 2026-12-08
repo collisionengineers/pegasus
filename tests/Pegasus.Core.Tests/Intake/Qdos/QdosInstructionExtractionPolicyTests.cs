@@ -1049,6 +1049,87 @@ public sealed class QdosInstructionExtractionPolicyTests
         Assert.Equal("TOYOTA ALPHARD", Field(result, "Vehicle description").SuggestedValue);
     }
 
+    [Theory]
+    [InlineData("Odometer 22404 Miles Viewed ", 22404L)]
+    [InlineData("Odometer 56842", 56842L)]
+    [InlineData("Odometer      56,870                     Tax Expiry       N/A", 56870L)]
+    [InlineData("Odometer: 123912 miles", 123912L)]
+    [InlineData("Mileage : 129389 Miles\nAverage  Mileage  Of : 130000", 129389L)]
+    [InlineData("No Current Mileage  72,583", 72583L)]
+    [InlineData("Yes Current Mileage  72,583", 72583L)]
+    [InlineData("Current Mileage  72,583", 72583L)]
+    [InlineData("Actual Mileage: 3870", 3870L)]
+    [InlineData("Odometer 8762 Miles Provided by the repairing garage", 8762L)]
+    [InlineData("Odometer 58855 Miles Extrapolated\nfrom recent MOT ", null)]
+    [InlineData("Odometer 22404 Miles Not Viewed", null)]
+    [InlineData("Odometer 45,000 approx", null)]
+    [InlineData("Odometer 45,000 est.", null)]
+    [InlineData("Odometer 145,000  ESTIMATED Tax Expiry N/A", null)]
+    [InlineData("Odometer: 131,957 miles Based On MOT Condition: Fair", null)]
+    [InlineData("Average  Mileage  Of : 130000", null)]
+    [InlineData("Speedo: 0 Miles", null)]
+    [InlineData("Speedo: Miles", null)]
+    public void ACompanionReportsMileageRowIsReadOnlyWhenItIsAReading(
+        string printed,
+        long? mileage)
+    {
+        var result = ExtractWithReport(printed);
+
+        Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    [Fact]
+    public void TwoFormColumnsOnOneLineWithNoCurrentMileageReadsAsCurrentMileage()
+    {
+        // Flattened two-column form: "Sustained Personal Injury: No" on the
+        // left and "Current Mileage: 72,583" on the right.
+        var result = ExtractWithReport(
+            "VAT Registered  No First Registered Keeper Yes No\n"
+            + "Sustained Personal\n"
+            + "Injury \n"
+            + "No Current Mileage  72,583");
+
+        Assert.Equal(72_583L, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    [Fact]
+    public void AReportSayingItsMileageIsFromTheMotOnALaterPageSuppliesNone()
+    {
+        var result = new QdosInstructionExtractionPolicy().Extract(
+            ReadableWithCompanions(
+                [new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 1", "Our Client\u2019s Vehicle: TOYOTA ALPHARD")],
+                new(IntakeEvidenceSource.PdfContent, "report.pdf, page 1", "Speedo: 72850 Miles"),
+                new(
+                    IntakeEvidenceSource.PdfContent,
+                    "report.pdf, page 2",
+                    "calculated using an estimated mileage from the vehicles MOT\nhistory at the time of loss.")),
+            ProcessedAtUtc,
+            QdosContext);
+
+        Assert.Null(Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    [Theory]
+    [InlineData("Vehicle Data", 37092L)]
+    [InlineData("Our valuation is based on the mileage information provided and assuming", null)]
+    [InlineData("Vehicle Data\nEngineers@CollisionEngineers.co.uk", null)]
+    [InlineData("The mileage has been calculated from online data.", null)]
+    [InlineData("The mileage has been based on average mileage for the vehicle's age and type.", null)]
+    public void OurOwnReportSentWithTheInstructionSuppliesNoMileage(string printed, long? mileage)
+    {
+        var result = ExtractWithReport("FAO The Court\nREPAIRABLE REPORT\nOdometer 37092\n" + printed);
+
+        Assert.Equal(mileage, Assert.IsType<InstructionDraft>(result.InstructionDraft).VehicleMileage);
+    }
+
+    private static InstructionExtractionResult ExtractWithReport(string printed) =>
+        new QdosInstructionExtractionPolicy().Extract(
+            ReadableWithCompanions(
+                [new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 1", "Our Client\u2019s Vehicle: TOYOTA ALPHARD")],
+                new IntakeContentFragment(IntakeEvidenceSource.PdfContent, "report.pdf, page 1", printed)),
+            ProcessedAtUtc,
+            QdosContext);
+
     [Fact]
     public void ACompanionReportSuppliesItsMileageAndRegistration()
     {
@@ -1577,6 +1658,49 @@ public sealed class QdosInstructionExtractionPolicyTests
         Assert.Equal(IntakeEvidenceSource.PdfContent, candidate.Source);
         Assert.Equal($"{LetterLabel}, page 2, TP Representative Name row", candidate.SourceLabel);
         Assert.Equal("Hastings Direct", candidate.SourceValue);
+    }
+
+    [Fact]
+    public void AccidentCircumstancesAreExtractedWhenPresentAndNotMissingWhenAbsent()
+    {
+        var withCircumstances = new QdosInstructionExtractionPolicy().Extract(
+            Readable(LetterPage(
+                1,
+                "Claimant: Mr Example\n"
+                + "Our Ref: 45143/1\n"
+                + "Registration: AB12CDE\n"
+                + "Date of Accident: 01/05/2026\n"
+                + "Please could you check the damage for consistency with the following accident circumstances?\n"
+                + "Our client was stationary at a roundabout when struck from behind.\n"
+                + "Damage Area: Rear bumper")),
+            ProcessedAtUtc,
+            QdosContext);
+
+        Assert.Equal(QdosInstructionExtractionPolicy.Version, withCircumstances.PolicyVersion);
+        Assert.Equal(
+            "Our client was stationary at a roundabout when struck from behind.",
+            Field(withCircumstances, "Accident circumstances").SuggestedValue);
+        Assert.Equal(
+            "Our client was stationary at a roundabout when struck from behind.",
+            Assert.IsType<InstructionDraft>(withCircumstances.InstructionDraft).AccidentCircumstances);
+
+        var withoutCircumstances = new QdosInstructionExtractionPolicy().Extract(
+            Readable(LetterPage(
+                1,
+                "Claimant: Mr Example\n"
+                + "Our Ref: 45143/1\n"
+                + "Registration: AB12CDE\n"
+                + "Date of Accident: 01/05/2026\n"
+                + "Damage Area: Rear bumper")),
+            ProcessedAtUtc,
+            QdosContext);
+
+        Assert.Null(Assert.IsType<InstructionDraft>(withoutCircumstances.InstructionDraft).AccidentCircumstances);
+        Assert.DoesNotContain("Accident circumstances", withoutCircumstances.MissingFields);
+        Assert.DoesNotContain(
+            withoutCircumstances.Evidence,
+            item => item.Finding == IntakeEvidenceFinding.MissingField
+                && item.Signal == "Accident circumstances");
     }
 
     private const string HastingsNote = "Please note this is a Hastings Insurance case. DO NOT produce an audit report.";

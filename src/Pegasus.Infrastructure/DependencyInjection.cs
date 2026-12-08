@@ -35,6 +35,7 @@ using Pegasus.Infrastructure.Vision;
 using Pegasus.Infrastructure.Reports;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -194,9 +195,20 @@ public static class DependencyInjection
         services.AddScoped<IImageIntakeCaseCandidates, EfImageIntakeCaseCandidates>();
         services.AddScoped<IRegisterImageIntake, RegisterImageIntake>();
         services.AddScoped<IVrmSuggestionStore, EfImageVrmSuggestionStore>();
+        services.AddScoped<IDashboardMileageReadingStore, EfDashboardMileageReadingStore>();
+        services.AddScoped<IDashboardMileageCandidateSink, EfDashboardMileageCandidateSink>();
+        services.TryAddSingleton(provider => new DashboardReaderGate(
+            bool.TryParse(provider.GetService<IConfiguration>()?["Features:DashboardReader"], out var enabled) && enabled));
+        services.TryAddSingleton<IDashboardOcrEngine, OnnxDashboardOcrEngine>();
+        services.AddScoped<IDashboardPhotoLabelLookup, EfDashboardPhotoLabelLookup>();
+        services.AddScoped<DashboardPhotoReader>();
+        services.AddScoped<IDashboardPhotoWorkStore, EfDashboardPhotoWorkStore>();
         services.TryAddSingleton<IVrmRecognitionEngine, OnnxVrmRecognitionEngine>();
         services.AddScoped<IImageIntakeAutomation, ImageIntakeAutomation>();
         services.AddScoped<IImageIntakeCasePairing, ImageIntakeCasePairing>();
+        // The Image Source of a record's photographs, read from the chats its
+        // messages came from: for both hosts, as the WhatsApp reads are.
+        services.AddScoped<IImageIntakeSourceReads, EfImageIntakeSourceReads>();
         services.AddScoped<CorrectImageIntakeRegistration>();
         // Photo links. Registered for both hosts: the Web gates its
         // endpoints and pages, the Worker its settle sweep.
@@ -523,6 +535,7 @@ public static class DependencyInjection
         // The WhatsApp tables for the reader's endpoints and the hourly purge. Nothing
         // reads them where WhatsApp is not composed.
         services.AddScoped<IWhatsAppStore, EfWhatsAppStore>();
+        services.AddScoped<IWhatsAppReaderComparison, EfWhatsAppReaderComparison>();
         services.AddScoped<IWhatsAppContactLinks, EfWhatsAppContactLinks>();
         services.AddScoped<IWhatsAppCaseAssociationStore, EfWhatsAppCaseAssociationStore>();
         services.AddScoped<IWhatsAppBurstStore, EfWhatsAppBurstStore>();
@@ -663,6 +676,7 @@ public static class DependencyInjection
         services.AddScoped<IPreviewValuationCalculation, PreviewValuationCalculation>();
         services.AddScoped<IListAppliedValuations, ListAppliedValuations>();
         services.AddScoped<IListCaseValuations, ListCaseValuations>();
+        services.AddScoped<ListValuationsToAskAgain>();
         // The Valuation section's market research space (issue 2166): read
         // wherever the Case page is, whoever files the submissions.
         services.AddScoped<IMarketResearchSubmissionQueries, EfMarketResearchSubmissionQueries>();
@@ -824,6 +838,7 @@ public static class DependencyInjection
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<ReadWhatsAppMedia>();
             services.AddScoped<FileWhatsAppMediaToCase>();
+            services.AddScoped<LinkWhatsAppMessagesAndFileReadyMedia>();
             services.AddScoped<ISnapshotCaseVideo>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<IDownloadCaseDocument>(provider =>
@@ -904,9 +919,9 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// The WhatsApp reader's state row. Web composes it only where
-    /// <c>WhatsApp:BridgeToken</c> is configured, so a deployment without the
-    /// reader has no WhatsApp row in Service health.
+    /// The WhatsApp readers' state rows. Web composes this only where
+    /// <c>WhatsApp:Readers:&lt;id&gt;:Token</c> is configured, so a deployment
+    /// without configured readers has no WhatsApp rows in Service health.
     /// </summary>
     public static IServiceCollection AddWhatsAppBridgeState(this IServiceCollection services)
     {

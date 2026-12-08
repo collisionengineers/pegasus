@@ -84,10 +84,11 @@ public static class CaseListColumns
                 (row, _) => row.Record.Reference),
             Column("report", "Report", WorkbookColumnKind.Text, CaseListColumnGroup.Case,
                 CaseListPolicy.ReportName),
-            // The Audit reference names an Inspection + Audit Case's Audit
-            // report, so only that report's row carries it.
+            // The Audit reference names a created Audit work's report (a. on
+            // Inspection + Audit, ap. on a paired standalone Audit), so only
+            // that work's row carries it.
             Column("case.audit_reference", "Audit reference", WorkbookColumnKind.Text, CaseListColumnGroup.Case,
-                (row, _) => row.Report == CaseListSide.Audit && row.Record.Type == CaseType.InspectionAndAudit
+                (row, _) => row.WorkKind == CaseWorkKind.Audit
                     ? row.Record.AuditReference
                     : CaseListPolicy.NotApplicable),
             Column("case.principal", "Principal", WorkbookColumnKind.Text, CaseListColumnGroup.Case,
@@ -186,9 +187,9 @@ public static class CaseListColumns
                 : row.Work is { } work ? read(work, labels) : null);
 
     /// <summary>The Audit's review of the report it reviews: on an Audit report's row, N/A on every other.</summary>
-    private static CaseListColumn AuditReview(string key, string title, Func<CaseListRecord, object?> read) =>
+    private static CaseListColumn AuditReview(string key, string title, Func<CaseListRow, object?> read) =>
         new(key, title, WorkbookColumnKind.Text, CaseListColumnGroup.Outcomes, CaseListFacts.Assessment, (row, _) =>
-            row.Report == CaseListSide.Audit ? read(row.Record) : CaseListPolicy.NotApplicable);
+            row.Report == CaseListSide.Audit ? read(row) : CaseListPolicy.NotApplicable);
 
     private static CaseListColumn Money(string key, string measure, string path) =>
         Report(key, measure, WorkbookColumnKind.Money, CaseListColumnGroup.Money, CaseListFacts.Assessment,
@@ -212,7 +213,7 @@ public static class CaseListColumns
             ClaimFields = [field]
         };
 
-    /// <summary>A Case-wide count: on the Case's own row, N/A on an Inspection + Audit Case's Audit row so a total counts each Case once.</summary>
+    /// <summary>A Case-wide count: on the Case's primary row, N/A on a second-work Audit row so a total counts each Case once.</summary>
     private static CaseListColumn Activity(string key, string title, Func<CaseListActivity, int> read) =>
         new(key, title, WorkbookColumnKind.Count, CaseListColumnGroup.PartiesAndActivity, CaseListFacts.Activity,
             (row, _) => row.IsCaseRow ? (object)read(row.Record.Activity) : CaseListPolicy.NotApplicable);

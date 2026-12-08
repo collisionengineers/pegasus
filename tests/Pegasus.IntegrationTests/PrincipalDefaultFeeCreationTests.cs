@@ -4,6 +4,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Reports;
 using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.IntegrationTests;
@@ -13,7 +14,9 @@ namespace Pegasus.IntegrationTests;
 /// (operator, 5 October 2026), so the fee note is not a report blocker. The
 /// value is the Principal's, tagged as such, until staff change it. It also
 /// starts with a Good pre-incident condition under the default's recorder,
-/// so the condition is not a report blocker either.
+/// so the condition is not a report blocker either. A Physical address
+/// Principal's Case starts with Desktop Assessment off (operator, 4 December
+/// 2026).
 /// </summary>
 [Trait("Category", "SqlServer")]
 public sealed class PrincipalDefaultFeeCreationTests
@@ -96,6 +99,47 @@ public sealed class PrincipalDefaultFeeCreationTests
             CancellationToken.None);
 
         await AssertPrincipalFeeAsync(factory.Services, identity.CaseId, "99.99");
+    }
+
+    [Theory]
+    [InlineData(PrincipalInspectionModePolicy.PhysicalAddressCode, "false")]
+    [InlineData(PrincipalInspectionModePolicy.ImageBasedAssessmentCode, null)]
+    public async Task ANewCaseRecordsDesktopAssessmentOffOnlyForAPhysicalAddressPrincipal(
+        string inspectionMode, string? expected)
+    {
+        using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, QdosPrincipal.Code);
+        await using (var setup = factory.Services.CreateAsyncScope())
+        await using (var context = await setup.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync())
+        {
+            await context.Principals
+                .Where(item => item.Code == QdosPrincipal.Code)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.InspectionMode, inspectionMode));
+        }
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var identity = await scope.ServiceProvider.GetRequiredService<ICreateManualCase>().ExecuteAsync(
+            new(
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
+                $"manual-create:{Guid.NewGuid():N}",
+                QdosPrincipal.Code,
+                CaseType.Inspection,
+                new(ClaimantName: "Jane Doe", ClaimNumber: "C-1", VehicleRegistration: "AB12CDE")),
+            CancellationToken.None);
+
+        await using var read = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var desktop = await read.CaseAssessmentFields.AsNoTracking().SingleOrDefaultAsync(item =>
+            item.WorkId == identity.CaseId && item.FieldPath == AssessmentVocabulary.ReportIncludeDesktopAssessment);
+        Assert.Equal(expected, desktop?.Value);
+        if (desktop is not null)
+        {
+            Assert.Equal(nameof(ActorKind.Automation), desktop.RecordedByKind);
+            Assert.Equal(CaseReportContentSwitches.DesktopAssessmentDefaultRecorderId, desktop.RecordedBy);
+        }
     }
 
     private static async Task SetQdosFeeAsync(IServiceProvider services, decimal fee)

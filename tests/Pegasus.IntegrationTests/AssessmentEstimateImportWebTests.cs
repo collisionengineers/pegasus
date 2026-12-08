@@ -2756,6 +2756,9 @@ public sealed partial class AssessmentEstimateImportWebTests
         Task<bool> ICaseWorkflowQueries.HasOperationAsync(
             Guid id, string operationKey, CancellationToken cancellationToken) => Task.FromResult(false);
 
+        Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> ICaseWorkflowQueries.GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         Task<IReadOnlyDictionary<Guid, Guid?>> ICaseWorkflowQueries.GetAssignedEngineersAsync(
             IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyDictionary<Guid, Guid?>>(caseIds.Contains(caseId)

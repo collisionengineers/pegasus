@@ -13,6 +13,15 @@ public static class IntakeUploadFilePolicy
     public const string DocxMediaType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     public const string DocMediaType = "application/msword";
 
+    /// <summary>
+    /// The media types the archives a message carries are kept as: a ZIP
+    /// Pegasus opens, and RAR and 7Z it keeps as they are. An archive is not
+    /// an upload kind: none is among <see cref="SupportedTypes"/>.
+    /// </summary>
+    public const string ZipMediaType = "application/zip";
+    public const string RarMediaType = "application/x-rar-compressed";
+    public const string SevenZipMediaType = "application/x-7z-compressed";
+
     private static readonly byte[] JpegSignature = [0xFF, 0xD8, 0xFF];
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -50,6 +59,16 @@ public static class IntakeUploadFilePolicy
             .FirstOrDefault(type => string.Equals(type.MediaType, mediaType, StringComparison.OrdinalIgnoreCase))
             .Extension
             ?? string.Empty;
+
+    /// <summary>
+    /// Whether a media type is one an archive a message carried is kept as:
+    /// ZIP, RAR or 7Z.
+    /// </summary>
+    public static bool IsArchiveMediaType(string? mediaType) =>
+        mediaType is not null
+        && (string.Equals(mediaType, ZipMediaType, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, RarMediaType, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, SevenZipMediaType, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Whether the leading bytes are what the media type says they are: a

@@ -22,7 +22,9 @@ valuations from providers) is in
   never typed. The Engineer's Value is one box, typed or filled by the
   calculation.
 - AI market research only proposes: it never becomes the Engineer's Value by
-  itself.
+  itself. Market research typed on the Manual side of its card is a card
+  like a guide card: chosen, it goes through the calculation to the
+  Engineer's Value.
 - Settlement saves with the Case's single workspace Save, and nothing
   pre-fills a Case's salvage value.
 
@@ -40,9 +42,13 @@ valuations from providers) is in
 - A linked Triage's finding fills Roadworthiness or Assessment once, only
   where the Case holds nothing, and has no other effect on the Case
   ([cases](cases.md)).
-- On an Inspection + Audit Case with an Audit, findings, damage, valuation
-  and settlement are recorded on the Audit's values; what an Audit starts
-  with after its Inspection is in [cases](cases.md).
+- On an Inspection + Audit Case or a standalone Audit Case with a second
+  Audit work, findings, damage, valuation and settlement are recorded on the
+  Audit work's values; what a created Audit starts with after its primary
+  work is in [cases](cases.md). Third-party original-report fields stay
+  exclusively on a standalone Audit Case's primary work; saving them on its
+  second Audit work is refused with "Original report fields can be saved
+  only on the first audit."
 - Automated or AI-assisted work may propose facts, figures or evidence, but
   only a person or the Automation Actor, through Core, records a finding,
   figure, outcome or value. A skill, prompt or model never becomes valuation
@@ -148,14 +154,14 @@ its report switch is on ([reports-and-sending](reports-and-sending.md)).
 ### Cards and the report's three values
 
 The Valuation section holds one card per guide source (Glass's, Brego, Super
-CAP, CAP, Cazana), the AI market research card, the calculation and the
-Engineer's Value box. Guide cards and Get valuation are in
+CAP, CAP, Cazana), the market research card with its Manual and AI sides,
+the calculation and the Engineer's Value box. Guide cards and Get valuation are in
 [vehicle-checks-and-valuations](vehicle-checks-and-valuations.md).
 
 - Every valuation entry keeps its date and time, and the retail, trade and
   guide month it was given; a guide card may hold any of them blank.
-- An Engineer's Value entry always carries its retail and trade values; an
-  AI market research entry carries its retail value only. The refusals read
+- An Engineer's Value entry always carries its retail and trade values; a
+  market research entry, AI or typed, carries its retail value only. The refusals read
   "An Engineer's Value carries its retail and trade values." and "A market
   research valuation carries its retail value."
 - An Engineer's Value calculated from a card records the Case's accepted
@@ -166,8 +172,11 @@ Engineer's Value box. Guide cards and Get valuation are in
   Actor's valuation save) that records a calculation against a card writes
   them. A figure the card leaves blank is blank on the report; with no card
   chosen both are blank.
-- When the basis is the AI market research card, no Trade value is written
-  and readiness does not ask for one.
+- When the basis is a market research card, AI or typed, no Trade value is
+  written and readiness does not ask for one. The report reads the same for
+  either: a typed research basis writes exactly what an AI research basis
+  writes (operator, 7 December 2026: "We dont really want to be affecting
+  reports wording and changing that on this release").
 - Retail value, Trade value (except on a market research basis) and the
   Engineer's Value are each a report blocker until entered
   ([reports-and-sending](reports-and-sending.md)).
@@ -175,7 +184,7 @@ Engineer's Value box. Guide cards and Get valuation are in
 
 ### Choosing a card
 
-- A click anywhere on a guide card or the AI market research card while
+- A click anywhere on a guide card or a market research card while
   editing (or Enter or Space on it), except its own buttons and links,
   chooses it as the basis, marks it **Selected**, and tells the Save the
   Engineer decided to use it. The Save then records the calculation against
@@ -272,10 +281,44 @@ directly.
 
 ## Market research
 
-AI market research is retail only, everywhere: in Core, for the Automation
+Market research is retail only, everywhere: in Core, for the Automation
 Actor and on its card. Guide valuations keep both retail and trade. Research
 never sets the Engineer's Value; only the Engineer's Save can adopt a figure
 from its card.
+
+**Manual and AI.** The market research card has a Manual / AI switch in its
+corner (operator, 5 December 2026: "Market Research should just have a toggle switch in the corner manual/ai - if the user enters a market research value here that goes in the engineers value (with any deductions or additions etc) whereas the AI page is more like requesting the job. It should just be a small toggle click option.").
+
+- **AI** is the AI market research card and its request, below.
+- **Manual** is a card of its own source, typed market research: one Retail
+  box, with no Trade, guide month, mileage, files or comment (a trade or a
+  month sent with it is not kept). Typing a figure there chooses the card as
+  the basis, so the Engineer's Value follows it through the calculation's
+  deductions and additions at once and in the save. Clearing a figure typed
+  into a card that has not been recorded yet puts the calculator back as it
+  stood, and the save is as if the box had never been touched; that is the
+  only undo, and it lasts only until a save carrying the figure lands or the
+  Engineer chooses another card, turns the switch or types the Engineer's
+  Value. A Manual card that is already recorded (selected before the
+  edit, or recorded by a save after typing) is a recorded card: clearing its
+  figure behaves exactly as clearing the figure on a recorded guide card
+  does, refusal included. No committed save is undone. A click chooses the card too while it
+  holds a figure. A save that records a typed figure with no card chosen by
+  a click in the same save, as every save without script is, uses the typed
+  card as its basis while the Engineer's Value box holds a figure; without
+  script that box is typed, as the calculator's contract above says, and one
+  left blank stays blank.
+- The Case keeps one typed card: a figure typed again replaces it, and its
+  history keeps the earlier figure. It is stored as typed research, never
+  as AI, and its name in history is "Market research". The Automation Actor
+  may record it too (`ManualMarketResearch`); it is never fetched or asked
+  of a provider.
+- Typed and AI research are separate cards: an AI result never replaces a
+  typed figure, and the card chosen as the basis decides which is used.
+- The switch only shows one side; it records nothing. It shows while
+  editing and while reading, and opens on Manual while the typed card is the
+  chosen basis, otherwise on AI. Without script both cards stand and the
+  switch is not shown.
 
 **Requests.** Choosing AI market research on the Valuation section puts a
 request for the Case and guide month on the AI job list, one at a time per

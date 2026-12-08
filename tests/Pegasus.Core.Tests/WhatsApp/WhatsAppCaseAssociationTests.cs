@@ -48,6 +48,31 @@ public sealed class WhatsAppCaseAssociationTests
     }
 
     [Fact]
+    public void AnImageOnExactlyOneCaseLinksAndIsIntersectedLikeAnyOtherSignal()
+    {
+        var target = WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [CaseA]));
+
+        Assert.NotNull(target);
+        Assert.Equal(CaseA, target.CaseId);
+        Assert.Equal("image_on_case", target.Reason);
+
+        // A text naming a registration two Cases share is settled by the
+        // Case the photograph is on, as a narrower signal settles a broader.
+        var narrowed = WhatsAppCaseAssociationPolicy.SelectTarget(
+            Evidence(registration: [CaseA, CaseB], imageOnCase: [CaseA]));
+        Assert.NotNull(narrowed);
+        Assert.Equal(CaseA, narrowed.CaseId);
+        Assert.Equal("vehicle_registration,image_on_case", narrowed.Reason);
+
+        // Two Cases the image could be on, or none, offer nothing; a text
+        // naming another Case leaves the message for staff.
+        Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [CaseA, CaseB])));
+        Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(imageOnCase: [])));
+        Assert.Null(WhatsAppCaseAssociationPolicy.SelectTarget(Evidence(reference: [CaseB], imageOnCase: [CaseA])));
+        Assert.Equal(2, WhatsAppCaseAssociationPolicy.PolicyVersion);
+    }
+
+    [Fact]
     public async Task TheSweepReadsAPageLinksWhatItCanAndResumesAfterTheLastMessageUntilThePageIsShort()
     {
         var first = new WhatsAppAssociationPosition(Now, Guid.NewGuid());
@@ -137,6 +162,35 @@ public sealed class WhatsAppCaseAssociationTests
         Assert.Equal(MessageId, Assert.Single(store.ManualLink!.MessageIds));
         Assert.Equal("key", store.ManualLink.OperationKey);
         Assert.Equal("asked by phone", store.ManualLink.Reason);
+        Assert.False(store.ManualLink.EligibleOnly);
+        Assert.Null(store.ManualLink.ExpectedVersions);
+
+        // A link acting only on what was read needs the version of every message; versions alone are refused.
+        var other = Guid.NewGuid();
+        await Assert.ThrowsAsync<ArgumentException>(() => link.ExecuteAsync(
+            Request(staff, [MessageId], "k") with { EligibleOnly = true }, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => link.ExecuteAsync(
+            Request(staff, [MessageId, other], "k") with
+            {
+                EligibleOnly = true,
+                ExpectedVersions = new Dictionary<Guid, long> { [MessageId] = 3 }
+            },
+            CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => link.ExecuteAsync(
+            Request(staff, [MessageId], "k") with
+            {
+                ExpectedVersions = new Dictionary<Guid, long> { [MessageId] = 3 }
+            },
+            CancellationToken.None));
+        await link.ExecuteAsync(
+            Request(staff, [MessageId, MessageId], "k") with
+            {
+                EligibleOnly = true,
+                ExpectedVersions = new Dictionary<Guid, long> { [MessageId] = 3 }
+            },
+            CancellationToken.None);
+        Assert.True(store.ManualLink.EligibleOnly);
+        Assert.Equal(3, Assert.Single(store.ManualLink.ExpectedVersions!).Value);
         await unlink.ExecuteAsync(new(staff, CaseA, MessageId, "  ", " key-2 "), CancellationToken.None);
         Assert.Equal("key-2", store.ManualUnlink!.OperationKey);
         Assert.Null(store.ManualUnlink.Reason);
@@ -147,8 +201,9 @@ public sealed class WhatsAppCaseAssociationTests
         Guid[]? quoted = null,
         Guid[]? sibling = null,
         Guid[]? reference = null,
-        Guid[]? registration = null) =>
-        new(messageId ?? MessageId, quoted ?? None, sibling ?? None, reference ?? None, registration ?? None);
+        Guid[]? registration = null,
+        Guid[]? imageOnCase = null) =>
+        new(messageId ?? MessageId, quoted ?? None, sibling ?? None, reference ?? None, registration ?? None, imageOnCase ?? None);
 
     private static WhatsAppManualCaseLink Request(
         ActionActor actor, IReadOnlyList<Guid> messages, string key, string? reason = null) =>
@@ -206,7 +261,7 @@ public sealed class WhatsAppCaseAssociationTests
             WhatsAppManualCaseLink request, DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
             ManualLink = request;
-            return Task.FromResult(new WhatsAppLinkMessagesResult(request.MessageIds.Count, 0));
+            return Task.FromResult(new WhatsAppLinkMessagesResult(request.MessageIds.Count, 0, []));
         }
 
         public Task<WhatsAppUnlinkResult> UnlinkAsync(

@@ -64,4 +64,20 @@ public sealed class InspectionAddressChoicesQueries(
             .Select(location => new DirectoryInspectionLocation(location.Id, location.Name, location.Address))
             .ToArrayAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<ImageSourceInspectionAddress>> GetImageSourceAddressesAsync(
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
+        if (caseId == Guid.Empty)
+        {
+            throw new ArgumentException("A case identifier is required.", nameof(caseId));
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await EfImageIntakeSourceReads.ReadConfirmedAddressesForMergedCaseAsync(
+            context,
+            caseId,
+            cancellationToken);
+    }
 }

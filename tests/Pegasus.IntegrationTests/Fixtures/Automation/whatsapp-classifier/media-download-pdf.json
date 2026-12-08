@@ -1,0 +1,22 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "<text:184>"
+    },
+    {
+      "type": "text",
+      "text": "<text:641>"
+    }
+  ],
+  "structuredContent": {
+    "messageId": "<guid:1>",
+    "fileName": "estimate.pdf",
+    "mediaType": "application/pdf",
+    "contentLength": 1985,
+    "sha256": "<sha256>",
+    "contentIncluded": true,
+    "notice": null,
+    "correlationId": "<correlation>"
+  }
+}

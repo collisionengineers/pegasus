@@ -267,6 +267,16 @@ and other Case work.
   source's contact, while one named when the Case has no Claim source is
   refused (the Case page ignores its contact boxes in both situations,
   because they belong to the previous source).
+- `create_audit` in `pegasus_case_action` is the staff Create audit under
+  Core's one rule ([cases](cases.md#create-audit)); the result's
+  `auditReference` is the new report's reference and the Case/PO is
+  unchanged. `pegasus_report_list`,
+  `pegasus_report_action`, `pegasus_report_send` and the two report wording
+  tools take `work`: `current` (the default, the Audit once a Case has one),
+  or the first report's own key, `inspection` on an Inspection + Audit Case
+  and `primary` on a standalone Audit Case that has its second Audit. Any
+  other value is refused, naming the Case's own two, and
+  `unlink_sent_evidence` takes `current` only.
 - There is no export tool and no document archive; export is a staff act. A
   Case is never deleted.
 - Tools take staff and Sign-off Engineers by id; `pegasus_vocabulary_get`
@@ -410,20 +420,34 @@ Pegasus keeps ([whatsapp](whatsapp.md)). Each is the Core use case the
 WhatsApp page and the Case page use, so the same rules, refusals and history
 apply; the Automation Actor, a connector and a member of staff signed in from
 Pegasus Desktop may call them. No tool sends a WhatsApp message, and a grant that
-holds casework holds no WhatsApp tool until WhatsApp is ticked at consent.
+holds casework holds no WhatsApp tool until WhatsApp is ticked at consent. The
+classifier's run record, `pegasus_classifier_run_record`, is reached from this
+scope as from the mail scope, so the WhatsApp classifier records its runs
+without holding the mail scope ([run record](#mail-classifier-agent)). The
+Vehicle images and Unidentified getters under `automation.intake` carry a
+record's **imageSource** (the chat, who sent, its confirmed contacts and the
+Principals they suggest) only for a client whose grant also holds this scope
+and only where the reader is configured; any other caller gets the record
+without it. Under that same grant and configuration, `pegasus_unidentified_get`
+also carries **chatRegistrations** and **registrationMessages** on
+**imageSource** (UK registrations named in the chat within fifteen minutes
+before the burst's first message through fifteen minutes after its last) and
+prefills **suggestedRegistration** plate-first (one agreeing pending plate
+reading; blank on conflicting plate readings; else the chat's single
+registration; never automatic registration without confirmation).
 
 | Tool | What it does |
 | --- | --- |
-| `pegasus_whatsapp_status` | Read-only: whether the office PC's reader is current, when it last reported and last sent messages, any fault it reports, the days an unlinked message is kept, and how many chats are unread or hold a message that needs a Case. |
+| `pegasus_whatsapp_status` | Read-only: overall WhatsApp state (current while any configured reader is current), every configured reader's own state, reason, last report, last batch and last WAL write time (including readers that have never reported), any fault reported, the days an unlinked message is kept, and how many chats are unread or hold a message that needs a Case. |
 | `pegasus_whatsapp_chat_list` | Read-only: chats by `scope` (All, Groups, Direct, SuggestedLinks, NeedsCase, Unread), `query`, `contact` and `category`, newest activity first, with `skip` and `take` and the total. Chats the audit marked Private or CE internal are left out unless `category` asks for them. |
 | `pegasus_whatsapp_chat_get` | Read-only: one chat's header (description, members, audit category, linked contacts) and a page of its messages, newest first, with receipts for those the office PC sent. |
-| `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
-| `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default). |
+| `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). Each of those three lists can also be narrowed by `direction` (`inbound` or `outbound`), `unreadOnly` (the reader's message-level unread flag), `hasMedia` (true for a message carrying a file, false for one without, independent of whether it is kept), and `untilUtc` (sent before that time, exclusive); outbound includes messages from the office account or a configured own number. A filter outside its supported scope is refused with an invalid-parameters error naming the filter. Or, with `undecidedOnly` alone, the undecided messages of every chat the chat list shows by default that nothing is still settling for (of a type a Case can be about, retained longer than a burst's file wait and the rule's look-back, a photograph only once its burst was set aside or its intake is finished), newest first; a write with `eligibleOnly` asks the automatic association again. Each message says its `decision` and its `version`. A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
+| `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default), with `plateReads` per message: what Pegasus's plate reader read in its photographs. |
 | `pegasus_whatsapp_search` | Read-only: messages whose text, caption or file name holds the text, newest first, paged as the list. |
 | `pegasus_whatsapp_media_download` | Read-only: the kept file as native content, as the other download tools deliver one (an image as a JPEG block within `maxInlineBytes`, a PDF as page text, a small text file as text; any other file as metadata only), with its name, type, size and SHA-256. There is no URL for the original bytes. |
-| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to a Case with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing. For a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`); at most one of the three, each recorded once on the message's link. |
+| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with an unarchived workflow (including an ended Case until it is archived) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open, unarchived Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`); at most one of the three, each recorded once on the message's link. |
 | `pegasus_whatsapp_unlink_case` | Ends one message's link to a Case with a reason; replaying the key reports `replayed`. |
-| `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. |
+| `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. With `eligibleOnly` and `expectedVersions` a message is also left and reported when a link of it was ended (`was_unlinked`), it is revoked, it is not at the version read (`changed`), its chat is hidden (`hidden_chat`), the automatic association is about to link it (`rule_points_elsewhere`), its burst or intake record is still settling (`burst_pending`) or its type carries nothing a Case can be about (`ineligible_type`). |
 
 ## Glass's sessions
 
@@ -782,6 +806,9 @@ no record means on.
 ### Market research from Pegasus Desktop
 
 - The **AI market research** action stays a request for automated agents.
+  It is the AI side of the market research card's Manual / AI switch;
+  research typed on the Manual side is the Engineer's own figure and starts
+  no job ([findings-and-settlement](findings-and-settlement.md#market-research)).
   Research and its report are made in Pegasus Desktop, whose own agent
   writes the report and files it under the signed-in member of staff.
 - By default the application shows the report for accept or reject before
@@ -887,7 +914,8 @@ plate read of its photographs.
    it an Audit; `Audit` when asked to audit or review another engineering
    firm's original report, attached or not, or auditing a garage's repair for a
    Principal on the garage authorisation & invoice workflow such as ULA;
-   `InspectionAndAudit` when asked for both).
+   `InspectionAndAudit` when asked for both, and for every PCH inspection
+   request).
    - The Principal is never the model's choice: the one the item
      established, else the one active Principal Contact the sender belongs
      to (exact domain, or whole address on a shared mail domain). For a
@@ -943,12 +971,22 @@ is settled by reading the e-mail again.
 **Run record.** Each sweep Pegasus answers is recorded through
 `pegasus_classifier_run_record`: opened with its settings, closed with how
 it ended, its counts, cost and summary, and one row per e-mail (what it did
-or would have done, the type, the Case, its reason, Pegasus's refusal). A
-close with no open opens the run, a repeated stage changes nothing, and a
-failed record is logged while the sweep goes on. Only the Automation Actor
-writes runs, which change no mail, Case or classification. Production also
-keeps runs in the agent's own storage. Administration › Mail classifier
-shows them ([administration](administration.md)).
+or would have done, the type, the Case, its reason, Pegasus's refusal). The
+record names which classifier's run it is (`source`): a mail run, which is
+what an absent source means, is recorded only by a caller holding the mail
+scope; a WhatsApp run only by one holding the WhatsApp scope, so the
+WhatsApp classifier records with no mail scope; and an identifier already
+recorded for one classifier's run is refused to the other, never read as a
+replay, when two records race for one identifier too. The outcomes both
+classifiers send are `success`, `nothing eligible`, `nothing eligible:
+candidates hidden`, `error_max_turns`, `error_max_budget_usd` and
+`failed: …`; any other reads as a failure. The act `marked` is a WhatsApp message marked as needing no Case,
+with the decision as its category. A close with no open opens the run, a
+repeated stage changes nothing, and a failed record is logged while the
+sweep goes on. Only the Automation Actor writes runs, which change no mail,
+WhatsApp message, Case or classification. Production also keeps runs in the
+agent's own storage. Administration › Mail classifier shows the runs of both
+classifiers ([administration](administration.md)).
 
 ## Wording an Automation client reads
 
@@ -975,3 +1013,8 @@ Quoted exactly:
   "A confirmed External estimate was filed.", "A confirmed Repair invoice
   was filed."; and the mail
   classification line "The selected ULA instruction is a standalone Audit."
+- `create_audit`'s refusals ([cases](cases.md#create-audit)) include "Only
+  an Inspection + Audit or Audit case can have an audit created from it."
+  and "A garage audit cannot have an audit created from it." On a standalone
+  Audit Case, saving an original report field on the second Audit is refused
+  with "Original report fields can be saved only on the first audit."

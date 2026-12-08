@@ -37,6 +37,7 @@ public sealed class QuietRequestTelemetryFilter(
         "/fonts",
         "/images",
         "/diagnostics",
+        "/maintenance/shutdown-status",
         "/capture/capture.css",
         "/capture/capture.js",
         "/capture/img",

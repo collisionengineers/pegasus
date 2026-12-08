@@ -197,6 +197,13 @@ public sealed partial class CreateModel(
     [BindProperty]
     public string? VehicleMileageUnit { get; set; }
 
+    /// <summary>
+    /// The mileage reading picked from the Mileage source list: its place in
+    /// the receipt's stored readings, or null for Custom.
+    /// </summary>
+    [BindProperty]
+    public int? VehicleMileageReading { get; set; }
+
     [BindProperty]
     public string? AccidentCircumstances { get; set; }
 
@@ -247,7 +254,11 @@ public sealed partial class CreateModel(
             InspectionDate),
         Receipt.Fields,
         IncludePrincipalCode: false,
-        IncludeInspectionAddress: false);
+        IncludeInspectionAddress: false,
+        OffersMileageReadings: true,
+        PickedMileageReading: VehicleMileageReading,
+        MileageReadingPosted: Request.HasFormContentType && Request.Form.ContainsKey(nameof(VehicleMileageReading)),
+        Assets: Receipt.AssetRecords);
 
     /// <summary>
     /// The resolution state in words. The persisted enum name is not an
@@ -407,7 +418,11 @@ public sealed partial class CreateModel(
                     $"case-create-draft:{operationId:N}",
                     reason,
                     IntakeResolutionKind.CorrectDraft,
-                    postedDraft),
+                    postedDraft,
+                    // The reading the Mileage source list stands on, always:
+                    // the store decides against the receipt whether it is a
+                    // pick or the reading the suggestion already stands on.
+                    VehicleMileageReading),
                 cancellationToken);
             // A correction replay returns the current receipt snapshot, which
             // can include later steps in this same page operation. The next

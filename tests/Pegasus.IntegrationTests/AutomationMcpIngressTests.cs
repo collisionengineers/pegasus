@@ -122,6 +122,7 @@ public sealed class AutomationMcpIngressTests
         "pegasus_whatsapp_media_download",
         "pegasus_whatsapp_message_list",
         "pegasus_whatsapp_message_window",
+        "pegasus_whatsapp_reader_comparison",
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status",
         "pegasus_whatsapp_unlink_case",

@@ -15,6 +15,7 @@ using Pegasus.Core.Vehicle;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Infrastructure.Intake;
 using Pegasus.Web.Health;
+using Pegasus.Web.Maintenance;
 using Pegasus.Web.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
@@ -382,11 +383,14 @@ builder.Services.AddRazorPages()
                 }
             }));
         // A Triage Case has no Case workflow, so the Case workflow sub-routes
-        // are not found for one (the record itself dispatches in Details).
+        // are not found for one (the record itself dispatches in Details). A
+        // primary view is addressed only by its Case type's own key.
         options.Conventions.AddFolderApplicationModelConvention(
             "/Cases",
             model =>
             {
+                model.Filters.Add(new Microsoft.AspNetCore.Mvc.ServiceFilterAttribute(
+                    typeof(Pegasus.Web.Pages.Cases.CaseViewRouteFilter)));
                 if (Pegasus.Web.Pages.Cases.TriageCaseRouteFilter.GuardedPages.Contains(model.ViewEnginePath))
                 {
                     model.Filters.Add(new Microsoft.AspNetCore.Mvc.ServiceFilterAttribute(
@@ -604,6 +608,14 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
     options.ExpireTimeSpan = StaffSessionPolicy.IdleLifetime;
     options.SlidingExpiration = true;
+    options.Events.OnCheckSlidingExpiration = context =>
+    {
+        if (context.Request.Path.Equals(ShutdownStatus.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            context.ShouldRenew = false;
+        }
+        return Task.CompletedTask;
+    };
     options.LoginPath = "/Account/SignIn";
     options.AccessDeniedPath = "/Account/AccessDenied";
     options.Events.OnSigningIn = async context =>
@@ -1017,6 +1029,7 @@ builder.Services.AddScoped<Pegasus.Web.Presentation.OneCommandEdit>();
 // answering for it.
 builder.Services.AddScoped<Pegasus.Web.Pages.Cases.TriageCasePorts>();
 builder.Services.AddScoped<Pegasus.Web.Pages.Cases.TriageCaseRouteFilter>();
+builder.Services.AddScoped<Pegasus.Web.Pages.Cases.CaseViewRouteFilter>();
 builder.Services.AddScoped<DiscardIntakeSubmissionGroup>();
 builder.Services.AddScoped<IDeclineImageMatch, DeclineImageMatch>();
 // GetServiceHealth reads the newest Automation activity time through this
@@ -1024,8 +1037,8 @@ builder.Services.AddScoped<IDeclineImageMatch, DeclineImageMatch>();
 builder.Services.AddScoped<IAutomationActivityQueries, EfAutomationActivityStore>();
 // Administration health remains available when the Automation ingress is disabled.
 builder.Services.AddScoped<Pegasus.Core.Operations.IAutomationIngressStatusQueries, AutomationIngressStatusQueries>();
-// WhatsApp is composed only where the reader's bearer token is configured: the
-// Service health table then carries its row and Administration shows its
+// WhatsApp is composed only where at least one reader token is configured:
+// Service health then carries its reader rows and Administration shows its
 // retention setting.
 var whatsAppBridge = Pegasus.Web.WhatsApp.WhatsAppBridgeSettings.From(builder.Configuration);
 builder.Services.AddSingleton(whatsAppBridge);
@@ -1041,6 +1054,7 @@ builder.Services.AddScoped<Pegasus.Core.WhatsApp.RecordWhatsAppCaseChase>();
 builder.Services.AddScoped<Pegasus.Core.WhatsApp.OpenWhatsAppCaseQuery>();
 if (whatsAppBridge.IsConfigured)
 {
+    builder.Services.AddSingleton(whatsAppBridge.Directory);
     builder.Services.AddWhatsAppBridgeState();
     builder.Services.AddPegasusWhatsAppBridge();
 }
@@ -1499,6 +1513,7 @@ app.MapGet("/diagnostics/version", () => Results.Ok(new
 app.MapPost("/hooks/microsoft-graph/mail", GraphMailWebhook.HandleAsync)
     .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(64 * 1024))
     .AllowAnonymous();
+app.MapGet(ShutdownStatus.Path, ShutdownStatus.ReadAsync).AllowAnonymous();
 app.MapRazorPages()
    .WithStaticAssets();
 if (automationMcpOptions is not null)

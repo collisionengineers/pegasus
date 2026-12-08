@@ -15,8 +15,23 @@ namespace Pegasus.Web.Mcp;
 /// <summary>Where the next page of messages starts: after this time and id, going back.</summary>
 internal sealed record WhatsAppCursorToolItem(DateTimeOffset BeforeUtc, Guid BeforeId);
 
+internal sealed record WhatsAppReaderStatusToolItem(
+    string ReaderId,
+    string Label,
+    string? HostMachineName,
+    [property: Description("How this reader reports: Current, Partial (silent for five minutes, WhatsApp closed, or store not updating), Failed (it reports faults), or Configured (never reported).")] string Bridge,
+    string Reason,
+    DateTimeOffset? LastHeartbeatUtc,
+    DateTimeOffset? LastSuccessfulBatchUtc,
+    DateTimeOffset? LastWalWriteUtc,
+    DateTimeOffset? LastStoreActivityUtc,
+    string? LastFailureCode,
+    bool? WhatsAppRunning,
+    int? LoadedKeyCount,
+    bool? StoreResetDetected);
+
 internal sealed record WhatsAppStatusToolResult(
-    [property: Description("How the office PC's reader reports: Current, Partial (silent for five minutes or WhatsApp closed), Failed (it reports faults), or Configured (never reported).")] string Bridge,
+    [property: Description("Overall WhatsApp reader state: Current when any configured reader is current, otherwise Failed, Partial, or Configured.")] string Bridge,
     DateTimeOffset? LastHeartbeatUtc,
     DateTimeOffset? LastSuccessfulBatchUtc,
     string? LastFailureCode,
@@ -24,7 +39,9 @@ internal sealed record WhatsAppStatusToolResult(
     int? LoadedKeyCount,
     [property: Description("How many days a message linked to no Case is kept.")] int RetentionDays,
     [property: Description("Chats the office PC reports unread messages in, or marked unread.")] int UnreadChats,
-    [property: Description("Chats with a message that is not revoked and has no Case link in any state.")] int ChatsNeedingCase);
+    [property: Description("Chats with a message that is not revoked and has no Case link in any state.")] int ChatsNeedingCase,
+    DateTimeOffset? LastWalWriteUtc,
+    [property: Description("Every configured reader, including readers that have never reported, with its own state and store-activity timestamps.")] IReadOnlyList<WhatsAppReaderStatusToolItem> Readers);
 
 internal sealed record WhatsAppChatListToolResult(
     IReadOnlyList<WhatsAppChatRow> Chats,
@@ -58,13 +75,23 @@ internal sealed record WhatsAppLinkToolResult(
     [property: Description("file_image or file_document: the Case file the message's file became.")] Guid? DocumentOccurrenceId,
     [property: Description("file_image or file_document: true when the file was filed before and nothing was added. chase or query: true when the message's link already records one and nothing was added.")] bool? AlreadyDone,
     [property: Description("query: the query the Case opened.")] Guid? QueryId,
-    string OperationKey);
+    string OperationKey,
+    [property: Description("With eligibleOnly: how many messages were left as ineligible.")] int Left = 0,
+    [property: Description("Each message's outcome, in the order given: linked, already_linked, stands_linked, was_unlinked, decided, revoked, changed, hidden_chat, rule_points_elsewhere, burst_pending, ineligible_type or not_found. Filled for every link; the last nine arise with eligibleOnly.")] IReadOnlyList<WhatsAppLinkedMessageToolItem>? Messages = null);
+
+/// <summary>One message's outcome in a link, as the tool reports it.</summary>
+internal sealed record WhatsAppLinkedMessageToolItem(Guid MessageId, string Outcome);
+
+/// <summary>The version of one message as the caller read it, for a write that acts only on what it read.</summary>
+internal sealed record WhatsAppExpectedVersionToolInput(
+    Guid MessageId,
+    [property: Description("The message's version as its row gave it.")] long Version);
 
 internal sealed record WhatsAppUnlinkToolResult(Guid CaseId, Guid MessageId, bool Replayed, string OperationKey);
 
 internal sealed record WhatsAppMarkedToolItem(
     Guid MessageId,
-    [property: Description("marked, already_marked, already_decided (another decision stands and is never overwritten), stands_linked (linked to a Case, so not chatter) or not_found.")] string Outcome);
+    [property: Description("marked, already_marked, already_decided (another decision stands and is never overwritten), stands_linked (linked to a Case, so not chatter) or not_found; with eligibleOnly also was_unlinked (a link of it was ended), revoked, changed (not at the version read), hidden_chat (a chat the chat list hides), rule_points_elsewhere (the automatic association is about to link it to a Case), burst_pending (a photograph whose burst or intake record is not finished) or ineligible_type (a type that carries nothing a Case can be about).")] string Outcome);
 
 internal sealed record WhatsAppMarkToolResult(
     IReadOnlyList<WhatsAppMarkedToolItem> Messages,
@@ -83,6 +110,7 @@ internal sealed class WhatsAppMcpTools(
     ReadCaseWhatsApp caseReads,
     ReadWhatsAppMedia mediaReads,
     IWhatsAppStore store,
+    IWhatsAppReaderComparison comparison,
     LinkWhatsAppMessagesToCase linkMessages,
     UnlinkWhatsAppMessageFromCase unlinkMessage,
     FileWhatsAppMediaToCase fileMedia,
@@ -94,7 +122,8 @@ internal sealed class WhatsAppMcpTools(
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
     OneCommandEdit leases,
-    IWhatsAppBridgeStates? bridge = null)
+    IWhatsAppBridgeStates? bridge = null,
+    WhatsAppReaderDirectory? readers = null)
 {
     /// <summary>The audit resource of a call that is about no one record.</summary>
     private const string AllMessages = "whatsapp";
@@ -125,23 +154,67 @@ internal sealed class WhatsAppMcpTools(
             AllMessages,
             async context =>
             {
-                var state = bridge is null ? null : await bridge.GetAsync(cancellationToken);
+                var nowUtc = timeProvider.GetUtcNow();
+                IReadOnlyList<WhatsAppBridgeState> recorded = bridge is null ? [] : await bridge.ListAsync(cancellationToken);
+                IReadOnlyList<string> configuredIds = readers?.ReaderIds ?? [];
+                IReadOnlyList<WhatsAppReaderHealthEntry> resolved = bridge is null && configuredIds.Count == 0
+                    ? []
+                    : WhatsAppBridgeHealthPolicy.ResolveReaders(configuredIds, recorded, nowUtc);
+                var primary = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(resolved);
+                var state = primary?.State;
+                var readerItems = resolved
+                    .Select(entry => new WhatsAppReaderStatusToolItem(
+                        entry.ReaderId,
+                        entry.Label,
+                        entry.State?.Report.HostMachineName,
+                        entry.Assessment.State.ToString(),
+                        entry.Assessment.Reason.ToString(),
+                        entry.State?.LastHeartbeatUtc,
+                        entry.State?.LastSuccessfulBatchUtc,
+                        entry.State?.Report.LastWalWriteUtc,
+                        entry.Assessment.LastStoreActivityUtc,
+                        entry.State?.LastFailureCode ?? entry.Assessment.FailureCode,
+                        entry.State?.Report.WhatsAppProcessRunning,
+                        entry.State?.Report.LoadedKeyCount,
+                        entry.State?.Report.StoreResetDetected))
+                    .ToList();
                 var unread = await chats.ListAsync(
                     context.Actor, new(WhatsAppChatScope.Unread, null, 0, 1), cancellationToken);
                 var needsCase = await chats.ListAsync(
                     context.Actor, new(WhatsAppChatScope.NeedsCase, null, 0, 1), cancellationToken);
                 return new WhatsAppStatusToolResult(
-                    WhatsAppBridgeHealthPolicy.State(state, timeProvider.GetUtcNow()).ToString(),
+                    (primary?.Assessment.State ?? ServiceHealthState.Configured).ToString(),
                     state?.LastHeartbeatUtc,
                     state?.LastSuccessfulBatchUtc,
-                    state?.LastFailureCode ?? (state is null ? null : WhatsAppBridgeHealthPolicy.FailureCode(state.Report)),
+                    state?.LastFailureCode ?? primary?.Assessment.FailureCode,
                     state?.Report.WhatsAppProcessRunning,
                     state?.Report.LoadedKeyCount,
                     await store.GetRetentionDaysAsync(cancellationToken),
                     unread.Total,
-                    needsCase.Total);
+                    needsCase.Total,
+                    state?.Report.LastWalWriteUtc,
+                    readerItems);
             },
             cancellationToken);
+    }
+
+    [McpServerTool(
+        Name = "pegasus_whatsapp_reader_comparison",
+        Title = "Compare WhatsApp readers",
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Compares items first observed by the selected readers in the common window. Media PUT counts and bytes cover all retained observations, including retries.")]
+    public Task<WhatsAppReaderComparison> CompareReadersAsync(
+        DateTimeOffset fromUtc,
+        DateTimeOffset untilUtc,
+        string[] readerIds,
+        CancellationToken cancellationToken = default)
+    {
+        return auditor.CallAsync("pegasus_whatsapp_reader_comparison", AllMessages,
+            _ => comparison.ReadAsync(fromUtc, untilUtc, readerIds, cancellationToken), cancellationToken);
     }
 
     [McpServerTool(
@@ -226,7 +299,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists WhatsApp messages, newest first, in exactly one of three ways: a chat's own messages (chatId); the messages linked to a Case (caseId); or everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId. Each message carries its type, text, caption, file facts, any registrations read from it and its Case links.")]
+    [Description("Lists WhatsApp messages, newest first, in exactly one of four ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; or (undecidedOnly, alone) the undecided messages of every chat the chat list shows that nothing is still settling for, with none of the three identifiers. The chat, Case and contact lists can be narrowed by direction, unreadOnly, hasMedia and untilUtc. Each message carries its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
     public async Task<WhatsAppMessageListToolResult> ListMessagesAsync(
         [Description("A chat's identifier: its own messages.")] Guid? chatId = null,
         [Description("A Case's identifier: the messages linked to it.")] Guid? caseId = null,
@@ -235,6 +308,11 @@ internal sealed class WhatsAppMcpTools(
         [Description("With contactOrganizationId: only messages whose text, caption or file name holds this text (at most 100 characters).")] string? text = null,
         [Description("With contactOrganizationId: only messages that name this vehicle registration, as read from the message or the one it quotes; spaces, hyphens and case are ignored.")] string? registration = null,
         [Description("With contactOrganizationId: leave out messages already linked to this Case.")] Guid? notOnCaseId = null,
+        [Description("Alone: the undecided messages nothing is still settling for, across every chat the chat list shows by default, newest first: not revoked, undecided, no Case link in any state, of a type a Case can be about, retained more than an hour and three minutes ago (the longest a burst waits for a file, and the rule's look-back, so no burst among them is still settling), and, for a photograph, its burst set aside or its intake finished (no record awaiting a Case, no open Unidentified item, every intake work item completed or failed for good). This does not say the automatic association has linked what it can: a write with eligibleOnly asks the rule again. Give none of chatId, caseId and contactOrganizationId with it.")] bool undecidedOnly = false,
+        [Description("Direction: inbound or outbound. Outbound includes configured own-number senders.")] string? direction = null,
+        [Description("Only messages the reader reports unread in the chat.")] bool unreadOnly = false,
+        [Description("True for messages carrying file metadata, false for messages without it; independent of whether the file is kept.")] bool? hasMedia = null,
+        [Description("Only messages sent before this time (exclusive).")] DateTimeOffset? untilUtc = null,
         [Description(CursorText)] DateTimeOffset? beforeUtc = null,
         [Description(CursorIdText)] Guid? beforeId = null,
         [Description(AutomationToolText.PageSize)] int take = 0,
@@ -247,14 +325,55 @@ internal sealed class WhatsAppMcpTools(
             {
                 var modes = new[] { chatId is not null, caseId is not null, contactOrganizationId is not null }
                     .Count(chosen => chosen);
-                if (modes != 1)
+                if (undecidedOnly)
                 {
-                    throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId.");
+                    if (modes != 0)
+                    {
+                        throw new McpException("undecidedOnly stands alone: give none of chatId, caseId and contactOrganizationId with it.");
+                    }
+                }
+                else if (modes != 1)
+                {
+                    throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId, or undecidedOnly alone.");
                 }
 
+                var incompatibleFilter = contactOrganizationId is null
+                    ? sinceUtc is not null ? "sinceUtc"
+                    : text is not null ? "text"
+                    : registration is not null ? "registration"
+                    : notOnCaseId is not null ? "notOnCaseId"
+                    : null
+                    : null;
+                incompatibleFilter ??= undecidedOnly
+                    ? direction is not null ? "direction"
+                    : unreadOnly ? "unreadOnly"
+                    : hasMedia is not null ? "hasMedia"
+                    : untilUtc is not null ? "untilUtc"
+                    : null
+                    : null;
+                if (incompatibleFilter is not null)
+                {
+                    throw new McpProtocolException($"{incompatibleFilter} does not apply to this request.", McpErrorCode.InvalidParams);
+                }
+
+                var parsedDirection = direction switch
+                {
+                    null => (WhatsAppMessageDirection?)null,
+                    "inbound" => WhatsAppMessageDirection.Inbound,
+                    "outbound" => WhatsAppMessageDirection.Outbound,
+                    _ => throw new McpProtocolException("direction must be inbound or outbound.", McpErrorCode.InvalidParams)
+                };
                 var page = PageOf(beforeUtc, beforeId, take);
+                if (!undecidedOnly)
+                {
+                    page = page with { MessageFilter = new(parsedDirection, unreadOnly, untilUtc, hasMedia) };
+                }
                 IReadOnlyList<WhatsAppMessageRow> rows;
-                if (chatId is { } chat)
+                if (undecidedOnly)
+                {
+                    rows = await chats.UndecidedAsync(context.Actor, page, timeProvider.GetUtcNow(), cancellationToken);
+                }
+                else if (chatId is { } chat)
                 {
                     var thread = await chats.ThreadAsync(
                         context.Actor, AutomationMcpErrors.RequireId(chat, "chat identifier"), page, cancellationToken)
@@ -289,7 +408,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One WhatsApp message and the messages sent just before and after it in the same chat, oldest first, as a person would read the conversation: each with its quoted text, reactions, Case links and, for a message the office PC sent, who has received and read it.")]
+    [Description("One WhatsApp message and the messages sent just before and after it in the same chat, oldest first, as a person would read the conversation: each with its quoted text, reactions, Case links, whether it is undecided or marked (decision), the version a write may expect, and, for a message the office PC sent, who has received and read it. plateReads holds, per message, the registrations Pegasus's own plate reader read in that message's photographs, as its Image Intake record kept them; it names no Case.")]
     public async Task<WhatsAppMessageWindow> MessageWindowAsync(
         [Description("The message's identifier, from any other WhatsApp tool.")] Guid messageId,
         [Description("How many messages before it, 0 to 20; omit for 5.")] int? before = null,
@@ -413,7 +532,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Links 1 to 100 WhatsApp messages (an album, a run of related messages) to a Case, as staff do from the WhatsApp page: every message goes on or none does, a message already on the Case is left alone, and the Case's history records it. The Case must be open or a Triage Case. Optionally one follow-on, for a single message: fileAs image or document files the message's file on the Case; recordChase records that the Case was chased by WhatsApp about it (needs chaseRecipient and chaseOutcome); openQuery opens a query on the Case from it. Filing and chasing need the expected case version and use the Case's edit lease; a message's link records each of them once, so asking again changes nothing. Nothing is ever sent by WhatsApp.")]
+    [Description("Links 1 to 100 WhatsApp messages (an album, a run of related messages) to a Case, as staff do from the WhatsApp page: a message already on the Case is left alone, and the Case's history records it. The Case may be any Case with an unarchived workflow (including an ended Case until it is archived) or a Triage Case. Optionally one follow-on, for a single message: fileAs image or document files the message's file on the Case; recordChase records that the Case was chased by WhatsApp about it (needs chaseRecipient and chaseOutcome); openQuery opens a query on the Case from it. Filing and chasing need the expected case version and use the Case's edit lease; a message's link records each of them once, so asking again changes nothing. eligibleOnly, with the version each message read at (expectedVersions), requires an open, unarchived Case workflow at a non-terminal stage (never an ended or Triage Case) and links only what is still as the caller read it: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake is still settling, and not a message the automatic association's evidence, read again at the write, names for another Case; every other message is left and reported per message. Nothing is ever sent by WhatsApp.")]
     public async Task<WhatsAppLinkToolResult> LinkCaseAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The messages' identifiers, 1 to 100.")] IReadOnlyList<Guid> messageIds,
@@ -428,6 +547,8 @@ internal sealed class WhatsAppMcpTools(
         [Description("openQuery: what the query asks (at most 1000 characters).")] string? queryDetails = null,
         [Description("fileAs and recordChase: " + AutomationToolText.ExpectedCaseVersion)] long? expectedVersion = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
+        [Description("Act only on what was read: each message is linked only while it still reads as it did (see expectedVersions), and none of fileAs, recordChase and openQuery may be asked. Off, every message goes on the Case or the whole request is refused.")] bool eligibleOnly = false,
+        [Description("With eligibleOnly: the version of each message, as its row gave it. One per message.")] IReadOnlyList<WhatsAppExpectedVersionToolInput>? expectedVersions = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -458,6 +579,11 @@ internal sealed class WhatsAppMcpTools(
                     throw new McpException("Ask for at most one of fileAs, recordChase and openQuery.");
                 }
 
+                if (eligibleOnly && followOns > 0)
+                {
+                    throw new McpException("eligibleOnly is a plain link: give none of fileAs, recordChase and openQuery with it.");
+                }
+
                 if (followOns == 1 && ids.Count != 1)
                 {
                     throw new McpException("A follow-on is for exactly one message.");
@@ -473,8 +599,10 @@ internal sealed class WhatsAppMcpTools(
                     throw new McpException("The recordChase follow-on needs chaseRecipient and chaseOutcome.");
                 }
 
+                var versions = ExpectedVersions(expectedVersions, ids, eligibleOnly, "link");
+
                 var linked = await Translate(() => linkMessages.ExecuteAsync(
-                    new(context.Actor, caseId, ids, reason, key), cancellationToken));
+                    new(context.Actor, caseId, ids, reason, key, eligibleOnly, versions), cancellationToken));
                 string? followOn = null;
                 Guid? occurrence = null;
                 bool? alreadyDone = null;
@@ -547,7 +675,9 @@ internal sealed class WhatsAppMcpTools(
                 }
 
                 return new WhatsAppLinkToolResult(
-                    caseId, linked.Linked, linked.AlreadyLinked, followOn, occurrence, alreadyDone, queryId, key);
+                    caseId, linked.Linked, linked.AlreadyLinked, followOn, occurrence, alreadyDone, queryId, key,
+                    Left: linked.Messages.Count(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked)),
+                    Messages: [.. linked.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))]);
             },
             cancellationToken);
     }
@@ -592,12 +722,14 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Marks 1 to 100 undecided WhatsApp messages as needing no Case: NoCaseNeeded for chatter that belongs to no Case (\"Morning\", \"Cheers\"), or PrePegasusCase for a job dealt with before Pegasus held Cases. Only a message that is undecided and linked to no Case changes; a message that already carries any decision, or stands linked to a Case, is reported as it is and never overwritten. Each message's outcome is returned.")]
+    [Description("Marks 1 to 100 undecided WhatsApp messages as needing no Case: NoCaseNeeded for chatter that belongs to no Case (\"Morning\", \"Cheers\"), or PrePegasusCase for a job dealt with before Pegasus held Cases. Only a message that is undecided and linked to no Case changes; a message that already carries any decision, or stands linked to a Case, is reported as it is and never overwritten. With eligibleOnly and the version each message read at (expectedVersions), a message is also left when a link of it was ended, it is revoked, it is not at the version read, its chat is one the chat list hides, it is of a type that carries nothing a Case can be about, its photograph's burst or intake record is still settling, or the automatic association is about to link it to a Case. Each message's outcome is returned.")]
     public async Task<WhatsAppMarkToolResult> MarkNoCaseAsync(
         [Description("The messages' identifiers, 1 to 100.")] IReadOnlyList<Guid> messageIds,
         [Description("NoCaseNeeded or PrePegasusCase.")] string decision,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying it with the same inputs changes nothing.")] string operationKey,
         [Description("Why (at most 1000 characters).")] string? reason = null,
+        [Description("Act only on what was read: a message is marked only while it still reads as it did (see expectedVersions).")] bool eligibleOnly = false,
+        [Description("With eligibleOnly: the version of each message, as its row gave it. One per message.")] IReadOnlyList<WhatsAppExpectedVersionToolInput>? expectedVersions = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -614,8 +746,9 @@ internal sealed class WhatsAppMcpTools(
                     throw new McpException("Give 1 to 100 message identifiers.");
                 }
 
+                var versions = ExpectedVersions(expectedVersions, ids, eligibleOnly, "mark");
                 var marked = await markNoCase.ExecuteAsync(
-                    new(context.Actor, ids, parsed, reason, key), cancellationToken);
+                    new(context.Actor, ids, parsed, reason, key, eligibleOnly, versions), cancellationToken);
                 return new WhatsAppMarkToolResult(
                     [.. marked.Select(item => new WhatsAppMarkedToolItem(item.MessageId, OutcomeText(item.Outcome)))],
                     marked.Count(item => item.Outcome == WhatsAppMarkOutcome.Marked),
@@ -643,8 +776,64 @@ internal sealed class WhatsAppMcpTools(
         WhatsAppMarkOutcome.AlreadyMarked => "already_marked",
         WhatsAppMarkOutcome.AlreadyDecided => "already_decided",
         WhatsAppMarkOutcome.StandsLinked => "stands_linked",
+        WhatsAppMarkOutcome.WasUnlinked => "was_unlinked",
+        WhatsAppMarkOutcome.Revoked => "revoked",
+        WhatsAppMarkOutcome.Changed => "changed",
+        WhatsAppMarkOutcome.HiddenChat => "hidden_chat",
+        WhatsAppMarkOutcome.RulePointsElsewhere => "rule_points_elsewhere",
+        WhatsAppMarkOutcome.BurstPending => "burst_pending",
+        WhatsAppMarkOutcome.IneligibleType => "ineligible_type",
         _ => "not_found"
     };
+
+    private static string LinkOutcomeText(WhatsAppLinkMessageOutcome outcome) => outcome switch
+    {
+        WhatsAppLinkMessageOutcome.Linked => "linked",
+        WhatsAppLinkMessageOutcome.AlreadyLinked => "already_linked",
+        WhatsAppLinkMessageOutcome.StandsLinked => "stands_linked",
+        WhatsAppLinkMessageOutcome.WasUnlinked => "was_unlinked",
+        WhatsAppLinkMessageOutcome.Decided => "decided",
+        WhatsAppLinkMessageOutcome.Revoked => "revoked",
+        WhatsAppLinkMessageOutcome.Changed => "changed",
+        WhatsAppLinkMessageOutcome.HiddenChat => "hidden_chat",
+        WhatsAppLinkMessageOutcome.RulePointsElsewhere => "rule_points_elsewhere",
+        WhatsAppLinkMessageOutcome.BurstPending => "burst_pending",
+        WhatsAppLinkMessageOutcome.IneligibleType => "ineligible_type",
+        _ => "not_found"
+    };
+
+    /// <summary>
+    /// The versions a write acting only on what it read expects: none when it
+    /// does not act that way (one given then is refused), and one per message
+    /// when it does.
+    /// </summary>
+    private static Dictionary<Guid, long>? ExpectedVersions(
+        IReadOnlyList<WhatsAppExpectedVersionToolInput>? expectedVersions,
+        IReadOnlyList<Guid> ids,
+        bool eligibleOnly,
+        string what)
+    {
+        var given = expectedVersions ?? [];
+        if (!eligibleOnly)
+        {
+            return given.Count == 0 ? null : throw new McpException($"expectedVersions belong with eligibleOnly: the {what} was not asked to act only on what was read.");
+        }
+
+        var versions = new Dictionary<Guid, long>();
+        foreach (var item in given)
+        {
+            if (item is null || !ids.Contains(item.MessageId) || item.Version < 0)
+            {
+                throw new McpException("expectedVersions names the messages of the request, each at the version its row gave (zero or more).");
+            }
+
+            versions[item.MessageId] = item.Version;
+        }
+
+        return ids.All(id => versions.ContainsKey(id))
+            ? versions
+            : throw new McpException($"eligibleOnly needs the version of every message in expectedVersions, as its row gave it.");
+    }
 
     private static WhatsAppPage PageOf(DateTimeOffset? beforeUtc, Guid? beforeId, int take) =>
         new WhatsAppPage(beforeUtc, beforeId, take).Normalized();

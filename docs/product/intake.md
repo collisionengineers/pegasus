@@ -31,7 +31,9 @@ actor, time, caller, source, policy version and before and after values for
 every transition. Untrusted content never becomes an instruction, policy,
 identity or authority. A source that breaks a reader bound, or cannot be
 read, is kept and allocates nothing; how files are read is
-[documents](documents.md)'s.
+[documents](documents.md)'s. An attachment the reader does not keep or open
+is named on the receipt, and never stops the rest of the message being read
+([documents](documents.md)).
 
 **Source occurrence.** An occurrence is the channel-scoped identity of one
 visible receipt, not its content hash. The same occurrence with the same
@@ -89,7 +91,8 @@ non-image Automation material that cannot be placed gets no item.
 **Document carriers.** A PDF is filed as a file and never itself becomes an
 Image Intake or Unidentified item, whatever its issuer or text layer; its
 photographs are still vehicle images ([image-intake](image-intake.md)). An
-e-mail carrying a PDF or a Word document (.doc, .docx) is a document carrier,
+e-mail carrying a PDF or a Word document (.doc, .docx), attached directly or
+inside a ZIP archive, is a document carrier,
 even when its read stopped at a bound: its loose photographs open nothing and
 file with it once a Case is matched, and with no Case it waits in No Case
 Found.
@@ -154,6 +157,11 @@ unsettled address: the Case starts `Not ready` naming Inspection address, and
 the classifier takes Pegasus's own suggestion when there is one and supplies
 none itself. Nobody may type "Image Based Assessment" as an address; that
 mode comes only from an exact extracted instruction.
+
+**Case type.** An e-mail instruction's type comes from its Principal's tells
+([principals](principals.md#work-type)). Every PCH inspection request is
+Inspection + Audit. PCH's Connexus Audit Report request is a standalone Audit,
+with the original report or without it.
 
 **Other gates.** A Triage needs an established Principal and a known
 registration ([Triage](#triage)). A standalone Audit's missing original
@@ -482,9 +490,24 @@ others.
   never raise them. Actual bytes are counted, and the page checks the same
   limits before posting.
 - A video's extension, declared type and header must agree.
+- While files transfer from the browser, Upload shows byte progress
+  (`Uploading · …`), switches to `Saving upload…` once the bytes are sent
+  until the server confirms receipt, and navigates once to the destination
+  (preserving the Case receipt notice on declared uploads). On a validation
+  error or interrupted response, the chosen files, types and submission token
+  stay in place so pressing Upload again retries the same submission safely
+  without creating a duplicate.
 - An uploaded image shows its preview at once, while it processes. An upload
   is still processing while any file is still working; single-file and group
-  pages follow one rule.
+  pages follow one rule. On a multi-file or retrying upload, the file list
+  opens while processing and updates each file's state and the processed/retrying
+  count as polling advances.
+- When one file in a multi-file upload is retrying, the upload stays one
+  submission while showing which files are ready and which is retrying. Once
+  every file is terminal (`Complete` or `Failed`) and at least one completed,
+  **Add to an existing case** attaches the completed files and leaves any
+  failed original unlinked, shown as Not processed; **Discard upload** closes
+  the whole group including any failed file.
 
 ### Upload for a declared Case
 
@@ -503,8 +526,13 @@ the destination is the staff decision, made first.
   association in the uploader's name and files straight to the Case's Box
   folder, never through holding; no Unidentified item or Vehicle images
   record is made. An unreadable file's original still files.
-- The uploader returns to the Case's Files panel, where the files appear
-  within seconds, also while someone holds the Case's lease.
+- The uploader returns to the Case's Files panel, where the receipt notice is
+  shown, any still-processing files are reported under Files and refresh
+  automatically once settled (on both ordinary Cases and Triage Cases, while
+  deferring refresh during an active edit or open viewer), and any file
+  retained unlinked (such as a Case archived before filing) or failed
+  terminally is reported there. Files appear within seconds, also while
+  someone holds the Case's lease.
 - If the Case is gone or archived by processing time, the file stays
   unlinked; an image becomes Unidentified.
 - Create case's Files panel is this declared upload ([cases](cases.md)).
@@ -515,12 +543,15 @@ A manual upload never associates itself, never allocates a Case/PO and never
 treats a unique match as consent. Each file reaches one row:
 
 1. **Already associated**: reported with the Case and its reversal path.
-2. **Images**: a registration matching no Case registers an Image-initiated
-   Case at once. A registration matching one or more Cases registers nothing
-   and makes no folder while it waits; the matched Cases are offered. Leave,
-   or two hours undecided, registers it then. While it is Awaiting instruction, Add to an
-   existing case still merges it ([image-intake](image-intake.md)). Images
-   left in an Unidentified item are offered Register images on the review.
+2. **Images**: photographs that read one registration register an Image-initiated
+   Case straight away, even when an existing Case carries that registration;
+   there is no match wait. While the record is Awaiting instruction, **Add to an
+   existing case** on the upload (or reviewing the record from the matching
+   Case's page) links and merges it ([image-intake](image-intake.md)). An
+   undecided upload whose files are all already held on one non-archived Case
+   is closed automatically as discarded instead of registering a duplicate;
+   images left in an Unidentified item are offered Register images on the
+   review.
 3. **A non-image file that could become a Case**: confirm an existing Case
    or open the editable new-Case proposal. Reject or cancel changes nothing;
    accepting runs allocation.
@@ -542,13 +573,15 @@ reported, not counted as success.
 is a possible match and image-only. Pages, handlers and the Automation tool
 share that Core rule: a new Leave where it is not offered writes nothing and
 returns to Upload; a repeat of one already recorded is answered as done.
-**Discard upload** is offered once every file has completed and keeps the
-source and its processing record.
+**Discard upload** is offered once every file is terminal (`Complete` or
+`Failed`) and at least one completed; it closes the whole group including any
+failed file and keeps the source and its processing record.
 
 ## No Case Found
 
-An e-mail that no Case or Triage takes waits in the Inbox's No Case Found
-scope ([mailbox](mailbox.md)); it is not an Unidentified item.
+An e-mail that no Case, Triage or Vehicle images record takes waits in the
+Inbox's No Case Found scope ([mailbox](mailbox.md)); it is not an Unidentified
+item.
 
 - One Core rule decides what a received item offers, the same on its message
   and its Unidentified record: Create case while no Case has taken it and it
@@ -627,14 +660,10 @@ disagree on a field.
 
 ### Mileage evidence
 
-Vehicle lookup and valuation are not gates. Mileage evidence ranks: a
-staff-entered value; the instruction's text, including a third-party report
-sent with it; OCR of a scanned instruction; a photo link's typed mileage; the
-DVSA-derived estimate. The estimate fills only when nothing higher exists;
-a photo link mileage replaces the estimate and nothing else; an original
-report or filed Audatex estimate fills only an empty mileage
-([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md),
-[photo-capture](photo-capture.md), [estimates](estimates.md)).
+Mileage is a gate into Review; waiting for the vehicle lookup or a
+valuation is not. The work's accepted mileage and the source ladder are
+owned by [vehicle checks and valuations](vehicle-checks-and-valuations.md).
+The customer photo-link route is in [photo capture](photo-capture.md).
 
 ## Intake log and technical actions
 
@@ -645,10 +674,10 @@ Windows device name.
 
 The **Intake log** (Administration › Logs, Administrators only; the page is
 [administration](administration.md)'s) lists one row per received file with
-its outcome: Case created, Triage, Vehicle images, Unidentified, No Case
-Found, Could not be read, Closed, Processing failed, Allocation failed or OCR
-failed. Failed files counts the last three. Three technical actions, each
-with a reason and offered only where it applies:
+its outcome: Case created, Added to Case, Triage, Vehicle images, Unidentified,
+No Case Found, Could not be read, Closed, Processing failed, Allocation failed
+or OCR failed. Failed files counts the last three. Three technical actions,
+each with a reason and offered only where it applies:
 
 - **Retry allocation** when the last allocation attempt failed and can be
   retried;

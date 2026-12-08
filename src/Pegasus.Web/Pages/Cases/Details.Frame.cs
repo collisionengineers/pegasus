@@ -3,6 +3,7 @@ using Pegasus.Core.AiWork;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
@@ -22,6 +23,14 @@ public sealed partial class DetailsModel
 {
     /// <summary>The Case's Draft ready AI jobs, oldest first, for the Next action panel.</summary>
     public IReadOnlyList<AiDraft> AiDrafts { get; private set; } = [];
+
+    /// <summary>
+    /// Unassigned Vehicle images records (<see cref="ImageInitiatedCaseState.AwaitingInstruction"/>,
+    /// not yet associated with any Case) whose registration matches this Case's
+    /// registration, offered on the Case's notice bar for staff to review and link.
+    /// </summary>
+    public IReadOnlyList<ImageIntakeSummary> MatchingUnassignedImageIntakes =>
+        Case?.MatchingUnassignedImageIntakes ?? [];
 
     /// <summary>
     /// The lease is this browser's and the Case is not archived: the page-wide
@@ -109,11 +118,13 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// Create audit is listed in the Actions menu of every Inspection + Audit
-    /// Case, in every state (operator, 1 October 2026); the type is fixed
-    /// identity, so no other Case lists it.
+    /// Case, in every state (operator, 1 October 2026), and of every Audit
+    /// Case (operator, 7 December 2026); the type is fixed identity, so no
+    /// other Case lists it. Where Core refuses it, as on a garage Audit, the
+    /// listed item states why.
     /// </summary>
     public bool OffersCreateAudit =>
-        Case is { } details && details.Summary.CaseType == CaseType.InspectionAndAudit;
+        Case is { } details && details.Summary.CaseType is CaseType.InspectionAndAudit or CaseType.Audit;
 
     /// <summary>
     /// Why the listed Create audit is greyed out, stated on hover, or null
@@ -207,7 +218,10 @@ public sealed partial class DetailsModel
     /// <summary>The oldest open query, which the Next action's Answer query routes to.</summary>
     public CaseOpenQueryRoute? OldestOpenQuery => Case?.OldestOpenQuery;
 
-    /// <summary>The Audit reference the dialog announces: <c>a.{Case/PO}</c>.</summary>
+    /// <summary>
+    /// The Audit reference the dialog announces: <c>a.{Case/PO}</c>, or
+    /// <c>ap.{base}</c> on a standalone Audit Case.
+    /// </summary>
     public string? ProposedAuditReference =>
         Case is { } details
             ? CaseReferenceFormat.AuditReport(details.Workflow.Identity.Reference)
@@ -310,13 +324,15 @@ public sealed partial class DetailsModel
     /// <summary>
     /// A standalone Audit of an original engineer's report carries the
     /// Original report section (v28 P51); a Garage authorisation and invoice
-    /// Audit has no original report.
+    /// Audit has no original report. Once the Case has its second Audit the
+    /// third party's report stays with the primary view; the created Audit's
+    /// view reads the first Audit's figures in the aside instead.
     /// </summary>
     public bool IsAuditCase => Case?.Summary is
     {
         CaseType: CaseType.Audit,
         AuditWorkflow: AuditWorkflowKind.OriginalEngineerReport
-    };
+    } && (Works?.HasAudit != true || IsPrimaryView);
 
     /// <summary>Damage and Valuation read inside Vehicle (v28 P26): their hosts stay, their links go, the Vehicle link speaks for them.</summary>
     public static bool IsNestedSection(string key) => key is "damage" or "valuation";
@@ -343,7 +359,7 @@ public sealed partial class DetailsModel
     /// is writable. Empty otherwise.
     /// </summary>
     public IReadOnlyList<AssessmentReadinessItem> ReportNotReadyBlockers =>
-        (IsInspectionView || !AssessmentIsReadOnly) && ReportDraftNotReady ? ReportDraftReasons : [];
+        (IsPrimaryView || !AssessmentIsReadOnly) && ReportDraftNotReady ? ReportDraftReasons : [];
 
     /// <summary>
     /// The Case's open tasks, oldest first, which the Next action lists once
@@ -368,7 +384,7 @@ public sealed partial class DetailsModel
     /// Inspection view states the Inspection report's own step and lists none.
     /// </summary>
     public IReadOnlyList<CaseRequirement> ReportNotReadyRequirements =>
-        IsInspectionView ? [] : OutstandingRequirements;
+        IsPrimaryView ? [] : OutstandingRequirements;
 
     /// <summary>
     /// The Case requirement the Next action's one step names, drawn in full
@@ -405,7 +421,7 @@ public sealed partial class DetailsModel
     /// </param>
     public CaseNextActionStep? NextAction(IReadOnlyList<CaseRequirement> requirements)
     {
-        if (IsInspectionView)
+        if (IsPrimaryView)
         {
             return CaseNextAction.OfPastWork(
                 ReportNotReadyBlockers,
@@ -427,7 +443,8 @@ public sealed partial class DetailsModel
             OpenTasks.Count > 0,
             details.AuditLimit,
             nextReportIsInitial: NextReportIsInitial,
-            takeoverTask: details.TakeoverTask);
+            takeoverTask: details.TakeoverTask,
+            takesAuditStep: AuditPolicy.TakesAuditStep(details.Frame));
         return next is { Blocker: not null } && AssessmentIsReadOnly
             ? new(CaseWorkspaceLabels.Report.NotReady, "report")
             : next;

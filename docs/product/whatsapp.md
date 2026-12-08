@@ -18,8 +18,9 @@ Case.
   and of messages that stand linked to a Case.
 - A phone number may suggest that a chat belongs to a contact; staff confirm
   or dismiss the suggestion.
-- WhatsApp shows nowhere in Pegasus, and its endpoints answer 404, unless
-  `WhatsApp:BridgeToken` is configured ([configuration](../engineering/configuration.md)).
+- WhatsApp shows nowhere in Pegasus, and its endpoints answer 404, unless at
+  least one reader is configured under `WhatsApp:Readers:<id>:Token`
+  ([configuration](../engineering/configuration.md)).
 
 ## What Pegasus keeps
 
@@ -35,7 +36,10 @@ Case.
   of up to 16 KiB WhatsApp keeps in
   an image or video message, and per-recipient receipts for group messages,
   with the recipient's name.
-  Each message has one provider id, so a batch sent twice stores once.
+  Each message has one provider id, so a batch sent twice stores once. Pegasus
+  records each reader's first and most recent receipt of a message for as long
+  as the message is retained; messages kept before this record existed have no
+  known reader attribution.
 - **Images and documents** from chats whose files are wanted (below) and those
   of messages that stand linked to a Case, held in the intake staging
   container by their SHA-256 until they are filed on a Case or expire.
@@ -43,16 +47,17 @@ Case.
   *Confirmed* or *Dismissed*, with its evidence, who decided it and when.
 - **Case links**, one per message and Case while the link stands, with who
   made it, why and when, and who unlinked it.
-- **The reader's own report**: the machine, whether WhatsApp is open, how
-  many keys it loaded and how many records it could not decrypt or decode,
-  its last report and its last accepted batch.
+- **Each reader's own report**: keyed by its configured reader id, recording
+  the machine name, whether WhatsApp is open, how many keys it loaded and how
+  many records it could not decrypt or decode, its last WAL write time, its
+  last report and its last accepted batch.
 
 ## What the reader sends
 
-The reader presents `WhatsApp:BridgeToken` as a bearer token to four
-endpoints under `/api/whatsapp`; a refused token is a security event, the
-answer is never a redirect to sign-in, and the surface allows 120 calls a
-minute from one address.
+Each configured reader presents its own `WhatsApp:Readers:<id>:Token` as a
+bearer token to four endpoints under `/api/whatsapp`; a refused token is a
+security event, the answer is never a redirect to sign-in, and the surface
+allows 120 calls a minute from one address.
 
 - `GET /api/whatsapp/state` and `POST /api/whatsapp/heartbeat` answer with the
   retention days, the chats whose files Pegasus wants and up to 100 single
@@ -63,7 +68,11 @@ minute from one address.
   messages, receipts, and which files the office PC has cached. A message
   that already exists is updated, never stored twice; an edit, a reaction, a
   delivery state or a revocation changes the stored message, and a revocation
-  or an edit time is never cleared by a later batch; reactions and
+  or an edit time is never cleared by a later batch. A timestamped edit takes
+  precedence over an unversioned one, and a later edit time takes precedence
+  over an earlier one. A reader's missing value leaves a known value in place;
+  a later non-null value replaces it, and a revocation removes message content.
+  Reactions and
   registrations a batch leaves out stay as stored, and a list sent empty
   clears them; a small JPEG, a place, a poll's or an event's name or a
   recipient's name a batch leaves out stays as stored. A small JPEG over 16 KiB,
@@ -75,7 +84,11 @@ minute from one address.
   PDF of up to 25 MiB for a message Pegasus holds, only from a chat whose
   files are wanted or for a message that stands linked to a Case, and only
   when its content matches the SHA-256 the reader names. It is kept once under
-  its hash in the intake staging container; sending it again changes nothing.
+  its hash in the intake staging container. A concurrent expiry removes a
+  staged file only when no retained message names it after the upload is
+  recorded. Pegasus records each successful reader upload, including repeated
+  PUTs, and the number of bytes received. If a local staging file is
+  incomplete, a later upload whose bytes match its hash replaces that file.
 
 A chat's files are wanted when a contact link to it is confirmed and the
 setting that receives photos from linked chats is on, or when staff switched
@@ -103,9 +116,12 @@ of three states: *Suggested*, *Confirmed* or *Dismissed*.
      reader knows only by an `@lid` id uses the number the reader mapped it
      to);
   2. at least two group members a contact's confirmed chat also has;
-  3. a chat named as the contact, compared by the name key
-     ([contacts and access](contacts-and-access.md)) with "Collision
-     Engineers" also left out; for `<Person> (<contact name>)` the
+  3. a direct chat's verified business name (when its normalised name key,
+     at least three characters, uniquely matches one active contact and does
+     not disagree with a phone or chat-name match; group chats do not use
+     member verified business names) or a chat named as the contact, compared
+     by the name key ([contacts and access](contacts-and-access.md)) with
+     "Collision Engineers" also left out; for `<Person> (<contact name>)` the
      part in brackets is tried first, then the whole name. A name two
      contacts share suggests neither, and a name key shorter than three
      characters is never compared.
@@ -151,32 +167,115 @@ past retention with it and the system never links it again.
   messages a minute are tried within a minute of arriving, and then up to 50
   oldest-first messages resuming where the last pass stopped, so larger batches
   and Cases made after a message are still found. It
-  asks each of four signals for the Cases it points at, counting only Cases
+  asks each of five signals for the Cases it points at, counting only Cases
   that are not archived (a Triage Case counts): the message quotes a message
   already linked to a Case; another message of the same album, or from the
   same sender within 75 seconds, is linked to a Case; the message's own text
   names a Case's reference or a claim reference; the message's own text
   names exactly one vehicle registration and a Case carries it (a reference
   that is shaped like a plate is not a registration, and a registration
-  staff cleared on a Case matches nothing). The signals that offer anything
-  are intersected, as mail is, and the message is linked only when exactly
-  one Case is left. A registration two Cases share waits for staff; the
-  chat's contact does not narrow it.
+  staff cleared on a Case matches nothing); and the message's own photograph
+  is on a Case, meaning a Vehicle images record made from it has merged into
+  that Case. Only a completed merge counts: a record whose pairing linked its
+  receipts but whose merge failed or gave way links nothing, a merge is never
+  undone, and staff end such a link by hand as any other. The signals that
+  offer anything are intersected, as mail is, and the message is linked only
+  when exactly one Case is left. A registration two Cases share waits for
+  staff unless the message's own photograph is on one of them; the chat's
+  contact does not narrow it.
+- **A plate read is evidence, not a signal.** A raw photographic plate read
+  supplies evidence to staff and the classifier, as a term to search Cases
+  with; the automatic association does not link a message from that read
+  alone. The classifier's own limits on it are under
+  [Classifier](#classifier).
 - **Staff** link up to 100 messages to one Case in one request, or end one
   message's link to a Case. A Case that is archived takes no link. A message
   already on the Case is left as it is, and so is one a request linked
   before and staff have since unlinked. Each request leaves one entry in the
   Case's history.
+- A revoked message cannot be newly linked to a Case or marked by staff or
+  Automation. A standing link made before revocation can still be unlinked.
+  If a Link or Mark selection includes deleted messages, the other messages
+  are processed and the notice reports **Left unchanged: 1 message deleted.**
+  (or **Left unchanged: {n} messages deleted.**). For example, Link reports
+  **Linked to QDOS26214. Left unchanged: 1 message deleted.** Mark reports
+  **Marked 2 messages as No Case needed. Left unchanged: 1 message deleted.**
+  Mark combines other skipped messages in one clause, for example
+  **Marked 2 messages as No Case needed.
+  Left unchanged: 1 stands linked to a Case, 1 message deleted.** A selection
+  consisting only of deleted messages receives the existing action-not-applied
+  notice. On the Case, a skipped deleted message has no ready file to file.
 - **Marking** a message that is undecided and stands linked to no Case as
   `NoCaseNeeded` (chatter that belongs to no Case) or `PrePegasusCase` (a job
   dealt with before Pegasus held Cases) records who decided and when, with
   one history entry for each message marked, and takes it out of the count of
-  messages that need a Case. Up to 100 are marked at once. A message that
-  already carries a decision, or stands linked to a Case, is never changed,
-  and marking changes how long a message is kept not at all.
+  messages that need a Case. Up to 100 are marked at once, either through the
+  Automation or by casework staff on `/WhatsApp` via the bulk selection bar's
+  **No Case needed** and **Pre-Pegasus** buttons (one click, no Case edit
+  lease). A message that already carries a decision, or stands linked to a
+  Case, is never changed; marked messages show a grey triage pill
+  (**No Case needed** or **Pre-Pegasus**) in the thread, mixed selections
+  report what was marked and left unchanged, re-marking an already-marked
+  message reports nothing changed, and marking changes how long a message is
+  kept not at all.
 - The reasons a link records are the signals that agreed, such as
   `quoted_reply` or `vehicle_registration`, or the staff member's reason, or
   `staff`.
+- **Acting only on what was read** (`eligibleOnly`, with the version each
+  message read at) is for an Automation caller that links or marks only what
+  it has read and left undecided. Inside the write, holding the message as a
+  mark, a link and the rule's own link each hold it in turn, a message is
+  linked or marked only while it is still undecided, not revoked, without a
+  Case link in any state, in a chat the chat list shows by default, and at the
+  version read; of a type a Case can be about; a photograph only once its
+  intake is finished, as the undecided listing reads that; for a link, into
+  a Case that is open: one with a workflow that is not archived, at a known
+  stage and not ended (cancelled, rejected, created in error or its source
+  e-mail unlinked) — a Triage Case, which has no workflow, is not; and not
+  while the
+  automatic association's own signals, read at the write, name another Case
+  for a link or any Case for a mark. That read at the write is what yields the
+  rule the messages it would link; the listing's age alone is not. A link to
+  the Case the rule names proceeds, since it is the rule's own effect. Every other message is left and reported:
+  `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
+  `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
+  `ineligible_type`. Such a link asks for no follow-on. The rule's own link
+  reads the decision too, so it never links over a mark made while it was
+  reading.
+- A Vehicle images record made from a chat carries the record's page to the
+  messages ([image-intake](image-intake.md#image-intake-records)); once the
+  record merges, this sweep links the burst's messages to the Case by the
+  fifth signal, so the Case's **Files › WhatsApp** tab shows them, Chase and
+  Query work from them, and the chat's contact may fill the Case's parties
+  as for any linked message.
+
+## Classifier
+
+The WhatsApp classifier reviews undecided messages left unsettled by the
+automatic association (through the `eligibleOnly` reads and writes above),
+linking a message to one open Case, marking it `NoCaseNeeded` or
+`PrePegasusCase`, or leaving it undecided for staff.
+
+- **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
+  file name names one Case's reference and a vehicle registration that belongs
+  to a different Case, the two signals disagree and the classifier leaves the
+  message undecided for staff rather than linking by either signal or marking
+  it.
+- **Mixed-vehicle photo burst.** When usable plate reads across a photo burst
+  match two or more different Cases, the classifier leaves the entire burst
+  undecided for staff rather than linking individual photos whose own plate
+  read matches one Case. When multiple plates appear in a burst but only one
+  plate matches a Case, the burst may be linked to that Case subject to the
+  other guardrails.
+- **Bare acknowledgement between different Cases.** A bare "Thanks" (carrying
+  no vehicle, Case, or job detail) sitting between messages about two different
+  Cases is marked `NoCaseNeeded`, since an acknowledgement needs no Case
+  whichever Case it follows.
+- **Short reply after a request about one Case.** A short reply right after a
+  request or messages about a single Case (such as "I will, thanks mate!"
+  shortly after a Case request, or a brief "Thank you" after one Case's images,
+  without its own explicit Case reference or registration) is left undecided
+  for staff rather than linked by proximity or marked `NoCaseNeeded`.
 
 ## Files into Image Intake
 
@@ -186,7 +285,14 @@ received JPEG and PNG images go to Image Intake as bursts, described in
 A burst's file waits at most an hour from the message's time when the office PC
 has it cached, and never less than five minutes from when Pegasus retained it
 (a file that arrives after its burst settled goes as a burst of its own); a
-message sent by Collision Engineers is never filed. Documents from a chat are
+message sent by Collision Engineers is never filed. Each settled burst's
+ordered messages, submission token and declared Case are claimed durably before
+submission, so a retry after a crash or concurrent passes replay the original
+burst without filing a message twice, any earlier or later message arriving
+outside a claimed burst settles as a burst of its own, a pending claim whose
+staged file is temporarily unavailable waits without blocking unrelated bursts
+or unlinking already-published receipts, and claimed messages and their pending
+staged files are held back from retention purge until settled. Documents from a chat are
 kept, and filed only by a member of staff. A video's or voice note's file is
 never taken: its message is kept without it.
 
@@ -199,7 +305,10 @@ and the Automation actor.
   first, each with the Cases it stands linked to; the count is the number of
   messages that stand linked. For one of the Case's contacts, everything said
   in the chats confirmed to that contact can be read too, linked to the Case
-  or not.
+  or not. The Automation message list can narrow these and a chat's messages
+  to inbound or outbound, to messages the reader reports unread in the chat,
+  and to messages sent before an exclusive time; a configured own-number sender
+  is outbound. Its standalone undecided queue keeps its own eligibility rules.
 - The **chat list** is the chats by latest activity, with each chat's message
   count, how many of its messages need a Case (not revoked, no Case link in
   any state), its latest message and its suggested and confirmed contacts. It
@@ -216,8 +325,25 @@ and the Automation actor.
   are left out and chats with no category are kept; asking for a category
   lists the chats of that category, those two included; asking for *All*
   lists every chat.
+- The **Suggested links** listing on `/WhatsApp` reads one row per suggested
+  chat–contact link across the filtered chats (including chats already
+  confirmed to another contact type, so a chat with two suggestions appears
+  twice), ordered strongest evidence first — phone, shared group members,
+  verified business name or chat name, then audit evidence
+  (`contact_details`/`mail`, `messages`, `name_only`/other) — with
+  deterministic paging and the total count of matching suggested links, while
+  the Automation's `SuggestedLinks` scope keeps its chat-list shape and
+  latest-activity order.
 - A **thread** is a chat's header (its members and contacts) and its messages
   newest first, with the receivers of what Collision Engineers sent.
+- A **window** is one message and up to 20 messages before and after it in
+  its chat, oldest first; it alone also carries, per message, the plate reads
+  of its photographs as the Image Intake record kept them (the registration
+  read, its confidence, the reader's outcome and whether staff confirmed or
+  dismissed it). A plate read names no Case: it is a term to search Cases with.
+- The **details of a page** on a Case are the receipts of the page's outbound
+  messages and each page chat's confirmed contacts: two reads, whatever the
+  page holds, and none for an empty page.
 - A Case's **contacts** are those of its Principal's organisation and the Claim
   Source and Repairer the Case names that have a confirmed chat, each with its
   name and role. They are the contacts whose feeds the Case can read; a Case
@@ -230,7 +356,26 @@ and the Automation actor.
   whether its link to a Case asks for its file, whether it carries a small JPEG
   that can be opened, the Cases it stands linked to (with what was filed or
   recorded from it), the links to Cases staff ended, and whether its chat has a
-  confirmed contact and a file setting of its own.
+  confirmed contact and a file setting of its own. A message also says whether
+  it is undecided or marked as needing no Case or as a pre-Pegasus job, and
+  its version, which moves on every edit, reaction, revocation and file
+  arrival: a link or mark asked to act only on what the caller read expects it.
+- The **undecided messages nothing is still settling for**, across every chat
+  the list shows, are read with `undecidedOnly` on the message list, alone:
+  not revoked, undecided and with no Case link in any state, newest first and
+  paged as the list is; only those of a type a Case can be about (not album
+  containers, call logs, protocol, system and notification types, or an
+  unknown type); only those retained for longer than a burst waits for a file
+  (one hour) and the rule's three-minute look-back together, so no burst among
+  them is still settling; and, for a photograph, only once its burst was set
+  aside as unfileable, or its intake is finished: no Image Intake record of its
+  receipt, or of a submission group it belongs to, awaits a Case, no
+  Unidentified item of either is open, and every intake work item of its
+  staged receipt and of its groups' members' completed or failed for good (a
+  work item still retrying holds it, whatever its age). This does not say the
+  automatic association has linked what it can: a caller acting after the rule
+  asks the rule again when it writes (below). It is the listing such a caller
+  works from.
 - A page is at most 100 messages, 50 unless asked; the next page is asked for
   by the last message's time and id. A search reads at most 100 characters.
 - A message's **file**, or the small JPEG it carries, can be opened when Pegasus
@@ -239,12 +384,15 @@ and the Automation actor.
 
 The Automation reads and works these messages through ten tools under its
 own `automation.whatsapp` scope ([automation](automation.md#whatsapp)); none
-sends a message.
+sends a message, and a file reaches the Automation as native content through
+the download tool only: Pegasus offers no URL for a WhatsApp file's original
+bytes.
 
 An Administrator can set, for one chat, whether its files are received into
 Image Intake (on, off, or following the standing setting), from the version
 they read; the setting leaves a history entry and is safe to send twice with
-the same operation key.
+the same operation key. Collection settings are an Administrator's, under
+Administration ([administration](administration.md#integrations)).
 
 ## Work from a message
 
@@ -260,10 +408,70 @@ what they made.
   nothing. Only a JPEG or PNG can be filed as an image; any other file (a PDF,
   a WebP picture) is filed as a document. A file name the Case's document store
   would refuse (over 255 characters, a path, a control character) is replaced
-  by the generated one.
+  by the generated one. On `/WhatsApp`, casework staff can file either a
+  single linked message carrying ready media (via its inline **File to Case**
+  button) or a multi-message selection (via the bulk bar's **File to Case**
+  button and modal, targeting only Cases the selected messages stand linked
+  to). Because `/WhatsApp` holds no open Case edit session, Pegasus briefly
+  claims the target Case's edit lease for each file and releases it
+  immediately; closed, Held, archived, and Triage Cases refuse, colleague-held
+  edit leases refuse cleanly naming the editor with **Retry**, unheld or
+  refused files are listed in a warning notice, and if the edit lease is lost
+  mid-batch earlier filings stand and **Retry** files only the remaining
+  files without duplicating.
+- **File ready media to Case** with **Link to Case** in **All from contact**:
+  an unticked choice beside **Link to Case** on every non-archived standard
+  Case. While an open, non-Held Case is being edited under its edit lease, the
+  choice can be ticked, and a line beside it counts ready files on the
+  selection (**Files ready to file on 1 of 1 selected message.** when one
+  message is selected, **Files ready to file on {ready} of {selected} selected
+  messages.** otherwise, or **No selected message has a file ready to file.**
+  when none is ready or none is selected). Ticked, linking the ticked messages
+  also files
+  each one's held file once, as **File to Case** files it, under the same edit
+  lease (because a member of staff's write ends that lease, it is claimed again
+  between files, as the holder's next write would claim it; if the Case becomes
+  closed, Held, or archived before the next file, earlier filings stand and the
+  rest are not tried). Already-filed messages are left as they are. The outcome
+  notice reads **Linked {n} message(s) to this Case.** followed by **{n}
+  file(s) filed to Images** and/or **{n} file(s) filed to Documents.** when
+  files were filed; when any selected file could not be filed (waiting for
+  upload, not on office PC, video, audio, not collected, or a filing refusal),
+  a warning notice adds **{n} file(s) was/were not filed: {name} ({reason}).**
+  using each file's existing media state word or the existing **File to Case**
+  refusal text (text-only and revoked messages are not listed); when ticked
+  with no ready or unfiled files, the notice adds **No selected message had a
+  file ready to file.**. Without an edit session, or on a closed or Held Case
+  (even while holding an edit lease), the choice stays visible and cannot be
+  ticked, with **Start editing the Case to file media** beside it, while **Link
+  to Case** still works. If the edit session ended before submit or mid-batch,
+  the messages are still linked, any files already filed are reported (untried
+  files are not listed), and **Start editing the Case to perform this action.**
+  shows. A Triage Case shows no choice, and the choice is not offered on
+  `/WhatsApp`.
 - **Chase** and **Query**: a chase recorded, or a query opened, from the
   message goes through the Case's own chase and query with the channel
-  WhatsApp, and is kept on the link. A message's link keeps one of each.
+  WhatsApp, and is kept on the link. A message's link keeps one of each. A
+  chase is kept on the link in the same write as the chase itself: a link
+  that ended before the write, or one that already keeps a chase, refuses the
+  chase and nothing is recorded.
+  Both are staff actions on a linked message: no wording in a chat records
+  a chase, opens a query, notifies an Engineer or moves a Case's chase
+  schedule. On `/WhatsApp`, eligible linked outbound messages offer an inline
+  **Record chase** button when the Case is *Not ready* with scheduled due
+  work, opening a modal (`Case`, `Recipient` prefilled with the chat name,
+  `Outcome`, `Content`) that briefly claims and releases the Case's edit lease
+  and refuses cleanly if the Case is not *Not ready*
+  (*A manual chase can be recorded only while a case is Not ready.*), if a
+  colleague is editing it, or if already recorded; eligible linked inbound
+  messages offer an inline **Open query** button opening a modal (`Case`,
+  `Details`) that needs no edit lease and refuses cleanly if the report is not
+  sent (*A query can be opened only once the report is sent.*) or if already
+  recorded. Both act on linked messages only and offer a Case selector when
+  a message stands linked to more than one Case. The shared commands on both
+  the viewer and Case tab require an outbound message for a chase and an
+  inbound message for a query; the office account and configured own numbers
+  count as outbound.
 
 ## Retention
 
@@ -287,12 +495,20 @@ from the contact of the chats its messages stand linked from.
 
 - A chat's contact fills a Case when a message of that chat stands linked to
   it (whoever linked it), the chat's link to a Claim Source or Repairer is
-  confirmed and that contact is active. A Principal's chat fills nothing.
+  confirmed and that contact is active. A Principal's chat fills nothing. A
+  Claim Source must also be linked to the Case's Principal, checked as the
+  candidates are counted and again as the fill is written, so one linked and
+  one unlinked contact is no tie; a Repairer needs no such link.
 - Only an empty party is filled. Where the Case already holds a Claim Source
   or Repairer, or only its name, or staff emptied the box, nothing is written.
   Two different contacts of one type leave that party empty for staff.
+- None of this happens without a link: a chat's confirmed contact fills no
+  party of a Case that none of its messages stands linked to, and it never
+  breaks a tie between two Cases a message could belong to.
 - The fill writes the contact's record, version and name (and, for a Claim
-  Source, its telephone and e-mail) as facts whose source is *WhatsApp chat
+  Source, its telephone and e-mail; for a Repairer, its address, as linking a
+  Repairer by hand does, so Repairer location is one of the Case's Inspect at
+  options) as facts whose source is *WhatsApp chat
   contact*, advances the Case once for each party filled and leaves a history
   entry, `whatsapp_party_filled`, for each. Whoever is editing keeps their session, and a Save
   prepared before the fill keeps it. A Case that is archived, ended without a
@@ -301,24 +517,63 @@ from the contact of the chats its messages stand linked from.
 
 ## Where it appears
 
+- **Vehicle images and Unidentified records.** A Vehicle images record made
+  from a chat, and an Unidentified item made from one, show their **Image
+  Source** (the chat's confirmed contacts by type, who sent and the chat, or
+  *No confirmed contact*) and a **Suggested Principal** (the active Principals
+  behind those contacts), read from the chat's messages and never stored, so
+  linking the chat again later changes what an old record shows. On an
+  Unidentified item, the record also shows any UK registrations named in chat
+  messages within fifteen minutes before the burst's first message through
+  fifteen minutes after its last message, and the messages naming them, to
+  offer a plate-first prefill for **Register images**: a prefill only, since
+  a registration named in neighbouring messages never registers a burst or
+  links a message by itself, and staff confirm it. The intake tools the
+  Automation reads carry the same only for a client that also holds the
+  WhatsApp scope. When a Vehicle images record made from a chat completes a
+  merge into a Case, its confirmed Repairer or Claim Source contact's address
+  is also offered under the Case's **Inspect at** with a one-line notice when
+  it differs from the Case's recorded physical address
+  ([case-workspace](case-workspace.md#inspection-details)). The record's own
+  rules are [image-intake](image-intake.md#image-intake-records)'s.
 - **Administration › Integrations and the WhatsApp page.** WhatsApp is not in
-  the left rail or command palette. Where `WhatsApp:BridgeToken` is
-  configured, **Administration › Integrations** (Administrators only) shows a
-  **WhatsApp** panel with the reader's state and a link opening `/WhatsApp`;
-  other staff reach `/WhatsApp` from a Case's **Open in WhatsApp** link.
+  the left rail or command palette. Where at least one reader is configured
+  under `WhatsApp:Readers:<id>:Token`, **Administration › Integrations**
+  (Administrators only) shows a **WhatsApp** panel listing every configured
+  reader (named by its configured id and last reported machine name, including
+  readers that have never reported) with its state and last recorded report
+  time, and a link opening `/WhatsApp`; other staff reach `/WhatsApp` from
+  a Case's **Open in WhatsApp** link. On `/WhatsApp`, the header status reads
+  current while any configured reader is current, and shows a warning only when
+  none is current.
   `/WhatsApp` shows under Administration (for Administrators the rail marks
   **Administration** current and the header carries a **Back to Integrations**
   link; the eyebrow reads **Administration** and the page keeps the full
   content width without the Administration side navigation so the two-pane
   workbench fits at 1366 px). The left pane offers scope tabs (**All chats**,
-  **Needs Case**, **Unread**, **Groups**, **Direct**), search, and two filters
+  **Needs Case**, **Unread**, **Groups**, **Direct**, **Suggested links**),
+  search, and two filters
   (**Contact** and **Category** with one *Business* entry, which lists the
   chats the audit called Business together with those it gave no category)
   over a compact chat
-  list; an empty deployment shows *No chats yet.* The thread pane shows the
+  list; an empty deployment shows *No chats yet.* **Suggested links** shows
+  one row per suggested contact link across all matching chats (including
+  chats already confirmed to another contact type), ordered strongest
+  evidence first (phone, shared group members, verified business name or chat
+  name, then audit), showing the chat's name and type, the suggested contact
+  and role, and its evidence sentence. Administrators get **Confirm** and **Dismiss** on each
+  row (the same decision as the **Manage** menu and the contact's own page),
+  or *Unlink existing {role} first.* with **Dismiss** and no **Confirm** where
+  that contact type is already confirmed to the chat; Engineers see *Pending
+  Administrator confirmation* and no decision controls. When no suggestions match, the view
+  reads *No suggested links.* with no footer; otherwise the footer counts
+  suggested links (*Showing 1–1 of 1 suggested link* for one match,
+  *Showing {from}–{to} of {total} suggested links* for more than one). The thread pane shows the
   chat's confirmed contact (linked to its contact page for Administrators,
   without the relationship note), its group description when present, a
-  **Select** toggle for linking messages to a Case, and an Administrator-only
+  **Select** toggle revealing the bulk bar (**Link to Case**, **File to
+  Case**, **No Case needed**, **Pre-Pegasus**, and **Clear**, available to
+  all casework staff), and an Administrator-only
   **Manage** menu holding linked-contact actions (**Edit note**, **Unlink**,
   **Add contact link** / **Link to contact**), suggested-contact decisions
   (**Confirm** omitted where that role is already linked, **Dismiss**), and
@@ -327,7 +582,9 @@ from the contact of the chats its messages stand linked from.
   ten minutes apart) with Collision Engineers' office
   account labelled **Collision Engineers** (and colleagues' own numbers
   keeping their name on the outbound side), consecutive images from one sender
-  with the same Case links grouped and selected as an album (a part with only
+  with the same Case links and triage decision grouped and selected as an album (an album counts as
+  one selected item in the bulk bar while linking, filing and marking still submit every
+  underlying photo message; a part with only
   an inline thumbnail takes its cell in the grid; when every part of an album
   shares one not-held state it is shown once on the album's foot line, and
   otherwise each unheld tile carries its state beneath the preview), quoted replies linking to
@@ -338,13 +595,37 @@ from the contact of the chats its messages stand linked from.
   thumbnails drawn as non-expanding previews
   (`/WhatsApp/Media/{messageId}?thumbnail=true`, `NoStore`) with their
   not-held state word, revoked messages showing none of those, members and
-  receipts in dialogs, and Case chips with unlink.
+  receipts in dialogs, Case chips with unlink, grey triage pills
+  (**No Case needed** / **Pre-Pegasus**) on marked messages, and inline
+  bubble buttons (**File to Case**, **Record chase**, and **Open query**) on
+  eligible linked messages opening shared modal dialogs.
 - **A Case's Files.** On a Case, a Triage Case included, **Files** has a
   **WhatsApp · N** tab. N, the count of linked messages, is one read on the
   Case page where WhatsApp is configured; the linked messages and the **All
   from contact** feed, with linking and unlinking, load when
-  the tab opens. **Open in WhatsApp** opens the chat of the newest message
-  shown. On a standard open, non-archived Case, linked messages also
+  the tab opens. Both lists show, as the WhatsApp page does, a message's
+  reactions, whether it was edited, and, for what Collision Engineers sent,
+  its delivery state and a **Receipts** dialog; beside the sender a label names
+  the message's chat, its confirmed contact and that contact's role. In **All
+  from contact**,
+  **Select** shows a tick beside each message not on the Case, and the bar's
+  **Link to Case** links every ticked message at once; a message already on
+  the Case, or a deleted one, takes no tick. On a non-archived standard Case,
+  an unticked **File ready media to Case** choice stands beside **Link to
+  Case**: tickable while editing an open, non-Held Case with a live ready-file
+  count line and an outcome notice naming what was filed and any unfiled file
+  with its state or refusal reason, and visible but disabled with **Start
+  editing the Case to file media** beside it without an edit session or on a
+  closed or Held Case (a Triage Case shows no choice;
+  [Work from a message](#work-from-a-message)).
+  Where no reader is current, the tab shows the reader's state as a notice
+  above the tabs, with the words Administration › Integrations uses. **Open in
+  WhatsApp** opens the
+  chat of the newest message shown; an Engineer's inspection-day details
+  (gate codes, keys, who is on site) are read by opening the chat that way,
+  and the Case has no separate section for them. On a standard open,
+  non-archived Case,
+  linked messages also
   offer **File to Case** (under the Case's edit lease; JPEG/PNG filed to Images,
   other files to Documents), **Record chase** on outbound messages of a *Not
   ready* Case with scheduled due work (under the edit lease), and **Open query**
@@ -359,9 +640,10 @@ from the contact of the chats its messages stand linked from.
   inactive contact has no Confirm and no Link a chat. The link's note is not
   shown. The Contacts list has a **WhatsApp** column with the number of chats
   confirmed to each contact. Each is one read, and neither is drawn nor read
-  where `WhatsApp:BridgeToken` is not configured.
+  where no WhatsApp reader is configured.
 - **Administration › Configuration** has a WhatsApp panel with the number of
   days messages not linked to a Case are kept, on its own Save like the other panels. The
-  panel shows only where `WhatsApp:BridgeToken` is configured.
-- **Administration › Health** has a WhatsApp row ([administration](administration.md#service-health)).
-  The row is a report of the reader's last report and raises no alert.
+  panel shows only where at least one WhatsApp reader is configured.
+- **Administration › Health** has one WhatsApp row per configured reader
+  ([administration](administration.md#service-health)).
+  Each row is a report of that reader's last report and raises no alert.

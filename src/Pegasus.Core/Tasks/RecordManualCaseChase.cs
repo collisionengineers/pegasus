@@ -8,6 +8,10 @@ public sealed class RecordManualCaseChase(
     ICaseWorkflowQueries workflowQueries,
     TimeProvider timeProvider) : IRecordManualCaseChase
 {
+    public const string NotReadyRefusal = "A manual chase can be recorded only while a case is Not ready.";
+    public const string NoDueWorkRefusal = "The case has no due work to chase.";
+    public const string NotScheduledRefusal = "Only scheduled due work can be chased.";
+
     private readonly ICaseDueWorkStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly ICaseWorkflowQueries _workflowQueries = workflowQueries ?? throw new ArgumentNullException(nameof(workflowQueries));
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
@@ -20,7 +24,7 @@ public sealed class RecordManualCaseChase(
         if (workflow.State != CaseLifecycleState.NotReady
             && !await _workflowQueries.HasOperationAsync(request.CaseId, request.OperationKey, cancellationToken))
         {
-            throw new InvalidOperationException("A manual chase can be recorded only while a case is Not ready.");
+            throw new InvalidOperationException(NotReadyRefusal);
         }
 
         return await _store.RecordManualChaseAsync(request, cancellationToken);

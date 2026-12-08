@@ -44,6 +44,32 @@ internal sealed record ImageIntakeToolCandidate(
 
 internal sealed record ImageIntakeToolPrincipal(Guid PrincipalId, string Code);
 
+/// <summary>
+/// The Image Source of a record's photographs as its page shows it: the chat
+/// they came from, who sent them, the chat's confirmed contacts by type, and
+/// the active Principals they suggest. Carried only for a caller that also
+/// holds the WhatsApp scope, because it is read from the chats.
+/// </summary>
+internal sealed record ImageIntakeChatRegistrationMessageToolItem(
+    Guid MessageId,
+    DateTimeOffset TimestampUtc,
+    string Sender,
+    string Text,
+    IReadOnlyList<string> Registrations);
+
+internal sealed record ImageIntakeSourceToolItem(
+    string ChatName,
+    IReadOnlyList<string> Senders,
+    IReadOnlyList<ImageIntakeSourceToolContact> Contacts,
+    IReadOnlyList<ImageIntakeToolPrincipal> SuggestedPrincipals)
+{
+    public IReadOnlyList<string>? ChatRegistrations { get; init; }
+
+    public IReadOnlyList<ImageIntakeChatRegistrationMessageToolItem>? RegistrationMessages { get; init; }
+}
+
+internal sealed record ImageIntakeSourceToolContact(Guid OrganizationId, string Name, string Role);
+
 internal sealed record ImageIntakeToolHistoryEntry(
     string EventType,
     string ActorKind,
@@ -78,7 +104,8 @@ internal sealed record ImageIntakeToolDetail(
     string? TriageReference,
     IReadOnlyList<ImageIntakeToolPrincipal> PrincipalOptions,
     IReadOnlyList<ImageIntakeToolHistoryEntry> History,
-    string CorrelationId);
+    string CorrelationId,
+    ImageIntakeSourceToolItem? ImageSource = null);
 
 /// <summary>
 /// The Image Intake record (staff label Vehicle images) for the Automation
@@ -97,9 +124,22 @@ internal sealed class ImageIntakeMcpTools(
     ITriageQueries triages,
     OneCommandEdit leases,
     ListAwaitingImageIntakesByCursor listAwaiting,
-    AutomationMcpAuditor auditor)
+    AutomationMcpAuditor auditor,
+    IImageIntakeSourceReads? sourceReads = null,
+    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null)
 {
     private const string IdDescription = "The Image Intake record identifier (id from pegasus_image_intake_list).";
+
+    /// <summary>
+    /// Whether this caller may read what the chats say: the Image Source and
+    /// the suggested Principals are read from the WhatsApp messages, so a
+    /// connector holding the intake scope alone gets the record without them,
+    /// and nothing is read where the reader's token is not configured.
+    /// </summary>
+    private bool MayReadChats(AutomationActorContext context) =>
+        whatsAppBridge?.IsConfigured == true
+        && sourceReads is not null
+        && context.Scopes.Contains(AutomationMcp.WhatsAppScope, StringComparer.Ordinal);
 
     [McpServerTool(
         Name = "pegasus_image_intake_list",
@@ -148,7 +188,7 @@ internal sealed class ImageIntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one Image Intake record (staff label Vehicle images) as its page shows it: Image Intake Reference, registration, state and version, the known Principal, the Case it is associated with, its images, its registration readings, the eligible Cases its registration matches while it has none, why automatic association leaves it to staff, the Triage its origin opened, its history, and the active Principals pegasus_image_intake_action set_principal takes.")]
+    [Description("Gets one Image Intake record (staff label Vehicle images) as its page shows it: Image Intake Reference, registration, state and version, the known Principal, the Case it is associated with, its images, its registration readings, the eligible Cases its registration matches while it has none, why automatic association leaves it to staff, the Triage its origin opened, its history, and the active Principals pegasus_image_intake_action set_principal takes. For a record whose photographs came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type and the Principals they suggest; it is read, never stored, and a suggested Principal is not the known Principal.")]
     public async Task<ImageIntakeToolDetail> GetAsync(
         [Description(IdDescription)] Guid imageIntakeId,
         CancellationToken cancellationToken = default)
@@ -159,6 +199,7 @@ internal sealed class ImageIntakeMcpTools(
             context => ReadDetailAsync(
                 AutomationMcpErrors.RequireId(imageIntakeId, "Image Intake record identifier"),
                 context.TraceIdentifier,
+                MayReadChats(context),
                 cancellationToken),
             cancellationToken);
     }
@@ -239,7 +280,7 @@ internal sealed class ImageIntakeMcpTools(
                         current?.LifecycleVersion ?? expectedVersion);
                 }
 
-                return await ReadDetailAsync(id, AutomationMcpAuditor.CorrelationId(context, key), cancellationToken);
+                return await ReadDetailAsync(id, AutomationMcpAuditor.CorrelationId(context, key), MayReadChats(context), cancellationToken);
             },
             cancellationToken);
     }
@@ -248,6 +289,7 @@ internal sealed class ImageIntakeMcpTools(
     private async Task<ImageIntakeToolDetail> ReadDetailAsync(
         Guid id,
         string correlationId,
+        bool mayReadChats,
         CancellationToken cancellationToken)
     {
         var detail = await imageIntakes.GetAsync(id, cancellationToken)
@@ -312,6 +354,36 @@ internal sealed class ImageIntakeMcpTools(
                 entry.BeforeVersion,
                 entry.AfterVersion,
                 entry.CaseReference)).ToArray(),
-            correlationId);
+            correlationId,
+            mayReadChats && record.Origin.SourceIdentity.Channel == Pegasus.Core.Intake.IntakeSourceChannel.WhatsApp
+                ? ImageSourceToolItem.From(await sourceReads!.ReadAsync([record.Origin.SourceIdentity.ExternalReceiptToken], cancellationToken))
+                : null);
     }
+}
+
+internal static class ImageSourceToolItem
+{
+    public static ImageIntakeSourceToolItem? From(ImageIntakeSource? source, bool includeChatRegistrations = false) =>
+        source is null
+            ? null
+            : new(
+                source.ChatName,
+                source.Senders,
+                [.. source.Contacts.Select(contact => new ImageIntakeSourceToolContact(
+                    contact.OrganizationId,
+                    contact.Name,
+                    OperatorLabels.Contacts.Type(contact.Role)))],
+                [.. source.SuggestedPrincipals.Select(principal => new ImageIntakeToolPrincipal(principal.Id, principal.Code))])
+            {
+                ChatRegistrations = includeChatRegistrations ? source.ChatRegistrations : null,
+                RegistrationMessages = includeChatRegistrations
+                    ? [.. source.RegistrationMessages.Select(message =>
+                        new ImageIntakeChatRegistrationMessageToolItem(
+                            message.MessageId,
+                            message.TimestampUtc,
+                            message.Sender,
+                            message.Text,
+                            message.Registrations))]
+                    : null
+            };
 }

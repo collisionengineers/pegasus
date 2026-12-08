@@ -555,6 +555,9 @@ public sealed class AiJobTests
                     3)
                 : null);
 
+        public Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyDictionary<Guid, Guid?>> GetAssignedEngineersAsync(
             IReadOnlyCollection<Guid> caseIds,
             CancellationToken cancellationToken) =>

@@ -244,6 +244,69 @@ public sealed class CaseListPersistenceTests
         Assert.Equal(0, Cell(result, triageRow, "activity.emails_sent"));
     }
 
+    [Fact]
+    public async Task PairedStandaloneAuditReturnsTwoAuditRowsWithDistinctFiguresAndApReference()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        Guid paired;
+        await using (var context = await database.CreateContextAsync())
+        {
+            var principal = await SeededPrincipals.QdosAsync(context);
+            var sender = await AddStaffAsync(context, "paired-audit-sender");
+            paired = AddCase(context, principal, 9, "audit", Received, auditReference: true);
+            var secondAudit = AddAuditWork(context, paired, Received.AddDays(2));
+            context.AddRange(
+                CaseData(paired, "SL16 UPK"),
+                CaseData(secondAudit, "SL16 UPK"),
+                Field(paired, AssessmentVocabulary.OriginalReportAssessor, "Connexus Assessors"),
+                Field(paired, AssessmentVocabulary.OriginalReportOutcome, "total_loss"),
+                Field(paired, AssessmentVocabulary.Outcome, "repairable"),
+                Field(secondAudit, AssessmentVocabulary.Outcome, "total_loss"));
+            var primaryReport = Report(context, paired, paired, Received.AddDays(1), "{\"agreedFee\":150.00}");
+            var secondReport = Report(context, paired, secondAudit, Received.AddDays(3), "{\"agreedFee\":90.00}");
+            context.Add(Send(secondReport, sender, Received.AddDays(4), alsoCarries: primaryReport));
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var list = new GetCaseList(
+            scope.ServiceProvider.GetRequiredService<ICaseListQueries>(),
+            scope.ServiceProvider.GetRequiredService<IStaffAccountQueries>());
+        var result = await list.ExecuteAsync(
+            new(
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
+                null,
+                null,
+                IncludeTriage: false,
+                CaseListColumns.All.Select(column => column.Key).ToArray()),
+            CancellationToken.None);
+
+        var rows = result.Rows.Where(row => row.Record.CaseId == paired).ToList();
+        Assert.Equal(2, rows.Count);
+        var primary = rows[0];
+        var second = rows[1];
+
+        Assert.True(primary.IsCaseRow);
+        Assert.Equal("a.QDOS31009", Cell(result, primary, "case.reference"));
+        Assert.Equal(CaseListPolicy.NotApplicable, Cell(result, primary, "case.audit_reference"));
+        Assert.Equal("Repairable", Cell(result, primary, "outcome"));
+        Assert.Equal(150.00m, Cell(result, primary, "agreed_fee"));
+        Assert.Equal("Connexus Assessors", Cell(result, primary, "original.firm"));
+        Assert.Equal("Total loss", Cell(result, primary, "original.outcome"));
+        Assert.Equal(CaseListPolicy.Differs, Cell(result, primary, "original.agrees"));
+        Assert.Equal(1, Cell(result, primary, "activity.emails_sent"));
+
+        Assert.False(second.IsCaseRow);
+        Assert.Equal("a.QDOS31009", Cell(result, second, "case.reference"));
+        Assert.Equal("ap.QDOS31009", Cell(result, second, "case.audit_reference"));
+        Assert.Equal("Total loss", Cell(result, second, "outcome"));
+        Assert.Equal(90.00m, Cell(result, second, "agreed_fee"));
+        Assert.Equal(AssessmentReportWording.CompanyName, Cell(result, second, "original.firm"));
+        Assert.Equal("Repairable", Cell(result, second, "original.outcome"));
+        Assert.Equal(CaseListPolicy.Differs, Cell(result, second, "original.agrees"));
+        Assert.Equal(CaseListPolicy.NotApplicable, Cell(result, second, "activity.emails_sent"));
+    }
+
     /// <summary>
     /// A report counts once, at its first send, and every later send of
     /// it is a re-send. Its Agreed fee is the one frozen in the report that
@@ -447,7 +510,7 @@ public sealed class CaseListPersistenceTests
             Year = 2031,
             Sequence = sequence,
             Reference = reference,
-            AuditReference = auditReference ? $"a.{reference}" : null,
+            AuditReference = auditReference ? CaseReferenceFormat.AuditReport(reference) : null,
             Type = type,
             InitialState = type == "triage" ? null : "Review",
             CustodyState = "Confirmed",

@@ -8,6 +8,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure;
@@ -747,6 +748,28 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         }
         Assert.False(engineers.ContainsKey(unknownCaseId));
         Assert.Empty(await harness.Store.GetAssignedEngineersAsync([], default));
+    }
+
+    [Fact]
+    public async Task ManyWorkflowsUseOneStatementAndEmptyUsesNone()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var counter = new SqlStatementCounter();
+        var store = new EfCaseWorkflowStore(
+            new PooledDbContextFactory<PegasusDbContext>(new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(harness.ConnectionString).AddInterceptors(counter).Options),
+            harness.TimeProvider);
+        counter.Reset();
+        Assert.Empty(await store.GetManyAsync([], default));
+        Assert.Equal(0, counter.Count);
+        counter.Reset();
+        var one = await store.GetManyAsync([harness.CaseId], default);
+        Assert.Single(one);
+        Assert.Equal(1, counter.Count);
+        counter.Reset();
+        var many = await store.GetManyAsync([harness.CaseId, harness.SecondCaseId, harness.NotReadyCaseId, Guid.NewGuid()], default);
+        Assert.Equal(3, many.Count);
+        Assert.Equal(1, counter.Count);
     }
 
     [Fact]
@@ -1689,6 +1712,87 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(CaseLifecycleState.ReportSent, firstPersisted?.State);
         Assert.Equal(linked.Version, firstPersisted?.Version);
         Assert.Equal(retained.EvidenceId, firstPersisted?.ReportSentEvidence?.EvidenceId);
+    }
+
+    [Fact]
+    public async Task UnlinkingReportEvidenceReconsidersMileageAndStalesTheReport()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var now = harness.TimeProvider.GetUtcNow();
+        var evidenceId = Guid.NewGuid();
+        var generationId = Guid.NewGuid();
+        var lateId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var evidence = new CaseReportSentEvidenceEntity
+            {
+                Id = evidenceId, CaseId = harness.CaseId, MailboxIdentity = "fixture", SentFolderIdentity = "sent",
+                ImmutableItemIdentity = "unlink-mileage", InternetMessageIdentity = "unlink-mileage@test.invalid",
+                ConversationIdentity = "conversation", ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "unlink-mileage",
+                SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64), SentAtUtc = now,
+                DiscoveredAtUtc = now, DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
+                RetentionOperationKey = "unlink-mileage", RetentionRequestHash = new string('C', 64)
+            };
+            context.Add(evidence);
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.State = nameof(CaseLifecycleState.ReportPreparation);
+            workflow.ReportSentEvidenceId = evidenceId;
+            context.Add(new CaseReportGenerationEntity
+            {
+                Id = generationId, CaseId = harness.CaseId, WorkId = harness.CaseId, CaseVersion = 0,
+                SnapshotHash = new string('D', 64), SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, "unlink-mileage"),
+                TemplateVersion = "assessment-report/v1", RendererVersion = "renderer/v1",
+                State = nameof(CaseReportGenerationState.Confirmed), GeneratedAtUtc = now, Version = 1
+            });
+            foreach (var (name, type, value) in new[]
+            {
+                (CaseDataFieldNames.VehicleRegistration, CaseDataCodes.Text, "AB12CDE"),
+                (CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, "40000"),
+                (CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, "miles")
+            })
+            {
+                context.CaseDataFields.Add(new CaseDataFieldEntity
+                {
+                    WorkId = harness.CaseId, FieldName = name, ValueKind = CaseDataCodes.Fact, ValueType = type,
+                    Value = value, SourceKind = CaseDataCodes.VehicleLookup, SourceIdentity = "earlier-estimate",
+                    SourceLabel = "lookup", PolicyKey = "lookup", PolicyVersion = 1
+                });
+            }
+            var firstId = Guid.NewGuid();
+            context.WorkMileageCandidates.Add(new WorkMileageCandidateEntity
+            {
+                Id = firstId, WorkId = harness.CaseId, SourceKind = "MotEstimate", Rank = 5,
+                SourceIdentity = "earlier-estimate", DataSourceKind = CaseDataCodes.VehicleLookup,
+                DataSourceLabel = "lookup", Occurrence = "lookup", Value = 40000, Unit = "Miles",
+                ObservedAtUtc = now.AddDays(-1), Qualifier = "Reading", Registration = "AB12CDE",
+                PolicyKey = "lookup", PolicyVersion = 1
+            });
+            context.WorkMileageCandidates.Add(new WorkMileageCandidateEntity
+            {
+                Id = lateId, WorkId = harness.CaseId, SourceKind = "Document", Rank = 2,
+                SourceIdentity = "later-report", DataSourceKind = CaseDataCodes.IntakeEvidence,
+                DataSourceLabel = "report", Occurrence = "reader", Value = 50000, Unit = "Miles",
+                ObservedAtUtc = now, Qualifier = "Reading", PolicyKey = "reader", PolicyVersion = 1
+            });
+            context.WorkMileageDecisions.AddRange(
+                new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = firstId, Sequence = 1,
+                    CheckOutcome = "Passed", Decision = "Standing", DecidedAtUtc = now },
+                new WorkMileageDecisionEntity { Id = Guid.NewGuid(), CandidateId = lateId, Sequence = 1,
+                    CheckOutcome = "Passed", Decision = "RecordedAfterReportSent", DecidedAtUtc = now });
+            await context.SaveChangesAsync();
+        }
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var lease = await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "unlink-mileage-lease"), default);
+        await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
+            new(harness.CaseId, 0, actor, "unlink-mileage", "Wrong report evidence", lease.Token, evidenceId), default);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var fields = await after.CaseDataFields.Where(item => item.WorkId == harness.CaseId).ToListAsync();
+        Assert.Equal("50000", CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage));
+        var latest = await after.WorkMileageDecisions.Where(item => item.CandidateId == lateId)
+            .OrderByDescending(item => item.Sequence).FirstAsync();
+        Assert.Equal("Standing", latest.Decision);
+        Assert.Equal(nameof(CaseReportGenerationState.Stale),
+            (await after.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
     }
 
     [Fact]
@@ -3727,6 +3831,23 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             snapshot.ClaimSourceOverrideContactName = "Replacement contact";
             snapshot.ClaimSourceOverrideContactTelephone = "0113 999 0028";
             snapshot.ClaimSourceOverrideContactEmailAddress = "replacement-contact@example.test";
+            var mileageUnitRows = await context.Set<CaseDataFieldEntity>()
+                .Where(item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.VehicleMileageUnit)
+                .ToListAsync();
+            context.RemoveRange(mileageUnitRows);
+            context.Set<CaseDataFieldEntity>().Add(new()
+            {
+                WorkId = harness.CaseId,
+                FieldName = CaseDataFieldNames.VehicleMileageUnit,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = "Miles",
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "replacement-unit-source",
+                SourceLabel = "instructions.pdf",
+                PolicyKey = "instruction-reader",
+                PolicyVersion = 1
+            });
             context.CaseDueWork.Add(new CaseDueWorkEntity
             {
                 CaseId = harness.CaseId,
@@ -3762,6 +3883,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         {
             var snapshot = await context.CaseDataSnapshots.SingleAsync(
                 item => item.WorkId == replacement.Identity.CaseId);
+            var copiedMileageUnit = await context.Set<CaseDataFieldEntity>().SingleAsync(item => item.WorkId == replacement.Identity.CaseId
+                && item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
             var dueWork = await context.CaseDueWork.SingleAsync(
                 item => item.CaseId == replacement.Identity.CaseId);
             Assert.Equal("Replacement contact", snapshot.ClaimSourceOverrideContactName);
@@ -3769,6 +3892,9 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             Assert.Equal("replacement-contact@example.test", snapshot.ClaimSourceOverrideContactEmailAddress);
             Assert.Equal(manualDueBy, dueWork.DueBy);
             Assert.True(dueWork.DueBySetByStaff);
+            Assert.Equal("miles", copiedMileageUnit.Value);
+            Assert.Equal("replacement-unit-source", copiedMileageUnit.SourceIdentity);
+            Assert.Equal(CaseDataCodes.IntakeEvidence, copiedMileageUnit.SourceKind);
         }
 
         var replacementLease = await harness.Store.ClaimAsync(

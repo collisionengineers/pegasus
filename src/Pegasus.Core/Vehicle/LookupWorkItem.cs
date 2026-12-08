@@ -1,3 +1,4 @@
+using MotMileageEstimate = CollisionEngineers.MotMileage.MotMileageEstimate;
 namespace Pegasus.Core.Vehicle;
 
 public enum VehicleLookupWorkState
@@ -35,9 +36,9 @@ public sealed record VehicleLookupProcessedOutcome(
         ArgumentNullException.ThrowIfNull(result);
         return new(
             result,
-            VehicleMileagePolicy.Calculate(result.MotTests),
+            MotMileagePackage.Calculate(result.MotTests),
             result.HasEvidence
-                ? MotMileageEstimationPolicy.Estimate(
+                ? MotMileagePackage.Estimate(
                     result.MotTests,
                     DateOnly.FromDateTime(result.RetrievedAtUtc.UtcDateTime),
                     result.FirstRegisteredOn)

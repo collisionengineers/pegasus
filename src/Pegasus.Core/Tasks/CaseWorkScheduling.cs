@@ -30,6 +30,14 @@ public sealed record CaseDueWork(
     string? MostRecentNote,
     long Version);
 
+/// <summary>
+/// One manual chase of a Case's due work. <paramref name="WhatsAppMessageId"/>
+/// names the WhatsApp message the chase was made from, when it was: the chase
+/// is then kept on that message's standing link to the Case in the same
+/// transaction as the chase itself, so a link that ended before the write
+/// refuses the chase and nothing unassociated survives. Null for every other
+/// channel; left out of the request's hash so existing replays still match.
+/// </summary>
 public sealed record ManualChaseRecord(
     Guid CaseId,
     long ExpectedCaseVersion,
@@ -40,7 +48,9 @@ public sealed record ManualChaseRecord(
     string TargetPartyOrAddress,
     DateTimeOffset AttemptedAtUtc,
     string Outcome,
-    string? Note = null);
+    string? Note = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Guid? WhatsAppMessageId = null);
 
 public interface ICaseDueWorkQueries
 {

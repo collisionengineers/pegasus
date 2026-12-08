@@ -74,7 +74,12 @@ public sealed class RecordedOriginalReportReading(
             Printed(First(rows, ThirdPartyReportFields.Outcome)),
             Printed(First(rows, ThirdPartyReportFields.Repairability)),
             InstructionFieldEngine.ParseMileage(Usable(mileage)),
-            OriginalReportPrefillPolicy.MileageUnit(Usable(mileageUnit), mileageUnit?.Disposition, mileage?.Unit));
+            OriginalReportPrefillPolicy.MileageUnit(Usable(mileageUnit), mileageUnit?.Disposition, mileage?.Unit),
+            Usable(First(rows, ThirdPartyReportFields.Registration)),
+            mileage?.ReaderVersion,
+            mileage?.RawValue,
+            InstructionFieldEngine.ParseMileage(mileage?.NormalizedValue),
+            mileage?.Disposition == SourceCandidateDisposition.Ambiguous);
     }
 
     private static RetainedInstructionCandidate? First(

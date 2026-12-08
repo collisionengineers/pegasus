@@ -143,11 +143,13 @@ internal static class AutomationToolScopes
             "pegasus_whatsapp_chat_get",
             "pegasus_whatsapp_message_list",
             "pegasus_whatsapp_message_window",
+            "pegasus_whatsapp_reader_comparison",
             "pegasus_whatsapp_search",
             "pegasus_whatsapp_media_download",
             "pegasus_whatsapp_link_case",
             "pegasus_whatsapp_unlink_case",
-            "pegasus_whatsapp_mark_no_case"
+            "pegasus_whatsapp_mark_no_case",
+            "pegasus_classifier_run_record"
         ])
     ];
 
@@ -172,6 +174,17 @@ internal static class AutomationToolScopes
         ToolScopes.TryGetValue(toolName, out var bits) && BitOperations.PopCount((uint)bits) == 1
             ? AutomationMcp.Scopes[BitOperations.TrailingZeroCount(bits)]
             : throw new InvalidOperationException($"No single scope is declared for the tool '{toolName}'.");
+
+    /// <summary>
+    /// Every scope the table declares for the tool, in row order: one for most
+    /// tools; several for the classifier's run record, which the mail and the
+    /// WhatsApp classifier each record from their own scope and a token may
+    /// hold by either. A tool the table does not declare is not a tool.
+    /// </summary>
+    internal static IReadOnlyList<string> ScopesOf(string toolName) =>
+        ToolScopes.TryGetValue(toolName, out var bits)
+            ? [.. AutomationMcp.Scopes.Where((_, index) => (bits & (1 << index)) != 0)]
+            : throw new InvalidOperationException($"No scope is declared for the tool '{toolName}'.");
 
     /// <summary>The record kind's scope, when the tool's row lists it.</summary>
     internal static string RequiredScope(string toolName, string recordScope) =>

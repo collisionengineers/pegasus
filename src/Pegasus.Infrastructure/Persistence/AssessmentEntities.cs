@@ -171,6 +171,13 @@ internal sealed class CaseValuationEntity
     public long? Mileage { get; set; }
     public decimal? RetailValue { get; set; }
     public decimal? TradeValue { get; set; }
+
+    // The answered guide ask (GuideValuationFetchEntity) whose figures this
+    // card holds: set when the card's figures are written from, or returned
+    // as, that answer. Null for a card typed by hand, edited after its fetch,
+    // or recorded before the ledger kept its answers. No foreign key: an answered
+    // key is taken over by its next ask, never removed.
+    public Guid? PricedAtFetchId { get; set; }
     public required string RecordedBy { get; set; }
     public DateTimeOffset RecordedAtUtc { get; set; }
     public string? LastEditedBy { get; set; }

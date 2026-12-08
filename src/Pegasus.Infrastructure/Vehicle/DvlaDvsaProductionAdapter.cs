@@ -371,6 +371,38 @@ internal sealed class DvlaDvsaProductionAdapter(
             : null;
     }
 
+    /// <summary>
+    /// The instant a DVSA time carries, in UTC; null for a plain date. The same
+    /// rule as the shared DVSA client's <c>ProviderHttpHelpers.ParseDateAndInstant</c>
+    /// (internal to <c>CollisionEngineers.VehicleLookup.DvlaDvsa</c>, which
+    /// Pegasus does not reference): a plain date has no instant; anything
+    /// else that parses as a time, a <c>T</c> in either case or a space
+    /// included, is one.
+    /// </summary>
+    private static DateTimeOffset? ParseProviderInstant(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        if (!trimmed.Contains('T', StringComparison.OrdinalIgnoreCase)
+            && !trimmed.Contains(' ', StringComparison.Ordinal)
+            && DateOnly.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        {
+            return null;
+        }
+
+        return DateTimeOffset.TryParse(
+            trimmed,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+            out var instant)
+            ? instant.ToUniversalTime()
+            : null;
+    }
+
     private static MotTestObservation? ParseMot(JsonElement value)
     {
         if (ParseProviderDate(Text(value, "completedDate")) is not { } date
@@ -381,13 +413,22 @@ internal sealed class DvlaDvsaProductionAdapter(
         var expiry = ParseProviderDate(Text(value, "expiryDate"));
         // DVSA writes a placeholder 0 on an odometer it did not read, so only a
         // value it read, in a unit we know, is a reading. The test stands.
-        var resultType = Text(value, "odometerResultType")?.Trim();
-        var unit = string.IsNullOrEmpty(resultType)
-            || string.Equals(resultType, "READ", StringComparison.OrdinalIgnoreCase)
-                ? ParseMileageUnit(Text(value, "odometerUnit"))
-                : null;
+        var resultType = Text(value, "odometerResultType")?.Trim().ToUpperInvariant() switch
+        {
+            null or "" => (CollisionEngineers.VehicleLookup.MotOdometerResultType?)null,
+            "READ" or "OK" => CollisionEngineers.VehicleLookup.MotOdometerResultType.Read,
+            "UNREADABLE" => CollisionEngineers.VehicleLookup.MotOdometerResultType.Unreadable,
+            "NO_ODOMETER" or "NOT_READ" => CollisionEngineers.VehicleLookup.MotOdometerResultType.NoOdometer,
+            _ => CollisionEngineers.VehicleLookup.MotOdometerResultType.Unknown
+        };
+        var unit = resultType is null or CollisionEngineers.VehicleLookup.MotOdometerResultType.Read
+            ? ParseMileageUnit(Text(value, "odometerUnit")) : null;
         var mileage = unit is null ? null : LongNumber(value, "odometerValue");
-        return new(date, Text(value, "testResult")!, expiry, mileage, mileage is null ? null : unit);
+        return new(date, Text(value, "testResult")!, expiry, mileage, mileage is null ? null : unit)
+        {
+            CompletedAtUtc = ParseProviderInstant(Text(value, "completedDate")),
+            OdometerResultType = resultType
+        };
     }
 
     private static VehicleMileageUnit? ParseMileageUnit(string? value) =>

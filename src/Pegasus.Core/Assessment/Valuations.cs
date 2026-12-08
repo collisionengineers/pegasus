@@ -13,6 +13,15 @@ public enum ValuationSource
     Brego,
     SuperCap,
     Cap,
+    /// <summary>
+    /// Market research typed on the Case: the Manual side of the Valuation
+    /// section's market research card (operator, 5 December 2026: "if the
+    /// user enters a market research value here that goes in the engineers
+    /// value (with any deductions or additions etc)"). Retail only, as all
+    /// market research is; never fetched and never written by the AI job or
+    /// Pegasus Desktop, which record <see cref="AiMarketResearch"/>.
+    /// </summary>
+    ManualMarketResearch,
 }
 
 /// <summary>
@@ -41,6 +50,18 @@ public static class ValuationSources
     /// is the one.
     /// </summary>
     public static bool IsValuedTodayOnly(ValuationSource source) => source == ValuationSource.Cap;
+
+    /// <summary>Market research, from the AI or typed by staff: retail only, with no Trade.</summary>
+    public static bool IsMarketResearch(ValuationSource source) =>
+        source is ValuationSource.AiMarketResearch or ValuationSource.ManualMarketResearch;
+
+    /// <summary>
+    /// The cards staff type on the Case and the Case save records: the guide
+    /// cards and typed market research. A card typed in a save may be that
+    /// save's basis.
+    /// </summary>
+    public static bool IsTypedCard(ValuationSource source) =>
+        IsGuide(source) || source == ValuationSource.ManualMarketResearch;
 }
 
 /// <summary>
@@ -57,8 +78,11 @@ public static class ValuationSources
 /// A guide source's card holds whatever staff entered or Get valuation brought
 /// back, so any of its mileage, retail, trade and guide month may be absent
 /// (operator, 23 September 2026); an Engineer's Value row always carries its
-/// retail and trade, and an AI market research row its retail alone
-/// (operator, 21 October 2026).
+/// retail and trade, and a market research row (AI or typed) its retail alone
+/// (operator, 21 October 2026). <paramref name="PricedAtFetchId"/> is carried
+/// only into a save: the answered guide ask the figures were fetched by (what
+/// Get valuation returned with them), which the save stores on the card; it is
+/// never read back from a card and is not part of its history.
 /// </summary>
 public sealed record ValuationDetails(
     ValuationSource Source,
@@ -67,7 +91,8 @@ public sealed record ValuationDetails(
     long? Mileage,
     decimal? RetailValue,
     decimal? TradeValue,
-    DateOnly? GuideMonth = null);
+    DateOnly? GuideMonth = null,
+    [property: System.Text.Json.Serialization.JsonIgnore] Guid? PricedAtFetchId = null);
 
 public sealed record CaseValuation(
     Guid ValuationId,
@@ -90,6 +115,7 @@ public static class ValuationPolicy
         ValuationSource.Cazana => "Cazana",
         ValuationSource.EngineersValue => "Engineer's Value",
         ValuationSource.AiMarketResearch => "AI market research",
+        ValuationSource.ManualMarketResearch => "Market research",
         ValuationSource.Brego => "Brego",
         ValuationSource.SuperCap => "Super CAP",
         ValuationSource.Cap => "CAP",
@@ -107,7 +133,7 @@ public static class ValuationPolicy
     public static IReadOnlyDictionary<string, string?> ReportValues(
         ValuationSource source, decimal? retail, decimal? trade)
     {
-        var marketResearch = source == ValuationSource.AiMarketResearch;
+        var marketResearch = ValuationSources.IsMarketResearch(source);
         return new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             [AssessmentVocabulary.ValueRetail] = AssessmentPolicy.NormalizeDerivedField(
@@ -155,7 +181,7 @@ public static class ValuationPolicy
                 "An Engineer's Value carries its retail and trade values.",
                 nameof(details));
         }
-        if (details.Source == ValuationSource.AiMarketResearch && details.RetailValue is null)
+        if (ValuationSources.IsMarketResearch(details.Source) && details.RetailValue is null)
         {
             throw new ArgumentException(
                 "A market research valuation carries its retail value.",
@@ -176,24 +202,20 @@ public static class ValuationPolicy
     /// Glass's, Brego, Super CAP, CAP and Cazana guides by hand (v28 P8 and
     /// P13, 18 September 2026), including the two Get valuation can fetch:
     /// (Glass's; Cazana): a fetched figure and a typed
-    /// one are the same record. AI market research
-    /// is written only by a research result from the AI job list or a
-    /// submission from Pegasus Desktop, so staff never type it.
+    /// one are the same record. Market research typed on the Case, the
+    /// market research card's Manual side, is its own source. AI market
+    /// research is written only by a research result from the AI job list or
+    /// a submission from Pegasus Desktop, so staff never type it.
     /// </summary>
     public static bool IsManuallyRecordable(ValuationSource source) =>
-        source is ValuationSource.Glasses
-            or ValuationSource.Brego
-            or ValuationSource.SuperCap
-            or ValuationSource.Cap
-            or ValuationSource.Cazana
-            or ValuationSource.EngineersValue;
+        ValuationSources.IsTypedCard(source) || source == ValuationSource.EngineersValue;
 
     /// <summary>
     /// One guide source's card as the Case save records it (23 September
     /// 2026: the source cards have no Save of their own), with whatever of
-    /// its boxes were entered. The Engineer's Value is a box of its own on
-    /// Valuation and AI market research is the automation's, so neither is a
-    /// guide card.
+    /// its boxes were entered, typed market research included. The Engineer's
+    /// Value is a box of its own on Valuation and AI market research is the
+    /// automation's, so neither is recorded this way.
     /// </summary>
     public static ValuationDetails ValidateGuideEntry(ActionActor actor, ValuationDetails details)
     {
@@ -204,6 +226,13 @@ public static class ValuationPolicy
         {
             throw new InvalidOperationException(
                 "The Engineer's Value is entered on the Valuation section, not recorded as a guide card.");
+        }
+        // Research is retail only, everywhere (findings and settlement): a
+        // typed research card keeps its retail alone, and with no guide month
+        // it is the one typed card a retyped figure replaces.
+        if (details.Source == ValuationSource.ManualMarketResearch)
+        {
+            details = details with { TradeValue = null, GuideMonth = null };
         }
         RequireActor(actor, details);
         return ValidateDetails(details);

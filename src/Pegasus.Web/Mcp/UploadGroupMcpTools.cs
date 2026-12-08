@@ -87,7 +87,7 @@ internal sealed class UploadGroupMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one stored upload as its page reads it: each file's queue status, receipt and outcome; whether every file may now be attached to one Case (canAttach), with the receipt versions attach takes and the Cases the files share as destinations, or with a query, those the search finds; and whether the upload may be discarded (canDiscard), with the receipt versions discard takes.")]
+    [Description("Gets one stored upload as its page reads it: each file's queue status, receipt and outcome; whether every file is terminal with at least one completed file ready to attach to one Case (canAttach), with the completed receipt versions attach takes and the Cases those files share as destinations, or with a query, those the search finds; and whether the upload may be discarded (canDiscard), with the completed receipt versions discard takes.")]
     public async Task<UploadGroupToolDetail> GetAsync(
         [Description(GroupIdDescription)] Guid groupId,
         [Description("Optional search text over reference, registration, claimant and claim number for the Cases every open file may join; omit it for the suggested Cases.")] string? query = null,
@@ -112,7 +112,7 @@ internal sealed class UploadGroupMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("The one submission decision on a stored upload, as on its page. attach adds every file to one Case or Triage Case: caseId and expectedCaseVersion from pegasus_upload_group_get destinations, and receiptVersions, every file's receipt with the version attachVersions gives; refused unless canAttach. leave leaves the matched Cases undecided, so the images register as a Vehicle images record. discard retains the upload but discards it as a terminal decision: expectedGroupVersion and receiptVersions from discardVersions; refused unless canDiscard. Requires a mcp:-prefixed operation key; an attach sent again under it carries on from the files it already added.")]
+    [Description("The one submission decision on a stored upload, as on its page. attach adds every completed file to one Case or Triage Case (leaving any terminally failed original unlinked): caseId and expectedCaseVersion from pegasus_upload_group_get destinations, and receiptVersions, every completed file's receipt with the version attachVersions gives; refused unless canAttach. leave leaves the matched Cases undecided, so the images register as a Vehicle images record. discard retains the upload and closes the whole group including any failed file as a terminal decision: expectedGroupVersion and receiptVersions from discardVersions; refused unless canDiscard. Requires a mcp:-prefixed operation key; an attach sent again under it carries on from the files it already added.")]
     public async Task<UploadGroupActionToolResult> ActAsync(
         [Description(GroupIdDescription)] Guid groupId,
         [Description("attach, leave or discard.")] string action,
@@ -120,7 +120,7 @@ internal sealed class UploadGroupMcpTools(
         [Description("attach only: the Case or Triage Case identifier.")] Guid? caseId = null,
         [Description("attach only: the destination's version from pegasus_upload_group_get.")] long? expectedCaseVersion = null,
         [Description("discard only: the upload's version from pegasus_upload_group_get.")] long? expectedGroupVersion = null,
-        [Description("attach and discard: every file's receipt with its reviewed version, from attachVersions or discardVersions.")] IReadOnlyList<UploadGroupToolReceiptVersion>? receiptVersions = null,
+        [Description("attach and discard: every completed file's receipt with its reviewed version, from attachVersions or discardVersions.")] IReadOnlyList<UploadGroupToolReceiptVersion>? receiptVersions = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(

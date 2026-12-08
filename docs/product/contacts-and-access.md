@@ -53,7 +53,8 @@ on the parties copied onto their Cases.
   its Contact: Allow audit reports (every Claim Source until changed), Do not
   produce an audit on Total loss, or Do not produce an audit report. It
   limits Create audit on the Inspection + Audit Cases that name the Claim
-  Source ([cases](cases.md#create-audit)). No other type holds it.
+  Source ([cases](cases.md#create-audit)), never on standalone Audit Cases.
+  No other type holds it.
 - A contact holds no contact person: it is not on contacts, the Contacts list
   or page, the reference-data loader's files or `pegasus_directory_search`.
   The contact name on a Case's Claim source card is the Case's own
@@ -138,7 +139,9 @@ on the parties copied onto their Cases.
   becoming the Principal. A Repairer may hold the vehicle and supply
   evidence. The Image Source is whoever actually supplied the images. One
   organisation may play several of these parts on one Case, and different
-  parts on different Cases.
+  parts on different Cases. A Vehicle images record made from a chat shows
+  its Image Source ([image-intake](image-intake.md#image-intake-records));
+  no Case field holds one.
 - The sender's identity alone never settles who the Principal is
   ([principals](principals.md)).
 - The reusable directory record is separate from the party copy, roles and
@@ -202,13 +205,20 @@ Its Repairer is, in order:
 - The Case may override the chosen source's telephone and e-mail for that
   Case alone; the override wins per field, and changing or clearing the
   chosen source clears it.
+- A Claim Source's directory address is offered under a Case's Inspect at only
+  when that contact's confirmed WhatsApp chat supplied Vehicle images that
+  completed a merge into the Case ([case-workspace](case-workspace.md#inspection-details));
+  setting a Claim Source on a Case does not add its address to Inspect at.
 
 ### Repairer on a Case
 
 - A Case records its own repairer name and address as ordinary Case facts
   with their provenance.
 - Staff may link the Case to an active Repairer. Linking copies the
-  Repairer's identity, version, name and address onto the Case.
+  Repairer's identity, version, name and address onto the Case. So does the
+  fill from a WhatsApp chat's confirmed Repairer contact
+  ([whatsapp](whatsapp.md#parties-from-a-chat)), which copies the contact's
+  address with its postcode as the contact holds them.
 - While a Repairer is linked, its name and address boxes stay editable, and
   what staff type is saved as the Case's own. A save keeps the link the Case
   holds without copying from the directory again, even when that Repairer is

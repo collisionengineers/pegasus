@@ -14,15 +14,17 @@ public static class WhatsAppLinkStates
 /// <summary>
 /// What a link suggestion rests on, strongest first: a phone number that is
 /// the contact's own, group members the contact's confirmed chat also has, a
-/// chat named as the contact. A link staff made themselves is <c>staff</c>. A
-/// link loaded from the audit of the old system is <c>audit</c> and its summary
-/// says what the audit found: <c>contact_details</c> or <c>mail</c> rank with a
-/// phone number, <c>messages</c> next, <c>name_only</c> with a name.
+/// direct chat's verified business name or a chat named as the contact. A link
+/// staff made themselves is <c>staff</c>. A link loaded from the audit of the
+/// old system is <c>audit</c> and its summary says what the audit found:
+/// <c>contact_details</c> or <c>mail</c> rank with a phone number,
+/// <c>messages</c> next, <c>name_only</c> with a name.
 /// </summary>
 public static class WhatsAppLinkEvidence
 {
     public const string Phone = "phone";
     public const string SharedMembers = "shared_members";
+    public const string VerifiedBusinessName = "verified_business_name";
     public const string Name = "name";
     public const string Staff = "staff";
     public const string Audit = "audit";
@@ -32,7 +34,7 @@ public static class WhatsAppLinkEvidence
     {
         Phone => 0,
         SharedMembers => 1,
-        Name => 2,
+        VerifiedBusinessName or Name => 2,
         Audit => summary switch
         {
             "audit=contact_details" or "audit=mail" => 0,
@@ -42,15 +44,37 @@ public static class WhatsAppLinkEvidence
         },
         _ => 3
     };
+
+    /// <summary>
+    /// The display order for the <c>/WhatsApp</c> Suggested links view (v63 G):
+    /// live evidence first (phone, shared members, verified business name / chat
+    /// name), then audit evidence (contact details/mail, messages, name
+    /// only/other). Existing suggestion matching and per-contact ordering keep
+    /// <see cref="Rank"/>.
+    /// </summary>
+    public static int ViewRank(string kind, string? summary = null) => kind switch
+    {
+        Phone => 0,
+        SharedMembers => 1,
+        VerifiedBusinessName or Name => 2,
+        Audit => summary switch
+        {
+            "audit=contact_details" or "audit=mail" => 3,
+            "audit=messages" => 4,
+            _ => 5
+        },
+        _ => 6
+    };
 }
 
-/// <summary>What the matcher reads of one chat: the phone numbers its other side has.</summary>
+/// <summary>What the matcher reads of one chat: its phone numbers, display name and direct-chat verified business name.</summary>
 public sealed record WhatsAppChatFacts(
     Guid ChatId,
     string DisplayName,
     bool IsGroup,
     string? CounterpartyPhone,
-    IReadOnlyList<string> MemberPhones);
+    IReadOnlyList<string> MemberPhones,
+    string? VerifiedBusinessName = null);
 
 /// <summary>What the matcher reads of one active contact.</summary>
 public sealed record WhatsAppContactFacts(
@@ -137,10 +161,12 @@ public static class WhatsAppContactMatcher
                 found[contact.OrganizationId] = new(chat.ChatId, contact.OrganizationId, kind, summary);
             }
 
+            var phoneMatchedIds = new HashSet<Guid>();
             foreach (var phone in phones)
             {
                 foreach (var contact in contactsByPhone[phone])
                 {
+                    phoneMatchedIds.Add(contact.OrganizationId);
                     Offer(contact, WhatsAppLinkEvidence.Phone, $"phone={phone}");
                 }
             }
@@ -158,14 +184,50 @@ public static class WhatsAppContactMatcher
                 }
             }
 
+            WhatsAppContactFacts? displayNameMatch = null;
+            string? displayNameKey = null;
             foreach (var chatKey in ChatNameKeys(chat.DisplayName))
             {
                 var named = contactsByNameKey[chatKey].ToList();
                 if (named.Count == 1)
                 {
-                    Offer(named[0], WhatsAppLinkEvidence.Name, $"name={chatKey}");
+                    displayNameMatch = named[0];
+                    displayNameKey = chatKey;
                     break;
                 }
+            }
+
+            // Direct chats only: exact normalised verified business name with one
+            // active contact match. Hold conflicts against phone or chat-name
+            // matches and hold group chats until their rules are decided.
+            var counterpartyPhone = WhatsAppIngestPolicy.NormalizePhone(chat.CounterpartyPhone);
+            var isOwnDirectChat = counterpartyPhone.Length > 0 && ownNumbers.IsCollisionEngineers(false, counterpartyPhone);
+            if (!chat.IsGroup && !isOwnDirectChat)
+            {
+                var verifiedKey = NameKey(chat.VerifiedBusinessName);
+                if (verifiedKey.Length >= MinimumNameKeyLength)
+                {
+                    var verifiedMatches = contactsByNameKey[verifiedKey].ToList();
+                    if (verifiedMatches.Count == 1)
+                    {
+                        var candidate = verifiedMatches[0];
+                        var conflictsWithPhone = phoneMatchedIds.Any(id => id != candidate.OrganizationId);
+                        var conflictsWithDisplayName = displayNameMatch is not null
+                            && displayNameMatch.OrganizationId != candidate.OrganizationId;
+                        if (!conflictsWithPhone && !conflictsWithDisplayName)
+                        {
+                            Offer(
+                                candidate,
+                                WhatsAppLinkEvidence.VerifiedBusinessName,
+                                $"verified_business_name={verifiedKey}");
+                        }
+                    }
+                }
+            }
+
+            if (displayNameMatch is not null)
+            {
+                Offer(displayNameMatch, WhatsAppLinkEvidence.Name, $"name={displayNameKey}");
             }
 
             var confirmedRoles = input.ConfirmedRolesByChat.TryGetValue(chat.ChatId, out var roles) ? roles : null;

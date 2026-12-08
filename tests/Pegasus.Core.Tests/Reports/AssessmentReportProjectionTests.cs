@@ -376,6 +376,29 @@ public sealed class AssessmentReportProjectionTests
         Assert.Equal("tbc", snapshot.Vehicle.MileageSource);
     }
 
+    [Fact]
+    public void LookupAndDocumentMileageUnitsPrintTheSameCanonicalSentence()
+    {
+        var input = ReadyInput();
+        var lookupSnapshot = AssessmentReportProjection.Project(input with
+        {
+            Assessment = input.Assessment with
+            {
+                CaseOwned = input.Assessment.CaseOwned with { MileageUnit = "Miles", MileageSource = "online_data" }
+            }
+        }).Snapshot!;
+        var documentSnapshot = AssessmentReportProjection.Project(input with
+        {
+            Assessment = input.Assessment with
+            {
+                CaseOwned = input.Assessment.CaseOwned with { MileageUnit = "miles", MileageSource = "principal" }
+            }
+        }).Snapshot!;
+
+        Assert.Equal("80,000 miles", lookupSnapshot.Vehicle.MileageDescription);
+        Assert.Equal(lookupSnapshot.Vehicle.MileageDescription, documentSnapshot.Vehicle.MileageDescription);
+    }
+
     /// <summary>
     /// "Engineer's Value applied." is what the Case save records when a
     /// calculated value is applied. It is a message for the screen, in neither
@@ -575,9 +598,8 @@ public sealed class AssessmentReportProjectionTests
     }
 
     /// <summary>
-    /// Every Case is an Image Based Assessment, so the report carries
-    /// Desktop Assessment whatever Inspect at holds, and prints that: a place,
-    /// or the words themselves.
+    /// The report prints what Inspect at holds, a place or the words
+    /// themselves, whatever the Desktop Assessment switch says.
     /// </summary>
     [Theory]
     [InlineData("Image Based Assessment")]
@@ -597,7 +619,6 @@ public sealed class AssessmentReportProjectionTests
         Assert.True(result.IsReady);
         var snapshot = result.Snapshot!;
         Assert.Equal("image_based", snapshot.AssessmentMethod);
-        Assert.True(snapshot.IsImageBased);
         Assert.Equal(inspectAt, snapshot.LocationAddress);
         Assert.Contains($"Vehicle located at: {inspectAt}.", AssessmentReportWording.Introduction(snapshot), StringComparison.Ordinal);
     }
@@ -967,26 +988,24 @@ public sealed class AssessmentReportProjectionTests
         Assert.Equal(includeUnrelatedDamage, snapshot.Content.IncludeUnrelatedDamage);
         Assert.False(snapshot.Content.IncludeValuationCommentary);
         Assert.Equal(discloseGuideSource, snapshot.PrintsGuideDisclosure);
-        // The court line and the statement are on with nothing recorded.
-        Assert.True(snapshot.Content.AddressToTheCourt);
+        // The report addressee and statement both start in their default state.
+        Assert.True(snapshot.ReportFaoTheCourt);
         Assert.True(snapshot.Content.IncludeStatementOfTruth);
     }
 
     /// <summary>
-    /// FAO The Court and Include statement of truth are on until the Case
-    /// records "false".
+    /// Include statement of truth is on until the Case records false.
     /// </summary>
     [Theory]
     [InlineData(null, true)]
     [InlineData("true", true)]
     [InlineData("false", false)]
-    public void TheCourtAndStatementSwitchesAreOnUntilRecordedOff(string? recorded, bool on)
+    public void TheStatementSwitchIsOnUntilRecordedOff(string? recorded, bool on)
     {
         var input = ReadyInput();
         var fields = input.Assessment.Fields.ToList();
         if (recorded is not null)
         {
-            fields.Add(Field(AssessmentVocabulary.ReportFaoTheCourt, recorded));
             fields.Add(Field(AssessmentVocabulary.ReportIncludeStatementOfTruth, recorded));
         }
 
@@ -995,8 +1014,32 @@ public sealed class AssessmentReportProjectionTests
             Assessment = input.Assessment with { Fields = fields },
         }).Snapshot!;
 
-        Assert.Equal(on, snapshot.Content.AddressToTheCourt);
         Assert.Equal(on, snapshot.Content.IncludeStatementOfTruth);
+    }
+
+    /// <summary>
+    /// Desktop Assessment is on until the Case records false, so a Case made
+    /// before the switch existed keeps the section (operator, 8 December 2026).
+    /// </summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void TheDesktopAssessmentSwitchIsOnUntilRecordedOff(string? recorded, bool on)
+    {
+        var input = ReadyInput();
+        var fields = input.Assessment.Fields.ToList();
+        if (recorded is not null)
+        {
+            fields.Add(Field(AssessmentVocabulary.ReportIncludeDesktopAssessment, recorded));
+        }
+
+        var snapshot = AssessmentReportProjection.Project(input with
+        {
+            Assessment = input.Assessment with { Fields = fields },
+        }).Snapshot!;
+
+        Assert.Equal(on, snapshot.Content.IncludeDesktopAssessment);
     }
 
     /// <summary>

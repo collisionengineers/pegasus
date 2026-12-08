@@ -115,7 +115,12 @@ workstation: `win-x64`/`efbundle.exe` on Windows, `linux-x64`/`efbundle` on
 Linux, with a manifest that matches. The Web deploys as that zip to the Linux
 App Service Web App (`DOTNETCORE|10.0`) and the Worker to its Flex Consumption
 Function App. No container image or registry is part of a release; the order
-and approvals are the release skill's.
+and approvals are the release skill's. Normal and Destructive deployment
+requires a shutdown countdown of 1–15 minutes or an explicit skip; Promotion-only
+does not restart and has neither. A 75-second lead-in precedes the selected
+countdown so the shell’s 60-second polling interval can discover it; the wait is
+the lead-in plus the selected minutes. The first release with the feature uses the
+explicit skip because the old app cannot show the notice, and records it.
 
 ### Platform capability differences
 
@@ -431,6 +436,15 @@ pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Reset -RunId <run-id>
   reference files or an Azure resource.
 
 ## Locked restore, build, and test
+
+The shared Collision Engineers NuGet feed is private. On a local machine and
+on a release machine, authenticate a GitHub account or token with
+`read:packages` and configure credentials for the `collisionengineers`
+source in the user's NuGet configuration or the
+`NuGetPackageSourceCredentials_collisionengineers` environment variable.
+Do not put the token in the repository. GitHub Actions supplies its job token
+with package-read access; the repository must be granted access to each
+private package.
 
 <a id="ci-runner-and-image"></a>CI runs on GitHub-hosted runners, and CI on
 the exact head is the evidence: nothing it runs is repeated here.
@@ -897,13 +911,22 @@ without a release, as an Azure write under exact-target approval:
 
 ## WhatsApp reader
 
-WhatsApp is off until the Web carries `WhatsApp:BridgeToken`
+WhatsApp is off until the Web carries at least one `WhatsApp:Readers:<id>:Token`
 ([configuration](engineering/configuration.md#whatsapp)); until then
-`/api/whatsapp` answers 404. To turn it on, set the token as a secret on the
-Web App, restart the Web, and give the reader the same value
-([below](#the-reader-on-the-office-pc)). Rotating it is the same two steps;
-the old token is refused at once and the refusal is a
-`whatsapp_bridge_token_rejected` security event.
+`/api/whatsapp` answers 404. In local env-file settings
+(`WhatsApp__Readers__<id>__Token`), `<id>` must be `1` to `32` lowercase ASCII
+letters, digits and single internal underscores, starting and ending with a
+letter or digit (for example `cealex_may25`, no `-`, `__` or trailing `_`),
+because the env-file key validator rejects hyphens and `__` separates
+configuration sections (including a trailing `_` colliding with `__Token`),
+even though general `WhatsApp:Readers:<id>:Token` configuration syntax
+(`WhatsAppReaderIds.IsValid`) permits hyphens, repeated underscores and a
+trailing underscore. To turn it on,
+set each reader's token as a secret on the Web App, restart the Web, and give
+each office PC reader its own value ([below](#the-reader-on-the-office-pc)).
+Rotating a reader's token keeps its configured `<id>` unchanged; the old token
+is refused at once and the refusal is a `whatsapp_bridge_token_rejected`
+security event.
 
 ### The reader on the office PC
 
@@ -939,12 +962,11 @@ key ring protected for that account, its position (`cursor.json.gz`) and
   is is decided when the message arrives, so an older message Pegasus still
   holds keeps what was decided then.
 
-The reader reports to Administration › Health. A WhatsApp row that reads
-"No recorded activity" means nothing has reached Pegasus since the token was
-set; "Needs attention" with a reason means the reader reported records it
-could not decrypt or decode; the same state without a reason means the
-reader has been silent for five minutes or WhatsApp Desktop is closed on the
-office PC. The row raises no alert.
+Each configured reader reports to Administration › Health on its own row. A row
+that reads "No recorded activity" means nothing has reached Pegasus for that
+reader since it was configured; "Needs attention" names its reason: decrypt or
+undecoded faults, WhatsApp Desktop closed on that office PC, or the reader
+silent for five minutes. No WhatsApp row raises an alert.
 
 The hourly sweep offers each chat's likely contacts to staff as Suggested
 links and logs `Suggested N WhatsApp chat links to contacts.` only when it
@@ -1479,6 +1501,23 @@ Stop after one failed recovery attempt and report the exact read-back. Do not
 improvise a second deployment with unreviewed inputs, a schema down-migration,
 or deletion of source evidence or shared resources.
 
+### Filing a file the reader did not keep
+
+A file Pegasus does not keep stays inside the original e-mail it arrived in,
+which is on the Case as its Original source. To put it on the Case by hand:
+
+1. On the Case's Documents tab, Save as the received e-mail (the `.eml`), or
+   Open file on its receipt in the Intake log.
+2. Open it in Outlook and save the attachment. An archive (`.zip`) is
+   extracted on the workstation first; photographs inside it are uploaded as
+   the JPEG or PNG files they are.
+3. On the Case, Add evidence and upload the file with its type: Other for a
+   video; a photograph is filed as an Image whatever was chosen. An upload
+   takes PDF, DOCX, DOC, MSG, EML, JPEG, PNG, MP4 and MOV, up to 100 MB each.
+
+The Case history names each file the reader passed over, and the Intake log's
+Processing evidence says why ([documents](product/documents.md)).
+
 ### Explicit intake-data wipe
 
 Use the [wipe skill](../.agents/skills/pegasus-wipe-intake-data/SKILL.md),
@@ -1887,3 +1926,28 @@ keep the session and collect provider startup evidence before closing it:
 6. A stale Close refreshes its controls: review the new state and confirm the
    external closure again. A waiting import resumes once editing is regained;
    retained sources are reused and Save & Exit is not relayed again.
+
+### Viewing a shutdown notice on the test instance
+
+On the operator-controlled test instance, insert a single row in
+`dbo.ShutdownSchedule` with `Slot = 1`, a new `ReleaseId`, `StartsAt` at or
+before SQL's UTC time and `EndsAt` in the next 15 minutes. Open a signed-in
+shell to see the warning. Remove that row by its `ReleaseId` when finished;
+the time limit also hides it automatically. This is a test-instance operation,
+not a production release.
+
+For the browser walk, use two signed-in tabs and a schedule made on the test
+instance only. Observe the network poll before inserting the row, then insert
+one with `StartsAt` 75 seconds after SQL UTC now and `EndsAt` one minute later.
+Both tabs must show nothing during the lead-in, then show the one-minute notice
+at the start, and nothing at or after the end. Repeat with a 15-minute duration:
+check the 15, 10, 5, 4, 3, 2 and 1 minute notices, the changing time left, and
+that dismissing one leaves it closed until the next mark independently in each
+tab, including after navigating to another page in that tab. Hide a tab,
+cancel the row, and return to it: no old warning should appear.
+Repeat with a tab hidden through the deadline and check that it returns with no
+warning. Also leave a warning in a foreground tab, suspend the machine past the
+deadline, then resume it: the old warning must disappear before any fresh result
+is shown, including while offline. A short duration such as seven minutes must
+first warn at five. Remove
+any remaining preview row by its `ReleaseId` afterwards.

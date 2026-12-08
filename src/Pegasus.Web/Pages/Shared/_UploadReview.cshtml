@@ -16,7 +16,17 @@
     var files = Model.Files;
     var inspected = files.Count > 0 ? files[Model.Inspected] : null;
     var anyUnreadable = files.Any(file => file.CouldNotBeRead);
-    var listOpen = anyUnreadable || files.Any(file => file.Action is not null);
+    var listOpen = anyUnreadable
+        || files.Any(file => file.Action is not null || file.StateTone == "is-error")
+        || (Model.Phase == UploadReviewPhase.Pending && (files.Count > 1 || Model.RetryingCount > 0));
+    var attachCount = Model.SingleReceiptId is not null
+        ? 1
+        : (Model.ReceiptVersions.Count > 0 ? Model.ReceiptVersions.Count : files.Count);
+    var attachedCount = files.Count(file => file.StateTone == "is-done");
+    if (attachedCount == 0)
+    {
+        attachedCount = files.Count;
+    }
     var filesJson = System.Text.Json.JsonSerializer.Serialize(files.Select(file => new
     {
         name = file.Name,
@@ -50,7 +60,7 @@
     </div>
 </header>
 
-<div class="up-surface" data-upload-review data-auto-refresh="@Model.AutoRefreshMilliseconds" data-status-url="@Model.StatusUrl">
+<div class="up-surface" data-upload-review data-upload-total="@files.Count" data-auto-refresh="@Model.AutoRefreshMilliseconds" data-status-url="@Model.StatusUrl">
     <div class="up-workspace">
         <section class="up-inspector" aria-label="File inspection" data-upload-inspector data-files="@filesJson">
             <header class="up-inspect-top">
@@ -181,7 +191,7 @@
                         <p class="up-eyebrow">@Labels.PendingEyebrow</p>
                         <h2 id="up-decision-title">@Labels.PendingTitle</h2>
                         <div class="up-progress" role="progressbar" aria-label="@Labels.PendingTitle"></div>
-                        <p class="up-explainer">@Labels.PendingSentence(files.Count)</p>
+                        <p class="up-explainer" data-upload-pending-copy>@(files.Count > 1 || Model.RetryingCount > 0 ? Labels.PendingProgressSentence(Model.ProcessedCount, files.Count, Model.RetryingCount) : Labels.PendingSentence(files.Count))</p>
                         <div class="up-action-slot">
                             <partial name="Shared/_RefreshButton" />
                         </div>
@@ -192,7 +202,7 @@
                         <div class="up-result-mark"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-check")" /></svg></div>
                         <p class="up-eyebrow">@Labels.CompleteEyebrow</p>
                         <h2 id="up-decision-title">@Labels.AttachedTitle</h2>
-                        <p class="up-explainer">@Labels.AttachedSentence(files.Count)</p>
+                        <p class="up-explainer">@Labels.AttachedSentence(attachedCount)</p>
                         @if (Model.Destination is { } destination)
                         {
                             <partial name="Shared/_UploadDestinationCard" model="@destination" />
@@ -369,7 +379,7 @@
     <div id="upload-confirm" class="dialog-backdrop" data-dialog="upload-confirm" @(Model.Confirmation is null ? Html.Raw("hidden") : Html.Raw("data-dialog-open-on-load=\"true\""))>
         <section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="upload-confirm-title">
             <div class="dialog-head">
-                <h2 id="upload-confirm-title" tabindex="-1">@Labels.AddFilesTitle(files.Count)</h2>
+                <h2 id="upload-confirm-title" tabindex="-1">@Labels.AddFilesTitle(attachCount)</h2>
                 <button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
                 </button>
@@ -401,7 +411,7 @@
                         <dt>Stage</dt><dd data-confirm-stage>@target?.Stage</dd>
                     </dl>
                 </div>
-                <p>@Labels.OriginalFiles(files.Count)@(Model.TotalSize.Length > 0 ? " · " + Model.TotalSize : null)@if (mixedNote is not null) {<br />@mixedNote}</p>
+                <p>@Labels.OriginalFiles(attachCount)@(Model.TotalSize.Length > 0 ? " · " + Model.TotalSize : null)@if (mixedNote is not null) {<br />@mixedNote}</p>
             </form>
             <div class="dialog-foot">
                 <a class="btn" href="@Model.PageUrl" data-dialog-close data-dialog-initial-focus>@Labels.Cancel</a>

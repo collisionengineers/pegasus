@@ -1,5 +1,6 @@
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 
@@ -331,6 +332,68 @@ public sealed class CloseUnidentifiedTests
 
         Assert.Equal(1, imageIntakes.ExistsCalls);
         Assert.Equal(0, imageIntakes.GetCalls);
+    }
+
+    [Fact]
+    public void RegisterImagesPrefillTakesOnePlateFirstNeverOverridesConflictingPlatesAndFallsBackToOneChatRegistration()
+    {
+        static ImageVrmSuggestion Reading(
+            string? registration,
+            VrmRecognitionOutcomeKind outcome = VrmRecognitionOutcomeKind.Suggested,
+            ImageVrmSuggestionDisposition disposition = ImageVrmSuggestionDisposition.Pending) =>
+            new(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                "storage",
+                new string('a', 64),
+                "fast-alpr-onnx",
+                "1",
+                string.Empty,
+                outcome,
+                registration,
+                registration is null ? null : 0.95,
+                null,
+                null,
+                Now,
+                disposition,
+                null,
+                null,
+                null);
+
+        static UnidentifiedItemContext ContextWith(params ImageVrmSuggestion[] readings) =>
+            new(
+                new UnidentifiedItem(
+                    ItemId, 9, "U9", UnidentifiedOrigin.SubmissionGroup(Guid.NewGuid()),
+                    UnidentifiedReasonCode.NoUsableIdentification, "No usable identification",
+                    UnidentifiedState.Open, Now, null, ActionActor.SystemWorker("intake-processing"),
+                    null, null, null, null, null, 0),
+                null,
+                readings,
+                null,
+                null,
+                CanRegisterImages: true,
+                CanOpenTriage: false);
+
+        // Plate first: one pending plate wins even when chat names another registration.
+        var onePlate = ContextWith(Reading("AB12CDE"));
+        Assert.Equal("AB12CDE", onePlate.SuggestedRegistrationWithChat(["XY34ZZZ"]));
+        Assert.Equal("AB12CDE", onePlate.SuggestedRegistrationWithChat([]));
+
+        // Two conflicting pending plates stay null for staff — never fall back to chat registration C.
+        var conflictingPlates = ContextWith(Reading("AB12CDE"), Reading("EF56GHJ"));
+        Assert.Null(conflictingPlates.SuggestedRegistration);
+        Assert.Null(conflictingPlates.SuggestedRegistrationWithChat(["XY34ZZZ"]));
+
+        // No pending plate (no readable result or dismissed): single chat registration prefills; multiple stay null.
+        var noPlate = ContextWith(
+            Reading(null, VrmRecognitionOutcomeKind.NoReadableResult),
+            Reading("OLD123X", disposition: ImageVrmSuggestionDisposition.Dismissed));
+        Assert.Equal("XY34ZZZ", noPlate.SuggestedRegistrationWithChat(["XY34ZZZ"]));
+        Assert.Equal("XY34ZZZ", noPlate.SuggestedRegistrationWithChat(["XY34ZZZ", "xy34zzz"]));
+        Assert.Null(noPlate.SuggestedRegistrationWithChat(["XY34ZZZ", "MN78PQR"]));
+        Assert.Null(noPlate.SuggestedRegistrationWithChat([]));
+        Assert.Null(noPlate.SuggestedRegistrationWithChat(null));
     }
 
     private sealed class FixedCaseKind(CaseType? kind) : ICaseKindQueries

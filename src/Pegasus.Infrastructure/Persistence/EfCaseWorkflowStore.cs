@@ -9,6 +9,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -27,6 +28,22 @@ public sealed partial class EfCaseWorkflowStore(
         var entity = await WorkflowQuery(context, tracking: false)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         return entity is null ? null : Map(entity);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, CaseWorkflowRecord>> GetManyAsync(
+        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caseIds);
+        if (caseIds.Count == 0)
+        {
+            return new Dictionary<Guid, CaseWorkflowRecord>();
+        }
+
+        var ids = caseIds.Distinct().ToArray();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var records = await WorkflowQuery(context, tracking: false)
+            .Where(item => ids.Contains(item.CaseId)).ToListAsync(cancellationToken);
+        return records.ToDictionary(item => item.CaseId, Map);
     }
 
     /// <summary>
@@ -1219,6 +1236,23 @@ public sealed partial class EfCaseWorkflowStore(
             }
             workflow.ReportSentEvidenceId = null;
             workflow.ReportSentEvidence = null;
+            var workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+            var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+                .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
+            if (snapshot is not null)
+            {
+                var candidateIds = await context.WorkMileageCandidates.AsNoTracking().Where(item => item.WorkId == workId)
+                    .Select(item => item.Id).ToArrayAsync(cancellationToken);
+                var history = await context.WorkMileageDecisions.AsNoTracking().Where(item => candidateIds.Contains(item.CandidateId))
+                    .ToListAsync(cancellationToken);
+                var reconsider = candidateIds.Where(id => history.Where(item => item.CandidateId == id)
+                    .OrderByDescending(item => item.Sequence).FirstOrDefault()?.Decision == "RecordedAfterReportSent").ToArray();
+                if (await WorkMileageWriter.ReconsiderAsync(context, workflow.CaseId, workId, snapshot.Fields, reconsider, now, cancellationToken))
+                {
+                    await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, workflow.CaseId, workId,
+                        CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+                }
+            }
         },
         cancellationToken,
         refuse: workflow =>
@@ -1299,6 +1333,17 @@ public sealed partial class EfCaseWorkflowStore(
         CaseQueryRules.RequireCanOpen(
             ReportIsSent(workflow),
             workflow.ArchivedAtUtc is not null);
+        WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
+        if (request.WhatsAppMessageId is { } whatsAppMessageId)
+        {
+            whatsAppLink = await EfWhatsAppCaseActionLocks.LockStandingAsync(
+                context, request.CaseId, whatsAppMessageId, outbound: false, cancellationToken);
+            if (whatsAppLink.CaseQueryId is not null)
+            {
+                throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
+            }
+        }
+
         var now = timeProvider.GetUtcNow();
         var beforeVersion = workflow.Version;
         var beforeJson = CaseQueryLedger.SnapshotState(workflow);
@@ -1317,6 +1362,15 @@ public sealed partial class EfCaseWorkflowStore(
             eventType = CaseQueryLedger.QueryLoggedEvent;
         }
 
+        if (whatsAppLink is not null)
+        {
+            whatsAppLink.CaseQueryId = queryId;
+            EfOrganizationAdministration.AddHistory(
+                context, "whatsapp_message", whatsAppLink.MessageId, "whatsapp_query_opened", request.Actor,
+                $"whatsapp-query:{queryId:N}", now, null,
+                new { CaseId = request.CaseId }, new { CaseId = request.CaseId, Recorded = queryId },
+                "whatsapp-case-actions/v1");
+        }
         CaseMutationGuard.Advance(workflow);
         CaseQueryLedger.AddQueryHistory(
             context, workflow, beforeVersion, eventType, request.Actor, operationKey, hash, null, now, beforeJson);
@@ -1495,12 +1549,28 @@ public sealed partial class EfCaseWorkflowStore(
         CaseMutationGuard.RequireLease(workflow, request.Actor, request.EditLeaseToken, timeProvider.GetUtcNow());
         CaseMutationGuard.RequireWriteVersion(workflow, request.Actor, request.ExpectedCaseVersion);
         var due = workflow.DueWork
-            ?? throw new InvalidOperationException("The case has no due work to chase.");
+            ?? throw new InvalidOperationException(RecordManualCaseChase.NoDueWorkRefusal);
         if (due.State != nameof(CaseDueWorkState.Scheduled))
         {
-            throw new InvalidOperationException("Only scheduled due work can be chased.");
+            throw new InvalidOperationException(RecordManualCaseChase.NotScheduledRefusal);
         }
-        ApplyChase(
+        // A chase made from a WhatsApp message is kept on the message's link
+        // in this same transaction. The message and its standing link are
+        // locked after the workflow, in the order the query from a message
+        // takes, and must be an unrevoked outbound message with no chase kept
+        // yet; refused, nothing is saved, and the link is held to the commit.
+        WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
+        if (request.WhatsAppMessageId is { } messageId)
+        {
+            whatsAppLink = await EfWhatsAppCaseActionLocks.LockStandingAsync(
+                context, request.CaseId, messageId, outbound: true, cancellationToken);
+            if (whatsAppLink.CaseManualChaseId is not null)
+            {
+                throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
+            }
+        }
+
+        var chase = ApplyChase(
             context,
             workflow,
             due,
@@ -1518,6 +1588,16 @@ public sealed partial class EfCaseWorkflowStore(
             "manual_chase_recorded",
             timeProvider.GetUtcNow(),
             (await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken)).ChaseIntervalDays);
+        if (whatsAppLink is not null)
+        {
+            whatsAppLink.CaseManualChaseId = chase.Id;
+            EfOrganizationAdministration.AddHistory(
+                context, "whatsapp_message", whatsAppLink.MessageId, "whatsapp_chase_recorded", request.Actor,
+                request.OperationKey.Trim(), timeProvider.GetUtcNow(), null,
+                new { CaseId = request.CaseId }, new { CaseId = request.CaseId, Recorded = chase.Id },
+                "whatsapp-case-actions/v1");
+        }
+
         CaseMutationGuard.EndWriteLease(workflow);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -1531,7 +1611,8 @@ public sealed partial class EfCaseWorkflowStore(
     /// checks; the actor is passed as stored, so a send observed by the
     /// Worker records the staff member who sent it without rebuilding them.
     /// </summary>
-    internal static void ApplyChase(
+    /// <returns>The chase row it added.</returns>
+    internal static CaseManualChaseEntity ApplyChase(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         CaseDueWorkEntity due,
@@ -1556,7 +1637,7 @@ public sealed partial class EfCaseWorkflowStore(
         due.NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(attemptedAtUtc, chaseIntervalDays);
         due.Version++;
         workflow.Version++;
-        context.CaseManualChases.Add(new()
+        var chase = new CaseManualChaseEntity
         {
             Id = Guid.NewGuid(),
             CaseId = workflow.CaseId,
@@ -1571,7 +1652,8 @@ public sealed partial class EfCaseWorkflowStore(
             Outcome = outcome,
             Note = note,
             ResultingVersion = workflow.Version
-        });
+        };
+        context.CaseManualChases.Add(chase);
         AddEvent(
             context,
             workflow,
@@ -1595,6 +1677,7 @@ public sealed partial class EfCaseWorkflowStore(
                 Outcome = outcome.Trim(),
                 DueWork = Map(due)
             }));
+        return chase;
     }
 
     private Task<CaseWorkflowRecord> MutateAsync(
@@ -2311,6 +2394,7 @@ public sealed partial class EfCaseWorkflowStore(
                         || (item.Kind != ExternalWorkKinds.CreateCaseCustody
                             && item.Kind != ExternalWorkKinds.CreateAuditReferenceCustody
                             && item.Kind != ExternalWorkKinds.VehicleLookup
+                            && item.Kind != ExternalWorkKinds.DashboardPhoto
                             && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind))),
                 cancellationToken);
         return new(isCustodyConfirmed, hasBlockingExternalWork);

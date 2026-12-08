@@ -16,18 +16,27 @@ public sealed class AssessmentPolicyTests
         var paths = new[] { AssessmentVocabulary.OriginalReportAssessor };
         Assert.Throws<InvalidOperationException>(() =>
             AssessmentPolicy.RequireOriginalReportScope(
-                paths, CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport));
-        AssessmentPolicy.RequireOriginalReportScope(paths, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport);
+                paths, CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Primary));
+        AssessmentPolicy.RequireOriginalReportScope(
+            paths, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Primary);
         var outcomeOnly = new[] { AssessmentVocabulary.Outcome };
         AssessmentPolicy.RequireOriginalReportScope(
-            outcomeOnly, CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport);
+            outcomeOnly, CaseType.Inspection, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Primary);
         // A Garage authorisation and invoice Audit has no original report.
         var refused = Assert.Throws<InvalidOperationException>(() =>
             AssessmentPolicy.RequireOriginalReportScope(
-                paths, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice));
+                paths, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, CaseWorkKind.Primary));
         Assert.Equal(PrincipalAuditWorkflowPolicy.NoOriginalReport, refused.Message);
         AssessmentPolicy.RequireOriginalReportScope(
-            outcomeOnly, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice);
+            outcomeOnly, CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, CaseWorkKind.Primary);
+        // Once a standalone Audit has a second Audit work, original_report.* stays on its first Audit only.
+        var secondAuditRefused = Assert.Throws<InvalidOperationException>(() =>
+            AssessmentPolicy.RequireOriginalReportScope(
+                paths, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Audit));
+        Assert.Equal(PrincipalAuditWorkflowPolicy.OriginalReportFirstAuditOnly, secondAuditRefused.Message);
+        Assert.Equal("Original report fields can be saved only on the first audit.", secondAuditRefused.Message);
+        AssessmentPolicy.RequireOriginalReportScope(
+            outcomeOnly, CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, CaseWorkKind.Audit);
     }
 
     private static readonly ActionActor Automation = ActionActor.Automation("pegasus-automation");
@@ -598,6 +607,25 @@ public sealed class AssessmentPolicyTests
         Assert.Equal("true", research[AssessmentVocabulary.ValueFromMarketResearch]);
     }
 
+    /// <summary>
+    /// Reports are held this release (operator, 7 December 2026: "We dont
+    /// really want to be affecting reports wording and changing that on this
+    /// release"): a typed market research basis writes exactly the report
+    /// values an AI market research basis writes.
+    /// </summary>
+    [Fact]
+    public void ATypedMarketResearchCardWritesTheReportValuesAnAiResearchCardWrites()
+    {
+        Assert.Equal(
+            ValuationPolicy.ReportValues(ValuationSource.AiMarketResearch, 4500m, 3200.5m),
+            ValuationPolicy.ReportValues(ValuationSource.ManualMarketResearch, 4500m, 3200.5m));
+        Assert.Equal(
+            ValuationPolicy.ReportValues(ValuationSource.AiMarketResearch, 4500m, null),
+            ValuationPolicy.ReportValues(ValuationSource.ManualMarketResearch, 4500m, null));
+        // The report's guide sentence turns on Glass's alone.
+        Assert.False(new Pegasus.Core.Reports.ReportGuideSources([ValuationSource.ManualMarketResearch]).UsesGlassesValuationGuide);
+    }
+
     [Fact]
     public void AnImpactsLocationIsOneOfTheElevenAreasAndNeverMultiple()
     {
@@ -993,10 +1021,10 @@ public sealed class AssessmentPolicyTests
     [InlineData(AssessmentVocabulary.ReportValuationCommentary, "false", true)]
     [InlineData(AssessmentVocabulary.ReportIncludeUnrelatedDamage, "false", true)]
     [InlineData(AssessmentVocabulary.ReportIncludeUnrelatedDamage, "true", false)]
-    [InlineData(AssessmentVocabulary.ReportFaoTheCourt, "true", true)]
-    [InlineData(AssessmentVocabulary.ReportFaoTheCourt, "false", false)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth, "true", true)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth, "false", false)]
+    [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment, "true", true)]
+    [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment, "false", false)]
     [InlineData(AssessmentVocabulary.SettlementClaimantVatRegistered, "false", false)]
     public void OnlyWhatAnUntouchedControlPostsIsUnchosen(string path, string value, bool unchosen)
     {

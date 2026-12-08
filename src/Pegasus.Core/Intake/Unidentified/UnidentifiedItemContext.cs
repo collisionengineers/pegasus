@@ -43,15 +43,49 @@ public sealed record UnidentifiedItemContext(
     /// <summary>The original file to open in the viewer.</summary>
     public Guid? SourceAssetId => Item.SourceAssetId ?? (Receipt is null ? null : IntakeFileIdentity.SourceAsset(Receipt)?.Id);
 
-    /// <summary>The registration the readings suggest, when exactly one pending suggestion agrees.</summary>
-    public string? SuggestedRegistration => RegistrationReadings
+    /// <summary>
+    /// The distinct pending plate-reading registrations on this item, in order
+    /// of appearance.
+    /// </summary>
+    public IReadOnlyList<string> PendingPlateRegistrations => RegistrationReadings
         .Where(reading => reading.Outcome == VrmRecognitionOutcomeKind.Suggested
             && reading.Disposition == ImageVrmSuggestionDisposition.Pending
             && !string.IsNullOrWhiteSpace(reading.SuggestedRegistration))
-        .Select(reading => reading.SuggestedRegistration)
+        .Select(reading => reading.SuggestedRegistration!)
         .Distinct(StringComparer.OrdinalIgnoreCase)
-        .Take(2)
-        .ToArray() is [var single] ? single : null;
+        .ToArray();
+
+    /// <summary>The registration the readings suggest, when exactly one pending suggestion agrees.</summary>
+    public string? SuggestedRegistration => PendingPlateRegistrations is [var single] ? single : null;
+
+    /// <summary>
+    /// The registration prefilled in Register images (operator, 7 December
+    /// 2026: offer, plate first): the one agreeing pending plate reading when
+    /// the photographs produced one; null when the photographs produced two or
+    /// more conflicting pending readings (kept for staff, never filled from
+    /// chat text); and the chat's single registration when the photographs
+    /// offered no pending reading.
+    /// </summary>
+    public string? SuggestedRegistrationWithChat(IReadOnlyList<string>? chatRegistrations)
+    {
+        var plates = PendingPlateRegistrations;
+        if (plates.Count == 1)
+        {
+            return plates[0];
+        }
+
+        if (plates.Count > 1 || chatRegistrations is null)
+        {
+            return null;
+        }
+
+        return chatRegistrations
+            .Where(registration => !string.IsNullOrWhiteSpace(registration))
+            .Select(registration => registration.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(2)
+            .ToArray() is [var only] ? only : null;
+    }
 
     /// <summary>
     /// A staff decision on a registration reading names one of this item's

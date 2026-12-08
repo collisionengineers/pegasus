@@ -22,27 +22,64 @@ the Automation Actor all file and read documents through the same rules.
 ## Readable files and extraction
 
 Pegasus reads PDF, DOC, DOCX, EML and MSG files, keeps attached and inline
-images, and keeps MP4 and MOV video without reading it.
+images and the archives attached to a message (opening ZIP ones), and keeps
+MP4 and MOV video without reading it.
 
 - One engine owns each format: PdfPig for PDF, the Open XML SDK for DOCX,
   MimeKit for e-mail, and an in-house compound-file reader for DOC and MSG.
   The extraction engine, package versions and policy version are recorded
   with each reading.
 - The source bytes are kept before anything is derived from them. Reading
-  runs under fixed bounds (nesting depth, part count, decoded size, package
-  relationships, image pixels, a deadline). What happens to a source that
-  breaks a bound is [intake](intake.md)'s.
+  runs under fixed bounds (nesting depth, part count, decoded size, archive
+  files, package relationships, image pixels, a deadline). What happens to a
+  source that breaks a bound is [intake](intake.md)'s. An attachment the
+  reader does not keep is named (below); it never stops the rest of the
+  message being read.
 - Macros, active content, external relationships and embedded instructions
   are never run or fetched.
 - A reading returns text, images and provenance, with explicit partial,
   unsupported or failed outcomes. Corrupt, encrypted, blank and unsupported
   material are told apart from scans.
-- Each attachment, inline image, DOCX image and PDF image object is its own
-  asset occurrence with its hash and provenance. A collage is never split.
+- Each attachment, file inside an attached archive, inline image, DOCX image
+  and PDF image object is its own asset occurrence with its hash and
+  provenance. A collage is never split.
 - The Word compound-file reader reports an unexpected header minor version
   instead of refusing the file, and does not read mini-stream allocation
   entries that point past the end of the mini stream.
-- Video is kept and labelled for review. It never goes to OCR or cropping.
+- Video is kept and labelled for review. It never goes to OCR or cropping. A
+  video attached to a message is kept as an uploaded one is, up to 100 MB,
+  measured as it is decoded and never refused for the length of its encoding,
+  and is recorded with the media type its name says when its sender declared
+  another. A video never takes the decoded size that documents and
+  photographs share, so a large one never crowds an instruction out.
+- **Archives.** An archive attached to a message is kept itself as a document,
+  up to the same 100 MB as a video and outside the message's decoded size:
+  only the files read out of it count against it. A ZIP archive is opened,
+  and each file in it is kept and read as an attachment of the same message: a
+  photograph by the photograph rule ([image-intake](image-intake.md)), a PDF or
+  Word document as a document, a video as video; a file with no bytes is not
+  kept. The archive's directory is
+  read before any file is, and every file must read to the length it declares.
+  An archive holding more than 128 files in all the message's archives, empty
+  files counted, or one whose files would expand past what remains of the
+  message's decoded size, is not opened and is kept itself. An archive inside
+  an archive is kept as a file and not opened. An archive that cannot be
+  opened, perhaps because it is password-protected or damaged, is kept and not
+  opened. RAR and 7Z archives are kept as they are and not opened. In every
+  case the rest of the message is read in full. An archive a member of staff
+  uploads on its own is not a supported kind.
+- **Passed-over files.** A file a message carries that Pegasus does not keep
+  or does not open is named on the receipt's evidence ([intake](intake.md)),
+  which the Intake log shows, and, once the message's files are filed on a
+  Case, as one line on that Case's history for each file:
+  "{file} was not kept: this file type is not read." · "{file} was not
+  kept: it is larger than the video Pegasus keeps." · "{file} could not be
+  opened: it may be password-protected or damaged; its files are not on the
+  Case." · "{file} was not opened: it holds more files, or expands larger,
+  than Pegasus opens." · "{file} was not opened: it is an archive inside an
+  archive." · "{file} was kept but not opened: Pegasus does not open this
+  kind of archive." A file inside an archive is named as the archive's name
+  and its own. A Triage Case has no Case history and names nothing.
 
 **PDFs.** A PDF is always stored as a Case document. The viable photographs
 inside it are extracted and filed as Case images as well. Known graphics,
@@ -76,7 +113,9 @@ recorded on the receipt.
 - A scanned document page keeps no image and goes to Azure Document
   Intelligence `prebuilt-layout`, called by the Worker only.
 - Photograph pages, readable pages, corrupt, encrypted and non-renderable
-  input are never sent. Ordinary images are never OCR'd.
+  input and ordinary images are never sent for document OCR.
+- The switched-off dashboard reader runs locally in background work for photographs arriving on a Case or linked to it while the reader is enabled; it records a per-picture reading or decline and whether the picture was labelled as a dashboard. Enabling it does not scan photographs already on Cases. It sends no photograph to the document OCR provider.
+- A dashboard photograph has a 60-second reading limit. A native model call cannot be interrupted, so the limit is enforced between stages and when the call returns; an overrun result is discarded and recorded as timed out.
 - Every scanned page on a mailbox, manual-upload or Principal API receipt is
   OCR'd, one operation per retained PDF, whether or not the Principal is
   already known. Automation sources are not OCR'd.
@@ -124,10 +163,11 @@ custom types.
 | Route | Type |
 | --- | --- |
 | A new Case's received message | Original source |
-| A new Case's mailed attachments | Instruction, unless what the attachment prints gives another type (below); a standalone Audit's identified original report is Audit report |
+| A new Case's mailed attachments | Instruction, unless what the attachment prints gives another type (below); a video or an archive is Other; a standalone Audit's identified original report is Audit report |
 | A follow-up message filed on its Case | Original source for the message, Correspondence for attachments |
 | Photographs from any route | Image |
 | A staff upload to a declared Case | The type chosen for that file (any but Original source, Image and Audit report); Other when none was chosen |
+| A WhatsApp file filed to its Case (File to Case, or File ready media to Case from a contact's feed) | Other; a JPEG or PNG is an Image (below) |
 | The estimate import's stored file | External estimate |
 | A Glass's session's files | CE estimate |
 | A guide valuation report or market research | Valuation Evidence |
@@ -135,6 +175,8 @@ custom types.
 
 What a new Case's mailed attachment prints is read from the text intake kept
 for it, never from its file name:
+
+- A video or an archive prints nothing and is Other, as a photo sheet is.
 
 - An Audatex costing that prints no assessment number (the invoice form
   Exclusive Repair Network sends) is an External estimate, never a Repair
@@ -144,6 +186,10 @@ for it, never from its file name:
 - A document a report signature claims stays Instruction, and an Audatex
   report that prints its assessment number stays Instruction for the Worker
   to type by its header.
+- Recognising an Audaglass report changes no filed type: its signature takes
+  no part in filing, so an Audaglass report that lists its photographs by
+  file name is Other by the photo sheet rule, and any other stays
+  Instruction.
 
 A file imported from where it already sits in Case Files keeps its type.
 
@@ -156,8 +202,10 @@ External estimate, and a header that cannot be read leaves the type as filed.
 
 - It sets the type only on the Case's files of that version whose type
   nobody chose: a mailed attachment still Instruction, Correspondence or
-  Other as intake filed it, a staff upload left on Other, and the file the
-  Repair Spec import filed.
+  Other as intake filed it, a staff upload left on Other, the file the
+  Repair Spec import filed, and a WhatsApp document filed to its Case, by
+  staff or by the Automation Actor, which File to Case and File ready media
+  to Case offer no type for.
 - It never changes a type staff or the Automation Actor chose, a type changed
   after filing, a generated file, an Original source or an Audit report.
 - A version already recorded as an estimate is never read again for its
@@ -166,7 +214,8 @@ External estimate, and a header that cannot be read leaves the type as filed.
   "Estimate read: <file>" with the types set in its before and after. It
   waits while a member of staff is editing the Case, and records nothing on a
   closed or archived Case.
-- The same reading fills an empty mileage and VIN; see
+- The same reading fills an empty VIN and offers its mileage to the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); see
   [estimates](estimates.md).
 
 ### Changing a type
@@ -215,10 +264,21 @@ Case's Audit report document.
 - A standalone Audit's original report identified at intake is filed as the
   Audit report when the Case is created.
 - The reading fills the Original report cells
-  ([case-workspace](case-workspace.md)). When the report states a mileage and
-  the Case has none, it is stored as the Case mileage sourced to the report
-  and moves the Case on as a lookup would. A mileage the Case holds is never
-  replaced.
+  ([case-workspace](case-workspace.md)). A mileage the report states is a
+  document figure sourced to the report, placed by the
+  [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); one it fills moves the Case on as a lookup
+  would.
+- A total-loss title is the report's own verdict: the Connexus and Exclusive
+  narrative reports that print "Total Loss Report", with its "Cat" annotation,
+  as the report's own heading are engineer reports, and their Original report
+  outcome comes from that title line (operator, 7 December 2026: "we should be
+  reading these reports for outcome, yes") — never from a repair cost, a
+  percentage of pre-accident value, or a body that cites an earlier total-loss
+  report. A document that only mentions a title in prose — an instruction
+  letter awaiting the report — is not the report. The salvage category the
+  title or the SALVAGE paragraph prints is kept on the reading's record of the
+  report; a vehicle history that records or quotes an earlier category is not
+  the report's.
 - A Garage authorisation and invoice Audit has no original report.
 
 ## Custody in Box

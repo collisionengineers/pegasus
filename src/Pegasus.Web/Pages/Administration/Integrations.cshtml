@@ -102,6 +102,32 @@
                     <span class="status @whatsAppHealthTone">@whatsAppHealthText</span>
                 </div>
                 <div class="panel-body">
+                    @if (Model.WhatsAppReaders.Count > 0)
+                    {
+                        <div class="table-wrap no-border mb-2">
+                            <table class="table table--compact">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">@OperatorLabels.WhatsApp.Name</th>
+                                        <th scope="col">State</th>
+                                        <th scope="col">Last recorded</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                @foreach (var reader in Model.WhatsAppReaders)
+                                {
+                                    var readerText = OperatorLabels.WhatsApp.HealthSummary(reader.State, Model.NowUtc);
+                                    var readerTone = OperatorLabels.WhatsApp.HealthTone(reader.Assessment.State);
+                                    <tr data-integrations-whatsapp-reader="@reader.ReaderId">
+                                        <td><strong>@reader.Label</strong></td>
+                                        <td><span class="status @readerTone">@readerText</span></td>
+                                        <td class="nowrap">@OperatorLabels.OfficeTime(reader.State?.LastHeartbeatUtc, "Not recorded")</td>
+                                    </tr>
+                                }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
                     <div class="cluster">
                         <a class="btn" asp-page="/WhatsApp/Index" data-integrations-whatsapp-open>
                             <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-message-square")" /></svg>

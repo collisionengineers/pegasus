@@ -20,7 +20,8 @@ public sealed class ValuationTests
         Assert.False(ValuationSources.IsSupported((ValuationSource)99));
         Assert.Equal(
             [ValuationSource.Glasses, ValuationSource.Cazana, ValuationSource.EngineersValue,
-                ValuationSource.AiMarketResearch, ValuationSource.Brego, ValuationSource.SuperCap, ValuationSource.Cap],
+                ValuationSource.AiMarketResearch, ValuationSource.Brego, ValuationSource.SuperCap, ValuationSource.Cap,
+                ValuationSource.ManualMarketResearch],
             Enum.GetValues<ValuationSource>());
     }
 
@@ -46,12 +47,13 @@ public sealed class ValuationTests
 
     /// <summary>
     /// Collision Engineers reads the Glass's, Brego, Super CAP, CAP and Cazana
-    /// guides and types the figure in; none of them is a live call here. AI
-    /// market research is written only by the automation completion, so staff
-    /// never record it.
+    /// guides and types the figure in; none of them is a live call here.
+    /// Market research typed on the Case is the market research card's Manual
+    /// side. AI market research is written only by the automation completion
+    /// and Pegasus Desktop, so staff never record it.
     /// </summary>
     [Fact]
-    public void OnlyTheTypedGuidesAndTheEngineersValueAreManuallyRecordable()
+    public void OnlyTheTypedCardsAndTheEngineersValueAreManuallyRecordable()
     {
         Assert.All(
             new[]
@@ -61,10 +63,40 @@ public sealed class ValuationTests
                 ValuationSource.SuperCap,
                 ValuationSource.Cap,
                 ValuationSource.Cazana,
-                ValuationSource.EngineersValue
+                ValuationSource.EngineersValue,
+                ValuationSource.ManualMarketResearch
             },
             source => Assert.True(ValuationPolicy.IsManuallyRecordable(source)));
         Assert.False(ValuationPolicy.IsManuallyRecordable(ValuationSource.AiMarketResearch));
+    }
+
+    /// <summary>
+    /// Market research typed on the Case is research: retail only, recorded
+    /// as a card by the Case save, and never a guide that is fetched.
+    /// </summary>
+    [Fact]
+    public void TypedMarketResearchIsARetailOnlyCardStaffRecordAndNoGuide()
+    {
+        Assert.True(ValuationSources.IsMarketResearch(ValuationSource.ManualMarketResearch));
+        Assert.True(ValuationSources.IsMarketResearch(ValuationSource.AiMarketResearch));
+        Assert.True(ValuationSources.IsTypedCard(ValuationSource.ManualMarketResearch));
+        Assert.False(ValuationSources.IsTypedCard(ValuationSource.AiMarketResearch));
+        Assert.False(ValuationSources.IsTypedCard(ValuationSource.EngineersValue));
+        Assert.False(ValuationSources.IsGuide(ValuationSource.ManualMarketResearch));
+        Assert.Equal("Market research", ValuationPolicy.SourceName(ValuationSource.ManualMarketResearch));
+
+        var typed = new ValuationDetails(
+            ValuationSource.ManualMarketResearch, new DateOnly(2030, 5, 6), new TimeOnly(10, 30), null, 13_000m, null);
+        Assert.Equal(typed, ValuationPolicy.ValidateGuideEntry(Engineer, typed));
+        var refusal = Assert.Throws<ArgumentException>(() =>
+            ValuationPolicy.ValidateGuideEntry(Engineer, typed with { RetailValue = null }));
+        Assert.StartsWith("A market research valuation carries its retail value.", refusal.Message, StringComparison.Ordinal);
+        // Retail only: a trade or a month sent with it is not kept.
+        Assert.Equal(
+            typed,
+            ValuationPolicy.ValidateGuideEntry(Engineer, typed with { TradeValue = 12_000m, GuideMonth = new DateOnly(2030, 5, 1) }));
+        // The AI job and Pegasus Desktop record AI market research only.
+        Assert.Throws<InvalidOperationException>(() => ValuationPolicy.ValidateMarketResearch(typed));
     }
 
     /// <summary>

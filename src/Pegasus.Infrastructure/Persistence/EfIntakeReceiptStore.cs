@@ -607,8 +607,11 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             allocationState,
             acceptedCaseReference,
             manualLinkedCaseReference,
-            entity.ManualAssociation is { IsActive: true } activeAssociation
-                && Enum.TryParse<ActorKind>(activeAssociation.ActorKind, ignoreCase: false, out var associationActorKind)
+            // Retain the actor kind for reversed associations as well so
+            // automation and pairing see that staff already decided this
+            // receipt; AssociationWasStaffDecision still gates on CurrentCaseId.
+            entity.ManualAssociation is { } manualAssociation
+                && Enum.TryParse<ActorKind>(manualAssociation.ActorKind, ignoreCase: false, out var associationActorKind)
                 ? associationActorKind
                 : null,
             entity.ManualAssociation is { IsActive: true } activeAssociationKey
@@ -1147,7 +1150,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                 candidate.Locator,
                 candidate.RawValue)).ToArray(),
             field.IsDefaulted,
-            field.HasConflict)).ToArray());
+            field.HasConflict,
+            field.PickedCandidate)).ToArray());
 
     internal static InstructionReviewField[] DeserializeFields(string json) =>
         (DeserializeEnvelope<IReadOnlyList<PersistedField>>(json) ?? [])
@@ -1161,7 +1165,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                 candidate.Locator,
                 candidate.RawValue)).ToArray(),
             field.IsDefaulted,
-            field.HasConflict))
+            field.HasConflict,
+            field.PickedCandidate))
         .ToArray();
 
     internal static string SerializeEnvelope<T>(T data) =>
@@ -1395,12 +1400,16 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         string Detail,
         string? MatcherKey = null,
         int? MatcherVersion = null);
+    // A field nobody picked a reading on is written as before.
     private sealed record PersistedField(
         string Name,
         string? SuggestedValue,
         IReadOnlyList<PersistedFieldCandidate> Candidates,
         bool IsDefaulted,
-        bool HasConflict);
+        bool HasConflict,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        int? PickedCandidate = null);
     private sealed record PersistedFieldCandidate(
         string Value,
         string Source,

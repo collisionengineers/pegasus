@@ -2,12 +2,15 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -16,7 +19,8 @@ public sealed class EfCaseAcceptanceStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider? timeProvider = null,
     IEnumerable<Pegasus.Core.Intake.IPrincipalCaseMatchPolicy>? caseMatchPolicies = null,
-    Pegasus.Core.Vehicle.VehicleLookupAvailability? vehicleLookupAvailability = null)
+    Pegasus.Core.Vehicle.VehicleLookupAvailability? vehicleLookupAvailability = null,
+    DashboardReaderGate? dashboardReaderGate = null)
     : ICaseAcceptanceStore
 {
     private const string CreationReason = "Case created from received item.";
@@ -291,6 +295,34 @@ public sealed class EfCaseAcceptanceStore(
                 context, receipt, principal.Code, instructionText, cancellationToken),
             await CaseDataSnapshotFactory.EstablishRepairerAsync(
                 context, receipt, principal.Code, instructionText, cancellationToken));
+        // The review fields are read only for an item with an instruction
+        // draft, as the snapshot reads them.
+        InstructionReviewField[] reviewFields = receipt.InstructionDraft is null
+            ? []
+            : EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
+        var mileageSource = CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleMileage);
+        var printedMileageRegistration = receipt.ExtractionPolicyKey == QdosInstructionExtractionPolicy.Key
+            && mileageSource is { SourceKind: CaseDataCodes.IntakeEvidence }
+                ? CaseDataSnapshotFactory.PrintedRegistrationForMileage(
+                    reviewFields, mileageSource.SourceLabel,
+                    CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleRegistration)?.SourceLabel)
+                : null;
+        // The readings Create Case offered are kept on the Case to be picked
+        // later; the one picked there names the staff choice.
+        var mileageField = reviewFields
+            .FirstOrDefault(field => field.ToCaseDataFieldName() == CaseDataFieldNames.VehicleMileage);
+        List<CreationMileageReading> mileageReadings = mileageField is null
+            ? []
+            : CaseDataSnapshotFactory.CreationMileageReadings(
+                receipt,
+                (await context.IntakeAssets.AsNoTracking()
+                    .Where(item => item.IntakeReceiptId == receipt.Id)
+                    .ToListAsync(cancellationToken))
+                    .Select(EfIntakeReceiptStore.MapAsset)
+                    .ToList(),
+                mileageField.PickedCandidate,
+                CaseDataFieldValues.AcceptedField(dataSnapshot.Fields, CaseDataFieldNames.VehicleRegistration)?.SourceLabel);
+        WorkMileageLedger.RecordAtCreation(context, dataSnapshot, acceptedAtUtc, printedMileageRegistration, mileageReadings);
         // The mileage the original report states fills the accepted data's
         // empty mileage before the gate reads it, and the report's date is the
         // Audit's Inspection date.
@@ -301,11 +333,23 @@ public sealed class EfCaseAcceptanceStore(
                 reportReading,
                 standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
                 standaloneAuditEvidence.OriginalReportAsset.FileName);
-            OriginalReportPrefillWriter.FillMileage(
-                dataSnapshot,
-                reportReading,
-                standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
-                standaloneAuditEvidence.OriginalReportAsset.FileName);
+            if (reportReading is not null && (reportReading.Mileage is not null || reportReading.CandidateMileage is not null || reportReading.MileageRawText is not null))
+            {
+                var reportUnit = WorkMileageWriter.ParseUnit(reportReading.CandidateMileageUnit ?? reportReading.MileageUnit);
+                var reportMileage = reportReading.CandidateMileage ?? reportReading.Mileage;
+                await WorkMileageWriter.OfferAsync(context, caseId, caseId, dataSnapshot.Fields,
+                    new WorkMileageOffer(MileageCandidateSource.Document, reportMileage, reportUnit,
+                        CaseDataCodes.IntakeEvidence, standaloneAuditEvidence.OriginalReportAssetId.ToString("D"),
+                        standaloneAuditEvidence.OriginalReportAsset.FileName,
+                        OriginalReportPrefillPolicy.MileagePolicyKey, OriginalReportPrefillPolicy.MileagePolicyVersion,
+                        DateOnly.TryParseExact(reportReading.ReportDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var reportDate)
+                            ? new DateTimeOffset(reportDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero)
+                            : receipt.ReceivedAtUtc,
+                        reportReading.Registration, ArrivedWithInstruction: true,
+                        RecordedAtUtc: acceptedAtUtc,
+                        Qualifier: DocumentMileage.Qualifier(reportMileage, reportReading.MileageRawText, reportReading.MileageNotReading),
+                        RawText: reportReading.MileageRawText, ReaderVersion: reportReading.MileageReaderVersion), cancellationToken);
+            }
         }
         // A new Case with no mileage is created Not ready on every route, the
         // automatic one included, and so is one with no registration,
@@ -379,6 +423,8 @@ public sealed class EfCaseAcceptanceStore(
             AcceptanceCommandMaterialJson = command.MaterialJson,
             AcceptanceCommandFingerprint = command.Fingerprint
         });
+        await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, caseId,
+            receipt.Id, request.OperationKey, acceptedAtUtc, cancellationToken);
 
         // The accepted instruction's registration is a Fact on the snapshot
         // above, so the DVLA/MOT lookup is due now rather than on the Worker's

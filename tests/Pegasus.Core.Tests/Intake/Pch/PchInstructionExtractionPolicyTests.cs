@@ -76,6 +76,89 @@ public sealed class PchInstructionExtractionPolicyTests
         + "Performance Car Hire, 1210 Centre Park Square, Centre Park, Warrington, WA1 1RU\n"
         + "VAT Reg No. GB706924625";
 
+    /// <summary>
+    /// The inspection request headed "Total Claims Solutions" (#2480). The
+    /// company name "Performance Car Hire" is in its footer alone, which the
+    /// reader keeps as a story of its own, so the body does not carry it.
+    /// </summary>
+    internal const string TotalClaimsInstruction =
+        "To:\tCollision Engineers Ltd\n"
+        + "Date:\t7th December 2026\n"
+        + "From:\tSam Barnes\n"
+        + "\n"
+        + "URGENT NEW INSTRUCTION (Total Claims Solutions)\n"
+        + "\n"
+        + "Claim Number:\t588489\n"
+        + "Incident date:\t01/12/2026\n"
+        + "\n"
+        + "Driver:\tMiss Chantay Beard\n"
+        + "\n"
+        + "Policyholder Name:\tMiss Chantay Beard\n"
+        + "Policyholder VAT Status:\tisn't VAT registered\n"
+        + "Address:\t68 Wilkes Avenue\n"
+        + "\tWalsall\n"
+        + "\tWS2 0JW\n"
+        + "\n"
+        + "Tel Home:\t\n"
+        + "Tel Mobile:\t07380597194\n"
+        + "\n"
+        + "Vehicle Make:\tVolkswagen T-roc se tsi\n"
+        + "Engine size:\t999.00\n"
+        + "Registration No:\tCH07TAE\n"
+        + "Mileage:\t\n"
+        + "\n"
+        + "Vehicle Driveable:\tNo\n"
+        + "Area of damage:\tAll over damage\n"
+        + "Description of damage:\tAirbags gone off, damage on driver's side - doors crushed in & damage underneath vehicle\n"
+        + "Nature of Damage:\tNon-Fault\n"
+        + "Pre Existing Damage:\tNone that we are aware of\n"
+        + "Incident Circumstances:\tOur client was proceeding correctly on the main road when your insured (AJ62YOG) "
+        + "has pulled from a junction, clipped another party (Lorry - AY66NNP) then spun into our client's vehicle, "
+        + "going under our client's vehicle & pushing our client's vehicle on to it's side - Police have provided details\n"
+        + "Agreed Value:\t0.00\n"
+        + "Current Vehicle Location:\tWolverhampton Road, Walsall\n"
+        + "\n"
+        + "Insurer Policy No:\t603612576\n"
+        + "Insurer Claim No:\t\n"
+        + "Excess waived:\t\n"
+        + "\n"
+        + "Authorise if in order?:\t\n"
+        + "\n"
+        + "Repairer:\t\n"
+        + "\n"
+        + "Hire Supplied:\tYes\n"
+        + "Hire Company:\tConnexus Vehicle Solutions\n"
+        + "Hire Out Date:\t01/12/2026\n"
+        + "\n"
+        + "IMPORTANT NOTES\n"
+        + "\n"
+        + "Please confirm by return receipt of instruction. Arrange inspection within "
+        + "24 hours and provide full report within 48 hours";
+
+    [Fact]
+    public void TheTotalClaimsInspectionRequestIsExtracted()
+    {
+        var result = Extract(TotalClaimsInstruction);
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("PCH", draft.SuggestedPrincipalCode);
+        Assert.Equal("Miss Chantay Beard", draft.ClaimantName);
+        Assert.Equal("588489", draft.ClaimNumber);
+        Assert.Equal("CH07TAE", draft.VehicleRegistration);
+        Assert.Equal("Volkswagen T-roc se tsi", draft.VehicleMake);
+        Assert.Null(draft.VehicleMileage);
+        Assert.Equal(new DateOnly(2026, 12, 1), draft.DateOfIncident);
+        Assert.Equal("68 Wilkes Avenue, Walsall, WS2 0JW", draft.ClaimantAddress);
+        Assert.EndsWith("Police have provided details", draft.AccidentCircumstances!, StringComparison.Ordinal);
+        // The location row carries no postcode, so it is not an inspection address.
+        Assert.Null(draft.InspectionAddress);
+        Assert.Equal(
+            "URGENT NEW INSTRUCTION (Total Claims Solutions)",
+            Field(result, "Requested work").SuggestedValue);
+        Assert.Equal("Connexus Vehicle Solutions", Field(result, "Hire company").SuggestedValue);
+        Assert.Null(Field(result, "Repairer name").SuggestedValue);
+    }
+
     [Fact]
     public void TheAuditInstructionYieldsTheClaimantsIdentityAndItsOwnReference()
     {
@@ -302,7 +385,7 @@ public sealed class PchInstructionExtractionPolicyTests
     }
 
     [Fact]
-    public void TheProfileDeclaresItsTwoRecordedVariantsAndTheFooterIndependentAuditEvidence()
+    public void TheProfileDeclaresItsTwoRecordedVariantsAndTheFooterIndependentHeadings()
     {
         var policy = new PchInstructionExtractionPolicy();
 
@@ -312,19 +395,52 @@ public sealed class PchInstructionExtractionPolicyTests
                 PchInstructionExtractionPolicy.LawshieldVariantKey
             ],
             policy.Variants.Select(variant => variant.Key));
-        Assert.Equal(3, policy.DocumentProfileVersion);
-        var audit = Assert.Single(policy.AlternativeSignatures);
+        Assert.Equal(4, policy.DocumentProfileVersion);
         Assert.Equal(
             ["URGENT NEW INSTRUCTION (Connexus Audit Report)", "Registration No:", "Vehicle Make:"],
-            audit.RequiredSignals);
+            policy.AlternativeSignatures[0].RequiredSignals);
+        Assert.Equal(["Registration No:", "Vehicle Make:"], policy.AlternativeSignatures[1].RequiredSignals);
         Assert.Equal(
-            ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"],
-            audit.NegativeSignals);
+            ["URGENT NEW INSTRUCTION (Total Claims Solutions)"],
+            policy.AlternativeSignatures[1].RequiredHeadings);
+        Assert.Equal(2, policy.AlternativeSignatures.Count);
+        Assert.All(policy.AlternativeSignatures, signature =>
+        {
+            Assert.Equal(
+                ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"],
+                signature.NegativeSignals);
+        });
         Assert.Equal(
             InstructionDocumentSignature.InstructionRole,
             policy.Signature.DocumentRole);
         Assert.All(policy.Variants, variant =>
             InstructionDocumentSignature.Validate(variant.Signature));
+    }
+
+    [Fact]
+    public void AccidentCircumstancesAreExtractedWhenPresentAndNotMissingWhenAbsent()
+    {
+        var withCircumstances = Extract(AuditInstruction);
+
+        Assert.Equal(PchInstructionExtractionPolicy.Version, withCircumstances.PolicyVersion);
+        Assert.Equal(
+            "Our client has been stationary in traffic.",
+            Field(withCircumstances, "Accident circumstances").SuggestedValue);
+        Assert.Equal(
+            "Our client has been stationary in traffic.",
+            Assert.IsType<InstructionDraft>(withCircumstances.InstructionDraft).AccidentCircumstances);
+
+        var withoutCircumstances = Extract(AuditInstruction.Replace(
+            "Incident Circumstances:\tOur client has been stationary in traffic.\n",
+            string.Empty,
+            StringComparison.Ordinal));
+
+        Assert.Null(Assert.IsType<InstructionDraft>(withoutCircumstances.InstructionDraft).AccidentCircumstances);
+        Assert.DoesNotContain("Accident circumstances", withoutCircumstances.MissingFields);
+        Assert.DoesNotContain(
+            withoutCircumstances.Evidence,
+            item => item.Finding == IntakeEvidenceFinding.MissingField
+                && item.Signal == "Accident circumstances");
     }
 
     private static InstructionExtractionResult Extract(string text) =>

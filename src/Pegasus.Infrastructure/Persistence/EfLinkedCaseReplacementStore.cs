@@ -151,6 +151,9 @@ public sealed class EfLinkedCaseReplacementStore(
         NewCaseAssessmentDefaults.Apply(context, replacementCaseId, replacementPrincipal, now);
         var replacementCaseData = CloneCaseDataSnapshot(originalCaseData, replacementCase);
         context.CaseDataSnapshots.Add(replacementCaseData);
+        var reconsiderMileage = await WorkMileageCandidateCopier.CopyAsync(context, originalCaseData.WorkId, replacementCaseId, cancellationToken);
+        await WorkMileageWriter.ReconsiderAsync(context, replacementCaseId, replacementCaseId, replacementCaseData.Fields,
+            reconsiderMileage, now, cancellationToken);
         ConfirmReplacementPrincipal(replacementCaseData, request, now);
         // The replacement case must be matchable in its own right: the Created in error
         // original's index row stays (redirects resolve through it), and the replacement
@@ -295,7 +298,7 @@ public sealed class EfLinkedCaseReplacementStore(
             FieldName = field.FieldName,
             ValueKind = field.ValueKind,
             ValueType = field.ValueType,
-            Value = field.Value,
+            Value = CaseDataFieldValues.NormalizeMileageUnitForCopy(field),
             SourceKind = field.SourceKind,
             SourceIdentity = field.SourceIdentity,
             SourceLabel = field.SourceLabel,

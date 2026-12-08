@@ -9,6 +9,7 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -31,6 +32,54 @@ public sealed class EfCaseWorkspaceStore(
     IEnumerable<IPrincipalCaseMatchPolicy>? caseMatchPolicies = null) : ICaseWorkspaceStore
 {
     internal const string EventType = "case_workspace_saved";
+
+    /// <summary>
+    /// The row staff picked from the Mileage source list, or null when the
+    /// save is no pick: no line posted (Custom, or no list), or the line the
+    /// work's figure already stands on, directly or through a re-read of its
+    /// document with the same figure and unit. A line that is not this work's, or no
+    /// longer listed (withdrawn, re-read, an older estimate, a read folded
+    /// into its document's line), refuses the save as a changed Case; it is
+    /// never saved as Custom. Judged against the very lines the list shows,
+    /// read inside the save's transaction.
+    /// </summary>
+    private static async Task<WorkMileageCandidateEntity?> MileagePickAsync(
+        PegasusDbContext context,
+        SaveCaseWorkspaceRequest request,
+        long currentVersion,
+        Guid workId,
+        string? registration,
+        CancellationToken cancellationToken)
+    {
+        if (request.MileageSourceId is not { } sourceId)
+        {
+            return null;
+        }
+
+        var ledger = await WorkMileageLedger.LoadAsync(context, workId, cancellationToken);
+        // The list posts its selected line with every save, so a page opened
+        // before a re-read of the document still names the read it saw. A
+        // posted line that resolves (a re-read with the same figure and unit)
+        // to the line the box stands on is no change, like the current line.
+        var standing = WorkMileageSources.Standing(ledger);
+        if (sourceId == standing || (standing is not null && ledger.ResolvePickedSource(sourceId)?.Id == standing))
+        {
+            return null;
+        }
+
+        var lines = await WorkMileageSources.ReadAsync(context, ledger, registration, cancellationToken);
+        return lines.Exists(line => line.CandidateId == sourceId)
+            && ledger.Candidates.Find(item => item.Id == sourceId) is { } row
+            ? row
+            : throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, currentVersion);
+    }
+
+    /// <summary>A picked row's figure and unit as the Case's boxes hold them; unitless is miles.</summary>
+    private static (long Value, string Unit) PickedFigure(WorkMileageCandidateEntity row) =>
+        (row.Value!.Value,
+            Enum.TryParse<VehicleMileageUnit>(row.Unit, out var unit) && unit == VehicleMileageUnit.Kilometres
+                ? "kilometres"
+                : "miles");
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -90,10 +139,6 @@ public sealed class EfCaseWorkspaceStore(
         var now = UtcNow();
         CaseMutationGuard.RequireLease(workflow, request.Actor, request.EditLeaseToken, now);
         CaseMutationGuard.RequireWriteVersion(workflow, request.Actor, request.ExpectedVersion);
-        AssessmentPolicy.RequireOriginalReportScope(
-            CaseWorkspacePolicy.AssessmentFields(request).Keys,
-            CaseTypeCodes.Parse(workflow.Case.Type),
-            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow));
         CaseMutationGuard.RequireMutable(workflow);
         // Read the persisted configuration under the same transaction as the
         // guarded Case so the readiness written below is never based on a
@@ -118,6 +163,11 @@ public sealed class EfCaseWorkspaceStore(
         // state is the Audit's (operator, 2 October 2026).
         var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
         var workId = request.Work == CaseWorkSelector.Primary ? request.CaseId : currentWorkId;
+        AssessmentPolicy.RequireOriginalReportScope(
+            CaseWorkspacePolicy.AssessmentFields(request).Keys,
+            CaseTypeCodes.Parse(workflow.Case.Type),
+            PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
+            workId == request.CaseId ? CaseWorkKind.Primary : CaseWorkKind.Audit);
         var movesCase = currentWorkId == request.CaseId;
         var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
             .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken)
@@ -147,6 +197,9 @@ public sealed class EfCaseWorkspaceStore(
             ? null
             : EfCaseDataStore.Source(beforeMileageField);
         var beforeCompleteness = Completeness(snapshot);
+        // The Mileage source list's line, judged against the work's ledger as
+        // it stands before this save (the list the page showed).
+        var mileagePick = await MileagePickAsync(context, request, workflow.Version, workId, registrationBefore, cancellationToken);
         var data = CaseDataPolicy.Normalize(
             CaseWorkspacePolicy.Overlay(beforeData, request));
         if (request.ExpectedVersion < workflow.Version && workId == currentWorkId)
@@ -155,7 +208,13 @@ public sealed class EfCaseWorkspaceStore(
             // page showed empty before the fill is not one staff emptied.
             var (filledNames, replacedInspectionDate) = await EfVehicleLookupWorkStore.FilledCaseDataSinceAsync(
                 context, request.CaseId, request.ExpectedVersion, snapshot.Fields, cancellationToken);
+            var submittedMileage = data.VehicleMileage;
+            var submittedUnit = data.VehicleMileageUnit;
             data = CaseWorkspacePolicy.KeepSystemCaseDataFills(data, beforeData, filledNames);
+            if (request.MileageTyped)
+            {
+                data = data with { VehicleMileage = submittedMileage, VehicleMileageUnit = submittedUnit };
+            }
             if (filledNames.Contains(CaseDataFieldNames.InspectionDate))
             {
                 data = data with
@@ -168,6 +227,30 @@ public sealed class EfCaseWorkspaceStore(
                         beforeData.InspectionDate,
                         replacedInspectionDate)
                 };
+            }
+        }
+        if (!request.MileageTyped && request.MileageUnchangedSinceOpen)
+        {
+            data = data with { VehicleMileage = beforeData.VehicleMileage, VehicleMileageUnit = beforeData.VehicleMileageUnit };
+        }
+        // A pick takes the figure and unit from the picked row, never from the
+        // posted box, unless the box was typed to another figure (Custom).
+        if (mileagePick is not null)
+        {
+            var (pickedValue, pickedUnit) = PickedFigure(mileagePick);
+            if (request.MileageTyped
+                && (data.VehicleMileage != pickedValue
+                    || !CaseOdometer.TryParseUnit(data.VehicleMileageUnit, out var typedUnit)
+                    || !CaseOdometer.TryParseUnit(pickedUnit, out var rowUnit)
+                    || !WorkMileagePolicy.SameUnit(
+                        typedUnit == CaseOdometerUnit.Kilometres ? VehicleMileageUnit.Kilometres : VehicleMileageUnit.Miles,
+                        rowUnit == CaseOdometerUnit.Kilometres ? VehicleMileageUnit.Kilometres : VehicleMileageUnit.Miles)))
+            {
+                mileagePick = null;
+            }
+            else
+            {
+                data = data with { VehicleMileage = pickedValue, VehicleMileageUnit = pickedUnit };
             }
         }
         // The Received date is the Case's, not a work's: either work's own save
@@ -186,9 +269,18 @@ public sealed class EfCaseWorkspaceStore(
         {
             await ClaimSourceChoice.RequireActiveAsync(context, data.ClaimSourceId, cancellationToken);
         }
-        if (data != beforeData)
+        var staffMileageEdited = request.MileageTyped || mileagePick is not null
+            || data.VehicleMileage != beforeData.VehicleMileage
+            || (data.VehicleMileage is not null && data.VehicleMileageUnit != beforeData.VehicleMileageUnit);
+        if (data != beforeData || staffMileageEdited)
         {
-            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now);
+            CaseDataFieldWriter.ApplyEditableData(context, snapshot, data, request.Actor, now,
+                staffMileageEdited && mileagePick is null, mileagePick);
+            if (staffMileageEdited)
+            {
+                await WorkMileageLedger.RecordStaffActionAsync(context, snapshot, request.Actor, request.OperationKey, now,
+                    cancellationToken, pickedCandidateId: mileagePick?.Id);
+            }
             if (movesCase)
             {
                 CaseMatchIndexProjector.Apply(
@@ -220,6 +312,8 @@ public sealed class EfCaseWorkspaceStore(
             .ToListAsync(cancellationToken);
         var beforeAssessment = assessmentFields.ToDictionary(
             item => item.FieldPath, item => (string?)item.Value, StringComparer.Ordinal);
+        await WorkMileageWriter.WithdrawOldRegistrationAsync(context, snapshot, registrationBefore, now, cancellationToken);
+        await WorkMileageRejudge.AfterRegistrationCorrectionAsync(context, snapshot, registrationBefore, now, cancellationToken);
         var removedLookupFacts = await CaseDataFieldWriter.RemoveLookupFactsOnRegistrationChangeAsync(
             context, snapshot, registrationBefore, cancellationToken);
         assessmentFields.RemoveAll(item => removedLookupFacts.Contains(item));
@@ -984,6 +1078,26 @@ public sealed class EfCaseWorkspaceStore(
                 request.Completeness
             },
             JsonOptions);
+        // A posted Mileage source line, whether the mileage was typed and
+        // whether the box was left as it opened are part of the request: the
+        // same key with any of them changed is not a replay. Each is added only
+        // when it is not its default, so with all three at their defaults the
+        // material is as it always was and replays recorded before still match.
+        if (request.MileageTyped)
+        {
+            material += "|mileageTyped";
+        }
+
+        if (request.MileageUnchangedSinceOpen)
+        {
+            material += "|mileageUnchangedSinceOpen";
+        }
+
+        if (request.MileageSourceId is { } sourceId)
+        {
+            material += $"|mileageSourceId:{sourceId:D}";
+        }
+
         return CaseOperationReplay.Hash(material);
     }
 

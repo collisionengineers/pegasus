@@ -138,7 +138,7 @@ public sealed class ImageIntakeLifecycleTests
     }
 
     [Fact]
-    public void PrincipalAssignmentRequiresStaffAndValidIdentifiers()
+    public void PrincipalAssignmentRequiresStaffOrTheSystemAndValidIdentifiers()
     {
         var request = new SetImageIntakePrincipalRequest(
             Guid.NewGuid(),
@@ -150,6 +150,10 @@ public sealed class ImageIntakeLifecycleTests
         // Clearing is a legitimate state, not an error: `Not known` is a value
         // staff may return to.
         ImageIntakeLifecycleRules.ValidateSetPrincipal(request with { PrincipalId = null });
+        // The system worker is the pairing recording the Principal of the chat the
+        // photographs came from; it holds no edit lease.
+        ImageIntakeLifecycleRules.ValidateSetPrincipal(
+            request with { Actor = ActionActor.SystemWorker("image-intake-automation") });
 
         Assert.Throws<StaffAuthorizationException>(() =>
             ImageIntakeLifecycleRules.ValidateSetPrincipal(

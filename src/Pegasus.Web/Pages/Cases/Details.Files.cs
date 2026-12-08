@@ -222,7 +222,11 @@ public sealed partial class DetailsModel
                 ? photoCaptureQueries.ListForCaseAsync(caseId, cancellationToken)
                 : Task.FromResult<IReadOnlyList<Pegasus.Core.PhotoCapture.CasePhotoCaptureStory>>([]);
         await Task.WhenAll(vocabulary, intakesAndImages, photoCaptures);
-        return new(intakesAndImages.Result.Intakes, vocabulary.Result, intakesAndImages.Result.Images, photoCaptures.Result);
+        return new(
+            intakesAndImages.Result.Intakes,
+            vocabulary.Result,
+            intakesAndImages.Result.Images,
+            photoCaptures.Result);
     }
 
     private async Task<(

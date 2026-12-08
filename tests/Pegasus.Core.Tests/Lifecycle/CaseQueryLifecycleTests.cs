@@ -24,6 +24,14 @@ public sealed class CaseQueryLifecycleTests
     }
 
     [Fact]
+    public void ExistingOpenRequestSerializationAndReplayMaterialAreUnchanged()
+    {
+        var request = new OpenCaseQueryRequest(CaseId, Actor, "open-phone", null, CaseQueryChannel.Phone, "Called.");
+        var previousShape = new { request.CaseId, request.Actor, request.OperationKey, request.RetainedMessageId, request.Channel, request.Details };
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(previousShape), System.Text.Json.JsonSerializer.Serialize(request));
+    }
+
+    [Fact]
     public async Task MarkDoneReopenAndAssignReachTheStoreWithoutALease()
     {
         var store = new QueryStore();
@@ -53,6 +61,17 @@ public sealed class CaseQueryLifecycleTests
         {
             CaseQueryRules.RequireCanOpen(reportIsSent: true, archived: false);
         }
+    }
+
+    [Fact]
+    public void WhatsAppSourceRequiresThatChannelAndCannotAlsoBeMail()
+    {
+        var source = Guid.NewGuid();
+        var valid = new OpenCaseQueryRequest(CaseId, Actor, "wa-query", null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = source };
+        CaseQueryRules.ValidateOpen(valid);
+        Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateOpen(valid with { Channel = CaseQueryChannel.Phone }));
+        Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateOpen(valid with { WhatsAppMessageId = Guid.Empty }));
+        Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateOpen(valid with { RetainedMessageId = Guid.NewGuid() }));
     }
 
     [Fact]
@@ -112,6 +131,9 @@ public sealed class CaseQueryLifecycleTests
             null, null, null, null, null, null, null, 1);
 
         public Task<CaseWorkflowRecord?> GetAsync(Guid caseId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<IReadOnlyDictionary<Guid, Guid?>> GetAssignedEngineersAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<bool> HasOperationAsync(Guid caseId, string operationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<CaseEditLease> ClaimAsync(ClaimCaseEditLeaseRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();

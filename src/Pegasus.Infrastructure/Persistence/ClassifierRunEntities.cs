@@ -19,6 +19,9 @@ internal sealed class ClassifierRunEntity
     public int ScanPages { get; set; }
     public decimal MaxBudgetUsd { get; set; }
     public required string AgentVersion { get; set; }
+
+    /// <summary>Which classifier's run it is, as <see cref="ClassifierRunPolicy.WireName"/> writes it.</summary>
+    public required string Source { get; set; }
     public string? Outcome { get; set; }
     public string? OutcomeKind { get; set; }
     public int? Eligible { get; set; }
@@ -63,6 +66,7 @@ internal static class ClassifierRunModelConfiguration
             entity.Property(item => item.Id).ValueGeneratedNever();
             entity.Property(item => item.Model).HasMaxLength(100).IsRequired();
             entity.Property(item => item.AgentVersion).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Source).HasMaxLength(20).IsRequired();
             entity.Property(item => item.MaxBudgetUsd).HasPrecision(9, 4);
             entity.Property(item => item.Outcome).HasMaxLength(100);
             entity.Property(item => item.OutcomeKind).HasMaxLength(40);

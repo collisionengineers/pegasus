@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "caseId": "<guid:1>",
+      "reference": "<reference>",
+      "auditReference": null,
+      "caseType": "Inspection",
+      "principal": "QDOS",
+      "state": "NotReady",
+      "engineerId": null,
+      "registration": "AB12CDE",
+      "claimant": "Allocation Claimant",
+      "claimNumber": "ALLOC-1",
+      "receivedAtUtc": "<timestamp>",
+      "origin": "mailbox",
+      "hasOpenQuery": false,
+      "archived": false,
+      "isTriage": false
+    }
+  ],
+  "nextCursor": null,
+  "limit": 2,
+  "correlationId": "<correlation>"
+}

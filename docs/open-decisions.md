@@ -143,7 +143,8 @@ once its answer is written into the doc that owns it.
   - A message is linked to a Case by itself only when its signals (a quoted
     message, a message of the same album or from the same sender within 75
     seconds, a Case or claim reference, one registration) leave exactly one
-    Case; a registration two Cases share waits for staff, and the chat's
+    Case; a registration two Cases share waits for staff unless the message's
+    own photograph is on one of them, and the chat's
     contact does not narrow it. Whether a neighbour should count only within
     an album.
   - Every message with no Case link in any state, and that no Image Intake
@@ -223,9 +224,9 @@ once its answer is written into the doc that owns it.
   setting on a Claim Source's Contact
   ([contacts and access](product/contacts-and-access.md)).
 - **Decision needed**: the setting's three choices and the line "Audit not
-  produced — {Claim Source} rule (…)"; whether a standalone Audit is limited
-  too (it is not); and that Total loss means the recorded outcome Total loss
-  only.
+  produced — {Claim Source} rule (…)"; and that Total loss means the
+  recorded outcome Total loss only. (Claim Source limits apply to
+  Inspection + Audit Cases only.)
 
 ## Intake: the Principals given a route from their own instructions
 

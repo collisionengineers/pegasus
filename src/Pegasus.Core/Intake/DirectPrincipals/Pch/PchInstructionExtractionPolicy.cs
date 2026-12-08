@@ -8,9 +8,10 @@ namespace Pegasus.Core.Intake;
 /// is its own Principal, PHOUSE.
 /// `partial` because it owns generated regexes.
 ///
-/// PCH prints two documents that read alike and mean different things: an
-/// audit request against an engineer's report already in hand, and a
-/// credit-repair instruction. It also prints roles that are routinely the same
+/// PCH prints documents that read alike and mean different things: an
+/// audit request against an engineer's report already in hand, and an
+/// inspection request, such as a credit-repair instruction or the form headed
+/// "Total Claims Solutions". It also prints roles that are routinely the same
 /// person and must never be assumed to be: the policyholder and the driver
 /// (sample 03 names two different people who share a surname), its own claim
 /// number and the claimant's insurer policy number, and the hire company that
@@ -27,7 +28,10 @@ public sealed partial class PchInstructionExtractionPolicy
 {
     public const string Key = "pch_instruction";
 
-    public const int Version = 1;
+    // v2 marks accident circumstances optional so instructions without them
+    // record no missing_field finding while instructions with them extract
+    // them unchanged.
+    public const int Version = 2;
 
     public const string SupportedPrincipalCode = "PCH";
 
@@ -41,18 +45,18 @@ public sealed partial class PchInstructionExtractionPolicy
     /// </summary>
     public const string DocumentProfileKeyValue = "pch_instruction_document";
 
-    public const int DocumentProfileVersionValue = 3;
+    public const int DocumentProfileVersionValue = 4;
 
     public string DocumentProfileKey => DocumentProfileKeyValue;
 
     public int DocumentProfileVersion => DocumentProfileVersionValue;
 
     /// <summary>
-    /// What every accepted PCH template shares, and nothing more. The two
+    /// What every accepted PCH template shares, and nothing more. The
     /// documented PCH forms agree on these two labels and these two negative
     /// signals. The company footers are its <see cref="Variants"/>. The exact
-    /// Connexus audit body is separate supported profile evidence because the
-    /// DOC reader can omit the footer. So the labels are the profile's
+    /// headed bodies are separate supported profile evidence because the
+    /// DOC reader does not read the footer into the body. So the labels are the profile's
     /// signature: no signal is invented here, and the specificity comes from
     /// accepted evidence rather than from a phrase nobody accepted.
     ///
@@ -110,9 +114,9 @@ public sealed partial class PchInstructionExtractionPolicy
 
     /// <summary>
     /// Exact PCH profile evidence from the visible DOC story. It selects PCH
-    /// when a reader cannot surface a footer, but it deliberately has no
-    /// template-variant key: the audit heading identifies the profile and
-    /// says nothing about which footer template produced it.
+    /// when the footer is not part of the body, but it deliberately has no
+    /// template-variant key: a heading identifies the profile and says
+    /// nothing about which footer template produced it.
     /// </summary>
     private static readonly IReadOnlyList<InstructionDocumentSignature> AlternativeIdentificationSignatures =
     [
@@ -123,7 +127,17 @@ public sealed partial class PchInstructionExtractionPolicy
         new(
             InstructionDocumentSignature.InstructionRole,
             ["URGENT NEW INSTRUCTION (Connexus Audit Report)", "Registration No:", "Vehicle Make:"],
+            ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"]),
+        // The inspection request of the same form (#2480). "Performance Car
+        // Hire" is in its footer, which is a story of its own. Its title must
+        // stand as a heading: a note that mentions the title is not the form.
+        new(
+            InstructionDocumentSignature.InstructionRole,
+            ["Registration No:", "Vehicle Make:"],
             ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"])
+        {
+            RequiredHeadings = ["URGENT NEW INSTRUCTION (Total Claims Solutions)"]
+        }
     ];
 
     public IReadOnlyList<InstructionTemplateVariant> Variants => TemplateVariants;
@@ -222,6 +236,7 @@ public sealed partial class PchInstructionExtractionPolicy
             IsRequired: false,
             AcceptsValue: _ => false),
         new("Accident circumstances", ["Incident Circumstances", "Accident Circumstances"],
+            IsRequired: false,
             PartyRole: ClaimantRole),
         // Only an explicitly appointed or completed inspection. No recorded
         // original states one, and the report deadline this template does

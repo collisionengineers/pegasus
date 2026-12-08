@@ -561,7 +561,10 @@ public sealed record AssessmentReportSnapshot(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     UlaInvoiceSnapshot? PrincipalInvoice = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    bool InitialReport = false)
+    bool InitialReport = false,
+    bool ReportFaoTheCourt = true,
+    bool FeeNoteFaoTheCourt = false,
+    bool TypedAddressee = false)
 {
     /// <summary>
     /// The narrative the report prints, in the Engineer's order (v28 P30):
@@ -590,13 +593,6 @@ public sealed record AssessmentReportSnapshot(
     /// </summary>
     [JsonIgnore]
     public bool IsUnroadworthy => LegalStatus.Equals("unroadworthy", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Whether the vehicle was assessed from images. The report then names no
-    /// address and carries the Desktop Assessment section.
-    /// </summary>
-    [JsonIgnore]
-    public bool IsImageBased => AssessmentMethod == "image_based";
 
     /// <summary>
     /// The images in printed order: Overview first, Close-up second, then

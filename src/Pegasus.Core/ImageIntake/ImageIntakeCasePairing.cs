@@ -68,7 +68,8 @@ public sealed class ImageIntakeCasePairing(
     TimeProvider timeProvider,
     ICommittedExternalWorkPublisher committedExternalWorkPublisher,
     IIntakeReceiptQueries receiptQueries,
-    FillCaseFromVehicleCapture? captureFill = null) : IImageIntakeCasePairing
+    FillCaseFromVehicleCapture? captureFill = null,
+    IImageIntakeSourceReads? sourceReads = null) : IImageIntakeCasePairing
 {
     /// <summary>
     /// A known intake Principal is a hard scope on the candidate Cases, the
@@ -204,6 +205,46 @@ public sealed class ImageIntakeCasePairing(
         return new(pending.Count, merged, failures, firstFailure);
     }
 
+    /// <summary>
+    /// The Principal to scope this pass to: the record's known Principal, or
+    /// the one active Principal behind the chat the photographs came from when
+    /// the chat is confirmed to a Principal (operator, 7 December 2026). It is
+    /// recorded on the record here, on the pass that repeats for a record still
+    /// awaiting its Case, never at registration, and never over one already
+    /// recorded. The chat is read from the first message the origin receipt's
+    /// token names, so a chat confirmed to one Principal is known before any
+    /// candidate is counted, whatever the running sweep has marked. A token
+    /// whose first message is gone or revoked names no chat, and the record
+    /// pairs as an unlinked chat would; an identified chat with no known
+    /// Principal pairs unscoped too. Nothing is recorded where the chat has
+    /// none or several active Principals or is confirmed to a Claim Source or
+    /// Repairer.
+    /// </summary>
+    private async Task<Guid?> KnownPrincipalAsync(
+        ImageIntakeDetail detail,
+        IntakeReceipt originReceipt,
+        ActionActor actor,
+        CancellationToken cancellationToken)
+    {
+        if (detail.Record.PrincipalId is not null
+            || originReceipt.SourceIdentity.Channel != IntakeSourceChannel.WhatsApp
+            || sourceReads is null)
+        {
+            return detail.Record.PrincipalId;
+        }
+
+        var source = await sourceReads.ReadAsync([originReceipt.SourceIdentity.ExternalReceiptToken], cancellationToken);
+        if (source?.PrincipalToRecord is not { } principal)
+        {
+            return null;
+        }
+
+        await imageIntakeStore.SetPrincipalAsync(
+            new(detail.Record.Id, principal.Id, actor, detail.LifecycleVersion),
+            cancellationToken);
+        return principal.Id;
+    }
+
     public async Task<ImageIntakePairingResult> PairRegisteredReceiptAsync(
         Guid receiptId,
         CancellationToken cancellationToken,
@@ -222,6 +263,7 @@ public sealed class ImageIntakeCasePairing(
             var originReceipt = await receiptQueries.GetAsync(detail.Record.Origin.ReceiptId, cancellationToken)
                 ?? throw new KeyNotFoundException("The registered image origin is unavailable.");
             var channel = originReceipt.SourceIdentity.Channel;
+            var principalId = await KnownPrincipalAsync(detail, originReceipt, actor, cancellationToken);
             IReadOnlyList<ImageIntakeImage>? manualImages = null;
             var knownReceipts = new Dictionary<Guid, IntakeReceipt> { [originReceipt.Id] = originReceipt };
             if (channel == IntakeSourceChannel.ManualUpload)
@@ -268,7 +310,7 @@ public sealed class ImageIntakeCasePairing(
                 var eligible = await caseCandidates.FindEligibleByRegistrationAsync(
                     detail.Record.NormalizedVehicleRegistration, cancellationToken);
                 linkTarget = SelectRegisteredTarget(eligible, detail.Record.NormalizedVehicleRegistration,
-                    detail.Record.PrincipalId, detail.GroupExpectedMemberCount, channel, detail.RegisteredAtUtc,
+                    principalId, detail.GroupExpectedMemberCount, channel, detail.RegisteredAtUtc,
                     detail.DeclaredIncidentDate);
                 if (linkTarget is null)
                 {
@@ -342,7 +384,7 @@ public sealed class ImageIntakeCasePairing(
                         var eligible = await caseCandidates.FindEligibleByRegistrationAsync(
                             detail.Record.NormalizedVehicleRegistration, cancellationToken);
                         linkTarget = SelectRegisteredTarget(eligible, detail.Record.NormalizedVehicleRegistration,
-                            detail.Record.PrincipalId, detail.GroupExpectedMemberCount, channel, detail.RegisteredAtUtc,
+                            principalId, detail.GroupExpectedMemberCount, channel, detail.RegisteredAtUtc,
                             detail.DeclaredIncidentDate);
                         if (linkTarget is null || linkTarget.CaseId != targetId)
                         {

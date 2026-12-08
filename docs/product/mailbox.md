@@ -322,18 +322,22 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 | Scope | Lists |
 | --- | --- |
 | All | Every received message not dismissed, No Case Found mail included |
-| No Case Found (`queue=no_case_found`) | Received, not dismissed mail whose receipt is linked to no Case (no active association, accepted link, Case created by its allocation or Triage it opened) and that is not a Pre-Pegasus case |
+| No Case Found (`queue=no_case_found`) | Received, not dismissed mail whose receipt holds no Case (no active association, accepted link, Case created by its allocation or Triage it opened), has registered no Vehicle images record (awaiting instruction or staff-closed), and is not a Pre-Pegasus case |
 | Dismissed | Dismissed messages, and nowhere else |
 
 - The Automation Actor's inbox list follows the same scopes.
 - The list filters by search, Principal and mailbox, and orders by received
   time. There is no category filter and no Unread tab.
-- Each row shows its Case (or none), Type, subject, sender with the
-  Principal, and received time. A New instruction shows its work type
-  beneath its Type. A message with no category reads "No Case Found" while
-  unlinked and "Correspondence" once linked, in the list, the dialog and the
-  Type select alike; the stored value and the Automation code stay
-  `correspondence`.
+- Each row shows its Case (or its Vehicle images reference linking to
+  `/VehicleImages/{id}`, or none), Type, subject, sender with the Principal,
+  and received time. A New instruction shows its work type beneath its Type. A
+  message with no category reads "Correspondence" once linked to a Case,
+  "Vehicle images" (green chip) while it holds an awaiting Vehicle images
+  record, "Closed" when staff closed that Vehicle images record, and "No Case
+  Found" otherwise, in the list, the dialog and the Type select alike; the
+  stored value and the Automation code stay `correspondence`. Once the Vehicle
+  images record merges into (or stands linked to) a Case, the row follows that
+  Case.
 - Rows show the retained read or unread state; the workspace never changes
   it.
 - Lists are paged, never infinite. Filters, page and open message survive
@@ -401,7 +405,10 @@ classification, association, read state, Case state or custody.
   ([documents](documents.md) owns the viewers). No attachment carries an
   outcome or a note of its own, including a file that could not be read.
 - A message that opened a Triage and is linked to no Case shows that Triage
-  as its Case, with Open Triage and Link to Case.
+  as its Case, with Open Triage and Link to Case. A message that registered a
+  Vehicle images record and is linked to no Case shows that Image reference as
+  its Case and its Type once in the head (with no duplicate Vehicle images
+  outcome chip).
 - A message that left the list's scope after it was opened stays readable,
   with a note saying so and a way back.
 

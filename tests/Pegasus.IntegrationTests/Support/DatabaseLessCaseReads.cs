@@ -234,6 +234,10 @@ internal sealed class DatabaseLessCaseReads :
         Guid caseId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<DirectoryInspectionLocation>>([]);
 
+    Task<IReadOnlyList<ImageSourceInspectionAddress>> IInspectionAddressChoicesQueries.GetImageSourceAddressesAsync(
+        Guid caseId, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ImageSourceInspectionAddress>>([]);
+
     Task<IReadOnlyList<AiJobRecord>> IAiJobQueries.ListOpenForSubjectAsync(
         Guid subjectId, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<AiJobRecord>>([]);

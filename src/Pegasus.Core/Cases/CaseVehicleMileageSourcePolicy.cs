@@ -1,3 +1,4 @@
+using MotMileageEstimationPolicy = CollisionEngineers.MotMileage.MotMileageEstimationPolicy;
 using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Core.Cases;
@@ -12,8 +13,10 @@ namespace Pegasus.Core.Cases;
 /// mileage, and reading that provenance is the only way the sentence and the
 /// figure can never disagree. The six codes are the renderer's contract, so
 /// every provenance resolves to one of them and nothing else is returned.
-/// Staff pick no source: a figure staff typed is Custom on the Case page and
-/// prints the online data sentence (operator, 12 October 2026).
+/// A figure staff typed is Custom on the Case page and prints the online data
+/// sentence (operator, 12 October 2026). A figure staff picked from the
+/// Mileage source list keeps its source, and the sentence follows that source
+/// (operator, 7 December 2026).
 /// </remarks>
 public static class CaseVehicleMileageSourcePolicy
 {

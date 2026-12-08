@@ -103,8 +103,14 @@ public static class AssessmentVocabulary
     /// The two report choices that are on until recorded off: the "FAO The
     /// Court" line above the report's addressee, and the statement of truth.
     /// </summary>
-    public const string ReportFaoTheCourt = "report.fao_the_court";
     public const string ReportIncludeStatementOfTruth = "report.include_statement_of_truth";
+
+    /// <summary>
+    /// Whether the report carries the Desktop Assessment section: on until
+    /// recorded off, and recorded off when a Physical address Principal's
+    /// Case is made (operator, 4 and 8 December 2026).
+    /// </summary>
+    public const string ReportIncludeDesktopAssessment = "report.include_desktop_assessment";
     public const string ReportDate = "report.report_date";
     public const string EngineerName = "engineer.name";
     public const string EngineerQualifications = "engineer.qualifications";
@@ -119,6 +125,16 @@ public static class AssessmentVocabulary
     public const string OriginalReportDate = "original_report.report_date";
     public const string OriginalReportRoadworthiness = "original_report.roadworthiness";
     public const string OriginalReportOutcome = "original_report.outcome";
+
+    /// <summary>
+    /// Whether <paramref name="path"/> is one of the third-party original-report
+    /// fields belonging exclusively to a standalone Audit Case's primary work.
+    /// </summary>
+    public static bool IsOriginalReportPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return path.StartsWith("original_report.", StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// The locations an impact names, in the order the Case page lists them:
@@ -239,8 +255,8 @@ public static class AssessmentVocabulary
         new(ReportValuationCommentary, AssessmentFieldType.Flag, 5),
         new(ReportValuationCommentaryText, AssessmentFieldType.Text, 4000),
         new(ReportIncludeUnrelatedDamage, AssessmentFieldType.Flag, 5),
-        new(ReportFaoTheCourt, AssessmentFieldType.Flag, 5),
         new(ReportIncludeStatementOfTruth, AssessmentFieldType.Flag, 5),
+        new(ReportIncludeDesktopAssessment, AssessmentFieldType.Flag, 5),
         new(ReportDate, AssessmentFieldType.Date, 10),
         new(SettlementClaimantVatRegistered, AssessmentFieldType.Flag, 5),
         new(SettlementStoragePerDay, AssessmentFieldType.Money, 20),

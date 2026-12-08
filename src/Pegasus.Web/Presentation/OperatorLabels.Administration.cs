@@ -10,6 +10,7 @@ using Pegasus.Core.Workflow;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Vehicle;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Web.Presentation;
 
@@ -359,7 +360,13 @@ public static partial class OperatorLabels
         public const string EmailSection = "E-mail";
 
         // The Sending rules tab and its dialogs (v55).
-        public const string SendingRules = "Sending rules";
+        public const string SendingRules = "Report sending";
+        public const string Addressee = "Addressee";
+        public const string PrincipalAddressee = "The Principal's name and address";
+        public const string TypedAddressee = "Typed lines";
+        public const string ReportFao = "FAO The Court on the report";
+        public const string FeeFao = "FAO The Court on the fee note";
+        public const string AddresseeRequired = "Enter at least one addressee line.";
         public const string OnEveryCase = "On every Case";
         public const string Rules = "Rules";
         public const string AddRule = "Add rule";
@@ -573,6 +580,9 @@ public static partial class OperatorLabels
                 "The tenant has not granted this application access to this mailbox.",
             "mailbox_not_approved" =>
                 "The last attempt stopped because this mailbox was no longer approved.",
+            WhatsAppBridgeHealthPolicy.DesktopClosedCode => WhatsApp.DesktopClosed,
+            WhatsAppBridgeHealthPolicy.ConnectionStaleCode => WhatsApp.ConnectionStale,
+            WhatsAppBridgeHealthPolicy.StoreUnchangedCode => WhatsApp.StoreUnchanged,
             var code => Humanise(code)
         };
 

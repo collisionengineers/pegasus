@@ -98,8 +98,11 @@ public sealed partial class DetailsModel(
     IConfiguration? configuration = null,
     Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null,
     Pegasus.Core.WhatsApp.ReadCaseWhatsApp? readCaseWhatsApp = null,
+    Pegasus.Core.WhatsApp.IWhatsAppBridgeStates? bridgeStates = null,
     Pegasus.Core.WhatsApp.LinkWhatsAppMessagesToCase? linkWhatsAppMessagesToCase = null,
-    Pegasus.Core.WhatsApp.UnlinkWhatsAppMessageFromCase? unlinkWhatsAppMessageFromCase = null) : CaseMutationPageModel(logger)
+    Pegasus.Core.WhatsApp.LinkWhatsAppMessagesAndFileReadyMedia? linkAndFileReadyMedia = null,
+    Pegasus.Core.WhatsApp.UnlinkWhatsAppMessageFromCase? unlinkWhatsAppMessageFromCase = null,
+    Pegasus.Core.Intake.IQueuedIntakeStatusQueries? queuedIntakeStatuses = null) : CaseMutationPageModel(logger)
 {
     /// <summary>Inputs the Repair Spec grid binds to the Case form for each line (<c>_CaseEstimate.cshtml</c>).</summary>
     internal const int EstimateLineInputs = 9;
@@ -377,6 +380,12 @@ public sealed partial class DetailsModel(
     public CaseNotesSection? NotesSection { get; private set; }
     public CaseTasksSection? TasksSection { get; private set; }
     public CaseFilesSection? FilesSection { get; private set; }
+
+    private Pegasus.Core.Intake.DeclaredCaseUploadStatus _triageDeclaredUploads =
+        Pegasus.Core.Intake.DeclaredCaseUploadStatus.None;
+
+    public Pegasus.Core.Intake.DeclaredCaseUploadStatus DeclaredUploads =>
+        FilesSection?.DeclaredUploads ?? _triageDeclaredUploads;
     public CaseQueriesSection? QueriesSection { get; private set; }
 
     /// <summary>
@@ -966,7 +975,7 @@ public sealed partial class DetailsModel(
         {
             SendToClaudeCondition = Labels.CaseWorkspace.EngineerSections.NotAvailableForCase;
         }
-        else if (IsInspectionView)
+        else if (IsPrimaryView)
         {
             // The AI draft lands on the current work: the Inspection view
             // offers it once the job names the work it was asked from.
@@ -996,6 +1005,39 @@ public sealed partial class DetailsModel(
     /// lookups, such as the assigned Engineer's display name, are deliberately
     /// not repeated for a mounted body that cannot render them.
     /// </summary>
+    public async Task<IActionResult> OnGetDeclaredUploadsAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out _))
+        {
+            return Forbid();
+        }
+        if (id == Guid.Empty)
+        {
+            return NotFound();
+        }
+
+        var status = await ReadDeclaredUploadsAsync(id, cancellationToken);
+        Response.Headers.CacheControl = "no-store";
+        return new JsonResult(new
+        {
+            pending = status.PendingCount,
+            retainedUnlinked = status.RetainedUnlinkedCount,
+            failed = status.FailedCount
+        });
+    }
+
+    private Task<Pegasus.Core.Intake.DeclaredCaseUploadStatus> ReadDeclaredUploadsAsync(
+        Guid caseId,
+        CancellationToken cancellationToken) =>
+        queuedIntakeStatuses is null
+            ? Task.FromResult(Pegasus.Core.Intake.DeclaredCaseUploadStatus.None)
+            : queuedIntakeStatuses.GetDeclaredCaseUploadsAsync(
+                caseId,
+                clock.GetUtcNow().AddHours(-1),
+                cancellationToken);
+
     public async Task<IActionResult> OnGetSectionAsync(
         Guid id,
         string? section,
@@ -1109,7 +1151,8 @@ public sealed partial class DetailsModel(
                     }
                     break;
                 case "files":
-                    FilesSection = await getCaseFilesSection.ExecuteAsync(new(id, actor), cancellationToken);
+                    FilesSection = await getCaseFilesSection.ExecuteAsync(
+                        new(id, actor, IncludeDeclaredUploads: true), cancellationToken);
                     if (FilesSection is null)
                     {
                         return FragmentNotFound();
@@ -1189,7 +1232,8 @@ public sealed partial class DetailsModel(
             ? reads.Start(token => getCaseValuationSection.ExecuteAsync(query, token))
             : null;
         var files = rendered.Contains("files")
-            ? reads.Start(token => getCaseFilesSection.ExecuteAsync(query, token))
+            ? reads.Start(token => getCaseFilesSection.ExecuteAsync(
+                query with { IncludeDeclaredUploads = true }, token))
             : null;
         // One COUNT read on Case GET only when WhatsApp is configured; everything
         // else on the Files -> WhatsApp tab loads lazily when the tab opens.
@@ -1301,6 +1345,9 @@ public sealed partial class DetailsModel(
         var directoryLocations = inspectionRendered
             ? reads.Start(token => inspectionAddressChoicesQueries.GetDirectoryLocationsAsync(id, token))
             : null;
+        var imageSourceAddresses = inspectionRendered && WhatsAppConfigured
+            ? reads.Start(token => inspectionAddressChoicesQueries.GetImageSourceAddressesAsync(id, token))
+            : null;
         var repairers = inspectionRendered && canEditCaseFields
             ? reads.Start(token => contactDirectory.ListByRoleAsync(actor, ContactRole.Repairer, token))
             : null;
@@ -1332,7 +1379,11 @@ public sealed partial class DetailsModel(
         if (previousAddresses is not null && directoryLocations is not null)
         {
             InspectionAddressChoices = Pegasus.Core.Address.InspectionAddressChoices.Resolve(
-                InspectionAddressChoicesData.Of(details.Data, await previousAddresses, await directoryLocations));
+                InspectionAddressChoicesData.Of(
+                    details.Data,
+                    await previousAddresses,
+                    await directoryLocations,
+                    imageSourceAddresses is null ? null : await imageSourceAddresses));
         }
         if (repairers is not null)
         {
@@ -1496,6 +1547,12 @@ public sealed partial class DetailsModel(
         string? vehicleModel,
         string? vehicleYear,
         long? vehicleMileage,
+        bool mileageTyped,
+        bool mileageScriptRan,
+        bool mileageOpenedPresent,
+        long? mileageOpened,
+        string? mileageUnitOpened,
+        Guid? mileageSourceId,
         string? vehicleMileageUnit,
         string? accidentCircumstances,
         DateOnly? incidentDate,
@@ -1604,7 +1661,11 @@ public sealed partial class DetailsModel(
                     ? await listCaseValuations.ExecuteAsync(id, work, cancellationToken)
                     : [];
                 var adoption = carriesCalculator
-                    ? ChosenCalculation(selection, guideEntries ?? [], recordedCards)
+                    ? ChosenCalculation(
+                        selection,
+                        guideEntries ?? [],
+                        recordedCards,
+                        assessmentFields.GetValueOrDefault(AssessmentVocabulary.ValueEngineer))
                     : null;
                 var preparationSubmitted = preparationEdits is { Length: > 0 };
                 var wordingSubmitted = wordingEdits is { Length: > 0 };
@@ -1680,7 +1741,8 @@ public sealed partial class DetailsModel(
                 AssessmentPolicy.RequireOriginalReportScope(
                     settlementFields.Keys,
                     current.Summary.CaseType,
-                    current.Summary.AuditWorkflow);
+                    current.Summary.AuditWorkflow,
+                    current.Frame.Works?.Select(work).Kind ?? CaseWorkKind.Primary);
                 // The report's three values are Valuation's own boxes (operator,
                 // 26 September 2026), saved like any field.
                 var valuationFields = assessmentFields.Where(field => EditorLabels.Valuation.ContainsKey(field.Key))
@@ -1793,6 +1855,15 @@ public sealed partial class DetailsModel(
                     // Save as you go: the session's lease is kept and its
                     // next token issued inside the save.
                     ContinuesSession = true,
+                    MileageTyped = Posted(nameof(vehicleMileage))
+                        && (mileageTyped || (!mileageScriptRan && mileageOpenedPresent && vehicleMileage != mileageOpened)),
+                    MileageUnchangedSinceOpen = Posted(nameof(vehicleMileage)) && mileageOpenedPresent && !mileageTyped
+                        && (mileageScriptRan || vehicleMileage == mileageOpened)
+                        && string.Equals(vehicleMileageUnit, mileageUnitOpened, StringComparison.OrdinalIgnoreCase),
+                    // The source the Mileage source list stands on, always: the
+                    // store decides against the work's own figures whether it
+                    // is a pick or the source the figure already stands on.
+                    MileageSourceId = mileageSourceId,
                     Valuation = guideValuations.Count == 0 && adoption is null && valuationFields.Count == 0
                         ? null
                         : new(guideValuations, adoption, valuationFields.Count == 0 ? null : valuationFields),

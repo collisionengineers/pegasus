@@ -8,6 +8,12 @@ namespace Pegasus.Infrastructure.Persistence;
 public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     : IdentityDbContext<PegasusIdentityUser, IdentityRole<Guid>, Guid>(options)
 {
+    /// <summary>
+    /// The binary collation of columns compared byte for byte, never
+    /// case-folded: provider ids, Graph item identities and JIDs.
+    /// </summary>
+    internal const string BinaryCollation = "Latin1_General_100_BIN2";
+
     internal DbSet<OrganizationEntity> Organizations => Set<OrganizationEntity>();
     internal DbSet<OrganizationAdministrationOperationEntity> OrganizationAdministrationOperations =>
         Set<OrganizationAdministrationOperationEntity>();
@@ -23,6 +29,9 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseIntakeLinkEntity> CaseIntakeLinks => Set<CaseIntakeLinkEntity>();
     internal DbSet<CaseDataSnapshotEntity> CaseDataSnapshots => Set<CaseDataSnapshotEntity>();
     internal DbSet<CaseDataFieldEntity> CaseDataFields => Set<CaseDataFieldEntity>();
+    internal DbSet<WorkMileageCandidateEntity> WorkMileageCandidates => Set<WorkMileageCandidateEntity>();
+    internal DbSet<WorkMileageDecisionEntity> WorkMileageDecisions => Set<WorkMileageDecisionEntity>();
+    internal DbSet<WorkMileageEmptyStateEntity> WorkMileageEmptyStates => Set<WorkMileageEmptyStateEntity>();
     internal DbSet<IntakeManualAssociationEntity> IntakeManualAssociations =>
         Set<IntakeManualAssociationEntity>();
     internal DbSet<IntakeMutationHistoryEntity> IntakeMutationHistory =>
@@ -38,6 +47,8 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         Set<ImageIntakeSequenceEntity>();
     internal DbSet<ImageIntakeLifecycleEventEntity> ImageIntakeLifecycleEvents =>
         Set<ImageIntakeLifecycleEventEntity>();
+    internal DbSet<DashboardMileageReadingEntity> DashboardMileageReadings => Set<DashboardMileageReadingEntity>();
+
     internal DbSet<ImageVrmSuggestionEntity> ImageVrmSuggestions =>
         Set<ImageVrmSuggestionEntity>();
     internal DbSet<TriageEntity> Triage => Set<TriageEntity>();
@@ -237,6 +248,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         ContactDirectoryModelConfiguration.Configure(builder);
         InspectionLocationModelConfiguration.Configure(builder);
         CaseDataModelConfiguration.Configure(builder);
+        WorkMileageModelConfiguration.Configure(builder);
         CaseMatchModelConfiguration.Configure(builder);
         VehicleModelConfiguration.Configure(builder);
         CaseWorkModelConfiguration.Configure(builder);
@@ -557,6 +569,10 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.DefaultInspectionPostcode).HasMaxLength(20);
             entity.Property(item => item.DefaultInspectionSourceKind).HasMaxLength(40);
             entity.Property(item => item.DefaultInspectionSourceRecordId).HasMaxLength(200);
+            entity.Property(item => item.ReportAddresseeMode).HasMaxLength(40).HasDefaultValue("PrincipalNameAndAddress").IsRequired();
+            entity.Property(item => item.ReportAddresseeLines).HasMaxLength(Pegasus.Core.Cases.ContactDirectoryPolicy.MaximumAddressLength);
+            entity.Property(item => item.ReportAddresseeReportFao).HasDefaultValue(true).ValueGeneratedNever();
+            entity.Property(item => item.ReportAddresseeFeeFao).HasDefaultValue(false);
             entity.Property(item => item.ReportSendingRulesJson)
                 .IsRequired()
                 .HasDefaultValue(EfOrganizationAdministration.DefaultReportSendingJson);
@@ -629,11 +645,11 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             {
                 table.HasCheckConstraint("CK_Cases_Sequence", "[Sequence] >= 1");
                 table.HasCheckConstraint("CK_Cases_Version", "[Version] >= 0");
-                // Only an Inspection + Audit Case carries an Audit report
-                // reference, and it is always a. + its Case/PO.
+                // An Inspection + Audit Case's Audit report reference is a. + its Case/PO;
+                // a standalone Audit Case's second Audit replaces the leading a. with ap.
                 table.HasCheckConstraint(
                     "CK_Cases_AuditReference",
-                    "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference])");
+                    "[AuditReference] IS NULL OR ([Type] = N'inspection_and_audit' AND [AuditReference] = N'a.' + [Reference]) OR ([Type] = N'audit' AND LEFT([Reference], 2) = N'a.' AND LEN([Reference]) > 2 AND [AuditReference] = STUFF([Reference], 1, 2, N'ap.'))");
                 // A Triage Case has no Case workflow, so no initial workflow state.
                 table.HasCheckConstraint(
                     "CK_Cases_InitialState",
@@ -881,6 +897,21 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
                     "[LastAllocatedSequence] >= 0"));
             entity.HasKey(item => item.NormalizedVehicleRegistration);
             entity.Property(item => item.NormalizedVehicleRegistration).HasMaxLength(20);
+        });
+
+        builder.Entity<DashboardMileageReadingEntity>(entity =>
+        {
+            entity.ToTable("DashboardMileageReadings");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.ContentHash).HasMaxLength(64).IsFixedLength().IsRequired();
+            entity.Property(item => item.Unit).HasMaxLength(20).IsRequired();
+            entity.Property(item => item.DeclineReason).HasMaxLength(40);
+            entity.Property(item => item.EngineVersion).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.OperationKey).HasMaxLength(100).IsRequired();
+            entity.HasIndex(item => item.OperationKey).IsUnique();
+            entity.HasIndex(item => item.IntakeAssetId).IsUnique();
+            entity.HasOne(item => item.IntakeReceipt).WithMany().HasForeignKey(item => item.IntakeReceiptId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.IntakeAsset).WithMany().HasForeignKey(item => item.IntakeAssetId).OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<ImageVrmSuggestionEntity>(entity =>
@@ -1273,6 +1304,10 @@ internal sealed class PrincipalEntity
     public string? DefaultInspectionSourceRecordId { get; set; }
     public long? DefaultInspectionSourceVersion { get; set; }
     public decimal DefaultFee { get; set; } = Pegasus.Core.Cases.PrincipalDefaultFeePolicy.Standard;
+    public string ReportAddresseeMode { get; set; } = "PrincipalNameAndAddress";
+    public string? ReportAddresseeLines { get; set; }
+    public bool ReportAddresseeReportFao { get; set; } = true;
+    public bool ReportAddresseeFeeFao { get; set; }
     public string ReportSendingRulesJson { get; set; } = EfOrganizationAdministration.DefaultReportSendingJson;
     // The Outgoing mailbox a report send starts on, and whether its
     // reports carry vehicle images; their own settings.
@@ -1464,6 +1499,14 @@ internal sealed class ExternalWorkItemEntity
     public string? ExternalReceipt { get; set; }
     public string? FailureCode { get; set; }
     public string? FailureReason { get; set; }
+
+    /// <summary>
+    /// The work an automatic request was made for, set when the request
+    /// settles; null for any other kind of work and for a request settled
+    /// before it was kept. With <see cref="FailureReason"/> it holds a guide's
+    /// typed not-valued reason.
+    /// </summary>
+    public Guid? WorkId { get; set; }
     public string? CaseRootCreationToken { get; set; }
     public string? AuditFolderCreationToken { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }

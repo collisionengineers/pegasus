@@ -183,7 +183,11 @@
                         if (typeof state.moving !== 'boolean') { throw new Error('The status is not understood.'); }
                         // A tab hidden meanwhile asks again when it is shown.
                         if (document.hidden) { return; }
-                        if (state.moving) {
+                        autoRefresh.dispatchEvent(new CustomEvent('pegasus:upload-status', { detail: state }));
+                        var phaseHost = autoRefresh.querySelector('[data-upload-phase]');
+                        var currentPhase = phaseHost ? phaseHost.getAttribute('data-upload-phase') : null;
+                        var phaseChanged = Boolean(currentPhase && state.phase && state.phase !== currentPhase);
+                        if (state.moving && !phaseChanged) {
                             var wait = Number(state.nextDelayMs);
                             schedule(poll, Number.isFinite(wait) && wait > 0 ? wait : delay);
                         } else {
@@ -211,6 +215,170 @@
             }
         }
     }
+
+    // Declared Case/Triage uploads: while files uploaded via Add evidence are
+    // still processing, poll their Case-scoped status endpoint and refresh the
+    // Files fragment in place once settled (preserving the active Files tab,
+    // deferring while editing or any viewer/dialog is open, and never reloading
+    // the whole page or touching unsaved Triage notes).
+    var declaredUploadsBound = new WeakSet();
+    function bindDeclaredUploads(root) {
+        if (!root || !root.querySelectorAll) { return; }
+        root.querySelectorAll('[data-declared-uploads]').forEach(function (host) {
+            if (declaredUploadsBound.has(host)) { return; }
+            var pending = Number(host.getAttribute('data-declared-uploads-pending'));
+            var url = host.getAttribute('data-declared-uploads-url');
+            if (!Number.isFinite(pending) || pending <= 0 || !url) { return; }
+            declaredUploadsBound.add(host);
+            var timer = 0;
+            var asking = false;
+            var scheduleCheck = function () {
+                window.clearTimeout(timer);
+                timer = window.setTimeout(check, 2000);
+            };
+            var canRefreshNow = function () {
+                var record = document.querySelector('[data-case-record]');
+                if (record && record.getAttribute('data-case-editing') === 'true') { return false; }
+                if (document.querySelector('[data-case-viewer]:not([hidden])')) { return false; }
+                if (document.querySelector('.dialog-backdrop:not([hidden])')) { return false; }
+                if (document.querySelector('dialog[open]')) { return false; }
+                var active = document.activeElement;
+                if (active && active.closest && active.closest('#section-files')
+                    && /^(INPUT|TEXTAREA|SELECT)$/i.test(active.tagName)) {
+                    return false;
+                }
+                return true;
+            };
+            var restoreTab = function (container, tabName) {
+                if (!container || !tabName) { return; }
+                var button = container.querySelector('[data-file-tab="' + tabName + '"]');
+                if (button && button.getAttribute('aria-selected') !== 'true') {
+                    button.click();
+                }
+            };
+            var refreshFilesFragment = function () {
+                var currentSection = document.getElementById('section-files');
+                if (!currentSection) { return; }
+                var record = document.querySelector('[data-case-record]');
+                if (record) {
+                    var fragmentPath = window.location.pathname.replace(/\/+$/, '') + '/Section';
+                    var view = record.getAttribute('data-case-view');
+                    var fragmentUrl = fragmentPath + '?section=files'
+                        + (view ? '&view=' + encodeURIComponent(view) : '');
+                    var headers = { 'Accept': 'text/html' };
+                    var leaseInput = document.querySelector('input[name="editLeaseToken"]');
+                    if (leaseInput && leaseInput.value) { headers['X-Pegasus-Edit-Lease'] = leaseInput.value; }
+                    return fetch(fragmentUrl, { credentials: 'same-origin', cache: 'no-store', headers: headers })
+                        .then(function (response) {
+                            if (!response.ok || response.redirected
+                                || (response.headers.get('Content-Type') || '').indexOf('text/html') < 0) {
+                                throw new Error('Files fragment unavailable.');
+                            }
+                            return response.text();
+                        })
+                        .then(function (html) {
+                            if (!canRefreshNow()) { scheduleCheck(); return; }
+                            var liveSection = document.getElementById('section-files');
+                            if (!liveSection) { return; }
+                            var activeTab = liveSection.getAttribute('data-file-tabs-active');
+                            var parsed = document.createElement('div');
+                            parsed.innerHTML = html;
+                            var freshSection = parsed.querySelector('#section-files');
+                            if (!freshSection) { throw new Error('Files fragment missing section.'); }
+                            if (liveSection.classList.contains('is-collapsed')) {
+                                freshSection.classList.add('is-collapsed');
+                            }
+                            liveSection.replaceWith(freshSection);
+                            (window.pegasusMountBinders || []).forEach(function (bind) {
+                                bind(freshSection.parentElement || freshSection);
+                            });
+                            restoreTab(freshSection, activeTab);
+                        });
+                }
+
+                // Triage Case: fetch the page HTML and replace only the
+                // children of #section-files so the outer tab panel node and
+                // sibling #triage-notes (including any unsaved note) stay intact.
+                return fetch(window.location.href, {
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    headers: { 'Accept': 'text/html' }
+                })
+                    .then(function (response) {
+                        if (!response.ok || response.redirected
+                            || (response.headers.get('Content-Type') || '').indexOf('text/html') < 0) {
+                            throw new Error('Triage files unavailable.');
+                        }
+                        return response.text();
+                    })
+                    .then(function (html) {
+                        if (!canRefreshNow()) { scheduleCheck(); return; }
+                        var liveSection = document.getElementById('section-files');
+                        if (!liveSection) { return; }
+                        var innerWrap = liveSection.querySelector('[data-file-tabs-wrap]');
+                        var activeTab = innerWrap ? innerWrap.getAttribute('data-file-tabs-active') : null;
+                        var doc = new DOMParser().parseFromString(html, 'text/html');
+                        var freshSection = doc.getElementById('section-files');
+                        if (!freshSection) { throw new Error('Triage files section missing.'); }
+                        liveSection.replaceChildren.apply(
+                            liveSection,
+                            Array.prototype.map.call(freshSection.childNodes, function (node) {
+                                return document.importNode(node, true);
+                            }));
+                        (window.pegasusMountBinders || []).forEach(function (bind) { bind(liveSection); });
+                        if (!liveSection.hidden) {
+                            restoreTab(liveSection, activeTab);
+                        }
+                    });
+            };
+            var check = function () {
+                if (asking || !host.isConnected) { return; }
+                if (document.hidden) { return; }
+                asking = true;
+                window.clearTimeout(timer);
+                timer = 0;
+                fetch(url, { credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'application/json' } })
+                    .then(function (response) {
+                        if (!response.ok) { throw new Error('Declared upload status unavailable.'); }
+                        return response.json();
+                    })
+                    .then(function (state) {
+                        if (document.hidden || !host.isConnected) { asking = false; return; }
+                        if (typeof state.pending === 'number' && state.pending > 0) {
+                            asking = false;
+                            scheduleCheck();
+                            return;
+                        }
+                        if (!canRefreshNow()) {
+                            asking = false;
+                            scheduleCheck();
+                            return;
+                        }
+                        return Promise.resolve(refreshFilesFragment()).then(function () {
+                            asking = false;
+                        });
+                    })
+                    .catch(function () {
+                        asking = false;
+                        if (!document.hidden && host.isConnected) { scheduleCheck(); }
+                    });
+            };
+            document.addEventListener('visibilitychange', function () {
+                if (!host.isConnected) { return; }
+                if (document.hidden) {
+                    window.clearTimeout(timer);
+                    timer = 0;
+                } else {
+                    check();
+                }
+            });
+            if (!document.hidden) {
+                scheduleCheck();
+            }
+        });
+    }
+    bindDeclaredUploads(document);
+    (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bindDeclaredUploads);
 
     // Manual refresh feedback. The label change is the signal; the spin is
     // decoration on top of it, so the feedback still reads correctly under
@@ -845,6 +1013,20 @@
             if (!input) return;
 
             select.dataset.inspectionAddressBound = 'true';
+            var notice = document.querySelector('[data-inspection-image-source-notice]');
+            function syncImageSourceNotice() {
+                if (!notice) return;
+                var held = (input.value || '').trim().toLowerCase();
+                if (!held || held === 'image based assessment') {
+                    notice.hidden = true;
+                    return;
+                }
+                var addresses = (notice.dataset.imageSourceAddresses || '')
+                    .split('\n')
+                    .map(function (value) { return value.trim().toLowerCase(); })
+                    .filter(Boolean);
+                notice.hidden = addresses.length === 0 || addresses.indexOf(held) >= 0;
+            }
             function choose() {
                 var option = select.options[select.selectedIndex];
                 if (!option) return;
@@ -858,8 +1040,10 @@
                     return;
                 }
                 input.value = option.dataset.address || '';
+                syncImageSourceNotice();
             }
             select.addEventListener('change', choose);
+            input.addEventListener('input', syncImageSourceNotice);
         });
     }
     bind(document);
@@ -1865,6 +2049,31 @@
             privateCustomer.addEventListener('change', sync);
         }
         sync();
+    });
+
+    // Create case: the Mileage source list offers each reading found, Custom
+    // first (operator, 7 December 2026). Picking one puts its figure in the
+    // mileage box; typing in the box makes it Custom. Without script the
+    // picked reading is posted and the server takes its figure.
+    document.querySelectorAll('select[data-mileage-reading-list]').forEach(function (select) {
+        var box = document.getElementById(select.getAttribute('data-mileage-box') || '');
+        if (!box) {
+            return;
+        }
+        select.addEventListener('change', function () {
+            var option = select.options[select.selectedIndex];
+            var figure = option ? option.getAttribute('data-value') : null;
+            if (figure === null) {
+                box.focus();
+                return;
+            }
+            box.value = figure;
+        });
+        box.addEventListener('input', function (event) {
+            if (event.isTrusted) {
+                select.value = '';
+            }
+        });
     });
 
     // Create case: the Claim Source list follows the typed Principal. The
@@ -3498,3 +3707,111 @@ window.pegasusPreferences = (function () {
         }
     });
 })();
+
+// The 75-second lead-in gives the shell's 60-second poll time to learn a
+// schedule before its first warning. Only a fresh visible-tab answer renders.
+(function () {
+    'use strict';
+    var region = document.querySelector('[data-toast-region]');
+    if (!region || typeof window.fetch !== 'function') { return; }
+    var marks = [900, 600, 300, 240, 180, 120, 60];
+    var id = null, deadline = 0, wallDeadline = 0, starts = 0, wallStarts = 0;
+    var clockMono = 0, clockWall = 0, duration = 0, shown = null;
+    var notice = null, label = null, timer = 0, interval = 0, stopped = false, sequence = 0;
+    function dismissed(mark) {
+        try { return window.sessionStorage.getItem('pegasus.shutdown.' + id) === String(mark); }
+        catch (error) { return false; }
+    }
+    function remove() {
+        if (notice) { notice.remove(); notice = null; label = null; }
+    }
+    function tick() {
+        window.clearTimeout(timer);
+        if (document.hidden) { return; }
+        var now = performance.now(), wall = Date.now();
+        if (!id) { remove(); return; }
+        if (Math.abs((now - clockMono) - (wall - clockWall)) > 3000) {
+            id = null; remove(); ++sequence; poll(); return;
+        }
+        var seconds = Math.min(deadline - now, wallDeadline - wall) / 1000;
+        if (seconds <= 0) { remove(); id = null; return; }
+        var untilStart = Math.max(starts - now, wallStarts - wall);
+        if (untilStart > 0) {
+            remove();
+            timer = window.setTimeout(tick, Math.max(1, untilStart));
+            return;
+        }
+        var applicable = marks.filter(function (value) { return value * 1000 <= duration; });
+        var mark = applicable.find(function (value, index) {
+            return seconds <= value && (index === applicable.length - 1 || seconds > applicable[index + 1]);
+        });
+        if (mark && mark !== shown) {
+            remove();
+            shown = mark;
+            if (!dismissed(mark)) {
+                notice = document.createElement('div');
+                notice.className = 'toast toast--warning';
+                notice.setAttribute('role', 'status');
+                notice.setAttribute('data-dismissable', '');
+                label = document.createElement('strong');
+                notice.appendChild(label);
+                var close = document.createElement('button');
+                close.type = 'button';
+                close.className = 'dismiss';
+                close.setAttribute('data-dismiss', '');
+                close.setAttribute('aria-label', 'Dismiss');
+                close.addEventListener('click', function () {
+                    try { window.sessionStorage.setItem('pegasus.shutdown.' + id, String(mark)); }
+                    catch (error) { /* The in-page dismissal still works. */ }
+                });
+                close.appendChild(window.pegasusUi.glyph('icon-x', 'icon'));
+                notice.appendChild(close);
+                region.appendChild(notice);
+            }
+        }
+        if (notice && notice.isConnected && label) {
+            var minutes = Math.ceil(seconds / 60);
+            label.textContent = 'Pegasus is shutting down for maintenance in ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.');
+        }
+        var next = applicable.find(function (value) { return value < seconds; }) || 0;
+        var untilMark = seconds - next;
+        var untilMinute = seconds - (Math.ceil(seconds / 60) - 1) * 60;
+        timer = window.setTimeout(tick, Math.max(1, Math.min(untilMark, untilMinute) * 1000));
+    }
+    function poll() {
+        if (stopped || document.hidden) { return; }
+        var request = ++sequence;
+        var started = performance.now(), startedWall = Date.now();
+        window.fetch('/maintenance/shutdown-status', { credentials: 'same-origin', cache: 'no-store', redirect: 'manual' })
+            .then(function (response) {
+                if (request !== sequence || document.hidden) { return null; }
+                if (response.status === 401 || response.status === 403 || response.type === 'opaqueredirect') {
+                    stopped = true; id = null; remove(); window.clearTimeout(timer); window.clearInterval(interval); return null;
+                }
+                if (response.status === 204) { id = null; remove(); window.clearTimeout(timer); return null; }
+                return response.ok ? response.json() : null;
+            }).then(function (status) {
+                if (!status || request !== sequence || document.hidden) { return; }
+                if (status.id !== id) { id = status.id; shown = null; }
+                duration = status.durationMilliseconds;
+                // Use opposite conservative bounds: never show before SQL's
+                // start or after its end, even with network transit time.
+                clockMono = performance.now();
+                clockWall = Date.now();
+                starts = clockMono + status.untilStartMilliseconds;
+                wallStarts = clockWall + status.untilStartMilliseconds;
+                deadline = started + status.remainingMilliseconds;
+                wallDeadline = startedWall + status.remainingMilliseconds;
+                tick();
+            }).catch(function () { /* A failed poll does not extend the last deadline. */ });
+    }
+    document.addEventListener('visibilitychange', function () {
+        ++sequence;
+        window.clearTimeout(timer);
+        if (notice && notice.isConnected) { shown = null; }
+        remove();
+        if (!document.hidden) { poll(); }
+    });
+    interval = window.setInterval(poll, 60000);
+    poll();
+}());

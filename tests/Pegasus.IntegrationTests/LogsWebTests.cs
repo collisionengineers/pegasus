@@ -11,6 +11,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using OperatorLabels = Pegasus.Web.Presentation.OperatorLabels;
@@ -68,6 +69,7 @@ public sealed class LogsWebTests
         Assert.Contains($">{OperatorLabels.IntakeLog.FailedFiles}</span>", intake, StringComparison.Ordinal);
         Assert.Contains($">{OperatorLabels.IntakeLog.OldestFileWaiting}</span>", intake, StringComparison.Ordinal);
         Assert.Contains(">All outcomes</option>", intake, StringComparison.Ordinal);
+        Assert.Contains(">Added to Case</option>", intake, StringComparison.Ordinal);
         Assert.Contains(">Could not be read</option>", intake, StringComparison.Ordinal);
         Assert.Contains(">All sources</option>", intake, StringComparison.Ordinal);
         Assert.Contains("name=\"IntakePrincipal\"", intake, StringComparison.Ordinal);
@@ -463,6 +465,294 @@ public sealed class LogsWebTests
         drawer = await GetHtmlAsync(client, drawerRoute);
         Assert.Contains($"data-intake-drawer=\"{receipt.Id:D}\"", drawer, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("data-intake-action=\"reevaluate\"", drawer, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DirectUploadsLinkedMailMergedImagesAndClosedGroupsReadCorrectlyInTheIntakeLog()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var seedReceipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services,
+            CaseType.Inspection,
+            "QDOS31011");
+        var caseId = await ImageIntakeTestData.SeedCaseAsync(
+            factory.Services,
+            seedReceipt.Id,
+            "QDOS31011",
+            nameof(CaseLifecycleState.Review));
+        var otherReceipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services,
+            CaseType.Inspection,
+            "QDOS31012");
+        var otherCaseId = await ImageIntakeTestData.SeedCaseAsync(
+            factory.Services,
+            otherReceipt.Id,
+            "QDOS31012",
+            nameof(CaseLifecycleState.Review));
+
+        // 1. Direct declared uploads (Add evidence): valid image + corrupt PDF (reader failure).
+        var pngBytes = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
+        var declaredPhoto = await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.UploadAsync(
+                client, "direct-photo.png", "image/png", pngBytes, declaredCaseId: caseId));
+        var declaredPhotoId = IntakeWebDriver.ReceiptId(declaredPhoto);
+        var declaredCorrupt = await IntakeWebDriver.ProcessQueuedAsync(
+            factory,
+            await IntakeWebDriver.UploadAsync(
+                client, "corrupt-evidence.pdf", "application/pdf", "%PDF-not-valid"u8.ToArray(), declaredCaseId: caseId));
+        var declaredCorruptId = IntakeWebDriver.ReceiptId(declaredCorrupt);
+
+        // 2. E-mail linked to an existing Case.
+        var linkedMailId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services,
+            "linked-mail.png",
+            "image/png",
+            pngBytes);
+        await MailboxIntakeTestData.LinkReceiptAsync(factory.Services, linkedMailId, caseId);
+
+        // 3. Allocation-only, superseded allocation, reversed link, and relinked receipt.
+        // Distinct bytes per upload so duplicate-upload settlement does not discard them against direct-photo.png.
+        var allocationOnly = await IntakeWebDriver.UploadAndProcessAsync(
+            factory, client, "alloc-only.png", "image/png", [.. pngBytes, 1], Guid.NewGuid().ToString("N"));
+        var allocationOnlyId = IntakeWebDriver.ReceiptId(allocationOnly);
+        var superseded = await IntakeWebDriver.UploadAndProcessAsync(
+            factory, client, "alloc-superseded.png", "image/png", [.. pngBytes, 2], Guid.NewGuid().ToString("N"));
+        var supersededId = IntakeWebDriver.ReceiptId(superseded);
+        var reversed = await IntakeWebDriver.UploadAndProcessAsync(
+            factory, client, "alloc-reversed.png", "image/png", [.. pngBytes, 3], Guid.NewGuid().ToString("N"));
+        var reversedId = IntakeWebDriver.ReceiptId(reversed);
+        var relinked = await IntakeWebDriver.UploadAndProcessAsync(
+            factory, client, "alloc-relinked.png", "image/png", [.. pngBytes, 4], Guid.NewGuid().ToString("N"));
+        var relinkedId = IntakeWebDriver.ReceiptId(relinked);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc, CaseId, CaseReference) VALUES ({Guid.NewGuid()}, {allocationOnlyId}, {1L}, {"automatic"}, {"succeeded"}, {0L}, {"inspection"}, {"QDOS31011"}, {true}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-alloc-only:{allocationOnlyId:N}"}, {new string('A', 64)}, {"Succeeded allocation."}, {ReceivedAtUtc}, {ReceivedAtUtc}, {caseId}, {"QDOS31011"})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc, CaseId, CaseReference) VALUES ({Guid.NewGuid()}, {supersededId}, {1L}, {"automatic"}, {"succeeded"}, {0L}, {"inspection"}, {"QDOS31011"}, {true}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-sup-1:{supersededId:N}"}, {new string('B', 64)}, {"Earlier succeeded."}, {ReceivedAtUtc}, {ReceivedAtUtc}, {caseId}, {"QDOS31011"})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc, RecoveryDisposition) VALUES ({Guid.NewGuid()}, {supersededId}, {2L}, {"automatic"}, {"failed"}, {0L}, {"inspection"}, {"QDOS31011"}, {false}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-sup-2:{supersededId:N}"}, {new string('C', 64)}, {"Later failed."}, {ReceivedAtUtc}, {ReceivedAtUtc}, {"retry_after_correction"})");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc, CaseId, CaseReference) VALUES ({Guid.NewGuid()}, {reversedId}, {1L}, {"automatic"}, {"succeeded"}, {0L}, {"inspection"}, {"QDOS31011"}, {true}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-rev:{reversedId:N}"}, {new string('D', 64)}, {"Reversed allocation."}, {ReceivedAtUtc}, {ReceivedAtUtc}, {caseId}, {"QDOS31011"})");
+            context.IntakeManualAssociations.Add(new()
+            {
+                IntakeReceiptId = reversedId,
+                CaseId = caseId,
+                IsActive = false,
+                Version = 1,
+                LinkedAtUtc = ReceivedAtUtc,
+                UnlinkedAtUtc = ReceivedAtUtc.AddMinutes(1),
+                ActorKind = ActorKind.Staff.ToString(),
+                ActorSubjectId = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
+                ActorRolesJson = "[\"Administrator\"]",
+                Reason = "Unlinked in fixture.",
+                LastOperationKey = $"log-rev-unlink:{reversedId:N}"
+            });
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO IntakeAllocationAttempts (Id, IntakeReceiptId, AttemptNumber, Kind, Status, ExpectedReceiptVersion, CaseType, PrincipalCode, InstructionComplete, ImagesComplete, ActorKind, ActorSubjectId, ActorRolesJson, OperationKey, CommandHash, Reason, StartedAtUtc, CompletedAtUtc, CaseId, CaseReference) VALUES ({Guid.NewGuid()}, {relinkedId}, {1L}, {"automatic"}, {"succeeded"}, {0L}, {"inspection"}, {"QDOS31011"}, {true}, {false}, {"Automation"}, {"intake-processing"}, {"[]"}, {$"log-relink-alloc:{relinkedId:N}"}, {new string('E', 64)}, {"Created first case."}, {ReceivedAtUtc}, {ReceivedAtUtc}, {caseId}, {"QDOS31011"})");
+            context.IntakeManualAssociations.Add(new()
+            {
+                IntakeReceiptId = relinkedId,
+                CaseId = otherCaseId,
+                IsActive = true,
+                Version = 2,
+                LinkedAtUtc = ReceivedAtUtc.AddMinutes(2),
+                ActorKind = ActorKind.Staff.ToString(),
+                ActorSubjectId = DevelopmentOfflineIdentity.AdministratorId.ToString("D"),
+                ActorRolesJson = "[\"Administrator\"]",
+                Reason = "Relinked to second case.",
+                LastOperationKey = $"log-relink-active:{relinkedId:N}"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // 4. Two-photograph Image intake group (origin + member #2), plus a merged Image intake.
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var groupUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client,
+            form.AntiforgeryToken,
+            form.ExternalReceiptToken,
+            [("group-1.png", "image/png", [.. pngBytes, 5]), ("group-2.png", "image/png", [.. pngBytes, 6])]);
+        var groupId = Guid.Parse(groupUpload.Location!.OriginalString.Split('/').Last());
+        Guid[] groupMemberIds;
+        ImageIntakeRecord groupImageRecord;
+        Guid mergedReceiptId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            var group = await services.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId);
+            var drained = new List<Guid>();
+            foreach (var member in group!.Members.OrderBy(item => item.Ordinal))
+            {
+                await using var drainScope = factory.Services.CreateAsyncScope();
+                drained.Add((await IntakeWebDriver.DrainStagedAsync(
+                    drainScope.ServiceProvider, member.StagedReceiptId)).ProcessedReceiptId);
+            }
+            groupMemberIds = [.. drained];
+            var origin = await services.GetRequiredService<IImageIntakeOriginResolver>()
+                .ResolveOriginAsync(groupMemberIds[0], CancellationToken.None);
+            groupImageRecord = await services.GetRequiredService<IRegisterImageIntake>().ExecuteAsync(
+                new(
+                    origin!,
+                    "PF66CBO",
+                    ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
+                    $"log-group-reg:{groupId:N}",
+                    "Registered group.",
+                    SubmissionGroupId: groupId),
+                CancellationToken.None);
+
+            var mergedUpload = await IntakeWebDriver.UploadAndProcessAsync(
+                factory, client, "merged-photo.png", "image/png", [.. pngBytes, 7], Guid.NewGuid().ToString("N"));
+            mergedReceiptId = IntakeWebDriver.ReceiptId(mergedUpload);
+            var mergedOrigin = await services.GetRequiredService<IImageIntakeOriginResolver>()
+                .ResolveOriginAsync(mergedReceiptId, CancellationToken.None);
+            var mergedRecord = await services.GetRequiredService<IRegisterImageIntake>().ExecuteAsync(
+                new(
+                    mergedOrigin!,
+                    "MX64RKN",
+                    ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
+                    $"log-merged-reg:{mergedReceiptId:N}",
+                    "Registered before merge."),
+                CancellationToken.None);
+            await MailboxIntakeTestData.LinkReceiptAsync(factory.Services, mergedReceiptId, caseId);
+            await using var context = await services
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var mergedEntity = await context.ImageIntakes.SingleAsync(item => item.Id == mergedRecord.Id);
+            mergedEntity.LifecycleState = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
+            mergedEntity.MergedIntoCaseId = caseId;
+            mergedEntity.MergedIntoCaseReference = "QDOS31011";
+            await context.SaveChangesAsync();
+        }
+
+        // Added to Case filter + Principal + Case reference search (verify each row's exact Case link).
+        var addedHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=AddedToCase");
+        foreach (var expectedOnFirstCase in new[] { declaredPhotoId, declaredCorruptId, linkedMailId, mergedReceiptId })
+        {
+            var row = ExtractIntakeRow(addedHtml, expectedOnFirstCase);
+            Assert.Contains("<span class=\"status status--green\">Added to Case</span>", row, StringComparison.Ordinal);
+            Assert.Contains($"href=\"/Cases/{caseId:D}\">QDOS31011</a>", row, StringComparison.OrdinalIgnoreCase);
+        }
+        var relinkedRow = ExtractIntakeRow(addedHtml, relinkedId);
+        Assert.Contains("<span class=\"status status--green\">Added to Case</span>", relinkedRow, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/Cases/{otherCaseId:D}\">QDOS31012</a>", relinkedRow, StringComparison.OrdinalIgnoreCase);
+
+        var filteredByCase = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=AddedToCase&IntakePrincipal=QDOS31011&IntakeText=QDOS31011");
+        Assert.Contains($"data-intake-row=\"{declaredPhotoId:D}\"", filteredByCase, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"data-intake-row=\"{declaredCorruptId:D}\"", filteredByCase, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-intake-row=\"{relinkedId:D}\"", filteredByCase, StringComparison.OrdinalIgnoreCase);
+
+        // Corrupt declared upload retains its actual reader failure evidence in the drawer.
+        string corruptFailureReason;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var corruptReceipt = await scope.ServiceProvider.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(declaredCorruptId, CancellationToken.None);
+            Assert.NotNull(corruptReceipt);
+            Assert.False(string.IsNullOrWhiteSpace(corruptReceipt.FailureReason));
+            corruptFailureReason = corruptReceipt.FailureReason;
+        }
+        var corruptDrawer = await GetHtmlAsync(client, $"/Administration/Logs?tab=intake&Receipt={declaredCorruptId:D}");
+        Assert.Contains(
+            $"<li><strong>Failure</strong><span>{System.Text.Encodings.Web.HtmlEncoder.Default.Encode(corruptFailureReason)}</span></li>",
+            corruptDrawer,
+            StringComparison.Ordinal);
+
+        // Case created vs Allocation failed vs No Case Found.
+        var createdHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=CaseCreated");
+        var allocationOnlyRow = ExtractIntakeRow(createdHtml, allocationOnlyId);
+        Assert.Contains($"href=\"/Cases/{caseId:D}\">QDOS31011</a>", allocationOnlyRow, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-intake-row=\"{supersededId:D}\"", createdHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-intake-row=\"{reversedId:D}\"", createdHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-intake-row=\"{relinkedId:D}\"", createdHtml, StringComparison.OrdinalIgnoreCase);
+
+        var failedAllocHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=AllocationFailed");
+        Assert.Contains($"data-intake-row=\"{supersededId:D}\"", failedAllocHtml, StringComparison.OrdinalIgnoreCase);
+
+        var noCaseHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=NoCaseFound");
+        Assert.DoesNotContain($"data-intake-row=\"{declaredPhotoId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-intake-row=\"{declaredCorruptId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-intake-row=\"{linkedMailId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain($"data-intake-row=\"{mergedReceiptId:D}\"", noCaseHtml, StringComparison.OrdinalIgnoreCase);
+
+        // Recomputing Decision to NeedsSorting after permanent registration still keeps the awaiting record under Vehicle images.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var originEntity = await context.IntakeReceipts.SingleAsync(item => item.Id == groupMemberIds[0]);
+            originEntity.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.NeedsSorting);
+            await context.SaveChangesAsync();
+        }
+
+        // Both members of the awaiting two-photo group appear under Vehicle images with the group's Became link.
+        var vehicleImagesHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=VehicleImages");
+        foreach (var memberId in groupMemberIds)
+        {
+            var memberRow = ExtractIntakeRow(vehicleImagesHtml, memberId);
+            Assert.Contains($"href=\"/VehicleImages/{groupImageRecord.Id:D}\">{groupImageRecord.ImageIntakeReference}</a>", memberRow, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Close the two-photo group and recompute origin Decision to Unsupported and member #2 to TechnicalFailure with failed work: BOTH stay Closed with closure reason and Became link.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IImageIntakeStore>().CloseAsync(
+                new(
+                    groupImageRecord.Id,
+                    ActionActor.Automation("pegasus-automation"),
+                    $"log-group-close:{groupImageRecord.Id:N}",
+                    "Duplicate of photographs uploaded directly on the Case.",
+                    groupImageRecord.LifecycleVersion),
+                CancellationToken.None);
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            var originEntity = await context.IntakeReceipts.SingleAsync(item => item.Id == groupMemberIds[0]);
+            originEntity.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.Unsupported);
+            var secondMemberEntity = await context.IntakeReceipts.SingleAsync(item => item.Id == groupMemberIds[1]);
+            secondMemberEntity.Decision = EfIntakeReceiptStore.ToCode(IntakeDecision.TechnicalFailure);
+            var secondMemberWork = await context.IntakeWorkItems.SingleAsync(work => work.ProcessedReceiptId == groupMemberIds[1]);
+            secondMemberWork.State = "failed";
+            await context.SaveChangesAsync();
+        }
+
+        var closedHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=Closed");
+        foreach (var memberId in groupMemberIds)
+        {
+            var memberRow = ExtractIntakeRow(closedHtml, memberId);
+            Assert.Contains("Duplicate of photographs uploaded directly on the Case.", memberRow, StringComparison.Ordinal);
+            Assert.Contains($"href=\"/VehicleImages/{groupImageRecord.Id:D}\">{groupImageRecord.ImageIntakeReference}</a>", memberRow, StringComparison.OrdinalIgnoreCase);
+        }
+        var couldNotBeReadHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=CouldNotBeRead");
+        Assert.DoesNotContain($"data-intake-row=\"{groupMemberIds[0]:D}\"", couldNotBeReadHtml, StringComparison.OrdinalIgnoreCase);
+        var processingFailedHtml = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=ProcessingFailed");
+        Assert.DoesNotContain($"data-intake-row=\"{groupMemberIds[1]:D}\"", processingFailedHtml, StringComparison.OrdinalIgnoreCase);
+        var vehicleImagesAfterClose = await GetHtmlAsync(client, "/Administration/Logs?tab=intake&IntakeOutcome=VehicleImages");
+        foreach (var memberId in groupMemberIds)
+        {
+            Assert.DoesNotContain($"data-intake-row=\"{memberId:D}\"", vehicleImagesAfterClose, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static string ExtractIntakeRow(string html, Guid receiptId)
+    {
+        var match = Regex.Match(
+            html,
+            $"<tr[^>]*data-intake-row=\"{Regex.Escape(receiptId.ToString("D"))}\"[^>]*>.*?</tr>",
+            RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        Assert.True(match.Success, $"Expected Intake log row for receipt {receiptId:D}.");
+        return match.Value;
     }
 
     private static void AssertDangerNotice(string html, string notice) =>

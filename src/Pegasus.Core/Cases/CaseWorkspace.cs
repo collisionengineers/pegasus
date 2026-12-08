@@ -40,9 +40,9 @@ public enum CaseOdometerUnitWrite
 
 /// <summary>
 /// The one owner of odometer units and their conversion. The recorded original
-/// value and unit are never rewritten: a display in the other unit is computed
-/// from the original every time, so repeatedly switching the display can never
-/// re-convert an already rounded number. Zero is a reading, not an absence.
+/// value is never re-converted: a display in the other unit is computed from it
+/// every time, so repeatedly switching the display can never re-convert an
+/// already rounded number. Zero is a reading, not an absence.
 /// </summary>
 public static class CaseOdometer
 {
@@ -95,6 +95,7 @@ public static class CaseOdometer
             case "mile":
             case "miles":
             case "mi":
+            case "mls":
                 unit = CaseOdometerUnit.Miles;
                 return true;
             case "kilometre":
@@ -102,6 +103,7 @@ public static class CaseOdometer
             case "kilometer":
             case "kilometers":
             case "km":
+            case "kms":
                 unit = CaseOdometerUnit.Kilometres;
                 return true;
             default:
@@ -406,6 +408,22 @@ public sealed record SaveCaseWorkspaceRequest(
     /// </summary>
     public bool ContinuesSession { get; init; }
 
+    /// <summary>The person explicitly edited the mileage control.</summary>
+    public bool MileageTyped { get; init; }
+
+    /// <summary>The posted figure and unit still match the pair the page opened.</summary>
+    public bool MileageUnchangedSinceOpen { get; init; }
+
+    /// <summary>
+    /// The line the Mileage source list stands on: a candidate of this work
+    /// (<see cref="Vehicle.MileageSourceLine.CandidateId"/>), or null for Custom
+    /// or no list. Every save from the list sends it; the store decides against
+    /// the work's own figures whether it is the source the figure already
+    /// stands on (nothing to do) or a pick, and takes the figure and unit from
+    /// the candidate, never from the post (operator, 7 December 2026).
+    /// </summary>
+    public Guid? MileageSourceId { get; init; }
+
     public CaseWorkspaceOverview? Overview { get; init; }
 
     public CaseWorkspaceInspection? Inspection { get; init; }
@@ -691,11 +709,13 @@ public static class CaseWorkspaceChangeSummary
             parts.Add("Report wording");
         }
 
-        // A guide card the save recorded names its source and guide month
-        // (ValuationPolicy.ValidateGuideEntry requires the month).
+        // A card the save recorded names its source, and its guide month
+        // when it has one.
         foreach (var valuation in valuationsRecorded ?? [])
         {
-            parts.Add($"Valuation: {ValuationPolicy.SourceName(valuation.Source)} {valuation.GuideMonth?.ToString("MMM yyyy", CultureInfo.InvariantCulture)}");
+            parts.Add(valuation.GuideMonth is { } month
+                ? $"Valuation: {ValuationPolicy.SourceName(valuation.Source)} {month.ToString("MMM yyyy", CultureInfo.InvariantCulture)}"
+                : $"Valuation: {ValuationPolicy.SourceName(valuation.Source)}");
         }
 
         if (valuationAdopted)

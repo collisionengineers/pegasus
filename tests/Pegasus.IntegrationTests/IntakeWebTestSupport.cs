@@ -1125,43 +1125,6 @@ internal static partial class IntakeWebDriver
             await workStore.GetCompletedEvaluationAsync(stagedReceiptId, cancellationToken));
     }
 
-    /// <summary>
-    /// A manual image upload whose read matched existing Cases waits
-    /// unregistered for staff. Leaving it undecided records the decline and the
-    /// Worker's replay of the receipt's completed work registers the images.
-    /// </summary>
-    internal static async Task DeclineImageMatchAndReplayAsync(
-        IServiceProvider services,
-        Guid receiptId,
-        CancellationToken cancellationToken = default)
-    {
-        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
-            .GetAsync(receiptId, cancellationToken)
-            ?? throw new InvalidOperationException("The receipt does not exist.");
-        var groups = services.GetRequiredService<IIntakeSubmissionGroupStore>();
-        var group = await groups.FindForMemberSourceAsync(receipt.SourceIdentity, cancellationToken)
-            ?? throw new InvalidOperationException("The upload has no submission group.");
-        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
-        // The upload as its page reads it: Leave is offered only on an upload
-        // that offers it, so a fixture that does not is refused here.
-        var state = await Pegasus.Web.Presentation.UploadGroupState.LoadAsync(
-            groups,
-            services.GetRequiredService<IQueuedIntakeStatusQueries>(),
-            services.GetRequiredService<IGetIntake>(),
-            services.GetRequiredService<Pegasus.Web.Presentation.IUploadOutcomeQueries>(),
-            group.Id,
-            actor,
-            cancellationToken)
-            ?? throw new InvalidOperationException("The upload does not exist.");
-        await services.GetRequiredService<IDeclineImageMatch>().ExecuteAsync(
-            group.Id,
-            state.AwaitsDecision,
-            state.LeaveFiles,
-            actor,
-            cancellationToken);
-        await ReplayCompletedWorkAsync(services, receiptId, cancellationToken);
-    }
-
     /// <summary>Runs the Worker's replay of a receipt's completed staged work.</summary>
     internal static async Task ReplayCompletedWorkAsync(
         IServiceProvider services,
@@ -1259,11 +1222,22 @@ internal sealed record UploadFormTokens(string AntiforgeryToken, string External
 
 internal static class IntakeTestEvidence
 {
-    public static byte[] CreatePdf(string text)
+    /// <summary>
+    /// A PDF of one or more printed lines, each on its own line of the page:
+    /// the title a document prints and the details under it are positioned
+    /// separately, as a real document prints them, so a required heading is a
+    /// line of its own.
+    /// </summary>
+    public static byte[] CreatePdf(params string[] lines)
     {
+        ArgumentOutOfRangeException.ThrowIfZero(lines.Length);
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
-        builder.AddPage(PageSize.A4).AddText(text, 10, new PdfPoint(36, 780), font);
+        var page = builder.AddPage(PageSize.A4);
+        for (var index = 0; index < lines.Length; index++)
+        {
+            page.AddText(lines[index], 10, new PdfPoint(36, 780 - 14 * index), font);
+        }
         return builder.Build();
     }
 

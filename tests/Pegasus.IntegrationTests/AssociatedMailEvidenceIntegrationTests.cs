@@ -411,6 +411,41 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     /// <summary>
+    /// A matched follow-up whose message carried a file the reader passed
+    /// over: the follow-up is filed on its Case as any other, and the passed-
+    /// over file is named once on the Case's history, in the reader's words.
+    /// </summary>
+    [Fact]
+    public async Task AMatchedFollowUpNamesItsPassedOverFileOnTheCaseHistory()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        var builder = new PdfDocumentBuilder();
+        var page = builder.AddPage(PageSize.A4);
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        page.AddText("Your Ref: 48450/1", 10, new PdfPoint(36, 780), font);
+        var email = IntakeTestEvidence.CreateEmail("follow-up-card.eml", "Please find the attached report.",
+            subject: "Fw: (EREF10) RTA on 09/09/2031 : Mr Test Person (Our Ref: SCL/ND/48450/1)",
+            attachments:
+            [
+                ("report.pdf", "application/pdf", builder.Build()),
+                ("sender.vcf", "text/vcard", "BEGIN:VCARD"u8.ToArray())
+            ]);
+
+        await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, email);
+
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var filed = await FiledRolesAsync(db, caseId);
+        Assert.Equal(DocumentSemanticRole.OriginalSource, filed["follow-up-card.eml"]);
+        Assert.Equal(DocumentSemanticRole.Correspondence, filed["report.pdf"]);
+        Assert.False(filed.ContainsKey("sender.vcf"));
+        var line = await db.CaseWorkflowEvents.AsNoTracking()
+            .SingleAsync(item => item.CaseId == caseId
+                && item.EventType == PassedOverAttachments.HistoryEventType);
+        Assert.Equal("sender.vcf was not kept: this file type is not read.", line.Reason);
+    }
+
+    /// <summary>
     /// A matched follow-up's message and its one attachment are filed on the
     /// Case by the promotion the intake processor runs, into Box through the
     /// store the Worker composes. Beside the uploads, the only Box call is one
@@ -570,7 +605,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             factory.Services,
             ReportFollowUp(
                 ("connexus-report.pdf", ConnexusReport),
-                ("connexus-supplementary.pdf", ConnexusReport + " Supplementary")));
+                ("connexus-supplementary.pdf", ConnexusSupplementaryReport)));
 
         await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
         var files = await FiledRolesAsync(db, caseId);
@@ -712,14 +747,28 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.IsType<CaseWorkflowRecord>(await services.GetRequiredService<ICaseWorkflowQueries>()
             .GetAsync(caseId, default)).Version;
 
-    private const string ConnexusReport =
-        "Engineer Repairable Report Our Ref: 48450/1 Roadworthy: No Connexus Vehicle Assessors";
+    /// <summary>
+    /// The Connexus report the fixtures attach: its title is printed as a
+    /// heading line of its own, with the details under it, as a real report
+    /// prints them.
+    /// </summary>
+    private static readonly string[] ConnexusReport =
+    [
+        "Engineer Repairable Report",
+        "Our Ref: 48450/1 Roadworthy: No Connexus Vehicle Assessors"
+    ];
 
-    private static TestEmail ReportFollowUp(params (string FileName, string Text)[] reports) =>
+    private static readonly string[] ConnexusSupplementaryReport =
+    [
+        "Engineer Repairable Report - Supplementary Report",
+        "Our Ref: 48450/1 Roadworthy: No Connexus Vehicle Assessors"
+    ];
+
+    private static TestEmail ReportFollowUp(params (string FileName, string[] Lines)[] reports) =>
         IntakeTestEvidence.CreateEmail("report-follow-up.eml", "Please find the engineer's report attached.",
             subject: "Fw: (EREF10) RTA on 09/09/2031 : Mr Test Person (Our Ref: SCL/ND/48450/1)",
             attachments: [.. reports.Select(report =>
-                (report.FileName, "application/pdf", IntakeTestEvidence.CreatePdf(report.Text)))]);
+                (report.FileName, "application/pdf", IntakeTestEvidence.CreatePdf(report.Lines)))]);
 
     private static async Task<Dictionary<string, DocumentSemanticRole>> FiledRolesAsync(
         PegasusDbContext db, Guid caseId) =>

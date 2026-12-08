@@ -978,6 +978,13 @@ internal sealed class EfCaseArtifactCustody(
                 BeforeCaseVersion = expectedCaseVersion,
                 AfterCaseVersion = expectedCaseVersion
             });
+            // The receipt's files are on the Case: the ones the reader passed
+            // over are named on it, under the version they were filed at.
+            if (workflow is not null)
+            {
+                await PassedOverAttachmentHistory.RecordAsync(db, workflow, receiptId, nowUtc, cancellationToken);
+            }
+
             await db.SaveChangesAsync(cancellationToken);
             return;
         }
@@ -1022,6 +1029,9 @@ internal sealed class EfCaseArtifactCustody(
             BeforeJson = JsonSerializer.Serialize(before),
             AfterJson = JsonSerializer.Serialize(after)
         });
+        // The receipt's files are on the Case: the ones the reader passed over
+        // are named on it, after the line that completed its images.
+        await PassedOverAttachmentHistory.RecordAsync(db, workflow, receiptId, nowUtc, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
     }
 
