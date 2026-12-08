@@ -173,7 +173,7 @@ public sealed class InspectionAddressChoicesPersistenceTests
         using var baseFactory = new IntakeWebApplicationFactory(
             "Development", true, useIntegrationTestAuthentication: false, commandInterceptor: counter);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-inspect-at-image-source-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-inspect-at-image-source-token"));
         var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory);
         await SaveInspectionAsync(baseFactory, caseId, "99 Home Street, Leeds");
 
@@ -258,7 +258,7 @@ public sealed class InspectionAddressChoicesPersistenceTests
             await context.SaveChangesAsync();
         }
 
-        await whatsAppStore.ApplyBatchAsync(
+        await whatsAppStore.ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, at,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 2, 3, 0, 0, 0, null, false, at, 1),

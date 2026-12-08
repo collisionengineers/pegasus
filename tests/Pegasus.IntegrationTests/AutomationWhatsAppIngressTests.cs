@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.WhatsApp;
@@ -30,6 +31,7 @@ public sealed class AutomationWhatsAppIngressTests
         "pegasus_whatsapp_media_download",
         "pegasus_whatsapp_message_list",
         "pegasus_whatsapp_message_window",
+        "pegasus_whatsapp_reader_comparison",
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status",
         "pegasus_whatsapp_unlink_case"
@@ -42,6 +44,7 @@ public sealed class AutomationWhatsAppIngressTests
         "pegasus_whatsapp_media_download",
         "pegasus_whatsapp_message_list",
         "pegasus_whatsapp_message_window",
+        "pegasus_whatsapp_reader_comparison",
         "pegasus_whatsapp_search",
         "pegasus_whatsapp_status"
     ];
@@ -110,6 +113,49 @@ public sealed class AutomationWhatsAppIngressTests
     }
 
     [Fact]
+    public async Task StatusSurfacesEveryConfiguredReaderIncludingNeverReported()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var baseMcp = WithAutomationMcp(factory);
+        using var mcpFactory = baseMcp.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "mcp-status-alex-token");
+            builder.UseSetting("WhatsApp:Readers:office2:Token", "mcp-status-office2-token");
+        });
+        var now = DateTimeOffset.UtcNow;
+        var walAt = now.AddMinutes(-2);
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var bridge = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
+            await bridge.RecordAsync(
+                "alex",
+                new WhatsAppBridgeHealthReport("CEALEX-MAY25", true, 41, 12, 0, 0, 0, null, false, walAt, 5_000_000),
+                batchAccepted: true,
+                now,
+                CancellationToken.None);
+        }
+
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+
+        using var status = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_status", new { }));
+        var structured = await ReadStructuredContentAsync(status);
+        Assert.Equal("Current", structured.GetProperty("bridge").GetString());
+        Assert.Equal(walAt, structured.GetProperty("lastWalWriteUtc").GetDateTimeOffset());
+        var readers = structured.GetProperty("readers").EnumerateArray().ToList();
+        Assert.Equal(2, readers.Count);
+        Assert.Equal("alex", readers[0].GetProperty("readerId").GetString());
+        Assert.Equal("alex (CEALEX-MAY25)", readers[0].GetProperty("label").GetString());
+        Assert.Equal("Current", readers[0].GetProperty("bridge").GetString());
+        Assert.Equal("None", readers[0].GetProperty("reason").GetString());
+        Assert.Equal(walAt, readers[0].GetProperty("lastWalWriteUtc").GetDateTimeOffset());
+        Assert.Equal("office2", readers[1].GetProperty("readerId").GetString());
+        Assert.Equal("office2", readers[1].GetProperty("label").GetString());
+        Assert.Equal("Configured", readers[1].GetProperty("bridge").GetString());
+        Assert.Equal("NeverReported", readers[1].GetProperty("reason").GetString());
+    }
+
+    [Fact]
     public async Task StatusAndTheReadsAnswerFromTheRetainedMessages()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
@@ -124,6 +170,7 @@ public sealed class AutomationWhatsAppIngressTests
             Assert.Equal(WhatsAppRetention.DefaultDays, structured.GetProperty("retentionDays").GetInt32());
             Assert.Equal("Configured", structured.GetProperty("bridge").GetString());
             Assert.Equal(2, structured.GetProperty("chatsNeedingCase").GetInt32());
+            Assert.Empty(structured.GetProperty("readers").EnumerateArray());
         }
 
         Guid chatId;
@@ -394,16 +441,23 @@ public sealed class AutomationWhatsAppIngressTests
         {
             caseId, messageIds = new[] { first, second, third, missing }, operationKey = "mcp:wa-link-e4", reason = "Repairer's photos.",
             eligibleOnly = true,
-            expectedVersions = new[] { new { messageId = first, version = 1 }, new { messageId = second, version = 5 }, new { messageId = third, version = 2 } }
+            expectedVersions = new[]
+            {
+                new { messageId = first, version = 1 }, new { messageId = second, version = 5 },
+                new { messageId = third, version = 2 }, new { messageId = missing, version = 1 }
+            }
         })))
         {
             var structured = await ReadStructuredContentAsync(linked);
             Assert.Equal(1, structured.GetProperty("linked").GetInt32());
             Assert.Equal(0, structured.GetProperty("alreadyLinked").GetInt32());
             Assert.Equal(3, structured.GetProperty("left").GetInt32());
-            Assert.Equal(
-                new[] { "linked", "changed", "decided", "not_found" },
-                structured.GetProperty("messages").EnumerateArray().Select(item => item.GetProperty("outcome").GetString()!).ToArray());
+            Assert.Collection(
+                structured.GetProperty("messages").EnumerateArray(),
+                item => Assert.Equal("linked", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("changed", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("decided", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("not_found", item.GetProperty("outcome").GetString()));
         }
 
         using (var replay = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_whatsapp_link_case", new
@@ -421,14 +475,15 @@ public sealed class AutomationWhatsAppIngressTests
         using (var stale = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_whatsapp_mark_no_case", new
         {
             messageIds = new[] { second, missing }, decision = "NoCaseNeeded", operationKey = "mcp:wa-mark-e2",
-            eligibleOnly = true, expectedVersions = new[] { new { messageId = second, version = 5 } }
+            eligibleOnly = true, expectedVersions = new[] { new { messageId = second, version = 5 }, new { messageId = missing, version = 1 } }
         })))
         {
             var structured = await ReadStructuredContentAsync(stale);
             Assert.Equal(0, structured.GetProperty("marked").GetInt32());
-            Assert.Equal(
-                new[] { "changed", "not_found" },
-                structured.GetProperty("messages").EnumerateArray().Select(item => item.GetProperty("outcome").GetString()!).ToArray());
+            Assert.Collection(
+                structured.GetProperty("messages").EnumerateArray(),
+                item => Assert.Equal("changed", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("not_found", item.GetProperty("outcome").GetString()));
         }
 
         using (var fresh = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_whatsapp_mark_no_case", new
@@ -635,7 +690,7 @@ public sealed class AutomationWhatsAppIngressTests
     private static async Task SeedMessagesAsync(WebApplicationFactory<Program> factory)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -677,7 +732,7 @@ public sealed class AutomationWhatsAppIngressTests
         await using var scope = factory.Services.CreateAsyncScope();
         var sha = Convert.ToHexString(SHA256.HashData(content));
         var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -697,7 +752,7 @@ public sealed class AutomationWhatsAppIngressTests
             CancellationToken.None);
         var key = await scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>()
             .StoreAsync(sha, content, "text/plain", CancellationToken.None);
-        Assert.True(await store.RecordStagedMediaAsync(providerMessageId, key, sha, At, CancellationToken.None));
+        Assert.True(await store.RecordStagedMediaAsync("default", providerMessageId, key, sha, 1, At, CancellationToken.None));
     }
 
     private static async Task<Guid> MessageIdAsync(IntakeWebApplicationFactory factory, string providerMessageId) =>

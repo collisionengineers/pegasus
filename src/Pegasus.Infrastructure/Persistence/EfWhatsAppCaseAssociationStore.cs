@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -277,7 +279,18 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
 
-        if (!(await LinkableCaseIdsAsync(context, [request.CaseId], cancellationToken)).Contains(request.CaseId))
+        if (request.EligibleOnly)
+        {
+            // A caller acting only on what it read links to an open Case only,
+            // and reads which under the Case's own lock, held to the end of the
+            // write: its workflow row must exist, be unarchived, be at a known
+            // stage and not have ended (cancelled, rejected, created in error,
+            // its source e-mail unlinked). A Triage Case, which has no
+            // workflow, is not its target; the state cannot change between this
+            // read and the link's commit.
+            await RequireOpenCaseForGuardedLinkAsync(context, request.CaseId, cancellationToken);
+        }
+        else if (!(await LinkableCaseIdsAsync(context, [request.CaseId], cancellationToken)).Contains(request.CaseId))
         {
             throw new WhatsAppCaseLinkException(
                 await context.Cases.AnyAsync(item => item.Id == request.CaseId, cancellationToken)
@@ -415,7 +428,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         }
 
         await transaction.CommitAsync(cancellationToken);
-        return new(linked.Count, messageIds.Length - linked.Count, outcomes);
+        // Already linked is only that: a message the guard left (changed, decided, not found…) is neither.
+        return new(linked.Count, outcomes.Count(item => item.Outcome == WhatsAppLinkMessageOutcome.AlreadyLinked), outcomes);
     }
 
     public Task<WhatsAppUnlinkResult> UnlinkAsync(
@@ -488,6 +502,36 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .Select(link => link.CaseId)
             .Distinct()
             .ToArrayAsync(cancellationToken);
+
+    /// <summary>
+    /// The guarded link's Case, read under a lock held to the commit: the
+    /// workflow row (<c>UPDLOCK, HOLDLOCK</c>, the Case's own lock as the
+    /// other Case stores take it). Only an unarchived workflow at a known,
+    /// unended stage is open; no row (a Triage Case), an unknown state, an
+    /// archived or an ended one is refused.
+    /// </summary>
+    private static async Task RequireOpenCaseForGuardedLinkAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        CancellationToken cancellationToken)
+    {
+        var workflow = await context.CaseWorkflows
+            .FromSqlInterpolated($"SELECT * FROM [CaseWorkflows] WITH (UPDLOCK, HOLDLOCK) WHERE [CaseId] = {caseId}")
+            .AsNoTracking()
+            .SingleOrDefaultAsync(cancellationToken);
+        if (workflow is not null
+            && workflow.ArchivedAtUtc is null
+            && Enum.TryParse<CaseLifecycleState>(workflow.State, out var lifecycle)
+            && Enum.IsDefined(lifecycle)
+            && !CaseLifecycleRules.IsTerminal(lifecycle))
+        {
+            return;
+        }
+
+        var exists = workflow is not null
+            || await context.Cases.AsNoTracking().AnyAsync(item => item.Id == caseId, cancellationToken);
+        throw new WhatsAppCaseLinkException(exists ? WhatsAppCaseLinkError.CaseNotLinkable : WhatsAppCaseLinkError.CaseNotFound);
+    }
 
     /// <summary>
     /// Of the given Cases, those that can take a link: one with an open

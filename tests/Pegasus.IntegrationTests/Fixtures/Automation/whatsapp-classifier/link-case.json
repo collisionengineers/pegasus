@@ -1,0 +1,17 @@
+{
+  "caseId": "<guid:1>",
+  "linked": 1,
+  "alreadyLinked": 0,
+  "followOn": null,
+  "documentOccurrenceId": null,
+  "alreadyDone": null,
+  "queryId": null,
+  "operationKey": "mcp:wa-link-fixture",
+  "left": 0,
+  "messages": [
+    {
+      "messageId": "<guid:2>",
+      "outcome": "linked"
+    }
+  ]
+}

@@ -187,8 +187,8 @@ public sealed class WhatsAppReadsPersistenceTests
             Message("not-kept", ContactChat, At.AddMinutes(1), null) with { MessageType = "image", FileHash = new string('B', 64) },
             Message("revoked", ContactChat, At.AddMinutes(2), null) with { MessageType = "image", FileHash = new string('C', 64), RevokedAtUtc = At.AddMinutes(3) });
         var store = new EfWhatsAppStore(Factory(database));
-        await store.RecordStagedMediaAsync("kept", WhatsAppMediaKeys.KeyOf(new string('A', 64)), new string('A', 64), At, CancellationToken.None);
-        await store.RecordStagedMediaAsync("revoked", WhatsAppMediaKeys.KeyOf(new string('C', 64)), new string('C', 64), At, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", "kept", WhatsAppMediaKeys.KeyOf(new string('A', 64)), new string('A', 64), 1, At, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", "revoked", WhatsAppMediaKeys.KeyOf(new string('C', 64)), new string('C', 64), 1, At, CancellationToken.None);
         var reads = new EfWhatsAppReads(Factory(database));
 
         var reference = await reads.FindMediaAsync(await MessageIdAsync(database, "kept"), CancellationToken.None);
@@ -257,7 +257,7 @@ public sealed class WhatsAppReadsPersistenceTests
             database,
             Message("a1", ContactChat, At, "here it is") with { FreshRegistrations = ["AB12 CDE"] },
             Message("b1", OtherChat, At.AddMinutes(1), "which one") with { QuotedRegistrations = ["XY34FGH"] });
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -541,8 +541,8 @@ public sealed class WhatsAppReadsPersistenceTests
         // A file cached after the link is asked for then; one that is held, or whose link ends, no longer is.
         await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET IsMediaLocallyCachedOnHost = 1 WHERE ProviderMessageId = N'uncached'");
         Assert.Equal(["linked", "uncached"], await Requested());
-        await store.RecordStagedMediaAsync(
-            "linked", WhatsAppMediaKeys.KeyOf(new string('D', 64)), new string('D', 64), At, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default",
+            "linked", WhatsAppMediaKeys.KeyOf(new string('D', 64)), new string('D', 64), 1, At, CancellationToken.None);
         Assert.Equal("uncached", Assert.Single(await Requested()));
         await database.ExecuteAsync("UPDATE WhatsAppMessageCaseLinks SET UnlinkedAtUtc = LinkedAtUtc WHERE OperationKey = N'key-uncached'");
         Assert.Empty(await Requested());
@@ -896,6 +896,8 @@ public sealed class WhatsAppReadsPersistenceTests
             OriginId = receiptId,
             ReasonCode = "NoRegistration",
             SafeDetail = "No plate read.",
+            RegistrationOperationKey = $"unidentified-register:{receiptId:N}",
+            RegistrationFingerprint = new string('f', 64),
             State = state,
             CreatedAtUtc = At,
             CreatedByActorKind = "SystemWorker",
@@ -1095,8 +1097,8 @@ public sealed class WhatsAppReadsPersistenceTests
             Message("shot", ContactChat, At, null) with { FileHash = new string('A', 64), IsMediaLocallyCached = true },
             Message("gone", ContactChat, At.AddMinutes(1), "ended"),
             Message("loose", ContactChat, At.AddMinutes(2), "never linked"));
-        await new EfWhatsAppStore(Factory(database)).RecordStagedMediaAsync(
-            "shot", WhatsAppMediaKeys.KeyOf(new string('A', 64)), new string('A', 64), At, CancellationToken.None);
+        await new EfWhatsAppStore(Factory(database)).RecordStagedMediaAsync("default",
+            "shot", WhatsAppMediaKeys.KeyOf(new string('A', 64)), new string('A', 64), 1, At, CancellationToken.None);
         await LinkAsync(database, caseId, "shot", automatic: false);
         await LinkAsync(database, caseId, "gone", automatic: false, ended: true);
         var links = new EfWhatsAppCaseActionLinks(Factory(database));
@@ -1798,7 +1800,7 @@ public sealed class WhatsAppReadsPersistenceTests
         await ApplyRetainedAsync(database, At, messages);
 
     private static async Task ApplyRetainedAsync(LocalDbTestDatabase database, DateTimeOffset retainedAt, params WhatsAppMessageInput[] messages) =>
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, retainedAt,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, retainedAt, 1),

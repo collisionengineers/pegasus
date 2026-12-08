@@ -190,7 +190,7 @@ public sealed class WhatsAppCaseAssociationTests
             },
             CancellationToken.None);
         Assert.True(store.ManualLink.EligibleOnly);
-        Assert.Equal(3, Assert.Single(store.ManualLink.ExpectedVersions!).Value.Value);
+        Assert.Equal(3, Assert.Single(store.ManualLink.ExpectedVersions!).Value);
         await unlink.ExecuteAsync(new(staff, CaseA, MessageId, "  ", " key-2 "), CancellationToken.None);
         Assert.Equal("key-2", store.ManualUnlink!.OperationKey);
         Assert.Null(store.ManualUnlink.Reason);
