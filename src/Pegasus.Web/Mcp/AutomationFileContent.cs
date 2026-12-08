@@ -282,7 +282,7 @@ internal static class AutomationFileContent
                         // A page PDFium cannot draw keeps the page's text line.
                     }
 
-                    if (raster is { } renderedPage)
+                    if (raster is { IsEmpty: false } renderedPage)
                     {
                         DeliveryImageRendering? imageRendering = null;
                         try

@@ -99,8 +99,10 @@ internal sealed class PdfPigPageTextExtractor : IExtractPdfPageText
                 height,
                 ReportPhotoPreparation.PhotoJpegQuality);
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult<ReadOnlyMemory<byte>?>(
-                jpeg is null ? null : new ReadOnlyMemory<byte>(jpeg));
+            // The cast matters: a bare null here converts to an empty ReadOnlyMemory (through its
+            // conversion from an array), which would read as a drawn page with no bytes.
+            return Task.FromResult(
+                jpeg is null ? (ReadOnlyMemory<byte>?)null : new ReadOnlyMemory<byte>(jpeg));
         }
         catch (OperationCanceledException)
         {

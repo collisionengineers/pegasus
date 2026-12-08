@@ -319,8 +319,9 @@ public sealed class AutomationFileContentScanTests
                 throw new InvalidOperationException("PDFium draw failed");
             }
 
-            return Task.FromResult<ReadOnlyMemory<byte>?>(
-                blank.Contains(pageNumber) ? null : new ReadOnlyMemory<byte>([1, 2, 3, 4, 5, 6]));
+            // The cast matters: a bare null would convert to an empty ReadOnlyMemory, not to no page.
+            return Task.FromResult(
+                blank.Contains(pageNumber) ? (ReadOnlyMemory<byte>?)null : new ReadOnlyMemory<byte>([1, 2, 3, 4, 5, 6]));
         }
     }
 
