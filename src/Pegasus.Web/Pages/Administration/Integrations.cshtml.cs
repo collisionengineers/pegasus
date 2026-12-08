@@ -92,7 +92,10 @@ public sealed partial class IntegrationsModel(
     /// <summary>Whether this deployment composes WhatsApp and shows its panel.</summary>
     public bool WhatsAppConfigured => whatsApp.IsConfigured;
 
-    /// <summary>The office PC reader's recorded state, read only where WhatsApp is configured.</summary>
+    /// <summary>Every configured WhatsApp reader with its assessed state, read only where WhatsApp is configured.</summary>
+    public IReadOnlyList<WhatsAppReaderHealthEntry> WhatsAppReaders { get; private set; } = [];
+
+    /// <summary>The representative reader state for the panel header chip.</summary>
     public WhatsAppBridgeState? WhatsAppBridgeState { get; private set; }
 
     /// <summary>The time this page rendered, for the WhatsApp reader's state summary.</summary>
@@ -546,7 +549,9 @@ public sealed partial class IntegrationsModel(
         if (whatsApp.IsConfigured)
         {
             NowUtc = clock.GetUtcNow();
-            WhatsAppBridgeState = bridgeStates is null ? null : await bridgeStates.GetAsync(cancellationToken);
+            IReadOnlyList<WhatsAppBridgeState> recorded = bridgeStates is null ? [] : await bridgeStates.ListAsync(cancellationToken);
+            WhatsAppReaders = WhatsAppBridgeHealthPolicy.ResolveReaders(whatsApp.Directory.ReaderIds, recorded, NowUtc);
+            WhatsAppBridgeState = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(WhatsAppReaders)?.State;
         }
     }
 

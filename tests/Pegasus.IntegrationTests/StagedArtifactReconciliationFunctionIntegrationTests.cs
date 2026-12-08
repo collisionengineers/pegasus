@@ -592,6 +592,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
     private sealed class EmptyWhatsAppStore : Pegasus.Core.WhatsApp.IWhatsAppStore
     {
         public Task<Pegasus.Core.WhatsApp.WhatsAppApplyResult> ApplyBatchAsync(
+            string readerId,
             Pegasus.Core.WhatsApp.WhatsAppIngestBatch batch,
             Pegasus.Core.WhatsApp.WhatsAppOwnNumbers ownNumbers,
             DateTimeOffset nowUtc,
@@ -604,8 +605,15 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             string providerMessageId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<bool> RecordStagedMediaAsync(
-            string providerMessageId, string storageKey, string sha256, DateTimeOffset nowUtc,
+            string readerId,
+            string providerMessageId, string storageKey, string sha256, long byteCount, DateTimeOffset nowUtc,
             CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
 
         public Task<int> GetRetentionDaysAsync(CancellationToken cancellationToken) => Task.FromResult(14);
 

@@ -6,9 +6,11 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Web.WhatsApp;
 
 namespace Pegasus.IntegrationTests;
 
@@ -21,6 +23,7 @@ namespace Pegasus.IntegrationTests;
 public sealed class WhatsAppBridgeWebTests
 {
     private const string Token = "whatsapp-test-token-0123456789";
+    private const string SecondToken = "whatsapp-test-token-second-987654";
     private const string GroupJid = "120363043077428456@g.us";
     private const string OtherJid = "447700900002@s.whatsapp.net";
     private const string State = "/api/whatsapp/state";
@@ -29,7 +32,7 @@ public sealed class WhatsAppBridgeWebTests
     private static readonly DateTimeOffset At = IntakeWebApplicationFactory.FixedUtcNow;
 
     private static WebApplicationFactory<Program> WithBridge(IntakeWebApplicationFactory factory) =>
-        factory.WithWebHostBuilder(builder => builder.UseSetting("WhatsApp:BridgeToken", Token));
+        factory.WithWebHostBuilder(builder => builder.UseSetting("WhatsApp:Readers:office1:Token", Token));
 
     /// <summary>
     /// With no token configured every path under the surface is a 404
@@ -143,7 +146,7 @@ public sealed class WhatsAppBridgeWebTests
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageReceipts"));
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBridgeStates"));
         Assert.Equal(1, await database.ScalarAsync<int>(
-            "SELECT COUNT(*) FROM WhatsAppBridgeStates WHERE HostMachineName = N'OFFICE-PC' AND LastSuccessfulBatchUtc IS NOT NULL"));
+            "SELECT COUNT(*) FROM WhatsAppBridgeStates WHERE Id = N'office1' AND HostMachineName = N'OFFICE-PC' AND LastSuccessfulBatchUtc IS NOT NULL"));
         Assert.Equal(1, await database.ScalarAsync<int>(
             "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE FromMe = 1 AND IsCollisionEngineersSender = 1"));
     }
@@ -172,7 +175,71 @@ public sealed class WhatsAppBridgeWebTests
             Assert.Equal(14, (await ReadJsonAsync(beat)).GetProperty("retentionDays").GetInt32());
         }
         Assert.Equal(1, await database.ScalarAsync<int>(
-            "SELECT COUNT(*) FROM WhatsAppBridgeStates WHERE LastHeartbeatUtc IS NOT NULL AND LastSuccessfulBatchUtc IS NULL"));
+            "SELECT COUNT(*) FROM WhatsAppBridgeStates WHERE Id = N'office1' AND LastHeartbeatUtc IS NOT NULL AND LastSuccessfulBatchUtc IS NULL"));
+    }
+
+    [Fact]
+    public async Task MultipleReadersAuthenticateIndependentlyAndRejectDuplicateOrMalformedConfig()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var api = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:alex:Token", Token);
+            builder.UseSetting("WhatsApp:Readers:office2:Token", SecondToken);
+        });
+        using var client = AnonymousClient(api);
+        var database = await factory.DatabaseAsync;
+
+        using (var firstState = await SendAsync(client, HttpMethod.Get, State, Token))
+        {
+            Assert.Equal(HttpStatusCode.OK, firstState.StatusCode);
+        }
+
+        using (var secondState = await SendAsync(client, HttpMethod.Get, State, SecondToken))
+        {
+            Assert.Equal(HttpStatusCode.OK, secondState.StatusCode);
+        }
+
+        using (var firstBatch = await PostAsync(client, Ingest, TextBatch(Guid.NewGuid()), Token))
+        {
+            Assert.Equal(HttpStatusCode.OK, firstBatch.StatusCode);
+        }
+
+        using (var secondBeat = await PostAsync(client, Heartbeat, Health(host: "OFFICE-PC-2", running: false), SecondToken))
+        {
+            Assert.Equal(HttpStatusCode.OK, secondBeat.StatusCode);
+        }
+
+        Assert.Equal(2, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppBridgeStates"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM WhatsAppBridgeStates WHERE Id = N'alex' AND HostMachineName = N'OFFICE-PC' AND LastSuccessfulBatchUtc IS NOT NULL AND WhatsAppProcessRunning = 1"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM WhatsAppBridgeStates WHERE Id = N'office2' AND HostMachineName = N'OFFICE-PC-2' AND LastSuccessfulBatchUtc IS NULL AND WhatsAppProcessRunning = 0"));
+
+        var duplicateTokens = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["WhatsApp:Readers:alex:Token"] = Token,
+                ["WhatsApp:Readers:office2:Token"] = Token
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => WhatsAppBridgeSettings.From(duplicateTokens));
+
+        var missingToken = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["WhatsApp:Readers:alex:Token"] = "   "
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => WhatsAppBridgeSettings.From(missingToken));
+
+        var invalidId = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["WhatsApp:Readers:bad.reader:Token"] = Token
+            })
+            .Build();
+        Assert.Throws<InvalidOperationException>(() => WhatsAppBridgeSettings.From(invalidId));
     }
 
     [Fact]
@@ -260,10 +327,10 @@ public sealed class WhatsAppBridgeWebTests
             "SELECT COUNT(*) FROM SecurityEvents WHERE ReasonCode = N'whatsapp_bridge_rate_limited' AND Outcome = N'Denied'"));
     }
 
-    private static object Health() => new
+    private static object Health(string host = "OFFICE-PC", bool running = true) => new
     {
-        hostMachineName = "OFFICE-PC",
-        whatsAppProcessRunning = true,
+        hostMachineName = host,
+        whatsAppProcessRunning = running,
         manifestFileNumber = 41,
         liveSstableCount = 3,
         loadedKeyCount = 12,
@@ -374,10 +441,14 @@ public sealed class WhatsAppBridgeWebTests
         return await client.SendAsync(request);
     }
 
-    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path, object body)
+    private static async Task<HttpResponseMessage> PostAsync(
+        HttpClient client,
+        string path,
+        object body,
+        string token = Token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Content = Json(body);
         return await client.SendAsync(request);
     }

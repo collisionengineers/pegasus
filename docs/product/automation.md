@@ -435,7 +435,7 @@ registration; never automatic registration without confirmation).
 
 | Tool | What it does |
 | --- | --- |
-| `pegasus_whatsapp_status` | Read-only: whether the office PC's reader is current, when it last reported and last sent messages, any fault it reports, the days an unlinked message is kept, and how many chats are unread or hold a message that needs a Case. |
+| `pegasus_whatsapp_status` | Read-only: overall WhatsApp state (current while any configured reader is current), every configured reader's own state, reason, last report, last batch and last WAL write time (including readers that have never reported), any fault reported, the days an unlinked message is kept, and how many chats are unread or hold a message that needs a Case. |
 | `pegasus_whatsapp_chat_list` | Read-only: chats by `scope` (All, Groups, Direct, SuggestedLinks, NeedsCase, Unread), `query`, `contact` and `category`, newest activity first, with `skip` and `take` and the total. Chats the audit marked Private or CE internal are left out unless `category` asks for them. |
 | `pegasus_whatsapp_chat_get` | Read-only: one chat's header (description, members, audit category, linked contacts) and a page of its messages, newest first, with receipts for those the office PC sent. |
 | `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |

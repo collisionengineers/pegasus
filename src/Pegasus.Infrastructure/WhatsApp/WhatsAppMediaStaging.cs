@@ -99,20 +99,45 @@ public sealed class FileSystemWhatsAppMediaStaging(string rootPath) : IWhatsAppM
         var key = AzureBlobWhatsAppMediaStaging.KeyOf(sha256);
         var path = PathOf(key);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            await using var stream = new FileStream(
-                path,
+            await using (var stream = new FileStream(
+                temporaryPath,
                 FileMode.CreateNew,
                 FileAccess.Write,
                 FileShare.None,
                 bufferSize: 64 * 1024,
-                FileOptions.Asynchronous);
-            await stream.WriteAsync(content, cancellationToken);
+                FileOptions.Asynchronous))
+            {
+                await stream.WriteAsync(content, cancellationToken);
+            }
+
+            try
+            {
+                File.Move(temporaryPath, path, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // A competing publication is usable only when the final file is complete.
+                var existing = await File.ReadAllBytesAsync(path, cancellationToken);
+                var existingHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(existing));
+                if (!string.Equals(existingHash, sha256, StringComparison.Ordinal))
+                {
+                    var suppliedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content.Span));
+                    if (!string.Equals(suppliedHash, sha256, StringComparison.Ordinal))
+                    {
+                        throw;
+                    }
+
+                    // Replace only a corrupt final file and only with verified bytes.
+                    File.Move(temporaryPath, path, overwrite: true);
+                }
+            }
         }
-        catch (IOException) when (File.Exists(path))
+        finally
         {
-            // The same content is already kept under this name.
+            File.Delete(temporaryPath);
         }
 
         return key;
