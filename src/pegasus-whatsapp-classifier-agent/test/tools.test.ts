@@ -503,5 +503,108 @@ describe("WhatsApp classifier tools", () => {
     assert.equal(blockedLink.isError, true);
     assert.match(blockedLink.text, /cancellation wording/i);
     assert.equal(cancelSetup.pegasus.writes.length, 0);
+
+    // Consistent paged read + stale_version protection:
+    // Loading page 2 MUST NOT refresh a page-1 target's saved expectedVersion after
+    // a live edit, and link_case MUST still re-read full live state and refuse stale_version.
+    const editedTargetId: string = firstTargetId;
+    const baseMessage: (typeof templateWin.messages)[number] = templateMsg;
+    let page1Edited = false;
+    class MidPageEditPegasus extends FixtureWhatsAppPegasus {
+      override async getWindow(windowId: string) {
+        const detail = await super.getWindow(windowId);
+        if (detail && windowId === "W006") {
+          for (const msg of detail.messages) {
+            msg.version = page1Edited && msg.messageId === editedTargetId ? 2 : 1;
+          }
+          if (page1Edited) {
+            detail.messages.push({
+              ...baseMessage,
+              messageId: "50000000-0000-4000-8000-000000000999",
+              timestampUtc: "2026-12-05T11:59:00Z",
+              body: "Late arrival after page 1 read.",
+              isTarget: false,
+              triageDisposition: "NoCaseNeeded",
+              version: 1,
+            });
+          }
+        }
+        return detail;
+      }
+    }
+
+    const editPegasus = new MidPageEditPegasus(structuredClone(largeFixture));
+    const editListed = await editPegasus.listEligibleWindows();
+    const editBatch = new Map(editListed.items.map((w) => [w.windowId, w]));
+    const editOutcomes = newOutcomes();
+    const editTools = createWhatsAppClassifierTools({
+      runId: "paged-version-test",
+      pegasus: editPegasus,
+      batch: editBatch,
+      outcomes: editOutcomes,
+      dryRun: false,
+      log: () => {},
+      now: () => "2026-12-08T03:30:00Z",
+    });
+    const editCall = async (name: string, args: Record<string, unknown>) => {
+      const found = editTools.find((t) => t.name === name);
+      assert.ok(found);
+      const res = await (
+        found.handler as unknown as (
+          a: unknown,
+          e: unknown,
+        ) => Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>
+      )(args, {});
+      return { text: res.content.map((b) => b.text ?? "").join(""), isError: res.isError === true };
+    };
+
+    // Calling read_window with a cursor before reading page 1 is rejected cleanly.
+    const unseededCursor = await editCall("read_window", { windowId: "W006", cursor: "5" });
+    assert.equal(unseededCursor.isError, true);
+    assert.match(unseededCursor.text, /without cursor first/i);
+
+    const editPage1Res = await editCall("read_window", { windowId: "W006" });
+    assert.equal(editPage1Res.isError, false);
+    const editPage1 = JSON.parse(editPage1Res.text) as WhatsAppWindowReadPage;
+    assert.ok(editPage1.page.hasMore && editPage1.page.nextCursor !== null);
+
+    // Live edit happens between page 1 and page 2: firstTargetId moves from version 1 -> 2
+    // and a new message arrives in Pegasus.
+    page1Edited = true;
+
+    // Page 2 serves from the consistent page-1 snapshot (totalMessages still 64) and
+    // must NOT refresh firstTargetId's saved expectedVersion from 1 to 2.
+    const editPage2Res = await editCall("read_window", {
+      windowId: "W006",
+      cursor: editPage1.page.nextCursor,
+    });
+    assert.equal(editPage2Res.isError, false);
+    const editPage2 = JSON.parse(editPage2Res.text) as WhatsAppWindowReadPage;
+    assert.equal(editPage2.page.totalMessages, 64);
+
+    const staleWrite = await editCall("link_case", {
+      windowId: "W006",
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: [firstTargetId],
+      reason: "Attempt link using stale page-1 version after loading page 2.",
+    });
+    assert.equal(staleWrite.isError, true);
+    assert.match(staleWrite.text, /changed since read_window/i);
+    assert.equal(editPegasus.writes.length, 0);
+
+    // Explicit fresh re-read without cursor refreshes snapshot + version to 2; write now succeeds.
+    const refreshedPage1Res = await editCall("read_window", { windowId: "W006" });
+    assert.equal(refreshedPage1Res.isError, false);
+    const refreshedPage1 = JSON.parse(refreshedPage1Res.text) as WhatsAppWindowReadPage;
+    assert.equal(refreshedPage1.page.totalMessages, 65);
+
+    const freshWrite = await editCall("link_case", {
+      windowId: "W006",
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: [firstTargetId],
+      reason: "Link after explicit re-read.",
+    });
+    assert.equal(freshWrite.isError, false);
+    assert.equal(editPegasus.writes.length, 1);
   });
 });

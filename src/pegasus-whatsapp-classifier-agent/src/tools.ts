@@ -104,6 +104,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
   // Observed message versions per window at read_window time so late edits/context
   // changes between read and write fail safely as stale_version.
   const observedVersionsByWindow = new Map<string, Map<string, number>>();
+  // Consistent read snapshot per window across paged read_window turns (populated
+  // on fresh page-1 reads when cursor is omitted; writes always re-read live state).
+  const windowReadSnapshots = new Map<string, WhatsAppWindowDetail>();
 
   function allowedCasesFor(windowId: string): Map<string, WhatsAppCandidateCase> {
     let map = allowedCasesByWindow.get(windowId);
@@ -121,14 +124,24 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
     }
   }
 
-  function recordObservedVersions(windowId: string, detail: WhatsAppWindowDetail): void {
-    const map = new Map<string, number>();
-    for (const msg of detail.messages) {
+  function recordObservedVersions(
+    windowId: string,
+    messages: readonly WhatsAppWindowDetail["messages"][number][],
+    reset: boolean,
+  ): void {
+    let map = reset ? undefined : observedVersionsByWindow.get(windowId);
+    if (!map) {
+      map = new Map<string, number>();
+      observedVersionsByWindow.set(windowId, map);
+    }
+    for (const msg of messages) {
       if (msg.version !== undefined) {
-        map.set(msg.messageId.toLowerCase(), msg.version);
+        const lower = msg.messageId.toLowerCase();
+        if (reset || !map.has(lower)) {
+          map.set(lower, msg.version);
+        }
       }
     }
-    observedVersionsByWindow.set(windowId, map);
   }
 
   function checkAndBuildExpectedVersions(
@@ -252,38 +265,56 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
       if (!assigned) {
         return text(`Window '${args.windowId}' is not in this run's eligible batch.`, true);
       }
+      const isContinuation = args.cursor !== undefined;
       let startIndex = 0;
-      if (args.cursor !== undefined) {
-        const trimmedCursor = args.cursor.trim();
+      if (isContinuation) {
+        const trimmedCursor = args.cursor!.trim();
         if (!/^\d+$/.test(trimmedCursor)) {
           return text(`Invalid read_window cursor '${args.cursor}' for window '${args.windowId}'.`, true);
         }
         startIndex = Number(trimmedCursor);
       }
-      let rawDetail: WhatsAppWindowDetail | null;
-      try {
-        rawDetail = await pegasus.getWindow(args.windowId);
-      } catch (error) {
-        const msg = messageOf(error);
-        const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
-        recordRefusal(args.windowId, assigned.targetMessageIds, "read_window", "evidence_unavailable", msg, abstain);
-        log("read_window failed", { windowId: args.windowId, error: msg, abstain });
-        return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
+
+      let detail: WhatsAppWindowDetail;
+      if (isContinuation) {
+        const cached = windowReadSnapshots.get(args.windowId);
+        if (!cached) {
+          return text(
+            `Call read_window without cursor first before paging window '${args.windowId}'.`,
+            true,
+          );
+        }
+        detail = cached;
+      } else {
+        let rawDetail: WhatsAppWindowDetail | null;
+        try {
+          rawDetail = await pegasus.getWindow(args.windowId);
+        } catch (error) {
+          const msg = messageOf(error);
+          const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
+          recordRefusal(args.windowId, assigned.targetMessageIds, "read_window", "evidence_unavailable", msg, abstain);
+          log("read_window failed", { windowId: args.windowId, error: msg, abstain });
+          return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
+        }
+        if (!rawDetail) {
+          return text(`Window '${args.windowId}' is no longer available.`, true);
+        }
+        detail = scopeDetailToBatch(args.windowId, rawDetail);
+        windowReadSnapshots.set(args.windowId, detail);
+        registerCases(args.windowId, detail.candidateCases);
       }
-      if (!rawDetail) {
-        return text(`Window '${args.windowId}' is no longer available.`, true);
-      }
-      const detail = scopeDetailToBatch(args.windowId, rawDetail);
+
       if (startIndex > 0 && startIndex >= detail.messages.length) {
         return text(
           `Invalid read_window cursor '${args.cursor}' for window '${args.windowId}' (totalMessages=${detail.messages.length}).`,
           true,
         );
       }
-      // Full-window registrations and version observations always run on the complete window.
-      registerCases(args.windowId, detail.candidateCases);
-      recordObservedVersions(args.windowId, detail);
+
       const { payload, serialized } = projectWindowPageForTool(detail, startIndex, ReadWindowMaxResponseChars);
+      // Record observed versions strictly for the messages shown on this page;
+      // continuation pages reuse the page-1 snapshot and never refresh earlier pages' versions.
+      recordObservedVersions(args.windowId, payload.messages, !isContinuation);
       log("read_window", {
         windowId: args.windowId,
         targets: detail.summary.targetMessageIds.length,
@@ -846,7 +877,7 @@ function projectWindowPageForTool(
   let best = buildPage(startIndex + 1);
   for (let end = startIndex + 2; end <= clippedMessages.length; end++) {
     const candidate = buildPage(end);
-    if (candidate.serialized.length > maxResponseChars) {
+    if (Buffer.byteLength(candidate.serialized, "utf8") > maxResponseChars) {
       break;
     }
     best = candidate;
