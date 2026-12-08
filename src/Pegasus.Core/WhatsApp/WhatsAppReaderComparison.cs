@@ -1,6 +1,6 @@
 namespace Pegasus.Core.WhatsApp;
 
-/// <summary>Each reader's contribution among messages first observed in the requested interval.</summary>
+/// <summary>Each reader's contribution among items first observed by the selected readers in the requested interval.</summary>
 public sealed record WhatsAppReaderComparisonRow(
     string ReaderId,
     int OnlyReaderMessages,

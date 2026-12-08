@@ -85,6 +85,13 @@ public sealed class WhatsAppIngestPersistenceTests
         Assert.Equal(0d, report.Readers[0].MeanFirstReceiptLagSeconds);
         Assert.Equal(2d, report.Readers[1].MeanFirstReceiptLagSeconds);
         Assert.Equal(5d, report.Readers[2].MeanFirstReceiptLagSeconds);
+        var crossing = await comparison.ReadAsync(At.AddSeconds(1), At.AddMinutes(1),
+            ["first", "second", "third"], CancellationToken.None);
+        Assert.All(crossing.Readers, reader =>
+        {
+            Assert.Equal(0, reader.OnlyReaderMessages);
+            Assert.Equal(0, reader.SharedMessages);
+        });
     }
 
     [Fact]
@@ -111,6 +118,13 @@ public sealed class WhatsAppIngestPersistenceTests
         Assert.All(report.Readers, reader => Assert.Equal(1, reader.SharedMedia));
         Assert.Equal(20, report.Readers[0].RetainedMediaPutBytes);
         Assert.Equal(1d, report.Readers[1].MeanMediaFirstReceiptLagSeconds);
+        var crossing = await comparison.ReadAsync(At.AddMilliseconds(500), At.AddMinutes(1),
+            ["first", "second", "third"], CancellationToken.None);
+        Assert.All(crossing.Readers, reader =>
+        {
+            Assert.Equal(0, reader.OnlyReaderMedia);
+            Assert.Equal(0, reader.SharedMedia);
+        });
     }
 
     [Fact]
