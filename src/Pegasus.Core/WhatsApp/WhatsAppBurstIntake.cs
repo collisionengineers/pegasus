@@ -38,7 +38,28 @@ public static class WhatsAppBurstIntake
 
     /// <summary>The submission token of one burst, named by its first message.</summary>
     public static string GroupToken(Guid firstMessageId) =>
-        string.Create(CultureInfo.InvariantCulture, $"wa-{firstMessageId:N}");
+        string.Create(CultureInfo.InvariantCulture, $"{GroupTokenPrefix}{firstMessageId:N}");
+
+    private const string GroupTokenPrefix = "wa-";
+
+    /// <summary>
+    /// The first message a member token names, when it is a burst's: the
+    /// inverse of <see cref="GroupToken"/>, so a burst published but not yet
+    /// marked can be found from a receipt alone. False for any other token, a
+    /// set-aside key included.
+    /// </summary>
+    public static bool TryReadFirstMessageId(string? memberToken, out Guid firstMessageId)
+    {
+        firstMessageId = Guid.Empty;
+        if (memberToken is null || !memberToken.StartsWith(GroupTokenPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var parent = GroupedIntakeMemberToken.ParentTokenCandidates(memberToken).First();
+        return parent.Length == GroupTokenPrefix.Length + 32
+            && Guid.TryParseExact(parent[GroupTokenPrefix.Length..], "N", out firstMessageId);
+    }
 
     /// <summary>The token of the burst's member at <paramref name="ordinal"/>, as <see cref="GroupedIntakeMemberToken"/> shapes it.</summary>
     public static string MemberToken(Guid firstMessageId, int ordinal) =>

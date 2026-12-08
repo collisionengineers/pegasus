@@ -151,17 +151,22 @@ past retention with it and the system never links it again.
   messages a minute are tried within a minute of arriving, and then up to 50
   oldest-first messages resuming where the last pass stopped, so larger batches
   and Cases made after a message are still found. It
-  asks each of four signals for the Cases it points at, counting only Cases
+  asks each of five signals for the Cases it points at, counting only Cases
   that are not archived (a Triage Case counts): the message quotes a message
   already linked to a Case; another message of the same album, or from the
   same sender within 75 seconds, is linked to a Case; the message's own text
   names a Case's reference or a claim reference; the message's own text
   names exactly one vehicle registration and a Case carries it (a reference
   that is shaped like a plate is not a registration, and a registration
-  staff cleared on a Case matches nothing). The signals that offer anything
-  are intersected, as mail is, and the message is linked only when exactly
-  one Case is left. A registration two Cases share waits for staff; the
-  chat's contact does not narrow it.
+  staff cleared on a Case matches nothing); and the message's own photograph
+  is on a Case, meaning a Vehicle images record made from it has merged into
+  that Case. Only a completed merge counts: a record whose pairing linked its
+  receipts but whose merge failed or gave way links nothing, a merge is never
+  undone, and staff end such a link by hand as any other. The signals that
+  offer anything are intersected, as mail is, and the message is linked only
+  when exactly one Case is left. A registration two Cases share waits for
+  staff unless the message's own photograph is on one of them; the chat's
+  contact does not narrow it.
 - **Staff** link up to 100 messages to one Case in one request, or end one
   message's link to a Case. A Case that is archived takes no link. A message
   already on the Case is left as it is, and so is one a request linked
@@ -177,6 +182,12 @@ past retention with it and the system never links it again.
 - The reasons a link records are the signals that agreed, such as
   `quoted_reply` or `vehicle_registration`, or the staff member's reason, or
   `staff`.
+- A Vehicle images record made from a chat carries the record's page to the
+  messages ([image-intake](image-intake.md#image-intake-records)); once the
+  record merges, this sweep links the burst's messages to the Case by the
+  fifth signal, so the Case's **Files › WhatsApp** tab shows them, Chase and
+  Query work from them, and the chat's contact may fill the Case's parties
+  as for any linked message.
 
 ## Files into Image Intake
 
@@ -287,12 +298,17 @@ from the contact of the chats its messages stand linked from.
 
 - A chat's contact fills a Case when a message of that chat stands linked to
   it (whoever linked it), the chat's link to a Claim Source or Repairer is
-  confirmed and that contact is active. A Principal's chat fills nothing.
+  confirmed and that contact is active. A Principal's chat fills nothing. A
+  Claim Source must also be linked to the Case's Principal, checked as the
+  candidates are counted and again as the fill is written, so one linked and
+  one unlinked contact is no tie; a Repairer needs no such link.
 - Only an empty party is filled. Where the Case already holds a Claim Source
   or Repairer, or only its name, or staff emptied the box, nothing is written.
   Two different contacts of one type leave that party empty for staff.
 - The fill writes the contact's record, version and name (and, for a Claim
-  Source, its telephone and e-mail) as facts whose source is *WhatsApp chat
+  Source, its telephone and e-mail; for a Repairer, its address, as linking a
+  Repairer by hand does, so Repairer location is one of the Case's Inspect at
+  options) as facts whose source is *WhatsApp chat
   contact*, advances the Case once for each party filled and leaves a history
   entry, `whatsapp_party_filled`, for each. Whoever is editing keeps their session, and a Save
   prepared before the fill keeps it. A Case that is archived, ended without a
@@ -301,6 +317,15 @@ from the contact of the chats its messages stand linked from.
 
 ## Where it appears
 
+- **Vehicle images and Unidentified records.** A Vehicle images record made
+  from a chat, and an Unidentified item made from one, show their **Image
+  Source** (the chat's confirmed contacts by type, who sent and the chat, or
+  *No confirmed contact*) and a **Suggested Principal** (the active Principals
+  behind those contacts), read from the chat's messages and never stored, so
+  linking the chat again later changes what an old record shows. The intake
+  tools the Automation reads carry the same only for a client that also holds
+  the WhatsApp scope. The record's own rules are
+  [image-intake](image-intake.md#image-intake-records)'s.
 - **Administration › Integrations and the WhatsApp page.** WhatsApp is not in
   the left rail or command palette. Where `WhatsApp:BridgeToken` is
   configured, **Administration › Integrations** (Administrators only) shows a

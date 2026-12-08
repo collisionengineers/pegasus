@@ -10,6 +10,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Triage;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -967,6 +968,50 @@ public sealed class EfImageIntakeStore(
         return ordered.Distinct().ToArray();
     }
 
+    /// <summary>
+    /// The Case a completed merge put this receipt's photographs on, or null:
+    /// the Image intake whose state is merged and whose receipts (its origin
+    /// and its registered group members, the set the gallery shows) include
+    /// this receipt. An active receipt association alone is not evidence, as
+    /// the pairing writes one per member before a merge that can still fail
+    /// or give way; and a later reversal of the association changes nothing,
+    /// because the merge is where the photographs were filed.
+    /// </summary>
+    internal static async Task<Guid?> FindMergedCaseAsync(
+        PegasusDbContext context,
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        // The receipt is a record's origin, or the processed receipt of a
+        // group member: the latest evaluation of the member's staged receipt.
+        var groupIds = await (
+                from evaluation in context.IntakeEvaluations.AsNoTracking()
+                where evaluation.ProcessedReceiptId == receiptId
+                join member in context.IntakeSubmissionGroupMembers.AsNoTracking()
+                    on evaluation.StagedReceiptId equals member.StagedReceiptId
+                select (Guid?)member.GroupId)
+            .Distinct()
+            .ToArrayAsync(cancellationToken);
+        var candidates = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.LifecycleState == ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase)
+                && item.MergedIntoCaseId != null
+                && (item.OriginReceiptId == receiptId
+                    || (item.SubmissionGroupId != null && groupIds.Contains(item.SubmissionGroupId))))
+            .Select(item => new { item.OriginReceiptId, item.SubmissionGroupId, item.MergedIntoCaseId })
+            .ToArrayAsync(cancellationToken);
+        foreach (var candidate in candidates)
+        {
+            var receipts = await ResolveOrderedImageReceiptIdsAsync(
+                context, candidate.OriginReceiptId, candidate.SubmissionGroupId, cancellationToken);
+            if (receipts.Contains(receiptId))
+            {
+                return candidate.MergedIntoCaseId;
+            }
+        }
+
+        return null;
+    }
+
     public async Task EnsureRegisteredReceiptDecisionAsync(
         Guid intakeReceiptId,
         CancellationToken cancellationToken)
@@ -1105,20 +1150,30 @@ public sealed class EfImageIntakeStore(
             throw new DbUpdateConcurrencyException(
                 "This Image Intake changed before the principal assignment.");
         }
-        await EfEditScopeStore.RequireAsync(
-            context,
-            EditScopeKind.ImageIntake,
-            entity.Id,
-            entity.LifecycleVersion,
-            request.ExpectedVersion,
-            request.Actor,
-            request.EditLeaseToken,
-            timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow(),
-            cancellationToken);
+        // The system worker (the pairing recording the chat's Principal) holds no
+        // lease, as the system merge holds none; staff and the Automation do.
+        var leased = request.Actor.Kind != ActorKind.SystemWorker;
+        if (leased)
+        {
+            await EfEditScopeStore.RequireAsync(
+                context,
+                EditScopeKind.ImageIntake,
+                entity.Id,
+                entity.LifecycleVersion,
+                request.ExpectedVersion,
+                request.Actor,
+                request.EditLeaseToken,
+                timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow(),
+                cancellationToken);
+        }
 
         if (entity.PrincipalId == request.PrincipalId)
         {
-            EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+            if (leased)
+            {
+                EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+            }
+
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Map(entity);
@@ -1134,7 +1189,11 @@ public sealed class EfImageIntakeStore(
 
         entity.PrincipalId = request.PrincipalId;
         entity.LifecycleVersion++;
-        EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+        if (leased)
+        {
+            EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);
+        }
+
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(entity);
@@ -1634,6 +1693,12 @@ public sealed class EfImageIntakeStore(
         await LoadAssociationsAsync(
             context, associations, rows.Select(row => row.OriginReceiptId), cancellationToken);
         var targeted = new List<(ImageIntakeSummary Intake, Guid Target, Guid? AutomaticTarget, bool StaffDecision)>();
+        // A WhatsApp record with no known Principal whose unscoped match is a
+        // tie still reaches the pairing pass when its chat names a Principal
+        // that can settle it there; one whose chat names none could only stay
+        // a tie, so it is left for staff and takes no slot from the records a
+        // pass can resolve.
+        var tiedWhatsApp = new List<ImageIntakeSummary>();
         foreach (var intake in rows)
         {
             var matches = eligible.Where(candidate => VrmRegistrationMatching.IsMatch(
@@ -1642,6 +1707,15 @@ public sealed class EfImageIntakeStore(
                 intake.NormalizedVehicleRegistration, intake.PrincipalId, intake.GroupExpectedMemberCount,
                 intake.Source, intake.RegisteredAtUtc, intake.DeclaredIncidentDate);
             var targetCaseId = automaticTarget?.CaseId;
+            if (automaticTarget is null
+                && intake.PrincipalId is null
+                && intake.AssociatedCaseId is null
+                && intake.Source == IntakeSourceChannel.WhatsApp
+                && matches.Length > 0
+                && (caseId is null || matches.Any(candidate => candidate.CaseId == caseId)))
+            {
+                tiedWhatsApp.Add(intake);
+            }
             var staffDecision = false;
             if (intake.AssociatedCaseId is { } linkedCaseId)
             {
@@ -1664,7 +1738,10 @@ public sealed class EfImageIntakeStore(
                 targeted.Add((intake, target, automaticTarget?.CaseId, staffDecision));
             }
         }
-        if (targeted.Count == 0)
+        var awaitingScope = tiedWhatsApp.Count == 0
+            ? []
+            : await WhoseChatNamesAPrincipalAsync(context, tiedWhatsApp, cancellationToken);
+        if (targeted.Count == 0 && awaitingScope.Length == 0)
         {
             return [];
         }
@@ -1714,7 +1791,95 @@ public sealed class EfImageIntakeStore(
                 pending.Add(intake);
             }
         }
+
+        // The records awaiting their chat's scope have no target to check
+        // against yet; the pairing pass reads the chat and decides.
+        foreach (var intake in awaitingScope)
+        {
+            if (pending.Count >= maximumItems)
+            {
+                break;
+            }
+
+            pending.Add(intake);
+        }
         return pending;
+    }
+
+    /// <summary>
+    /// Of the WhatsApp records awaiting their chat's Principal, those a pass can
+    /// settle: the chat is confirmed to an active Principal contact with exactly
+    /// one active Principal behind it, which is what the pairing records. The
+    /// chat is resolved as the record's source is read, through the first
+    /// message the token names (<see cref="EfImageSourceResolution"/>). A record
+    /// whose chat names none, or names several, could only stay a tie, so it is
+    /// left for staff and takes no batch slot from the records a pass resolves.
+    /// </summary>
+    private static async Task<ImageIntakeSummary[]> WhoseChatNamesAPrincipalAsync(
+        PegasusDbContext context,
+        IReadOnlyList<ImageIntakeSummary> candidates,
+        CancellationToken cancellationToken)
+    {
+        var ids = candidates.Select(intake => intake.Id).ToArray();
+        var tokensById = await context.ImageIntakes.AsNoTracking()
+            .Where(intake => ids.Contains(intake.Id))
+            .Select(intake => new { intake.Id, intake.ExternalReceiptToken })
+            .ToDictionaryAsync(intake => intake.Id, intake => intake.ExternalReceiptToken, cancellationToken);
+        var resolved = await EfImageSourceResolution.ResolveAsync(
+            context, tokensById.Values.Distinct(StringComparer.Ordinal).ToArray(), cancellationToken);
+        var chatByRecord = candidates.ToDictionary(
+            intake => intake.Id,
+            intake => tokensById.TryGetValue(intake.Id, out var token)
+                ? EfImageSourceResolution.ChatOf(resolved, token)
+                : null);
+        var chatIds = chatByRecord.Values.Where(chat => chat.HasValue).Select(chat => chat!.Value).Distinct().ToArray();
+        if (chatIds.Length == 0)
+        {
+            return [];
+        }
+
+        // The confirmed Principal contacts of those chats, with the active
+        // Principals behind each: its own, and the ones it is linked to.
+        var principalContacts = await (
+                from link in context.Set<WhatsAppChatContactLinkEntity>().AsNoTracking()
+                join organization in context.Organizations.AsNoTracking() on link.OrganizationId equals organization.Id
+                where chatIds.Contains(link.ChatId)
+                    && link.State == WhatsAppLinkStates.Confirmed
+                    && organization.Active
+                    && organization.Role == "principal"
+                select new { link.ChatId, OrganizationId = organization.Id })
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var organizationIds = principalContacts.Select(contact => contact.OrganizationId).Distinct().ToArray();
+        if (organizationIds.Length == 0)
+        {
+            return [];
+        }
+
+        var own = await context.Principals.AsNoTracking()
+            .Where(principal => principal.IsActive && organizationIds.Contains(principal.OrganizationId))
+            .Select(principal => new { principal.OrganizationId, principal.Id })
+            .ToListAsync(cancellationToken);
+        var linked = await (
+                from link in context.Set<ContactPrincipalLinkEntity>().AsNoTracking()
+                join principal in context.Principals.AsNoTracking() on link.PrincipalId equals principal.Id
+                where principal.IsActive && organizationIds.Contains(link.OrganizationId)
+                select new { link.OrganizationId, principal.Id })
+            .ToListAsync(cancellationToken);
+        // Exactly one active Principal behind the contact is what the pairing
+        // records (ImageIntakeSource.PrincipalToRecord); none or several records
+        // nothing, so such a chat could only stay a tie.
+        var onePrincipal = own
+            .Concat(linked)
+            .GroupBy(principal => principal.OrganizationId)
+            .Where(group => group.Select(principal => principal.Id).Distinct().Count() == 1)
+            .Select(group => group.Key)
+            .ToHashSet();
+        var settledChats = principalContacts
+            .Where(contact => onePrincipal.Contains(contact.OrganizationId))
+            .Select(contact => contact.ChatId)
+            .ToHashSet();
+        return [.. candidates.Where(intake => chatByRecord[intake.Id] is { } chat && settledChats.Contains(chat))];
     }
 
     /// <summary>

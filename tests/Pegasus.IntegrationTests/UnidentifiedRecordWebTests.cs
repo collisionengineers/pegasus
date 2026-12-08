@@ -7,6 +7,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Presentation;
@@ -298,6 +299,87 @@ public sealed class UnidentifiedRecordWebTests
         // The members' readings are one set read, which the page draws from.
         Assert.Equal(1, counter.CountContaining("[ImageVrmSuggestions]"));
     }
+
+    /// <summary>
+    /// An Unidentified group that came from a WhatsApp chat shows its Image
+    /// Source and suggested Principal, read from the chat's messages: a chat
+    /// confirmed to a Claim Source lists the Principals the contact is linked
+    /// to, and nothing is recorded.
+    /// </summary>
+    [Fact]
+    public async Task AWhatsAppGroupItemShowsItsImageSourceAndSuggestedPrincipal()
+    {
+        const string chatJid = "447700900124@s.whatsapp.net";
+        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        using var baseFactory = new IntakeWebApplicationFactory("Development", true, useIntegrationTestAuthentication: false);
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:BridgeToken", "test-unidentified-image-source-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (itemId, first, second) = await SeedGroupedPdfItemAsync(baseFactory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
+        Assert.NotNull(item);
+        var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, at,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
+                null,
+                [new WhatsAppChatInput(chatJid, "Hallam chat", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
+                null,
+                [Message("m-member-1", chatJid, at, "Pat"), Message("m-member-2", chatJid, at, "Pat")],
+                null, null, null),
+            WhatsAppOwnNumbers.None,
+            at,
+            CancellationToken.None);
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            // The burst's member tokens as production names them, from the first
+            // message's id; the group came from a chat, and its members carry them.
+            var firstMessageId = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "m-member-1")
+                .Select(message => message.Id)
+                .SingleAsync();
+            var firstToken = WhatsAppBurstIntake.GroupToken(firstMessageId);
+            var secondToken = WhatsAppBurstIntake.MemberToken(firstMessageId, 1);
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {firstToken} WHERE ProviderMessageId = 'm-member-1'");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {secondToken} WHERE ProviderMessageId = 'm-member-2'");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {item.Origin.Id}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {firstToken} WHERE Id = {first.ReceiptId}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {secondToken} WHERE Id = {second.ReceiptId}");
+            var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(row => row.ChatJid == chatJid);
+            var qdos = await SeededPrincipals.QdosAsync(context);
+            var insurer = new OrganizationEntity { Id = Guid.NewGuid(), Role = "claim_source", Name = "Hallam Claims", Active = true, Version = 0 };
+            context.Add(insurer);
+            context.Add(new ContactPrincipalLinkEntity { PrincipalId = qdos.Id, OrganizationId = insurer.Id });
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(), ChatId = chat.Id, OrganizationId = insurer.Id,
+                State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
+                CreatedAtUtc = at, OperationKey = "unidentified-image-source-" + itemId.ToString("N"), Version = 1
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.Contains("Image Source", html, StringComparison.Ordinal);
+        Assert.Contains("data-unidentified-image-source=\"contact\"", html, StringComparison.Ordinal);
+        Assert.Contains("Hallam Claims", html, StringComparison.Ordinal);
+        Assert.Contains("Claim Source", html, StringComparison.Ordinal);
+        Assert.Contains("data-unidentified-suggested-principal=\"QDOS\"", html, StringComparison.Ordinal);
+        Assert.Contains("Hallam chat · Pat", html, StringComparison.Ordinal);
+    }
+
+    private static WhatsAppMessageInput Message(string id, string chatJid, DateTimeOffset at, string sender) =>
+        new(
+            id, null, chatJid, false, null, sender, null, at, "chat", null, null, false, "photos of the car", null, null,
+            null, null, null, false, null, null, null, null, null, null, null, null, null);
 
     [Fact]
     public async Task ListingSeveralReceiptsReadsTheirSuggestionsInOneCommand()

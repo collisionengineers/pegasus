@@ -313,6 +313,25 @@ Instruction-initiated Case".
 - Staff with the casework right, and the Automation Actor, may record,
   replace or clear the record's known Principal; "Not known" is a real
   choice. This needs no reason. Both may close the record with a reason.
+- **Principal from the chat.** When a record's photographs came from a chat
+  confirmed to a Principal's organisation and exactly one active Principal
+  stands behind it, the pairing records that Principal as the record's known
+  Principal on the pass that finds the Case, before any candidate is counted,
+  and never over one already recorded. A chat with no Principal, or several,
+  and a chat confirmed to a Claim Source or Repairer, records nothing: the
+  record's page lists the Principals suggested and staff or the Automation
+  choose ([whatsapp](whatsapp.md#where-it-appears)). The system acts without
+  the record's edit lease, as a merge does. The chat is read from the first
+  message the record's token names, so a chat confirmed to one Principal is
+  known before any candidate is counted, whether or not the running sweep has
+  marked the burst; with only another Principal's Case carrying the plate,
+  nothing merges. A token whose first message is gone or revoked names no
+  chat, and the record pairs as an unlinked chat would. Where two Principals'
+  Cases share the plate, the timer lists the record for the pass only while
+  its chat is confirmed to a Principal contact, since that is what can settle
+  it; a record whose chat names no Principal stays unassigned for staff. A
+  record from an identified chat with no known Principal pairs as before,
+  without a scope.
 - Staff with the casework right may correct the registration of a record
   Awaiting instruction while editing it. The correction is a named history
   event that states the old and the new registration, the Image reference
@@ -335,8 +354,10 @@ Instruction-initiated Case".
   Images ([work-centre](work-centre.md)).
 - The record shows its photographs, custody, registration reading and
   history. A record a photo link made names Photo link as its source, with
-  what the sender typed. It offers Open Triage when a Triage Case shares its
-  origin receipt. It exposes no Box link.
+  what the sender typed. A record made from a WhatsApp chat names its Image
+  Source and suggested Principal
+  ([whatsapp](whatsapp.md#where-it-appears)). It offers Open Triage when a
+  Triage Case shares its origin receipt. It exposes no Box link.
 
 ## Pairing and merge
 
@@ -398,7 +419,9 @@ below find exactly one target. Otherwise staff decide.
   complete them again. A Triage Case records no image completeness.
 - **Seen.** Pairing shows as the derived Associated with Case label on the
   origin receipt, the merge event on the Case's history, and a Vehicle
-  images paired Needs attention item ([work-centre](work-centre.md)). Nobody
+  images paired Needs attention item ([work-centre](work-centre.md)). A
+  record made from a chat leaves the burst's messages linked to the Case it
+  merged into ([whatsapp](whatsapp.md#case-links)). Nobody
   is notified personally, except for a photo link's capture
   ([photo-capture](photo-capture.md)).
 

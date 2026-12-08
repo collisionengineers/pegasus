@@ -420,7 +420,12 @@ Pegasus keeps ([whatsapp](whatsapp.md)). Each is the Core use case the
 WhatsApp page and the Case page use, so the same rules, refusals and history
 apply; the Automation Actor, a connector and a member of staff signed in from
 Pegasus Desktop may call them. No tool sends a WhatsApp message, and a grant that
-holds casework holds no WhatsApp tool until WhatsApp is ticked at consent.
+holds casework holds no WhatsApp tool until WhatsApp is ticked at consent. The
+Vehicle images and Unidentified getters under `automation.intake` carry a
+record's **imageSource** (the chat, who sent, its confirmed contacts and the
+Principals they suggest) only for a client whose grant also holds this scope
+and only where the reader is configured; any other caller gets the record
+without it.
 
 | Tool | What it does |
 | --- | --- |

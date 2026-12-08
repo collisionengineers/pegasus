@@ -37,7 +37,9 @@ public sealed partial class DetailsModel(
     TimeProvider timeProvider,
     GetRetainedMailPreview getRetainedMailPreview,
     IApprovedMailboxStore approvedMailboxes,
-    ILogger<DetailsModel> logger) : StaffPageModel
+    ILogger<DetailsModel> logger,
+    IImageIntakeSourceReads? sourceReads = null,
+    Pegasus.Web.WhatsApp.WhatsAppBridgeSettings? whatsAppBridge = null) : StaffPageModel
 {
     public const string LinkDialog = "link";
     public const string RegisterDialog = "register";
@@ -46,6 +48,17 @@ public sealed partial class DetailsModel(
     public const string ReopenDialog = "reopen";
 
     public UnidentifiedItemContext Context { get; private set; } = null!;
+
+    /// <summary>
+    /// The Image Source of a WhatsApp group's photographs (the chat, who
+    /// sent, and the chat's confirmed contacts with the Principals they
+    /// suggest), read from the messages and never stored. Null for every
+    /// other channel, and wherever WhatsApp is not configured.
+    /// </summary>
+    public ImageIntakeSource? Source { get; private set; }
+
+    /// <summary>Whether the chat reads are composed here: the reader's token is configured.</summary>
+    public bool WhatsAppConfigured => whatsAppBridge?.IsConfigured == true && sourceReads is not null;
 
     /// <summary>The item's image's recorded crop and tags (pre-Case crop and tag, v26).</summary>
     public IReadOnlyDictionary<Guid, PreCaseImagePreparation> Preparations { get; private set; } =
@@ -485,6 +498,15 @@ public sealed partial class DetailsModel(
         {
             Preparations = await getPreparations.ExecuteAsync(actor, imageAssetIds, cancellationToken);
             ImageTags = await tagVocabulary.ListAsync(cancellationToken);
+        }
+
+        // A WhatsApp burst's chat is named by the member tokens its receipts
+        // were submitted under, which its messages keep.
+        if (WhatsAppConfigured && SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp)
+        {
+            Source = await sourceReads!.ReadAsync(
+                MaterialReceipts.Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(),
+                cancellationToken);
         }
 
         if (!IsOpen && context.SourceMessageId is { } sourceMessageId

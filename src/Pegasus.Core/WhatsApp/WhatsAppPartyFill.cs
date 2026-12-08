@@ -26,7 +26,9 @@ public sealed record WhatsAppPartyFill(Guid CaseId, WhatsAppPartyRole Role, Guid
 /// for the chats its standing WhatsApp messages came from; two different
 /// contacts of one type leave that party empty for staff, a Principal fills
 /// nothing, and a party the Case holds anything for, or staff cleared, is
-/// never changed.
+/// never changed. A Claim Source is a candidate only while linked to the Case's
+/// Principal, which the store checks as it reads the candidates and again as
+/// it writes; a Repairer needs no such link.
 /// </summary>
 public static class WhatsAppPartyFillPolicy
 {
