@@ -105,7 +105,9 @@ export async function collectWindowBatch(
   pegasus: Pick<WhatsAppClassifierPegasus, "listEligibleWindows" | "getWindow">,
   reviewed: ReviewedStore,
   initialCursor: ScanCursor | null = null,
+  options?: { wrapToHead?: boolean },
 ): Promise<CollectedWindowBatch> {
+  const wrapToHead = options?.wrapToHead ?? true;
   const batch = new Map<string, WhatsAppWindowSummary>();
   const details = new Map<string, WhatsAppWindowDetail>();
   const fingerprints = new Map<string, string>();
@@ -261,7 +263,8 @@ export async function collectWindowBatch(
       // Reached the end of the undecided stream. If we started mid-stream and
       // found nothing left at the tail, wrap once to the head within scanPages.
       if (
-        initialCursor !== null
+        wrapToHead
+        && initialCursor !== null
         && !wrappedToHead
         && batch.size === 0
         && abstainedTargets.size === 0
