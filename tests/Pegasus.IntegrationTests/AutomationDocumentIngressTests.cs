@@ -220,12 +220,12 @@ public sealed class AutomationDocumentIngressTests
     /// <summary>
     /// What Claude Desktop asked for: a photograph arrives as an image block
     /// it can show, re-encoded to the byte budget, and a PDF arrives as its
-    /// page text; the originals stay in custody at the content URL. The adds
+    /// page text or page picture; the originals stay in custody at the content URL. The adds
     /// present no lease token, so each holds the lease for its one command and
     /// leaves the Case free afterwards.
     /// </summary>
     [Fact]
-    public async Task ImageDownloadsAsAnImageBlockAndPdfDownloadsAsPageText()
+    public async Task ImageDownloadsAsAnImageBlockAndPdfTextAndScanPagesAreDeliveredAsExpected()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
@@ -236,7 +236,8 @@ public sealed class AutomationDocumentIngressTests
             AutomationMcpTestSupport.AllScopes);
         var photograph = NoisyJpeg(1600, 1200);
         Assert.True(photograph.Length > AutomationFileContent.DefaultInlineBytes, "The fixture must exceed the budget.");
-        var pdf = IntakeTestEvidence.CreatePdf("Estimate total 1234.56 pounds for the nearside door.");
+        var pdf = IntakeTestEvidence.CreatePdf(
+            "Estimate total 1234.56 pounds for the nearside door after the repair procedure and replacement items have been checked.");
 
         var (imageOccurrence, imageVersion) = await AddWithoutLeaseAsync(
             client, token, caseId, 0, "photo.jpg", "image/jpeg", photograph, "Image", "mcp:add-photo");
@@ -374,6 +375,35 @@ public sealed class AutomationDocumentIngressTests
               AND Outcome = N'Succeeded'
               AND ActorSubjectId = N'pegasus-automation'
             """));
+
+        var lowTextScan = IntakeTestEvidence.CreatePdf("Estimate total 1234.56 pounds for the nearside door.");
+        var (scanOccurrence, scanVersion) = await AddWithoutLeaseAsync(
+            client,
+            token,
+            caseId,
+            4,
+            "low-text-scan.pdf",
+            "application/pdf",
+            lowTextScan,
+            "Other",
+            "mcp:add-low-text-scan");
+        using var scanDownload = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                6,
+                "pegasus_document_download",
+                new { caseId, occurrenceId = scanOccurrence, versionId = scanVersion }));
+        var (scanBlocks, scanStructured) = await AutomationMcpTestSupport.ReadToolResultAsync(scanDownload);
+        Assert.True(scanStructured.GetProperty("contentIncluded").GetBoolean());
+        Assert.Contains(scanBlocks.EnumerateArray(), block =>
+            block.GetProperty("type").GetString() == "text"
+                && block.GetProperty("text").GetString()!.Contains("Page 1 of 1", StringComparison.Ordinal)
+                && block.GetProperty("text").GetString()!.Contains("Estimate total 1234.56", StringComparison.Ordinal));
+        var scanImage = Assert.Single(
+            scanBlocks.EnumerateArray(),
+            block => block.GetProperty("type").GetString() == "image");
+        Assert.Equal("image/jpeg", scanImage.GetProperty("mimeType").GetString());
     }
 
     /// <summary>
