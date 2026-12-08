@@ -321,6 +321,8 @@ public sealed class EfOrganizationAdministration(
             AuditReportNameFirst = result.ReportNames.AuditFirst,
             AuditReportNameResend = result.ReportNames.AuditResend,
             AuditReportNameInitial = result.ReportNames.AuditInitial,
+            SecondAuditReportNameFirst = result.ReportNames.SecondAuditFirst,
+            SecondAuditReportNameResend = result.ReportNames.SecondAuditResend,
             FeeNoteVatNumber = result.FeeNoteVatNumber,
             AuditWorkflow = PrincipalAuditWorkflowPolicy.ToCode(result.AuditWorkflow),
             PrincipalInvoice = PrincipalInvoicePolicy.ToCode(result.PrincipalInvoice),
@@ -467,14 +469,16 @@ public sealed class EfOrganizationAdministration(
         Enum.Parse<PrincipalReportAddresseeMode>(entity.ReportAddresseeMode), entity.ReportAddresseeLines,
         entity.ReportAddresseeReportFao, entity.ReportAddresseeFeeFao);
 
-    /// <summary>A Principal's report names as its five columns hold them.</summary>
+    /// <summary>A Principal's report names as its seven columns hold them.</summary>
     internal static PrincipalReportNames ReadReportNames(PrincipalEntity entity) =>
         new(
             entity.InspectionReportNameFirst,
             entity.InspectionReportNameResend,
             entity.AuditReportNameFirst,
             entity.AuditReportNameResend,
-            entity.AuditReportNameInitial);
+            entity.AuditReportNameInitial,
+            entity.SecondAuditReportNameFirst,
+            entity.SecondAuditReportNameResend);
 
     private static void WriteReportNames(PrincipalEntity entity, PrincipalReportNames names)
     {
@@ -483,6 +487,8 @@ public sealed class EfOrganizationAdministration(
         entity.AuditReportNameFirst = names.AuditFirst;
         entity.AuditReportNameResend = names.AuditResend;
         entity.AuditReportNameInitial = names.AuditInitial;
+        entity.SecondAuditReportNameFirst = names.SecondAuditFirst;
+        entity.SecondAuditReportNameResend = names.SecondAuditResend;
     }
 
     /// <summary>The stored text of a principal's rules.</summary>

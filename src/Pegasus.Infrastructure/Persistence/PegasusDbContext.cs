@@ -590,6 +590,8 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.AuditReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.AuditReportNameInitial).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.AuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.SecondAuditReportNameFirst).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
+            entity.Property(item => item.SecondAuditReportNameResend).HasMaxLength(Pegasus.Core.Reports.PrincipalReportNames.MaximumFileNameLength);
             entity.Property(item => item.FeeNoteVatNumber).HasMaxLength(Pegasus.Core.Reports.AssessmentReportContract.MaximumVatNumberLength);
             entity.Property(item => item.AuditWorkflow)
                 .HasMaxLength(40)
@@ -1320,6 +1322,9 @@ internal sealed class PrincipalEntity
     public string? AuditReportNameResend { get; set; }
     // An Audit's initial report, before its repair invoice; null is the standard initial name.
     public string? AuditReportNameInitial { get; set; }
+    // A standalone Audit's second Audit (its ap. report); null is the standard name.
+    public string? SecondAuditReportNameFirst { get; set; }
+    public string? SecondAuditReportNameResend { get; set; }
     // The VAT number its fee notes print; null is the standard number.
     public string? FeeNoteVatNumber { get; set; }
     // What its standalone Audits work from; a new Audit copies it. See PrincipalAuditWorkflowPolicy.

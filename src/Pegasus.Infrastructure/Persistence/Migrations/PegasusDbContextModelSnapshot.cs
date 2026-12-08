@@ -7121,6 +7121,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)")
                         .HasDefaultValue("{\"everyCase\":[{\"kind\":\"ReplyAll\"},{\"kind\":\"Attach\",\"file\":\"FeeNoteSeparate\"}],\"rules\":[]}");
 
+                    b.Property<string>("SecondAuditReportNameFirst")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("SecondAuditReportNameResend")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
                     b.Property<string>("SendFromMailbox")
                         .HasMaxLength(320)
                         .HasColumnType("nvarchar(320)");

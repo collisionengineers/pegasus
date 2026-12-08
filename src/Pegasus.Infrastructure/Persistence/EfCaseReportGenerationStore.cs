@@ -214,6 +214,8 @@ public sealed class EfCaseReportGenerationStore(
                 item.Principal.AuditReportNameFirst,
                 item.Principal.AuditReportNameResend,
                 item.Principal.AuditReportNameInitial,
+                item.Principal.SecondAuditReportNameFirst,
+                item.Principal.SecondAuditReportNameResend,
             })
             .SingleAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -229,7 +231,9 @@ public sealed class EfCaseReportGenerationStore(
                     naming.InspectionReportNameResend,
                     naming.AuditReportNameFirst,
                     naming.AuditReportNameResend,
-                    naming.AuditReportNameInitial),
+                    naming.AuditReportNameInitial,
+                    naming.SecondAuditReportNameFirst,
+                    naming.SecondAuditReportNameResend),
                 CaseTypeCodes.Parse(naming.Type),
                 reportInputs.WorkKind) + CaseReportDeliveryNaming.Extension,
             // The guide the Engineer's Value came from, as the Original
