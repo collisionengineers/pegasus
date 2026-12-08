@@ -299,7 +299,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists WhatsApp messages, newest first, in exactly one of four ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; or (undecidedOnly, alone) the undecided messages of every chat the chat list shows that nothing is still settling for, with none of the three identifiers. Each message carries its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
+    [Description("Lists WhatsApp messages, newest first, in exactly one of four ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; or (undecidedOnly, alone) the undecided messages of every chat the chat list shows that nothing is still settling for, with none of the three identifiers. The chat, Case and contact lists can be narrowed by direction, unreadOnly and untilUtc. Each message carries its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
     public async Task<WhatsAppMessageListToolResult> ListMessagesAsync(
         [Description("A chat's identifier: its own messages.")] Guid? chatId = null,
         [Description("A Case's identifier: the messages linked to it.")] Guid? caseId = null,
@@ -309,6 +309,9 @@ internal sealed class WhatsAppMcpTools(
         [Description("With contactOrganizationId: only messages that name this vehicle registration, as read from the message or the one it quotes; spaces, hyphens and case are ignored.")] string? registration = null,
         [Description("With contactOrganizationId: leave out messages already linked to this Case.")] Guid? notOnCaseId = null,
         [Description("Alone: the undecided messages nothing is still settling for, across every chat the chat list shows by default, newest first: not revoked, undecided, no Case link in any state, of a type a Case can be about, retained more than an hour and three minutes ago (the longest a burst waits for a file, and the rule's look-back, so no burst among them is still settling), and, for a photograph, its burst set aside or its intake finished (no record awaiting a Case, no open Unidentified item, every intake work item completed or failed for good). This does not say the automatic association has linked what it can: a write with eligibleOnly asks the rule again. Give none of chatId, caseId and contactOrganizationId with it.")] bool undecidedOnly = false,
+        [Description("Direction: inbound or outbound. Outbound includes configured own-number senders.")] string? direction = null,
+        [Description("Only messages the reader reports unread in the chat.")] bool unreadOnly = false,
+        [Description("Only messages sent before this time (exclusive).")] DateTimeOffset? untilUtc = null,
         [Description(CursorText)] DateTimeOffset? beforeUtc = null,
         [Description(CursorIdText)] Guid? beforeId = null,
         [Description(AutomationToolText.PageSize)] int take = 0,
@@ -333,7 +336,36 @@ internal sealed class WhatsAppMcpTools(
                     throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId, or undecidedOnly alone.");
                 }
 
+                var incompatibleFilter = contactOrganizationId is null
+                    ? sinceUtc is not null ? "sinceUtc"
+                    : text is not null ? "text"
+                    : registration is not null ? "registration"
+                    : notOnCaseId is not null ? "notOnCaseId"
+                    : null
+                    : null;
+                incompatibleFilter ??= undecidedOnly
+                    ? direction is not null ? "direction"
+                    : unreadOnly ? "unreadOnly"
+                    : untilUtc is not null ? "untilUtc"
+                    : null
+                    : null;
+                if (incompatibleFilter is not null)
+                {
+                    throw new McpProtocolException($"{incompatibleFilter} does not apply to this request.", McpErrorCode.InvalidParams);
+                }
+
+                var parsedDirection = direction switch
+                {
+                    null => (WhatsAppMessageDirection?)null,
+                    "inbound" => WhatsAppMessageDirection.Inbound,
+                    "outbound" => WhatsAppMessageDirection.Outbound,
+                    _ => throw new McpProtocolException("direction must be inbound or outbound.", McpErrorCode.InvalidParams)
+                };
                 var page = PageOf(beforeUtc, beforeId, take);
+                if (!undecidedOnly)
+                {
+                    page = page with { MessageFilter = new(parsedDirection, unreadOnly, untilUtc) };
+                }
                 IReadOnlyList<WhatsAppMessageRow> rows;
                 if (undecidedOnly)
                 {

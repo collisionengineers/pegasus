@@ -100,6 +100,12 @@ public sealed class AutomationWhatsAppIngressTests
         Assert.Equal(
             WhatsAppTools,
             tools.Select(tool => tool.GetProperty("name").GetString()!).OrderBy(name => name, StringComparer.Ordinal).ToArray());
+        var listMessages = tools.Single(tool => tool.GetProperty("name").GetString() == "pegasus_whatsapp_message_list");
+        var inputSchema = listMessages.GetProperty("inputSchema");
+        var directionSchema = inputSchema.GetProperty("properties").GetProperty("direction");
+        var directionDescription = directionSchema.GetProperty("description").GetString();
+        Assert.Contains("inbound", directionDescription, StringComparison.Ordinal);
+        Assert.Contains("outbound", directionDescription, StringComparison.Ordinal);
         foreach (var tool in tools)
         {
             var name = tool.GetProperty("name").GetString()!;
@@ -242,6 +248,98 @@ public sealed class AutomationWhatsAppIngressTests
         using (var missing = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_whatsapp_message_window", new { messageId = Guid.NewGuid() })))
         {
             Assert.Contains("The message was not found.", await RefusalAsync(missing), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task MessageListRefusesFiltersOutsideTheirScope()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var contactFilters = new Dictionary<string, object>
+        {
+            ["sinceUtc"] = At,
+            ["text"] = "example",
+            ["registration"] = "AB12CDE",
+            ["notOnCaseId"] = Guid.NewGuid()
+        };
+        var queueFilters = new Dictionary<string, object>
+        {
+            ["direction"] = "inbound",
+            ["unreadOnly"] = true,
+            ["untilUtc"] = At
+        };
+        foreach (var scope in new[] { "chatId", "caseId", "undecidedOnly" })
+        {
+            var filters = scope == "undecidedOnly" ? contactFilters.Concat(queueFilters) : contactFilters;
+            foreach (var (name, value) in filters)
+            {
+                var args = new Dictionary<string, object>
+                {
+                    [scope] = scope == "undecidedOnly" ? true : Guid.NewGuid(),
+                    [name] = value
+                };
+                using var refused = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_message_list", args));
+                using var response = await ReadJsonRpcAsync(refused);
+                var error = response.RootElement.GetProperty("error");
+                Assert.Equal(-32602, error.GetProperty("code").GetInt32());
+                Assert.Contains(name, error.GetProperty("message").GetString(), StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task MessageListBindsDirectionUnreadAndUntilBeforePagingAndRejectsInvalidDirection()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET FromMe = 1, IsUnreadInChat = 1 WHERE ProviderMessageId = N'm-2'");
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        using (var filtered = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_message_list", new
+        {
+            chatId, direction = "outbound", unreadOnly = true, untilUtc = At.AddMinutes(2), take = 1
+        })))
+        {
+            var row = Assert.Single((await ReadStructuredContentAsync(filtered)).GetProperty("messages").EnumerateArray());
+            Assert.Equal("m-2", row.GetProperty("providerMessageId").GetString());
+        }
+        using (var inbound = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_message_list", new
+        {
+            chatId, direction = "inbound", untilUtc = At.AddMinutes(1)
+        })))
+        {
+            var row = Assert.Single((await ReadStructuredContentAsync(inbound)).GetProperty("messages").EnumerateArray());
+            Assert.Equal("m-1", row.GetProperty("providerMessageId").GetString());
+        }
+        using (var invalidScope = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_message_list", new
+        {
+            undecidedOnly = true, unreadOnly = true
+        })))
+        {
+            using var response = await ReadJsonRpcAsync(invalidScope);
+            Assert.Equal(-32602, response.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+            Assert.Contains("unreadOnly", response.RootElement.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
+        }
+        foreach (var value in new[] { "1", "sideways", "" })
+        {
+            using var invalid = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_message_list", new { chatId, direction = value }));
+            using var response = await ReadJsonRpcAsync(invalid);
+            var error = response.RootElement.GetProperty("error");
+            Assert.Equal(-32602, error.GetProperty("code").GetInt32());
+            Assert.Contains("direction", error.GetProperty("message").GetString(), StringComparison.Ordinal);
+        }
+        using (var invalidNumber = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_whatsapp_message_list", new { chatId, direction = 1 })))
+        {
+            using var response = await ReadJsonRpcAsync(invalidNumber);
+            var root = response.RootElement;
+            Assert.True(root.TryGetProperty("error", out _) ||
+                (root.TryGetProperty("result", out var result) && result.TryGetProperty("isError", out var error) && error.GetBoolean()), root.ToString());
         }
     }
 
