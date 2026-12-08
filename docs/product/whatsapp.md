@@ -298,7 +298,10 @@ from the contact of the chats its messages stand linked from.
 
 - A chat's contact fills a Case when a message of that chat stands linked to
   it (whoever linked it), the chat's link to a Claim Source or Repairer is
-  confirmed and that contact is active. A Principal's chat fills nothing.
+  confirmed and that contact is active. A Principal's chat fills nothing. A
+  Claim Source must also be linked to the Case's Principal, checked as the
+  candidates are counted and again as the fill is written, so one linked and
+  one unlinked contact is no tie; a Repairer needs no such link.
 - Only an empty party is filled. Where the Case already holds a Claim Source
   or Repairer, or only its name, or staff emptied the box, nothing is written.
   Two different contacts of one type leave that party empty for staff.

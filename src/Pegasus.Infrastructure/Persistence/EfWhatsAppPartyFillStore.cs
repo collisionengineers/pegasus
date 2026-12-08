@@ -18,7 +18,9 @@ namespace Pegasus.Infrastructure.Persistence;
 /// whoever is editing keeps their session, and the history names the values
 /// written so a Save prepared before the fill keeps them
 /// (<see cref="EfVehicleLookupWorkStore.FilledCaseDataSinceAsync"/>). A closed
-/// or archived Case, a Triage Case and an inactive contact fill nothing.
+/// or archived Case, a Triage Case and an inactive contact fill nothing. A
+/// Claim Source fills only while linked to the Case's Principal, at the
+/// candidate read and again at the write; a Repairer needs no such link.
 /// </summary>
 internal sealed class EfWhatsAppPartyFillStore(
     IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppPartyFillStore
@@ -92,6 +94,15 @@ internal sealed class EfWhatsAppPartyFillStore(
             return new(caseId, [], []);
         }
 
+        // A Claim Source counts only while it is linked to the Case's
+        // Principal (operator, 7 December 2026); a Repairer need not be, as
+        // the instruction route does not require it. Applied before the
+        // count, so one linked and one unlinked contact is no tie.
+        var principalId = await context.Cases.AsNoTracking()
+            .Where(item => item.Id == caseId)
+            .Select(item => item.PrincipalId)
+            .SingleAsync(cancellationToken);
+
         var contacts = await (
                 from link in context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
                 where link.CaseId == caseId && link.UnlinkedAtUtc == null
@@ -100,7 +111,11 @@ internal sealed class EfWhatsAppPartyFillStore(
                 join organization in context.Organizations on contact.OrganizationId equals organization.Id
                 where contact.State == WhatsAppLinkStates.Confirmed
                     && organization.Active
-                    && (organization.Role == ClaimSourceRole || organization.Role == RepairerRole)
+                    && (organization.Role == RepairerRole
+                        || (organization.Role == ClaimSourceRole
+                            && context.Set<ContactPrincipalLinkEntity>().Any(principalLink =>
+                                principalLink.OrganizationId == organization.Id
+                                && principalLink.PrincipalId == principalId)))
                 select new { OrganizationId = organization.Id, organization.Role })
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -149,6 +164,17 @@ internal sealed class EfWhatsAppPartyFillStore(
                 item => item.Id == fill.OrganizationId && item.Active && item.Role == role,
                 cancellationToken);
         if (organization is null)
+        {
+            return false;
+        }
+
+        // A Claim Source linked to the Case's Principal when the candidates were
+        // read may have lost the link since: the write rechecks it, under the
+        // workflow lock, and writes nothing. A Repairer needs no link.
+        if (fill.Role == WhatsAppPartyRole.ClaimSource
+            && !await context.Set<ContactPrincipalLinkEntity>().AsNoTracking().AnyAsync(
+                item => item.OrganizationId == organization.Id && item.PrincipalId == workflow.Case.PrincipalId,
+                cancellationToken))
         {
             return false;
         }

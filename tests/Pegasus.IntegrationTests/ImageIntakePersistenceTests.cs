@@ -9,6 +9,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 
@@ -1976,6 +1977,116 @@ public sealed class ImageIntakePersistenceTests
     }
 
     /// <summary>
+    /// A WhatsApp record whose burst's messages are not yet marked with their
+    /// token waits on the pairing pass: nothing is paired and no Principal is
+    /// recorded, so a chat confirmed to one Principal cannot merge into
+    /// another Principal's Case in the interval before the token is visible.
+    /// Once the token is marked the pass records the chat's Principal and
+    /// merges within it; a record from an identified chat with no confirmed
+    /// contact pairs unscoped, as before.
+    /// </summary>
+    [Fact]
+    public async Task AWhatsAppRecordWaitsForItsBurstsTokenThenRecordsTheChatsPrincipalAndMergesWithinIt()
+    {
+        const string principalChat = "447700900131@s.whatsapp.net";
+        const string unlinkedChat = "120363043077428499@g.us";
+        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var imageReceipt = await UploadImageAsync(factory, client);
+        var unlinkedReceipt = await UploadImageAsync(factory, client);
+        var otherPrincipalOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-51");
+        var principalOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-52");
+        var unlinkedOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-53");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, imageReceipt, "AB12CDE", "whatsapp-token-image");
+        await RegisterAsync(services, unlinkedReceipt, "CD62EFG", "whatsapp-unlinked-image");
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var token = $"wa-{imageReceipt:N}";
+        var unlinkedToken = $"wa-{unlinkedReceipt:N}";
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            // Both receipts are WhatsApp burst members whose messages are not yet marked.
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {imageReceipt}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {unlinkedToken} WHERE Id = {unlinkedReceipt}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE OriginReceiptId = {imageReceipt}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {unlinkedToken} WHERE OriginReceiptId = {unlinkedReceipt}");
+        }
+
+        // So far only another Principal's Case carries each plate.
+        var otherPrincipalsCase = await SeedCaseAsync(
+            services, otherPrincipalOrigin, "IMG26051", nameof(CaseLifecycleState.Review), "AB12CDE", CreatedAfterRegistration);
+        var unlinkedChatCase = await SeedCaseAsync(
+            services, unlinkedOrigin, "IMG26053", nameof(CaseLifecycleState.Review), "CD62EFG", CreatedAfterRegistration);
+        var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+
+        Assert.Equal(new ImageIntakePairingResult(2, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
+        var waiting = (await store.GetByOriginReceiptAsync(imageReceipt, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, waiting.State);
+        Assert.Null(waiting.Record.PrincipalId);
+        Assert.Null(waiting.AssociatedCaseId);
+
+        // The bursts are marked: the first chat is confirmed to a Principal, which
+        // now has a Case of its own for the plate; the second has no confirmed contact.
+        var principalsCase = await SeedCaseAsync(
+            services, principalOrigin, "IMG26052", nameof(CaseLifecycleState.Review), "AB12CDE", CreatedAfterRegistration);
+        Guid principalId;
+        Guid organizationId;
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            principalId = await context.Cases.Where(item => item.Id == principalsCase).Select(item => item.PrincipalId).SingleAsync();
+            organizationId = await context.Principals.Where(item => item.Id == principalId).Select(item => item.OrganizationId).SingleAsync();
+        }
+
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, at,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
+                null,
+                [
+                    new WhatsAppChatInput(principalChat, "A garage", false, null, null, null, null, null, false, at, 0, 0, null, false, false),
+                    new WhatsAppChatInput(unlinkedChat, "Oakwood group", true, null, null, null, null, null, false, at, 0, 0, null, false, false)
+                ],
+                null,
+                [Message(token, principalChat, at, "Sam"), Message(unlinkedToken, unlinkedChat, at, "Pat")],
+                null, null, null),
+            WhatsAppOwnNumbers.None,
+            at,
+            CancellationToken.None);
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId IN ({token}, {unlinkedToken})");
+            var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(item => item.ChatJid == principalChat);
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(), ChatId = chat.Id, OrganizationId = organizationId,
+                State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
+                CreatedAtUtc = at, OperationKey = "whatsapp-token-" + imageReceipt.ToString("N"), Version = 1
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(new ImageIntakePairingResult(2, 2, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
+        var merged = (await store.GetAsync(waiting.Record.Id, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
+        Assert.Equal(principalsCase, merged.MergedIntoCaseId);
+        Assert.NotEqual(otherPrincipalsCase, merged.MergedIntoCaseId);
+        Assert.Equal(principalId, merged.Record.PrincipalId);
+        var unscoped = (await store.GetByOriginReceiptAsync(unlinkedReceipt, CancellationToken.None))!;
+        Assert.Equal(unlinkedChatCase, unscoped.MergedIntoCaseId);
+        Assert.Null(unscoped.Record.PrincipalId);
+        Assert.Equal(new ImageIntakePairingResult(0, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
+    }
+
+    /// <summary>
     /// A corrected registration is recorded in the record's history under the
     /// same Image reference, and the registration that was first read still
     /// answers: a replay of the original registration returns the record and
@@ -2484,6 +2595,11 @@ public sealed class ImageIntakePersistenceTests
             Guid.NewGuid().ToString("N"));
         return IntakeWebDriver.ReceiptId(upload);
     }
+
+    private static WhatsAppMessageInput Message(string id, string chatJid, DateTimeOffset at, string sender) =>
+        new(
+            id, null, chatJid, false, null, sender, null, at, "chat", null, null, false, "photos of the car", null, null,
+            null, null, null, false, null, null, null, null, null, null, null, null, null);
 
     private static async Task<Guid> UploadCaseOriginAsync(
         IntakeWebApplicationFactory factory,

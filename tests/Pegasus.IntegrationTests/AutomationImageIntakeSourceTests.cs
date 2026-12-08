@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
@@ -34,7 +35,7 @@ public sealed class AutomationImageIntakeSourceTests
         using var factory = baseFactory.WithWebHostBuilder(builder => Configure(builder, "test-image-source-mcp-token"));
         using var staff = IntakeWebDriver.CreateClient(factory);
         using var client = factory.CreateClient();
-        var recordId = await ArrangeWhatsAppRecordAsync(factory, staff);
+        var (recordId, unidentifiedReference) = await ArrangeWhatsAppRecordAsync(factory, staff);
 
         var intakeOnly = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
         using (var response = await PostMcpAsync(
@@ -45,9 +46,17 @@ public sealed class AutomationImageIntakeSourceTests
             Assert.False(HasSource(detail), "The intake scope alone must not read the chat.");
         }
 
+        using (var response = await PostMcpAsync(
+            client, intakeOnly, ToolCallPayload(2, "pegasus_unidentified_get", new { reference = unidentifiedReference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal(unidentifiedReference, detail.GetProperty("item").GetProperty("reference").GetString());
+            Assert.False(HasSource(detail), "The intake scope alone must not read the chat.");
+        }
+
         var both = await RequestTokenAsync(client, AutomationMcp.IntakeScope + " " + AutomationMcp.WhatsAppScope);
         using (var response = await PostMcpAsync(
-            client, both, ToolCallPayload(2, "pegasus_image_intake_get", new { imageIntakeId = recordId })))
+            client, both, ToolCallPayload(3, "pegasus_image_intake_get", new { imageIntakeId = recordId })))
         {
             var detail = await ReadStructuredContentAsync(response);
             Assert.True(HasSource(detail));
@@ -56,6 +65,21 @@ public sealed class AutomationImageIntakeSourceTests
             Assert.Equal(["Sam"], source.GetProperty("senders").EnumerateArray().Select(item => item.GetString()!).ToArray());
             var contact = Assert.Single(source.GetProperty("contacts").EnumerateArray());
             Assert.Equal("Principal", contact.GetProperty("role").GetString());
+            Assert.Equal(
+                "QDOS",
+                Assert.Single(source.GetProperty("suggestedPrincipals").EnumerateArray()).GetProperty("code").GetString());
+        }
+
+        // The Unidentified getter has its own gate: under the same grant it
+        // carries the source of the group's chat, with both members' senders.
+        using (var response = await PostMcpAsync(
+            client, both, ToolCallPayload(4, "pegasus_unidentified_get", new { reference = unidentifiedReference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.True(HasSource(detail));
+            var source = detail.GetProperty("imageSource");
+            Assert.Equal("Oakwood Repairs", source.GetProperty("chatName").GetString());
+            Assert.Equal(["Sam", "Pat"], source.GetProperty("senders").EnumerateArray().Select(item => item.GetString()!).ToArray());
             Assert.Equal(
                 "QDOS",
                 Assert.Single(source.GetProperty("suggestedPrincipals").EnumerateArray()).GetProperty("code").GetString());
@@ -70,7 +94,7 @@ public sealed class AutomationImageIntakeSourceTests
         using var factory = baseFactory.WithWebHostBuilder(builder => Configure(builder, bridgeToken: null));
         using var staff = IntakeWebDriver.CreateClient(factory);
         using var client = factory.CreateClient();
-        var recordId = await ArrangeWhatsAppRecordAsync(factory, staff);
+        var (recordId, unidentifiedReference) = await ArrangeWhatsAppRecordAsync(factory, staff);
 
         var both = await RequestTokenAsync(client, AutomationMcp.IntakeScope + " " + AutomationMcp.WhatsAppScope);
         using (var response = await PostMcpAsync(
@@ -79,6 +103,13 @@ public sealed class AutomationImageIntakeSourceTests
             var detail = await ReadStructuredContentAsync(response);
             Assert.Equal("AB12CDE-01", detail.GetProperty("reference").GetString());
             Assert.False(HasSource(detail));
+        }
+
+        using (var response = await PostMcpAsync(
+            client, both, ToolCallPayload(2, "pegasus_unidentified_get", new { reference = unidentifiedReference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.False(HasSource(detail), "With no reader configured no scope reads the chat.");
         }
     }
 
@@ -103,10 +134,12 @@ public sealed class AutomationImageIntakeSourceTests
 
     /// <summary>
     /// A Vehicle images record whose origin receipt is a WhatsApp burst's
-    /// member: the message keeps the member token, the chat is confirmed to the
-    /// QDOS Principal's organisation, and the sender is Sam.
+    /// member (the message keeps the member token, the chat is confirmed to
+    /// the QDOS Principal's organisation, and the sender is Sam), and an
+    /// Unidentified group of two images that came from the same chat (Pat sent
+    /// them): the record's id and the item's reference.
     /// </summary>
-    private static async Task<Guid> ArrangeWhatsAppRecordAsync(
+    private static async Task<(Guid RecordId, string UnidentifiedReference)> ArrangeWhatsAppRecordAsync(
         WebApplicationFactory<Program> factory,
         HttpClient staff)
     {
@@ -115,6 +148,17 @@ public sealed class AutomationImageIntakeSourceTests
             Convert.FromBase64String(MultiFormatFixture.TinyPngBase64), Guid.NewGuid().ToString("N"));
         var receiptId = IntakeWebDriver.ReceiptId(upload);
         var memberToken = $"wa-{receiptId:N}";
+        var form = await IntakeWebDriver.GetUploadFormTokensAsync(staff);
+        var groupUpload = await IntakeWebDriver.PostUploadManyAsync(
+            staff,
+            form.AntiforgeryToken,
+            form.ExternalReceiptToken,
+            [
+                ("overview.png", "image/png", Convert.FromBase64String(MultiFormatFixture.TinyPngBase64)),
+                ("close-up.png", "image/png", Convert.FromBase64String(MultiFormatFixture.TinyPngBase64))
+            ]);
+        var groupId = Guid.Parse(groupUpload.Location!.OriginalString.Split('/').Last());
+        await IntakeWebDriver.ProcessQueuedAsync(factory, groupUpload);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var origin = await services.GetRequiredService<IImageIntakeOriginResolver>()
@@ -129,6 +173,19 @@ public sealed class AutomationImageIntakeSourceTests
             CancellationToken.None);
         var recordId = (await services.GetRequiredService<IImageIntakeQueries>()
             .GetByOriginReceiptAsync(receiptId, CancellationToken.None))!.Record.Id;
+
+        // The group is an open Unidentified item of two members; it came from
+        // the chat, so its channel and its members' tokens say so.
+        await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(services);
+        var item = Assert.IsType<UnidentifiedItem>(
+            await services.GetRequiredService<IUnidentifiedStore>().GetByOriginAsync(
+                UnidentifiedOrigin.SubmissionGroup(groupId), CancellationToken.None));
+        var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var itemContext = await services.GetRequiredService<GetUnidentifiedItemContext>()
+            .ExecuteAsync(staffActor, item.Id, CancellationToken.None);
+        var itemTokens = itemContext!.MemberReceipts
+            .Select(receipt => (receipt.Id, Token: $"wa-{receipt.Id:N}"))
+            .ToArray();
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
             new(
                 Guid.NewGuid(), false, At,
@@ -136,7 +193,10 @@ public sealed class AutomationImageIntakeSourceTests
                 null,
                 [new WhatsAppChatInput(ChatJid, "Oakwood Repairs", false, null, null, null, null, null, false, At, 0, 0, null, false, false)],
                 null,
-                [Message(memberToken)],
+                [
+                    Message(memberToken, "Sam"),
+                    .. itemTokens.Select(member => Message(member.Token, "Pat"))
+                ],
                 null, null, null),
             WhatsAppOwnNumbers.None,
             At,
@@ -144,9 +204,21 @@ public sealed class AutomationImageIntakeSourceTests
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using (var context = await dbFactory.CreateDbContextAsync())
         {
+            foreach (var token in new[] { memberToken }.Concat(itemTokens.Select(member => member.Token)))
+            {
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId = {token}");
+            }
+
             await context.Database.ExecuteSqlAsync(
-                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {memberToken} WHERE ProviderMessageId = {memberToken}");
-            var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(item => item.ChatJid == ChatJid);
+                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {groupId}");
+            foreach (var member in itemTokens)
+            {
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {member.Token} WHERE Id = {member.Id}");
+            }
+
+            var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(row => row.ChatJid == ChatJid);
             var qdos = await SeededPrincipals.QdosAsync(context);
             context.Add(new WhatsAppChatContactLinkEntity
             {
@@ -161,11 +233,11 @@ public sealed class AutomationImageIntakeSourceTests
                 $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {memberToken} WHERE Id = {recordId}");
         }
 
-        return recordId;
+        return (recordId, item.Reference);
     }
 
-    private static WhatsAppMessageInput Message(string id) =>
+    private static WhatsAppMessageInput Message(string id, string sender) =>
         new(
-            id, null, ChatJid, false, null, "Sam", null, At, "chat", null, null, false, "photos of the car", null, null,
+            id, null, ChatJid, false, null, sender, null, At, "chat", null, null, false, "photos of the car", null, null,
             null, null, null, false, null, null, null, null, null, null, null, null, null);
 }
