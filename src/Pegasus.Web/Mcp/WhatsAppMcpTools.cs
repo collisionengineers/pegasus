@@ -158,9 +158,11 @@ internal sealed class WhatsAppMcpTools(
         DateTimeOffset fromUtc,
         DateTimeOffset untilUtc,
         string[] readerIds,
-        CancellationToken cancellationToken = default) =>
-        auditor.CallAsync("pegasus_whatsapp_reader_comparison", AllMessages,
+        CancellationToken cancellationToken = default)
+    {
+        return auditor.CallAsync("pegasus_whatsapp_reader_comparison", AllMessages,
             _ => comparison.ReadAsync(fromUtc, untilUtc, readerIds, cancellationToken), cancellationToken);
+    }
 
     [McpServerTool(
         Name = "pegasus_whatsapp_chat_list",
