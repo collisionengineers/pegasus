@@ -160,7 +160,7 @@ describe("FixtureWhatsAppPegasus", () => {
       operationKey: "mcp:wa-mark:key-2",
     });
     assert.equal(markAfterLink.markedCount, 0);
-    assert.equal(markAfterLink.items[0]?.outcome, "AlreadyLinked");
+    assert.equal(markAfterLink.items[0]?.outcome, "StandsLinked");
 
     // Attempting to link a Private chat message or cancellation-wording message is refused.
     const priv = await pegasus.linkCase({

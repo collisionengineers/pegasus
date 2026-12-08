@@ -18,11 +18,10 @@ const SharedWireFixtureDir = resolve(
 );
 
 function loadSharedWireFixture<T>(fileName: string, replacements: Readonly<Record<string, string>> = {}): T {
-  let raw = readFileSync(resolve(SharedWireFixtureDir, fileName), "utf8");
-  for (const [token, value] of Object.entries(replacements)) {
-    raw = raw.replaceAll(token, value);
-  }
-  return JSON.parse(raw) as T;
+  const raw = readFileSync(resolve(SharedWireFixtureDir, fileName), "utf8");
+  return JSON.parse(raw, (_key, value: unknown) =>
+    typeof value === "string" && Object.hasOwn(replacements, value) ? replacements[value] : value,
+  ) as T;
 }
 
 class FakeMcpInvoker implements McpToolInvoker {
