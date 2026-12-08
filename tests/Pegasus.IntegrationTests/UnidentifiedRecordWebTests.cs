@@ -318,24 +318,11 @@ public sealed class UnidentifiedRecordWebTests
             builder.UseSetting("WhatsApp:BridgeToken", "test-unidentified-image-source-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
         var (itemId, first, second) = await SeedGroupedPdfItemAsync(baseFactory);
-        var firstToken = $"wa-{first.ReceiptId:N}";
-        var secondToken = $"wa-{second.ReceiptId:N}";
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.NotNull(item);
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using (var context = await dbFactory.CreateDbContextAsync())
-        {
-            // The group came from a chat: its channel and its members' tokens say so.
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {item.Origin.Id}");
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {firstToken} WHERE Id = {first.ReceiptId}");
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {secondToken} WHERE Id = {second.ReceiptId}");
-        }
-
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
             new(
                 Guid.NewGuid(), false, at,
@@ -343,15 +330,31 @@ public sealed class UnidentifiedRecordWebTests
                 null,
                 [new WhatsAppChatInput(chatJid, "Hallam chat", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
                 null,
-                [Message(firstToken, chatJid, at, "Pat"), Message(secondToken, chatJid, at, "Pat")],
+                [Message("m-member-1", chatJid, at, "Pat"), Message("m-member-2", chatJid, at, "Pat")],
                 null, null, null),
             WhatsAppOwnNumbers.None,
             at,
             CancellationToken.None);
         await using (var context = await dbFactory.CreateDbContextAsync())
         {
+            // The burst's member tokens as production names them, from the first
+            // message's id; the group came from a chat, and its members carry them.
+            var firstMessageId = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "m-member-1")
+                .Select(message => message.Id)
+                .SingleAsync();
+            var firstToken = WhatsAppBurstIntake.GroupToken(firstMessageId);
+            var secondToken = WhatsAppBurstIntake.MemberToken(firstMessageId, 1);
             await context.Database.ExecuteSqlAsync(
-                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId IN ({firstToken}, {secondToken})");
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {firstToken} WHERE ProviderMessageId = 'm-member-1'");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {secondToken} WHERE ProviderMessageId = 'm-member-2'");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {item.Origin.Id}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {firstToken} WHERE Id = {first.ReceiptId}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {secondToken} WHERE Id = {second.ReceiptId}");
             var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(row => row.ChatJid == chatJid);
             var qdos = await SeededPrincipals.QdosAsync(context);
             var insurer = new OrganizationEntity { Id = Guid.NewGuid(), Role = "claim_source", Name = "Hallam Claims", Active = true, Version = 0 };
@@ -379,66 +382,89 @@ public sealed class UnidentifiedRecordWebTests
     public async Task AWhatsAppGroupItemShowsChatRegistrationsAndPrefillsRegisterImagesPlateFirst()
     {
         const string chatJid = "447700900129@s.whatsapp.net";
-        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        var firstAt = new DateTimeOffset(2031, 5, 6, 10, 0, 0, TimeSpan.Zero);
+        var secondAt = firstAt.AddSeconds(25);
         using var baseFactory = new IntakeWebApplicationFactory("Development", true, useIntegrationTestAuthentication: false);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
             builder.UseSetting("WhatsApp:BridgeToken", "test-unidentified-chat-reg-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
         var (itemId, first, second) = await SeedGroupedPdfItemAsync(baseFactory);
-        var firstToken = $"wa-{first.ReceiptId:N}";
-        var secondToken = $"wa-{second.ReceiptId:N}";
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var item = await services.GetRequiredService<IUnidentifiedStore>().GetAsync(itemId, CancellationToken.None);
         Assert.NotNull(item);
         var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using (var context = await dbFactory.CreateDbContextAsync())
-        {
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {item.Origin.Id}");
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {firstToken} WHERE Id = {first.ReceiptId}");
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {secondToken} WHERE Id = {second.ReceiptId}");
-        }
-
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
             new(
-                Guid.NewGuid(), false, at,
-                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 4, 0, 0, 0, null, false, at, 1),
+                Guid.NewGuid(), false, secondAt.AddMinutes(16),
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 4, 0, 0, 0, null, false, secondAt.AddMinutes(16), 1),
                 null,
-                [new WhatsAppChatInput(chatJid, "Yard chat", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
+                [new WhatsAppChatInput(chatJid, "Yard chat", false, null, null, null, null, null, false, secondAt.AddMinutes(16), 0, 0, null, false, false)],
                 null,
                 [
-                    Message(firstToken, chatJid, at, "Pat"),
-                    Message(secondToken, chatJid, at.AddMinutes(1), "Pat"),
-                    Message("chat-reg-in", chatJid, at.AddMinutes(10), "Pat") with { Body = "Photos are for AB12 CDE" },
-                    Message("chat-reg-out", chatJid, at.AddMinutes(20), "Pat") with { Body = "Different job ZZ99 ZZZ" }
+                    Message("chat-member-1", chatJid, firstAt, "Pat"),
+                    Message("chat-member-2", chatJid, secondAt, "Pat"),
+                    Message("chat-reg-in", chatJid, firstAt.AddMinutes(15).AddSeconds(10), "Pat") with { Body = "Photos are for AB12 CDE" },
+                    Message("chat-reg-out", chatJid, secondAt.AddMinutes(15).AddSeconds(1), "Pat") with { Body = "Different job ZZ99 ZZZ" }
                 ],
                 null, null, null),
             WhatsAppOwnNumbers.None,
-            at,
+            secondAt.AddMinutes(16),
             CancellationToken.None);
+        string firstToken;
+        string secondToken;
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            var firstMessageId = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "chat-member-1")
+                .Select(message => message.Id)
+                .SingleAsync();
+            firstToken = WhatsAppBurstIntake.GroupToken(firstMessageId);
+            secondToken = WhatsAppBurstIntake.MemberToken(firstMessageId, 1);
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeSubmissionGroups SET SourceChannel = N'whatsapp' WHERE Id = {item.Origin.Id}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {firstToken}, ReceivedAtUtc = {firstAt} WHERE Id = {first.ReceiptId}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {secondToken}, ReceivedAtUtc = {secondAt} WHERE Id = {second.ReceiptId}");
+        }
+
+        // 0. Zero marks, no plate reading -> window still measured from the last received image (10:00:25 -> includes 10:15:10, excludes 10:15:26).
+        var zeroMarksHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.Contains("data-unidentified-state=\"open\"", zeroMarksHtml, StringComparison.Ordinal);
+        Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", zeroMarksHtml, StringComparison.Ordinal);
+        Assert.Contains("data-unidentified-chat-messages", zeroMarksHtml, StringComparison.Ordinal);
+        Assert.Contains("Photos are for AB12 CDE", zeroMarksHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ZZ99 ZZZ", zeroMarksHtml, StringComparison.Ordinal);
+        Assert.Contains(
+            "id=\"unidentified-register-vrm\" class=\"mono\" name=\"vehicleRegistration\" value=\"AB12CDE\"",
+            zeroMarksHtml,
+            StringComparison.Ordinal);
+
+        // 1. Partial mark (first message marked, second unmarked) -> still includes 10:15:10 and prefills AB12CDE.
         await using (var context = await dbFactory.CreateDbContextAsync())
         {
             await context.Database.ExecuteSqlAsync(
-                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId IN ({firstToken}, {secondToken})");
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {firstToken} WHERE ProviderMessageId = 'chat-member-1'");
         }
 
-        // 1. No plate reading yet -> shows AB12CDE + message within ±15 min, excludes 20-min message, prefills AB12CDE, stays Open.
-        var noPlateHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
-        Assert.Contains("data-unidentified-state=\"open\"", noPlateHtml, StringComparison.Ordinal);
-        Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", noPlateHtml, StringComparison.Ordinal);
-        Assert.Contains("data-unidentified-chat-messages", noPlateHtml, StringComparison.Ordinal);
-        Assert.Contains("Photos are for AB12 CDE", noPlateHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("ZZ99 ZZZ", noPlateHtml, StringComparison.Ordinal);
+        var partialMarksHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
+        Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", partialMarksHtml, StringComparison.Ordinal);
+        Assert.Contains("Photos are for AB12 CDE", partialMarksHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ZZ99 ZZZ", partialMarksHtml, StringComparison.Ordinal);
         Assert.Contains(
             "id=\"unidentified-register-vrm\" class=\"mono\" name=\"vehicleRegistration\" value=\"AB12CDE\"",
-            noPlateHtml,
+            partialMarksHtml,
             StringComparison.Ordinal);
 
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {secondToken} WHERE ProviderMessageId = 'chat-member-2'");
+        }
+
         // 2. One pending plate reading -> plate wins (plate first), while chat registration remains visible.
-        await RecordReadingAsync(baseFactory, first, "XY34ZZZ", at.AddMinutes(2));
+        await RecordReadingAsync(baseFactory, first, "XY34ZZZ", secondAt.AddMinutes(2));
         var onePlateHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", onePlateHtml, StringComparison.Ordinal);
         Assert.Contains(
@@ -447,7 +473,7 @@ public sealed class UnidentifiedRecordWebTests
             StringComparison.Ordinal);
 
         // 3. Conflicting second pending plate reading -> prefill stays blank (never falls back to chat AB12CDE).
-        await RecordReadingAsync(baseFactory, second, "MN78PQR", at.AddMinutes(3));
+        await RecordReadingAsync(baseFactory, second, "MN78PQR", secondAt.AddMinutes(3));
         var conflictingHtml = await IntakeWebDriver.GetHtmlAsync(client, $"/Unidentified/{itemId:D}");
         Assert.Contains("data-unidentified-chat-registrations=\"AB12CDE\"", conflictingHtml, StringComparison.Ordinal);
         var conflictingInput = Regex.Match(
@@ -510,56 +536,13 @@ public sealed class UnidentifiedRecordWebTests
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var groupId = Guid.NewGuid();
-        var groupToken = $"{prefix}-{Guid.NewGuid():N}";
-        var groupStore = services.GetRequiredService<IIntakeSubmissionGroupStore>();
-        await groupStore.GetOrCreateAsync(
-            groupId,
-            IntakeSourceChannel.WhatsApp,
-            groupToken,
-            memberCount,
-            "test-actor",
-            at,
-            null,
-            CancellationToken.None);
         var messages = new List<WhatsAppMessageInput>();
-        var tokens = new List<string>();
-        var workStore = services.GetRequiredService<IIntakeWorkStore>();
-        var receiptStore = services.GetRequiredService<IIntakeReceiptStore>();
+        var providerIds = new List<string>();
         for (var ordinal = 0; ordinal < memberCount; ordinal++)
         {
-            var token = $"{prefix}-m{ordinal}-{Guid.NewGuid():N}";
-            tokens.Add(token);
-            var hash = new string((char)('1' + ordinal), 64);
-            var photo = new IntakeAssetRecord(
-                Guid.NewGuid(), $"photo {ordinal + 1}", $"wa-{ordinal + 1}.jpg", "image/jpeg",
-                IntakeAssetKind.Source, IntakeAssetDisposition.Source, 1024, hash,
-                $"{prefix}-photo-{ordinal}", null, null, 600, 400, IncomingArtifactCustodyState.Confirmed);
-            var sourceIdentity = new IntakeSourceIdentity(IntakeSourceChannel.WhatsApp, token);
-            var receipt = await receiptStore.StoreAsync(
-                new IntakeReceiptDraft(
-                    $"wa-{ordinal + 1}.jpg", "image/jpeg", 1024, hash, sourceIdentity, at, at,
-                    "test-actor", IntakeDecision.NeedsSorting, "No readable registration", [], [], null, [], null, null,
-                    "test-reader", "1", null, null, Assets: [photo]),
-                CancellationToken.None);
-            await using (var context = await (await baseFactory.DatabaseAsync).CreateContextAsync())
-            {
-                await context.IntakeAssets
-                    .Where(asset => asset.Id == photo.Id)
-                    .ExecuteUpdateAsync(update => update.SetProperty(asset => asset.CustodyStatus, "confirmed"));
-            }
-            var staged = new IntakeStagedReceipt(
-                Guid.NewGuid(), $"wa-{ordinal + 1}.jpg", "image/jpeg", 1024, hash,
-                sourceIdentity, at, "test-actor", $"{prefix}-staged-{ordinal}", at);
-            var received = await workStore.ReceiveAsync(staged, $"{prefix}-work:{ordinal}:{Guid.NewGuid():N}", CancellationToken.None);
-            await groupStore.AddMemberAsync(groupId, ordinal, received, CancellationToken.None);
-            var dispatch = Assert.IsType<IntakeWorkItem>(await workStore.ClaimDispatchAsync(staged.Id, at, TimeSpan.FromMinutes(1), CancellationToken.None));
-            await workStore.MarkDispatchedAsync(dispatch.Id, dispatch.LeaseToken!, at, CancellationToken.None);
-            var claimed = await workStore.ClaimProcessingAsync(staged.Id, at, TimeSpan.FromMinutes(1), CancellationToken.None)
-                ?? throw new InvalidOperationException("The test work item was not claimable.");
-            await workStore.RecordEvaluationAsync(claimed.WorkItem.Id, claimed.WorkItem.LeaseToken!, receipt.Id, at, false, CancellationToken.None);
-            await workStore.CompleteProcessingAsync(claimed.WorkItem.Id, claimed.WorkItem.LeaseToken!, at, CancellationToken.None);
-            messages.Add(Message(token, chatJid, at.AddSeconds(ordinal), "Pat"));
+            var providerId = $"{prefix}-m{ordinal}-{Guid.NewGuid():N}";
+            providerIds.Add(providerId);
+            messages.Add(Message(providerId, chatJid, at.AddSeconds(ordinal), "Pat"));
         }
 
         messages.Add(Message($"{prefix}-reg", chatJid, at.AddMinutes(5), "Pat") with { Body = "Vehicle is AB12 CDE" });
@@ -575,13 +558,65 @@ public sealed class UnidentifiedRecordWebTests
             WhatsAppOwnNumbers.None,
             at.AddMinutes(5),
             CancellationToken.None);
+
+        Guid firstMessageId;
         await using (var context = await (await baseFactory.DatabaseAsync).CreateContextAsync())
         {
-            foreach (var token in tokens)
+            firstMessageId = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == providerIds[0])
+                .Select(message => message.Id)
+                .SingleAsync();
+        }
+
+        var groupId = Guid.NewGuid();
+        var groupToken = WhatsAppBurstIntake.GroupToken(firstMessageId);
+        var groupStore = services.GetRequiredService<IIntakeSubmissionGroupStore>();
+        await groupStore.GetOrCreateAsync(
+            groupId,
+            IntakeSourceChannel.WhatsApp,
+            groupToken,
+            memberCount,
+            "test-actor",
+            at,
+            null,
+            CancellationToken.None);
+        var workStore = services.GetRequiredService<IIntakeWorkStore>();
+        var receiptStore = services.GetRequiredService<IIntakeReceiptStore>();
+        for (var ordinal = 0; ordinal < memberCount; ordinal++)
+        {
+            var token = WhatsAppBurstIntake.MemberToken(firstMessageId, ordinal);
+            var memberAt = at.AddSeconds(ordinal);
+            var hash = new string((char)('1' + ordinal), 64);
+            var photo = new IntakeAssetRecord(
+                Guid.NewGuid(), $"photo {ordinal + 1}", $"wa-{ordinal + 1}.jpg", "image/jpeg",
+                IntakeAssetKind.Source, IntakeAssetDisposition.Source, 1024, hash,
+                $"{prefix}-photo-{ordinal}", null, null, 600, 400, IncomingArtifactCustodyState.Confirmed);
+            var sourceIdentity = new IntakeSourceIdentity(IntakeSourceChannel.WhatsApp, token);
+            var receipt = await receiptStore.StoreAsync(
+                new IntakeReceiptDraft(
+                    $"wa-{ordinal + 1}.jpg", "image/jpeg", 1024, hash, sourceIdentity, memberAt, memberAt,
+                    "test-actor", IntakeDecision.NeedsSorting, "No readable registration", [], [], null, [], null, null,
+                    "test-reader", "1", null, null, Assets: [photo]),
+                CancellationToken.None);
+            await using (var context = await (await baseFactory.DatabaseAsync).CreateContextAsync())
             {
+                await context.IntakeAssets
+                    .Where(asset => asset.Id == photo.Id)
+                    .ExecuteUpdateAsync(update => update.SetProperty(asset => asset.CustodyStatus, "confirmed"));
                 await context.Database.ExecuteSqlAsync(
-                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId = {token}");
+                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {token} WHERE ProviderMessageId = {providerIds[ordinal]}");
             }
+            var staged = new IntakeStagedReceipt(
+                Guid.NewGuid(), $"wa-{ordinal + 1}.jpg", "image/jpeg", 1024, hash,
+                sourceIdentity, memberAt, "test-actor", $"{prefix}-staged-{ordinal}", memberAt);
+            var received = await workStore.ReceiveAsync(staged, $"{prefix}-work:{ordinal}:{Guid.NewGuid():N}", CancellationToken.None);
+            await groupStore.AddMemberAsync(groupId, ordinal, received, CancellationToken.None);
+            var dispatch = Assert.IsType<IntakeWorkItem>(await workStore.ClaimDispatchAsync(staged.Id, memberAt, TimeSpan.FromMinutes(1), CancellationToken.None));
+            await workStore.MarkDispatchedAsync(dispatch.Id, dispatch.LeaseToken!, memberAt, CancellationToken.None);
+            var claimed = await workStore.ClaimProcessingAsync(staged.Id, memberAt, TimeSpan.FromMinutes(1), CancellationToken.None)
+                ?? throw new InvalidOperationException("The test work item was not claimable.");
+            await workStore.RecordEvaluationAsync(claimed.WorkItem.Id, claimed.WorkItem.LeaseToken!, receipt.Id, memberAt, false, CancellationToken.None);
+            await workStore.CompleteProcessingAsync(claimed.WorkItem.Id, claimed.WorkItem.LeaseToken!, memberAt, CancellationToken.None);
         }
 
         var registered = await services.GetRequiredService<IRegisterUnidentified>().ExecuteAsync(

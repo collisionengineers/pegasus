@@ -58,8 +58,37 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
         var registrationMessages = new List<ImageIntakeChatRegistrationMessage>();
         if (includeRegistrationMessages)
         {
-            var windowFrom = chatBurst.Min(message => message.TimestampUtc) - ImageIntakeSource.CorrespondenceWindow;
-            var windowTo = chatBurst.Max(message => message.TimestampUtc) + ImageIntakeSource.CorrespondenceWindow;
+            // Before every burst member is marked, ResolveAsync may return only
+            // the anchored first row. Any remaining canonical member tokens of
+            // that anchored burst carry their actual image time on their
+            // WhatsApp intake receipts (unique index on channel + token), so
+            // the ±15-minute window is still measured from the actual last image.
+            var markedTokens = chatBurst
+                .Where(message => !string.IsNullOrWhiteSpace(message.MediaBurstKey))
+                .Select(message => message.MediaBurstKey!)
+                .ToHashSet(StringComparer.Ordinal);
+            var anchorIds = chatBurst.Select(message => message.Id).ToHashSet();
+            var missingTokens = tokens
+                .Where(token => !markedTokens.Contains(token)
+                    && WhatsAppBurstIntake.TryReadFirstMessageId(token, out var firstId)
+                    && anchorIds.Contains(firstId)
+                    && !string.Equals(token, WhatsAppBurstIntake.GroupToken(firstId), StringComparison.Ordinal))
+                .ToArray();
+            var burstTimes = chatBurst.Select(message => message.TimestampUtc).ToList();
+            if (missingTokens.Length > 0)
+            {
+                var whatsappChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+                var receiptTimes = await context.IntakeReceipts
+                    .AsNoTracking()
+                    .Where(receipt => receipt.SourceChannel == whatsappChannel
+                        && missingTokens.Contains(receipt.ExternalReceiptToken))
+                    .Select(receipt => receipt.ReceivedAtUtc)
+                    .ToListAsync(cancellationToken);
+                burstTimes.AddRange(receiptTimes);
+            }
+
+            var windowFrom = burstTimes.Min() - ImageIntakeSource.CorrespondenceWindow;
+            var windowTo = burstTimes.Max() + ImageIntakeSource.CorrespondenceWindow;
             var windowMessages = await context.Set<RetainedWhatsAppMessageEntity>()
                 .AsNoTracking()
                 .Where(message => message.ChatId == chatId

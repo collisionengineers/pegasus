@@ -138,8 +138,8 @@ public sealed class ImageIntakeWebTests
         }
 
         // The chat the photographs came from, confirmed to the QDOS Principal's organisation;
-        // the message keeps the member token the receipt will carry.
-        var memberToken = $"wa-{receiptId:N}";
+        // the receipt carries the first message's group token, as production names it.
+        string memberToken;
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
@@ -149,7 +149,7 @@ public sealed class ImageIntakeWebTests
                     null,
                     [new WhatsAppChatInput(chatJid, "Oakwood Repairs", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
                     null,
-                    [Message(memberToken, chatJid, at, "Sam")],
+                    [Message("m-source", chatJid, at, "Sam")],
                     null, null, null),
                 WhatsAppOwnNumbers.None,
                 at,
@@ -157,8 +157,12 @@ public sealed class ImageIntakeWebTests
             var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
             await using (var context = await dbFactory.CreateDbContextAsync())
             {
+                memberToken = WhatsAppBurstIntake.GroupToken(await context.Set<RetainedWhatsAppMessageEntity>()
+                    .Where(message => message.ProviderMessageId == "m-source")
+                    .Select(message => message.Id)
+                    .SingleAsync());
                 await context.Database.ExecuteSqlAsync(
-                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {memberToken} WHERE ProviderMessageId = {memberToken}");
+                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {memberToken} WHERE ProviderMessageId = 'm-source'");
                 var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(item => item.ChatJid == chatJid);
                 var qdos = await SeededPrincipals.QdosAsync(context);
                 context.Add(new WhatsAppChatContactLinkEntity
@@ -216,21 +220,10 @@ public sealed class ImageIntakeWebTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var three = await RegisterGroupAsync(factory, client, 3, "ef56 gha");
         var six = await RegisterGroupAsync(factory, client, 6, "gh78 ijk");
-        var threeToken = $"wa-{three:D}";
-        var sixToken = $"wa-{six:D}";
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var services = scope.ServiceProvider;
             var dbFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-            await using (var context = await dbFactory.CreateDbContextAsync())
-            {
-                foreach (var (recordId, token) in new[] { (three, threeToken), (six, sixToken) })
-                {
-                    await context.Database.ExecuteSqlAsync(
-                        $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {recordId}");
-                }
-            }
-
             await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
                 new(
                     Guid.NewGuid(), false, at,
@@ -238,15 +231,31 @@ public sealed class ImageIntakeWebTests
                     null,
                     [new WhatsAppChatInput(chatJid, "Oakwood Repairs", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
                     null,
-                    [Message(threeToken, chatJid, at, "Sam"), Message(sixToken, chatJid, at, "Pat")],
+                    [Message("m-three", chatJid, at, "Sam"), Message("m-six", chatJid, at, "Pat")],
                     null, null, null),
                 WhatsAppOwnNumbers.None,
                 at,
                 CancellationToken.None);
             await using (var context = await dbFactory.CreateDbContextAsync())
             {
+                // Each record carries its first message's group token, as production names it.
+                var firstIds = (await context.Set<RetainedWhatsAppMessageEntity>()
+                        .Where(message => message.ProviderMessageId == "m-three" || message.ProviderMessageId == "m-six")
+                        .Select(message => new { message.ProviderMessageId, message.Id })
+                        .ToListAsync(CancellationToken.None))
+                    .ToDictionary(message => message.ProviderMessageId!, message => message.Id);
+                var threeToken = WhatsAppBurstIntake.GroupToken(firstIds["m-three"]);
+                var sixToken = WhatsAppBurstIntake.GroupToken(firstIds["m-six"]);
+                foreach (var (recordId, token) in new[] { (three, threeToken), (six, sixToken) })
+                {
+                    await context.Database.ExecuteSqlAsync(
+                        $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {recordId}");
+                }
+
                 await context.Database.ExecuteSqlAsync(
-                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId IN ({threeToken}, {sixToken})");
+                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {threeToken} WHERE ProviderMessageId = 'm-three'");
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = {sixToken} WHERE ProviderMessageId = 'm-six'");
                 var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(item => item.ChatJid == chatJid);
                 var qdos = await SeededPrincipals.QdosAsync(context);
                 context.Add(new WhatsAppChatContactLinkEntity

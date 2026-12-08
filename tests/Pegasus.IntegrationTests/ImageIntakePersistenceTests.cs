@@ -2159,9 +2159,11 @@ public sealed class ImageIntakePersistenceTests
         Guid principalChatId;
         await using (var context = await contextFactory.CreateDbContextAsync())
         {
-            var firstIds = await context.Set<RetainedWhatsAppMessageEntity>()
-                .Where(message => message.ProviderMessageId == "m-principaled" || message.ProviderMessageId == "m-stranger")
-                .ToDictionaryAsync(message => message.ProviderMessageId!, message => message.Id, cancellationToken: CancellationToken.None);
+            var firstIds = (await context.Set<RetainedWhatsAppMessageEntity>()
+                    .Where(message => message.ProviderMessageId == "m-principaled" || message.ProviderMessageId == "m-stranger")
+                    .Select(message => new { message.ProviderMessageId, message.Id })
+                    .ToListAsync(CancellationToken.None))
+                .ToDictionary(message => message.ProviderMessageId!, message => message.Id);
             principaledToken = WhatsAppBurstIntake.GroupToken(firstIds["m-principaled"]);
             strangerToken = WhatsAppBurstIntake.GroupToken(firstIds["m-stranger"]);
             foreach (var (receiptId, receiptToken) in new[] { (principaledReceipt, principaledToken), (strangerReceipt, strangerToken) })
@@ -2214,6 +2216,136 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(principalsCase, merged.MergedIntoCaseId);
         Assert.Equal(principalId, merged.Record.PrincipalId);
         var waiting = (await store.GetByOriginReceiptAsync(strangerReceipt, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, waiting.State);
+        Assert.Null(waiting.Record.PrincipalId);
+        Assert.Null(waiting.MergedIntoCaseId);
+    }
+
+    /// <summary>
+    /// A tie whose chat's Principal has two active Principals can never be
+    /// settled by a pass, so the timer does not list it: with a batch of one, a
+    /// younger tie whose chat names a single Principal is reached and merges on
+    /// the first pass, and the older one waits for staff.
+    /// </summary>
+    [Fact]
+    public async Task ATieWhoseChatNamesSeveralPrincipalsTakesNoBatchSlotFromASolvableTie()
+    {
+        const string ambiguousChat = "447700900171@s.whatsapp.net";
+        const string singleChat = "447700900172@s.whatsapp.net";
+        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var ambiguousReceipt = await UploadImageAsync(factory, client);
+        var singleReceipt = await UploadImageAsync(factory, client);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, ambiguousReceipt, "QR71STU", "whatsapp-ambiguous-tie");
+        await RegisterAsync(services, singleReceipt, "VW82STU", "whatsapp-single-tie");
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, at,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
+                null,
+                [
+                    new WhatsAppChatInput(ambiguousChat, "Ambiguous garage", false, null, null, null, null, null, false, at, 0, 0, null, false, false),
+                    new WhatsAppChatInput(singleChat, "Single garage", false, null, null, null, null, null, false, at, 0, 0, null, false, false)
+                ],
+                null,
+                [Message("m-ambiguous", ambiguousChat, at, "Sam"), Message("m-single", singleChat, at, "Pat")],
+                null, null, null),
+            WhatsAppOwnNumbers.None,
+            at,
+            CancellationToken.None);
+        string ambiguousToken;
+        string singleToken;
+        Guid ambiguousChatId;
+        Guid singleChatId;
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var ambiguousFirst = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "m-ambiguous")
+                .Select(message => message.Id)
+                .SingleAsync();
+            var singleFirst = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "m-single")
+                .Select(message => message.Id)
+                .SingleAsync();
+            ambiguousToken = WhatsAppBurstIntake.GroupToken(ambiguousFirst);
+            singleToken = WhatsAppBurstIntake.GroupToken(singleFirst);
+            foreach (var (receiptId, token) in new[] { (ambiguousReceipt, ambiguousToken), (singleReceipt, singleToken) })
+            {
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {receiptId}");
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE OriginReceiptId = {receiptId}");
+            }
+
+            ambiguousChatId = await context.Set<WhatsAppChatEntity>().Where(chat => chat.ChatJid == ambiguousChat).Select(chat => chat.Id).SingleAsync();
+            singleChatId = await context.Set<WhatsAppChatEntity>().Where(chat => chat.ChatJid == singleChat).Select(chat => chat.Id).SingleAsync();
+        }
+
+        // Two Principals' Cases share each plate; each record's chat is confirmed to
+        // the Principal of one of its plate's Cases, the older record's to one
+        // with a second active Principal behind it.
+        var ambiguousOtherOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-91");
+        var ambiguousOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-92");
+        var singleOtherOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-93");
+        var singleOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-94");
+        await SeedCaseAsync(services, ambiguousOtherOrigin, "IMG26091", nameof(CaseLifecycleState.Review), "QR71STU", CreatedAfterRegistration);
+        var ambiguousCase = await SeedCaseAsync(
+            services, ambiguousOrigin, "IMG26092", nameof(CaseLifecycleState.Review), "QR71STU", CreatedAfterRegistration);
+        await SeedCaseAsync(services, singleOtherOrigin, "IMG26093", nameof(CaseLifecycleState.Review), "VW82STU", CreatedAfterRegistration);
+        var singleCase = await SeedCaseAsync(
+            services, singleOrigin, "IMG26094", nameof(CaseLifecycleState.Review), "VW82STU", CreatedAfterRegistration);
+        Guid singlePrincipalId;
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var ambiguousPrincipal = await context.Principals.AsNoTracking()
+                .Where(principal => principal.Cases.Any(item => item.Id == ambiguousCase))
+                .Select(principal => new { principal.Id, principal.OrganizationId, principal.SequenceLineageId })
+                .SingleAsync();
+            var singlePrincipal = await context.Principals.AsNoTracking()
+                .Where(principal => principal.Cases.Any(item => item.Id == singleCase))
+                .Select(principal => new { principal.Id, principal.OrganizationId })
+                .SingleAsync();
+            singlePrincipalId = singlePrincipal.Id;
+            // A second active Principal behind the older record's chat contact.
+            await context.Database.ExecuteSqlAsync(
+                $"INSERT INTO Principals (Id, OrganizationId, Code, SequenceLineageId, IsActive, Version) VALUES ({Guid.NewGuid()}, {ambiguousPrincipal.OrganizationId}, {"IMG26092B"}, {ambiguousPrincipal.SequenceLineageId}, {true}, {0L})");
+            context.AddRange(
+                new WhatsAppChatContactLinkEntity
+                {
+                    Id = Guid.NewGuid(), ChatId = ambiguousChatId, OrganizationId = ambiguousPrincipal.OrganizationId,
+                    State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
+                    CreatedAtUtc = at, OperationKey = "whatsapp-ambiguous-" + ambiguousReceipt.ToString("N"), Version = 1
+                },
+                new WhatsAppChatContactLinkEntity
+                {
+                    Id = Guid.NewGuid(), ChatId = singleChatId, OrganizationId = singlePrincipal.OrganizationId,
+                    State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
+                    CreatedAtUtc = at, OperationKey = "whatsapp-single-" + singleReceipt.ToString("N"), Version = 1
+                });
+            await context.SaveChangesAsync();
+        }
+
+        var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var ambiguous = (await store.GetByOriginReceiptAsync(ambiguousReceipt, CancellationToken.None))!;
+        var single = (await store.GetByOriginReceiptAsync(singleReceipt, CancellationToken.None))!;
+
+        // The older, unsolvable tie is not listed; the younger, solvable one is.
+        var listed = await store.ListPendingPairingAsync(10, null, CancellationToken.None);
+        Assert.DoesNotContain(listed, pending => pending.Id == ambiguous.Record.Id);
+        Assert.Contains(listed, pending => pending.Id == single.Record.Id);
+
+        // With a batch of one, the younger tie is reached and merges on the first pass.
+        Assert.Equal(new ImageIntakePairingResult(1, 1, 0), await pairing.ReconcileAsync(1, CancellationToken.None));
+        var merged = (await store.GetAsync(single.Record.Id, CancellationToken.None))!;
+        Assert.Equal(singleCase, merged.MergedIntoCaseId);
+        Assert.Equal(singlePrincipalId, merged.Record.PrincipalId);
+        var waiting = (await store.GetByOriginReceiptAsync(ambiguousReceipt, CancellationToken.None))!;
         Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, waiting.State);
         Assert.Null(waiting.Record.PrincipalId);
         Assert.Null(waiting.MergedIntoCaseId);
@@ -2305,6 +2437,151 @@ public sealed class ImageIntakePersistenceTests
         var pruned = (await store.GetByOriginReceiptAsync(prunedReceipt, CancellationToken.None))!;
         Assert.Equal(prunedCase, pruned.MergedIntoCaseId);
         Assert.Null(pruned.Record.PrincipalId);
+    }
+
+    /// <summary>
+    /// A record whose chat cannot be read neither waits nor starves the batch:
+    /// each pairs into the one Case carrying its plate and leaves the pending
+    /// list, so an eligible record registered behind a full batch is reached on
+    /// a later pass. A staff-chosen Case already linked is completed through the
+    /// real link, which runs the same pairing.
+    /// </summary>
+    [Fact]
+    public async Task ARecordWhoseChatCannotBeReadNeitherWaitsNorStarvesTheBatchAndAStaffChosenCaseIsCompleted()
+    {
+        const string chat = "447700900161@s.whatsapp.net";
+        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var actor = StaffActor();
+        var plates = new[] { "ST34UVW", "ST34UWX", "ST34UVY", "ST34UVZ" };
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+
+        // Four records whose first message was never kept, registered before the rest.
+        var unreadable = new Guid[plates.Length];
+        for (var index = 0; index < plates.Length; index++)
+        {
+            unreadable[index] = await UploadImageAsync(factory, client);
+            await RegisterAsync(services, unreadable[index], plates[index], $"whatsapp-unreadable-{index}");
+        }
+
+        var behindReceipt = await UploadImageAsync(factory, client);
+        await RegisterAsync(services, behindReceipt, "ST34UVA", "whatsapp-behind");
+        var staffReceipt = await UploadImageAsync(factory, client);
+        await RegisterAsync(services, staffReceipt, "ST34UVB", "whatsapp-staff");
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, at,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
+                null,
+                [new WhatsAppChatInput(chat, "A garage", false, null, null, null, null, null, false, at, 0, 0, null, false, false)],
+                null,
+                [Message("m-behind", chat, at, "Sam")],
+                null, null, null),
+            WhatsAppOwnNumbers.None,
+            at,
+            CancellationToken.None);
+        string behindToken;
+        Guid chatId;
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            behindToken = WhatsAppBurstIntake.GroupToken(await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "m-behind")
+                .Select(message => message.Id)
+                .SingleAsync());
+            chatId = await context.Set<WhatsAppChatEntity>()
+                .Where(item => item.ChatJid == chat)
+                .Select(item => item.Id)
+                .SingleAsync();
+            foreach (var receiptId in unreadable.Append(staffReceipt))
+            {
+                // No message ever carried this token: the chat cannot be read.
+                var token = WhatsAppBurstIntake.GroupToken(Guid.NewGuid());
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {receiptId}");
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE OriginReceiptId = {receiptId}");
+            }
+
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {behindToken} WHERE Id = {behindReceipt}");
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {behindToken} WHERE OriginReceiptId = {behindReceipt}");
+        }
+
+        // Each unreadable record's plate is carried by one Case of another Principal;
+        // the record behind the batch comes from a chat confirmed to a Principal
+        // whose own Case carries its plate.
+        for (var index = 0; index < plates.Length; index++)
+        {
+            var origin = await UploadCaseOriginAsync(factory, client, $"AUTO-LINK-8{index}");
+            await SeedCaseAsync(
+                services, origin, $"IMG2608{index}", nameof(CaseLifecycleState.Review), plates[index], CreatedAfterRegistration);
+        }
+
+        var behindOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-84");
+        var behindCase = await SeedCaseAsync(
+            services, behindOrigin, "IMG26084", nameof(CaseLifecycleState.Review), "ST34UVA", CreatedAfterRegistration);
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var principalId = await context.Cases.Where(item => item.Id == behindCase).Select(item => item.PrincipalId).SingleAsync();
+            var organizationId = await context.Principals.Where(item => item.Id == principalId).Select(item => item.OrganizationId).SingleAsync();
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(), ChatId = chatId, OrganizationId = organizationId,
+                State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
+                CreatedAtUtc = at, OperationKey = "whatsapp-behind-" + behindReceipt.ToString("N"), Version = 1
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+
+        // A full batch of two: the unreadable records leave the pending list as they
+        // pair, so the record behind them is reached on the third pass.
+        Assert.Equal(new ImageIntakePairingResult(2, 2, 0), await pairing.ReconcileAsync(2, CancellationToken.None));
+        Assert.Equal(new ImageIntakePairingResult(2, 2, 0), await pairing.ReconcileAsync(2, CancellationToken.None));
+        Assert.Equal(new ImageIntakePairingResult(1, 1, 0), await pairing.ReconcileAsync(2, CancellationToken.None));
+        Assert.Equal(new ImageIntakePairingResult(0, 0, 0), await pairing.ReconcileAsync(2, CancellationToken.None));
+        foreach (var receiptId in unreadable)
+        {
+            var merged = (await store.GetByOriginReceiptAsync(receiptId, CancellationToken.None))!;
+            Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
+            Assert.Null(merged.Record.PrincipalId);
+        }
+
+        var behind = (await store.GetByOriginReceiptAsync(behindReceipt, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, behind.State);
+        Assert.Equal(behindCase, behind.MergedIntoCaseId);
+
+        // A staff-chosen Case that carries another plate, linked through the real
+        // link: the pairing the link runs completes the merge although the record's
+        // chat cannot be read.
+        var staffOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-85");
+        var staffCase = await SeedCaseAsync(
+            services, staffOrigin, "IMG26085", nameof(CaseLifecycleState.Review), "ST34UVC", CreatedAfterRegistration);
+        var lease = await ClaimLeaseAsync(factory.Services, staffCase, actor, "claim-staff-lease");
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>().GetAsync(staffReceipt, CancellationToken.None);
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(
+                staffReceipt,
+                staffCase,
+                receipt!.Version,
+                0,
+                lease.Token,
+                actor,
+                "link-staff-case",
+                "Staff chose this Case for the photographs."),
+            CancellationToken.None);
+
+        var completed = (await store.GetByOriginReceiptAsync(staffReceipt, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, completed.State);
+        Assert.Equal(staffCase, completed.MergedIntoCaseId);
+        Assert.Null(completed.Record.PrincipalId);
     }
 
     /// <summary>

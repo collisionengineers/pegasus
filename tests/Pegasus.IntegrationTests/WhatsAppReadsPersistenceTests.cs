@@ -1014,8 +1014,12 @@ public sealed class WhatsAppReadsPersistenceTests
             database,
             Message("s1", ContactChat, At, null) with { SenderDisplayName = "Sam", MessageType = "image" },
             Message("s2", ContactChat, At.AddSeconds(5), null) with { SenderDisplayName = "Sam", MessageType = "image" });
-        await MarkTokenAsync(database, "s1", "wa-token-1");
-        await MarkTokenAsync(database, "s2", "wa-token-2");
+        // The burst's member tokens as production names them: the first message's
+        // group token and its sibling's, both marked on the messages.
+        var first = await MessageIdAsync(database, "s1");
+        var tokens = new[] { WhatsAppBurstIntake.GroupToken(first), WhatsAppBurstIntake.MemberToken(first, 1) };
+        await MarkTokenAsync(database, "s1", tokens[0]);
+        await MarkTokenAsync(database, "s2", tokens[1]);
         await using (var context = await database.CreateContextAsync())
         {
             var qdos = await SeededPrincipals.QdosAsync(context);
@@ -1023,7 +1027,7 @@ public sealed class WhatsAppReadsPersistenceTests
         }
 
         var reads = new EfImageIntakeSourceReads(Factory(database));
-        var source = await reads.ReadAsync(["wa-token-1", "wa-token-2"], CancellationToken.None);
+        var source = await reads.ReadAsync(tokens, CancellationToken.None);
 
         Assert.NotNull(source);
         Assert.Equal("A garage", source.ChatName);
@@ -1053,8 +1057,10 @@ public sealed class WhatsAppReadsPersistenceTests
             database,
             Message("c1", OtherChat, At, null) with { SenderDisplayName = "Pat", MessageType = "image" },
             Message("g1", GroupChat, At, null) with { SenderDisplayName = "Anonymous", SenderPhoneNormalized = "+447700900555", MessageType = "image" });
-        await MarkTokenAsync(database, "c1", "wa-token-c1");
-        await MarkTokenAsync(database, "g1", "wa-token-g1");
+        var claimSourceToken = WhatsAppBurstIntake.GroupToken(await MessageIdAsync(database, "c1"));
+        var groupToken = WhatsAppBurstIntake.GroupToken(await MessageIdAsync(database, "g1"));
+        await MarkTokenAsync(database, "c1", claimSourceToken);
+        await MarkTokenAsync(database, "g1", groupToken);
         await using (var context = await database.CreateContextAsync())
         {
             var qdos = await SeededPrincipals.QdosAsync(context);
@@ -1066,8 +1072,8 @@ public sealed class WhatsAppReadsPersistenceTests
         }
 
         var reads = new EfImageIntakeSourceReads(Factory(database));
-        var claimSourceChat = await reads.ReadAsync(["wa-token-c1"], CancellationToken.None);
-        var group = await reads.ReadAsync(["wa-token-g1"], CancellationToken.None);
+        var claimSourceChat = await reads.ReadAsync([claimSourceToken], CancellationToken.None);
+        var group = await reads.ReadAsync([groupToken], CancellationToken.None);
 
         Assert.NotNull(claimSourceChat);
         Assert.Equal("Other garage", claimSourceChat.ChatName);
@@ -1100,16 +1106,18 @@ public sealed class WhatsAppReadsPersistenceTests
             Message("b2", ContactChat, burstEnd, null) with { SenderDisplayName = "Sam", MessageType = "image" },
             Message("after-in", ContactChat, burstEnd.AddMinutes(15), "Confirming XY34 ZZZ") with { SenderDisplayName = "Alex" },
             Message("after-out", ContactChat, burstEnd.AddMinutes(16), "Too late MN78 PQR") with { SenderDisplayName = "Alex" });
-        await MarkTokenAsync(database, "b1", "wa-burst-1");
-        await MarkTokenAsync(database, "b2", "wa-burst-2");
+        var first = await MessageIdAsync(database, "b1");
+        var tokens = new[] { WhatsAppBurstIntake.GroupToken(first), WhatsAppBurstIntake.MemberToken(first, 1) };
+        await MarkTokenAsync(database, "b1", tokens[0]);
+        await MarkTokenAsync(database, "b2", tokens[1]);
 
         var reads = new EfImageIntakeSourceReads(Factory(database));
-        var withoutWindow = await reads.ReadAsync(["wa-burst-1", "wa-burst-2"], CancellationToken.None);
+        var withoutWindow = await reads.ReadAsync(tokens, CancellationToken.None);
         Assert.NotNull(withoutWindow);
         Assert.Empty(withoutWindow.ChatRegistrations);
         Assert.Empty(withoutWindow.RegistrationMessages);
 
-        var source = await reads.ReadAsync(["wa-burst-1", "wa-burst-2"], CancellationToken.None, includeRegistrationMessages: true);
+        var source = await reads.ReadAsync(tokens, CancellationToken.None, includeRegistrationMessages: true);
 
         Assert.NotNull(source);
         Assert.Equal(["AB12CDE", "XY34ZZZ"], source.ChatRegistrations.ToArray());
@@ -1121,6 +1129,79 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal("Alex", source.RegistrationMessages[1].Sender);
         Assert.Equal("Confirming XY34 ZZZ", source.RegistrationMessages[1].Text);
         Assert.Equal(["XY34ZZZ"], source.RegistrationMessages[1].Registrations.ToArray());
+    }
+
+    [Fact]
+    public async Task ReadImageOriginMeasuresTheWindowFromTheLastReceivedImageWithZeroOrPartialMarks()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var firstAt = new DateTimeOffset(2031, 5, 6, 10, 0, 0, TimeSpan.Zero);
+        var secondAt = firstAt.AddSeconds(25);
+        await ApplyAsync(
+            database,
+            Message("img-1", ContactChat, firstAt, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("img-2", ContactChat, secondAt, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("reg-in", ContactChat, firstAt.AddMinutes(15).AddSeconds(10), "Vehicle is AB12 CDE") with { SenderDisplayName = "Sam" },
+            Message("reg-out", ContactChat, secondAt.AddMinutes(15).AddSeconds(1), "Different car ZZ99 ZZZ") with { SenderDisplayName = "Sam" });
+        var firstId = await MessageIdAsync(database, "img-1");
+        var tokens = new[] { WhatsAppBurstIntake.GroupToken(firstId), WhatsAppBurstIntake.MemberToken(firstId, 1) };
+        await AddWhatsAppReceiptAsync(database, tokens[0], firstAt);
+        await AddWhatsAppReceiptAsync(database, tokens[1], secondAt);
+
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+
+        // Zero marks: includeRegistrationMessages=false stays empty; true measures from the last received image (10:00:25).
+        var withoutWindow = await reads.ReadAsync(tokens, CancellationToken.None);
+        Assert.NotNull(withoutWindow);
+        Assert.Empty(withoutWindow.ChatRegistrations);
+        Assert.Empty(withoutWindow.RegistrationMessages);
+
+        var zeroMarks = await reads.ReadAsync(tokens, CancellationToken.None, includeRegistrationMessages: true);
+        Assert.NotNull(zeroMarks);
+        Assert.Equal(["AB12CDE"], zeroMarks.ChatRegistrations.ToArray());
+        Assert.Equal("AB12CDE", zeroMarks.SingleChatRegistration);
+        Assert.Equal("Vehicle is AB12 CDE", Assert.Single(zeroMarks.RegistrationMessages).Text);
+
+        // Partial marks (first message marked, second unmarked): still measures from 10:00:25.
+        await MarkTokenAsync(database, "img-1", tokens[0]);
+        var partialMarks = await reads.ReadAsync(tokens, CancellationToken.None, includeRegistrationMessages: true);
+        Assert.NotNull(partialMarks);
+        Assert.Equal(["AB12CDE"], partialMarks.ChatRegistrations.ToArray());
+        Assert.Equal("Vehicle is AB12 CDE", Assert.Single(partialMarks.RegistrationMessages).Text);
+
+        // Canonical burst requires a kept, unrevoked first row even if the second member is marked.
+        await MarkTokenAsync(database, "img-2", tokens[1]);
+        await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = '{secondAt.AddMinutes(1):O}' WHERE Id = '{firstId:D}'");
+        Assert.Null(await reads.ReadAsync(tokens, CancellationToken.None, includeRegistrationMessages: true));
+    }
+
+    private static async Task AddWhatsAppReceiptAsync(
+        LocalDbTestDatabase database,
+        string token,
+        DateTimeOffset receivedAtUtc)
+    {
+        await using var context = await database.CreateContextAsync();
+        context.Add(new IntakeReceiptEntity
+        {
+            Id = Guid.NewGuid(),
+            SourceFileName = "photo.jpg",
+            MediaType = "image/jpeg",
+            SourceLength = 1,
+            SourceHash = new string('1', 64),
+            SourceChannel = "whatsapp",
+            ExternalReceiptToken = token,
+            ReceivedAtUtc = receivedAtUtc,
+            ProcessedAtUtc = receivedAtUtc,
+            SourceReaderKey = "whatsapp-window-test",
+            SourceReaderVersion = "1",
+            Version = 0,
+            Decision = "needs_sorting",
+            DecisionReason = "Test fixture",
+            EvidenceJson = "[]",
+            FieldsJson = "[]",
+            OcrCandidatesJson = "[]"
+        });
+        await context.SaveChangesAsync();
     }
 
     /// <summary>
@@ -1163,6 +1244,57 @@ public sealed class WhatsAppReadsPersistenceTests
         // A first message revoked names no chat; neither does a token whose first message never existed.
         Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(revoked)], CancellationToken.None));
         Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(Guid.NewGuid())], CancellationToken.None));
+    }
+
+    /// <summary>
+    /// The first message anchors a token: marked and then revoked, or pruned
+    /// while a marked sibling survives, it names no chat; the sibling alone is
+    /// no evidence, and a living first message still names its chat.
+    /// </summary>
+    [Fact]
+    public async Task AFirstMessageRevokedAfterItsMarkOrPrunedBesideASurvivingSiblingNamesNoChat()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Message("f-revoked", ContactChat, At, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("s-revoked", ContactChat, At.AddSeconds(5), null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("s-pruned", OtherChat, At, null) with { SenderDisplayName = "Pat", MessageType = "image" },
+            Message("f-alive", GroupChat, At, null) with { SenderDisplayName = "Sid", MessageType = "image" },
+            Message("s-alive", GroupChat, At.AddSeconds(5), null) with { SenderDisplayName = "Sid", MessageType = "image" });
+        var revokedFirst = await MessageIdAsync(database, "f-revoked");
+        var prunedFirst = Guid.NewGuid();
+        var aliveFirst = await MessageIdAsync(database, "f-alive");
+        var aliveSibling = await MessageIdAsync(database, "s-alive");
+        await using (var context = await database.CreateContextAsync())
+        {
+            var qdos = await SeededPrincipals.QdosAsync(context);
+            foreach (var jid in new[] { ContactChat, OtherChat, GroupChat })
+            {
+                await ConfirmChatAsync(database, jid, qdos.OrganizationId, WhatsAppLinkStates.Confirmed);
+            }
+        }
+
+        // Marked, then revoked: the first message itself is marked before it is revoked.
+        await MarkTokenAsync(database, "f-revoked", WhatsAppBurstIntake.GroupToken(revokedFirst));
+        await MarkTokenAsync(database, "s-revoked", WhatsAppBurstIntake.MemberToken(revokedFirst, 1));
+        await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = '{At.AddMinutes(1):O}' WHERE Id = '{revokedFirst:D}'");
+        // Pruned: no row ever carried the first message's id, but a marked sibling does.
+        await MarkTokenAsync(database, "s-pruned", WhatsAppBurstIntake.MemberToken(prunedFirst, 1));
+        // Alive: the first message and its sibling are both marked.
+        await MarkTokenAsync(database, "f-alive", WhatsAppBurstIntake.GroupToken(aliveFirst));
+        await MarkTokenAsync(database, "s-alive", WhatsAppBurstIntake.MemberToken(aliveFirst, 1));
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+
+        Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(revokedFirst)], CancellationToken.None));
+        Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.MemberToken(revokedFirst, 1)], CancellationToken.None));
+        Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(prunedFirst), WhatsAppBurstIntake.MemberToken(prunedFirst, 1)], CancellationToken.None));
+
+        var alive = await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(aliveFirst), WhatsAppBurstIntake.MemberToken(aliveFirst, 1)], CancellationToken.None);
+        Assert.NotNull(alive);
+        Assert.Equal("Oakwood group", alive.ChatName);
+        Assert.Equal(["Sid"], alive.Senders.ToArray());
+        Assert.Equal("QDOS", alive.PrincipalToRecord!.Code);
     }
 
     private static Task MarkTokenAsync(LocalDbTestDatabase database, string providerMessageId, string token) =>

@@ -16,16 +16,18 @@ internal sealed record ResolvedBurstMessage(
     string? SenderPhoneNormalized);
 
 /// <summary>
-/// The one way a member token names a chat: through a kept message that
-/// carries the token as its mark or, for a burst published but not yet marked
-/// (or set aside), through the first message the token names by its id, which
-/// is kept and unrevoked. A token names nothing when its first message is gone
-/// or revoked.
+/// The one way a member token names a chat: through its first message, which
+/// the token names by its id, kept and unrevoked. The first message is the
+/// anchor whether or not the running sweep has marked it; a burst's other
+/// messages count only beside an extant, unrevoked first message of their own
+/// chat, so a first message gone or revoked (marked or not) leaves its token
+/// naming nothing, whatever siblings survive.
 /// </summary>
 internal static class EfImageSourceResolution
 {
     /// <summary>
-    /// The kept messages the <paramref name="tokens"/> name, oldest first.
+    /// The kept messages the <paramref name="tokens"/> name, oldest first: each
+    /// token's first message, and the marked, unrevoked messages of its chat.
     /// </summary>
     internal static async Task<IReadOnlyList<ResolvedBurstMessage>> ResolveAsync(
         PegasusDbContext context,
@@ -38,18 +40,18 @@ internal static class EfImageSourceResolution
             return [];
         }
 
+        // One read: every message that is a token's first message, or that
+        // carries a token as its mark. The anchoring is decided on its rows.
         var firstIds = tokens
             .Select(token => WhatsAppBurstIntake.TryReadFirstMessageId(token, out var id) ? id : (Guid?)null)
             .Where(id => id.HasValue)
             .Select(id => id!.Value)
             .Distinct()
             .ToArray();
-        return await context.Set<RetainedWhatsAppMessageEntity>()
+        var rows = await context.Set<RetainedWhatsAppMessageEntity>()
             .AsNoTracking()
-            .Where(message => (message.MediaBurstKey != null && tokens.Contains(message.MediaBurstKey))
-                || (firstIds.Contains(message.Id) && message.RevokedAtUtc == null))
-            .OrderBy(message => message.TimestampUtc)
-            .ThenBy(message => message.Id)
+            .Where(message => firstIds.Contains(message.Id)
+                || (message.MediaBurstKey != null && tokens.Contains(message.MediaBurstKey)))
             .Select(message => new ResolvedBurstMessage(
                 message.Id,
                 message.MediaBurstKey,
@@ -61,12 +63,32 @@ internal static class EfImageSourceResolution
                 message.SenderDisplayName,
                 message.SenderPhoneNormalized))
             .ToListAsync(cancellationToken);
+
+        var anchors = firstIds
+            .Select(firstId => rows.FirstOrDefault(message => message.Id == firstId))
+            .Where(message => message is { RevokedAtUtc: null })
+            .Select(message => message!)
+            .ToArray();
+        if (anchors.Length == 0)
+        {
+            return [];
+        }
+
+        var anchorIds = anchors.Select(message => message.Id).ToHashSet();
+        var chats = anchors.Select(message => message.ChatId).ToHashSet();
+        return [.. rows
+            .Where(message => anchorIds.Contains(message.Id)
+                || (message.MediaBurstKey is { } key
+                    && tokens.Contains(key)
+                    && message.RevokedAtUtc == null
+                    && chats.Contains(message.ChatId)))
+            .OrderBy(message => message.TimestampUtc)
+            .ThenBy(message => message.Id)];
     }
 
-    /// <summary>The chat a member token names through resolved messages, or null.</summary>
+    /// <summary>The chat a member token names through its first message, or null.</summary>
     internal static Guid? ChatOf(IReadOnlyList<ResolvedBurstMessage> resolved, string token) =>
-        resolved.FirstOrDefault(message => message.MediaBurstKey == token)?.ChatId
-        ?? (WhatsAppBurstIntake.TryReadFirstMessageId(token, out var firstMessageId)
+        WhatsAppBurstIntake.TryReadFirstMessageId(token, out var firstMessageId)
             ? resolved.FirstOrDefault(message => message.Id == firstMessageId)?.ChatId
-            : null);
+            : null;
 }
