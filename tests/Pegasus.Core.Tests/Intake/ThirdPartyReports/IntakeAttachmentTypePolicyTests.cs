@@ -162,4 +162,26 @@ public sealed class IntakeAttachmentTypePolicyTests
         Assert.Null(IntakeAttachmentTypePolicy.FilingType(null));
         Assert.Null(IntakeAttachmentTypePolicy.FilingType("  "));
     }
+
+    /// <summary>
+    /// A video or an archive prints nothing that could give it a type, and is
+    /// filed as Other, as a photo sheet is; any other unprinted type is left
+    /// to be an Instruction.
+    /// </summary>
+    [Theory]
+    [InlineData("video/mp4")]
+    [InlineData("video/quicktime")]
+    [InlineData("application/zip")]
+    [InlineData("application/x-rar-compressed")]
+    [InlineData("application/x-7z-compressed")]
+    public void AVideoOrAnArchiveIsFiledAsOther(string mediaType) =>
+        Assert.Equal(DocumentSemanticRole.Other, IntakeAttachmentTypePolicy.UnprintedFilingType(mediaType));
+
+    [Theory]
+    [InlineData("application/pdf")]
+    [InlineData("image/jpeg")]
+    [InlineData("text/vcard")]
+    [InlineData(null)]
+    public void AnyOtherUnprintedTypeIsLeftToBeAnInstruction(string? mediaType) =>
+        Assert.Null(IntakeAttachmentTypePolicy.UnprintedFilingType(mediaType));
 }

@@ -599,6 +599,28 @@ public sealed class InstructionEvidenceImagesTests
                 .ExecuteAsync(new(harness.Receipt.Id, harness.SourceAsset.Id, StaffActor)));
     }
 
+    /// <summary>
+    /// A video a message carries is kept as a document is, and is never a
+    /// photograph: it is not selected, so it opens no image route and is not
+    /// filed as an image.
+    /// </summary>
+    [Fact]
+    public void AVideoAttachmentIsARetentionCandidateAndNotAPhotograph()
+    {
+        var candidate = new IntakeAssetCandidate(
+            "outer message, attachment 2: walkaround.mp4",
+            "walkaround.mp4",
+            "video/mp4",
+            new byte[2048],
+            IntakeAssetKind.Attachment,
+            IntakeAssetDisposition.Attachment);
+
+        Assert.True(InstructionEvidenceImages.IsRetentionCandidate(candidate));
+        var video = Asset(IntakeAssetKind.Attachment, "video/mp4", 2048, "AA", "walkaround.mp4");
+        var photograph = Asset(IntakeAssetKind.Attachment, "image/jpeg", 121_652, "BB", "damage.jpg");
+        Assert.Equal([photograph.Id], InstructionEvidenceImages.Select([video, photograph]).Select(item => item.Id));
+    }
+
     private static readonly ActionActor StaffActor =
         ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
 

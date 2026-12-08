@@ -1644,6 +1644,37 @@ public sealed class MailWorkspaceWebTests
     }
 
     /// <summary>
+    /// A video a message carried, kept as an asset of its receipt: the file's
+    /// row offers its Download. The message dialog draws no video, so the row
+    /// offers no View and says so, as a file Box cannot render does.
+    /// </summary>
+    [Fact]
+    public async Task AVideoFileOffersItsDownloadAndNoView()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var messageId = Assert.Single(await SeedAsync(
+            factory,
+            FirstMailboxId,
+            FirstMailboxAddress,
+            count: 1,
+            attachments: [new("walkaround.mp4", "video/mp4", 2048)]));
+        await StoreClassificationAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        var receiptId = await ReceiptIdAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        var videoAssetId = Guid.NewGuid();
+        await SeedAttachmentAssetAsync(factory, receiptId, 0, videoAssetId, "walkaround.mp4", "video/mp4", heldInBox: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var dialog = await GetHtmlAsync(client, $"/Inbox/{messageId:D}?handler=Dialog");
+        var files = WebUtility.HtmlDecode(Between(dialog, "data-mail-files", "</details>"));
+
+        Assert.Equal(1, CountOccurrences(files, "data-mail-file>"));
+        var asset = $"/Received/{receiptId:D}/Asset/{videoAssetId:D}";
+        Assert.Contains($"href=\"{asset}\" download", files, StringComparison.Ordinal);
+        Assert.Contains($"aria-label=\"{CaseWorkspaceLabels.Viewer.Download} walkaround.mp4\"", files, StringComparison.Ordinal);
+        Assert.Equal(0, CountOccurrences(files, "data-evidence-item"));
+    }
+
+    /// <summary>
     /// The Type cell (v42 H, I): a category is its status chip with the work
     /// type beneath a New instruction as a plain neutral chip; Correspondence is
     /// a neutral chip.

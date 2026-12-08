@@ -31,7 +31,9 @@ actor, time, caller, source, policy version and before and after values for
 every transition. Untrusted content never becomes an instruction, policy,
 identity or authority. A source that breaks a reader bound, or cannot be
 read, is kept and allocates nothing; how files are read is
-[documents](documents.md)'s.
+[documents](documents.md)'s. An attachment the reader does not keep or open
+is named on the receipt, and never stops the rest of the message being read
+([documents](documents.md)).
 
 **Source occurrence.** An occurrence is the channel-scoped identity of one
 visible receipt, not its content hash. The same occurrence with the same
@@ -89,7 +91,8 @@ non-image Automation material that cannot be placed gets no item.
 **Document carriers.** A PDF is filed as a file and never itself becomes an
 Image Intake or Unidentified item, whatever its issuer or text layer; its
 photographs are still vehicle images ([image-intake](image-intake.md)). An
-e-mail carrying a PDF or a Word document (.doc, .docx) is a document carrier,
+e-mail carrying a PDF or a Word document (.doc, .docx), attached directly or
+inside a ZIP archive, is a document carrier,
 even when its read stopped at a bound: its loose photographs open nothing and
 file with it once a Case is matched, and with no Case it waits in No Case
 Found.
