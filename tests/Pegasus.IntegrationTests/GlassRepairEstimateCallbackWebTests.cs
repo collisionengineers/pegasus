@@ -334,7 +334,7 @@ public sealed class GlassRepairEstimateCallbackWebTests
         await workspace.SeedOutsideSpecAsync();
         var html = await workspace.CaseHtmlAsync();
         Assert.DoesNotContain("data-glass-slot=\"ask\"", html, StringComparison.Ordinal);
-        Assert.Contains("Waiting for Glass's", html, StringComparison.Ordinal);
+        Assert.Contains("Waiting for Glass's", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         Assert.Contains("Glass's has not sent the estimate yet. Pegasus tries again every 5 minutes for 2 hours.",
             WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         var vehicles = workspace.Mva.Count("GET /index/create-new-vehicle");
