@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
@@ -36,7 +37,11 @@ public sealed record CaseWhatsAppTabView(
     bool HasEarlierMessages,
     bool IsViewingEarlierPage,
     DateTimeOffset? OldestMessageUtc,
-    Guid? OldestMessageId);
+    Guid? OldestMessageId,
+    IReadOnlyDictionary<Guid, IReadOnlyList<WhatsAppReceiptRow>> Receipts,
+    IReadOnlyDictionary<Guid, IReadOnlyList<WhatsAppContactChip>> ChatContacts,
+    string? ReaderStateText,
+    string? ReaderNoticeTone);
 
 /// <summary>
 /// The Case <c>Files → WhatsApp · N</c> tab (v56 Stage 2, PR P6a).
@@ -147,6 +152,9 @@ public sealed partial class DetailsModel
         var isEarlierPage = beforeUtc is not null && beforeId is not null;
         DateTimeOffset? oldestUtc = null;
         Guid? oldestId = null;
+        WhatsAppPageDetails details = new(
+            new Dictionary<Guid, IReadOnlyList<WhatsAppReceiptRow>>(),
+            new Dictionary<Guid, IReadOnlyList<WhatsAppContactChip>>());
 
         try
         {
@@ -201,11 +209,25 @@ public sealed partial class DetailsModel
 
                 contactMessages = [.. slice.Reverse()];
             }
+
+            // One read of two statements for whatever the tab shows beside its messages.
+            details = await readCaseWhatsApp.DetailsAsync(
+                actor, activeMode == "linked" ? linkedMessages : contactMessages, cancellationToken);
         }
         catch (StaffAuthorizationException)
         {
             return Forbid();
         }
+
+        // One current reader is current (the lead's ruling of 8 December 2026);
+        // the tab shows the reader's state, as a notice, only when none is.
+        var nowUtc = clock.GetUtcNow();
+        IReadOnlyList<WhatsAppBridgeState> recorded = bridgeStates is null ? [] : await bridgeStates.ListAsync(cancellationToken);
+        IReadOnlyList<string> configuredReaderIds = whatsAppBridge is null ? [] : whatsAppBridge.Directory.ReaderIds;
+        var readers = WhatsAppBridgeHealthPolicy.ResolveReaders(configuredReaderIds, recorded, nowUtc);
+        var primary = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(readers);
+        var readerHealth = primary?.Assessment.State ?? ServiceHealthState.Configured;
+        var readerIsCurrent = readerHealth == ServiceHealthState.Current;
 
         var view = new CaseWhatsAppTabView(
             id,
@@ -232,7 +254,11 @@ public sealed partial class DetailsModel
             hasEarlier,
             isEarlierPage,
             oldestUtc,
-            oldestId);
+            oldestId,
+            details.Receipts,
+            details.ChatContacts,
+            readerIsCurrent ? null : OperatorLabels.WhatsApp.HealthSummary(primary?.State, nowUtc),
+            readerIsCurrent ? null : OperatorLabels.WhatsApp.HealthNotice(readerHealth));
 
         return Partial("Cases/Shared/_CaseWhatsApp", view);
     }
