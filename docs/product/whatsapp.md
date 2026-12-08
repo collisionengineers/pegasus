@@ -189,7 +189,9 @@ past retention with it and the system never links it again.
   linked or marked only while it is still undecided, not revoked, without a
   Case link in any state, in a chat the chat list shows by default, and at the
   version read; of a type a Case can be about; a photograph only once its
-  intake is finished, as the undecided listing reads that; and not while the
+  intake is finished, as the undecided listing reads that; for a link, into
+  a Case that is open (not archived, and not ended: cancelled, rejected,
+  created in error or its source e-mail unlinked); and not while the
   automatic association's own signals, read at the write, name another Case
   for a link or any Case for a mark. That read at the write is what yields the
   rule the messages it would link; the listing's age alone is not. A link to

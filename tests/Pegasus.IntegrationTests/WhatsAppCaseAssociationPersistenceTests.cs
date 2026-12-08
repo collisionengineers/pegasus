@@ -468,6 +468,17 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(new WhatsAppAssociationSummary(3, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
         Assert.Equal(anotherRulesCase, Assert.Single(await LinksOfAsync(database, "elsewhere")).CaseId);
         Assert.Single(await LinksOfAsync(database, "same"));
+
+        // A Case that ended after the caller read it takes no link from the caller; staff still link to it.
+        var ended = await SeedCaseAsync(database, 64);
+        await database.ExecuteAsync($"UPDATE CaseWorkflows SET State = 'PrincipalCancelled' WHERE CaseId = '{ended:D}'");
+        Assert.Equal(
+            WhatsAppCaseLinkError.CaseNotLinkable,
+            await ErrorAsync(() => link.ExecuteAsync(
+                new(Staff, ended, [ids[7]], null, "eligible-1c", EligibleOnly: true,
+                    ExpectedVersions: new Dictionary<Guid, long> { [ids[7]] = 1 }),
+                CancellationToken.None)));
+        AssertCounts((1, 0), await link.ExecuteAsync(new(Staff, ended, [ids[7]], null, "staff-ended"), CancellationToken.None));
     }
 
     [Fact]

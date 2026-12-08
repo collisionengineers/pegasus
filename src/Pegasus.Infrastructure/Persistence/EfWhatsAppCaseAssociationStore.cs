@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -285,6 +286,15 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                     : WhatsAppCaseLinkError.CaseNotFound);
         }
 
+        // A caller acting only on what it read links to an open Case only: one
+        // that has ended (cancelled, rejected, created in error, its source
+        // e-mail unlinked) takes none from it, as an archived one takes none
+        // from anyone. Staff keep linking as they do.
+        if (request.EligibleOnly && await IsEndedAsync(context, request.CaseId, cancellationToken))
+        {
+            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.CaseNotLinkable);
+        }
+
         var messageIds = request.MessageIds.ToArray();
         // Every link holds its messages from here, as a mark and the rule's
         // own link do, so the writers of one message stand in order.
@@ -488,6 +498,22 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .Select(link => link.CaseId)
             .Distinct()
             .ToArrayAsync(cancellationToken);
+
+    /// <summary>
+    /// Whether the Case's workflow has ended without being archived: a
+    /// cancelled, rejected, created-in-error or source-unlinked Case. A
+    /// Triage Case, with no workflow, has not.
+    /// </summary>
+    private static async Task<bool> IsEndedAsync(PegasusDbContext context, Guid caseId, CancellationToken cancellationToken)
+    {
+        var state = await context.CaseWorkflows.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.ArchivedAtUtc == null)
+            .Select(item => item.State)
+            .SingleOrDefaultAsync(cancellationToken);
+        return state is not null
+            && Enum.TryParse<CaseLifecycleState>(state, out var lifecycle)
+            && CaseLifecycleRules.IsTerminal(lifecycle);
+    }
 
     /// <summary>
     /// Of the given Cases, those that can take a link: one with an open
