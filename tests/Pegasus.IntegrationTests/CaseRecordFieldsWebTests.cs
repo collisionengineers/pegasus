@@ -492,21 +492,51 @@ public sealed class CaseRecordFieldsWebTests
             AssessmentVocabulary.ReportDiscloseGuideSource,
             AssessmentVocabulary.ReportValuationCommentary,
             AssessmentVocabulary.ReportIncludeUnrelatedDamage,
-            AssessmentVocabulary.ReportIncludeStatementOfTruth
+            AssessmentVocabulary.ReportIncludeStatementOfTruth,
+            AssessmentVocabulary.ReportIncludeDesktopAssessment
         })
         {
             Assert.Equal(1, Occurrences(report, $"data-report-switch=\"{path}\""));
-            // The three recorded on, and the statement that is on until recorded off.
+            // The three recorded on, and the two that are on until recorded off.
             Assert.Contains("checked=\"checked\"", ReportSwitch(report, path), StringComparison.Ordinal);
         }
 
         using var response = await SaveAsync(
             workspace,
-            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ReportIncludeStatementOfTruth), "false"));
+            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ReportIncludeStatementOfTruth), "false"),
+            (CaseWorkspaceLabels.Editors.FormName(AssessmentVocabulary.ReportIncludeDesktopAssessment), "false"));
 
         AssertPrg(response, store.CaseId);
         var saved = Assert.Single(store.Saves).Report!.AssessmentFields!;
         Assert.Equal("false", saved[AssessmentVocabulary.ReportIncludeStatementOfTruth]);
+        Assert.Equal("false", saved[AssessmentVocabulary.ReportIncludeDesktopAssessment]);
+    }
+
+    /// <summary>
+    /// Desktop Assessment is the first tick in Report wording's settings,
+    /// where its section prints (operator, 8 December 2026).
+    /// </summary>
+    [Fact]
+    public async Task DesktopAssessmentIsTheFirstReportWordingTick()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation,
+            CaseState = CaseLifecycleState.ReportPreparation
+        };
+        var ports = new RecordGapPorts(store);
+        using var workspace = await EnterEditModeAsync(store, ports.Register);
+
+        var report = SectionHtml(await workspace.GetWorkspaceAsync(), "report");
+        var settings = report[report.IndexOf("data-wording-settings", StringComparison.Ordinal)..];
+        var first = settings.IndexOf("data-wording-toggle=", StringComparison.Ordinal);
+
+        // Every tick, block or switch, carries its toggle: the first is Desktop Assessment's.
+        Assert.True(first >= 0, "Report wording's settings hold no tick.");
+        Assert.StartsWith("data-wording-toggle=\"desktop-assessment\"", settings[first..], StringComparison.Ordinal);
+        Assert.Equal(1, Occurrences(report, $"data-report-switch=\"{AssessmentVocabulary.ReportIncludeDesktopAssessment}\""));
+        Assert.Contains("checked=\"checked\"", ReportSwitch(report, AssessmentVocabulary.ReportIncludeDesktopAssessment), StringComparison.Ordinal);
+        Assert.Contains("<span>Desktop Assessment</span>", settings, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -522,13 +552,15 @@ public sealed class CaseRecordFieldsWebTests
         };
         var ports = new RecordGapPorts(store);
         ports.Staff(AssessmentVocabulary.ReportIncludeStatementOfTruth, "false");
+        ports.Staff(AssessmentVocabulary.ReportIncludeDesktopAssessment, "false");
         using var workspace = await EnterEditModeAsync(store, ports.Register);
 
         var report = SectionHtml(await workspace.GetWorkspaceAsync(), "report");
 
         foreach (var path in new[]
         {
-            AssessmentVocabulary.ReportIncludeStatementOfTruth
+            AssessmentVocabulary.ReportIncludeStatementOfTruth,
+            AssessmentVocabulary.ReportIncludeDesktopAssessment
         })
         {
             var input = ReportSwitch(report, path);

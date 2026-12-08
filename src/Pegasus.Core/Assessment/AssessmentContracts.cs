@@ -104,6 +104,13 @@ public static class AssessmentVocabulary
     /// Court" line above the report's addressee, and the statement of truth.
     /// </summary>
     public const string ReportIncludeStatementOfTruth = "report.include_statement_of_truth";
+
+    /// <summary>
+    /// Whether the report carries the Desktop Assessment section: on until
+    /// recorded off, and recorded off when a Physical address Principal's
+    /// Case is made (operator, 4 and 8 December 2026).
+    /// </summary>
+    public const string ReportIncludeDesktopAssessment = "report.include_desktop_assessment";
     public const string ReportDate = "report.report_date";
     public const string EngineerName = "engineer.name";
     public const string EngineerQualifications = "engineer.qualifications";
@@ -249,6 +256,7 @@ public static class AssessmentVocabulary
         new(ReportValuationCommentaryText, AssessmentFieldType.Text, 4000),
         new(ReportIncludeUnrelatedDamage, AssessmentFieldType.Flag, 5),
         new(ReportIncludeStatementOfTruth, AssessmentFieldType.Flag, 5),
+        new(ReportIncludeDesktopAssessment, AssessmentFieldType.Flag, 5),
         new(ReportDate, AssessmentFieldType.Date, 10),
         new(SettlementClaimantVatRegistered, AssessmentFieldType.Flag, 5),
         new(SettlementStoragePerDay, AssessmentFieldType.Money, 20),

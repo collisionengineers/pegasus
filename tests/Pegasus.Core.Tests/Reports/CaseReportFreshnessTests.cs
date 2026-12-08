@@ -160,6 +160,7 @@ public sealed class CaseReportFreshnessTests
     /// </summary>
     [Theory]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth)]
+    [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment)]
     public void RecordingADefaultOnSwitchAsOnLeavesTheReportCurrent(string path)
     {
         var before = new Dictionary<string, string?>(StringComparer.Ordinal);
@@ -180,6 +181,7 @@ public sealed class CaseReportFreshnessTests
     /// </summary>
     [Theory]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth)]
+    [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment)]
     public void TurningADefaultOnSwitchOffMakesTheReportStale(string path)
     {
         var absent = new Dictionary<string, string?>(StringComparer.Ordinal);

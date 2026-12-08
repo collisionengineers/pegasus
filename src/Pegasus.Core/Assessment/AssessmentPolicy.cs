@@ -271,9 +271,9 @@ public static class AssessmentPolicy
     /// <summary>
     /// The value an untouched control posts for a path nothing is recorded
     /// on: the empty list for the damage markers and the impacts, false for
-    /// the impacts' skip, and for each of the report's four content switches
+    /// the impacts' skip, and for each of the report's five content switches
     /// the setting a Case with no row reads (off for three, on for the
-    /// statement of truth). The one Case Save posts every
+    /// statement of truth and Desktop Assessment). The one Case Save posts every
     /// control, so saved over no row such a value records nothing; every
     /// reader already reads no row as that value.
     /// </summary>
@@ -285,7 +285,8 @@ public static class AssessmentPolicy
         AssessmentVocabulary.ReportDiscloseGuideSource
             or AssessmentVocabulary.ReportValuationCommentary
             or AssessmentVocabulary.ReportIncludeUnrelatedDamage
-            or AssessmentVocabulary.ReportIncludeStatementOfTruth =>
+            or AssessmentVocabulary.ReportIncludeStatementOfTruth
+            or AssessmentVocabulary.ReportIncludeDesktopAssessment =>
                 CaseReportContentSwitches.IsOn(path, value) == CaseReportContentSwitches.IsOn(path, null),
         _ => false
     };

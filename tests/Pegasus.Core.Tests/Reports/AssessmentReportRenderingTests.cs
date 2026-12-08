@@ -573,11 +573,11 @@ public sealed class AssessmentReportRenderingTests
     }
 
     /// <summary>
-    /// Core says whether the vehicle is unroadworthy and whether it was
-    /// assessed from images, so the layout compares no strings.
+    /// Core says whether the vehicle is unroadworthy, so the layout compares
+    /// no strings, and a physical assessment with its address is valid.
     /// </summary>
     [Fact]
-    public void TheSnapshotSaysWhetherTheVehicleIsUnroadworthyAndHowItWasAssessed()
+    public void TheSnapshotSaysWhetherTheVehicleIsUnroadworthy()
     {
         var roadworthy = Snapshot(AssessmentReportOutcome.Repairable);
         var unroadworthy = roadworthy with
@@ -589,9 +589,7 @@ public sealed class AssessmentReportRenderingTests
         };
 
         Assert.False(roadworthy.IsUnroadworthy);
-        Assert.True(roadworthy.IsImageBased);
         Assert.True(unroadworthy.IsUnroadworthy);
-        Assert.False(unroadworthy.IsImageBased);
         unroadworthy.Validate();
     }
 

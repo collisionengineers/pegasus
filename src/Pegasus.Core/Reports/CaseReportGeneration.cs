@@ -93,13 +93,14 @@ public enum CaseReportGenerationState
 /// <summary>
 /// The independent report content choices select what the generated report says;
 /// none of them deletes evidence. The first three are off until recorded on;
-/// the statement of truth is on until recorded off.
+/// the statement of truth and Desktop Assessment are on until recorded off.
 /// </summary>
 public sealed record CaseReportContentSwitches(
     bool DiscloseGuideSource,
     bool IncludeValuationCommentary,
     bool IncludeUnrelatedDamage,
-    bool IncludeStatementOfTruth = true)
+    bool IncludeStatementOfTruth = true,
+    bool IncludeDesktopAssessment = true)
 {
     public static readonly CaseReportContentSwitches None = new(false, false, false);
 
@@ -107,7 +108,25 @@ public sealed record CaseReportContentSwitches(
     private static readonly HashSet<string> OnUntilRecordedOff = new(StringComparer.Ordinal)
     {
         AssessmentVocabulary.ReportIncludeStatementOfTruth,
+        AssessmentVocabulary.ReportIncludeDesktopAssessment,
     };
+
+    /// <summary>
+    /// The Automation actor that records Desktop Assessment off on a new Case
+    /// of a Physical address Principal.
+    /// </summary>
+    public const string DesktopAssessmentDefaultRecorderId = "desktop-assessment-default";
+
+    /// <summary>
+    /// What a new Case records for Desktop Assessment from its Principal's
+    /// Inspection mode: "false" for Physical address, nothing (so on) for
+    /// Image Based Assessment (operator, 4 December 2026). It is set once,
+    /// when the Case is made; a later change to the Principal's mode or to
+    /// the Case's Inspect at does not move it, and a Case made before the
+    /// switch existed reads on (operator, 8 December 2026).
+    /// </summary>
+    public static string? DesktopAssessmentAtCreation(CaseInspectionMode principalMode) =>
+        principalMode == CaseInspectionMode.PhysicalAddress ? "false" : null;
 
     /// <summary>
     /// Whether a switch is on, from the value the Case records for it: the
@@ -922,7 +941,7 @@ public static class CaseReportReadiness
     /// <summary>
     /// The report content switches as persisted, read through
     /// <see cref="CaseReportContentSwitches.IsOn"/>: absent means off for
-    /// the first three and on for the statement.
+    /// the first three and on for the statement and Desktop Assessment.
     /// </summary>
     public static CaseReportContentSwitches ContentOf(CaseAssessmentProjection assessment)
     {
@@ -931,7 +950,8 @@ public static class CaseReportReadiness
             Flag(assessment, AssessmentVocabulary.ReportDiscloseGuideSource),
             Flag(assessment, AssessmentVocabulary.ReportValuationCommentary),
             Flag(assessment, AssessmentVocabulary.ReportIncludeUnrelatedDamage),
-            Flag(assessment, AssessmentVocabulary.ReportIncludeStatementOfTruth));
+            Flag(assessment, AssessmentVocabulary.ReportIncludeStatementOfTruth),
+            Flag(assessment, AssessmentVocabulary.ReportIncludeDesktopAssessment));
     }
 
     /// <summary>

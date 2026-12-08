@@ -1,6 +1,7 @@
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Reports;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -8,8 +9,10 @@ namespace Pegasus.Infrastructure.Persistence;
 /// The assessment values a new Case starts with, written inside the creating
 /// transaction: its Principal's default fee as its agreed fee
 /// (<see cref="PrincipalDefaultFeePolicy"/>), which the Fee pane tags
-/// Principal until staff change it, and a Good pre-incident condition
-/// (<see cref="VehicleConditionDefault"/>), shown untagged.
+/// Principal until staff change it, a Good pre-incident condition
+/// (<see cref="VehicleConditionDefault"/>), shown untagged, and Desktop
+/// Assessment off for a Physical address Principal
+/// (<see cref="CaseReportContentSwitches.DesktopAssessmentAtCreation"/>).
 /// </summary>
 internal static class NewCaseAssessmentDefaults
 {
@@ -42,5 +45,18 @@ internal static class NewCaseAssessmentDefaults
             ActorKind.Automation,
             VehicleConditionDefault.RecorderId,
             now);
+        if (CaseReportContentSwitches.DesktopAssessmentAtCreation(
+                PrincipalInspectionModePolicy.Parse(principal.InspectionMode)) is { } desktopAssessment)
+        {
+            AssessmentFieldWriter.Write(
+                context,
+                caseId,
+                existing: null,
+                AssessmentVocabulary.ReportIncludeDesktopAssessment,
+                desktopAssessment,
+                ActorKind.Automation,
+                CaseReportContentSwitches.DesktopAssessmentDefaultRecorderId,
+                now);
+        }
     }
 }

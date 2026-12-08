@@ -152,11 +152,11 @@ public sealed class CaseReportWordingWebTests
 
     /// <summary>
     /// A Case whose report cannot yet be projected has no wording blocks to
-    /// offer, so Report wording holds its settings' four report switches alone
+    /// offer, so Report wording holds its settings' five report switches alone
     /// (v45 B), and the statement of truth it prints in every state.
     /// </summary>
     [Fact]
-    public async Task ACaseWhoseReportCannotBeProjectedHasTheFourSwitchesAndNoBlocks()
+    public async Task ACaseWhoseReportCannotBeProjectedHasTheFiveSwitchesAndNoBlocks()
     {
         var store = ReadyStore();
         var html = await ReadCaseAsync(
@@ -166,7 +166,8 @@ public sealed class CaseReportWordingWebTests
 
         var report = SectionHtml(html, "report");
         Assert.Contains("data-wording-settings", report, StringComparison.Ordinal);
-        Assert.Equal(4, Regex.Count(report, "class=\"choice is-static\"[^>]*data-wording-toggle="));
+        Assert.Equal(5, Regex.Count(report, "class=\"choice is-static\"[^>]*data-wording-toggle="));
+        Assert.Contains("data-wording-toggle=\"desktop-assessment\"", report, StringComparison.Ordinal);
         Assert.Contains($"data-wording-toggle=\"{ReportWordingComposition.ValuationCommentary}\"", report, StringComparison.Ordinal);
         Assert.Contains($"data-wording-toggle=\"{ReportWordingComposition.UnrelatedDamage}\"", report, StringComparison.Ordinal);
         Assert.Contains("data-wording-toggle=\"guide\"", report, StringComparison.Ordinal);

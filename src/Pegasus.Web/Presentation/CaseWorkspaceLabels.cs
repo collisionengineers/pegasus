@@ -226,7 +226,8 @@ public static class CaseWorkspaceLabels
             [AssessmentVocabulary.ReportValuationCommentary] = "PAV commentary",
             [AssessmentVocabulary.ReportValuationCommentaryText] = "PAV commentary text",
             [AssessmentVocabulary.ReportIncludeUnrelatedDamage] = "Include unrelated damage",
-            [AssessmentVocabulary.ReportIncludeStatementOfTruth] = "Include statement of truth"
+            [AssessmentVocabulary.ReportIncludeStatementOfTruth] = "Include statement of truth",
+            [AssessmentVocabulary.ReportIncludeDesktopAssessment] = "Desktop Assessment"
         };
 
         /// <summary>
@@ -438,8 +439,11 @@ public static class CaseWorkspaceLabels
         public const string ValuationCommentary = "PAV commentary";
         public const string UnrelatedDamage = "Unrelated damage";
 
-        /// <summary>The two switches that are on until turned off.</summary>
+        /// <summary>The switches that are on until turned off.</summary>
         public const string IncludeStatementOfTruth = "Include statement of truth";
+
+        /// <summary>The tick for the report's Desktop Assessment section, named as the section is.</summary>
+        public const string DesktopAssessment = "Desktop Assessment";
         public const string ReviewedRecipients = "Reviewed recipients";
         public const string AddTo = "Add To recipient";
         public const string AddCc = "Add Cc recipient";

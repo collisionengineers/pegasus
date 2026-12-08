@@ -76,6 +76,9 @@ owns the rule.
   named a place (that place stays a suggestion). Staff may change it on the
   Case. What Inspect at does after that is
   [vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)'s.
+- A new Case of a Physical address Principal starts with the report's
+  Desktop Assessment tick off
+  ([reports-and-sending](reports-and-sending.md#report-outcomes-and-content)).
 - A mode change between a draft and its acceptance makes the acceptance a
   version conflict rather than a Case with the wrong mode.
 - For Physical address only, the Principal may hold one default inspection
