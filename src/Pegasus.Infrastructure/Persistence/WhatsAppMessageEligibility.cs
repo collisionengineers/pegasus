@@ -39,7 +39,7 @@ internal static class WhatsAppMessageEligibility
         var ids = JsonSerializer.Serialize(messageIds.Distinct().ToArray());
         var query = context.Set<RetainedWhatsAppMessageEntity>().FromSqlRaw(
             "SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] IN (SELECT value FROM OPENJSON(@ids))",
-            new SqlParameter("ids", SqlDbType.NVarChar, -1) { Value = ids });
+            new SqlParameter("ids", System.Data.SqlDbType.NVarChar, -1) { Value = ids });
         if (!track)
         {
             query = query.AsNoTracking();
