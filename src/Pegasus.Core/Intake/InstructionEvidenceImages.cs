@@ -266,7 +266,8 @@ public static class InstructionEvidenceImages
 public sealed record DownloadIntakeAssetQuery(
     Guid ReceiptId,
     Guid AssetId,
-    ActionActor Actor);
+    ActionActor Actor,
+    long? MaximumContentLength = null);
 
 public interface IDownloadIntakeAsset
 {
@@ -313,6 +314,13 @@ public sealed class DownloadIntakeAsset(
         if (asset is null)
         {
             return null;
+        }
+
+        if (query.MaximumContentLength is { } maximumContentLength
+            && asset.ContentLength > maximumContentLength)
+        {
+            throw new InvalidDataException(
+                $"The retained intake asset exceeds the maximum content size of {maximumContentLength} bytes.");
         }
 
         if (logicalDocumentReader is not null)

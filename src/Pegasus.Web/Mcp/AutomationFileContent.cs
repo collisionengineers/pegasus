@@ -33,10 +33,12 @@ internal sealed record AutomationFileItem(
 /// block and reads a <c>text</c> block; it cannot do anything with a base64
 /// string, and Claude's hosted connector refuses a binary embedded resource.
 /// So a photograph arrives as one JPEG image block re-encoded to the byte
-/// budget, a PDF as its page text, and a small text file as its text. Anything
-/// else, and any file past the custody bound, arrives as metadata plus the
-/// authenticated content URL. The structured result always carries the file's
-/// identity, size and SHA-256, so a scripted caller loses nothing.
+/// budget, single-file PDF downloads return text pages and scanned-page image
+/// blocks, and a small text file returns its text. Other download tools keep
+/// the PDF's page text. Anything else, and any file past the custody bound,
+/// arrives as metadata plus the authenticated content URL. The structured
+/// result always carries the file's identity, size and SHA-256, so a scripted
+/// caller loses nothing.
 /// </summary>
 internal static class AutomationFileContent
 {
@@ -84,9 +86,20 @@ internal static class AutomationFileContent
         ReadOnlyMemory<byte> content,
         int inlineLimit,
         string contentUrl,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? fromPage = null,
+        bool renderScannedPages = false)
     {
         var summary = Summary(fileName, mediaType, contentLength, sha256);
+        if (fromPage is < 1)
+        {
+            throw new McpException("fromPage must be 1 or greater.");
+        }
+        if (fromPage is not null && !IsPdf(mediaType))
+        {
+            throw new McpException("fromPage is only valid for a PDF.");
+        }
+
         if (IsImage(mediaType))
         {
             var rendering = await images.RenderAsync(content, LongestEdge, inlineLimit, cancellationToken);
@@ -108,10 +121,42 @@ internal static class AutomationFileContent
 
         if (IsPdf(mediaType))
         {
-            var extracted = await pdfText.ExtractAsync(content, inlineLimit, cancellationToken);
-            return extracted is null
-                ? Withheld(summary, UnreadablePdfNotice, contentUrl)
-                : PageText(summary + PdfHeaderTail(extracted.PageCount), extracted, inlineLimit);
+            var firstPage = fromPage ?? 1;
+            var extracted = await pdfText.ExtractAsync(
+                content,
+                inlineLimit,
+                cancellationToken,
+                fromPage: firstPage);
+            if (extracted is null)
+            {
+                return Withheld(summary, UnreadablePdfNotice, contentUrl);
+            }
+            if (firstPage > extracted.PageCount)
+            {
+                throw new McpException(
+                    $"fromPage {firstPage} exceeds this PDF's {extracted.PageCount} pages.");
+            }
+            if (renderScannedPages && extracted.Pages.Any(page => page.NeedsOcr))
+            {
+                return await DeliverScannedPdfPagesAsync(
+                    images,
+                    pdfText,
+                    content,
+                    summary,
+                    mediaType,
+                    extracted,
+                    firstPage,
+                    inlineLimit,
+                    contentUrl,
+                    cancellationToken);
+            }
+
+            return PageText(
+                summary + PdfHeaderTail(extracted.PageCount),
+                extracted,
+                inlineLimit,
+                firstPage,
+                renderScannedPages);
         }
 
         if (IsText(mediaType) && contentLength <= inlineLimit)
@@ -155,11 +200,19 @@ internal static class AutomationFileContent
     }
 
     /// <summary>The page-text answer for a PDF or a rendering, with the cut-off notice when pages were left out.</summary>
-    private static AutomationFileDelivery PageText(string header, PdfTextExtraction extracted, int inlineLimit)
+    private static AutomationFileDelivery PageText(
+        string header,
+        PdfTextExtraction extracted,
+        int inlineLimit,
+        int fromPage = 1,
+        bool continuation = false)
     {
         var blocks = PdfBlocks(header, extracted);
-        var notice = extracted.Pages.Count < extracted.PageCount
-            ? $"Only {extracted.Pages.Count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} characters; raise maxInlineBytes or fetch contentUrl."
+        var nextPage = extracted.Pages.Count == 0 ? fromPage : extracted.Pages[^1].Number + 1;
+        var notice = nextPage <= extracted.PageCount
+            ? continuation
+                ? ContinuationNotice(nextPage)
+                : $"Only {extracted.Pages.Count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} characters; raise maxInlineBytes or fetch contentUrl."
             : null;
         if (notice is not null)
         {
@@ -168,10 +221,157 @@ internal static class AutomationFileContent
         return new AutomationFileDelivery(true, notice, blocks);
     }
 
+    private static async Task<AutomationFileDelivery> DeliverScannedPdfPagesAsync(
+        IRenderImageForDelivery images,
+        IExtractPdfPageText pdfText,
+        ReadOnlyMemory<byte> content,
+        string summary,
+        string mediaType,
+        PdfTextExtraction extracted,
+        int fromPage,
+        int inlineLimit,
+        string contentUrl,
+        CancellationToken cancellationToken)
+    {
+        var headerTail = PdfHeaderTail(extracted.PageCount, hasScannedPages: true);
+        var header = summary + headerTail;
+        var blocks = new List<ContentBlock> { new TextContentBlock { Text = header } };
+        var charged = Encoding.UTF8.GetByteCount(header);
+        var nextPage = (int?)null;
+
+        foreach (var page in extracted.Pages)
+        {
+            var heading = PageHeading(page, extracted.PageCount);
+            var text = heading + page.Text;
+            var textBytes = Encoding.UTF8.GetByteCount(text);
+            var hasMorePages = page.Number < extracted.PageCount;
+            var followingPageNoticeBytes = hasMorePages
+                ? Encoding.UTF8.GetByteCount(ContinuationNotice(page.Number + 1))
+                : 0;
+            var reservedNoticeBytes = followingPageNoticeBytes;
+
+            if (page.NeedsOcr)
+            {
+                var imageBudget = inlineLimit - charged - textBytes - reservedNoticeBytes;
+                var maximumImageBytes = EncodedImageByteBound(imageBudget);
+                if (maximumImageBytes >= images.MinimumBytes)
+                {
+                    ReadOnlyMemory<byte>? raster = null;
+                    try
+                    {
+                        raster = await pdfText.RenderPageAsync(
+                            content,
+                            page.Number,
+                            LongestEdge,
+                            cancellationToken);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception)
+                    {
+                        // A page PDFium cannot draw keeps the page's text line.
+                    }
+
+                    if (raster is { IsEmpty: false } renderedPage)
+                    {
+                        DeliveryImageRendering? imageRendering = null;
+                        try
+                        {
+                            imageRendering = await images.RenderAsync(
+                                renderedPage,
+                                LongestEdge,
+                                maximumImageBytes,
+                                cancellationToken);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (Exception)
+                        {
+                            // A page that cannot be re-encoded keeps the page's text line.
+                        }
+
+                        if (imageRendering?.Image is { } image)
+                        {
+                            var imageBytes = Base64Length(image.Content.Length);
+                            if (charged + textBytes + imageBytes + reservedNoticeBytes > inlineLimit)
+                            {
+                                nextPage = page.Number;
+                                break;
+                            }
+                            blocks.Add(new TextContentBlock { Text = text });
+                            blocks.Add(ImageContentBlock.FromBytes(image.Content, image.MediaType));
+                            charged += textBytes + imageBytes;
+                            continue;
+                        }
+                        if (imageRendering?.Refusal == DeliveryImageRefusal.NoQualityFits)
+                        {
+                            nextPage = page.Number;
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    nextPage = page.Number;
+                    break;
+                }
+            }
+
+            if (charged + textBytes + reservedNoticeBytes > inlineLimit)
+            {
+                nextPage = page.Number;
+                break;
+            }
+
+            blocks.Add(new TextContentBlock { Text = text });
+            charged += textBytes;
+        }
+
+        if (nextPage is null
+            && (extracted.Pages.Count == 0
+                ? fromPage <= extracted.PageCount
+                : extracted.Pages[^1].Number < extracted.PageCount))
+        {
+            nextPage = extracted.Pages.Count == 0
+                ? fromPage
+                : extracted.Pages[^1].Number + 1;
+        }
+        var notice = nextPage is { } firstOmitted
+            ? ContinuationNotice(firstOmitted)
+            : null;
+        if (charged + (notice is null ? 0 : Encoding.UTF8.GetByteCount(notice)) > inlineLimit)
+        {
+            var withheldNotice = InlineLimitNotice(
+                content.Length,
+                mediaType,
+                inlineLimit);
+            return Withheld(summary, withheldNotice, contentUrl);
+        }
+        if (notice is not null)
+        {
+            blocks.Add(new TextContentBlock { Text = notice });
+        }
+
+        return new AutomationFileDelivery(true, notice, blocks);
+    }
+
+    private static int EncodedImageByteBound(int availableBytes) =>
+        availableBytes < 4 ? 0 : availableBytes / 4 * 3;
+
+    private static string ContinuationNotice(int nextPage) =>
+        $"Pages from {nextPage} were not included; call again with fromPage={nextPage}. Fetch contentUrl with this bearer token.";
+
     /// <summary>
     /// The notice a download uses when the bytes are not handed back inline.
     /// </summary>
-    public static string InlineLimitNotice(long contentLength, string mediaType, int inlineLimit) =>
+    public static string InlineLimitNotice(
+        long contentLength,
+        string mediaType,
+        int inlineLimit) =>
         $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; fetch contentUrl with this bearer token.";
 
     /// <summary>The reason a batch item that does not fit whole in what remains is withheld.</summary>
@@ -546,8 +746,12 @@ internal static class AutomationFileContent
             : $" Shown at {width}x{height}.";
 
     /// <summary>What follows the summary in a PDF's header block.</summary>
-    private static string PdfHeaderTail(int pageCount) =>
-        $" {pageCount} page(s); text follows per page. The PDF itself is at contentUrl.";
+    private static string PdfHeaderTail(
+        int pageCount,
+        bool hasScannedPages = false) =>
+        hasScannedPages
+            ? $" {pageCount} page(s); page text and scanned page pictures follow. The PDF itself is at contentUrl."
+            : $" {pageCount} page(s); text follows per page. The PDF itself is at contentUrl.";
 
     /// <summary>What follows the summary in a Word document's header block.</summary>
     private static string WordHeaderTail(int pageCount) =>
@@ -556,8 +760,15 @@ internal static class AutomationFileContent
     /// <summary>The length of <paramref name="bytes"/> bytes as base64 text.</summary>
     private static int Base64Length(int bytes) => (bytes + 2) / 3 * 4;
 
-    private static AutomationFileDelivery Withheld(string summary, string notice, string contentUrl) =>
-        new(false, notice, [new TextContentBlock { Text = summary + WithheldTail(notice, contentUrl) }]);
+    private static AutomationFileDelivery Withheld(
+        string summary,
+        string notice,
+        string contentUrl) =>
+        new(false, notice,
+        [new TextContentBlock
+        {
+            Text = summary + WithheldTail(notice, contentUrl)
+        }]);
 
     /// <summary>What follows the summary in a metadata-only line: the reason and where the bytes are.</summary>
     private static string WithheldTail(string notice, string contentUrl) =>
@@ -566,7 +777,7 @@ internal static class AutomationFileContent
     private static string Summary(string fileName, string mediaType, long contentLength, string sha256) =>
         $"{fileName} ({mediaType}, {contentLength} bytes, SHA-256 {sha256}).";
 
-    private static bool IsPdf(string mediaType) =>
+    public static bool IsPdf(string mediaType) =>
         string.Equals(mediaType, "application/pdf", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsText(string mediaType) =>

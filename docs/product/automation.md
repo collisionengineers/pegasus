@@ -334,13 +334,21 @@ content is read. A download returns native MCP content:
 | File | Returned as |
 | --- | --- |
 | Image (not SVG) | One JPEG block, EXIF orientation applied, longest edge at most 1568 px, at the best quality that fits |
-| PDF | Page text, one block per page, naming a page that needs OCR and one cut at the budget |
+| PDF (single `pegasus_document_download`) | Text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; text, headings, notices and the base64 image data count toward `maxInlineBytes` |
+| PDF (batch `pegasus_document_download_batch`) | Page text, one block per page, naming a page that needs OCR; the whole file fits or is withheld |
+| PDF (other single download tools) | Page text, one block per page, naming a page that needs OCR |
 | Word (.doc, .docx), single download only | Page text of the PDF rendering staff view; "call again" while it is being made |
 | Text that fits | Its text |
 | Anything else, over 10 MiB, no quality fits, or an unreadable PDF | Metadata only |
 
 - The budget, `maxInlineBytes`, is 100 KiB by default and 10 MiB at most,
   charged at the encoded size of what is sent.
+- `pegasus_document_download` takes optional `fromPage`, a 1-based page
+  number. Omit it to start at page 1. A page cut short by the budget is named
+  in one line with the next page number to pass and the `contentUrl` fallback.
+  `fromPage` on a non-PDF, below 1, or beyond the PDF's page count is refused;
+  the last refusal names that count. Batch downloads take no `fromPage` and
+  keep their whole-file rule.
 - A batch takes 1 to 25 exact document versions and fails closed before
   reading bytes if any item is invalid, duplicated, unconfirmed or removed.
   Items are charged in request order; a whole file fits or is withheld with
@@ -359,6 +367,21 @@ content is read. A download returns native MCP content:
   signed links and no fetching of arbitrary URLs.
 
 **Large documents** are staged in parts.
+
+`pegasus_document_add` takes exactly one content source: `contentBase64`,
+`uploadId`, or `intakeReceiptId` together with `intakeAssetId`. The intake
+source is read by receipt and asset id, with the Intake scope in addition to
+the Documents scope. The asset's recorded length is checked against the
+10 MiB document limit before its bytes are read, then its length and SHA-256
+are verified before custody. A missing pair, a mixed source, an unknown
+receipt or asset, missing bytes, an integrity mismatch or an oversized asset
+is refused. The caller still supplies the destination file name, media type
+and role; the Image role's JPEG/PNG rule and completion of the Case's images
+still apply. Adding identical bytes under a new operation key and the default
+source identity creates another document just as `contentBase64` does; there
+is no hash-only deduplication. Pegasus files
+attachments on a linked message's Case itself, so this source is for an intake
+asset that is not already on the Case.
 
 1. `pegasus_upload_begin` declares the size (1 byte to 10 MiB) and SHA-256
    under an operation key and returns an `uploadId`; the same declaration

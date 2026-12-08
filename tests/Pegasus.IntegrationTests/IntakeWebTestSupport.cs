@@ -1242,6 +1242,20 @@ internal static class IntakeTestEvidence
         return builder.Build();
     }
 
+    /// <summary>A multi-page PDF with one readable line on each page.</summary>
+    public static byte[] CreateMultiPagePdf(params string[] pages)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(pages.Length);
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        foreach (var text in pages)
+        {
+            var page = builder.AddPage(PageSize.A4);
+            page.AddText(text, 10, new PdfPoint(36, 780), font);
+        }
+        return builder.Build();
+    }
+
     /// <summary>
     /// A PDF of vehicle photographs and nothing else — no text, no plate to
     /// read: the operator's own case (26 September 2026). Each photograph is

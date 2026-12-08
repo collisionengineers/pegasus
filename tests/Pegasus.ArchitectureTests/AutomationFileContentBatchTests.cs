@@ -791,7 +791,8 @@ public sealed class AutomationFileContentBatchTests
             ReadOnlyMemory<byte> content,
             int maximumCharacters,
             CancellationToken cancellationToken,
-            Func<string, bool>? stopAfterPage = null)
+            Func<string, bool>? stopAfterPage = null,
+            int fromPage = 1)
         {
             var fileName = Encoding.UTF8.GetString(content.Span);
             Calls.Add((fileName, maximumCharacters));
@@ -802,7 +803,7 @@ public sealed class AutomationFileContentBatchTests
 
             var read = new List<PdfPageText>();
             var remaining = maximumCharacters;
-            for (var number = 1; number <= pages.Length && remaining > 0; number++)
+            for (var number = fromPage; number <= pages.Length && remaining > 0; number++)
             {
                 var text = pages[number - 1];
                 var truncated = text.Length > remaining;
@@ -816,5 +817,12 @@ public sealed class AutomationFileContentBatchTests
 
             return Task.FromResult<PdfTextExtraction?>(new PdfTextExtraction(pages.Length, read));
         }
+
+        public Task<ReadOnlyMemory<byte>?> RenderPageAsync(
+            ReadOnlyMemory<byte> content,
+            int pageNumber,
+            int longestEdge,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<ReadOnlyMemory<byte>?>(null);
     }
 }

@@ -85,6 +85,10 @@ internal static class AutomationMcpErrors
                     + $"{exception.CaseVersion}; the Case is still held, ask again later."
             });
         }
+        catch (IntakeArtifactIntegrityException exception)
+        {
+            throw new McpException(exception.Message);
+        }
         catch (EditScopeRequestRefusedException exception)
         {
             throw new McpException(exception.Refusal switch

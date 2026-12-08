@@ -229,6 +229,49 @@ public sealed class AutomationMcpIngressTests
         Assert.True(properties.TryGetProperty("inspectionDate", out _));
         Assert.False(properties.TryGetProperty("instructionDate", out _));
 
+        var documentAdd = toolsDocument.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_add");
+        var documentAddSchema = documentAdd.GetProperty("inputSchema");
+        var documentAddProperties = documentAddSchema.GetProperty("properties");
+        Assert.True(documentAddProperties.TryGetProperty("intakeReceiptId", out _));
+        Assert.True(documentAddProperties.TryGetProperty("intakeAssetId", out _));
+        var documentAddRequired = documentAddSchema.TryGetProperty("required", out var documentAddRequiredElement)
+            ? documentAddRequiredElement.EnumerateArray().Select(item => item.GetString()).ToArray()
+            : [];
+        Assert.DoesNotContain("intakeReceiptId", documentAddRequired);
+        Assert.DoesNotContain("intakeAssetId", documentAddRequired);
+
+        var documentDownload = toolsDocument.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_download");
+        var documentDownloadSchema = documentDownload.GetProperty("inputSchema");
+        Assert.True(documentDownloadSchema.GetProperty("properties").TryGetProperty("fromPage", out _));
+        var documentDownloadRequired = documentDownloadSchema.TryGetProperty("required", out var downloadRequiredElement)
+            ? downloadRequiredElement.EnumerateArray().Select(item => item.GetString()).ToArray()
+            : [];
+        Assert.DoesNotContain("fromPage", documentDownloadRequired);
+
+        var whatsappDownload = toolsDocument.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "pegasus_whatsapp_media_download");
+        var whatsappDownloadSchema = whatsappDownload.GetProperty("inputSchema");
+        Assert.False(whatsappDownloadSchema.GetProperty("properties").TryGetProperty("fromPage", out _));
+
+        var batchDownload = toolsDocument.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "pegasus_document_download_batch");
+        Assert.False(batchDownload.GetProperty("inputSchema").GetProperty("properties")
+            .TryGetProperty("fromPage", out _));
+
         // A one-off Case for a private customer names no Principal, so
         // the Principal code is no longer required and the one-off takes its
         // own two arguments.
