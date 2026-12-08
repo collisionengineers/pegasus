@@ -558,8 +558,9 @@ function Get-AzdEnvironmentHash {
 function Get-RetainedAzdEnvironmentHash {
     # The hash the previous release retained beside its artifacts; null when
     # no release has retained one yet. Folders are release-<version>-<sha8>
-    # from 1.0.0 and release-<n>-<sha8> before it; the newest Semantic
-    # Version comes first, then the highest counter.
+    # with the release labels in operations history (including the same-commit
+    # renumbering); pre-SemVer counters keep release-<n>-<sha8>. Semantic
+    # labels sort numerically before the highest counter.
     $retained = @(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot 'artifacts/releases') -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match '^release-(\d+\.\d+\.\d+|\d+)-[0-9a-f]{8}$' } |
         Sort-Object -Descending -Property @{ Expression = { ($_.Name -split '-')[1].Contains('.') } }, @{ Expression = {
