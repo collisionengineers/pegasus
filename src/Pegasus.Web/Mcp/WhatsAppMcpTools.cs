@@ -196,7 +196,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Compares retained message observations in a common first-receipt window. Media PUT counts and bytes cover all retained observations, including retries.")]
+    [Description("Compares items first observed by the selected readers in the common window. Media PUT counts and bytes cover all retained observations, including retries.")]
     public Task<WhatsAppReaderComparison> CompareReadersAsync(
         DateTimeOffset fromUtc,
         DateTimeOffset untilUtc,
