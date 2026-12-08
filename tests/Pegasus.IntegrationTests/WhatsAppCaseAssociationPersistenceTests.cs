@@ -406,7 +406,8 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
             Message("standing", At.AddMinutes(7), "standing"),
             Message("stale", At.AddMinutes(8), "stale"),
             Hidden("hidden", At.AddMinutes(9), "hidden"),
-            Message("oncase", At.AddMinutes(10), "on the Case already"));
+            Message("oncase", At.AddMinutes(10), "on the Case already"),
+            Message("triage-target", At.AddMinutes(11), "for the Triage"));
         await database.ExecuteAsync(
             $"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{HiddenChatJid}'");
         var association = new EfWhatsAppCaseAssociationStore(Factory(database));
@@ -479,6 +480,36 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
                     ExpectedVersions: new Dictionary<Guid, long> { [ids[7]] = 1 }),
                 CancellationToken.None)));
         AssertCounts((1, 0), await link.ExecuteAsync(new(Staff, ended, [ids[7]], null, "staff-ended"), CancellationToken.None));
+
+        // A Triage Case, with no workflow, still takes the guarded link; a Case with neither is refused as not linkable.
+        var triageCase = await SeedCaseAsync(database, 65, linkable: false);
+        var noWorkflow = await SeedCaseAsync(database, 66, linkable: false);
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Triage.Add(new TriageEntity
+            {
+                CaseId = triageCase,
+                NormalizedVehicleRegistration = "AB12CDE",
+                State = "open",
+                CreatedAtUtc = At,
+                CreationOperationKey = $"triage:{triageCase:N}",
+                Version = 0,
+                ConcurrencyToken = Guid.NewGuid()
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var triageTarget = await MessageIdAsync(database, "triage-target");
+        AssertCounts((1, 0), await link.ExecuteAsync(
+            new(Staff, triageCase, [triageTarget], null, "eligible-1d", EligibleOnly: true,
+                ExpectedVersions: new Dictionary<Guid, long> { [triageTarget] = 1 }),
+            CancellationToken.None));
+        Assert.Equal(
+            WhatsAppCaseLinkError.CaseNotLinkable,
+            await ErrorAsync(() => link.ExecuteAsync(
+                new(Staff, noWorkflow, [triageTarget], null, "eligible-1e", EligibleOnly: true,
+                    ExpectedVersions = new Dictionary<Guid, long> { [triageTarget] = 1 }),
+                CancellationToken.None)));
     }
 
     [Fact]

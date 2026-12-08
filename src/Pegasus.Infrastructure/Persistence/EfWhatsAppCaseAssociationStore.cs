@@ -278,21 +278,23 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
 
-        if (!(await LinkableCaseIdsAsync(context, [request.CaseId], cancellationToken)).Contains(request.CaseId))
+        if (request.EligibleOnly)
+        {
+            // A caller acting only on what it read links to an open Case only,
+            // and reads which under the Case's own lock, held to the end of the
+            // write: its workflow row, or the Triage row a Case without one
+            // stands by. An archived Case, one that has ended (cancelled,
+            // rejected, created in error, its source e-mail unlinked), or no
+            // workflow and no Triage row, takes none; the state cannot change
+            // between this read and the link's commit.
+            await RequireOpenCaseForGuardedLinkAsync(context, request.CaseId, cancellationToken);
+        }
+        else if (!(await LinkableCaseIdsAsync(context, [request.CaseId], cancellationToken)).Contains(request.CaseId))
         {
             throw new WhatsAppCaseLinkException(
                 await context.Cases.AnyAsync(item => item.Id == request.CaseId, cancellationToken)
                     ? WhatsAppCaseLinkError.CaseNotLinkable
                     : WhatsAppCaseLinkError.CaseNotFound);
-        }
-
-        // A caller acting only on what it read links to an open Case only: one
-        // that has ended (cancelled, rejected, created in error, its source
-        // e-mail unlinked) takes none from it, as an archived one takes none
-        // from anyone. Staff keep linking as they do.
-        if (request.EligibleOnly && await IsEndedAsync(context, request.CaseId, cancellationToken))
-        {
-            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.CaseNotLinkable);
         }
 
         var messageIds = request.MessageIds.ToArray();
@@ -500,19 +502,42 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .ToArrayAsync(cancellationToken);
 
     /// <summary>
-    /// Whether the Case's workflow has ended without being archived: a
-    /// cancelled, rejected, created-in-error or source-unlinked Case. A
-    /// Triage Case, with no workflow, has not.
+    /// The guarded link's Case, read under locks held to the commit: the
+    /// workflow row (<c>UPDLOCK, HOLDLOCK</c>, the Case's own lock as the
+    /// other Case stores take it), else the Triage row the same way.
     /// </summary>
-    private static async Task<bool> IsEndedAsync(PegasusDbContext context, Guid caseId, CancellationToken cancellationToken)
+    private static async Task RequireOpenCaseForGuardedLinkAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        CancellationToken cancellationToken)
     {
-        var state = await context.CaseWorkflows.AsNoTracking()
-            .Where(item => item.CaseId == caseId && item.ArchivedAtUtc == null)
-            .Select(item => item.State)
+        static WhatsAppCaseLinkException Refused(bool exists) =>
+            new(exists ? WhatsAppCaseLinkError.CaseNotLinkable : WhatsAppCaseLinkError.CaseNotFound);
+
+        var workflow = await context.CaseWorkflows
+            .FromSqlInterpolated($"SELECT * FROM [CaseWorkflows] WITH (UPDLOCK, HOLDLOCK) WHERE [CaseId] = {caseId}")
+            .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
-        return state is not null
-            && Enum.TryParse<CaseLifecycleState>(state, out var lifecycle)
-            && CaseLifecycleRules.IsTerminal(lifecycle);
+        if (workflow is not null)
+        {
+            if (workflow.ArchivedAtUtc is not null
+                || (Enum.TryParse<CaseLifecycleState>(workflow.State, out var lifecycle) && CaseLifecycleRules.IsTerminal(lifecycle)))
+            {
+                throw Refused(exists: true);
+            }
+
+            return;
+        }
+
+        // No workflow: a Triage Case, or no Case at all. The Triage row is held the same way.
+        var triage = await context.Triage
+            .FromSqlInterpolated($"SELECT * FROM [Triage] WITH (UPDLOCK, HOLDLOCK) WHERE [CaseId] = {caseId}")
+            .AsNoTracking()
+            .AnyAsync(cancellationToken);
+        if (!triage)
+        {
+            throw Refused(exists: await context.Cases.AsNoTracking().AnyAsync(item => item.Id == caseId, cancellationToken));
+        }
     }
 
     /// <summary>
