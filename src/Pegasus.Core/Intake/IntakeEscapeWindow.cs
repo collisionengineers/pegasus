@@ -4,8 +4,10 @@ namespace Pegasus.Core.Intake;
 /// The intake escape window: how long a grouped-image receipt may sit pending
 /// before the sweep registers its group Unidentified, how long a manual
 /// upload's matched Cases wait for a staff destination before the images
-/// register, and how long after a pipeline association its filing is
-/// still replayed. This is the one rule that decides when it closes.
+/// register, how long after a pipeline association its filing is
+/// still replayed, and how long the pairing timer retries a Vehicle images
+/// record from a WhatsApp chat whose Principal it cannot yet read. This is
+/// the one rule that decides when it closes.
 /// For a group (<see cref="HasClosed"/>) it is judged on the store's clock,
 /// the SQL server's (<c>SYSUTCDATETIME()</c> in the query that read the
 /// group), not the process clock, and the group's stored receipt time is its
