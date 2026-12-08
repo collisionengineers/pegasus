@@ -219,6 +219,19 @@ public sealed class InspectionAddressChoicesPersistenceTests
             context.Add(new CaseDataFieldEntity
             {
                 WorkId = caseId,
+                FieldName = CaseDataFieldNames.ClaimSourceVersion,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Integer,
+                Value = "0",
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "mail-source",
+                SourceLabel = "Mail",
+                PolicyKey = "test",
+                PolicyVersion = 1
+            });
+            context.Add(new CaseDataFieldEntity
+            {
+                WorkId = caseId,
                 FieldName = CaseDataFieldNames.ClaimSourceName,
                 ValueKind = CaseDataCodes.Fact,
                 ValueType = CaseDataCodes.Text,
