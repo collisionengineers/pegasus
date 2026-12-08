@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
@@ -84,12 +86,21 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
     public const int MaximumOperationKeyLength = LinkWhatsAppMessagesToCase.MaximumOperationKeyLength;
 
     /// <summary>
-    /// Each filing's key is made from the message's id alone, so it fits the
-    /// sixty characters an action allows whatever the request's key, and a
-    /// retry, or a later request for the same message, finds the document
-    /// already made and adds nothing.
+    /// Each filing's key is made from the Case and the message together: the
+    /// first thirty-two characters of the SHA-256 of their ids, as the stores
+    /// hash an operation key, so it fits the sixty characters an action allows
+    /// whatever the request's key, is the same on every retry, and differs for
+    /// the same message on another Case. A retry, or a later request for the
+    /// same message on the same Case, finds the document already made and adds
+    /// nothing. The Case is part of it because an image's add writes a Case
+    /// history row under a key derived from the add's key, and a Case
+    /// history's operation keys are unique across every Case.
     /// </summary>
-    public static string FileOperationKey(Guid messageId) => $"whatsapp-file:{messageId:N}";
+    public static string FileOperationKey(Guid caseId, Guid messageId)
+    {
+        var material = $"{caseId:N}:{messageId:N}";
+        return $"whatsapp-file:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(material)))[..32]}";
+    }
 
     public async Task<WhatsAppLinkAndFileResult> ExecuteAsync(
         WhatsAppLinkAndFileRequest request,
@@ -193,7 +204,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                         request.CaseId,
                         messageId,
                         target,
-                        FileOperationKey(messageId),
+                        FileOperationKey(request.CaseId, messageId),
                         version,
                         token),
                     cancellationToken);

@@ -1454,7 +1454,7 @@ public sealed class WhatsAppPagesWebTests
             Assert.Equal(2, occurrences.Count);
             Assert.Equal(
                 new[] { keptId, secondId }
-                    .Select(id => LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(id) + DocumentKeySuffix)
+                    .Select(id => LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(inspectionId, id) + DocumentKeySuffix)
                     .Order(StringComparer.Ordinal).ToArray(),
                 occurrences.Select(item => item.OperationKey).Order(StringComparer.Ordinal).ToArray());
             var links = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
@@ -1525,15 +1525,20 @@ public sealed class WhatsAppPagesWebTests
             Assert.Equal(WhatsAppReadyFileState.Filed, filed.State);
         }
 
-        // One key for the message, one occurrence on each Case: the key is unique by Case, and history has a row for each filing.
-        var key = LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(keptId);
+        // The message's key is the Case's and the message's: one occurrence on each Case under its own key, the
+        // document keys distinct, and a filing history row and an image-completion history row for each. (A key made
+        // from the message alone collided on CaseHistory's operation key, unique across every Case.)
+        var firstKey = LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(firstId, keptId);
+        var secondKey = LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(secondId, keptId);
+        Assert.NotEqual(firstKey, secondKey);
         await using var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         var occurrences = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
-            .Where(item => item.OperationKey == key + DocumentKeySuffix)
+            .Where(item => item.SourceOccurrenceIdentity == $"whatsapp:{keptId:N}")
             .ToListAsync();
         Assert.Equal(2, occurrences.Count);
-        Assert.Equal(2, occurrences.Select(item => item.CaseId).Distinct().Count());
-        Assert.All(occurrences, occurrence => Assert.Equal($"whatsapp:{keptId:N}", occurrence.SourceOccurrenceIdentity));
+        Assert.Equal(
+            new[] { (firstId, firstKey), (secondId, secondKey) }.Select(item => (item.Item1, item.Item2 + DocumentKeySuffix)).Order().ToArray(),
+            occurrences.Select(item => (item.CaseId, item.OperationKey)).Order().ToArray());
         var messageLinks = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
             .Where(item => item.MessageId == keptId && item.UnlinkedAtUtc == null)
             .ToListAsync();
@@ -1541,9 +1546,16 @@ public sealed class WhatsAppPagesWebTests
             occurrences.Select(item => (item.CaseId, item.Id)).Order().ToArray(),
             messageLinks.Select(item => (item.CaseId, item.PromotedCaseDocumentId!.Value)).Order().ToArray());
         var history = await context.Set<ActionHistoryEntity>().AsNoTracking()
-            .Where(item => item.EventKind == "whatsapp_media_filed" && item.CorrelationId == key)
+            .Where(item => item.EventKind == "whatsapp_media_filed" && (item.CorrelationId == firstKey || item.CorrelationId == secondKey))
             .ToListAsync();
         Assert.Equal(2, history.Count);
+        Assert.Equal(2, history.Select(item => item.CorrelationId).Distinct().Count());
+        var completions = await context.Set<CaseHistoryEntity>().AsNoTracking()
+            .Where(item => item.EventType == "case_images_completed_from_added_image" && (item.CaseId == firstId || item.CaseId == secondId))
+            .ToListAsync();
+        Assert.Equal(2, completions.Count);
+        Assert.Equal(2, completions.Select(item => item.CaseId).Distinct().Count());
+        Assert.Equal(2, completions.Select(item => item.OperationKey).Distinct().Count());
     }
 
     private static WebApplicationFactory<Program> ConfiguredPagesFactory(IntakeWebApplicationFactory factory) =>

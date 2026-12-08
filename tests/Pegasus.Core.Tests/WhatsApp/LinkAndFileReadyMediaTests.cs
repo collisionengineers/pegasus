@@ -29,6 +29,18 @@ public sealed class LinkAndFileReadyMediaTests
     private static ActionActor Staff() => ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
     [Fact]
+    public void TheFilingKeyIsTheSameOnEveryRetryAndDiffersForTheSameMessageOnAnotherCase()
+    {
+        var key = LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(CaseId, Pdf);
+
+        Assert.StartsWith("whatsapp-file:", key, StringComparison.Ordinal);
+        Assert.InRange(key.Length, 1, LinkWhatsAppMessagesToCase.MaximumOperationKeyLength);
+        Assert.Equal(key, LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(CaseId, Pdf));
+        Assert.NotEqual(key, LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Guid.NewGuid(), Pdf));
+        Assert.NotEqual(key, LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(CaseId, Guid.NewGuid()));
+    }
+
+    [Fact]
     public async Task ReadyFilesAreFiledOnceEachUnderStableKeysAndAStaffLeaseIsClaimedAgainBetweenTheWrites()
     {
         var h = new Harness(versionAfterFirstWrite: 8);
@@ -63,13 +75,12 @@ public sealed class LinkAndFileReadyMediaTests
                 Assert.Null(none.CaseDocumentId);
             });
 
-        // Each filing's key is the message's own, within the sixty characters an action allows; the document add
-        // FileWhatsAppMediaToCase makes under it carries the key with the suffix it gives every add.
+        // Each filing's key is the Case's and the message's own, within the sixty characters an action allows; the
+        // document add FileWhatsAppMediaToCase makes under it carries the key with the suffix it gives every add.
         Assert.Equal(
-            [LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Pdf) + "-document", LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Photo) + "-document"],
+            [LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(CaseId, Pdf) + "-document", LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(CaseId, Photo) + "-document"],
             h.Add.Commands.Select(command => command.OperationKey).ToArray());
-        Assert.InRange(LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Pdf).Length, 1, LinkWhatsAppMessagesToCase.MaximumOperationKeyLength);
-        Assert.Equal(LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Pdf), h.Links.FiledKeys[0]);
+        Assert.Equal(LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(CaseId, Pdf), h.Links.FiledKeys[0]);
 
         // The first write carries the page's version and lease; the second the version read again and a lease claimed again.
         Assert.Equal(7, h.Add.Commands[0].ExpectedCaseVersion);
