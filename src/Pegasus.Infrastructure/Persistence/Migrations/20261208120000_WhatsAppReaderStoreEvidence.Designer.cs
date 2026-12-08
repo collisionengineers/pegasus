@@ -7850,7 +7850,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("OriginalRetainedMessageId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("PayloadJson")
+                    b.Property<string>("PayloadHash")
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("nchar(64)")
