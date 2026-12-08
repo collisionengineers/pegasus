@@ -213,22 +213,24 @@ public sealed class LinkAndFileReadyMediaTests
         var textOnly = new Guid("00000000-0000-0000-0000-000000000203");
         var revoked = new Guid("00000000-0000-0000-0000-000000000204");
         var video = new Guid("00000000-0000-0000-0000-000000000205");
-        var sticker = new Guid("00000000-0000-0000-0000-000000000206");
-        var oversized = new Guid("00000000-0000-0000-0000-000000000207");
-        var parameterizedMime = new Guid("00000000-0000-0000-0000-000000000208");
+        var audio = new Guid("00000000-0000-0000-0000-000000000206");
+        var sticker = new Guid("00000000-0000-0000-0000-000000000207");
+        var oversized = new Guid("00000000-0000-0000-0000-000000000208");
+        var parameterizedMime = new Guid("00000000-0000-0000-0000-000000000209");
 
         var h = new Harness(versionAfterFirstWrite: 8);
-        h.Hold(waitingUpload, "image/jpeg", null, cachedOnOfficePc: true);
-        h.Hold(notOnOfficePc, "application/pdf", null, messageType: "document", cachedOnOfficePc: false);
+        h.Hold(waitingUpload, "image/jpeg", null, fileName: "waiting.jpg", cachedOnOfficePc: true);
+        h.Hold(notOnOfficePc, "application/pdf", null, messageType: "document", fileName: "MA59BDY_osf.pdf", cachedOnOfficePc: false);
         h.HoldText(textOnly);
-        h.Hold(revoked, "image/jpeg", "blob-revoked", cachedOnOfficePc: true, revoked: true);
-        h.Hold(video, "video/mp4", null, messageType: "video", cachedOnOfficePc: false);
+        h.Hold(revoked, "image/jpeg", "blob-revoked", fileName: "deleted.jpg", cachedOnOfficePc: true, revoked: true);
+        h.Hold(video, "video/mp4", null, messageType: "video", fileName: "clip.mp4", cachedOnOfficePc: false);
+        h.Hold(audio, "audio/ogg", null, messageType: "ptt", fileName: "voice.ogg", cachedOnOfficePc: false);
         h.Hold(sticker, "image/webp", null, messageType: "sticker", cachedOnOfficePc: true);
-        h.Hold(oversized, "application/pdf", null, messageType: "document", fileSize: StageWhatsAppMedia.MaximumBytes + 1, cachedOnOfficePc: true);
-        h.Hold(parameterizedMime, "application/pdf; x=1", null, messageType: "document", cachedOnOfficePc: true);
+        h.Hold(oversized, "application/pdf", null, messageType: "document", fileName: "huge.pdf", fileSize: StageWhatsAppMedia.MaximumBytes + 1, cachedOnOfficePc: true);
+        h.Hold(parameterizedMime, "application/pdf; x=1", null, messageType: "document", fileName: "param.pdf", cachedOnOfficePc: true);
 
         var result = await h.UseCase.ExecuteAsync(
-            new(Staff(), CaseId, [waitingUpload, notOnOfficePc, textOnly, revoked, video, sticker, oversized, parameterizedMime], null, "link-file-wait-1", 7, Token),
+            new(Staff(), CaseId, [waitingUpload, notOnOfficePc, textOnly, revoked, video, audio, sticker, oversized, parameterizedMime], null, "link-file-wait-1", 7, Token),
             CancellationToken.None);
 
         Assert.Equal(WhatsAppFilingStop.None, result.Stop);
@@ -238,12 +240,15 @@ public sealed class LinkAndFileReadyMediaTests
                 WhatsAppReadyFileState.NotOnOfficePc,
                 WhatsAppReadyFileState.NoReadyFile,
                 WhatsAppReadyFileState.NoReadyFile,
+                WhatsAppReadyFileState.NotCollectedVideo,
+                WhatsAppReadyFileState.NotCollectedAudio,
                 WhatsAppReadyFileState.NoReadyFile,
-                WhatsAppReadyFileState.NoReadyFile,
-                WhatsAppReadyFileState.NoReadyFile,
-                WhatsAppReadyFileState.NoReadyFile
+                WhatsAppReadyFileState.NotCollected,
+                WhatsAppReadyFileState.NotCollected
             ],
             result.Files.Select(file => file.State).ToArray());
+        Assert.Equal("MA59BDY_osf.pdf", result.Files[1].FileName);
+        Assert.Equal("clip.mp4", result.Files[4].FileName);
         // Only collectible media awaiting bytes count as waiting; text-only, revoked and uncollectible do not inflate the count.
         Assert.Equal(2, result.Files.Count(file => file.IsWaitingForMedia));
         Assert.Empty(h.Add.Commands);

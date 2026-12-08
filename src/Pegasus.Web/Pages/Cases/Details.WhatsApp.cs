@@ -19,10 +19,12 @@ public sealed record CaseWhatsAppTabView(
     DateTimeOffset? ReceivedAtUtc,
     bool IsArchived,
     bool IsClosed,
+    bool IsHeld,
     bool IsTriage,
     long CaseVersion,
     string? EditLeaseToken,
     bool CanEditCase,
+    bool CanFileReadyMedia,
     bool CanRecordChase,
     bool CanOpenQuery,
     string Mode,
@@ -84,6 +86,7 @@ public sealed partial class DetailsModel
         DateTimeOffset? receivedAtUtc;
         bool isArchived;
         bool isClosed;
+        bool isHeld;
         bool isTriage;
         long caseVersion;
         string? activeLeaseToken = null;
@@ -99,6 +102,7 @@ public sealed partial class DetailsModel
             receivedAtUtc = frame.Summary.ReceivedBeforeChangeAtUtc ?? frame.Summary.ReceivedAtUtc;
             isArchived = frame.Workflow.Archive is not null;
             isClosed = CaseLifecycleRules.IsTerminal(frame.Workflow.State);
+            isHeld = frame.Workflow.State == CaseLifecycleState.Held;
             isTriage = false;
             caseVersion = frame.Workflow.Version;
 
@@ -133,6 +137,7 @@ public sealed partial class DetailsModel
             receivedAtUtc = null;
             isArchived = false;
             isClosed = false;
+            isHeld = false;
             isTriage = true;
             caseVersion = 0;
         }
@@ -236,10 +241,12 @@ public sealed partial class DetailsModel
             receivedAtUtc,
             isArchived,
             isClosed,
+            isHeld,
             isTriage,
             caseVersion,
             activeLeaseToken,
             CanEditCase: !isTriage && !isArchived && !isClosed && activeLeaseToken is not null,
+            CanFileReadyMedia: !isTriage && !isArchived && !isClosed && !isHeld && activeLeaseToken is not null,
             CanRecordChase: canRecordChase,
             CanOpenQuery: canOpenQuery,
             activeMode,
@@ -303,9 +310,14 @@ public sealed partial class DetailsModel
             // under the edit lease; the notice uses the sentences the tab already has.
             if (fileReadyMedia && !isTriage && linkAndFileReadyMedia is not null)
             {
-                if (expectedVersion is not { } version || string.IsNullOrWhiteSpace(editLeaseToken))
+                var workflow = await caseWorkflows.GetAsync(id, cancellationToken);
+                var cannotFileToCase = workflow is null
+                    || workflow.Archive is not null
+                    || CaseLifecycleRules.IsTerminal(workflow.State)
+                    || workflow.State == CaseLifecycleState.Held;
+                if (cannotFileToCase || expectedVersion is not { } version || string.IsNullOrWhiteSpace(editLeaseToken))
                 {
-                    // The page that asked holds no edit session: the selection is still linked, and nothing is filed.
+                    // No edit session, or a closed/Held Case (v63 letters C and K): the selection is still linked, and nothing is filed.
                     await linkWhatsAppMessagesToCase.ExecuteAsync(
                         new WhatsAppManualCaseLink(actor, id, ids, reason, key),
                         cancellationToken);

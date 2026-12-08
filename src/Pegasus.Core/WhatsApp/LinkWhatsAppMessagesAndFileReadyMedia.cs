@@ -35,7 +35,16 @@ public enum WhatsAppReadyFileState
     /// <summary>The message carries a collectible file that is not cached on the office PC yet.</summary>
     NotOnOfficePc,
 
-    /// <summary>The message holds no collectible file to file: text-only, revoked, or a kind or size Pegasus does not collect.</summary>
+    /// <summary>The message carries a video; Pegasus does not collect videos.</summary>
+    NotCollectedVideo,
+
+    /// <summary>The message carries an audio or voice note; Pegasus does not collect audio.</summary>
+    NotCollectedAudio,
+
+    /// <summary>The message carries a file Pegasus does not collect (unsupported type, too large, or missing hash).</summary>
+    NotCollected,
+
+    /// <summary>The message holds no pending file to file: text-only, revoked, or an unkept sticker.</summary>
     NoReadyFile,
 
     /// <summary>The message does not stand linked to the Case after the link, so nothing was filed.</summary>
@@ -54,7 +63,8 @@ public sealed record WhatsAppReadyFileOutcome(
     WhatsAppReadyFileState State,
     WhatsAppFileTarget? Target,
     Guid? CaseDocumentId,
-    WhatsAppCaseLinkError? Error)
+    WhatsAppCaseLinkError? Error,
+    string? FileName = null)
 {
     /// <summary>Whether the message carries a collectible file whose bytes Pegasus does not hold yet.</summary>
     public bool IsWaitingForMedia =>
@@ -162,13 +172,13 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
 
             if (message.PromotedCaseDocumentId is { } earlier)
             {
-                files.Add(new(messageId, WhatsAppReadyFileState.AlreadyFiled, null, earlier, null));
+                files.Add(new(messageId, WhatsAppReadyFileState.AlreadyFiled, null, earlier, null, message.FileName));
                 continue;
             }
 
             if (message.Revoked || message.StagedBlobKey is null || message.MimeType is null)
             {
-                files.Add(new(messageId, UnheldFileState(message), null, null, null));
+                files.Add(new(messageId, UnheldFileState(message), null, null, null, message.FileName));
                 continue;
             }
 
@@ -187,7 +197,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                     {
                         // Nothing can be filed on a Case whose workflow is gone; what was filed stands.
                         stop = WhatsAppFilingStop.EditSessionEnded;
-                        files.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null));
+                        files.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, message.FileName));
                         continue;
                     }
 
@@ -206,7 +216,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                 catch (Exception exception) when (IsEditSessionRefusal(exception))
                 {
                     stop = WhatsAppFilingStop.EditSessionEnded;
-                    files.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null));
+                    files.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, message.FileName));
                     continue;
                 }
             }
@@ -224,8 +234,8 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                         token),
                     cancellationToken);
                 files.Add(filing.AlreadyFiled
-                    ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filing.DocumentOccurrenceId, null)
-                    : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null));
+                    ? new(messageId, WhatsAppReadyFileState.AlreadyFiled, target, filing.DocumentOccurrenceId, null, message.FileName)
+                    : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null, message.FileName));
                 if (!filing.AlreadyFiled)
                 {
                     needsRefresh = true;
@@ -234,12 +244,12 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
             }
             catch (WhatsAppCaseLinkException exception)
             {
-                files.Add(new(messageId, WhatsAppReadyFileState.Refused, target, null, exception.Error));
+                files.Add(new(messageId, WhatsAppReadyFileState.Refused, target, null, exception.Error, message.FileName));
             }
             catch (Exception exception) when (IsEditSessionRefusal(exception))
             {
                 stop = WhatsAppFilingStop.EditSessionEnded;
-                files.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null));
+                files.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, message.FileName));
             }
         }
 
@@ -248,9 +258,11 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
 
     /// <summary>
     /// Classifies a linked message that is not ready to file using the existing media state:
-    /// collectible media awaiting bytes is distinguished (<see cref="WhatsAppReadyFileState.WaitingForUpload"/>
-    /// or <see cref="WhatsAppReadyFileState.NotOnOfficePc"/>) from text-only, revoked, or uncollectible
-    /// messages (<see cref="WhatsAppReadyFileState.NoReadyFile"/>).
+    /// collectible media awaiting bytes (<see cref="WhatsAppReadyFileState.WaitingForUpload"/>
+    /// or <see cref="WhatsAppReadyFileState.NotOnOfficePc"/>), uncollected media
+    /// (<see cref="WhatsAppReadyFileState.NotCollectedVideo"/>, <see cref="WhatsAppReadyFileState.NotCollectedAudio"/>,
+    /// or <see cref="WhatsAppReadyFileState.NotCollected"/>), and messages with no pending file
+    /// (<see cref="WhatsAppReadyFileState.NoReadyFile"/> for text-only, revoked, or unkept stickers).
     /// </summary>
     private static WhatsAppReadyFileState UnheldFileState(WhatsAppLinkedMessage message)
     {
@@ -259,24 +271,37 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
             return WhatsAppReadyFileState.NoReadyFile;
         }
 
+        if (string.Equals(message.MessageType, "sticker", StringComparison.OrdinalIgnoreCase))
+        {
+            return WhatsAppReadyFileState.NoReadyFile;
+        }
+
         var hasFile = !string.IsNullOrWhiteSpace(message.FileHash) || !string.IsNullOrWhiteSpace(message.FileName);
-        if (!hasFile || string.IsNullOrWhiteSpace(message.MimeType))
+        if (!hasFile)
         {
             return WhatsAppReadyFileState.NoReadyFile;
         }
 
-        if (string.Equals(message.MessageType, "sticker", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(message.MessageType, "audio", StringComparison.OrdinalIgnoreCase)
+        if (string.Equals(message.MessageType, "video", StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(message.MimeType)
+                && message.MimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase)))
+        {
+            return WhatsAppReadyFileState.NotCollectedVideo;
+        }
+
+        if (string.Equals(message.MessageType, "audio", StringComparison.OrdinalIgnoreCase)
             || string.Equals(message.MessageType, "ptt", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(message.MessageType, "video", StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrWhiteSpace(message.MimeType)
+                && message.MimeType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)))
         {
-            return WhatsAppReadyFileState.NoReadyFile;
+            return WhatsAppReadyFileState.NotCollectedAudio;
         }
 
-        if (!StageWhatsAppMedia.AllowedTypes.Contains(message.MimeType, StringComparer.OrdinalIgnoreCase)
+        if (string.IsNullOrWhiteSpace(message.MimeType)
+            || !StageWhatsAppMedia.AllowedTypes.Contains(message.MimeType, StringComparer.OrdinalIgnoreCase)
             || message.FileSize is > StageWhatsAppMedia.MaximumBytes)
         {
-            return WhatsAppReadyFileState.NoReadyFile;
+            return WhatsAppReadyFileState.NotCollected;
         }
 
         if (!message.CachedOnOfficePc)
@@ -286,7 +311,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
 
         return !string.IsNullOrWhiteSpace(message.FileHash)
             ? WhatsAppReadyFileState.WaitingForUpload
-            : WhatsAppReadyFileState.NoReadyFile;
+            : WhatsAppReadyFileState.NotCollected;
     }
 
     private static bool IsEditSessionRefusal(Exception exception) =>

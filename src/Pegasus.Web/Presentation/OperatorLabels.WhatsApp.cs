@@ -67,6 +67,7 @@ public static partial class OperatorLabels
         public const string Save = "Save";
         public const string FileToCase = "File to Case";
         public const string FileReadyMediaToCase = "File ready media to Case";
+        public const string StartEditingToFileMedia = "Start editing the Case to file media";
         public const string RecordChase = "Record chase";
         public const string OpenQuery = "Open query";
         public const string ContactLinkSaved = "Contact link saved.";
