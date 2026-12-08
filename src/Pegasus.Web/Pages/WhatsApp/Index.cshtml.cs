@@ -92,7 +92,7 @@ public sealed class IndexModel(
     private string? _inPlaceWarningMessage;
     private string? _inPlaceErrorMessage;
     private Guid? _inPlaceRetryFileCaseId;
-    private IReadOnlyList<Guid> _inPlaceRetryFileMessageIds = [];
+    private List<Guid> _inPlaceRetryFileMessageIds = [];
 
     public string? DisplayWarningMessage => _inPlaceWarningMessage ?? WarningMessage;
     public string? DisplayErrorMessage => _inPlaceErrorMessage ?? ErrorMessage;
