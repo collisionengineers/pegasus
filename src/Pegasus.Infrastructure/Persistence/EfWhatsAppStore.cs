@@ -608,7 +608,12 @@ internal sealed class EfWhatsAppStore(
             .AsNoTracking()
             .Where(item => item.TimestampUtc < cutoffUtc
                 && item.IntakeReceiptId == null
-                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == item.Id))
+                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == item.Id)
+                && !context.Set<WhatsAppBurstClaimMemberEntity>().Any(member =>
+                    member.MessageId == item.Id
+                    && context.Set<WhatsAppBurstClaimEntity>().Any(claim =>
+                        claim.FirstMessageId == member.FirstMessageId
+                        && claim.State != WhatsAppBurstClaimStates.Skipped)))
             .OrderBy(item => item.TimestampUtc)
             .ThenBy(item => item.Id)
             .Take(maximumMessages)
@@ -619,13 +624,18 @@ internal sealed class EfWhatsAppStore(
             return new(0, []);
         }
 
-        // The conditions are asked again at the delete, so a message linked
-        // since the read stays.
+        // The conditions are asked again at the delete, so a message linked or
+        // claimed for burst submission since the read stays.
         var ids = candidates.Select(item => item.Id).ToList();
         var deleted = await context.Set<RetainedWhatsAppMessageEntity>()
             .Where(item => ids.Contains(item.Id)
                 && item.IntakeReceiptId == null
-                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == item.Id))
+                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == item.Id)
+                && !context.Set<WhatsAppBurstClaimMemberEntity>().Any(member =>
+                    member.MessageId == item.Id
+                    && context.Set<WhatsAppBurstClaimEntity>().Any(claim =>
+                        claim.FirstMessageId == member.FirstMessageId
+                        && claim.State != WhatsAppBurstClaimStates.Skipped)))
             .ExecuteDeleteAsync(cancellationToken);
 
         var keys = candidates

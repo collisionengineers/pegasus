@@ -205,7 +205,12 @@ received JPEG and PNG images go to Image Intake as bursts, described in
 A burst's file waits at most an hour from the message's time when the office PC
 has it cached, and never less than five minutes from when Pegasus retained it
 (a file that arrives after its burst settled goes as a burst of its own); a
-message sent by Collision Engineers is never filed. Documents from a chat are
+message sent by Collision Engineers is never filed. Each settled burst's
+ordered messages, submission token and declared Case are claimed durably before
+submission, so a retry after a crash or concurrent passes replay the original
+burst without filing a message twice, any earlier or later message arriving
+outside a claimed burst settles as a burst of its own, and claimed messages are
+held back from retention purge until settled. Documents from a chat are
 kept, and filed only by a member of staff. A video's or voice note's file is
 never taken: its message is kept without it.
 

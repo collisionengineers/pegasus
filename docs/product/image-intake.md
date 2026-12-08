@@ -285,9 +285,12 @@ filed by the Worker's minute step as one submission per burst, channel
 - An image whose file cannot be read, or is larger than a file may be, or
   whose burst names a submission that no longer matches, is set aside: it is
   not tried again, and the Worker logs a warning with how many.
-- The WhatsApp message keeps the token its image was submitted under
-  (`MediaBurstKey`) and, once the receipt exists, the receipt
-  (`IntakeReceiptId`), so a settled message is not filed twice and is not
+- Before submitting a burst, Pegasus durably claims its ordered messages,
+  submission token and declared Case (writing each message's `MediaBurstKey` in
+  the same transaction), so retries after a crash or overlapping passes replay
+  the original burst rather than allocating a message twice, and messages in a
+  claimed burst are held back from retention purge. Once the receipt exists,
+  the message keeps it (`IntakeReceiptId`) so it is not filed twice and is not
   purged while the item exists.
 
 ## Image intake records

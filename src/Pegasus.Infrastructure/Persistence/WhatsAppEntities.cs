@@ -2,6 +2,47 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Pegasus.Infrastructure.Persistence;
 
+internal static class WhatsAppBurstClaimStates
+{
+    public const string Pending = "Pending";
+    public const string Submitted = "Submitted";
+    public const string Skipped = "Skipped";
+}
+
+/// <summary>
+/// A frozen WhatsApp media burst allocation persisted before submission, so
+/// retries after a crash or overlapping selection replay the exact original
+/// group token, declared Case and ordered member set.
+/// </summary>
+internal sealed class WhatsAppBurstClaimEntity
+{
+    public Guid FirstMessageId { get; set; }
+    public Guid ChatId { get; set; }
+    public required string SubmissionToken { get; set; }
+    public Guid? DeclaredCaseId { get; set; }
+    public DateTimeOffset FirstTimestampUtc { get; set; }
+    public required string State { get; set; }
+    public DateTimeOffset ClaimedAtUtc { get; set; }
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+}
+
+/// <summary>
+/// One canonical message's immutable allocation to a burst submission token
+/// and ordinal. The primary key on <see cref="MessageId"/> prevents the same
+/// message from ever being allocated to two bursts.
+/// </summary>
+internal sealed class WhatsAppBurstClaimMemberEntity
+{
+    public Guid MessageId { get; set; }
+    public Guid FirstMessageId { get; set; }
+    public int Ordinal { get; set; }
+    public required string MemberToken { get; set; }
+    public DateTimeOffset TimestampUtc { get; set; }
+    public required string StagedBlobKey { get; set; }
+    public required string MimeType { get; set; }
+    public required string FileName { get; set; }
+}
+
 internal sealed class WhatsAppMessageReaderObservationEntity
 {
     public Guid MessageId { get; set; }
@@ -412,6 +453,48 @@ internal static class WhatsAppModelConfiguration
                 .WithMany()
                 .HasForeignKey(item => item.CaseId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<WhatsAppBurstClaimEntity>(entity =>
+        {
+            entity.ToTable("WhatsAppBurstClaims", table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_WhatsAppBurstClaims_State",
+                    "[State] IN (N'Pending', N'Submitted', N'Skipped')");
+            });
+            entity.HasKey(item => item.FirstMessageId);
+            entity.Property(item => item.FirstMessageId).ValueGeneratedNever();
+            entity.Property(item => item.SubmissionToken).HasMaxLength(200).UseCollation(BinaryCollation).IsRequired();
+            entity.Property(item => item.State).HasMaxLength(20).IsRequired();
+            entity.HasIndex(item => item.SubmissionToken).IsUnique();
+            entity.HasIndex(item => new { item.ClaimedAtUtc, item.FirstMessageId })
+                .HasFilter("[State] = N'Pending'");
+            entity.HasOne<WhatsAppChatEntity>()
+                .WithMany()
+                .HasForeignKey(item => item.ChatId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<WhatsAppBurstClaimMemberEntity>(entity =>
+        {
+            entity.ToTable("WhatsAppBurstClaimMembers");
+            entity.HasKey(item => item.MessageId);
+            entity.Property(item => item.MessageId).ValueGeneratedNever();
+            entity.Property(item => item.MemberToken).HasMaxLength(200).UseCollation(BinaryCollation).IsRequired();
+            entity.Property(item => item.StagedBlobKey).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.MimeType).HasMaxLength(128).IsRequired();
+            entity.Property(item => item.FileName).HasMaxLength(300).IsRequired();
+            entity.HasIndex(item => new { item.FirstMessageId, item.Ordinal }).IsUnique();
+            entity.HasIndex(item => item.MemberToken).IsUnique();
+            entity.HasOne<WhatsAppBurstClaimEntity>()
+                .WithMany()
+                .HasForeignKey(item => item.FirstMessageId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<RetainedWhatsAppMessageEntity>()
+                .WithOne()
+                .HasForeignKey<WhatsAppBurstClaimMemberEntity>(item => item.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
