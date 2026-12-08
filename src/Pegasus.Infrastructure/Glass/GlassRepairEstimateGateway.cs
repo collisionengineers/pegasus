@@ -2161,6 +2161,11 @@ public sealed partial class GlassRepairEstimateGateway(
         {
             var link = await StageAsync(session, "WaitForExport", () => client.WaitForExportAsync(
                 once: provider.Placeholder, cancellationToken));
+            if (link is null)
+            {
+                return await CalculationSheetAsync(
+                    actor, session, provider, callbackDigest, results, client, ereId, vehicleProved, cancellationToken);
+            }
             exported = await StageAsync(session, "DownloadExport", () => client.DownloadExportAsync(link, cancellationToken));
         }
         catch (GlassMvaStageException none) when (provider.Placeholder && none.FailureCode == GlassFailure.ExportNone)
@@ -2344,7 +2349,7 @@ public sealed partial class GlassRepairEstimateGateway(
         try
         {
             var export = PdfEstimateDocumentParser.ReadGlassSheet(sheet);
-            RequireSameVehicle(export, provider);
+            RequireSameVehicle(export, provider, sheet: true);
             LogPlaceholderReturn(
                 logger,
                 session.Id,
@@ -2632,7 +2637,7 @@ public sealed partial class GlassRepairEstimateGateway(
     /// compared (operator, 2 October 2026; to be read against the first live
     /// return).
     /// </remarks>
-    private static void RequireSameVehicle(GlassEstimateExport export, ProviderState provider)
+    private static void RequireSameVehicle(GlassEstimateExport export, ProviderState provider, bool sheet = false)
     {
         var identity = export.Identity;
         if (provider.Placeholder)
@@ -2654,11 +2659,16 @@ public sealed partial class GlassRepairEstimateGateway(
             {
                 throw new GlassMvaStageException(GlassFailure.IdentityRegistration);
             }
-            if (identity.Mileage != provider.MileageMiles)
+            if ((sheet ? identity.Mileage is { } mileage && mileage != provider.MileageMiles
+                       : identity.Mileage != provider.MileageMiles))
             {
                 throw new GlassMvaStageException(GlassFailure.IdentityMileage);
             }
-            if (!string.Equals(identity.TypeNumber, provider.NatCode, StringComparison.Ordinal))
+            if (sheet)
+            {
+                provider.ReturnedTypeNumber = identity.TypeNumber;
+            }
+            else if (!string.Equals(identity.TypeNumber, provider.NatCode, StringComparison.Ordinal))
             {
                 throw new GlassMvaStageException(GlassFailure.IdentityNatCode);
             }

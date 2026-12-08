@@ -674,7 +674,7 @@ public sealed class EfGlassRepairEstimateSessionStore(
         var own = Guid.TryParse(actor.SubjectId, out var staffId) ? staffId : Guid.Empty;
         var live = await context.Set<GlassRepairEstimateSessionEntity>()
             .Where(item => item.CaseId == caseId
-                && item.ActiveAccountKey != null
+                && (item.ActiveAccountKey != null || item.State == GlassRepairEstimateSessionState.AwaitingGlass)
                 && (item.UserId != own || item.OwnerKind == GlassSessionOwner.Automation)
                 && item.ProviderVehicleId == providerVehicleId)
             .ToListAsync(cancellationToken);

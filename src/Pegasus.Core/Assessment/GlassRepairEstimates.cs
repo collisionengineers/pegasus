@@ -5,7 +5,7 @@ namespace Pegasus.Core.Assessment;
 
 public enum GlassRepairEstimateSessionState
 {
-    Prepared, Launching, Active, Importing, AwaitingImport, Completed, Failed, Unknown, Expired, Cancelled
+    Prepared, Launching, Active, Importing, AwaitingImport, Completed, Failed, Unknown, Expired, Cancelled, AwaitingGlass
 }
 
 public static class GlassRepairEstimateSessionPolicy
@@ -264,7 +264,30 @@ public static class GlassRepairEstimateSessionPolicy
     /// provider's return and must be allowed to settle.
     /// </summary>
     public static bool CanClose(GlassRepairEstimateSessionState state) =>
-        OccupiesAccount(state) && state != GlassRepairEstimateSessionState.Importing;
+        state == GlassRepairEstimateSessionState.AwaitingGlass
+        || (OccupiesAccount(state) && state != GlassRepairEstimateSessionState.Importing);
+
+    /// <summary>Provider retrievals that Glass's may answer on a later attempt.</summary>
+    public static bool ShouldWaitForGlass(string code, string? detail, bool retrieval) =>
+        retrieval && (code switch
+        {
+            "glass.export.none" or "glass.transport.unknown" => true,
+            "glass.export.request" => detail?.StartsWith("status=", StringComparison.Ordinal) == true,
+            "glass.download.request" => detail is "sheet=sheet" or "sheet=createreport"
+                || detail?.StartsWith("status=", StringComparison.Ordinal) == true
+                || (detail?.StartsWith("sheet=", StringComparison.Ordinal) == true
+                    && detail.Contains(" status=", StringComparison.Ordinal)),
+            _ => false,
+        });
+
+    /// <summary>The state the last retrieval failure would have reached without waiting.</summary>
+    public static GlassRepairEstimateSessionState AfterGlassWait(string? code) =>
+        code is "glass.export.none" or "glass.transport.unknown"
+            ? GlassRepairEstimateSessionState.Unknown
+            : GlassRepairEstimateSessionState.Failed;
+
+    public static readonly TimeSpan GlassRetryInterval = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan GlassRetryWindow = TimeSpan.FromHours(2);
 
     /// <summary>
     /// The failure code of a finish refused because the connector's estimate
