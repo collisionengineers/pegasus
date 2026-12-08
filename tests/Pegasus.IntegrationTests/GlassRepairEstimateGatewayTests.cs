@@ -1770,6 +1770,58 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Empty(harness.Import.Requests);
     }
 
+    [Theory]
+    [InlineData("/login/index", GlassRepairEstimateSessionState.AwaitingGlass)]
+    [InlineData("/ere/export-vehicle/", GlassRepairEstimateSessionState.AwaitingGlass)]
+    [InlineData("/ere/start-ere", GlassRepairEstimateSessionState.Unknown)]
+    public async Task InterruptedRetryKeepsTheUnsafeStartUnknown(
+        string path, GlassRepairEstimateSessionState expected)
+    {
+        using var cancelled = new CancellationTokenSource();
+        var armed = false;
+        var harness = Harness.Create(transport: inner =>
+            new RetryInterruptedProvider(inner, path, cancelled, () => armed));
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        ScriptEstimator(harness.Mva, CalculationSheet());
+        harness.Mva.Set(EstimatorPrint, new(HttpStatusCode.ServiceUnavailable, string.Empty));
+        var waiting = await harness.CompleteAsync(session);
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        var step = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
+            StartUtc, harness.Engineer, force: true, CancellationToken.None);
+        armed = true;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            harness.Gateway.ContinueImportAsync(new(harness.Engineer, step.Session.Id), cancelled.Token));
+
+        var stopped = harness.Store.Material(session.Id).Session;
+        Assert.Equal(expected, stopped.State);
+        Assert.Equal(expected == GlassRepairEstimateSessionState.Unknown ? GlassFailure.Interrupted : waiting.FailureCode,
+            stopped.FailureCode);
+        Assert.Equal(1, harness.Mva.Count("GET /ere/ere-callback/"));
+    }
+
+    [Fact]
+    public async Task AnAbandonedClaimedRetrySettlesUnknownWithoutReplayingTheProvider()
+    {
+        var harness = Harness.Create();
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, "<div>not ready</div>"));
+        var waiting = await harness.CompleteAsync(session);
+        var claimed = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
+            StartUtc, harness.Engineer, force: true, CancellationToken.None);
+        Assert.Equal(GlassRepairEstimateSessionState.Importing, claimed.Session.State);
+        var calls = harness.Mva.Requests.Count;
+
+        var stopped = await harness.Gateway.PrepareGlassRetryAsync(claimed.Session.Id, claimed.Session.Version,
+            harness.Clock.GetUtcNow(), harness.Engineer, force: false, CancellationToken.None);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Unknown, stopped.Session.State);
+        Assert.Equal(GlassFailure.Interrupted, stopped.Session.FailureCode);
+        Assert.Equal(calls, harness.Mva.Requests.Count);
+    }
+
     [Fact]
     public async Task DeadlineWinsOverTheNextDueTime()
     {
@@ -3989,6 +4041,22 @@ public sealed partial class GlassRepairEstimateGatewayTests
         {
             var response = await base.SendAsync(request, cancellationToken);
             if (path == "/" || request.RequestUri!.AbsolutePath.StartsWith(path, StringComparison.Ordinal))
+            {
+                response.Dispose();
+                cancelled.Cancel();
+                throw new OperationCanceledException(cancelled.Token);
+            }
+            return response;
+        }
+    }
+
+    private sealed class RetryInterruptedProvider(
+        HttpMessageHandler inner, string path, CancellationTokenSource cancelled, Func<bool> armed) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (armed() && request.RequestUri!.AbsolutePath.StartsWith(path, StringComparison.Ordinal))
             {
                 response.Dispose();
                 cancelled.Cancel();

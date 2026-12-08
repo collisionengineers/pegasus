@@ -333,6 +333,8 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
         var html = await workspace.CaseHtmlAsync();
         Assert.Contains("Waiting for Glass's", html, StringComparison.Ordinal);
+        Assert.Contains("Glass's has not sent the estimate yet. Pegasus tries again every 5 minutes for 2 hours.",
+            WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         var vehicles = workspace.Mva.Count("GET /index/create-new-vehicle");
         var starts = workspace.Mva.Count("POST /ere/start-ere");
         var relays = workspace.Mva.Count("GET /ere/ere-callback/");
@@ -378,6 +380,34 @@ public sealed class GlassRepairEstimateCallbackWebTests
         Assert.Equal(GlassRepairEstimateSessionState.Completed, Assert.Single(await workspace.SessionsAsync()).State);
         Assert.Equal(1, workspace.Mva.Count("GET /ere/ere-callback/"));
         Assert.Single(await workspace.EstimatesAsync());
+    }
+
+    [Fact]
+    public async Task ReplacingTheOwnersCredentialCancelsAWaitingReturn()
+    {
+        await using var workspace = await Workspace.CreateAsync();
+        await workspace.ClaimLeaseAsync();
+        var correlation = await workspace.LaunchAndReadCorrelationAsync();
+        workspace.Mva.Set("GET /ere/export-vehicle/", new(HttpStatusCode.ServiceUnavailable, string.Empty));
+        using (var returned = await workspace.ReturnAsync(correlation))
+        {
+            await AssertHandsBackToTheEstimateSectionAsync(returned, workspace.CaseId);
+        }
+        Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, Assert.Single(await workspace.SessionsAsync()).State);
+        await using var scope = workspace.Services.CreateAsyncScope();
+        var administrator = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var credentials = scope.ServiceProvider.GetRequiredService<IPerUserExternalCredentialAdministration>();
+        var before = await credentials.GetAsync(administrator, DevelopmentOfflineIdentity.AdministratorId,
+            ExternalCredentialProvider.GlassRepairEstimate, CancellationToken.None);
+        var account = await scope.ServiceProvider.GetRequiredService<IGetStaffAccount>().ExecuteAsync(
+            new(administrator, DevelopmentOfflineIdentity.AdministratorId), CancellationToken.None);
+        Assert.NotNull(account);
+
+        await credentials.ReplaceAsync(administrator, DevelopmentOfflineIdentity.AdministratorId,
+            ExternalCredentialProvider.GlassRepairEstimate, before.Version, account.Account.Version,
+            FixtureAccount, FixtureSecret, enabled: true, CancellationToken.None);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Cancelled, Assert.Single(await workspace.SessionsAsync()).State);
     }
 
     [Fact]
