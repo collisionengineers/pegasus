@@ -995,6 +995,9 @@ function mergeCanonicalMessage(target: WhatsAppWindowMessage, incoming: WhatsApp
   if (!target.photoPlateRead && incoming.photoPlateRead) {
     target.photoPlateRead = cloneMessage(incoming).photoPlateRead;
   }
+  if (incoming.burstPending) {
+    target.burstPending = true;
+  }
 }
 
 function projectSummary(
@@ -1071,6 +1074,7 @@ function cloneMessage(msg: WhatsAppWindowMessage): WhatsAppWindowMessage {
       : {}),
     ...(msg.plateReads !== undefined ? { plateReads: msg.plateReads.map((p) => ({ ...p })) } : {}),
     ...(msg.pdfText !== undefined ? { pdfText: msg.pdfText } : {}),
+    ...(msg.burstPending !== undefined ? { burstPending: msg.burstPending } : {}),
     isTarget: msg.isTarget,
   };
 }
