@@ -54,14 +54,17 @@ public sealed record ImageIntakeSource(
 
 /// <summary>
 /// Reads the source behind a record's photographs from the tokens its receipts
-/// were submitted under: the tokens the WhatsApp messages keep, so the chat
-/// is found whether or not a message's receipt link has been written yet.
+/// were submitted under. A member token names its chat through the first
+/// message it names by its id (<see cref="WhatsApp.WhatsAppBurstIntake.TryReadFirstMessageId"/>),
+/// kept and unrevoked, whether or not the running sweep has marked the burst;
+/// the burst's other marked messages count only beside that first message.
 /// </summary>
 public interface IImageIntakeSourceReads
 {
     /// <summary>
     /// The source of the photographs submitted under <paramref name="memberTokens"/>,
-    /// or null when no kept message carries one of them.
+    /// or null when the first message a token names is gone or revoked, so no
+    /// chat can be read and the record pairs as an unlinked chat would.
     /// </summary>
     Task<ImageIntakeSource?> ReadAsync(IReadOnlyCollection<string> memberTokens, CancellationToken cancellationToken);
 }

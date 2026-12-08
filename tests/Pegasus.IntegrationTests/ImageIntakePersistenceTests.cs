@@ -2159,9 +2159,11 @@ public sealed class ImageIntakePersistenceTests
         Guid principalChatId;
         await using (var context = await contextFactory.CreateDbContextAsync())
         {
-            var firstIds = await context.Set<RetainedWhatsAppMessageEntity>()
-                .Where(message => message.ProviderMessageId == "m-principaled" || message.ProviderMessageId == "m-stranger")
-                .ToDictionaryAsync(message => message.ProviderMessageId!, message => message.Id, cancellationToken: CancellationToken.None);
+            var firstIds = (await context.Set<RetainedWhatsAppMessageEntity>()
+                    .Where(message => message.ProviderMessageId == "m-principaled" || message.ProviderMessageId == "m-stranger")
+                    .Select(message => new { message.ProviderMessageId, message.Id })
+                    .ToListAsync(CancellationToken.None))
+                .ToDictionary(message => message.ProviderMessageId!, message => message.Id);
             principaledToken = WhatsAppBurstIntake.GroupToken(firstIds["m-principaled"]);
             strangerToken = WhatsAppBurstIntake.GroupToken(firstIds["m-stranger"]);
             foreach (var (receiptId, receiptToken) in new[] { (principaledReceipt, principaledToken), (strangerReceipt, strangerToken) })
