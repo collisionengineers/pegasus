@@ -250,8 +250,8 @@ public static class GlassRepairEstimateSessionPolicy
     /// refused the document or the export could not be fetched, has nothing
     /// wrong at Glass's: the estimate is saved there and can be read again. An
     /// identity or empty refusal is not offered, because the export it kept is
-    /// not this session's vehicle. No vehicle is made and no estimate is
-    /// started.
+    /// not this session's vehicle. A session that exhausted a proved retrieval
+    /// wait may also fetch again. No vehicle is made and no estimate is started.
     /// </summary>
     public static bool CanRefetchExport(
         GlassRepairEstimateSessionState state, string? failureCode, bool gaveUpWaiting = false) =>
@@ -259,9 +259,8 @@ public static class GlassRepairEstimateSessionPolicy
         && (gaveUpWaiting || (failureCode is not null && RefetchableFailureCodes.Contains(failureCode)));
 
     /// <summary>
-    /// Which sessions the owning staff member may close: every one that still
-    /// holds the account except one mid-import, whose claim is acting on the
-    /// provider's return and must be allowed to settle.
+    /// Which sessions the owning staff member may close: a waiting return,
+    /// or one holding the account except a claim mid-import.
     /// </summary>
     public static bool CanClose(GlassRepairEstimateSessionState state) =>
         state == GlassRepairEstimateSessionState.AwaitingGlass

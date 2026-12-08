@@ -410,8 +410,8 @@ public sealed class GlassRepairEstimatePersistenceTests
 
     /// <summary>
     /// The provider's results are durable and opaque: the store writes the
-    /// exact characters it was given, hands the same ones back with the
-    /// session, and never parses them.
+    /// exact characters it was given and hands the same ones back with the
+    /// session; only the exhausted-wait flag is projected for the Case page.
     /// </summary>
     [Fact]
     public async Task TheProvidersResultsRoundTripAsTheSameOpaqueJson()
