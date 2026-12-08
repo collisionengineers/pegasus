@@ -55,7 +55,9 @@ public sealed record AutomaticRequest(Guid WorkItemId, Guid CaseId, AutomaticReq
 /// with the Case (a current, confirmed version of a file of the receipt that
 /// created it) has no reading outcome yet (<paramref name="DocumentsUnread"/>),
 /// and how many times the request has waited for one
-/// (<paramref name="ReadingWaits"/>).
+/// (<paramref name="ReadingWaits"/>). <paramref name="AskedBefore"/> says the
+/// provider was asked once already and could not answer, so this is the one
+/// ask again (<see cref="AutomaticRequestPolicy.AsksAgain"/>).
 /// </summary>
 public sealed record AutomaticRequestTarget(
     bool IsOpen,
@@ -63,7 +65,18 @@ public sealed record AutomaticRequestTarget(
     DateTimeOffset? EditLeaseExpiresAtUtc,
     bool AcceptsAssessment,
     bool DocumentsUnread = false,
-    int ReadingWaits = 0);
+    int ReadingWaits = 0,
+    bool AskedBefore = false);
+
+/// <summary>
+/// How a Case's automatic request of one kind settled: its outcome and, for
+/// a valuation the provider answered it cannot value, the provider's typed
+/// reason (null for any other outcome, and for a request settled before the
+/// reason was kept).
+/// </summary>
+public sealed record AutomaticRequestSettlement(
+    AutomaticRequestOutcome Outcome,
+    GuideValuationNotValuedReason? NotValuedReason);
 
 /// <summary>
 /// The automatic requests and the Case they ask for. A request is recorded
@@ -102,12 +115,34 @@ public interface IAutomaticRequestStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Marks the request as asked, before the provider is asked, so it is
-    /// never asked twice, and answers the work it is asked for: the Case's
+    /// Marks the request as asked, before the provider is asked, so a host
+    /// that stops meanwhile never asks it again, and answers the work it is
+    /// asked for: the Case's
     /// current work as it begins, which the ask, its figures and its card then
     /// keep, whichever work is current after. Null when it no longer waits.
     /// </summary>
     Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Leaves a request the provider could not answer waiting until
+    /// <paramref name="dueAtUtc"/> for its one ask again, marked so that the
+    /// target read says so (<see cref="AutomaticRequestTarget.AskedBefore"/>);
+    /// nothing is settled. The ask again is not a wait for the Case's files and
+    /// spends none of <see cref="AutomaticRequestPolicy.ReadingWaitLimit"/>.
+    /// </summary>
+    Task AskAgainAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// How the Case's automatic request of the kind settled, when it was made
+    /// for the work <paramref name="work"/> selects; null while it still waits
+    /// or is being asked, when it was made for another work, or when the Case
+    /// has none.
+    /// </summary>
+    Task<AutomaticRequestSettlement?> ReadSettledAutomaticAsync(
+        Guid caseId,
+        AutomaticRequestKind kind,
+        CaseWorkSelector work,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// Settles the request with its outcome; it is never asked again. A
@@ -214,6 +249,51 @@ public static class AutomaticRequestPolicy
     /// operator, 6 December 2026).
     /// </summary>
     public const int ReadingWaitLimit = 10;
+
+    /// <summary>
+    /// How long after an ask Glass's could not answer it is asked once more
+    /// ("2 minutes", operator, 8 December 2026).
+    /// </summary>
+    public static readonly TimeSpan AskAgainAfter = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Whether an answered ask is asked once more rather than settled: the
+    /// automatic Glass's valuation, when the provider could not answer and it
+    /// has not been asked again before ("Retry 'unavailable' once", operator,
+    /// 8 December 2026). A vehicle the provider cannot value stays settled, and
+    /// the other kinds are asked once.
+    /// </summary>
+    public static bool AsksAgain(
+        AutomaticRequestKind kind,
+        AutomaticRequestOutcome outcome,
+        AutomaticRequestTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return kind == AutomaticRequestKind.GlassesValuation
+            && outcome == AutomaticRequestOutcome.Unavailable
+            && !target.AskedBefore;
+    }
+
+    /// <summary>
+    /// Whether the Glass's card says why the automatic valuation of the work on
+    /// show came back empty: the request settled as not valued, with the
+    /// provider's reason, or as unavailable, and the work holds no Glass's
+    /// valuation (<paramref name="holdsValuation"/>). "The card shows exactly
+    /// what a press of Get valuation would have shown for that reason. The
+    /// notice goes once a Glass's valuation is recorded" (operator, 8 December
+    /// 2026). No other kind's card says so.
+    /// </summary>
+    public static bool ShowsEmptyNotice(
+        AutomaticRequestKind kind,
+        AutomaticRequestSettlement settlement,
+        bool holdsValuation)
+    {
+        ArgumentNullException.ThrowIfNull(settlement);
+        return kind == AutomaticRequestKind.GlassesValuation
+            && !holdsValuation
+            && (settlement.Outcome == AutomaticRequestOutcome.Unavailable
+                || settlement is { Outcome: AutomaticRequestOutcome.NotValued, NotValuedReason: not null });
+    }
 
     /// <summary>
     /// Whether a valuation still waits for the files that arrived with the Case
@@ -323,8 +403,10 @@ public static class AutomaticRequestPolicy
 /// are for staff, and the figures are recorded as the card a Save records. The
 /// history check is Run Experian check run by the system under an edit lease
 /// it claims for that one command and gives back. Each provider
-/// is asked at most once per request; whatever it answers settles the request,
-/// and any later ask is staff-started.
+/// is asked at most once per request, but for Glass's could not answer, which
+/// is asked once more <see cref="AutomaticRequestPolicy.AskAgainAfter"/> later;
+/// whatever the last ask answers settles the request, and any later ask is
+/// staff-started.
 /// </summary>
 public sealed class RunAutomaticRequest(
     IFetchGuideValuation fetch,
@@ -415,6 +497,17 @@ public sealed class RunAutomaticRequest(
 
         var (outcome, notValuedReason) = await AskAsync(
             request, valuationSource, begunWork, begunData.Version, cancellationToken);
+        // AskAsync answers Unavailable only when the provider could not answer:
+        // a provider not connected was settled above, unasked.
+        if (AutomaticRequestPolicy.AsksAgain(request.Kind, outcome, target))
+        {
+            await _store.AskAgainAutomaticAsync(
+                request.WorkItemId,
+                _timeProvider.GetUtcNow() + AutomaticRequestPolicy.AskAgainAfter,
+                cancellationToken);
+            return AutomaticRequestOutcome.Waiting;
+        }
+
         await _store.CompleteAutomaticAsync(
             request.WorkItemId, outcome, notValuedReason, _timeProvider.GetUtcNow(), cancellationToken);
         return outcome;

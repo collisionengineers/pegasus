@@ -43,6 +43,9 @@ internal static class AutomaticRequestDoubles
 internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, bool begins = true)
     : IAutomaticRequestStore
 {
+    /// <summary>The target the next read answers: once asked again, it says so, as the row does.</summary>
+    private AutomaticRequestTarget current = target;
+
     public List<string> Steps { get; } = [];
 
     public List<(ActionActor Actor, ValuationDetails Card)> Recorded { get; } = [];
@@ -60,7 +63,7 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         Guid caseId, AutomaticRequestKind kind, CancellationToken cancellationToken)
     {
         TargetsRead.Add(kind);
-        return Task.FromResult<AutomaticRequestTarget?>(target);
+        return Task.FromResult<AutomaticRequestTarget?>(current);
     }
 
     public Task DeferAutomaticAsync(
@@ -81,6 +84,17 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
         Steps.Add("begin");
         return Task.FromResult<Guid?>(begins ? BegunWork : null);
     }
+
+    public Task AskAgainAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken)
+    {
+        Steps.Add($"ask-again:{dueAtUtc:O}");
+        current = current with { AskedBefore = true };
+        return Task.CompletedTask;
+    }
+
+    public Task<AutomaticRequestSettlement?> ReadSettledAutomaticAsync(
+        Guid caseId, AutomaticRequestKind kind, CaseWorkSelector work, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 
     public Task CompleteAutomaticAsync(
         Guid workItemId,

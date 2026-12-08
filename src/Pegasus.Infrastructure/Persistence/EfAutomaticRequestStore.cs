@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -23,6 +24,12 @@ internal sealed class EfAutomaticRequestStore(
     DashboardReaderGate? dashboardReaderGate = null) : IAutomaticRequestStore
 {
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// The code a request waiting for its one ask again carries
+    /// (<see cref="AskAgainAutomaticAsync"/>): the outcome it is asked again for.
+    /// </summary>
+    private const string AskedAgainCode = nameof(AutomaticRequestOutcome.Unavailable);
 
     /// <summary>
     /// Every automatic request's external work kind: the Web host's own work,
@@ -187,6 +194,75 @@ internal sealed class EfAutomaticRequestStore(
         return begun ? workId : null;
     }
 
+    public async Task AskAgainAutomaticAsync(
+        Guid workItemId,
+        DateTimeOffset dueAtUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // The asked request waits again, carrying the outcome it is asked
+        // again for, which no waiting request carries otherwise: the target
+        // read takes it as asked before, so the next ask settles. Beginning
+        // counted the ask in AttemptCount; it is given back here, so
+        // AttemptCount counts only the waits for the Case's files and the ask
+        // again spends none of ReadingWaitLimit. A settled request is not moved.
+        await context.ExternalWorkItems
+            .Where(item => item.Id == workItemId
+                && WorkKinds.Contains(item.Kind)
+                && item.State == ExternalWorkStatePersistence.Processing)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.State, ExternalWorkStatePersistence.Pending)
+                    .SetProperty(item => item.DueAtUtc, dueAtUtc)
+                    .SetProperty(item => item.FailureCode, AskedAgainCode)
+                    .SetProperty(item => item.AttemptCount, item => item.AttemptCount - 1),
+                cancellationToken);
+    }
+
+    public async Task<AutomaticRequestSettlement?> ReadSettledAutomaticAsync(
+        Guid caseId,
+        AutomaticRequestKind kind,
+        CaseWorkSelector work,
+        CancellationToken cancellationToken)
+    {
+        var operationKey = OperationKey(kind, caseId);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // One seek on the request's unique key, with the selected work in the
+        // same command.
+        var selectedWorkIds = CaseWorkScope.SelectedIds(context, caseId, work);
+        var settled = await context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.OperationKey == operationKey
+                && item.State == ExternalWorkStatePersistence.Completed
+                && item.WorkId != null
+                && selectedWorkIds.Contains(item.WorkId.Value))
+            .Select(item => new { item.FailureCode, item.FailureReason })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (settled is null)
+        {
+            return null;
+        }
+
+        // A recorded request stores no code; a code this version does not
+        // know (an earlier outcome's) is no settlement it can describe.
+        AutomaticRequestOutcome outcome;
+        if (settled.FailureCode is null)
+        {
+            outcome = AutomaticRequestOutcome.Recorded;
+        }
+        else if (!Enum.TryParse(settled.FailureCode, ignoreCase: false, out outcome)
+            || !Enum.IsDefined(outcome))
+        {
+            return null;
+        }
+
+        GuideValuationNotValuedReason? reason =
+            Enum.TryParse<GuideValuationNotValuedReason>(settled.FailureReason, ignoreCase: false, out var typed)
+            && Enum.IsDefined(typed)
+                ? typed
+                : null;
+        return new(outcome, reason);
+    }
+
     public async Task CompleteAutomaticAsync(
         Guid workItemId,
         AutomaticRequestOutcome outcome,
@@ -304,10 +380,11 @@ internal sealed class EfAutomaticRequestStore(
         }
 
         var operationKey = OperationKey(kind, workflow.CaseId);
-        var attempts = await context.ExternalWorkItems.AsNoTracking()
+        var request = await context.ExternalWorkItems.AsNoTracking()
             .Where(item => item.OperationKey == operationKey)
-            .Select(item => item.AttemptCount)
+            .Select(item => new { item.AttemptCount, item.FailureCode })
             .SingleOrDefaultAsync(cancellationToken);
+        var attempts = request?.AttemptCount ?? 0;
         // The files are read only while the wait still counts them: once the
         // ten checks are spent the policy ignores the answer, so it is not asked.
         return target with
@@ -315,6 +392,7 @@ internal sealed class EfAutomaticRequestStore(
             DocumentsUnread = attempts < AutomaticRequestPolicy.ReadingWaitLimit
                 && await HasUnreadDocumentsAsync(context, workflow, cancellationToken),
             ReadingWaits = attempts,
+            AskedBefore = string.Equals(request?.FailureCode, AskedAgainCode, StringComparison.Ordinal),
         };
     }
 

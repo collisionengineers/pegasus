@@ -630,30 +630,139 @@ public sealed class FetchGuideValuationTests
     }
 
     /// <summary>
-    /// A vehicle Glass's cannot value, or Glass's not answering, settles the
-    /// request with nothing recorded: there is one automatic request ever, and
-    /// any later valuation is staff-started.
+    /// A vehicle Glass's cannot value settles the request with nothing
+    /// recorded: it is not asked again, and any later valuation is
+    /// staff-started.
     /// </summary>
-    [Theory]
-    [InlineData("age", AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.VehicleAge)]
-    [InlineData("down", AutomaticRequestOutcome.Unavailable, null)]
-    public async Task AnAutomaticRequestGlassCannotAnswerIsSettledOnce(
-        string answer, AutomaticRequestOutcome expected, GuideValuationNotValuedReason? reason)
+    [Fact]
+    public async Task AnAutomaticRequestForAVehicleGlassCannotValueIsSettledOnce()
     {
         var caseId = Guid.NewGuid();
         var store = new RecordingAutomaticStore(Open());
-        var provider = new CountingProvider(answer == "age"
-            ? new GuideValuationNotValuedException(ValuationSource.Glasses, GuideValuationNotValuedReason.VehicleAge)
-            : new GuideValuationProviderUnavailableException(ValuationSource.Glasses));
+        var provider = new CountingProvider(
+            new GuideValuationNotValuedException(ValuationSource.Glasses, GuideValuationNotValuedReason.VehicleAge));
 
         var outcome = await Automatic(provider, new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)), store)
             .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
 
-        Assert.Equal(expected, outcome);
+        Assert.Equal(AutomaticRequestOutcome.NotValued, outcome);
         Assert.Equal(1, provider.Calls);
         Assert.Empty(store.Recorded);
-        Assert.Equal(["begin", $"complete:{expected}"], store.Steps);
-        Assert.Equal(reason, Assert.Single(store.NotValuedReasons));
+        Assert.Equal(["begin", "complete:NotValued"], store.Steps);
+        Assert.Equal(GuideValuationNotValuedReason.VehicleAge, Assert.Single(store.NotValuedReasons));
+    }
+
+    /// <summary>
+    /// Glass's not answering is asked once more two minutes later, with
+    /// nothing settled ("Retry 'unavailable' once", operator, 8 December 2026);
+    /// whatever the second ask answers settles the request, so a second
+    /// unavailable answer settles it with nothing recorded.
+    /// </summary>
+    [Fact]
+    public async Task AnAutomaticRequestGlassCannotAnswerIsAskedOnceMoreTwoMinutesLater()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new RecordingAutomaticStore(Open());
+        var caseData = new RecordingCaseData(Valued(caseId, "KY12CAB", 69000));
+        var provider = new CountingProvider(new GuideValuationProviderUnavailableException(ValuationSource.Glasses));
+        var askAgain = $"ask-again:{Now + AutomaticRequestPolicy.AskAgainAfter:O}";
+
+        var first = await Automatic(provider, caseData, store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(TimeSpan.FromMinutes(2), AutomaticRequestPolicy.AskAgainAfter);
+        Assert.Equal(AutomaticRequestOutcome.Waiting, first);
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal(["begin", askAgain], store.Steps);
+        Assert.Empty(store.NotValuedReasons);
+
+        var second = await Automatic(provider, caseData, store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Unavailable, second);
+        Assert.Equal(2, provider.Calls);
+        Assert.Empty(store.Recorded);
+        Assert.Equal(["begin", askAgain, "begin", "complete:Unavailable"], store.Steps);
+        Assert.Null(Assert.Single(store.NotValuedReasons));
+    }
+
+    /// <summary>A Glass's request asked again records the card when Glass's answers the second time.</summary>
+    [Fact]
+    public async Task AnAutomaticRequestAskedAgainRecordsTheCardGlassGives()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new RecordingAutomaticStore(Open());
+        var caseData = new RecordingCaseData(Valued(caseId, "KY12CAB", 69000));
+        await Automatic(
+                new CountingProvider(new GuideValuationProviderUnavailableException(ValuationSource.Glasses)),
+                caseData,
+                store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        var outcome = await Automatic(new CountingProvider(), caseData, store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Recorded, outcome);
+        var (_, card) = Assert.Single(store.Recorded);
+        Assert.Equal(ValuationSource.Glasses, card.Source);
+        Assert.Equal(17717m, card.RetailValue);
+        Assert.Equal(
+            ["begin", $"ask-again:{Now + AutomaticRequestPolicy.AskAgainAfter:O}", "begin", "record", "complete:Recorded"],
+            store.Steps);
+    }
+
+    /// <summary>
+    /// Only Glass's is asked again: Brego not answering settles its request at
+    /// once, as every other kind's does.
+    /// </summary>
+    [Fact]
+    public async Task AnotherSourceThatCannotAnswerIsSettledOnce()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new RecordingAutomaticStore(Open());
+        var provider = new CountingProvider(
+            new GuideValuationProviderUnavailableException(ValuationSource.Brego), ValuationSource.Brego);
+
+        var outcome = await Automatic(provider, new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)), store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.BregoValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Unavailable, outcome);
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal(["begin", "complete:Unavailable"], store.Steps);
+        Assert.False(AutomaticRequestPolicy.AsksAgain(
+            AutomaticRequestKind.CapValuation, AutomaticRequestOutcome.Unavailable, Open()));
+        Assert.False(AutomaticRequestPolicy.AsksAgain(
+            AutomaticRequestKind.GlassesValuation, AutomaticRequestOutcome.NotValued, Open()));
+        Assert.False(AutomaticRequestPolicy.AsksAgain(
+            AutomaticRequestKind.GlassesValuation, AutomaticRequestOutcome.Unavailable, Open() with { AskedBefore = true }));
+    }
+
+    /// <summary>
+    /// The Glass's card says why its automatic valuation is empty while the work
+    /// holds no Glass's valuation, for a vehicle Glass's cannot value (with its
+    /// reason) or for Glass's being unavailable; never for another outcome or
+    /// another kind's request.
+    /// </summary>
+    [Fact]
+    public void OnlyAnEmptyGlassValuationShowsTheNotice()
+    {
+        var notValued = new AutomaticRequestSettlement(
+            AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.NoVehicleData);
+        var unavailable = new AutomaticRequestSettlement(AutomaticRequestOutcome.Unavailable, null);
+        const AutomaticRequestKind glasses = AutomaticRequestKind.GlassesValuation;
+
+        Assert.True(AutomaticRequestPolicy.ShowsEmptyNotice(glasses, notValued, holdsValuation: false));
+        Assert.True(AutomaticRequestPolicy.ShowsEmptyNotice(glasses, unavailable, holdsValuation: false));
+        Assert.False(AutomaticRequestPolicy.ShowsEmptyNotice(glasses, notValued, holdsValuation: true));
+        Assert.False(AutomaticRequestPolicy.ShowsEmptyNotice(glasses, unavailable, holdsValuation: true));
+        Assert.False(AutomaticRequestPolicy.ShowsEmptyNotice(
+            glasses, notValued with { NotValuedReason = null }, holdsValuation: false));
+        Assert.False(AutomaticRequestPolicy.ShowsEmptyNotice(
+            glasses, new(AutomaticRequestOutcome.NotNeeded, null), holdsValuation: false));
+        Assert.False(AutomaticRequestPolicy.ShowsEmptyNotice(
+            glasses, new(AutomaticRequestOutcome.Recorded, null), holdsValuation: false));
+        Assert.False(AutomaticRequestPolicy.ShowsEmptyNotice(
+            AutomaticRequestKind.BregoValuation, unavailable, holdsValuation: false));
     }
 
     /// <summary>
