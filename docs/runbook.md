@@ -1714,9 +1714,10 @@ under the code's ordinary Failed or Unknown rule.
   and a mileage. A sheet that could not be fetched settles `Failed` at
   `glass.download.request` with `sheet=` and the page that stopped it
   (`launch`, `blocked`, `aco`, `aco2`, `key`, `frame`, `report`, `reppdf`,
-  `sheet` or `pdf`, with the status when there was one); **Fetch again** reads
-  it again. `sheet=blocked` is Glass's refusing another estimator window for
-  the account.
+  `createreport`, `sheet` or `pdf`, with the status when there was one);
+  **Fetch again** reads it again. `sheet=createreport` names Glass's report
+  service error page. `sheet=blocked` is Glass's refusing another estimator
+  window for the account.
 - `glass.placeholder.request` or `glass.placeholder.id` with `Unknown`: the
   insert's answer was lost or unreadable. Look in the account's stock list for
   a placeholder whose model text is the Case registration before closing the

@@ -1383,6 +1383,49 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(PlaceholderNatCode, state.GetProperty("natCode").GetString());
     }
 
+    [Fact]
+    public async Task AnEmptyCalculationSheetSettlesAsAnEmptyExportAndIsNotRefetchable()
+    {
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        ScriptEstimator(harness.Mva, GlassEstimateEmptySheetParserTests.EmptySheetPdf());
+
+        var settled = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, settled.State);
+        Assert.Equal(GlassFailure.ExportEmpty, settled.FailureCode);
+        Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(settled.State, settled.FailureCode));
+        Assert.Empty(harness.Import.Requests);
+        var kept = Assert.Single(harness.Custody.Retained);
+        Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(GlassEstimateEmptySheetParserTests.EmptySheetPdf(), kept.Content);
+    }
+
+    [Fact]
+    public async Task ACreateReportPageIsNamedInTheCalculationSheetFailureDetail()
+    {
+        var logger = new CapturingLogger();
+        var harness = Harness.Create(logger: logger);
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        ScriptEstimator(harness.Mva, CalculationSheet());
+        const string reportError = "Error CreateReport[/ere/aco/reppdf.php], fsockopen: No connection could be made because the target machine actively refused it( 10061 ) !";
+        harness.Mva.Set(EstimatorPrint, new(HttpStatusCode.OK, reportError));
+
+        var settled = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, settled.State);
+        Assert.Equal(GlassFailure.DownloadRequest, settled.FailureCode);
+        Assert.Contains(logger.Messages, message =>
+            message.Contains("settled Failed", StringComparison.Ordinal)
+                && message.Contains("sheet=createreport", StringComparison.Ordinal));
+        Assert.DoesNotContain(logger.Messages, message => message.Contains(reportError, StringComparison.Ordinal));
+        Assert.Empty(harness.Import.Requests);
+    }
+
     /// <summary>
     /// What the gateway reconciles a sheet by is what its heading prints: the
     /// plate, the national code and, when the line is printed, the mileage. A
@@ -2180,6 +2223,25 @@ public sealed partial class GlassRepairEstimateGatewayTests
             GlassRepairEstimateSessionPolicy.CanRefetchExport(settled.State, settled.FailureCode));
     }
 
+    [Fact]
+    public async Task AnExportWithAnEmptyPdfAttachmentStillImportsItsLines()
+    {
+        var harness = Harness.Create();
+        var session = await harness.LaunchAsync();
+        var xml = GlassEstimateXmlParserTests.GlassExport.BuildXml(
+            attachment: "<Attachment Type=\"PDF\"><Name>CalculationPDF.pdf</Name><Document /></Attachment>");
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, xml, ContentType: "application/xml"));
+
+        var completed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        Assert.Single(harness.Import.Requests);
+        Assert.NotEmpty(harness.Import.Requests[0].Lines);
+        var retained = Assert.Single(harness.Custody.Retained);
+        Assert.Equal(GlassRepairEstimateGateway.XmlOccurrenceIdentity(session.Id), retained.OccurrenceIdentity);
+        Assert.Equal(Encoding.UTF8.GetBytes(xml), retained.Content);
+    }
+
     /// <summary>
     /// An export naming no plate or no mileage is accepted only from a
     /// placeholder session; a vehicle the lookup found must be named in full.
@@ -2239,6 +2301,68 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Contains("Position 1 carries the unknown position type 'Text Line'", settledLine, StringComparison.Ordinal);
         Assert.DoesNotContain(Registration, settledLine, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(EreSession, settledLine, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RejectedXmlReplayIsIdempotentAndChangedContentUsesAnotherVersionInItsSeries()
+    {
+        var harness = Harness.Create();
+        var session = await harness.LaunchAsync();
+        var firstXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(
+            positions: GlassEstimateXmlParserTests.GlassExport.Position("Text Line", "Replace", "Wing", time: "1.00"));
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, firstXml, ContentType: "application/xml"));
+        var firstFailure = await harness.CompleteAsync(session);
+        Assert.Equal(GlassFailure.ExportUnreadable, firstFailure.FailureCode);
+        using var firstDocument = System.Text.Json.JsonDocument.Parse(harness.Store.ResultsOf(session.Id)!);
+        var firstDocumentId = firstDocument.RootElement.GetProperty("rejectedXml").GetProperty("documentId").GetGuid();
+
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, firstXml, ContentType: "application/xml"));
+        var replayed = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, firstFailure.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassFailure.ExportUnreadable, replayed.FailureCode);
+        Assert.Single(harness.Custody.Retained);
+        using var replayDocument = System.Text.Json.JsonDocument.Parse(harness.Store.ResultsOf(session.Id)!);
+        Assert.Equal(firstDocumentId,
+            replayDocument.RootElement.GetProperty("rejectedXml").GetProperty("documentId").GetGuid());
+
+        var changedXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(
+            positions: GlassEstimateXmlParserTests.GlassExport.Position("Text Line", "Replace", "Door", time: "1.00"));
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, changedXml, ContentType: "application/xml"));
+        var changed = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, replayed.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassFailure.ExportUnreadable, changed.FailureCode);
+        Assert.Equal(2, harness.Custody.Retained.Count);
+        Assert.NotEqual(harness.Custody.Retained[0].OperationKey, harness.Custody.Retained[1].OperationKey);
+        Assert.All(harness.Custody.Retained, retention =>
+            Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-xml"), retention.SeriesIdentity));
+    }
+
+    [Fact]
+    public async Task ARejectedXmlKeepFailurePreservesTheEarlierRetainedPointer()
+    {
+        var harness = Harness.Create();
+        var session = await harness.LaunchAsync();
+        var firstXml = GlassEstimateXmlParserTests.GlassExport.BuildXml(
+            positions: GlassEstimateXmlParserTests.GlassExport.Position("Text Line", "Replace", "Wing", time: "1.00"));
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK, firstXml, ContentType: "application/xml"));
+        var firstFailure = await harness.CompleteAsync(session);
+        using var firstResults = System.Text.Json.JsonDocument.Parse(harness.Store.ResultsOf(session.Id)!);
+        var firstDocumentId = firstResults.RootElement.GetProperty("rejectedXml").GetProperty("documentId").GetGuid();
+
+        harness.Mva.Set("GET /ndp_download/", new(HttpStatusCode.OK,
+            GlassEstimateXmlParserTests.GlassExport.BuildXml(
+                positions: GlassEstimateXmlParserTests.GlassExport.Position("Text Line", "Replace", "Door", time: "1.00")),
+            ContentType: "application/xml"));
+        harness.Custody.Failure = new InvalidOperationException("custody unavailable");
+        var retried = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, firstFailure.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassFailure.ExportUnreadable, retried.FailureCode);
+        using var afterFailure = System.Text.Json.JsonDocument.Parse(harness.Store.ResultsOf(session.Id)!);
+        Assert.Equal(firstDocumentId,
+            afterFailure.RootElement.GetProperty("rejectedXml").GetProperty("documentId").GetGuid());
     }
 
     /// <summary>
