@@ -13,7 +13,9 @@ namespace Pegasus.IntegrationTests;
 /// A chase made from a WhatsApp message is kept on the message's standing
 /// link in the same transaction as the chase itself, so the two commit or roll
 /// back together: one chase per link whatever the operation key, nothing
-/// saved when the link is gone, and a chase that stays when its link later ends.
+/// saved when the link is gone or the message revoked or inbound since the
+/// page read it, and a chase that stays when its link later ends. A chase is
+/// about a message Collision Engineers sent, so every source here is outbound.
 /// </summary>
 [Trait("Category", "SqlServer")]
 public sealed class WhatsAppChasePersistenceTests
@@ -23,12 +25,12 @@ public sealed class WhatsAppChasePersistenceTests
     private static readonly ActionActor Staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
     [Fact]
-    public async Task AChaseFromAMessageIsKeptOnItsLinkInTheSameWriteOnceWhateverTheKey()
+    public async Task AChaseFromAnOutboundMessageIsKeptOnItsLinkInTheSameWriteOnceWhateverTheKey()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database);
         await SeedScheduledDueWorkAsync(database, caseId);
-        await ApplyAsync(database, Message("talk", At, "Chasing the garage"), Message("gone", At.AddMinutes(1), "ended"));
+        await ApplyAsync(database, Outbound("talk", At, "Chasing the garage"), Outbound("gone", At.AddMinutes(1), "ended"));
         var talk = await MessageIdAsync(database, "talk");
         var gone = await MessageIdAsync(database, "gone");
         await LinkAsync(database, caseId, talk);
@@ -81,12 +83,55 @@ public sealed class WhatsAppChasePersistenceTests
     }
 
     [Fact]
-    public async Task TwoChasesRacingOnOneMessageLeaveOneChase()
+    public async Task AMessageRevokedAfterThePageReadItRefusesTheChaseAndAdvancesNothing()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database);
         await SeedScheduledDueWorkAsync(database, caseId);
-        await ApplyAsync(database, Message("talk", At, "Chasing the garage"));
+        await ApplyAsync(database, Outbound("talk", At, "Chasing the garage"));
+        var talk = await MessageIdAsync(database, "talk");
+        await LinkAsync(database, caseId, talk);
+        await ApplyAsync(database, Outbound("talk", At, "Chasing the garage") with { RevokedAtUtc = At.AddMinutes(1) });
+        var store = new EfCaseWorkflowStore(Factory(database), new FixedTime(At));
+        var chase = new RecordManualCaseChase(store, store, new FixedTime(At));
+        var lease = await store.ClaimAsync(new(caseId, 0, Staff, "claim-wa-revoked"), CancellationToken.None);
+
+        Assert.Equal(
+            WhatsAppCaseLinkError.ActionNotApplicable,
+            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(
+                () => chase.ExecuteAsync(Record(lease, "wa-revoked", talk), CancellationToken.None))).Error);
+
+        await AssertNothingRecordedAsync(database, caseId, talk);
+    }
+
+    [Fact]
+    public async Task AnInboundMessageRefusesTheChaseAndAdvancesNothing()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await SeedScheduledDueWorkAsync(database, caseId);
+        await ApplyAsync(database, Message("talk", At, "Any update on the repair?"));
+        var talk = await MessageIdAsync(database, "talk");
+        await LinkAsync(database, caseId, talk);
+        var store = new EfCaseWorkflowStore(Factory(database), new FixedTime(At));
+        var chase = new RecordManualCaseChase(store, store, new FixedTime(At));
+        var lease = await store.ClaimAsync(new(caseId, 0, Staff, "claim-wa-inbound"), CancellationToken.None);
+
+        Assert.Equal(
+            WhatsAppCaseLinkError.ActionNotApplicable,
+            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(
+                () => chase.ExecuteAsync(Record(lease, "wa-inbound", talk), CancellationToken.None))).Error);
+
+        await AssertNothingRecordedAsync(database, caseId, talk);
+    }
+
+    [Fact]
+    public async Task TwoChasesRacingOnOneOutboundMessageLeaveOneChase()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await SeedScheduledDueWorkAsync(database, caseId);
+        await ApplyAsync(database, Outbound("talk", At, "Chasing the garage"));
         var talk = await MessageIdAsync(database, "talk");
         await LinkAsync(database, caseId, talk);
         var store = new EfCaseWorkflowStore(Factory(database), new FixedTime(At));
@@ -207,6 +252,23 @@ public sealed class WhatsAppChasePersistenceTests
         new(
             id, null, ChatJid, false, null, null, null, at, "chat", null, null, false, body, null, null,
             null, null, null, false, null, null, null, null, null, null, null, null, null);
+
+    /// <summary>A message Collision Engineers sent: what a chase is recorded from.</summary>
+    private static WhatsAppMessageInput Outbound(string id, DateTimeOffset at, string? body) =>
+        Message(id, at, body) with { FromMe = true };
+
+    /// <summary>Nothing was kept: no chase row, no history entry, the due work unmoved, the link still free.</summary>
+    private static async Task AssertNothingRecordedAsync(LocalDbTestDatabase database, Guid caseId, Guid messageId)
+    {
+        Assert.Empty(await ChaseIdsAsync(database, caseId));
+        Assert.Equal(0, await HistoryCountAsync(database));
+        Assert.Equal(0L, await database.ScalarAsync<long>($"SELECT Version FROM CaseDueWork WHERE CaseId = '{caseId:D}'"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDueWork WHERE CaseId = '{caseId:D}' AND NextChaseAtUtcTicks IS NOT NULL"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseWorkflowEvents WHERE CaseId = '{caseId:D}' AND EventType = 'manual_chase_recorded'"));
+        Assert.Null((await LinkOfAsync(database, caseId, messageId))!.CaseManualChaseId);
+    }
 
     private static Task<Guid> MessageIdAsync(LocalDbTestDatabase database, string providerMessageId) =>
         database.ScalarAsync<Guid>($"SELECT Id FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'{providerMessageId}'");
