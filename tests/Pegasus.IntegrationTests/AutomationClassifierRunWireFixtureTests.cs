@@ -92,9 +92,9 @@ public sealed partial class AutomationClassifierRunWireFixtureTests
         if (node is JsonObject objectNode)
         {
             var copy = new JsonObject();
-            foreach (var (name, value) in objectNode)
+            foreach (var (property, child) in objectNode)
             {
-                copy[name] = value is null ? null : Normalise(value, identifiers);
+                copy[property] = child is null ? null : Normalise(child, identifiers);
             }
 
             return copy;
@@ -114,7 +114,7 @@ public sealed partial class AutomationClassifierRunWireFixtureTests
         if (node is JsonValue value && value.GetValueKind() == JsonValueKind.String)
         {
             var text = value.GetValue<string>();
-            if (GuidShape.IsMatch(text))
+            if (GuidShape().IsMatch(text))
             {
                 if (!identifiers.TryGetValue(text, out var placeholder))
                 {
@@ -125,7 +125,7 @@ public sealed partial class AutomationClassifierRunWireFixtureTests
                 return JsonValue.Create(placeholder)!;
             }
 
-            if (TimestampShape.IsMatch(text))
+            if (TimestampShape().IsMatch(text))
             {
                 return JsonValue.Create("<timestamp>")!;
             }
