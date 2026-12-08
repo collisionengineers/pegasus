@@ -1,4 +1,6 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using System.Security.Cryptography;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Intake;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -44,6 +46,65 @@ public sealed class EfRetainedInstructionAnalysisStore(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(analysis);
+        try
+        {
+            return await TryRecordAsync(analysis, cancellationToken);
+        }
+        catch (Exception exception) when (IsClaimRace(exception))
+        {
+            // A simultaneous claim of the same (receipt, asset, key) triple lost
+            // on the unique index or as a deadlock victim. The only recoverable
+            // reading is that the winner's row now exists: look the exact triple
+            // up in a fresh context and apply the same version check. When it is
+            // not there the failure was something else, and it stands.
+            var key = analysis.OperationKey.Trim();
+            await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+            var winner = await context.Set<RetainedInstructionAnalysisEntity>().AsNoTracking()
+                .SingleOrDefaultAsync(
+                    item => item.IntakeReceiptId == analysis.ReceiptId
+                        && item.IntakeAssetId == analysis.IntakeAssetId
+                        && item.OperationKey == key,
+                    cancellationToken);
+            if (winner is null)
+            {
+                throw;
+            }
+
+            if (winner.ExpectedReceiptVersion != analysis.ExpectedReceiptVersion)
+            {
+                throw new RetainedInstructionAnalysisConflictException();
+            }
+
+            return (await MapAsync(context, winner, cancellationToken), true);
+        }
+    }
+
+    private static bool IsClaimRace(Exception exception) => exception switch
+    {
+        SqlException { Number: 1205 or 2601 or 2627 } => true,
+        DbUpdateException { InnerException: { } inner } => IsClaimRace(inner),
+        _ => false
+    };
+
+    /// <summary>
+    /// The database id of a candidate, scoped to the analysis that persists it.
+    /// The extractor's candidate id describes the document evidence only, so the
+    /// same bytes read in a second place would otherwise repeat the primary key.
+    /// SHA-256 over the analysis id then the extractor id (16 bytes each), first
+    /// 16 bytes as the Guid.
+    /// </summary>
+    internal static Guid PersistedCandidateId(Guid analysisId, Guid candidateId)
+    {
+        Span<byte> input = stackalloc byte[32];
+        analysisId.TryWriteBytes(input[..16]);
+        candidateId.TryWriteBytes(input[16..]);
+        return new Guid(SHA256.HashData(input)[..16]);
+    }
+
+    private async Task<(RetainedInstructionAnalysis Analysis, bool IsReplay)> TryRecordAsync(
+        RetainedInstructionAnalysis analysis,
+        CancellationToken cancellationToken)
+    {
         var key = analysis.OperationKey.Trim();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // Serializable: one key binds one analysis across every receipt and
@@ -92,7 +153,12 @@ public sealed class EfRetainedInstructionAnalysisStore(
             CompletedAtUtc = analysis.CompletedAtUtc
         };
         context.Set<RetainedInstructionAnalysisEntity>().Add(entity);
-        foreach (var candidate in analysis.Candidates)
+        // Built once: the rows inserted and the candidates returned carry the
+        // same persisted ids, as a later replay's MapAsync does.
+        var persisted = analysis.Candidates
+            .Select(candidate => candidate with { Id = PersistedCandidateId(entity.Id, candidate.Id) })
+            .ToArray();
+        foreach (var candidate in persisted)
         {
             context.Set<IntakeSourceCandidateEntity>().Add(new IntakeSourceCandidateEntity
             {
@@ -122,7 +188,7 @@ public sealed class EfRetainedInstructionAnalysisStore(
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return (analysis with { OperationKey = key }, false);
+        return (analysis with { OperationKey = key, Candidates = persisted }, false);
     }
 
     private static async Task<RetainedInstructionAnalysis> MapAsync(
