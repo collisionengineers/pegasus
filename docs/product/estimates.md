@@ -558,7 +558,8 @@ A plate Glass's does not know launches on a placeholder vehicle.
   Unqualified Vehicle") with the Case registration as its model text, one per
   launch and never reused, proves it, selects it and opens the estimator. The
   Engineer identifies the real vehicle inside the estimator. The host log
-  says the launch is on a placeholder.
+  says the launch is on a placeholder. A press while the owner's saved return
+  waits for Glass's continues that waiting session, without another launch.
 - Glass's publishes no export for an estimate on a placeholder. Its export is
   asked for once; when there is none, Pegasus proves and selects the
   placeholder, starts the estimate as a reopen does, opens the estimator and
@@ -637,6 +638,27 @@ a work time limit) is settled when the window next asks:
 
 ### A return that does not land
 
+- When Glass's cannot yet produce the saved export or calculation sheet,
+  Pegasus retries its retrieval every five minutes for two hours from the
+  first failure. A busy account skips an attempt without extending that time.
+  The waiting session does not occupy the account and its owner may close it.
+  The Web host runs the retries as the staff member who started the session,
+  using their current account and the launch credential. This work runs on one
+  Web instance. The return lands under the owner's existing edit lease, or a
+  fresh lease when the Case is free; otherwise it stays held for the owner.
+- Glass's report error, a missing sheet address, a non-success export or sheet
+  response, transport failure during retrieval, and a nonempty export grid
+  with no link after the wait are retried. Reader and identity refusals, an
+  empty estimate, sign-in refusals, an ambiguous or off-origin export, and a
+  failure before retrieval are not. The relay is never repeated.
+- A known-plate vehicle whose export grid answers an empty body is read from
+  its calculation sheet at once. The stock vehicle is proved; the sheet must
+  name the Case's registration, its printed mileage must agree, and its type
+  is recorded rather than compared.
+- At two hours the session takes the state of its last retrieval failure;
+  a failure that was uncertain stays Unknown and another fails. A staff press
+  before then continues the waiting session instead of making an estimate.
+
 - If Pegasus's reader refuses the export, the session is Failed
   (`glass.export.unreadable`) and the downloaded XML is kept on the Case first
   as a rejected Glass's export (a custody failure storing the rejected XML is
@@ -653,10 +675,10 @@ a work time limit) is settled when the window next asks:
   makes no vehicle and no estimate, and is refused while the account holds
   another live session. An export refused for another vehicle is not offered
   Fetch again.
-- A placeholder sheet that cannot be fetched or read fails under the export's
-  own codes and offers Fetch again; once downloaded, a sheet Pegasus's reader
-  refuses, or refuses for another vehicle's registration, mileage or type
-  number or for carrying no estimate, is kept on the Case first as a rejected
+- A placeholder sheet the reader refuses fails under the export's own code and
+  offers Fetch again. A downloaded sheet Pegasus refuses for its contents or
+  for another vehicle's registration or mileage, or for carrying no estimate,
+  is kept on the Case first as a rejected
   calculation sheet PDF the same way a rejected XML export is kept (a custody
   failure storing the rejected PDF is logged and does not hide the refusal).
   Whatever stops its proof or start leaves the session Unknown.
@@ -744,6 +766,7 @@ Pegasus forgets the window's key.
 | Active | Open | The estimator is open |
 | Importing | Recording | The return is being brought in; cannot be closed |
 | AwaitingImport | Waiting | The return is held until its owner presses Glass's |
+| AwaitingGlass | TODO_GLASS_WAIT_LABEL | A saved return is waiting for Glass's to answer; the account is free |
 | Completed | Recorded | The return landed as a spec |
 | Failed | Failed | Stopped; frees the account. Fetch again where the export alone failed |
 | Unknown | Unknown | An answer was lost; holds the account until continued or closed |

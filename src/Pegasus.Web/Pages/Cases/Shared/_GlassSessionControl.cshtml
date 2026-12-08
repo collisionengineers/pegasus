@@ -15,7 +15,8 @@
     var tone = lineSession?.State switch
     {
         GlassRepairEstimateSessionState.Failed => "status--red",
-        GlassRepairEstimateSessionState.Unknown or GlassRepairEstimateSessionState.AwaitingImport => "status--amber",
+        GlassRepairEstimateSessionState.Unknown or GlassRepairEstimateSessionState.AwaitingImport
+            or GlassRepairEstimateSessionState.AwaitingGlass => "status--amber",
         _ => "status--blue"
     };
 }
@@ -35,7 +36,7 @@
             </a>
         </div>
     }
-    else if (showGlassLine && lineSession is not null)
+    @if (showGlassLine && lineSession is not null)
     {
         <div class="glass-session" data-glass-session="@lineSession.State.ToString().ToLowerInvariant()" data-glass-owner="@(byConnector ? "connector" : "staff")">
             <span class="status @tone">@GlassLabels.Launch session · @GlassLabels.StateLabel(lineSession.State)</span>
@@ -47,6 +48,10 @@
                    stopped at shown as a failure's is. *@
                 <span class="muted" data-glass-build-empty>@GlassLabels.BuildOpenedEmpty</span>
                 <span class="glass-fail" data-glass-build-stopped>@emptyCode</span>
+            }
+            @if (lineSession.GlassWaitExpired)
+            {
+                <span class="muted">@GlassLabels.GlassWaitExpiredNotice</span>
             }
             @if (lineSession.FailureCode is { Length: > 0 } glassFailure)
             {

@@ -1621,6 +1621,11 @@ public static class CaseWorkspaceLabels
 
         public const string AwaitingImport = "The Glass's estimate is held. Not yet recorded.";
 
+        // Waiting for the operator's words (G3).
+        public const string AwaitingGlassLabel = "TODO_GLASS_WAIT_LABEL";
+        public const string AwaitingGlassNotice = "TODO_GLASS_WAIT_NOTICE";
+        public const string GlassWaitExpiredNotice = "TODO_GLASS_GIVE_UP_NOTICE";
+
         public const string NotImported = "The Glass's estimate was not recorded.";
 
         /// <summary>
@@ -1768,6 +1773,7 @@ public static class CaseWorkspaceLabels
         {
             GlassRepairEstimateSessionState.Completed => Imported,
             GlassRepairEstimateSessionState.AwaitingImport => AwaitingImport,
+            GlassRepairEstimateSessionState.AwaitingGlass => AwaitingGlassNotice,
             GlassRepairEstimateSessionState.Unknown => OutcomeUnknown,
             _ => NotImported,
         };
@@ -1779,6 +1785,7 @@ public static class CaseWorkspaceLabels
             GlassRepairEstimateSessionState.Active => "Open",
             GlassRepairEstimateSessionState.Importing => "Recording",
             GlassRepairEstimateSessionState.AwaitingImport => "Waiting",
+            GlassRepairEstimateSessionState.AwaitingGlass => AwaitingGlassLabel,
             GlassRepairEstimateSessionState.Completed => "Recorded",
             GlassRepairEstimateSessionState.Failed => "Failed",
             GlassRepairEstimateSessionState.Unknown => "Unknown",

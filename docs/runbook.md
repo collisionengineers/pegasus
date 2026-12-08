@@ -1644,6 +1644,11 @@ it stopped.
   kept on the Case in Files as a rejected export or rejected calculation sheet
   PDF; if custody failed, it may be missing or still pending, with the error
   logged just before the settlement warning. There is no **Fetch again**.
+A staff return whose export or sheet is temporarily unavailable waits for
+Glass's and retries retrieval at five-minute intervals for two hours; the
+host log records the last failure code and detail. At the deadline it settles
+under the code's ordinary Failed or Unknown rule.
+
 - `glass.export.request`, `glass.export.ambiguous`, `glass.export.off_origin`,
   `glass.download.request` and `glass.download.oversize` (`Failed`): the
   relay succeeded but the export could not be fetched, for example a sign-in

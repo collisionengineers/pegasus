@@ -393,7 +393,8 @@ public sealed partial class DetailsModel
     /// Case while it holds a login or has failed, else their own failed one.
     /// </summary>
     public GlassRepairEstimateSession? GlassLineSession =>
-        GlassSession is { } own && GlassRepairEstimateSessionPolicy.OccupiesAccount(own.State)
+        GlassSession is { } own && (GlassRepairEstimateSessionPolicy.OccupiesAccount(own.State)
+            || own.State == GlassRepairEstimateSessionState.AwaitingGlass)
             ? own
             : GlassAutomationSession is { } automation && ShowsGlassLine(automation)
                 ? automation
@@ -402,7 +403,7 @@ public sealed partial class DetailsModel
     /// <summary>Whether a session has a line: while it holds the login, or once it has failed.</summary>
     private static bool ShowsGlassLine(GlassRepairEstimateSession session) =>
         GlassRepairEstimateSessionPolicy.OccupiesAccount(session.State)
-        || session.State == GlassRepairEstimateSessionState.Failed;
+        || session.State is GlassRepairEstimateSessionState.Failed or GlassRepairEstimateSessionState.AwaitingGlass;
 
     /// <summary>
     /// Whether the Estimate section offers the Glass's control at all: a staff
@@ -1361,8 +1362,9 @@ public sealed partial class DetailsModel
         // it replays below rather than continuing the session at Glass's.
         var own = await glassSessions.GetForCaseAsync(id, staffId, cancellationToken);
         if (own is not null
-            && GlassRepairEstimateSessionPolicy.OccupiesAccount(own.State)
-            && !string.Equals(own.OperationKey, operationKey.Trim(), StringComparison.Ordinal))
+            && (own.State == GlassRepairEstimateSessionState.AwaitingGlass
+                || (GlassRepairEstimateSessionPolicy.OccupiesAccount(own.State)
+                    && !string.Equals(own.OperationKey, operationKey.Trim(), StringComparison.Ordinal))))
         {
             return await ResumeGlassAsync(
                 id, actor, own.Id, own.Version, expectedCaseVersion, editLeaseToken,
@@ -1516,7 +1518,9 @@ public sealed partial class DetailsModel
             var work = Pegasus.Web.Pages.Integrations.Glass.GlassSessionWork.For(actor, step);
             if (reservation.Admit(work) == Pegasus.Web.Background.ProviderWorkAdmission.Full)
             {
-                await reservation.RunHereAsync(work, HttpContext.RequestServices, cancellationToken);
+                using var cap = new CancellationTokenSource(work.Cap ?? Pegasus.Web.Background.ProviderWorkService.TimeCap, clock);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, cap.Token);
+                await reservation.RunHereAsync(work, HttpContext.RequestServices, linked.Token);
             }
         }
 
@@ -1569,7 +1573,7 @@ public sealed partial class DetailsModel
         ArgumentNullException.ThrowIfNull(tempData);
         ArgumentNullException.ThrowIfNull(estimateSection);
         tempData[session.State == GlassRepairEstimateSessionState.Completed ? "CaseStatus" : "CaseError"] =
-            GlassLabels.OutcomeMessage(session.State);
+            session.GlassWaitExpired ? GlassLabels.GlassWaitExpiredNotice : GlassLabels.OutcomeMessage(session.State);
         return estimateSection();
     }
 
