@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Intake;
 using Pegasus.Infrastructure.Custody;
+using Pegasus.Infrastructure.Intake;
 using Pegasus.Web.Mcp;
 using SkiaSharp;
 
@@ -148,7 +149,13 @@ public sealed class AutomationDocumentIngressTests
     [Fact]
     public async Task AddCanCopyAnIntakeAssetAndTheAuthenticatedDownloadIsByteIdentical()
     {
-        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var artifactRoot = new TemporaryArtifactDirectory();
+        using var artifactStore = new FileSystemIntakeArtifactStore(artifactRoot.Root);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            TimeProvider.System,
+            artifactStore: artifactStore);
         using var mcpFactory = AutomationMcpTestSupport.WithAutomationMcp(factory);
         var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(mcpFactory);
         using var client = mcpFactory.CreateClient();
@@ -194,6 +201,30 @@ public sealed class AutomationDocumentIngressTests
         Assert.Equal(original.Length, addedResult.GetProperty("contentLength").GetInt64());
         Assert.Equal(asset.ContentHash, addedResult.GetProperty("sha256").GetString(), ignoreCase: true);
 
+        using (var replay = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                106,
+                "pegasus_document_add",
+                new
+                {
+                    caseId,
+                    fileName = "copied.bin",
+                    mediaType = "application/octet-stream",
+                    semanticRole = "Other",
+                    expectedCaseVersion = 0,
+                    operationKey = "mcp:copy-intake-asset",
+                    intakeReceiptId = receiptId,
+                    intakeAssetId = asset.Id
+                })))
+        {
+            var replayResult = await AutomationMcpTestSupport.ReadStructuredContentAsync(replay);
+            Assert.True(replayResult.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(addedResult.GetProperty("occurrenceId").GetGuid(), replayResult.GetProperty("occurrenceId").GetGuid());
+            Assert.Equal(addedResult.GetProperty("versionId").GetGuid(), replayResult.GetProperty("versionId").GetGuid());
+        }
+
         using var downloaded = await AutomationMcpTestSupport.PostMcpAsync(
             client,
             token,
@@ -215,6 +246,34 @@ public sealed class AutomationDocumentIngressTests
 
         Assert.Equal(HttpStatusCode.OK, originalDownload.StatusCode);
         Assert.Equal(original, await originalDownload.Content.ReadAsByteArrayAsync());
+
+        var rowCountBeforeTamperedCopy = await CaseDocumentRowsAsync(factory, caseId);
+        var storedAssetPath = Path.Combine(
+            artifactRoot.Root,
+            asset.StorageKey.Replace('/', Path.DirectorySeparatorChar));
+        await File.WriteAllBytesAsync(storedAssetPath, "tampered retained source"u8.ToArray());
+        using var tampered = await AutomationMcpTestSupport.PostMcpAsync(
+            client,
+            token,
+            AutomationMcpTestSupport.ToolCallPayload(
+                107,
+                "pegasus_document_add",
+                new
+                {
+                    caseId,
+                    fileName = "tampered-copy.bin",
+                    mediaType = "application/octet-stream",
+                    semanticRole = "Other",
+                    expectedCaseVersion = 1,
+                    operationKey = "mcp:copy-tampered-intake-asset",
+                    intakeReceiptId = receiptId,
+                    intakeAssetId = asset.Id
+                }));
+        Assert.Contains(
+            "The retained intake artifact failed integrity validation.",
+            await AutomationMcpTestSupport.ReadErrorTextAsync(tampered),
+            StringComparison.Ordinal);
+        Assert.Equal(rowCountBeforeTamperedCopy, await CaseDocumentRowsAsync(factory, caseId));
     }
 
     /// <summary>
@@ -1163,6 +1222,15 @@ public sealed class AutomationDocumentIngressTests
         return (structured.GetProperty("occurrenceId").GetGuid(), structured.GetProperty("versionId").GetGuid());
     }
 
+    private static Task<int> CaseDocumentRowsAsync(IntakeWebApplicationFactory factory, Guid caseId) =>
+        factory.Database.ScalarAsync<int>(
+            $"""
+            SELECT (SELECT COUNT(*) FROM CaseDocuments WHERE CaseId = '{caseId:D}')
+                 + (SELECT COUNT(*) FROM DocumentOccurrences WHERE CaseId = '{caseId:D}')
+                 + (SELECT COUNT(*) FROM DocumentVersions v JOIN CaseDocuments d ON d.Id = v.DocumentId
+                    WHERE d.CaseId = '{caseId:D}')
+            """);
+
     /// <summary>
     /// What the content array costs at its encoded size, as the batch charges
     /// it: text at its UTF-8 bytes, an image block at its base64 length.
@@ -1201,6 +1269,23 @@ public sealed class AutomationDocumentIngressTests
 
     private static byte[] ImageBytes(JsonElement image) =>
         Convert.FromBase64String(image.GetProperty("data").GetString()!);
+
+    private sealed class TemporaryArtifactDirectory : IDisposable
+    {
+        public string Root { get; } = Path.Combine(
+            Path.GetTempPath(),
+            "Pegasus.IntegrationTests",
+            Guid.NewGuid().ToString("N"));
+
+        public void Dispose()
+        {
+            if (Directory.Exists(Root))
+            {
+                Directory.Delete(Root, recursive: true);
+            }
+            GC.SuppressFinalize(this);
+        }
+    }
 
     /// <summary>The local content store, counting every content open.</summary>
     private sealed class CountingDocumentContentStore(IDocumentContentStore inner) : IDocumentContentStore
