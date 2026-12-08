@@ -383,13 +383,21 @@ public sealed class EfIntakeSubmissionGroupStore(
             .Where(item => stagedReceiptIds.Contains(item.StagedReceiptId))
             .ToArrayAsync(cancellationToken);
         if (workItems.Length != stagedReceiptIds.Length
-            || workItems.Any(item => item.State != "completed" || item.ProcessedReceiptId is null))
+            || workItems.Any(item => item.State is not ("completed" or "failed")
+                || (item.State == "completed" && item.ProcessedReceiptId is null)))
         {
             return DiscardIntakeSubmissionGroupResult.Conflict(
                 "This submission is still being processed. Wait for every file to finish.");
         }
 
-        var receiptIds = workItems.Select(item => item.ProcessedReceiptId!.Value).Order().ToArray();
+        var completedWorkItems = workItems.Where(item => item.State == "completed").ToArray();
+        if (completedWorkItems.Length == 0)
+        {
+            return DiscardIntakeSubmissionGroupResult.Conflict(
+                "This submission changed after it was reviewed. Refresh and try again.");
+        }
+
+        var receiptIds = completedWorkItems.Select(item => item.ProcessedReceiptId!.Value).Order().ToArray();
         if (receiptIds.Distinct().Count() != receiptIds.Length
             || request.ExpectedReceiptVersions.Count != receiptIds.Length)
         {
@@ -406,16 +414,18 @@ public sealed class EfIntakeSubmissionGroupStore(
             return DiscardIntakeSubmissionGroupResult.Conflict(
                 "A file in this submission changed after it was reviewed. Refresh and try again.");
         }
-        if (await context.IntakeManualAssociations.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
-                cancellationToken)
-            || await context.CaseIntakeLinks.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId), cancellationToken)
-            || await context.IntakeAllocationAttempts.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
-                cancellationToken)
+        // Check every extant processed receipt across the group (including a
+        // failed work item that already wrote a receipt before failing later in
+        // processing) so Discard never closes a group whose member already has
+        // an active association, Case link, allocation or Image registration.
+        var allProcessedReceiptIds = workItems
+            .Where(item => item.ProcessedReceiptId is not null)
+            .Select(item => item.ProcessedReceiptId!.Value)
+            .Distinct()
+            .ToArray();
+        if (await HasRecordedReceiptDestinationCoreAsync(context, group.Id, allProcessedReceiptIds, cancellationToken)
             || await context.ImageIntakes.AnyAsync(
-                item => item.SubmissionGroupId == group.Id || receiptIds.Contains(item.OriginReceiptId),
+                item => item.SubmissionGroupId == group.Id,
                 cancellationToken))
         {
             return DiscardIntakeSubmissionGroupResult.Conflict(
@@ -446,6 +456,74 @@ public sealed class EfIntakeSubmissionGroupStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(true, false, "This submission was discarded. Its retained source and processing record remain available.");
+    }
+
+    public async Task<bool> HasRecordedReceiptDestinationAsync(
+        Guid groupId,
+        IReadOnlyCollection<Guid> receiptIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(receiptIds);
+        var distinct = receiptIds.Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (distinct.Length == 0)
+        {
+            return false;
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await HasRecordedReceiptDestinationCoreAsync(context, groupId, distinct, cancellationToken);
+    }
+
+    private static async Task<bool> HasRecordedReceiptDestinationCoreAsync(
+        PegasusDbContext context,
+        Guid groupId,
+        Guid[] receiptIds,
+        CancellationToken cancellationToken)
+    {
+        if (receiptIds.Length == 0)
+        {
+            return false;
+        }
+
+        if (await context.IntakeManualAssociations.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
+                cancellationToken)
+            || await context.CaseIntakeLinks.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId),
+                cancellationToken)
+            || await context.IntakeAllocationAttempts.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
+                cancellationToken)
+            || await context.ImageIntakes.AnyAsync(
+                item => receiptIds.Contains(item.OriginReceiptId),
+                cancellationToken))
+        {
+            return true;
+        }
+
+        // Check actual registered membership of any Image intake on this group
+        // (EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync): a non-origin
+        // photograph registered into the group's Image intake belongs to that
+        // record even if its work item fails on a later pass, whereas a sibling
+        // that never joined the record is absent from its registered receipts.
+        var groupRegistrations = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.SubmissionGroupId == groupId)
+            .Select(item => new { item.OriginReceiptId, item.SubmissionGroupId })
+            .ToArrayAsync(cancellationToken);
+        foreach (var registration in groupRegistrations)
+        {
+            var registeredIds = await EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync(
+                context,
+                registration.OriginReceiptId,
+                registration.SubmissionGroupId,
+                cancellationToken);
+            if (registeredIds.Any(id => receiptIds.Contains(id)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public async Task DeclineImageMatchAsync(

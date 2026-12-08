@@ -94,8 +94,10 @@
 .up-sheet .record-body { padding: 24px 26px; display: flex; flex-direction: column; gap: 18px; flex: 1; min-height: 0; min-width: 0; overflow: auto; }
 .up-sheet .up-alert { margin-bottom: 0; flex: none; }
 .up-sheet .up-evidence { flex: none; }
-.up-sheet .record-bar { padding: 14px 26px; border-top: 1px solid var(--line); border-bottom: 0; background: var(--surface-2); margin-top: auto; }
+.up-sheet .record-bar { padding: 14px 26px; border-top: 1px solid var(--line); border-bottom: 0; background: var(--surface-2); margin-top: auto; gap: 16px; }
 .up-sheet .record-bar p { margin: 0; font-size: 11.5px; color: var(--muted); }
+.up-transfer { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; max-width: 420px; }
+.up-transfer .up-progress { margin: 0; }
 
 /* The picker (Shared/_UploadPicker): its drop target and the selected files
    under it, wherever it is drawn, on the Upload sheet and in Create case's
@@ -128,6 +130,7 @@
 .up-decision-head .up-alert { margin-bottom: 17px; }
 .up-progress { height: 3px; background: var(--surface-3); margin: 24px 0 18px; overflow: hidden; }
 .up-progress::after { content: ""; display: block; width: 35%; height: 100%; background: var(--blue); animation: up-progress 1.6s ease-in-out infinite; }
+.up-progress--determinate::after { width: var(--up-progress, 0%); animation: none; transition: width .12s linear; }
 @keyframes up-progress { from { transform: translateX(-100%); } to { transform: translateX(390%); } }
 .up-action-slot { margin-top: 18px; min-height: 36px; display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
 .up-action-slot > .btn, .up-action-slot .refresh-button, .up-action-slot .refresh-button form, .up-action-slot .refresh-button .btn { width: 100%; justify-content: center; }
@@ -252,6 +255,7 @@
 @media (prefers-reduced-motion: reduce) {
     .up-surface *, .up-progress::after { animation: none !important; transition: none !important; }
     .up-progress::after { transform: none; width: 100%; opacity: .5; }
+    .up-progress--determinate::after { width: var(--up-progress, 0%); opacity: 1; }
 }
 
 @media (forced-colors: active) {

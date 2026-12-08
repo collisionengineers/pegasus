@@ -122,7 +122,7 @@ public sealed partial class UploadModel(
 
         if (!ModelState.IsValid)
         {
-            return Page();
+            return ValidationResult();
         }
 
         var uploader = IntakeActorIdentity.Staff(actor.SubjectId);
@@ -141,7 +141,7 @@ public sealed partial class UploadModel(
 
             if (!ModelState.IsValid)
             {
-                return Page();
+                return ValidationResult();
             }
 
             var result = await groupedSubmission.ExecuteStreamedAsync(
@@ -161,7 +161,7 @@ public sealed partial class UploadModel(
                 TempData["CaseStatus"] = result.Members.All(member => member.IsDuplicate)
                     ? Labels.AlreadyReceivedForCase(destination.Reference)
                     : Labels.ReceivedForCase(result.Members.Count, destination.Reference);
-                return RedirectToPage(
+                return SuccessRedirect(
                     "/Cases/Details",
                     new { id = declaredCaseId, section = "files" });
             }
@@ -172,7 +172,7 @@ public sealed partial class UploadModel(
             if (result.Members.Count == 1)
             {
                 var member = result.Members[0];
-                return RedirectToPage(
+                return SuccessRedirect(
                     "/UploadStatus",
                     new
                     {
@@ -181,7 +181,7 @@ public sealed partial class UploadModel(
                     });
             }
 
-            return RedirectToPage(
+            return SuccessRedirect(
                 "/UploadGroupStatus",
                 new { id = result.Group.Id });
         }
@@ -190,12 +190,14 @@ public sealed partial class UploadModel(
             ModelState.AddModelError(
                 string.Empty,
                 "That upload was already used for a different file. Try again.");
+            return ValidationResult(StatusCodes.Status409Conflict);
         }
         catch (IntakeArtifactRetentionException)
         {
             ModelState.AddModelError(
                 string.Empty,
                 "The file could not be stored. Try again, or contact an administrator if it keeps failing.");
+            return ValidationResult(StatusCodes.Status500InternalServerError);
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
@@ -206,9 +208,38 @@ public sealed partial class UploadModel(
             ModelState.AddModelError(
                 string.Empty,
                 "The file could not be processed. Try again, or contact an administrator if it keeps failing.");
+            return ValidationResult(StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    private bool WantsProgressJson() =>
+        string.Equals(Request.Headers["X-Upload-Progress"], "1", StringComparison.Ordinal);
+
+    private IActionResult SuccessRedirect(string pageName, object routeValues)
+    {
+        if (!WantsProgressJson())
+        {
+            return RedirectToPage(pageName, routeValues);
         }
 
-        return Page();
+        var redirectUrl = Url.Page(pageName, routeValues)
+            ?? throw new InvalidOperationException($"Could not generate redirect URL for {pageName}.");
+        return new JsonResult(new { redirectUrl });
+    }
+
+    private IActionResult ValidationResult(int statusCode = StatusCodes.Status400BadRequest)
+    {
+        if (!WantsProgressJson())
+        {
+            return Page();
+        }
+
+        var errors = ModelState.Values
+            .SelectMany(entry => entry.Errors)
+            .Select(error => error.ErrorMessage)
+            .Where(message => !string.IsNullOrWhiteSpace(message))
+            .ToArray();
+        return new JsonResult(new { errors }) { StatusCode = statusCode };
     }
 
     private async Task LoadDestinationAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken)

@@ -182,6 +182,10 @@ public sealed record UploadReviewView(
 
     public int CouldNotBeReadCount { get; init; }
 
+    public int ProcessedCount { get; init; }
+
+    public int RetryingCount { get; init; }
+
     /// <summary>The single-file surface names its receipt; the group surface names its roster.</summary>
     public Guid? SingleReceiptId { get; init; }
 
