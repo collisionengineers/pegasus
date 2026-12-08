@@ -295,6 +295,37 @@ export function createClassifierTools(options: ClassifierToolOptions) {
   const mailboxesUnavailableFor = new Set<string>();
   const foldersUnavailableFor = new Set<string>();
 
+  // What this run looked at for each e-mail before any Case is created for it
+  // (#2474): that a mailbox search and an old-system folder search were made,
+  // and which attachments were read. The look counts whatever it answered,
+  // found, nothing found, unavailable or refused; create_case checks that it
+  // was made, not what it found.
+  const mailboxesSearchedFor = new Set<string>();
+  const foldersSearchedFor = new Set<string>();
+  const attachmentsReadFor = new Map<string, Set<number>>();
+
+  /** What create_case still needs for the e-mail before it may write, as a sentence; null when nothing. */
+  function lookupsOutstanding(messageId: string, detail: MailDetail): string | null {
+    const missing: string[] = [];
+    if (!mailboxesSearchedFor.has(messageId)) {
+      missing.push("search_mailboxes");
+    }
+    if (!foldersSearchedFor.has(messageId)) {
+      missing.push("search_old_system_folders");
+    }
+    const read = attachmentsReadFor.get(messageId);
+    const unread = detail.attachments
+      .map((item, ordinal) => ({ ordinal, mediaType: item.mediaType }))
+      .filter((item) => !item.mediaType.toLowerCase().startsWith("image/") && !read?.has(item.ordinal))
+      .map((item) => item.ordinal);
+    if (unread.length > 0) {
+      missing.push(`read_attachment for attachment${unread.length === 1 ? "" : "s"} ${unread.length === 1 ? unread[0] : `${unread.slice(0, -1).join(", ")} and ${unread[unread.length - 1]}`}`);
+    }
+    return missing.length === 0
+      ? null
+      : `Before a Case is created, look for an existing job. Still to do for this e-mail: ${missing.join("; ")}.`;
+  }
+
   // What this run last knew of each listed message: its classification version
   // and linked Case id as listed, then as this run's own writes left them.
   const known = new Map<string, MessageState>();
@@ -435,6 +466,10 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       if (args.attachmentOrdinal >= candidate.detail.attachments.length) {
         return text("The e-mail has no attachment at that ordinal.", true);
       }
+      // The read was made, whatever Pegasus answers: create_case checks that it was.
+      const read = attachmentsReadFor.get(args.messageId) ?? new Set<number>();
+      read.add(args.attachmentOrdinal);
+      attachmentsReadFor.set(args.messageId, read);
       try {
         const result = await pegasus.attachmentText(args.messageId, args.attachmentOrdinal, AttachmentTextLimit);
         log("read attachment", {
@@ -723,7 +758,7 @@ export function createClassifierTools(options: ClassifierToolOptions) {
 
   const createCase = tool(
     "create_case",
-    "Creates the Case for a listed e-mail that is classified new-instruction and has no Case, as staff Create case does on the received item: the e-mail becomes the Case's instruction. The work type is the classification's and the Principal is the one Pegasus knows for the e-mail; you never name one, except for a sender the directory ties to several Principals: then Pegasus answers a call without principalCode by listing the codes, and you call again with principalCode set to one of them only when the instruction says whose work it is; Pegasus checks the choice and the firm's own-work marker and refuses what does not hold. When the instruction does not say, call again without principalCode and the e-mail waits for staff. Give claimantName, claimNumber, vehicleRegistration or incidentDate only when the instruction states them and Pegasus's draft lacks them; Pegasus keeps the values it extracted. Pegasus refuses the Case while the vehicle registration is missing or it knows no Principal for the sender; the e-mail then loses its type and waits in No Case Found for staff, with your reason and the refusal. A missing claimant name, claim number or inspection address does not stop the Case: it starts Not ready and staff record them. A website enquiry becomes a one-off Case for a private customer, linked to the e-mail: it needs claimantName and vehicleRegistration exactly as the enquiry writes them. A Case is never deleted.",
+    "Creates the Case for a listed e-mail that is classified new-instruction and has no Case, as staff Create case does on the received item: the e-mail becomes the Case's instruction. The work type is the classification's and the Principal is the one Pegasus knows for the e-mail; you never name one, except for a sender the directory ties to several Principals: then Pegasus answers a call without principalCode by listing the codes, and you call again with principalCode set to one of them only when the instruction says whose work it is; Pegasus checks the choice and the firm's own-work marker and refuses what does not hold. When the instruction does not say, call again without principalCode and the e-mail waits for staff. Give claimantName, claimNumber, vehicleRegistration or incidentDate only when the instruction states them and Pegasus's draft lacks them; Pegasus keeps the values it extracted. Pegasus refuses the Case while the vehicle registration is missing or it knows no Principal for the sender; the e-mail then loses its type and waits in No Case Found for staff, with your reason and the refusal. A missing claimant name, claim number or inspection address does not stop the Case: it starts Not ready and staff record them. A website enquiry becomes a one-off Case for a private customer, linked to the e-mail: it needs claimantName and vehicleRegistration exactly as the enquiry writes them. Before it writes, it refuses until, for this e-mail, search_mailboxes and search_old_system_folders have each been called and every attachment that is not an image has been read with read_attachment; what they found, or that they were unavailable, does not matter. A Case is never deleted.",
     {
       messageId: z.guid().describe("messageId from list_eligible_emails"),
       reason: z.string().min(1).max(450),
@@ -746,6 +781,10 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       }
       if (typeOf(args.messageId, detail).category !== "new-instruction") {
         return text("Only an e-mail classified new-instruction can become a Case; classify it first.", true);
+      }
+      const outstanding = lookupsOutstanding(args.messageId, detail);
+      if (outstanding !== null) {
+        return text(outstanding, true);
       }
       const receiptId = detail.summary.intakeReceiptId;
       if (!receiptId) {
@@ -1163,6 +1202,7 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       query: z.string().min(1).max(200).describe("One term: the firm's own Case reference for the job, as named in the firm's earlier e-mail about it, or the reference, claim number or registration the e-mail itself names, or, as a last try, the claimant's full name"),
     },
     async (args) => {
+      foldersSearchedFor.add(args.messageId);
       try {
         const result = await pegasus.searchOldSystemFolders(args.query, LookupLimit);
         if (result.state === "unavailable") {
@@ -1190,6 +1230,7 @@ export function createClassifierTools(options: ClassifierToolOptions) {
       query: z.string().min(1).max(200).describe("A case reference, registration, claimant or claim number"),
     },
     async (args) => {
+      mailboxesSearchedFor.add(args.messageId);
       try {
         const result = await pegasus.searchMailboxes(args.query, LookupLimit);
         if (result.state === "unavailable") {
