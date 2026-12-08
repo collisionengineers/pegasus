@@ -334,7 +334,7 @@ content is read. A download returns native MCP content:
 | File | Returned as |
 | --- | --- |
 | Image (not SVG) | One JPEG block, EXIF orientation applied, longest edge at most 1568 px, at the best quality that fits |
-| PDF (single `pegasus_document_download`) | Text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; text, headings, notices and the base64 image data count toward `maxInlineBytes` |
+| PDF (single `pegasus_document_download`) | Text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; text, headings, notices and the base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
 | PDF (batch `pegasus_document_download_batch`) | Page text, one block per page, naming a page that needs OCR; the whole file fits or is withheld |
 | PDF (other single download tools) | Page text, one block per page, naming a page that needs OCR |
 | Word (.doc, .docx), single download only | Page text of the PDF rendering staff view; "call again" while it is being made |

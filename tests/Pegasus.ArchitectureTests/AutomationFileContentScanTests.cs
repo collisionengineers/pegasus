@@ -62,6 +62,37 @@ public sealed class AutomationFileContentScanTests
     }
 
     [Fact]
+    public async Task LaterDownscaledPageIsDeferredAndFirstDownscaledPageIsDelivered()
+    {
+        var laterReader = new PageReader(
+            new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
+            new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false));
+        var laterRenderer = new PageImageRenderer().DownscalePage(2);
+
+        var later = await DeliverAsync(laterReader, 100_000, renderer: laterRenderer);
+
+        Assert.Collection(laterReader.RenderedPages,
+            page => Assert.Equal(1, page),
+            page => Assert.Equal(2, page));
+        Assert.Single(later.Blocks.OfType<ImageContentBlock>());
+        Assert.Contains(later.Blocks.OfType<TextContentBlock>(), block =>
+            block.Text.StartsWith("Page 1 of 2", StringComparison.Ordinal));
+        Assert.Contains("Pages from 2 were not included; call again with fromPage=2", later.Notice, StringComparison.Ordinal);
+        Assert.DoesNotContain(later.Blocks.OfType<TextContentBlock>(), block =>
+            block.Text.StartsWith("Page 2 of 2", StringComparison.Ordinal));
+
+        var firstReader = new PageReader(new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false));
+        var firstRenderer = new PageImageRenderer().DownscalePage(1);
+
+        var first = await DeliverAsync(firstReader, 100_000, renderer: firstRenderer);
+
+        Assert.Collection(firstReader.RenderedPages, page => Assert.Equal(1, page));
+        Assert.Single(first.Blocks.OfType<ImageContentBlock>());
+        Assert.True(first.ContentIncluded);
+        Assert.Null(first.Notice);
+    }
+
+    [Fact]
     public async Task FromPageReturnsTheLastPageAndRefusesInvalidPageSelections()
     {
         var lastPage = new PageReader(
@@ -164,9 +195,10 @@ public sealed class AutomationFileContentScanTests
     private static Task<AutomationFileDelivery> DeliverAsync(
         PageReader reader,
         int inlineLimit,
-        int? fromPage = null) =>
+        int? fromPage = null,
+        PageImageRenderer? renderer = null) =>
         AutomationFileContent.DeliverAsync(
-            new PageImageRenderer(),
+            renderer ?? new PageImageRenderer(),
             reader,
             "scan.pdf",
             "application/pdf",
@@ -230,13 +262,23 @@ public sealed class AutomationFileContentScanTests
 
             // The cast matters: a bare null would convert to an empty ReadOnlyMemory, not to no page.
             return Task.FromResult(
-                blank.Contains(pageNumber) ? (ReadOnlyMemory<byte>?)null : new ReadOnlyMemory<byte>([1, 2, 3, 4, 5, 6]));
+                blank.Contains(pageNumber)
+                    ? (ReadOnlyMemory<byte>?)null
+                    : new ReadOnlyMemory<byte>([(byte)pageNumber, 2, 3, 4, 5, 6]));
         }
     }
 
     private sealed class PageImageRenderer : IRenderImageForDelivery
     {
+        private readonly HashSet<int> downscaledPages = [];
+
         public int MinimumBytes => 1;
+
+        public PageImageRenderer DownscalePage(int pageNumber)
+        {
+            downscaledPages.Add(pageNumber);
+            return this;
+        }
 
         public Task<DeliveryImageRendering> RenderAsync(
             ReadOnlyMemory<byte> content,
@@ -250,6 +292,6 @@ public sealed class AutomationFileContentScanTests
                     "image/jpeg",
                     longestEdge,
                     longestEdge,
-                    Downscaled: false)));
+                    Downscaled: downscaledPages.Contains(content.Span[0]))));
     }
 }
