@@ -824,7 +824,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       }
 
       if (isExcludedAuditCategory(ownerWindow.auditCategory)) {
-        items.push({ messageId: message.messageId, outcome: "AlreadyMarked" });
+        items.push({ messageId: message.messageId, outcome: "HiddenChat" });
         this.recordRefusal(
           "mark_no_case",
           ownerWindow.windowId,
@@ -841,7 +841,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         continue;
       }
       if (isIneligibleMessageType(message.messageType)) {
-        items.push({ messageId: message.messageId, outcome: "AlreadyMarked" });
+        items.push({ messageId: message.messageId, outcome: "IneligibleType" });
         this.recordRefusal(
           "mark_no_case",
           ownerWindow.windowId,
@@ -852,14 +852,33 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         );
         continue;
       }
-      if (message.linkedCaseIds.length > 0 || message.endedCaseIds.length > 0) {
-        items.push({ messageId: message.messageId, outcome: "AlreadyLinked" });
-        const code = message.endedCaseIds.length > 0 ? "staff_unlinked" : "already_linked";
-        this.recordRefusal("mark_no_case", ownerWindow.windowId, [message.messageId], code, "Message already has a Case link history.", args.operationKey);
+      if (message.burstPending === true) {
+        items.push({ messageId: message.messageId, outcome: "BurstPending" });
+        this.recordRefusal(
+          "mark_no_case",
+          ownerWindow.windowId,
+          [message.messageId],
+          "burst_pending",
+          `Message ${message.messageId} photo burst is still pending intake completion.`,
+          args.operationKey,
+        );
+        continue;
+      }
+      if (message.endedCaseIds.length > 0) {
+        items.push({ messageId: message.messageId, outcome: "WasUnlinked" });
+        this.recordRefusal("mark_no_case", ownerWindow.windowId, [message.messageId], "staff_unlinked", "Message was unlinked by staff.", args.operationKey);
+        continue;
+      }
+      if (message.linkedCaseIds.length > 0) {
+        items.push({ messageId: message.messageId, outcome: "StandsLinked" });
+        this.recordRefusal("mark_no_case", ownerWindow.windowId, [message.messageId], "already_linked", "Message stands linked to a Case.", args.operationKey);
         continue;
       }
       if (message.triageDisposition !== "Undecided") {
-        items.push({ messageId: message.messageId, outcome: "AlreadyMarked" });
+        items.push({
+          messageId: message.messageId,
+          outcome: message.triageDisposition === args.decision ? "AlreadyMarked" : "AlreadyDecided",
+        });
         this.recordRefusal("mark_no_case", ownerWindow.windowId, [message.messageId], "already_marked", "Message already carries a triage decision.", args.operationKey);
         continue;
       }

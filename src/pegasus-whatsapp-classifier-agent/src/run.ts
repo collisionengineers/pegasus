@@ -187,10 +187,17 @@ export async function collectWindowBatch(
         continue;
       }
 
+      // Restrict batch work strictly to the intersection of the ORIGINAL list
+      // summary targetMessageIds and refreshed eligible target rows so unlisted
+      // recent/rule-held undecided neighbors in ±5 context stay context-only.
+      const listedTargetSet = new Set(summary.targetMessageIds.map((id) => id.toLowerCase()));
       const msgById = new Map(detail.messages.map((m) => [m.messageId.toLowerCase(), m]));
       const unreviewedTargets: string[] = [];
       for (const targetId of detail.summary.targetMessageIds) {
         const lower = targetId.toLowerCase();
+        if (!listedTargetSet.has(lower)) {
+          continue;
+        }
         if (coveredTargets.has(lower)) {
           continue;
         }

@@ -353,6 +353,7 @@ interface AnchorMembership {
   windowId: string;
   chatId: string;
   anchorMessageId: string;
+  targetMessageIds: string[];
   headerError?: string;
 }
 
@@ -446,6 +447,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
         windowId,
         chatId: row.chatId,
         anchorMessageId: row.messageId,
+        targetMessageIds: [row.messageId],
         ...(headerError !== undefined ? { headerError } : {}),
       });
 
@@ -557,6 +559,13 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       pdfTexts.set(pdfRow.messageId.toLowerCase(), await this.downloadPdfText(pdfRow.messageId));
     }
 
+    // Restrict targetMessageIds strictly to the intersection of the ORIGINAL
+    // server-listed summary target IDs and refreshed eligible rows so fresh or
+    // rule-held undecided neighbors in ±5 context can NEVER be widened into targets.
+    const listedTargetSet = new Set(
+      (known?.targetMessageIds ?? [anchorMessageId]).map((id) => id.toLowerCase()),
+    );
+
     const messages: WhatsAppWindowMessage[] = rows.map((row) => {
       const lower = row.messageId.toLowerCase();
       const revoked = row.revoked === true;
@@ -569,7 +578,8 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       const rawReads = revoked ? undefined : plateReadsMap.get(lower);
       const usablePlateRegs = usablePlateRegistrations(rawReads);
 
-      const isEligibleTarget = !revoked
+      const isEligibleTarget = listedTargetSet.has(lower)
+        && !revoked
         && !isIneligibleMessageType(row.messageType)
         && disposition === "Undecided"
         && linkedCaseIds.length === 0

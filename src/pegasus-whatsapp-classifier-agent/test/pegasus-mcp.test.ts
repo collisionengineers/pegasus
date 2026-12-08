@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { AuthorizedHostedTestOrigin } from "../src/config.js";
 import {
@@ -9,6 +11,19 @@ import {
   type McpToolCallResponse,
   type McpToolInvoker,
 } from "../src/pegasus-mcp.js";
+
+const SharedWireFixtureDir = resolve(
+  process.cwd(),
+  "../../tests/Pegasus.IntegrationTests/Fixtures/Automation/whatsapp-classifier",
+);
+
+function loadSharedWireFixture<T>(fileName: string, replacements: Readonly<Record<string, string>> = {}): T {
+  let raw = readFileSync(resolve(SharedWireFixtureDir, fileName), "utf8");
+  for (const [token, value] of Object.entries(replacements)) {
+    raw = raw.replaceAll(token, value);
+  }
+  return JSON.parse(raw) as T;
+}
 
 class FakeMcpInvoker implements McpToolInvoker {
   readonly calls: { name: string; args: Record<string, unknown> }[] = [];
@@ -319,6 +334,14 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     assert.ok(detail !== null);
     assert.equal(detail.summary.auditCategory, "Business");
     assert.equal(detail.summary.confirmedContacts[0]?.role, "repairer");
+    // Strict target intersection: only the listed anchor msgPdf is a target;
+    // undecided adjacent neighbors (msgImg, msgDismissedOcr) remain context (isTarget=false).
+    assert.deepEqual(detail.summary.targetMessageIds, [msgPdf]);
+    const pdfTargetCheck = detail.messages.find((m) => m.messageId === msgPdf);
+    const neighborContextCheck = detail.messages.find((m) => m.messageId === msgDismissedOcr);
+    assert.ok(pdfTargetCheck && neighborContextCheck);
+    assert.equal(pdfTargetCheck.isTarget, true);
+    assert.equal(neighborContextCheck.isTarget, false);
 
     // Revoked row gets NO plateReads/photoPlateRead and NEVER enters Case search terms.
     const revokedMsg = detail.messages.find((m) => m.messageId === msgRevoked);
@@ -775,5 +798,207 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
       /Refused HTTP 307 redirect/i,
     );
     assert.equal(tokenCalls, 1);
+  });
+
+  it("consumes all nine checked-in CI-captured /mcp wire fixtures from tests/Pegasus.IntegrationTests/Fixtures/Automation/whatsapp-classifier/", async () => {
+    const chatId = "20000000-0000-4000-8000-000000000700";
+    const pdfMsgId = "40000000-0000-4000-8000-000000000701";
+    const fileMsgId = "40000000-0000-4000-8000-000000000702";
+    const msg3Id = "40000000-0000-4000-8000-000000000703";
+    const msg2Id = "40000000-0000-4000-8000-000000000704";
+    const msg1Id = "40000000-0000-4000-8000-000000000705";
+    const caseId = "10000000-0000-4000-8000-000000000701";
+    const runId = "50000000-0000-4000-8000-000000000701";
+
+    const listFixture = loadSharedWireFixture<Record<string, unknown>>("message-list-undecided.json", {
+      "<guid:1>": pdfMsgId,
+      "<guid:2>": chatId,
+      "<guid:3>": fileMsgId,
+      "<guid:4>": msg3Id,
+      "<guid:5>": msg2Id,
+      "<guid:6>": msg1Id,
+      "<timestamp>": "2026-12-05T10:00:00+00:00",
+    });
+    const chatGetFixture = loadSharedWireFixture<Record<string, unknown>>("chat-get.json", {
+      "<guid:1>": chatId,
+      "<guid:2>": pdfMsgId,
+      "<guid:3>": fileMsgId,
+      "<timestamp>": "2026-12-05T10:00:00+00:00",
+    });
+    const windowFixture = loadSharedWireFixture<Record<string, unknown>>("message-window.json", {
+      "<guid:1>": chatId,
+      "<guid:2>": msg2Id,
+      "<guid:3>": msg1Id,
+      "<guid:4>": msg3Id,
+      "<timestamp>": "2026-12-05T10:00:00+00:00",
+    });
+    const mediaPdfFixture = loadSharedWireFixture<McpToolCallResponse>("media-download-pdf.json", {
+      "<guid:1>": pdfMsgId,
+      "<sha256>": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "<correlation>": "corr-pdf-1",
+      "<text:184>": "estimate.pdf (application/pdf, 1985 bytes, SHA-256 0123...). 1 page(s); text follows per page.",
+      "<text:641>": "Page 1 of 1:\nAUDATEX ESTIMATE AB12CDE",
+    });
+    // Also verify media-download.json parses cleanly as a CallToolResult with content[] + structuredContent.
+    const mediaTextFixture = loadSharedWireFixture<McpToolCallResponse>("media-download.json", {
+      "<guid:1>": fileMsgId,
+      "<correlation>": "corr-txt-1",
+    });
+    assert.equal(Array.isArray(mediaTextFixture.content), true);
+    assert.equal((mediaTextFixture.structuredContent as { contentIncluded?: boolean }).contentIncluded, true);
+
+    const caseSearchFixture = loadSharedWireFixture<Record<string, unknown>>("case-search.json", {
+      "<guid:1>": caseId,
+      "<reference>": "QDOS26001",
+      "<timestamp>": "2026-12-01T09:00:00+00:00",
+      "<correlation>": "corr-search-1",
+    });
+    const linkCaseFixture = loadSharedWireFixture<Record<string, unknown>>("link-case.json", {
+      "<guid:1>": caseId,
+      "<guid:2>": msg2Id,
+    });
+    const markNoCaseFixture = loadSharedWireFixture<Record<string, unknown>>("mark-no-case.json", {
+      "<guid:1>": msg1Id,
+    });
+    const runRecordFixture = loadSharedWireFixture<{ open: Record<string, unknown>; close: Record<string, unknown> }>(
+      "classifier-run-record.json",
+      {
+        "<guid:1>": runId,
+        "<timestamp>": "2026-12-08T05:00:00+00:00",
+      },
+    );
+
+    // Build a PDF-bearing window reusing chat-get.json's real captured WhatsAppThreadMessage entry for estimate.pdf.
+    const rawPdfThreadEntry = (chatGetFixture.messages as unknown[])[0];
+    assert.ok(rawPdfThreadEntry !== undefined);
+    const pdfThreadEntry: unknown = rawPdfThreadEntry;
+
+    const invoker = new FakeMcpInvoker((name, args) => {
+      if (name === "pegasus_whatsapp_message_list") {
+        return { structuredContent: listFixture };
+      }
+      if (name === "pegasus_whatsapp_chat_get") {
+        return { structuredContent: chatGetFixture };
+      }
+      if (name === "pegasus_whatsapp_message_window") {
+        if (args.messageId === pdfMsgId) {
+          return {
+            structuredContent: {
+              ...windowFixture,
+              targetMessageId: pdfMsgId,
+              messages: [pdfThreadEntry],
+            },
+          };
+        }
+        return { structuredContent: windowFixture };
+      }
+      if (name === "pegasus_whatsapp_media_download") {
+        assert.equal(args.messageId, pdfMsgId);
+        return mediaPdfFixture;
+      }
+      if (name === "pegasus_case_search") {
+        assert.equal("limit" in args, true);
+        return { structuredContent: caseSearchFixture };
+      }
+      if (name === "pegasus_whatsapp_link_case") {
+        return { structuredContent: linkCaseFixture };
+      }
+      if (name === "pegasus_whatsapp_mark_no_case") {
+        return { structuredContent: markNoCaseFixture };
+      }
+      if (name === "pegasus_classifier_run_record") {
+        return { structuredContent: args.stage === "open" ? runRecordFixture.open : runRecordFixture.close };
+      }
+      throw new Error(`Unexpected tool ${name}`);
+    });
+
+    const client = new PegasusWhatsAppClient(invoker);
+
+    // 1. message-list-undecided.json + chat-get.json
+    const listed = await client.listEligibleWindows(10);
+    assert.equal(listed.items.length, 5);
+    assert.equal(listed.awaitingDecisionCount, 0);
+    assert.equal(listed.items[0]?.windowId, `wa:${pdfMsgId}`);
+
+    // 2. message-window.json (strict per-anchor target intersection: only msg2Id is target; msg1Id & msg3Id are context!)
+    const win = await client.getWindow(`wa:${msg2Id}`);
+    assert.ok(win !== null);
+    assert.equal(win.messages.length, 3);
+    assert.deepEqual(win.summary.targetMessageIds, [msg2Id]);
+    assert.equal(win.messages.find((m) => m.messageId === msg1Id)?.isTarget, false);
+    assert.equal(win.messages.find((m) => m.messageId === msg2Id)?.isTarget, true);
+    assert.equal(win.messages.find((m) => m.messageId === msg3Id)?.isTarget, false);
+
+    // 3. media-download-pdf.json (strips header block 0, extracts page block 1)
+    const pdfWin = await client.getWindow(`wa:${pdfMsgId}`);
+    assert.ok(pdfWin !== null);
+    assert.equal(pdfWin.messages[0]?.pdfText, "Page 1 of 1:\nAUDATEX ESTIMATE AB12CDE");
+
+    // 4. case-search.json
+    const cases = await client.searchCases("AB12CDE", 2);
+    assert.equal(cases.length, 1);
+    assert.equal(cases[0]?.caseReference, "QDOS26001");
+    assert.equal(cases[0]?.state, "NotReady");
+    assert.equal(cases[0]?.archived, false);
+    assert.equal(cases[0]?.isTriage, false);
+
+    // 5. link-case.json
+    const linked = await client.linkCase({
+      caseId,
+      messageIds: [msg2Id],
+      reason: "Matched fixture.",
+      operationKey: "mcp:wa-link-fixture",
+      eligibleOnly: true,
+      expectedVersions: [{ messageId: msg2Id, version: 1 }],
+    });
+    assert.deepEqual(linked.linkedMessageIds, [msg2Id]);
+    assert.deepEqual(linked.messageOutcomes, [{ messageId: msg2Id, outcome: "linked" }]);
+
+    // 6. mark-no-case.json
+    const marked = await client.markNoCase({
+      messageIds: [msg1Id],
+      decision: "NoCaseNeeded",
+      reason: "Chatter.",
+      operationKey: "mcp:wa-mark-fixture",
+      eligibleOnly: true,
+      expectedVersions: [{ messageId: msg1Id, version: 1 }],
+    });
+    assert.equal(marked.markedCount, 1);
+    assert.deepEqual(marked.items, [{ messageId: msg1Id, outcome: "Marked" }]);
+
+    // 7. classifier-run-record.json (open + close)
+    const openRec = await client.recordRun({
+      runId,
+      stage: "open",
+      operationKey: "mcp:run-open:fixture",
+      facts: { dryRun: true, model: "claude-sonnet-5-5", batch: 10, scanPages: 5, maxBudgetUsd: 2, agentVersion: "1.0.0" },
+    });
+    assert.equal(openRec.stage, "open");
+    assert.equal(openRec.finishedAtUtc, null);
+    assert.equal(openRec.correlationId, "mcp:run-open:fixture");
+
+    const closeRec = await client.recordRun({
+      runId,
+      stage: "close",
+      operationKey: "mcp:run-close:fixture",
+      facts: { dryRun: true, model: "claude-sonnet-5-5", batch: 10, scanPages: 5, maxBudgetUsd: 2, agentVersion: "1.0.0" },
+      result: {
+        outcome: "success",
+        eligible: 1,
+        awaitingDecision: 0,
+        candidatesHidden: false,
+        hiddenRuns: 0,
+        verdicts: 1,
+        failed: 0,
+        deferred: 0,
+        turns: 1,
+        costUsd: 0.01,
+        durationMs: 200,
+        items: [],
+      },
+    });
+    assert.equal(closeRec.stage, "close");
+    assert.equal(closeRec.finishedAtUtc, "2026-12-08T05:00:00+00:00");
+    assert.equal(closeRec.correlationId, "mcp:run-close:fixture");
   });
 });

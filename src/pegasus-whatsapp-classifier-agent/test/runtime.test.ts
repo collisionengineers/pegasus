@@ -62,6 +62,8 @@ interface SyntheticStreamRow {
   body: string;
   version: number;
   decided?: boolean;
+  /** Simulates a fresh/rule-held undecided neighbor excluded from server undecidedOnly list. */
+  heldByServerQueue?: boolean;
   failHydration?: boolean;
 }
 
@@ -82,7 +84,7 @@ class KeysetStreamPegasus implements WhatsAppClassifierPegasus {
 
   private sortedUndecided(): SyntheticStreamRow[] {
     return this.rows
-      .filter((r) => !r.decided)
+      .filter((r) => !r.decided && !r.heldByServerQueue)
       .sort((a, b) => b.timestampUtc.localeCompare(a.timestampUtc) || b.messageId.localeCompare(a.messageId));
   }
 
@@ -315,7 +317,7 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
   });
 
   it("handles lossless resumable pagination across >page budget, one busy chat (>11 messages), many chats (>batch), and repeat sweeps", async () => {
-    // 1. One busy chat with 18 undecided messages (exceeds single ±5 window span) and batch=2.
+    // 1. One busy chat with 18 undecided messages (exceeds single ±5 window span) and batch=4 across lossless sweeps.
     const busyRows: SyntheticStreamRow[] = [];
     for (let i = 1; i <= 18; i++) {
       const padded = String(i).padStart(2, "0");
@@ -332,37 +334,30 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
     const busyReviewed = new MemoryReviewedStore();
     const seenBusyTargets = new Set<string>();
 
-    // Sweep 1: covers 2 non-overlapping ±5 windows (18..13 and 12..7) and saves anchor cursor.
-    const sweep1 = await collectWindowBatch({ batch: 2, scanPages: 5 }, busyPegasus, busyReviewed, null);
-    assert.equal(sweep1.batch.size, 2);
-    for (const w of sweep1.batch.values()) {
-      for (const id of w.targetMessageIds) {
-        assert.equal(seenBusyTargets.has(id), false, `Duplicate target ${id} in busy chat`);
-        seenBusyTargets.add(id);
-        await busyReviewed.set(id, reviewedAt(sweep1.fingerprints.get(id)!));
+    let busySweeps = 0;
+    do {
+      busySweeps++;
+      const col = await collectWindowBatch(
+        { batch: 4, scanPages: 5 },
+        busyPegasus,
+        busyReviewed,
+        await busyReviewed.getCursor(),
+      );
+      for (const w of col.batch.values()) {
+        // Strict per-anchor intersection: every window targets only its server-listed anchor.
+        assert.equal(w.targetMessageIds.length, 1);
+        for (const id of w.targetMessageIds) {
+          assert.equal(seenBusyTargets.has(id), false, `Duplicate target ${id} on sweep ${busySweeps}`);
+          seenBusyTargets.add(id);
+          await busyReviewed.set(id, reviewedAt(col.fingerprints.get(id)!));
+        }
       }
-    }
-    assert.equal(seenBusyTargets.size, 12);
-    assert.ok(sweep1.nextCursor !== null);
-    await busyReviewed.setCursor(sweep1.nextCursor);
+      await busyReviewed.setCursor(col.nextCursor);
+    } while ((await busyReviewed.getCursor()) !== null && busySweeps < 10);
 
-    // Sweep 2: resumes from saved cursor and covers remaining 6 messages (6..1), then clears cursor.
-    const sweep2 = await collectWindowBatch(
-      { batch: 2, scanPages: 5 },
-      busyPegasus,
-      busyReviewed,
-      await busyReviewed.getCursor(),
-    );
-    assert.equal(sweep2.batch.size, 1);
-    for (const w of sweep2.batch.values()) {
-      for (const id of w.targetMessageIds) {
-        assert.equal(seenBusyTargets.has(id), false, `Duplicate target ${id} on sweep 2`);
-        seenBusyTargets.add(id);
-        await busyReviewed.set(id, reviewedAt(sweep2.fingerprints.get(id)!));
-      }
-    }
+    assert.equal(busySweeps, 5);
     assert.equal(seenBusyTargets.size, 18);
-    assert.equal(sweep2.nextCursor, null);
+    assert.equal(await busyReviewed.getCursor(), null);
 
     // 2. Many chats (>batch) on a single 100-row page: 12 distinct chats with batch=4 across 3 sweeps.
     const manyChatRows: SyntheticStreamRow[] = [];
@@ -470,6 +465,133 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
     );
     assert.equal(budgetSweep3.batch.size, 1);
     assert.ok(budgetSweep3.batch.has("wa:40000000-0000-4000-8000-000000000399"));
+  });
+
+  it("keeps an unlisted undecided recent context neighbor as context-only in both dryRun and write paths", async () => {
+    const oldAnchorId = "40000000-0000-4000-8000-000000000501";
+    const recentNeighborId = "40000000-0000-4000-8000-000000000502";
+    const chatId = "20000000-0000-4000-8000-000000000500";
+
+    for (const dryRun of [true, false]) {
+      const dir = mkdtempSync(join(tmpdir(), `wa-neighbor-${dryRun ? "dry" : "live"}-`));
+      try {
+        const stream = new KeysetStreamPegasus([
+          {
+            messageId: oldAnchorId,
+            chatId,
+            chatName: "Repairer Group",
+            timestampUtc: "2026-12-05T08:00:00Z",
+            body: "Morning all",
+            version: 1,
+          },
+          {
+            messageId: recentNeighborId,
+            chatId,
+            chatName: "Repairer Group",
+            timestampUtc: "2026-12-05T11:59:00Z",
+            body: "Just arrived — held by server FileWait/rule queue",
+            version: 1,
+            heldByServerQueue: true,
+          },
+        ]);
+
+        const collected = await collectWindowBatch(
+          { batch: 10, scanPages: 5 },
+          stream,
+          new MemoryReviewedStore(),
+          null,
+        );
+        assert.equal(collected.batch.size, 1);
+        const detail = collected.details.get(`wa:${oldAnchorId}`);
+        assert.ok(detail);
+        assert.deepEqual(detail.summary.targetMessageIds, [oldAnchorId]);
+        const neighborRow = detail.messages.find((m) => m.messageId === recentNeighborId);
+        assert.ok(neighborRow);
+        assert.equal(neighborRow.isTarget, false);
+
+        // Tools MUST refuse any write targeting the unlisted recent neighbor while allowing the listed anchor.
+        const outcomes = newOutcomes();
+        const tools = createWhatsAppClassifierTools({
+          runId: `neighbor-run-${dryRun ? "dry" : "live"}`,
+          pegasus: stream,
+          batch: collected.batch,
+          outcomes,
+          dryRun,
+          log: () => {},
+        });
+        const call = async (name: string, args: Record<string, unknown>) => {
+          const found = tools.find((t) => t.name === name);
+          assert.ok(found);
+          const res = await (
+            found.handler as unknown as (a: unknown, e: unknown) => Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>
+          )(args, {});
+          return { text: res.content.map((b) => b.text ?? "").join(""), isError: res.isError === true };
+        };
+
+        const readRes = await call("read_window", { windowId: `wa:${oldAnchorId}` });
+        assert.equal(readRes.isError, false);
+        const parsedRead = JSON.parse(readRes.text) as WhatsAppWindowDetail;
+        assert.deepEqual(parsedRead.summary.targetMessageIds, [oldAnchorId]);
+        const readNeighbor = parsedRead.messages.find((m) => m.messageId === recentNeighborId);
+        assert.ok(readNeighbor);
+        assert.equal(readNeighbor.isTarget, false);
+
+        const markNeighbor = await call("mark_no_case", {
+          windowId: `wa:${oldAnchorId}`,
+          messageIds: [recentNeighborId],
+          decision: "NoCaseNeeded",
+          reason: "Attempt write on unlisted recent context neighbor.",
+        });
+        assert.equal(markNeighbor.isError, true);
+        assert.match(markNeighbor.text, /not an eligible target/i);
+        assert.equal(stream.writtenIds.includes(recentNeighborId), false);
+
+        const markAnchor = await call("mark_no_case", {
+          windowId: `wa:${oldAnchorId}`,
+          messageIds: [oldAnchorId],
+          decision: "NoCaseNeeded",
+          reason: "Greeting only.",
+        });
+        assert.equal(markAnchor.isError, false);
+        assert.equal(stream.writtenIds.includes(recentNeighborId), false);
+        assert.equal(stream.writtenIds.includes(oldAnchorId), !dryRun);
+
+        // Full sweep runner records ONLY the listed anchor (never the recent neighbor).
+        const sweepStream = new KeysetStreamPegasus([
+          {
+            messageId: oldAnchorId,
+            chatId,
+            chatName: "Repairer Group",
+            timestampUtc: "2026-12-05T08:00:00Z",
+            body: "Morning all",
+            version: 1,
+          },
+          {
+            messageId: recentNeighborId,
+            chatId,
+            chatName: "Repairer Group",
+            timestampUtc: "2026-12-05T11:59:00Z",
+            body: "Fresh rule-held neighbor",
+            version: 1,
+            heldByServerQueue: true,
+          },
+        ]);
+        const summary = await runWhatsAppClassifier({
+          config: testConfig({
+            dryRun,
+            runLogDir: dir,
+            reviewedFile: join(dir, "reviewed.json"),
+          }),
+          pegasus: sweepStream,
+          runAgentFn: async () => ({ outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done" }),
+        });
+        assert.equal(summary.eligibleTargets, 1);
+        const recordedIds = (sweepStream.runRecords[1]?.result?.items ?? []).map((i) => i.messageId);
+        assert.deepEqual(recordedIds, [oldAnchorId]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
   });
 
   it("fails safely on stale versions, retries once on lost response (including real already_linked with replayed=false), and preserves caseReference", async () => {
