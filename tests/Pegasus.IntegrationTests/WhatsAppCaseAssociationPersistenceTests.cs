@@ -481,7 +481,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
                 CancellationToken.None)));
         AssertCounts((1, 0), await link.ExecuteAsync(new(Staff, ended, [ids[7]], null, "staff-ended"), CancellationToken.None));
 
-        // A Triage Case, with no workflow, still takes the guarded link; a Case with neither is refused as not linkable.
+        // A Triage Case has no workflow and is not the classifier's target, nor is a Case with neither; staff link to a Triage Case.
         var triageCase = await SeedCaseAsync(database, 65, linkable: false);
         var noWorkflow = await SeedCaseAsync(database, 66, linkable: false);
         await using (var context = await database.CreateContextAsync())
@@ -500,16 +500,19 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         }
 
         var triageTarget = await MessageIdAsync(database, "triage-target");
-        AssertCounts((1, 0), await link.ExecuteAsync(
-            new(Staff, triageCase, [triageTarget], null, "eligible-1d", EligibleOnly: true,
-                ExpectedVersions: new Dictionary<Guid, long> { [triageTarget] = 1 }),
-            CancellationToken.None));
+        Assert.Equal(
+            WhatsAppCaseLinkError.CaseNotLinkable,
+            await ErrorAsync(() => link.ExecuteAsync(
+                new(Staff, triageCase, [triageTarget], null, "eligible-1d", EligibleOnly: true,
+                    ExpectedVersions = new Dictionary<Guid, long> { [triageTarget] = 1 }),
+                CancellationToken.None)));
         Assert.Equal(
             WhatsAppCaseLinkError.CaseNotLinkable,
             await ErrorAsync(() => link.ExecuteAsync(
                 new(Staff, noWorkflow, [triageTarget], null, "eligible-1e", EligibleOnly: true,
                     ExpectedVersions = new Dictionary<Guid, long> { [triageTarget] = 1 }),
                 CancellationToken.None)));
+        AssertCounts((1, 0), await link.ExecuteAsync(new(Staff, triageCase, [triageTarget], null, "staff-triage"), CancellationToken.None));
     }
 
     [Fact]
