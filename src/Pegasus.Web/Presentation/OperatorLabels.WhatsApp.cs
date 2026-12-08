@@ -281,8 +281,11 @@ public static partial class OperatorLabels
                 _ => Humanise(role!)
             };
 
-        /// <summary>A chat's confirmed contacts as one marker: the first one's role, then how many more there are.</summary>
-        public static string ContactRolesMarker(IReadOnlyList<WhatsAppContactChip> confirmedContacts)
+        /// <summary>
+        /// A chat's confirmed contacts as one marker: the first one's name and
+        /// role, then how many more contacts there are; none, as No contact.
+        /// </summary>
+        public static string ContactMarker(IReadOnlyList<WhatsAppContactChip> confirmedContacts)
         {
             ArgumentNullException.ThrowIfNull(confirmedContacts);
             if (confirmedContacts.Count == 0)
@@ -290,11 +293,22 @@ public static partial class OperatorLabels
                 return NoContact;
             }
 
+            var first = confirmedContacts[0];
             var more = confirmedContacts.Count - 1;
             return more > 0
-                ? string.Create(CultureInfo.InvariantCulture, $"{ContactRoleLabel(confirmedContacts[0].ContactRole)} +{more}")
-                : ContactRoleLabel(confirmedContacts[0].ContactRole);
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{first.ContactName} · {ContactRoleLabel(first.ContactRole)} +{more}")
+                : $"{first.ContactName} · {ContactRoleLabel(first.ContactRole)}";
         }
+
+        /// <summary>The notice class for a reader's state on a page: red when it fails, amber when it is partial, blue otherwise.</summary>
+        public static string HealthNotice(ServiceHealthState state) => state switch
+        {
+            ServiceHealthState.Failed => "notice--danger",
+            ServiceHealthState.Partial => "notice--warning",
+            _ => "notice--info"
+        };
 
         /// <summary>
         /// Operator-facing evidence sentence for a suggested chat-to-contact link.

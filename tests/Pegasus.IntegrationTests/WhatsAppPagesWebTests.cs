@@ -1436,13 +1436,13 @@ public sealed class WhatsAppPagesWebTests
             Assert.DoesNotContain("wa-ack--", said, StringComparison.Ordinal);
             Assert.DoesNotContain("· Edited", said, StringComparison.Ordinal);
             Assert.Matches(@"wa-reaction-pill"">[^<]* 2</span>", said);
-            Assert.Equal(1, Regex.Matches(said, "class=\"wa-reaction-pill\">").Count);
+            Assert.Single(Regex.Matches(said, "class=\"wa-reaction-pill\">"));
             Assert.Matches(@"wa-reaction-pill"">[^<]*</span>", sent);
-            Assert.Equal(1, Regex.Matches(sent, "class=\"wa-reaction-pill\">").Count);
+            Assert.Single(Regex.Matches(sent, "class=\"wa-reaction-pill\">"));
 
-            // The chat's confirmed contact role stands beside the chat name; one dialog serves every receipts button.
-            Assert.Contains("· QDOS Desk · Principal", html, StringComparison.Ordinal);
-            Assert.Equal(1, Regex.Matches(html, "id=\"wa-receipts-dialog\"").Count);
+            // A label beside the sender names the message's chat, its confirmed contact and that contact's role; one dialog serves every receipts button.
+            Assert.Matches(@"wa-tag-pill wa-tag-pill--neutral"">QDOS Desk — [^<]*· Principal", html);
+            Assert.Single(Regex.Matches(html, "id=\"wa-receipts-dialog\""));
             Assert.Contains("data-wa-receipts-body", html, StringComparison.Ordinal);
         }
     }
@@ -1461,7 +1461,7 @@ public sealed class WhatsAppPagesWebTests
         var html = await feed.Content.ReadAsStringAsync();
 
         // Select, the bulk bar and a tick beside every message that can be linked; none beside a deleted one.
-        Assert.Equal(1, Regex.Matches(html, "data-wa-select-toggle").Count);
+        Assert.Single(Regex.Matches(html, "data-wa-select-toggle"));
         Assert.Contains($"class=\"wa-bulk-bar\"", html, StringComparison.Ordinal);
         Assert.Contains("data-wa-bulk-bar", html, StringComparison.Ordinal);
         Assert.Contains("data-wa-selected-inputs", html, StringComparison.Ordinal);

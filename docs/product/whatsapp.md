@@ -379,15 +379,17 @@ from the contact of the chats its messages stand linked from.
   **WhatsApp · N** tab. N, the count of linked messages, is one read on the
   Case page where WhatsApp is configured; the linked messages and the **All
   from contact** feed, with linking and unlinking, load when
-  the tab opens. Both lists show, as the WhatsApp page does, the confirmed
-  contact's role of each message's chat beside the chat name, a message's
+  the tab opens. Both lists show, as the WhatsApp page does, a message's
   reactions, whether it was edited, and, for what Collision Engineers sent,
-  its delivery state and a **Receipts** dialog. In **All from contact**,
+  its delivery state and a **Receipts** dialog; beside the sender a label names
+  the message's chat, its confirmed contact and that contact's role. In **All
+  from contact**,
   **Select** shows a tick beside each message not on the Case, and the bar's
   **Link to Case** links every ticked message at once; a message already on
   the Case, or a deleted one, takes no tick.
-  Where no reader is current, the tab shows the reader's state with the words
-  and tone Administration › Integrations uses. **Open in WhatsApp** opens the
+  Where no reader is current, the tab shows the reader's state as a notice
+  above the tabs, with the words Administration › Integrations uses. **Open in
+  WhatsApp** opens the
   chat of the newest message shown. On a standard open, non-archived Case,
   linked messages also
   offer **File to Case** (under the Case's edit lease; JPEG/PNG filed to Images,

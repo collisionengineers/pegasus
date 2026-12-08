@@ -16,6 +16,14 @@
 }
 
 <div class="stack" data-case-whatsapp-content data-mode="@Model.Mode">
+    @if (Model.ReaderStateText is not null)
+    {
+        <div class="notice @Model.ReaderNoticeTone" role="status" data-case-wa-reader>
+            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+            <span>@Model.ReaderStateText</span>
+        </div>
+    }
+
     <div class="wa-case-toolbar">
         <div class="button-row">
             <a class="btn btn--small @(!isContact ? "btn--dark" : null)"
@@ -39,13 +47,6 @@
             </a>
         </div>
     </div>
-
-    @if (Model.ReaderStateText is not null)
-    {
-        <div class="button-row">
-            <span class="status @Model.ReaderStateTone" data-case-wa-reader>@Model.ReaderStateText</span>
-        </div>
-    }
 
     @if (!isContact)
     {
@@ -80,7 +81,7 @@
                     var sender = Wa.SenderDisplayName(msg.FromMe, msg.IsCollisionEngineersSender, msg.SenderName, msg.SenderPhone, msg.ChatName);
                     var caseChip = msg.Cases.FirstOrDefault(c => c.CaseId == Model.CaseId);
                     var contactMarker = Model.ChatContacts.TryGetValue(msg.ChatId, out var chatContacts)
-                        ? Wa.ContactRolesMarker(chatContacts)
+                        ? Wa.ContactMarker(chatContacts)
                         : null;
                     var ackWord = msg.FromMe ? Wa.AckLabel(msg.AckStatus) : string.Empty;
                     var ackCss = msg.AckStatus switch
@@ -97,7 +98,7 @@
                     <article class="wa-msg wa-msg--no-tick @(isOutbound ? "wa-msg--outbound" : null) @(msg.Revoked ? "wa-msg--revoked" : null)" data-case-wa-msg="@msg.MessageId">
                         <div class="wa-case-card">
                             <div class="wa-msg-head">
-                                <span class="wa-msg-sender">@sender <span class="muted">· @msg.ChatName @if (contactMarker is not null) {<text>· @contactMarker </text>}</span></span>
+                                <span class="wa-msg-sender">@sender @if (contactMarker is null) {<span class="muted">· @msg.ChatName</span>} else {<span class="wa-tag-pill wa-tag-pill--neutral">@msg.ChatName — @contactMarker</span>}</span>
                                 <span class="wa-msg-meta tabular">
                                     @OperatorLabels.OfficeTime(msg.TimestampUtc)
                                     @if (msg.EditedAtUtc is not null)
@@ -334,7 +335,7 @@
                         var sender = Wa.SenderDisplayName(msg.FromMe, msg.IsCollisionEngineersSender, msg.SenderName, msg.SenderPhone, msg.ChatName);
                         var linkable = canLinkFromFeed && !onThisCase && !msg.Revoked;
                         var contactMarker = Model.ChatContacts.TryGetValue(msg.ChatId, out var chatContacts)
-                            ? Wa.ContactRolesMarker(chatContacts)
+                            ? Wa.ContactMarker(chatContacts)
                             : null;
                         var ackWord = msg.FromMe ? Wa.AckLabel(msg.AckStatus) : string.Empty;
                         var ackCss = msg.AckStatus switch
@@ -357,7 +358,7 @@
                             }
                             <div class="wa-case-card">
                                 <div class="wa-msg-head">
-                                    <span class="wa-msg-sender">@sender <span class="muted">· @msg.ChatName @if (contactMarker is not null) {<text>· @contactMarker </text>}</span></span>
+                                    <span class="wa-msg-sender">@sender @if (contactMarker is null) {<span class="muted">· @msg.ChatName</span>} else {<span class="wa-tag-pill wa-tag-pill--neutral">@msg.ChatName — @contactMarker</span>}</span>
                                     <span class="wa-msg-meta tabular">
                                         @OperatorLabels.OfficeTime(msg.TimestampUtc)
                                         @if (msg.EditedAtUtc is not null)

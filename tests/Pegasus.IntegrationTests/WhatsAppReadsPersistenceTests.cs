@@ -345,7 +345,7 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal(contactChat, contacts.Key);
         var chip = Assert.Single(contacts.Value);
         Assert.Equal(repairer, chip.OrganizationId);
-        Assert.Equal(ContactRole.Repairer, chip.ContactRole);
+        Assert.Equal("repairer", chip.ContactRole);
         Assert.Equal(WhatsAppLinkStates.Confirmed, chip.State);
 
         var empty = await reads.ReadPageDetailsAsync([], CancellationToken.None);
