@@ -88,6 +88,8 @@ describe("the run's items", () => {
     await run.call("classify_email", {
       messageId: detail.summary.id, category: "new-instruction", workType: "Inspection", reason: "The letter instructs an inspection.",
     });
+    await run.call("search_mailboxes", { messageId: detail.summary.id, query: "AB12CDE" });
+    await run.call("search_old_system_folders", { messageId: detail.summary.id, query: "AB12CDE" });
     const refused = await run.call("create_case", { messageId: detail.summary.id, reason: "The instruction is complete." });
     assert.equal(refused.isError, true);
     const [item] = buildItems(run.batch, run.outcomes, true, new Set());

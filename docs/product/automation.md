@@ -916,6 +916,24 @@ plate read of its photographs.
    Principal on the garage authorisation & invoice workflow such as ULA;
    `InspectionAndAudit` when asked for both, and for every PCH inspection
    request).
+   - Before it creates a Case the agent looks for an existing job: it reads
+     each attached document that is not an image and runs both of step 3's
+     lookups for the e-mail, and the create tool refuses until it has
+     (enforced in the agent's code, operator 8 December 2026). A lookup
+     answering `unavailable` counts as run. An e-mail that continues a job
+     the firm already has (it chases it, refers to it, or disputes or asks
+     about its report) is linked, a query or a Pre-Pegasus case, never a
+     new Case; a definitive instruction after a Triage is still a new Case
+     ([CONTEXT](../../CONTEXT.md)). A document read that Pegasus refuses
+     does not count, so the agent creates no Case for that e-mail and staff
+     create it; a read that returns no text counts. An image is not read,
+     because the reader returns no text for one.
+   - A report or letter from another party that comments on or disputes
+     Collision Engineers' own delivered report is a dispute of that report
+     ([CONTEXT](../../CONTEXT.md) Query), a query on that job and never an
+     Audit instruction. The agent is given each Principal's work tells
+     ([principals](principals.md#work-type)) to judge by. No Principal is
+     barred from any work type.
    - The Principal is never the model's choice: the one the item
      established, else the one active Principal Contact the sender belongs
      to (exact domain, or whole address on a shared mail domain). For a
