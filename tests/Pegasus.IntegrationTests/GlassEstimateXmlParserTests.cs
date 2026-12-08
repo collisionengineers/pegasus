@@ -670,14 +670,16 @@ public sealed class GlassEstimateXmlParserTests
         Assert.Equal(GlassExport.CalculationSheetBytes, sheet.Content.ToArray());
     }
 
+    // The rows are the Document element only: a row's display name is cut short, and rows
+    // that begin alike would share one name and fail the shard partition check.
     [Theory]
-    [InlineData("<Attachment Type=\"PDF\"><Name>CalculationPDF.pdf</Name></Attachment>")]
-    [InlineData("<Attachment Type=\"PDF\"><Name>CalculationPDF.pdf</Name><Document /></Attachment>")]
-    [InlineData("<Attachment Type=\"PDF\"><Name>CalculationPDF.pdf</Name><Document>   </Document></Attachment>")]
-    public void AnEmptyPdfAttachmentIsReadAsNoCalculationSheet(string attachment)
+    [InlineData("")]
+    [InlineData("<Document />")]
+    [InlineData("<Document>   </Document>")]
+    public void AnEmptyPdfAttachmentIsReadAsNoCalculationSheet(string document)
     {
         var export = Read(GlassExport.BuildXml(
-            attachment: attachment));
+            attachment: $"<Attachment Type=\"PDF\"><Name>CalculationPDF.pdf</Name>{document}</Attachment>"));
 
         Assert.Null(export.CalculationSheet);
         Assert.NotEmpty(export.Estimate.Lines);
