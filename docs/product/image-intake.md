@@ -487,7 +487,16 @@ There is no separate "blocked" outcome.
   registers images and dismisses readings through the same Core commands.
 - **Register images** on an upload group's item registers the whole group as
   one Image intake under the registration staff enter, while no member has
-  reached a Case or an Image intake. The item resolves to that record.
+  reached a Case or an Image intake. The item resolves to that record. For an
+  Unidentified item whose photographs came from a WhatsApp chat, the record
+  shows any UK vehicle registration named in the chat within fifteen minutes
+  before the burst's first message through fifteen minutes after its last
+  message, together with the messages naming it. Register images prefills the
+  one agreeing pending plate reading when the photographs produced one, stays
+  blank when the photographs produced conflicting pending readings, and falls
+  back to the chat's single registration only when the photographs offered no
+  pending reading. Staff always confirm; nothing registers by itself from chat
+  text.
 - **Resolving** needs an operation key, the expected version, a reason and a
   destination that exists. Each resolution appends permanent history with
   actor, time, target and before and after state. A replay returns the

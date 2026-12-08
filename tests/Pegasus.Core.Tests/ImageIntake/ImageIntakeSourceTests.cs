@@ -64,6 +64,35 @@ public sealed class ImageIntakeSourceTests
         Assert.Empty(source.Contacts);
         Assert.Null(source.PrincipalToRecord);
         Assert.Empty(source.SuggestedPrincipals);
+        Assert.Empty(source.ChatRegistrations);
+        Assert.Null(source.SingleChatRegistration);
+    }
+
+    [Fact]
+    public void ChatRegistrationsKeepDistinctOrderAndSingleChatRegistrationRequiresExactlyOne()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(15), ImageIntakeSource.CorrespondenceWindow);
+        var at = new DateTimeOffset(2031, 5, 6, 10, 0, 0, TimeSpan.Zero);
+        var single = new ImageIntakeSource("Oakwood group", ["Pat"], [])
+        {
+            RegistrationMessages =
+            [
+                new(Guid.NewGuid(), at, "Pat", "Photos for AB12 CDE", ["AB12CDE"]),
+                new(Guid.NewGuid(), at.AddMinutes(1), "Pat", "Again ab12cde", ["ab12cde"])
+            ]
+        };
+        Assert.Equal(["AB12CDE"], single.ChatRegistrations.ToArray());
+        Assert.Equal("AB12CDE", single.SingleChatRegistration);
+
+        var multiple = new ImageIntakeSource("Oakwood group", ["Pat"], [])
+        {
+            RegistrationMessages =
+            [
+                new(Guid.NewGuid(), at, "Pat", "AB12 CDE and XY34 ZZZ", ["AB12CDE", "XY34ZZZ"])
+            ]
+        };
+        Assert.Equal(["AB12CDE", "XY34ZZZ"], multiple.ChatRegistrations.ToArray());
+        Assert.Null(multiple.SingleChatRegistration);
     }
 
     private static ImageIntakeSourceContact Contact(ContactRole role, params ImageIntakePrincipal[] principals) =>

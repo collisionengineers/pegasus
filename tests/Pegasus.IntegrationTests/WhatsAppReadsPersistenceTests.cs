@@ -1091,6 +1091,119 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal(["Anonymous"], group.Senders.ToArray());
     }
 
+    [Fact]
+    public async Task ReadImageOriginFindsChatRegistrationsWithinBurstPlusFifteenMinutesOnly()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var burstStart = At;
+        var burstEnd = At.AddMinutes(4);
+        await ApplyAsync(
+            database,
+            Message("before-out", ContactChat, burstStart.AddMinutes(-16), "Too early EF56 GHJ") with { SenderDisplayName = "Sam" },
+            Message("before-in", ContactChat, burstStart.AddMinutes(-15), "Vehicle is AB12 CDE") with { SenderDisplayName = "Sam" },
+            Message("b1", ContactChat, burstStart, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("revoked-in", ContactChat, burstStart.AddMinutes(2), "Deleted ZZ99 ZZZ") with { SenderDisplayName = "Sam", RevokedAtUtc = burstStart.AddMinutes(3) },
+            Message("b2", ContactChat, burstEnd, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("after-in", ContactChat, burstEnd.AddMinutes(15), "Confirming XY34 ZZZ") with { SenderDisplayName = "Alex" },
+            Message("after-out", ContactChat, burstEnd.AddMinutes(16), "Too late MN78 PQR") with { SenderDisplayName = "Alex" });
+        var first = await MessageIdAsync(database, "b1");
+        var tokens = new[] { WhatsAppBurstIntake.GroupToken(first), WhatsAppBurstIntake.MemberToken(first, 1) };
+        await MarkTokenAsync(database, "b1", tokens[0]);
+        await MarkTokenAsync(database, "b2", tokens[1]);
+
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+        var withoutWindow = await reads.ReadAsync(tokens, CancellationToken.None);
+        Assert.NotNull(withoutWindow);
+        Assert.Empty(withoutWindow.ChatRegistrations);
+        Assert.Empty(withoutWindow.RegistrationMessages);
+
+        var source = await reads.ReadAsync(tokens, CancellationToken.None, includeRegistrationMessages: true);
+
+        Assert.NotNull(source);
+        Assert.Equal(["AB12CDE", "XY34ZZZ"], source.ChatRegistrations.ToArray());
+        Assert.Null(source.SingleChatRegistration);
+        Assert.Equal(2, source.RegistrationMessages.Count);
+        Assert.Equal("Sam", source.RegistrationMessages[0].Sender);
+        Assert.Equal("Vehicle is AB12 CDE", source.RegistrationMessages[0].Text);
+        Assert.Equal(["AB12CDE"], source.RegistrationMessages[0].Registrations.ToArray());
+        Assert.Equal("Alex", source.RegistrationMessages[1].Sender);
+        Assert.Equal("Confirming XY34 ZZZ", source.RegistrationMessages[1].Text);
+        Assert.Equal(["XY34ZZZ"], source.RegistrationMessages[1].Registrations.ToArray());
+    }
+
+    [Fact]
+    public async Task ReadImageOriginMeasuresTheWindowFromTheLastReceivedImageWithZeroOrPartialMarks()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var firstAt = new DateTimeOffset(2031, 5, 6, 10, 0, 0, TimeSpan.Zero);
+        var secondAt = firstAt.AddSeconds(25);
+        await ApplyAsync(
+            database,
+            Message("img-1", ContactChat, firstAt, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("img-2", ContactChat, secondAt, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("reg-in", ContactChat, firstAt.AddMinutes(15).AddSeconds(10), "Vehicle is AB12 CDE") with { SenderDisplayName = "Sam" },
+            Message("reg-out", ContactChat, secondAt.AddMinutes(15).AddSeconds(1), "Different car ZZ99 ZZZ") with { SenderDisplayName = "Sam" });
+        var firstId = await MessageIdAsync(database, "img-1");
+        var tokens = new[] { WhatsAppBurstIntake.GroupToken(firstId), WhatsAppBurstIntake.MemberToken(firstId, 1) };
+        await AddWhatsAppReceiptAsync(database, tokens[0], firstAt);
+        await AddWhatsAppReceiptAsync(database, tokens[1], secondAt);
+
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+
+        // Zero marks: includeRegistrationMessages=false stays empty; true measures from the last received image (10:00:25).
+        var withoutWindow = await reads.ReadAsync(tokens, CancellationToken.None);
+        Assert.NotNull(withoutWindow);
+        Assert.Empty(withoutWindow.ChatRegistrations);
+        Assert.Empty(withoutWindow.RegistrationMessages);
+
+        var zeroMarks = await reads.ReadAsync(tokens, CancellationToken.None, includeRegistrationMessages: true);
+        Assert.NotNull(zeroMarks);
+        Assert.Equal(["AB12CDE"], zeroMarks.ChatRegistrations.ToArray());
+        Assert.Equal("AB12CDE", zeroMarks.SingleChatRegistration);
+        Assert.Equal("Vehicle is AB12 CDE", Assert.Single(zeroMarks.RegistrationMessages).Text);
+
+        // Partial marks (first message marked, second unmarked): still measures from 10:00:25.
+        await MarkTokenAsync(database, "img-1", tokens[0]);
+        var partialMarks = await reads.ReadAsync(tokens, CancellationToken.None, includeRegistrationMessages: true);
+        Assert.NotNull(partialMarks);
+        Assert.Equal(["AB12CDE"], partialMarks.ChatRegistrations.ToArray());
+        Assert.Equal("Vehicle is AB12 CDE", Assert.Single(partialMarks.RegistrationMessages).Text);
+
+        // Canonical burst requires a kept, unrevoked first row even if the second member is marked.
+        await MarkTokenAsync(database, "img-2", tokens[1]);
+        await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = '{secondAt.AddMinutes(1):O}' WHERE Id = '{firstId:D}'");
+        Assert.Null(await reads.ReadAsync(tokens, CancellationToken.None, includeRegistrationMessages: true));
+    }
+
+    private static async Task AddWhatsAppReceiptAsync(
+        LocalDbTestDatabase database,
+        string token,
+        DateTimeOffset receivedAtUtc)
+    {
+        await using var context = await database.CreateContextAsync();
+        context.Add(new IntakeReceiptEntity
+        {
+            Id = Guid.NewGuid(),
+            SourceFileName = "photo.jpg",
+            MediaType = "image/jpeg",
+            SourceLength = 1,
+            SourceHash = new string('1', 64),
+            SourceChannel = "whatsapp",
+            ExternalReceiptToken = token,
+            ReceivedAtUtc = receivedAtUtc,
+            ProcessedAtUtc = receivedAtUtc,
+            SourceReaderKey = "whatsapp-window-test",
+            SourceReaderVersion = "1",
+            Version = 0,
+            Decision = "needs_sorting",
+            DecisionReason = "Test fixture",
+            EvidenceJson = "[]",
+            FieldsJson = "[]",
+            OcrCandidatesJson = "[]"
+        });
+        await context.SaveChangesAsync();
+    }
+
     /// <summary>
     /// A burst published but not yet marked is read through the first message
     /// the token names by its id; a first message revoked, or never kept, names

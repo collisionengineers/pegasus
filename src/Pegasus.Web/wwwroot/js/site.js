@@ -1013,6 +1013,20 @@
             if (!input) return;
 
             select.dataset.inspectionAddressBound = 'true';
+            var notice = document.querySelector('[data-inspection-image-source-notice]');
+            function syncImageSourceNotice() {
+                if (!notice) return;
+                var held = (input.value || '').trim().toLowerCase();
+                if (!held || held === 'image based assessment') {
+                    notice.hidden = true;
+                    return;
+                }
+                var addresses = (notice.dataset.imageSourceAddresses || '')
+                    .split('\n')
+                    .map(function (value) { return value.trim().toLowerCase(); })
+                    .filter(Boolean);
+                notice.hidden = addresses.length === 0 || addresses.indexOf(held) >= 0;
+            }
             function choose() {
                 var option = select.options[select.selectedIndex];
                 if (!option) return;
@@ -1026,8 +1040,10 @@
                     return;
                 }
                 input.value = option.dataset.address || '';
+                syncImageSourceNotice();
             }
             select.addEventListener('change', choose);
+            input.addEventListener('input', syncImageSourceNotice);
         });
     }
     bind(document);

@@ -199,8 +199,27 @@ public enum InspectionAddressChoiceKind
     /// <see cref="InspectionLocationSourceKind.Directory"/>. Stored by name, so
     /// its position here is free.
     /// </summary>
-    DirectoryLocation
+    DirectoryLocation,
+
+    /// <summary>
+    /// The address of an active confirmed Repairer or Claim Source contact
+    /// whose WhatsApp chat supplied Image intake records that completed a
+    /// merge into this Case. Offered by contact name and role without altering
+    /// any settled address; never read from the Case's Claim Source alone.
+    /// </summary>
+    ImageSourceLocation
 }
+
+/// <summary>
+/// A confirmed Repairer or Claim Source contact whose WhatsApp chat supplied
+/// photographs that completed a merge into a Case, together with the address
+/// its directory record holds.
+/// </summary>
+public sealed record ImageSourceInspectionAddress(
+    Guid OrganizationId,
+    string Name,
+    ContactRole Role,
+    string Address);
 
 public sealed record InspectionAddressChoicesData(
     string? ClaimantAddress,
@@ -211,16 +230,20 @@ public sealed record InspectionAddressChoicesData(
     // says which repairer rather than only offering an address.
     string? RepairerName = null,
     // The reviewed inspection locations linked to the Case's Principal.
-    IReadOnlyList<DirectoryInspectionLocation>? DirectoryLocations = null)
+    IReadOnlyList<DirectoryInspectionLocation>? DirectoryLocations = null,
+    // The addresses of confirmed contacts whose WhatsApp chats supplied merged images.
+    IReadOnlyList<ImageSourceInspectionAddress>? ImageSourceLocations = null)
 {
     /// <summary>
-    /// The choices a Case offers from its own data, its Principal's history
-    /// and its Principal's reviewed inspection locations.
+    /// The choices a Case offers from its own data, its Principal's history,
+    /// its Principal's reviewed inspection locations, and any merged WhatsApp
+    /// image sources.
     /// </summary>
     public static InspectionAddressChoicesData Of(
         CaseDataProjection data,
         IReadOnlyList<string> previousAddresses,
-        IReadOnlyList<DirectoryInspectionLocation>? directoryLocations = null)
+        IReadOnlyList<DirectoryInspectionLocation>? directoryLocations = null,
+        IReadOnlyList<ImageSourceInspectionAddress>? imageSourceLocations = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(previousAddresses);
@@ -230,19 +253,25 @@ public sealed record InspectionAddressChoicesData(
             data.Inspection.StorageLocation?.Current?.Value,
             previousAddresses,
             data.Inspection.RepairerName?.Current?.Value,
-            directoryLocations);
+            directoryLocations,
+            imageSourceLocations);
     }
 }
 
 /// <param name="SourceLabel">
 /// Which record the address came from, where the Case knows it — the
-/// repairer's or the reviewed location's name. Null when the kind is the
-/// whole provenance.
+/// repairer's, image source's, or reviewed location's name. Null when the kind
+/// is the whole provenance.
+/// </param>
+/// <param name="SourceRole">
+/// The directory contact role (Repairer or Claim Source) for an
+/// <see cref="InspectionAddressChoiceKind.ImageSourceLocation"/> choice.
 /// </param>
 public sealed record InspectionAddressChoice(
     InspectionAddressChoiceKind Kind,
     string? Address,
-    string? SourceLabel = null)
+    string? SourceLabel = null,
+    ContactRole? SourceRole = null)
 {
     public bool IsAvailable => Kind is InspectionAddressChoiceKind.ImageBasedAssessment
         or InspectionAddressChoiceKind.ManualEntry
@@ -267,6 +296,13 @@ public static class InspectionAddressChoices
                 data.RepairerAddress,
                 data.RepairerName),
             new(InspectionAddressChoiceKind.StorageLocation, data.StorageLocation),
+            .. (data.ImageSourceLocations ?? [])
+                .Where(source => !string.IsNullOrWhiteSpace(source.Address))
+                .Select(source => new InspectionAddressChoice(
+                    InspectionAddressChoiceKind.ImageSourceLocation,
+                    source.Address.Trim(),
+                    source.Name,
+                    source.Role)),
             .. (data.DirectoryLocations ?? []).Select(location =>
                 new InspectionAddressChoice(
                     InspectionAddressChoiceKind.DirectoryLocation,
@@ -276,6 +312,38 @@ public static class InspectionAddressChoices
                 new InspectionAddressChoice(InspectionAddressChoiceKind.PreviousAddress, address)),
             new(InspectionAddressChoiceKind.ManualEntry, null)
         ];
+    }
+
+    /// <summary>
+    /// The merged WhatsApp image-source options whose address differs from the
+    /// Case's currently held physical inspection address. Empty when the Case
+    /// holds no address, holds Image Based Assessment, has no merged WhatsApp
+    /// image-source addresses, or already holds one of those addresses
+    /// (ignoring case and outer spaces).
+    /// </summary>
+    public static IReadOnlyList<InspectionAddressChoice> DifferingImageSourceLocations(
+        string? heldAddress,
+        IReadOnlyList<InspectionAddressChoice> choices)
+    {
+        ArgumentNullException.ThrowIfNull(choices);
+        var held = heldAddress?.Trim();
+        if (string.IsNullOrWhiteSpace(held)
+            || string.Equals(held, Ext18InspectionAddressPolicy.ImageBasedAssessment, StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        var imageSources = choices
+            .Where(choice => choice.Kind == InspectionAddressChoiceKind.ImageSourceLocation
+                && !string.IsNullOrWhiteSpace(choice.Address))
+            .ToArray();
+        if (imageSources.Length == 0
+            || imageSources.Any(choice => string.Equals(choice.Address!.Trim(), held, StringComparison.OrdinalIgnoreCase)))
+        {
+            return [];
+        }
+
+        return imageSources;
     }
 }
 
@@ -297,6 +365,16 @@ public interface IInspectionAddressChoicesQueries
     /// alone and nothing is chosen.
     /// </summary>
     Task<IReadOnlyList<DirectoryInspectionLocation>> GetDirectoryLocationsAsync(
+        Guid caseId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The addresses of active confirmed Repairer and Claim Source contacts
+    /// whose WhatsApp chats supplied Image intake records that completed a
+    /// merge into this Case, ordered by contact name. Empty when the Case has
+    /// no merged WhatsApp images or none of those contacts hold an address.
+    /// </summary>
+    Task<IReadOnlyList<ImageSourceInspectionAddress>> GetImageSourceAddressesAsync(
         Guid caseId,
         CancellationToken cancellationToken);
 }

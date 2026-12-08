@@ -370,10 +370,22 @@ else uses it: no report prints it and no workflow depends on it.
 
 - Inspection type is Image Based Assessment on every Case; nothing posts it.
 - Inspect at offers Image Based Assessment, Claimant address, Repairer
-  location, Storage location, the Principal's reviewed locations, previous
-  addresses for this Principal and Manual entry; an option with no value on
-  the Case is not listed. The pick is not stored: the page matches the
-  recorded address, the first match winning.
+  location, Storage location, the address of any active confirmed Repairer or
+  Claim Source contact whose WhatsApp chat supplied Vehicle images that
+  completed a merge into this Case (named by contact and type, and both when
+  two supplied images), the Principal's reviewed locations, previous addresses
+  for this Principal and Manual entry; an option with no value on the Case is
+  not listed. A Case with no merged WhatsApp images gets no Image Source
+  option, and the Case's own Claim Source alone is not offered here. The pick
+  is not stored: the page matches the recorded address, the first match
+  winning.
+- When a merged WhatsApp Image Source holds an address that differs from the
+  Case's recorded physical inspection address, Inspection details shows the
+  one-line notice "Merged images came from {sources}, whose address differs
+  from the recorded inspection address." (cleared live while editing if staff
+  pick or enter a matching address). Nothing changes by itself, a settled
+  address is never rewritten by a merge, and the Automation never accepts the
+  Image Source address.
 - Manual entry focuses the address box with its text selected and saves
   nothing until an address is typed.
 - Inspect at stays empty when no place came with the instruction unless

@@ -118,6 +118,16 @@ public sealed partial class DetailsModel(
 
     public bool CanRegisterImages => Context.CanRegisterImages;
 
+    /// <summary>
+    /// The registration prefilled in Register images (operator, 7 December
+    /// 2026: offer, plate first): the one agreeing pending plate reading when
+    /// the photographs produced one; null when the photographs produced
+    /// conflicting readings; else the chat's single registration within the
+    /// burst ±15-minute window.
+    /// </summary>
+    public string? RegisterImagesRegistration =>
+        Context.SuggestedRegistrationWithChat(Source?.ChatRegistrations);
+
     public bool CanOpenTriage => Context.CanOpenTriage;
 
     /// <summary>The original retained file, separately from extracted photographs.</summary>
@@ -502,11 +512,14 @@ public sealed partial class DetailsModel(
 
         // A WhatsApp burst's chat is named by the member tokens its receipts
         // were submitted under, which its messages keep.
-        if (WhatsAppConfigured && SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp)
+        if (WhatsAppConfigured
+            && (SubmissionGroup?.Channel == IntakeSourceChannel.WhatsApp
+                || Receipt?.SourceIdentity.Channel == IntakeSourceChannel.WhatsApp))
         {
             Source = await sourceReads!.ReadAsync(
                 MaterialReceipts.Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(),
-                cancellationToken);
+                cancellationToken,
+                includeRegistrationMessages: true);
         }
 
         if (!IsOpen && context.SourceMessageId is { } sourceMessageId

@@ -144,6 +144,10 @@
                             {
                                 <div class="fact"><dt>Suggested Principal</dt><dd data-unidentified-suggested-principal="@(string.Join(", ", imageSource.SuggestedPrincipals.Select(principal => principal.Code)))"></dd></div>
                             }
+                            @if (imageSource.ChatRegistrations.Count > 0)
+                            {
+                                <div class="fact"><dt>Chat registration</dt><dd class="mono" data-unidentified-chat-registrations="@(string.Join(", ", imageSource.ChatRegistrations))">@string.Join(", ", imageSource.ChatRegistrations)</dd></div>
+                            }
                         </dl>
                     }
                     @if (Model.RetainedFiles.Count > 0)
@@ -244,6 +248,27 @@
                                             </details>
                                         }
                                     </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </section>
+            }
+
+            @if (Model.Source is { RegistrationMessages.Count: > 0 } chatSource)
+            {
+                <section class="panel" aria-labelledby="unidentified-chat-registrations-title" data-unidentified-chat-messages>
+                    <div class="panel-head"><h2 id="unidentified-chat-registrations-title">Chat messages naming a registration</h2></div>
+                    <table class="table table--compact">
+                        <thead><tr><th scope="col">Sent</th><th scope="col">Sender</th><th scope="col">Registration</th><th scope="col">Message</th></tr></thead>
+                        <tbody>
+                            @foreach (var message in chatSource.RegistrationMessages)
+                            {
+                                <tr data-unidentified-chat-message="@message.MessageId">
+                                    <td class="nowrap">@OperatorLabels.OfficeTime(message.TimestampUtc)</td>
+                                    <td>@message.Sender</td>
+                                    <td class="mono">@string.Join(", ", message.Registrations)</td>
+                                    <td>@message.Text</td>
                                 </tr>
                             }
                         </tbody>
@@ -419,7 +444,7 @@
                 <input type="hidden" name="operationKey" value="@Record.NewOperationKey()" />
                 <div class="field">
                     <label class="req" for="unidentified-register-vrm">Vehicle registration</label>
-                    <input id="unidentified-register-vrm" class="mono" name="vehicleRegistration" value="@Model.Context.SuggestedRegistration" maxlength="20" required data-dialog-initial-focus />
+                    <input id="unidentified-register-vrm" class="mono" name="vehicleRegistration" value="@Model.RegisterImagesRegistration" maxlength="20" required data-dialog-initial-focus />
                 </div>
                 <div class="field">
                     <label class="req" for="unidentified-register-reason">Reason</label>

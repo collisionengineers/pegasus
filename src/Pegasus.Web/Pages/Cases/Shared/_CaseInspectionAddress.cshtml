@@ -48,6 +48,13 @@
     // already hold it.
     var showPrincipalDefault = principalDefault is not null
         && !string.Equals(principalDefault.Value, recorded?.Value, StringComparison.OrdinalIgnoreCase);
+    var imageSourceLocations = choices
+        .Where(choice => choice.Kind == InspectionAddressChoiceKind.ImageSourceLocation
+            && !string.IsNullOrWhiteSpace(choice.Address))
+        .ToArray();
+    var differingImageSources = Pegasus.Core.Address.InspectionAddressChoices.DifferingImageSourceLocations(
+        recorded?.Value,
+        choices);
 
     string Value(string? text) => string.IsNullOrWhiteSpace(text) ? OperatorLabels.CaseWorkspace.AbsentValue : text;
     string ValueClass(string? text) => string.IsNullOrWhiteSpace(text) ? "fv empty" : "fv";
@@ -62,6 +69,9 @@
             ? OperatorLabels.CaseWorkspace.RepairerLocation
             : $"{OperatorLabels.CaseWorkspace.RepairerLocation} · {choice.SourceLabel}",
         InspectionAddressChoiceKind.StorageLocation => OperatorLabels.CaseWorkspace.StorageLocation,
+        InspectionAddressChoiceKind.ImageSourceLocation => choice.SourceRole is { } sourceRole
+            ? $"{OperatorLabels.CaseWorkspace.ImageSourceLocation} · {choice.SourceLabel} ({OperatorLabels.Contacts.Type(sourceRole)})"
+            : $"{OperatorLabels.CaseWorkspace.ImageSourceLocation} · {choice.SourceLabel}",
         // A reviewed location reads as its own name (operator, 16 October 2026).
         InspectionAddressChoiceKind.DirectoryLocation => choice.SourceLabel!,
         InspectionAddressChoiceKind.PreviousAddress => $"{OperatorLabels.CaseWorkspace.PreviousAddress} · {choice.Address}",
@@ -126,6 +136,20 @@
                 <div class="@ValueClass(principalDefault?.Value)">@Value(principalDefault?.Value)</div>
             </div>
         </div>
+        @if (differingImageSources.Count > 0 || (mayEdit && imageSourceLocations.Length > 0))
+        {
+            var noticeSources = differingImageSources.Count > 0 ? differingImageSources : imageSourceLocations;
+            var sourceSummary = string.Join("; ", noticeSources.Select(choice =>
+                choice.SourceRole is { } sourceRole
+                    ? $"{choice.SourceLabel} ({OperatorLabels.Contacts.Type(sourceRole)}: {choice.Address})"
+                    : $"{choice.SourceLabel} ({choice.Address})"));
+            <div class="notice notice--warning" role="status" data-inspection-image-source-notice
+                 data-image-source-addresses="@string.Join("\n", imageSourceLocations.Select(choice => choice.Address))"
+                 hidden="@(differingImageSources.Count > 0 ? null : "hidden")">
+                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                <span>@string.Format(CultureInfo.InvariantCulture, OperatorLabels.CaseWorkspace.ImageSourceAddressDiffersNotice, sourceSummary)</span>
+            </div>
+        }
 
         <div class="sub-panel @Model.CollapsedClass("case.inspection.repairer")" data-inspection-repairer data-collapse="case.inspection.repairer"><h3>@OperatorLabels.CaseWorkspace.Repairer <partial name="Shared/_SubPanelToggle" model="@Model.SubPanel("case.inspection.repairer")" /></h3>
             <div class="fg g4">
