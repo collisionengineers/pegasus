@@ -223,6 +223,19 @@ past retention with it and the system never links it again.
   Query work from them, and the chat's contact may fill the Case's parties
   as for any linked message.
 
+## Classifier
+
+The WhatsApp classifier reviews undecided messages left unsettled by the
+automatic association (through the `eligibleOnly` reads and writes above),
+linking a message to one open Case, marking it `NoCaseNeeded` or
+`PrePegasusCase`, or leaving it undecided for staff.
+
+- **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
+  file name names one Case's reference and a vehicle registration that belongs
+  to a different Case, the two signals disagree and the classifier leaves the
+  message undecided for staff rather than linking by either signal or marking
+  it.
+
 ## Files into Image Intake
 
 Where the office PC has sent the files of a chat whose files are wanted, its
@@ -449,7 +462,9 @@ from the contact of the chats its messages stand linked from.
   ten minutes apart) with Collision Engineers' office
   account labelled **Collision Engineers** (and colleagues' own numbers
   keeping their name on the outbound side), consecutive images from one sender
-  with the same Case links grouped and selected as an album (a part with only
+  with the same Case links grouped and selected as an album (an album counts as
+  one selected item in the bulk bar while linking still submits every
+  underlying photo message; a part with only
   an inline thumbnail takes its cell in the grid; when every part of an album
   shares one not-held state it is shown once on the album's foot line, and
   otherwise each unheld tile carries its state beneath the preview), quoted replies linking to

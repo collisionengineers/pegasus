@@ -51,6 +51,16 @@ internal sealed class WhatsAppMessageReaderObservationEntity
     public DateTimeOffset FirstSeenUtc { get; set; }
     public DateTimeOffset LastSeenUtc { get; set; }
     public long Version { get; set; }
+    public string? PayloadJson { get; set; }
+}
+
+internal sealed class WhatsAppReceiptReaderObservationEntity
+{
+    public Guid MessageId { get; set; }
+    public required string ReaderId { get; set; }
+    public required string ReceiverJid { get; set; }
+    public required string PayloadJson { get; set; }
+    public long Version { get; set; }
 }
 
 internal sealed class WhatsAppMediaReaderObservationEntity
@@ -74,6 +84,7 @@ internal sealed class WhatsAppBridgeStateEntity
     public string? HostMachineName { get; set; }
     public DateTimeOffset? LastHeartbeatUtc { get; set; }
     public DateTimeOffset? LastSuccessfulBatchUtc { get; set; }
+    public DateTimeOffset? LastStoreChangeUtc { get; set; }
     public DateTimeOffset? LastWalWriteUtc { get; set; }
     public bool WhatsAppProcessRunning { get; set; }
     public long? ManifestFileNumber { get; set; }
@@ -254,6 +265,7 @@ internal static class WhatsAppModelConfiguration
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).HasMaxLength(32);
             entity.Property(item => item.HostMachineName).HasMaxLength(128);
+            entity.Property(item => item.LastStoreChangeUtc).IsConcurrencyToken();
             entity.Property(item => item.UnresolvedKeyIdsJson).HasMaxLength(200);
             entity.Property(item => item.LastFailureCode).HasMaxLength(100);
         });
@@ -396,7 +408,20 @@ internal static class WhatsAppModelConfiguration
             entity.HasKey(item => new { item.MessageId, item.ReaderId });
             entity.Property(item => item.ReaderId).HasMaxLength(32).UseCollation(BinaryCollation);
             entity.Property(item => item.Version).IsConcurrencyToken();
+            entity.Property(item => item.PayloadJson).HasColumnType("nvarchar(max)");
             entity.HasIndex(item => new { item.ReaderId, item.FirstSeenUtc });
+            entity.HasOne<RetainedWhatsAppMessageEntity>().WithMany()
+                .HasForeignKey(item => item.MessageId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<WhatsAppReceiptReaderObservationEntity>(entity =>
+        {
+            entity.ToTable("WhatsAppReceiptReaderObservations");
+            entity.HasKey(item => new { item.MessageId, item.ReaderId, item.ReceiverJid });
+            entity.Property(item => item.ReaderId).HasMaxLength(32).UseCollation(BinaryCollation);
+            entity.Property(item => item.ReceiverJid).HasMaxLength(128).UseCollation(BinaryCollation);
+            entity.Property(item => item.PayloadJson).HasColumnType("nvarchar(max)").IsRequired();
+            entity.Property(item => item.Version).IsConcurrencyToken();
             entity.HasOne<RetainedWhatsAppMessageEntity>().WithMany()
                 .HasForeignKey(item => item.MessageId).OnDelete(DeleteBehavior.Cascade);
         });

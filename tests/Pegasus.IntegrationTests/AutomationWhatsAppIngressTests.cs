@@ -156,6 +156,19 @@ public sealed class AutomationWhatsAppIngressTests
         Assert.Equal("office2", readers[1].GetProperty("label").GetString());
         Assert.Equal("Configured", readers[1].GetProperty("bridge").GetString());
         Assert.Equal("NeverReported", readers[1].GetProperty("reason").GetString());
+
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var bridge = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
+            await bridge.RecordAsync("office2",
+                new WhatsAppBridgeHealthReport("OFFICE-2", true, 41, 12, 0, 0, 0, null, false, now.AddDays(-7), 5_000_000),
+                batchAccepted: true, now, CancellationToken.None);
+        }
+        using var updated = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_status", new { }));
+        var current = await ReadStructuredContentAsync(updated);
+        Assert.Equal("Current", current.GetProperty("bridge").GetString());
+        var updatedReaders = current.GetProperty("readers").EnumerateArray().ToList();
+        Assert.Equal("StoreUnchanged", updatedReaders[1].GetProperty("reason").GetString());
     }
 
     [Fact]

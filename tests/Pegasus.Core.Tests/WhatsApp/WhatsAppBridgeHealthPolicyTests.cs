@@ -1,3 +1,4 @@
+using Pegasus.Core;
 using Pegasus.Core.Operations;
 using Pegasus.Core.WhatsApp;
 
@@ -183,7 +184,7 @@ public sealed class WhatsAppBridgeHealthPolicyTests
             new WhatsAppBridgeHealthReport("CEALEX", true, 41, 12, 0, 0, 0, null, false, Now.AddHours(-5), 100),
             Now.AddSeconds(-30),
             Now.AddMinutes(-2),
-            null);
+            null) { LastStoreChangeUtc = Now.AddMinutes(-2) };
         var fresh = WhatsAppBridgeHealthPolicy.Assess(laggingWalWithFreshBatch, Now, TimeSpan.FromHours(2));
         Assert.Equal(ServiceHealthState.Current, fresh.State);
         Assert.Equal(Now.AddMinutes(-2), fresh.LastStoreActivityUtc);
@@ -194,7 +195,7 @@ public sealed class WhatsAppBridgeHealthPolicyTests
             Now.AddSeconds(-30),
             Now.AddHours(-3),
             null);
-        Assert.Equal(ServiceHealthState.Current, WhatsAppBridgeHealthPolicy.Assess(staleStore, Now).State);
+        Assert.Equal(ServiceHealthState.Partial, WhatsAppBridgeHealthPolicy.Assess(staleStore, Now).State);
         var staleWithLimit = WhatsAppBridgeHealthPolicy.Assess(staleStore, Now, TimeSpan.FromHours(2));
         Assert.Equal(ServiceHealthState.Partial, staleWithLimit.State);
         Assert.Equal(WhatsAppBridgeHealthReason.StoreUnchanged, staleWithLimit.Reason);
@@ -241,6 +242,51 @@ public sealed class WhatsAppBridgeHealthPolicyTests
         Assert.NotNull(degradedPrimary);
         Assert.Equal("office2", degradedPrimary.ReaderId);
         Assert.Equal(ServiceHealthState.Partial, degradedPrimary.Assessment.State);
+    }
+
+    [Fact]
+    public void OnlyOneStaleReaderDoesNotMakeTheSharedSurfaceStale()
+    {
+        var staleTime = LondonCalendar.ToUtc(new DateTime(2026, 12, 8, 8, 30, 0));
+        var now = LondonCalendar.ToUtc(new DateTime(2026, 12, 8, 10, 31, 0));
+        var stale = StateAt(now, report => report with { LastWalWriteUtc = staleTime }, readerId: "alex");
+        var current = StateAt(now, readerId: "office2");
+        var readers = WhatsAppBridgeHealthPolicy.ResolveReaders(TwoReaders, [stale, current], now);
+        Assert.Equal(WhatsAppBridgeHealthReason.StoreUnchanged, readers[0].Assessment.Reason);
+        Assert.Equal(ServiceHealthState.Current, WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(readers)!.Assessment.State);
+        var bothStale = WhatsAppBridgeHealthPolicy.ResolveReaders(TwoReaders,
+            [stale, current with { Report = current.Report with { LastWalWriteUtc = staleTime } }], now);
+        Assert.Equal(ServiceHealthState.Partial, WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(bothStale)!.Assessment.State);
+    }
+
+    [Fact]
+    public void StoreActivityPausesOutsideWorkingHours()
+    {
+        var evening = LondonCalendar.ToUtc(new DateTime(2026, 12, 8, 16, 30, 0));
+        var boundary = LondonCalendar.ToUtc(new DateTime(2026, 12, 9, 9, 30, 0));
+        var state = StateAt(boundary, report => report with { LastWalWriteUtc = evening });
+        Assert.Equal(ServiceHealthState.Current, WhatsAppBridgeHealthPolicy.Assess(state, boundary).State);
+        var later = boundary.AddMinutes(1);
+        Assert.Equal(WhatsAppBridgeHealthReason.StoreUnchanged,
+            WhatsAppBridgeHealthPolicy.Assess(state with { LastHeartbeatUtc = later }, later).Reason);
+    }
+
+    [Fact]
+    public void StoreActivityUsesOnlyWorkingMinutesAcrossWeekendClockChange()
+    {
+        var friday = LondonCalendar.ToUtc(new DateTime(2026, 10, 23, 16, 30, 0));
+        var mondayBoundary = LondonCalendar.ToUtc(new DateTime(2026, 10, 26, 9, 30, 0));
+        var mondayLate = mondayBoundary.AddMinutes(1);
+        var state = new WhatsAppBridgeState("alex",
+            new WhatsAppBridgeHealthReport("PC", true, 1, 1, 0, 0, 0, null, false, friday, null),
+            mondayBoundary, mondayBoundary, null);
+        Assert.Equal(ServiceHealthState.Current, WhatsAppBridgeHealthPolicy.Assess(state, mondayBoundary).State);
+        var late = state with { LastHeartbeatUtc = mondayLate, LastSuccessfulBatchUtc = mondayLate };
+        var assessed = WhatsAppBridgeHealthPolicy.Assess(late, mondayLate);
+        Assert.Equal(WhatsAppBridgeHealthReason.StoreUnchanged, assessed.Reason);
+        Assert.Equal(WhatsAppBridgeHealthPolicy.StoreUnchangedCode, assessed.ReasonCode);
+        var changed = late with { LastStoreChangeUtc = mondayLate };
+        Assert.Equal(ServiceHealthState.Current, WhatsAppBridgeHealthPolicy.Assess(changed, mondayLate).State);
     }
 
     private static WhatsAppBridgeState StateAt(

@@ -75,6 +75,31 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
+    public async Task StaleStoreReasonAppearsOnIntegrationsHealthAndWhatsApp()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var bridge = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
+            await bridge.RecordAsync("alex",
+                new WhatsAppBridgeHealthReport("OFFICE-PC", true, 2, 1, 0, 0, 0, null, false, At.AddDays(-7), 1),
+                batchAccepted: true, At, CancellationToken.None);
+        }
+        using var integrations = await client.GetAsync("/Administration/Integrations");
+        integrations.EnsureSuccessStatusCode();
+        Assert.Contains("WhatsApp store not updating", await integrations.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        using var health = await client.GetAsync("/Administration/Health");
+        health.EnsureSuccessStatusCode();
+        Assert.Contains("WhatsApp store not updating", await health.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        using var viewer = await client.GetAsync("/WhatsApp");
+        viewer.EnsureSuccessStatusCode();
+        Assert.Contains("WhatsApp store not updating", await viewer.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task WhenConfiguredWhatsAppPageExcludesPrivateByDefaultAndSupportsAllCategoriesAndChatSkip()
     {
         using var baseFactory = new IntakeWebApplicationFactory();

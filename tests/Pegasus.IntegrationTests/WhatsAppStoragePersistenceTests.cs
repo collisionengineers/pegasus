@@ -121,6 +121,20 @@ public sealed class WhatsAppStoragePersistenceTests
     }
 
     [Fact]
+    public async Task MissingOrOlderWalReportsDoNotEraseTheLatestKnownStoreWrite()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureServices: services => services.AddWhatsAppBridgeState());
+        await using var scope = database.CreateAsyncScope();
+        var states = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
+        var report = new WhatsAppBridgeHealthReport("PC", true, 1, 1, 0, 0, 0, null, false, At, null);
+        await states.RecordAsync("alex", report, batchAccepted: false, At, CancellationToken.None);
+        await states.RecordAsync("alex", report with { LastWalWriteUtc = null }, batchAccepted: false, At.AddMinutes(1), CancellationToken.None);
+        await states.RecordAsync("alex", report with { LastWalWriteUtc = At.AddMinutes(-1) }, batchAccepted: false, At.AddMinutes(2), CancellationToken.None);
+        Assert.Equal(At, (await states.GetAsync("alex", CancellationToken.None))!.Report.LastWalWriteUtc);
+    }
+
+    [Fact]
     public async Task ChatsMembersLinksMessagesAndReceiptsRoundTripWithTheirKeys()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

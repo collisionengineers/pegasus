@@ -582,6 +582,7 @@ public static partial class OperatorLabels
                 "The last attempt stopped because this mailbox was no longer approved.",
             WhatsAppBridgeHealthPolicy.DesktopClosedCode => WhatsApp.DesktopClosed,
             WhatsAppBridgeHealthPolicy.ConnectionStaleCode => WhatsApp.ConnectionStale,
+            WhatsAppBridgeHealthPolicy.StoreUnchangedCode => WhatsApp.StoreUnchanged,
             var code => Humanise(code)
         };
 

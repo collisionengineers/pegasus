@@ -344,6 +344,21 @@ public sealed class ServiceHealthTests
         Assert.Null(rows[2].FailureCode);
     }
 
+    [Fact]
+    public async Task ReaderWithFreshHeartbeatAndOldStoreEvidenceHasItsOwnStaleReason()
+    {
+        var reported = FixedUtcNow.AddMinutes(-1);
+        var bridge = new FakeBridge(new WhatsAppBridgeState(
+            "alex",
+            new WhatsAppBridgeHealthReport("PC", true, 41, 12, 0, 0, 0, null, false, reported.AddDays(-7), null),
+            reported, reported, null));
+        var snapshot = await Build(new Sources(), bridge, new WhatsAppReaderDirectory(["alex"]))
+            .ExecuteAsync(StaffActor(), CancellationToken.None);
+        var row = Assert.Single(snapshot.Rows, item => item.Area == ServiceHealthArea.WhatsApp);
+        Assert.Equal(ServiceHealthState.Partial, row.State);
+        Assert.Equal(WhatsAppBridgeHealthPolicy.StoreUnchangedCode, row.FailureCode);
+    }
+
     private sealed class FakeBridge(params WhatsAppBridgeState[] states) : IWhatsAppBridgeStates
     {
         public Task<IReadOnlyList<WhatsAppBridgeState>> ListAsync(CancellationToken cancellationToken) =>

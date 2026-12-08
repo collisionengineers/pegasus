@@ -9274,6 +9274,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastHeartbeatUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<DateTimeOffset?>("LastStoreChangeUtc")
+                        .IsConcurrencyToken()
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<DateTimeOffset?>("LastSuccessfulBatchUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -9698,6 +9702,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("FirstSeenUtc").HasColumnType("datetimeoffset");
                     b.Property<DateTimeOffset>("LastSeenUtc").HasColumnType("datetimeoffset");
                     b.Property<long>("Version").IsConcurrencyToken().HasColumnType("bigint");
+                    b.Property<string>("PayloadJson").HasColumnType("nvarchar(max)");
                     b.HasKey("MessageId", "ReaderId");
                     b.HasIndex("ReaderId", "FirstSeenUtc");
                     b.ToTable("WhatsAppMessageReaderObservations", (string)null);
@@ -9715,6 +9720,17 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasKey("MessageId", "ReaderId", "Sha256");
                     b.HasIndex("ReaderId", "FirstSeenUtc");
                     b.ToTable("WhatsAppMediaReaderObservations", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppReceiptReaderObservationEntity", b =>
+                {
+                    b.Property<Guid>("MessageId").HasColumnType("uniqueidentifier");
+                    b.Property<string>("ReaderId").IsRequired().HasMaxLength(32).HasColumnType("nvarchar(32)").UseCollation("Latin1_General_100_BIN2");
+                    b.Property<string>("ReceiverJid").IsRequired().HasMaxLength(128).HasColumnType("nvarchar(128)").UseCollation("Latin1_General_100_BIN2");
+                    b.Property<string>("PayloadJson").IsRequired().HasColumnType("nvarchar(max)");
+                    b.Property<long>("Version").IsConcurrencyToken().HasColumnType("bigint");
+                    b.HasKey("MessageId", "ReaderId", "ReceiverJid");
+                    b.ToTable("WhatsAppReceiptReaderObservations", (string)null);
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppMessageReceiptEntity", b =>
@@ -11424,6 +11440,12 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppMediaReaderObservationEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.RetainedWhatsAppMessageEntity", null)
+                        .WithMany().HasForeignKey("MessageId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppReceiptReaderObservationEntity", b =>
                 {
                     b.HasOne("Pegasus.Infrastructure.Persistence.RetainedWhatsAppMessageEntity", null)
                         .WithMany().HasForeignKey("MessageId").OnDelete(DeleteBehavior.Cascade).IsRequired();
