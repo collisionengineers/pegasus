@@ -38,7 +38,8 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
         using var mcpFactory = WithAutomationMcp(factory);
         var caseId = await SeedAcceptedCaseAsync(mcpFactory);
         await SeedMessagesAsync(mcpFactory);
-        await StageFileAsync(mcpFactory, "m-file", "Plate AB12 CDE seen on the left rear."u8.ToArray());
+        await StageFileAsync(mcpFactory, "m-file", "note.txt", "text/plain", "Plate AB12 CDE seen on the left rear."u8.ToArray());
+        await StageFileAsync(mcpFactory, "m-pdf", "estimate.pdf", "application/pdf", AudatexEstimateFixture.Build());
         var database = await factory.DatabaseAsync;
         await database.ExecuteAsync(
             $"UPDATE RetainedWhatsAppMessages SET RetainedAtUtc = '{DateTimeOffset.UtcNow.AddDays(-1):O}'");
@@ -47,6 +48,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
         var second = await MessageIdAsync(factory, "m-2");
         var third = await MessageIdAsync(factory, "m-3");
         var fileMessage = await MessageIdAsync(factory, "m-file");
+        var pdfMessage = await MessageIdAsync(factory, "m-pdf");
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, $"{AutomationMcp.WhatsAppScope} {AutomationMcp.CasesScope}");
         var call = 0;
@@ -88,7 +90,8 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
                 eligibleOnly = true,
                 expectedVersions = new[] { new { messageId = third, version = 1 } }
             }),
-            ["media-download.json"] = await WholeAsync("pegasus_whatsapp_media_download", new { messageId = fileMessage })
+            ["media-download.json"] = await WholeAsync("pegasus_whatsapp_media_download", new { messageId = fileMessage }),
+            ["media-download-pdf.json"] = await WholeAsync("pegasus_whatsapp_media_download", new { messageId = pdfMessage })
         };
 
         var directory = FixtureDirectory();
@@ -120,7 +123,8 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
 
     /// <summary>
     /// The answer with what differs from run to run as placeholders: identifiers in
-    /// order of first appearance, times, Case references and bulk content.
+    /// order of first appearance, times, Case references, and any text over 120
+    /// characters by its length (page text, base64).
     /// </summary>
     private static JsonNode Normalise(JsonNode node, Dictionary<string, string> identifiers)
     {
@@ -170,9 +174,10 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
                 return JsonValue.Create("<reference>")!;
             }
 
-            if (text.Length > 120 && text.All(character => char.IsAsciiLetterOrDigit(character) or '+' or '/' or '=' or ':' or ' '))
+            // Page text, base64 pictures and other long content: its length is the shape.
+            if (text.Length > 120)
             {
-                return JsonValue.Create("<bulk>")!;
+                return JsonValue.Create($"<text:{text.Length}>")!;
             }
         }
 
@@ -223,7 +228,8 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
             id, null, ContactChatJid, false, null, null, null, at, "chat", null, null, false, body, null, null,
             null, null, null, false, null, null, null, null, null, null, null, null, null);
 
-    private static async Task StageFileAsync(WebApplicationFactory<Program> factory, string providerMessageId, byte[] content)
+    private static async Task StageFileAsync(
+        WebApplicationFactory<Program> factory, string providerMessageId, string fileName, string mediaType, byte[] content)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content));
@@ -237,7 +243,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
                 [
                     new(
                         providerMessageId, null, ContactChatJid, false, null, null, null, At.AddMinutes(5), "document", null, null, false,
-                        null, null, "note.txt", "text/plain", content.Length, sha, true, null, null, null, null, null, null, null, null, null)
+                        null, null, fileName, mediaType, content.Length, sha, true, null, null, null, null, null, null, null, null, null)
                 ],
                 null,
                 null,
@@ -246,7 +252,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
             At,
             CancellationToken.None);
         var key = await scope.ServiceProvider.GetRequiredService<IWhatsAppMediaStaging>()
-            .StoreAsync(sha, content, "text/plain", CancellationToken.None);
+            .StoreAsync(sha, content, mediaType, CancellationToken.None);
         Assert.True(await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>()
             .RecordStagedMediaAsync(providerMessageId, key, sha, At, CancellationToken.None));
     }
