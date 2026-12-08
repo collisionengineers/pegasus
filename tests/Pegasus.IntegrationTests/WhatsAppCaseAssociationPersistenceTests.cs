@@ -897,7 +897,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         LocalDbTestDatabase database,
         DateTimeOffset retainedAt,
         params WhatsAppMessageInput[] messages) =>
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, retainedAt,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, retainedAt, 1),

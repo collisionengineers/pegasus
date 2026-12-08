@@ -206,6 +206,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
     {
         await using var scope = factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            "default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -236,6 +237,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
         await using var scope = factory.Services.CreateAsyncScope();
         var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content));
         await scope.ServiceProvider.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            "default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),

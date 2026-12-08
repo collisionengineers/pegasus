@@ -78,7 +78,10 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+        {
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token");
+            builder.UseSetting("WhatsApp:Readers:office2:Token", "test-whatsapp-pages-token-2");
+        });
         using var client = IntakeWebDriver.CreateClient(factory);
 
         await SeedChatsAsync(factory.Services);
@@ -86,8 +89,9 @@ public sealed class WhatsAppPagesWebTests
         {
             var bridge = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
             await bridge.RecordAsync(
-                new WhatsAppBridgeHealthReport("OFFICE-PC", true, 2, 1, 0, 0, 0, null, false, At, 1),
-                batchAccepted: true,
+                "alex",
+                new WhatsAppBridgeHealthReport("OFFICE-PC", true, 2, 1, 0, 0, 0, null, false, null, 1),
+                batchAccepted: false,
                 At,
                 CancellationToken.None);
         }
@@ -104,6 +108,7 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("data-wa-back-integrations", defaultHtml, StringComparison.Ordinal);
         Assert.Contains("href=\"/Administration/Integrations\"", defaultHtml, StringComparison.Ordinal);
         Assert.Contains("data-whatsapp-workbench", defaultHtml, StringComparison.Ordinal);
+        Assert.Contains("Current &#xB7; Last report", defaultHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("kept 14 days", defaultHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Messages with no Case link kept", defaultHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Business (default)", defaultHtml, StringComparison.Ordinal);
@@ -125,8 +130,29 @@ public sealed class WhatsAppPagesWebTests
         var integrationsHtml = await integrationsPage.Content.ReadAsStringAsync();
         Assert.Contains("data-integrations-whatsapp", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("data-integrations-whatsapp-open", integrationsHtml, StringComparison.Ordinal);
+        Assert.Contains("data-integrations-whatsapp-reader=\"alex\"", integrationsHtml, StringComparison.Ordinal);
+        Assert.Contains("alex (OFFICE-PC)", integrationsHtml, StringComparison.Ordinal);
+        var alexRow = Regex.Match(
+            integrationsHtml,
+            """<tr data-integrations-whatsapp-reader="alex">.*?</tr>""",
+            RegexOptions.Singleline).Value;
+        Assert.Contains(OperatorLabels.OfficeTime(At, "Not recorded"), alexRow, StringComparison.Ordinal);
+        Assert.DoesNotContain("Not recorded", alexRow, StringComparison.Ordinal);
+        Assert.Contains("data-integrations-whatsapp-reader=\"office2\"", integrationsHtml, StringComparison.Ordinal);
+        var office2Row = Regex.Match(
+            integrationsHtml,
+            """<tr data-integrations-whatsapp-reader="office2">.*?</tr>""",
+            RegexOptions.Singleline).Value;
+        Assert.Contains("Not recorded", office2Row, StringComparison.Ordinal);
+        Assert.Contains("No recorded activity", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("href=\"/WhatsApp\"", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("Current &#xB7; Last report", integrationsHtml, StringComparison.Ordinal);
+
+        using var healthPage = await client.GetAsync("/Administration/Health");
+        healthPage.EnsureSuccessStatusCode();
+        var healthHtml = await healthPage.Content.ReadAsStringAsync();
+        Assert.Contains("WhatsApp &#xB7; alex (OFFICE-PC)", healthHtml, StringComparison.Ordinal);
+        Assert.Contains("WhatsApp &#xB7; office2", healthHtml, StringComparison.Ordinal);
 
         using var allPage = await client.GetAsync($"/WhatsApp?category={WhatsAppAuditCategories.All}");
         allPage.EnsureSuccessStatusCode();
@@ -146,7 +172,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         var (inspectionId, triageId, keptMessageId, revokedMessageId, jpegBytes) =
@@ -355,7 +381,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         Guid chatId;
@@ -364,7 +390,7 @@ public sealed class WhatsAppPagesWebTests
         {
             var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
             var hash = new string('C', 64);
-            await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, At,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, At, 1),
@@ -535,7 +561,7 @@ public sealed class WhatsAppPagesWebTests
         // Engineer sees no admin controls and receives 403 Forbidden (never 500) on admin handlers.
         using var engFactory = baseFactory.WithWebHostBuilder(builder =>
         {
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token");
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token");
             builder.ConfigureServices(services =>
                 services.PostConfigure<PolicySchemeOptions>(
                     "Pegasus",
@@ -594,7 +620,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         var (inspectionId, triageId, keptInboundId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
@@ -610,7 +636,7 @@ public sealed class WhatsAppPagesWebTests
             var hashOut = new string('D', 64);
             var hashUnc = new string('E', 64);
             var jpegBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 };
-            await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, now,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, now, 1),
@@ -642,7 +668,7 @@ public sealed class WhatsAppPagesWebTests
                     null, null, null),
                 WhatsAppOwnNumbers.None, now, CancellationToken.None);
             var outKey = await staging.StoreAsync(hashOut, jpegBytes, "image/jpeg", CancellationToken.None);
-            await store.RecordStagedMediaAsync("wa-msg-outbound", outKey, hashOut, now, CancellationToken.None);
+            await store.RecordStagedMediaAsync("default", "wa-msg-outbound", outKey, hashOut, 1, now, CancellationToken.None);
 
             var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
             await using var context = await dbFactory.CreateDbContextAsync();
@@ -809,7 +835,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         // Empty deployment shows "No chats yet."
@@ -843,7 +869,7 @@ public sealed class WhatsAppPagesWebTests
             var hash5 = new string('5', 64);
             var hashVoice = new string('6', 64);
             var ownNumbers = new WhatsAppOwnNumbers(ColleagueOwnPhones);
-            await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, At,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, At, 1),
@@ -1055,7 +1081,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         var thumbB64 = Convert.ToBase64String(SampleThumbnailJpeg);
@@ -1079,7 +1105,7 @@ public sealed class WhatsAppPagesWebTests
             var hashVideo = new string('9', 64);
             var hashRevoked = new string('A', 64);
 
-            await store.ApplyBatchAsync(
+            await store.ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, At,
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 0, 0, 0, 0, null, false, At, 1),
@@ -1210,7 +1236,7 @@ public sealed class WhatsAppPagesWebTests
                 WhatsAppOwnNumbers.None, At, CancellationToken.None);
 
             var keptKey = await staging.StoreAsync(hashKept, SampleThumbnailJpeg, "image/jpeg", CancellationToken.None);
-            await store.RecordStagedMediaAsync("wa-rf-alb-kept", keptKey, hashKept, At, CancellationToken.None);
+            await store.RecordStagedMediaAsync("default", "wa-rf-alb-kept", keptKey, hashKept, 1, At, CancellationToken.None);
 
             var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
             await using var context = await dbFactory.CreateDbContextAsync();
@@ -1391,7 +1417,7 @@ public sealed class WhatsAppPagesWebTests
     {
         await using var scope = services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IWhatsAppStore>();
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(),
                 false,
@@ -1441,7 +1467,7 @@ public sealed class WhatsAppPagesWebTests
         var jpegBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10 };
 
         var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
-        await store.ApplyBatchAsync(
+        await store.ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(),
                 false,
@@ -1486,8 +1512,8 @@ public sealed class WhatsAppPagesWebTests
 
         var keptKey = await staging.StoreAsync(hashKept, jpegBytes, "image/jpeg", CancellationToken.None);
         var revokedKey = await staging.StoreAsync(hashRevoked, jpegBytes, "image/jpeg", CancellationToken.None);
-        await store.RecordStagedMediaAsync("wa-msg-kept", keptKey, hashKept, now, CancellationToken.None);
-        await store.RecordStagedMediaAsync("wa-msg-revoked", revokedKey, hashRevoked, now, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", "wa-msg-kept", keptKey, hashKept, 1, now, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", "wa-msg-revoked", revokedKey, hashRevoked, 1, now, CancellationToken.None);
 
         var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using var context = await dbFactory.CreateDbContextAsync();

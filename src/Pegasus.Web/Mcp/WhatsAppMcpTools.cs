@@ -15,8 +15,23 @@ namespace Pegasus.Web.Mcp;
 /// <summary>Where the next page of messages starts: after this time and id, going back.</summary>
 internal sealed record WhatsAppCursorToolItem(DateTimeOffset BeforeUtc, Guid BeforeId);
 
+internal sealed record WhatsAppReaderStatusToolItem(
+    string ReaderId,
+    string Label,
+    string? HostMachineName,
+    [property: Description("How this reader reports: Current, Partial (silent for five minutes or WhatsApp closed), Failed (it reports faults), or Configured (never reported).")] string Bridge,
+    string Reason,
+    DateTimeOffset? LastHeartbeatUtc,
+    DateTimeOffset? LastSuccessfulBatchUtc,
+    DateTimeOffset? LastWalWriteUtc,
+    DateTimeOffset? LastStoreActivityUtc,
+    string? LastFailureCode,
+    bool? WhatsAppRunning,
+    int? LoadedKeyCount,
+    bool? StoreResetDetected);
+
 internal sealed record WhatsAppStatusToolResult(
-    [property: Description("How the office PC's reader reports: Current, Partial (silent for five minutes or WhatsApp closed), Failed (it reports faults), or Configured (never reported).")] string Bridge,
+    [property: Description("Overall WhatsApp reader state: Current when any configured reader is current, otherwise Failed, Partial, or Configured.")] string Bridge,
     DateTimeOffset? LastHeartbeatUtc,
     DateTimeOffset? LastSuccessfulBatchUtc,
     string? LastFailureCode,
@@ -24,7 +39,9 @@ internal sealed record WhatsAppStatusToolResult(
     int? LoadedKeyCount,
     [property: Description("How many days a message linked to no Case is kept.")] int RetentionDays,
     [property: Description("Chats the office PC reports unread messages in, or marked unread.")] int UnreadChats,
-    [property: Description("Chats with a message that is not revoked and has no Case link in any state.")] int ChatsNeedingCase);
+    [property: Description("Chats with a message that is not revoked and has no Case link in any state.")] int ChatsNeedingCase,
+    DateTimeOffset? LastWalWriteUtc,
+    [property: Description("Every configured reader, including readers that have never reported, with its own state and store-activity timestamps.")] IReadOnlyList<WhatsAppReaderStatusToolItem> Readers);
 
 internal sealed record WhatsAppChatListToolResult(
     IReadOnlyList<WhatsAppChatRow> Chats,
@@ -93,6 +110,7 @@ internal sealed class WhatsAppMcpTools(
     ReadCaseWhatsApp caseReads,
     ReadWhatsAppMedia mediaReads,
     IWhatsAppStore store,
+    IWhatsAppReaderComparison comparison,
     LinkWhatsAppMessagesToCase linkMessages,
     UnlinkWhatsAppMessageFromCase unlinkMessage,
     FileWhatsAppMediaToCase fileMedia,
@@ -104,7 +122,8 @@ internal sealed class WhatsAppMcpTools(
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
     OneCommandEdit leases,
-    IWhatsAppBridgeStates? bridge = null)
+    IWhatsAppBridgeStates? bridge = null,
+    WhatsAppReaderDirectory? readers = null)
 {
     /// <summary>The audit resource of a call that is about no one record.</summary>
     private const string AllMessages = "whatsapp";
@@ -135,23 +154,67 @@ internal sealed class WhatsAppMcpTools(
             AllMessages,
             async context =>
             {
-                var state = bridge is null ? null : await bridge.GetAsync(cancellationToken);
+                var nowUtc = timeProvider.GetUtcNow();
+                IReadOnlyList<WhatsAppBridgeState> recorded = bridge is null ? [] : await bridge.ListAsync(cancellationToken);
+                IReadOnlyList<string> configuredIds = readers?.ReaderIds ?? [];
+                IReadOnlyList<WhatsAppReaderHealthEntry> resolved = bridge is null && configuredIds.Count == 0
+                    ? []
+                    : WhatsAppBridgeHealthPolicy.ResolveReaders(configuredIds, recorded, nowUtc);
+                var primary = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(resolved);
+                var state = primary?.State;
+                var readerItems = resolved
+                    .Select(entry => new WhatsAppReaderStatusToolItem(
+                        entry.ReaderId,
+                        entry.Label,
+                        entry.State?.Report.HostMachineName,
+                        entry.Assessment.State.ToString(),
+                        entry.Assessment.Reason.ToString(),
+                        entry.State?.LastHeartbeatUtc,
+                        entry.State?.LastSuccessfulBatchUtc,
+                        entry.State?.Report.LastWalWriteUtc,
+                        entry.Assessment.LastStoreActivityUtc,
+                        entry.State?.LastFailureCode ?? entry.Assessment.FailureCode,
+                        entry.State?.Report.WhatsAppProcessRunning,
+                        entry.State?.Report.LoadedKeyCount,
+                        entry.State?.Report.StoreResetDetected))
+                    .ToList();
                 var unread = await chats.ListAsync(
                     context.Actor, new(WhatsAppChatScope.Unread, null, 0, 1), cancellationToken);
                 var needsCase = await chats.ListAsync(
                     context.Actor, new(WhatsAppChatScope.NeedsCase, null, 0, 1), cancellationToken);
                 return new WhatsAppStatusToolResult(
-                    WhatsAppBridgeHealthPolicy.State(state, timeProvider.GetUtcNow()).ToString(),
+                    (primary?.Assessment.State ?? ServiceHealthState.Configured).ToString(),
                     state?.LastHeartbeatUtc,
                     state?.LastSuccessfulBatchUtc,
-                    state?.LastFailureCode ?? (state is null ? null : WhatsAppBridgeHealthPolicy.FailureCode(state.Report)),
+                    state?.LastFailureCode ?? primary?.Assessment.FailureCode,
                     state?.Report.WhatsAppProcessRunning,
                     state?.Report.LoadedKeyCount,
                     await store.GetRetentionDaysAsync(cancellationToken),
                     unread.Total,
-                    needsCase.Total);
+                    needsCase.Total,
+                    state?.Report.LastWalWriteUtc,
+                    readerItems);
             },
             cancellationToken);
+    }
+
+    [McpServerTool(
+        Name = "pegasus_whatsapp_reader_comparison",
+        Title = "Compare WhatsApp readers",
+        ReadOnly = true,
+        Destructive = false,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Compares items first observed by the selected readers in the common window. Media PUT counts and bytes cover all retained observations, including retries.")]
+    public Task<WhatsAppReaderComparison> CompareReadersAsync(
+        DateTimeOffset fromUtc,
+        DateTimeOffset untilUtc,
+        string[] readerIds,
+        CancellationToken cancellationToken = default)
+    {
+        return auditor.CallAsync("pegasus_whatsapp_reader_comparison", AllMessages,
+            _ => comparison.ReadAsync(fromUtc, untilUtc, readerIds, cancellationToken), cancellationToken);
     }
 
     [McpServerTool(

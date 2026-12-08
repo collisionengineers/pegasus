@@ -12,8 +12,8 @@ namespace Pegasus.Web.Pages.WhatsApp;
 /// <summary>
 /// The <c>/WhatsApp</c> operational viewer (v56 Stage 2, PR P6a): chat list,
 /// thread, receipts, members, shared evidence viewer, and manual Case linking
-/// and unlinking. Absent (404) when <c>WhatsApp:BridgeToken</c> is not
-/// configured. Authorisation and refusals stay in Core.
+/// and unlinking. Absent (404) when no WhatsApp reader is configured.
+/// Authorisation and refusals stay in Core.
 /// </summary>
 [Authorize(
     Roles = StaffRoleNames.Administrator + "," + StaffRoleNames.Engineer + "," + StaffRoleNames.User)]
@@ -130,7 +130,9 @@ public sealed class IndexModel(
 
         try
         {
-            BridgeState = bridgeStates is null ? null : await bridgeStates.GetAsync(cancellationToken);
+            IReadOnlyList<WhatsAppBridgeState> recorded = bridgeStates is null ? [] : await bridgeStates.ListAsync(cancellationToken);
+            var readers = WhatsAppBridgeHealthPolicy.ResolveReaders(whatsAppBridge.Directory.ReaderIds, recorded, NowUtc);
+            BridgeState = WhatsAppBridgeHealthPolicy.SelectPrimaryForStaff(readers)?.State;
 
             var query = new WhatsAppChatQuery(Scope, Search, ChatSkip, DefaultChatTake, Contact, Category);
             ChatPage = await readChats.ListAsync(actor, query, cancellationToken);
