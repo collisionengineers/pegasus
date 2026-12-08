@@ -2915,6 +2915,116 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
+    /// A request Glass's could not answer waits again for its one ask again:
+    /// due two minutes later, marked so the target read says it was asked
+    /// before, and with the ask given back from the count of waits for the
+    /// files. The pass picks it up once due, and its second ask settles it.
+    /// </summary>
+    [Fact]
+    public async Task ARequestAskedAgainWaitsUntilDueAndItsSecondAskSettlesIt()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-ask-again-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var due = now + AutomaticRequestPolicy.AskAgainAfter;
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        Assert.False((await store.ReadAutomaticTargetAsync(
+            caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!.AskedBefore);
+        Assert.NotNull(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+
+        await store.AskAgainAutomaticAsync(request.WorkItemId, due, CancellationToken.None);
+
+        Assert.Empty(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        Assert.Null(await store.ReadSettledAutomaticAsync(
+            caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Current, CancellationToken.None));
+        var waiting = (await store.ReadAutomaticTargetAsync(
+            caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!;
+        Assert.True(waiting.AskedBefore);
+        Assert.Equal(0, waiting.ReadingWaits);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var work = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("pending", work.State);
+            Assert.Equal(due, work.DueAtUtc);
+            Assert.Equal(0, work.AttemptCount);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), work.FailureCode);
+        }
+
+        Assert.Equal(
+            request.WorkItemId,
+            Assert.Single(await store.ListDueAutomaticAsync(due, 10, CancellationToken.None)).WorkItemId);
+        Assert.NotNull(await store.BeginAutomaticAsync(request.WorkItemId, due, CancellationToken.None));
+        await store.CompleteAutomaticAsync(
+            request.WorkItemId, AutomaticRequestOutcome.Unavailable, null, due, CancellationToken.None);
+
+        Assert.Empty(await store.ListDueAutomaticAsync(due, 10, CancellationToken.None));
+        Assert.Equal(
+            new AutomaticRequestSettlement(AutomaticRequestOutcome.Unavailable, null),
+            await store.ReadSettledAutomaticAsync(
+                caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Current, CancellationToken.None));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var work = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
+            Assert.Equal("completed", work.State);
+            Assert.Equal(1, work.AttemptCount);
+        }
+    }
+
+    /// <summary>
+    /// The Case page reads how the automatic Glass's request settled: its
+    /// outcome and typed reason, for the work it was made for only, and
+    /// nothing while it still waits.
+    /// </summary>
+    [Fact]
+    public async Task TheSettledAutomaticRequestIsReadForTheWorkItWasMadeFor()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-settled-read-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        Task<AutomaticRequestSettlement?> ReadAsync(CaseWorkSelector work) => store.ReadSettledAutomaticAsync(
+            caseId, AutomaticRequestKind.GlassesValuation, work, CancellationToken.None);
+
+        Assert.Null(await ReadAsync(CaseWorkSelector.Current));
+        Assert.NotNull(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+        Assert.Null(await ReadAsync(CaseWorkSelector.Current));
+        await store.CompleteAutomaticAsync(
+            request.WorkItemId,
+            AutomaticRequestOutcome.NotValued,
+            GuideValuationNotValuedReason.NoVehicleData,
+            now,
+            CancellationToken.None);
+
+        var settled = new AutomaticRequestSettlement(
+            AutomaticRequestOutcome.NotValued, GuideValuationNotValuedReason.NoVehicleData);
+        Assert.Equal(settled, await ReadAsync(CaseWorkSelector.Current));
+        Assert.Equal(settled, await ReadAsync(CaseWorkSelector.Primary));
+        Assert.Null(await store.ReadSettledAutomaticAsync(
+            caseId, AutomaticRequestKind.BregoValuation, CaseWorkSelector.Current, CancellationToken.None));
+
+        // Once an Audit is the current work, the request made for the
+        // Inspection is not the Audit's.
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = caseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Null(await ReadAsync(CaseWorkSelector.Current));
+        Assert.Equal(settled, await ReadAsync(CaseWorkSelector.Primary));
+    }
+
+    /// <summary>
     /// Case acceptance records the Case's one
     /// automatic Glass's valuation request beside its vehicle lookup while the
     /// Administrator's switch is on, which it is until turned off; the four
