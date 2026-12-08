@@ -56,6 +56,7 @@ internal sealed partial class EfVehicleCaptureFill(
             var caseDataFields = await context.CaseDataFields
                 .Where(item => item.WorkId == workId)
                 .ToListAsync(cancellationToken);
+            var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(caseDataFields);
             var registration = EfVehicleWorkflowStore.CurrentRegistration(
                 caseDataFields
                     .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
@@ -151,11 +152,17 @@ internal sealed partial class EfVehicleCaptureFill(
             });
 
             // Make, model, mileage and accident date print on the report.
-            var freshness = facts.Count > 0
+            var mileageFreshness = CaseReportFreshness.ClassifyVehicle(
+                beforeVehicle, EfVehicleLookupWorkStore.ReportVehicleDependencies(caseDataFields));
+            var otherReportFactsFilled = facts.Any(field =>
+                field != CaseDataFieldNames.VehicleMileage && field != CaseDataFieldNames.VehicleMileageUnit);
+            var freshness = otherReportFactsFilled
                 ? CaseReportFreshnessDecision.Stale(CaseReportStaleReasons.AssessmentFactsChanged)
-                : CaseReportFreshness.ClassifyAssessment(
-                    filled,
-                    new Dictionary<string, string?>(StringComparer.Ordinal) { [AssessmentVocabulary.VehicleVin] = vinFilled });
+                : mileageFreshness.IsStale
+                    ? mileageFreshness
+                    : CaseReportFreshness.ClassifyAssessment(
+                        filled,
+                        new Dictionary<string, string?>(StringComparer.Ordinal) { [AssessmentVocabulary.VehicleVin] = vinFilled });
             if (freshness.IsStale)
             {
                 await EfCaseReportGenerationStore.MarkWorkStaleAsync(

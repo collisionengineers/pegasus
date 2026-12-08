@@ -269,6 +269,12 @@ public static class CaseDataPolicy
         ValidateDate(data.DueBy, nameof(data.DueBy));
         ValidateDate(data.ReceivedDate, nameof(data.ReceivedDate));
 
+        var mileageUnit = Text(data.VehicleMileageUnit, CaseDataLimits.MileageUnit, nameof(data.VehicleMileageUnit));
+        if (mileageUnit is not null && CaseOdometer.TryParseUnit(mileageUnit, out var parsedMileageUnit))
+        {
+            mileageUnit = CaseOdometer.Format(parsedMileageUnit);
+        }
+
         var normalized = data with
         {
             ClaimantName = Text(data.ClaimantName, CaseDataLimits.PersonName, nameof(data.ClaimantName)),
@@ -279,7 +285,7 @@ public static class CaseDataPolicy
             VehicleMake = Text(data.VehicleMake, CaseDataLimits.VehicleText, nameof(data.VehicleMake)),
             VehicleModel = Text(data.VehicleModel, CaseDataLimits.VehicleText, nameof(data.VehicleModel)),
             VehicleYear = Text(data.VehicleYear, 10, nameof(data.VehicleYear)),
-            VehicleMileageUnit = Text(data.VehicleMileageUnit, CaseDataLimits.MileageUnit, nameof(data.VehicleMileageUnit)),
+            VehicleMileageUnit = mileageUnit,
             AccidentCircumstances = Paragraphs(data.AccidentCircumstances, CaseDataLimits.AccidentCircumstances, nameof(data.AccidentCircumstances)),
             VatStatus = Text(data.VatStatus, CaseDataLimits.VatStatus, nameof(data.VatStatus)),
             InspectionAddress = Text(data.InspectionAddress, CaseDataLimits.Address, nameof(data.InspectionAddress)),

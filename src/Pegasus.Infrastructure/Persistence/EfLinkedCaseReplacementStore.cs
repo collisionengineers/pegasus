@@ -298,7 +298,7 @@ public sealed class EfLinkedCaseReplacementStore(
             FieldName = field.FieldName,
             ValueKind = field.ValueKind,
             ValueType = field.ValueType,
-            Value = field.Value,
+            Value = CaseDataFieldValues.NormalizeMileageUnitForCopy(field),
             SourceKind = field.SourceKind,
             SourceIdentity = field.SourceIdentity,
             SourceLabel = field.SourceLabel,

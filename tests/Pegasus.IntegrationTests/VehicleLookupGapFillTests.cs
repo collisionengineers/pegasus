@@ -864,7 +864,7 @@ public sealed class VehicleLookupGapFillTests
 
         Assert.Equal(estimate.Miles?.ToString(CultureInfo.InvariantCulture), await database.ScalarAsync<string>(
             $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage' AND ValueKind = 'fact'"));
-        Assert.Equal("Miles", await database.ScalarAsync<string>(
+        Assert.Equal("miles", await database.ScalarAsync<string>(
             $"SELECT Value FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND FieldName = 'vehicle_mileage_unit' AND ValueKind = 'fact'"));
         // The working value carries Lookup provenance, which is what the
         // report's mileage-source sentence is derived from.
@@ -1146,7 +1146,7 @@ public sealed class VehicleLookupGapFillTests
     }
 
     [Theory]
-    [InlineData(CaseOdometerUnit.Miles, "Miles", "Miles")]
+    [InlineData(CaseOdometerUnit.Miles, "miles", "Miles")]
     [InlineData(CaseOdometerUnit.Kilometres, "kilometres", "Kilometres")]
     public async Task StaffMileageIsCheckedAtSaveAndRecheckedWithoutBeingOverwritten(
         CaseOdometerUnit unit, string expectedCaseUnit, string expectedCandidateUnit)

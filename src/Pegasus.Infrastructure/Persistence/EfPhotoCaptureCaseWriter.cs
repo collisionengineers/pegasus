@@ -155,6 +155,7 @@ public sealed class EfPhotoCaptureCaseWriter(
         var caseDataFields = await context.CaseDataFields
             .Where(item => item.WorkId == workId)
             .ToListAsync(cancellationToken);
+        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(caseDataFields);
         var mileageFact = CaseDataFieldValues.AcceptedField(caseDataFields, CaseDataFieldNames.VehicleMileage);
         var beforeMileage = mileageFact is null ? null : new ReplacedFact(
             mileageFact.FieldName, mileageFact.Value, mileageFact.SourceKind, mileageFact.PolicyKey);
@@ -246,9 +247,17 @@ public sealed class EfPhotoCaptureCaseWriter(
                 CaseMatchIndexProjector.Project(workflow.Case, caseDataFields, caseMatchPolicies, now));
         }
 
-        // Every field the fill writes prints on the report.
-        await EfCaseReportGenerationStore.MarkWorkStaleAsync(
-            context, caseId, workId, CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+        var mileageFreshness = CaseReportFreshness.ClassifyVehicle(
+            beforeVehicle, EfVehicleLookupWorkStore.ReportVehicleDependencies(caseDataFields));
+        var otherReportFactsFilled = filled.Any(field =>
+            field != CaseDataFieldNames.VehicleMileage && field != CaseDataFieldNames.VehicleMileageUnit);
+        if (otherReportFactsFilled || (mileageApplied && mileageFreshness.IsStale))
+        {
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                context, caseId, workId,
+                mileageFreshness.IsStale ? mileageFreshness.ReasonCode! : CaseReportStaleReasons.AssessmentFactsChanged,
+                now, cancellationToken);
+        }
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return filled;

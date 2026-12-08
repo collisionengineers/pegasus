@@ -215,7 +215,8 @@ internal static class WorkMileageRejudge
         var selected = stored.Find(item => item.Id == decision.Standing.Id);
         if (selected?.DataSourceKind is null || selected.DataSourceLabel is null) return;
         Set(CaseDataFieldNames.VehicleMileage, CaseDataCodes.Integer, selected.Value!.Value.ToString(CultureInfo.InvariantCulture), selected);
-        if (staffUnit is null) Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text, selected.Unit!, selected);
+        if (staffUnit is null) Set(CaseDataFieldNames.VehicleMileageUnit, CaseDataCodes.Text,
+            WorkMileageWriter.FormatUnit(Enum.Parse<VehicleMileageUnit>(selected.Unit!, ignoreCase: false)), selected);
 
         void Clear(string name, string type)
         {

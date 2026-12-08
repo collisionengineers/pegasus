@@ -1452,10 +1452,11 @@ internal sealed class EfDocumentCustodyStore(
                 : version.CreatedAtUtc;
         var mileageBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var unitBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields);
         var applied = await WorkMileageWriter.OfferAsync(context, workflow.CaseId, workId, snapshot.Fields,
             new WorkMileageOffer(MileageCandidateSource.Document, reading, unit, CaseDataCodes.IntakeEvidence,
                 version.Id.ToString("D"), version.FileName, policyKey, policyVersion, observedAt, registration,
-                cameWithInstruction, readingUnit, now, Qualifier: DocumentMileage.Qualifier(reading, rawText, notReading),
+                cameWithInstruction, now, Qualifier: DocumentMileage.Qualifier(reading, rawText, notReading),
                 RawText: rawText, ReaderVersion: readerVersion), cancellationToken);
         var filled = applied
             ? new Dictionary<string, (string? Before, string? After)>(StringComparer.Ordinal)
@@ -1464,10 +1465,12 @@ internal sealed class EfDocumentCustodyStore(
                 [CaseDataFieldNames.VehicleMileageUnit] = (unitBefore, CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit))
             }
             : new Dictionary<string, (string? Before, string? After)>();
-        if (applied)
+        var freshness = CaseReportFreshness.ClassifyVehicle(
+            beforeVehicle, EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields));
+        if (applied && freshness.IsStale)
         {
             await EfCaseReportGenerationStore.MarkWorkStaleAsync(
-                context, workflow.CaseId, workId, CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+                context, workflow.CaseId, workId, freshness.ReasonCode!, now, cancellationToken);
         }
         if (applied && workId == workflow.CaseId && workflow.State == nameof(CaseLifecycleState.NotReady))
         {

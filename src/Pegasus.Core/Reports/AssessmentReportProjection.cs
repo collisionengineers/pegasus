@@ -311,7 +311,7 @@ public static class AssessmentReportProjection
     {
         var mileageSource = assessment.CaseOwned.MileageSource;
         var mileage = assessment.CaseOwned.Mileage;
-        var mileageUnit = assessment.CaseOwned.MileageUnit ?? "miles";
+        var mileageUnit = CaseOdometer.UnitOf(mileage, assessment.CaseOwned.MileageUnit) ?? "miles";
         var mileageDescription = mileage is { } value
             ? $"{value.ToString("N0", CultureInfo.GetCultureInfo("en-GB"))} {mileageUnit}"
             : AssessmentReportWording.NoMileage;

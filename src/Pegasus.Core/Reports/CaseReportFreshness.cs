@@ -200,6 +200,8 @@ public static class CaseReportFreshness
     {
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
+        before = before with { MileageUnit = CaseOdometer.UnitOf(before.Mileage, before.MileageUnit) };
+        after = after with { MileageUnit = CaseOdometer.UnitOf(after.Mileage, after.MileageUnit) };
         return before != after
             ? CaseReportFreshnessDecision.Stale(CaseReportStaleReasons.AssessmentFactsChanged)
             : CaseReportFreshnessDecision.NotStale;

@@ -465,6 +465,20 @@ public sealed class CaseReportFreshnessTests
         Assert.Null(decision.ReasonCode);
     }
 
+    [Fact]
+    public void MileageUnitSpellingAloneDoesNotStaleTheReport()
+    {
+        var before = new CaseReportVehicleDependencies(
+            "RENAULT", "CAPTUR", "2016", 121_823, "Miles",
+            CaseVehicleMileageSourcePolicy.OnlineData);
+        var after = before with { MileageUnit = "miles" };
+
+        var decision = CaseReportFreshness.ClassifyVehicle(before, after);
+
+        Assert.False(decision.IsStale);
+        Assert.Null(decision.ReasonCode);
+    }
+
     private static CaseAssetPreparation Preparation(
         Guid caseId,
         Guid occurrenceId,

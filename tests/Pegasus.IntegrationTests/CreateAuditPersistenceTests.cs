@@ -115,6 +115,67 @@ public sealed class CreateAuditPersistenceTests
     }
 
     [Fact]
+    public async Task CreateAuditCanonicalizesCopiedMileageUnitAndPreservesItsProvenanceAndClear()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var clearedAt = DateTimeOffset.Parse("2026-11-01T10:00:00+00:00", System.Globalization.CultureInfo.InvariantCulture);
+        await using (var context = await harness.ContextAsync())
+        {
+            var existing = await context.Set<CaseDataFieldEntity>()
+                .Where(item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.VehicleMileageUnit)
+                .ToListAsync();
+            context.RemoveRange(existing);
+            context.Set<CaseDataFieldEntity>().AddRange(
+                new CaseDataFieldEntity
+                {
+                    WorkId = harness.CaseId,
+                    FieldName = CaseDataFieldNames.VehicleMileageUnit,
+                    ValueKind = CaseDataCodes.Fact,
+                    ValueType = CaseDataCodes.Text,
+                    Value = "Miles",
+                    SourceKind = CaseDataCodes.IntakeEvidence,
+                    SourceIdentity = "original-mileage-unit",
+                    SourceLabel = "instructions.pdf",
+                    PolicyKey = "instruction-reader",
+                    PolicyVersion = 1
+                },
+                new CaseDataFieldEntity
+                {
+                    WorkId = harness.CaseId,
+                    FieldName = CaseDataFieldNames.VehicleMileageUnit,
+                    ValueKind = CaseDataCodes.Confirmed,
+                    ValueType = CaseDataCodes.Text,
+                    Value = string.Empty,
+                    SourceKind = CaseDataCodes.StaffCorrection,
+                    SourceIdentity = "cleared-mileage-unit",
+                    SourceLabel = "Staff",
+                    PolicyKey = "staff-correction",
+                    PolicyVersion = 1,
+                    ConfirmedByActor = "staff:test",
+                    ConfirmedAtUtc = clearedAt
+                });
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("copy-normalized-mileage-unit"), default);
+
+        await using var after = await harness.ContextAsync();
+        var copiedFact = await after.Set<CaseDataFieldEntity>().SingleAsync(item => item.WorkId == result.AuditWorkId
+            && item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
+        Assert.Equal("miles", copiedFact.Value);
+        Assert.Equal(CaseDataCodes.IntakeEvidence, copiedFact.SourceKind);
+        Assert.Equal("original-mileage-unit", copiedFact.SourceIdentity);
+        Assert.Equal("instructions.pdf", copiedFact.SourceLabel);
+        Assert.Equal("instruction-reader", copiedFact.PolicyKey);
+        var cleared = await after.Set<CaseDataFieldEntity>().SingleAsync(item => item.WorkId == result.AuditWorkId
+            && item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Confirmed);
+        Assert.Equal(string.Empty, cleared.Value);
+        Assert.Equal("cleared-mileage-unit", cleared.SourceIdentity);
+        Assert.Equal("staff:test", cleared.ConfirmedByActor);
+        Assert.Equal(clearedAt, cleared.ConfirmedAtUtc);
+    }
+
+    [Fact]
     public async Task CreateAuditCopiesMileageCandidatesAndTheirDecisionsToItsOwnWork()
     {
         await using var harness = await Harness.CreateAsync();
