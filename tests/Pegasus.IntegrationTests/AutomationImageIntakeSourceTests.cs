@@ -189,7 +189,7 @@ public sealed class AutomationImageIntakeSourceTests
             var itemContext = await services.GetRequiredService<GetUnidentifiedItemContext>()
                 .ExecuteAsync(staffActor, item!.Id, CancellationToken.None);
             var firstReceipt = itemContext!.MemberReceipts[0];
-            var firstPhoto = InstructionEvidenceImages.Select(firstReceipt.AssetRecords).First();
+            var firstPhoto = InstructionEvidenceImages.Select(firstReceipt.AssetRecords)[0];
             await services.GetRequiredService<IVrmSuggestionStore>().RecordAsync(
                 new ImageVrmSuggestionDraft(
                     firstReceipt.Id, firstPhoto.Id, firstPhoto.StorageKey, firstPhoto.ContentHash,
@@ -214,7 +214,7 @@ public sealed class AutomationImageIntakeSourceTests
             var itemContext = await services.GetRequiredService<GetUnidentifiedItemContext>()
                 .ExecuteAsync(staffActor, item!.Id, CancellationToken.None);
             var secondReceipt = itemContext!.MemberReceipts[1];
-            var secondPhoto = InstructionEvidenceImages.Select(secondReceipt.AssetRecords).First();
+            var secondPhoto = InstructionEvidenceImages.Select(secondReceipt.AssetRecords)[0];
             await services.GetRequiredService<IVrmSuggestionStore>().RecordAsync(
                 new ImageVrmSuggestionDraft(
                     secondReceipt.Id, secondPhoto.Id, secondPhoto.StorageKey, secondPhoto.ContentHash,
