@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Cases;
@@ -517,15 +516,6 @@ public sealed class IndexModel(
         ChatId = chatId;
         return RedirectToCurrent();
     }
-
-    public string SerializeReceipts(IReadOnlyList<WhatsAppReceiptRow> receipts) =>
-        JsonSerializer.Serialize(receipts.Select(r => new
-        {
-            name = string.IsNullOrWhiteSpace(r.ReceiverName) ? OperatorLabels.WhatsApp.Recipient : r.ReceiverName,
-            delivered = r.DeliveredAtUtc is { } d ? OperatorLabels.OfficeTime(d) : "—",
-            read = r.ReadAtUtc is { } rd ? OperatorLabels.OfficeTime(rd) : "—",
-            played = r.PlayedAtUtc is { } p ? OperatorLabels.OfficeTime(p) : "—"
-        }));
 
     /// <summary>
     /// Resolves a quoted reply's bare stanza id against stored provider ids

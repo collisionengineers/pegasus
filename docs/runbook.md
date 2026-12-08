@@ -913,11 +913,20 @@ without a release, as an Azure write under exact-target approval:
 
 WhatsApp is off until the Web carries at least one `WhatsApp:Readers:<id>:Token`
 ([configuration](engineering/configuration.md#whatsapp)); until then
-`/api/whatsapp` answers 404. To turn it on, set each reader's token as a secret
-on the Web App, restart the Web, and give each office PC reader its own value
-([below](#the-reader-on-the-office-pc)). Rotating a reader's token keeps its
-configured `<id>` unchanged; the old token is refused at once and the refusal
-is a `whatsapp_bridge_token_rejected` security event.
+`/api/whatsapp` answers 404. In local env-file settings
+(`WhatsApp__Readers__<id>__Token`), `<id>` must be `1` to `32` lowercase ASCII
+letters, digits and single internal underscores, starting and ending with a
+letter or digit (for example `cealex_may25`, no `-`, `__` or trailing `_`),
+because the env-file key validator rejects hyphens and `__` separates
+configuration sections (including a trailing `_` colliding with `__Token`),
+even though general `WhatsApp:Readers:<id>:Token` configuration syntax
+(`WhatsAppReaderIds.IsValid`) permits hyphens, repeated underscores and a
+trailing underscore. To turn it on,
+set each reader's token as a secret on the Web App, restart the Web, and give
+each office PC reader its own value ([below](#the-reader-on-the-office-pc)).
+Rotating a reader's token keeps its configured `<id>` unchanged; the old token
+is refused at once and the refusal is a `whatsapp_bridge_token_rejected`
+security event.
 
 ### The reader on the office PC
 

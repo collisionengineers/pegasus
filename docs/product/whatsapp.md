@@ -249,6 +249,9 @@ and the Automation actor.
   lists every chat.
 - A **thread** is a chat's header (its members and contacts) and its messages
   newest first, with the receivers of what Collision Engineers sent.
+- The **details of a page** on a Case are the receipts of the page's outbound
+  messages and each page chat's confirmed contacts: two reads, whatever the
+  page holds, and none for an empty page.
 - A Case's **contacts** are those of its Principal's organisation and the Claim
   Source and Repairer the Case names that have a confirmed chat, each with its
   name and role. They are the contacts whose feeds the Case can read; a Case
@@ -401,8 +404,19 @@ from the contact of the chats its messages stand linked from.
   **WhatsApp · N** tab. N, the count of linked messages, is one read on the
   Case page where WhatsApp is configured; the linked messages and the **All
   from contact** feed, with linking and unlinking, load when
-  the tab opens. **Open in WhatsApp** opens the chat of the newest message
-  shown. On a standard open, non-archived Case, linked messages also
+  the tab opens. Both lists show, as the WhatsApp page does, a message's
+  reactions, whether it was edited, and, for what Collision Engineers sent,
+  its delivery state and a **Receipts** dialog; beside the sender a label names
+  the message's chat, its confirmed contact and that contact's role. In **All
+  from contact**,
+  **Select** shows a tick beside each message not on the Case, and the bar's
+  **Link to Case** links every ticked message at once; a message already on
+  the Case, or a deleted one, takes no tick.
+  Where no reader is current, the tab shows the reader's state as a notice
+  above the tabs, with the words Administration › Integrations uses. **Open in
+  WhatsApp** opens the
+  chat of the newest message shown. On a standard open, non-archived Case,
+  linked messages also
   offer **File to Case** (under the Case's edit lease; JPEG/PNG filed to Images,
   other files to Documents), **Record chase** on outbound messages of a *Not
   ready* Case with scheduled due work (under the edit lease), and **Open query**
