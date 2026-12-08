@@ -3809,6 +3809,23 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             snapshot.ClaimSourceOverrideContactName = "Replacement contact";
             snapshot.ClaimSourceOverrideContactTelephone = "0113 999 0028";
             snapshot.ClaimSourceOverrideContactEmailAddress = "replacement-contact@example.test";
+            var mileageUnitRows = await context.Set<CaseDataFieldEntity>()
+                .Where(item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.VehicleMileageUnit)
+                .ToListAsync();
+            context.RemoveRange(mileageUnitRows);
+            context.Set<CaseDataFieldEntity>().Add(new()
+            {
+                WorkId = harness.CaseId,
+                FieldName = CaseDataFieldNames.VehicleMileageUnit,
+                ValueKind = CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = "Miles",
+                SourceKind = CaseDataCodes.IntakeEvidence,
+                SourceIdentity = "replacement-unit-source",
+                SourceLabel = "instructions.pdf",
+                PolicyKey = "instruction-reader",
+                PolicyVersion = 1
+            });
             context.CaseDueWork.Add(new CaseDueWorkEntity
             {
                 CaseId = harness.CaseId,
@@ -3844,6 +3861,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         {
             var snapshot = await context.CaseDataSnapshots.SingleAsync(
                 item => item.WorkId == replacement.Identity.CaseId);
+            var copiedMileageUnit = await context.Set<CaseDataFieldEntity>().SingleAsync(item => item.WorkId == replacement.Identity.CaseId
+                && item.FieldName == CaseDataFieldNames.VehicleMileageUnit && item.ValueKind == CaseDataCodes.Fact);
             var dueWork = await context.CaseDueWork.SingleAsync(
                 item => item.CaseId == replacement.Identity.CaseId);
             Assert.Equal("Replacement contact", snapshot.ClaimSourceOverrideContactName);
@@ -3851,6 +3870,9 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             Assert.Equal("replacement-contact@example.test", snapshot.ClaimSourceOverrideContactEmailAddress);
             Assert.Equal(manualDueBy, dueWork.DueBy);
             Assert.True(dueWork.DueBySetByStaff);
+            Assert.Equal("miles", copiedMileageUnit.Value);
+            Assert.Equal("replacement-unit-source", copiedMileageUnit.SourceIdentity);
+            Assert.Equal(CaseDataCodes.IntakeEvidence, copiedMileageUnit.SourceKind);
         }
 
         var replacementLease = await harness.Store.ClaimAsync(

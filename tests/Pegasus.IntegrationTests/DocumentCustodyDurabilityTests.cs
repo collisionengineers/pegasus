@@ -819,11 +819,51 @@ public sealed class DocumentCustodyDurabilityTests
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, "audit");
         await SeedCompleteButForMileageAsync(database, caseId, instructionMileage: 24534);
+        const string earlierSourceIdentity = "earlier-estimate-version";
+        var earlierObservedAt = DateTimeOffset.UtcNow.AddDays(-1);
         await using (var seed = await database.CreateContextAsync())
         {
+            var mileage = await seed.CaseDataFields.SingleAsync(item => item.WorkId == caseId
+                && item.FieldName == CaseDataFieldNames.VehicleMileage);
             var unit = await seed.CaseDataFields.SingleAsync(item => item.WorkId == caseId
                 && item.FieldName == CaseDataFieldNames.VehicleMileageUnit);
+            mileage.SourceIdentity = earlierSourceIdentity;
+            mileage.SourceLabel = "earlier-estimate.pdf";
+            mileage.PolicyKey = FiledEstimateReading.MileagePolicyKey;
+            mileage.PolicyVersion = FiledEstimateReading.MileagePolicyVersion;
+            unit.SourceIdentity = earlierSourceIdentity;
+            unit.SourceLabel = "earlier-estimate.pdf";
+            unit.PolicyKey = FiledEstimateReading.MileagePolicyKey;
+            unit.PolicyVersion = FiledEstimateReading.MileagePolicyVersion;
             unit.Value = "Miles";
+            var existingCandidate = new WorkMileageCandidateEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = caseId,
+                SourceKind = "Document",
+                Rank = 2,
+                SourceIdentity = earlierSourceIdentity,
+                DataSourceKind = CaseDataCodes.IntakeEvidence,
+                DataSourceLabel = "earlier-estimate.pdf",
+                Occurrence = "earlier-estimate",
+                Value = 24534,
+                Unit = "Miles",
+                ObservedAtUtc = earlierObservedAt,
+                Qualifier = "Reading",
+                Registration = "AB12CDE",
+                PolicyKey = FiledEstimateReading.MileagePolicyKey,
+                PolicyVersion = FiledEstimateReading.MileagePolicyVersion
+            };
+            seed.WorkMileageCandidates.Add(existingCandidate);
+            seed.WorkMileageDecisions.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                CandidateId = existingCandidate.Id,
+                Sequence = 1,
+                CheckOutcome = "NotCheckedYet",
+                Decision = "Standing",
+                DecidedAtUtc = earlierObservedAt
+            });
             await seed.SaveChangesAsync();
         }
         var generationId = await SeedCurrentGenerationAsync(database, caseId);
@@ -838,11 +878,20 @@ public sealed class DocumentCustodyDurabilityTests
         await using var verification = await database.CreateContextAsync();
         Assert.Equal("Confirmed", await verification.Set<CaseReportGenerationEntity>()
             .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
+        Assert.Equal("24534", await verification.CaseDataFields
+            .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+            .Select(item => item.Value).SingleAsync());
         Assert.Equal("miles", await verification.CaseDataFields
             .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileageUnit)
             .Select(item => item.Value).SingleAsync());
-        Assert.True(await verification.WorkMileageCandidates.AnyAsync(item => item.WorkId == caseId
-            && item.SourceIdentity == candidate.VersionId.ToString("D")));
+        var newCandidate = await verification.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+            && item.SourceIdentity == candidate.VersionId.ToString("D"));
+        Assert.Equal(candidate.VersionId.ToString("D"), await verification.CaseDataFields
+            .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+            .Select(item => item.SourceIdentity).SingleAsync());
+        Assert.Equal("Standing", await verification.WorkMileageDecisions
+            .Where(item => item.CandidateId == newCandidate.Id)
+            .OrderByDescending(item => item.Sequence).Select(item => item.Decision).FirstAsync());
     }
 
     /// <summary>

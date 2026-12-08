@@ -337,7 +337,7 @@ public sealed partial class PhotoCaptureWebTests
         Assert.Equal(CaseDataCodes.PhotoLink, mileage.SourceKind);
         Assert.Equal(PhotoCaptureCaseFields.PolicyKey, mileage.PolicyKey);
         var unit = Assert.Single(facts, value => value.FieldName == CaseDataFieldNames.VehicleMileageUnit);
-        Assert.Equal(nameof(VehicleMileageUnit.Miles), unit.Value);
+        Assert.Equal("miles", unit.Value);
         Assert.Equal(CaseDataCodes.PhotoLink, unit.SourceKind);
     }
 

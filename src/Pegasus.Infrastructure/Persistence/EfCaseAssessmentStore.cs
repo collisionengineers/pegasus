@@ -434,6 +434,17 @@ internal static class CaseDataFieldValues
     internal static bool IsCleared(string valueKind, string? value) =>
         valueKind == CaseDataCodes.Confirmed && value is { Length: 0 };
 
+    internal static string? NormalizeMileageUnitForCopy(CaseDataFieldEntity field)
+    {
+        if (field.FieldName != CaseDataFieldNames.VehicleMileageUnit || IsCleared(field)
+            || !CaseOdometer.TryParseUnit(field.Value, out var unit))
+        {
+            return field.Value;
+        }
+
+        return CaseOdometer.Format(unit);
+    }
+
     /// <summary>Whether staff emptied the field's box.</summary>
     internal static bool IsClearedField(IReadOnlyList<CaseDataFieldEntity> fields, string fieldName) =>
         fields.Any(item => item.FieldName == fieldName && IsCleared(item));
