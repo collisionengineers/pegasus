@@ -103,9 +103,12 @@ of three states: *Suggested*, *Confirmed* or *Dismissed*.
      reader knows only by an `@lid` id uses the number the reader mapped it
      to);
   2. at least two group members a contact's confirmed chat also has;
-  3. a chat named as the contact, compared by the name key
-     ([contacts and access](contacts-and-access.md)) with "Collision
-     Engineers" also left out; for `<Person> (<contact name>)` the
+  3. a direct chat's verified business name (when its normalised name key,
+     at least three characters, uniquely matches one active contact and does
+     not disagree with a phone or chat-name match; group chats do not use
+     member verified business names) or a chat named as the contact, compared
+     by the name key ([contacts and access](contacts-and-access.md)) with
+     "Collision Engineers" also left out; for `<Person> (<contact name>)` the
      part in brackets is tried first, then the whole name. A name two
      contacts share suggests neither, and a name key shorter than three
      characters is never compared.

@@ -28,12 +28,34 @@ internal sealed class EfWhatsAppContactLinks(
             .AsNoTracking()
             .Select(item => new { item.ChatId, item.ParticipantJid, item.PhoneNormalized })
             .ToListAsync(cancellationToken);
-        // Most chats and members are known by an @lid id; the reader reports the number it maps to separately.
-        var phoneByLid = await context.Set<WhatsAppIdentityMappingEntity>()
+        // Most chats and members are known by an @lid id; the reader reports the number
+        // and any verified business name it maps to separately.
+        var identities = await context.Set<WhatsAppIdentityMappingEntity>()
             .AsNoTracking()
-            .Where(item => item.NormalizedUkPhone != null)
-            .Select(item => new { item.LidJid, Phone = item.NormalizedUkPhone! })
-            .ToDictionaryAsync(item => item.LidJid, item => item.Phone, StringComparer.Ordinal, cancellationToken);
+            .Where(item => item.NormalizedUkPhone != null || item.VerifiedBusinessName != null)
+            .Select(item => new
+            {
+                item.LidJid,
+                item.PhoneJid,
+                item.NormalizedUkPhone,
+                item.VerifiedBusinessName
+            })
+            .ToListAsync(cancellationToken);
+        var phoneByLid = identities
+            .Where(item => item.NormalizedUkPhone is not null)
+            .ToDictionary(item => item.LidJid, item => item.NormalizedUkPhone!, StringComparer.Ordinal);
+        var verifiedByLid = identities
+            .Where(item => !string.IsNullOrWhiteSpace(item.VerifiedBusinessName))
+            .ToDictionary(item => item.LidJid, item => item.VerifiedBusinessName!, StringComparer.Ordinal);
+        var verifiedByPhoneJid = UniqueVerifiedNameByKey(
+            identities
+                .Where(item => !string.IsNullOrWhiteSpace(item.PhoneJid) && !string.IsNullOrWhiteSpace(item.VerifiedBusinessName))
+                .Select(item => (Key: item.PhoneJid!, Name: item.VerifiedBusinessName!)));
+        var verifiedByPhone = UniqueVerifiedNameByKey(
+            identities
+                .Where(item => !string.IsNullOrWhiteSpace(item.NormalizedUkPhone) && !string.IsNullOrWhiteSpace(item.VerifiedBusinessName))
+                .Select(item => (Key: WhatsAppIngestPolicy.NormalizePhone(item.NormalizedUkPhone), Name: item.VerifiedBusinessName!))
+                .Where(item => item.Key.Length > 0));
         var organizations = await context.Set<OrganizationEntity>()
             .AsNoTracking()
             .Select(item => new { item.Id, item.Name, item.Telephone, item.Role, item.Active })
@@ -55,12 +77,26 @@ internal sealed class EfWhatsAppContactLinks(
 
         var confirmed = links.Where(item => item.State == WhatsAppLinkStates.Confirmed).ToList();
         return new WhatsAppLinkingInput(
-            [.. chats.Select(item => new WhatsAppChatFacts(
-                item.Id,
-                item.DisplayName,
-                item.IsGroup,
-                item.CounterpartyPhoneNormalized ?? (phoneByLid.TryGetValue(item.ChatJid, out var counterparty) ? counterparty : null),
-                phonesByChat.TryGetValue(item.Id, out var phones) ? phones : []))],
+            [.. chats.Select(item =>
+            {
+                var counterpartyPhone = item.CounterpartyPhoneNormalized
+                    ?? (phoneByLid.TryGetValue(item.ChatJid, out var counterparty) ? counterparty : null);
+                var verifiedBusinessName = item.IsGroup
+                    ? null
+                    : ResolveDirectVerifiedBusinessName(
+                        item.ChatJid,
+                        counterpartyPhone,
+                        verifiedByLid,
+                        verifiedByPhoneJid,
+                        verifiedByPhone);
+                return new WhatsAppChatFacts(
+                    item.Id,
+                    item.DisplayName,
+                    item.IsGroup,
+                    counterpartyPhone,
+                    phonesByChat.TryGetValue(item.Id, out var phones) ? phones : [],
+                    verifiedBusinessName);
+            })],
             [.. organizations
                 .Where(item => item.Active && roleByOrganization.ContainsKey(item.Id))
                 .Select(item => new WhatsAppContactFacts(
@@ -323,6 +359,48 @@ internal sealed class EfWhatsAppContactLinks(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(after.Id, after.State, after.Version, false);
+    }
+
+    private static Dictionary<string, string> UniqueVerifiedNameByKey(IEnumerable<(string Key, string Name)> pairs)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var group in pairs.GroupBy(item => item.Key, StringComparer.Ordinal))
+        {
+            var distinctKeys = group
+                .Select(item => (item.Name, Key: WhatsAppContactMatcher.NameKey(item.Name)))
+                .Where(item => item.Key.Length > 0)
+                .DistinctBy(item => item.Key, StringComparer.Ordinal)
+                .ToList();
+            if (distinctKeys.Count == 1)
+            {
+                result[group.Key] = distinctKeys[0].Name;
+            }
+        }
+
+        return result;
+    }
+
+    private static string? ResolveDirectVerifiedBusinessName(
+        string chatJid,
+        string? counterpartyPhone,
+        Dictionary<string, string> verifiedByLid,
+        Dictionary<string, string> verifiedByPhoneJid,
+        Dictionary<string, string> verifiedByPhone)
+    {
+        if (verifiedByLid.TryGetValue(chatJid, out var byLid))
+        {
+            return byLid;
+        }
+
+        if (verifiedByPhoneJid.TryGetValue(chatJid, out var byPhoneJid))
+        {
+            return byPhoneJid;
+        }
+
+        var normalizedPhone = WhatsAppIngestPolicy.NormalizePhone(counterpartyPhone);
+        return normalizedPhone.Length > 0 && verifiedByPhone.TryGetValue(normalizedPhone, out var byPhone)
+            ? byPhone
+            : null;
     }
 
     private static string? NoteOf(string note) => note.Length == 0 ? null : note;

@@ -1381,6 +1381,7 @@ public sealed class WhatsAppPagesWebTests
     [InlineData("audit", "audit=name_only", "Matched in audit by chat name")]
     [InlineData(WhatsAppLinkEvidence.Phone, "phone=447700900412", "Matched by phone (447700900412)")]
     [InlineData(WhatsAppLinkEvidence.SharedMembers, "shared_members=2", "Matched by shared group members (2)")]
+    [InlineData(WhatsAppLinkEvidence.VerifiedBusinessName, "verified_business_name=OAKWOOD", "Matched by verified business name")]
     [InlineData(WhatsAppLinkEvidence.Name, "name=OAKWOOD", "Matched by chat name")]
     public void SuggestionEvidenceMapsEveryEvidenceKindToOperatorWords(string kind, string summary, string expected)
     {
