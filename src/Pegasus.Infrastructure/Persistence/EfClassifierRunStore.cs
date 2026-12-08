@@ -207,14 +207,14 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
                 .ToListAsync(cancellationToken))
                 .ToDictionary(
                     item => item.Id,
-                    item => ((string?)item.Chat, item.SenderDisplayName ?? item.SenderPhoneNormalized))
+                    item => (Subject: (string?)item.Chat, Sender: (string?)(item.SenderDisplayName ?? item.SenderPhoneNormalized)))
             : (await context.RetainedMailboxMessages.AsNoTracking()
                 .Where(message => messageIds.Contains(message.Id))
                 .Select(message => new { message.Id, message.Subject, message.SenderDisplayName, message.SenderAddress })
                 .ToListAsync(cancellationToken))
                 .ToDictionary(
                     message => message.Id,
-                    message => ((string?)message.Subject, message.SenderDisplayName ?? message.SenderAddress));
+                    message => (Subject: (string?)message.Subject, Sender: (string?)(message.SenderDisplayName ?? message.SenderAddress)));
         var views = items
             .Where(item => Enum.TryParse<ClassifierRunAction>(item.Action, out _))
             .Select(item =>
