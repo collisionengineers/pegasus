@@ -255,7 +255,7 @@ public sealed class UnidentifiedReconciliationTests
             client,
             "second.png",
             "image/png",
-            TinyPngBytes,
+            [.. TinyPngBytes, 2],
             Guid.NewGuid().ToString("N"));
         var secondReceiptId = IntakeWebDriver.ReceiptId(secondUpload);
         var secondCase = await SeedCaseAsync(factory.Services, secondReceiptId, "RECON26011");

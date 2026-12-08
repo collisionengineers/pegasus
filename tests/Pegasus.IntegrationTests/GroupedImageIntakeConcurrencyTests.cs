@@ -1388,6 +1388,12 @@ public sealed class GroupedImageIntakeConcurrencyTests
             "Development",
             true,
             recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        // Seed the target Case BEFORE acquiring the manual settlement lock:
+        // SeedInstructionCaseAsync uses a ManualUpload instruction PDF, which
+        // legitimately takes the manual settlement lock during processing.
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "WA26 FRE", "WA-NO-LOCK-01");
         var contextFactory = factory.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
 
         await using var holder = await contextFactory.CreateDbContextAsync();
@@ -1414,7 +1420,6 @@ public sealed class GroupedImageIntakeConcurrencyTests
         // End-to-end: while the lock is held, ProcessQueuedIntake hitting the
         // real sp_getapplock -1 timeout goes to RetryScheduled (never
         // Completed, never Box holding, never Unidentified).
-        using var client = IntakeWebDriver.CreateClient(factory);
         var gForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         var gUpload = await IntakeWebDriver.PostUploadManyAsync(
             client, gForm.AntiforgeryToken, gForm.ExternalReceiptToken,
@@ -1451,8 +1456,6 @@ public sealed class GroupedImageIntakeConcurrencyTests
 
         // WhatsApp declared Case uploads do NOT contend on the manual
         // settlement lock even while holderTx holds it exclusively.
-        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
-            factory, client, "WA26 FRE", "WA-NO-LOCK-01");
         await using (var waScope = factory.Services.CreateAsyncScope())
         {
             var waReceiptId = await AllocationTestData.SubmitAndProcessAsync(
@@ -1928,8 +1931,19 @@ public sealed class GroupedImageIntakeConcurrencyTests
         var group = Assert.IsType<IntakeSubmissionGroup>(
             await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
         var stagedId = group.Members.OrderBy(member => member.Ordinal).First().StagedReceiptId;
-        var completed = await IntakeWebDriver.DrainStagedAsync(scope.ServiceProvider, stagedId);
-        return completed.ProcessedReceiptId;
+        var workStore = scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>();
+        // Move pending items to Dispatched without executing siblings so only
+        // member 0 is processed (neither DueAtUtc ties nor later ProcessQueuedAsync
+        // calls will accidentally drain sibling members before the test wants).
+        var dispatcher = new DispatchPendingIntakeWork(
+            workStore,
+            new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+            scope.ServiceProvider.GetRequiredService<TimeProvider>());
+        _ = await dispatcher.ExecuteAsync(100, CancellationToken.None);
+        var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(scope.ServiceProvider);
+        _ = await processor.ProcessAsync(stagedId, CancellationToken.None);
+        var completed = await workStore.GetCompletedEvaluationAsync(stagedId, CancellationToken.None);
+        return Assert.IsType<IntakeEvaluationRevision>(completed).ProcessedReceiptId;
     }
 
     private static async Task<ImageIntakeOrigin> ResolveOriginAsync(

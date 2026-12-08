@@ -517,17 +517,18 @@ public sealed class LogsWebTests
         await MailboxIntakeTestData.LinkReceiptAsync(factory.Services, linkedMailId, caseId);
 
         // 3. Allocation-only, superseded allocation, reversed link, and relinked receipt.
+        // Distinct bytes per upload so duplicate-upload settlement does not discard them against direct-photo.png.
         var allocationOnly = await IntakeWebDriver.UploadAndProcessAsync(
-            factory, client, "alloc-only.png", "image/png", pngBytes, Guid.NewGuid().ToString("N"));
+            factory, client, "alloc-only.png", "image/png", [.. pngBytes, 1], Guid.NewGuid().ToString("N"));
         var allocationOnlyId = IntakeWebDriver.ReceiptId(allocationOnly);
         var superseded = await IntakeWebDriver.UploadAndProcessAsync(
-            factory, client, "alloc-superseded.png", "image/png", pngBytes, Guid.NewGuid().ToString("N"));
+            factory, client, "alloc-superseded.png", "image/png", [.. pngBytes, 2], Guid.NewGuid().ToString("N"));
         var supersededId = IntakeWebDriver.ReceiptId(superseded);
         var reversed = await IntakeWebDriver.UploadAndProcessAsync(
-            factory, client, "alloc-reversed.png", "image/png", pngBytes, Guid.NewGuid().ToString("N"));
+            factory, client, "alloc-reversed.png", "image/png", [.. pngBytes, 3], Guid.NewGuid().ToString("N"));
         var reversedId = IntakeWebDriver.ReceiptId(reversed);
         var relinked = await IntakeWebDriver.UploadAndProcessAsync(
-            factory, client, "alloc-relinked.png", "image/png", pngBytes, Guid.NewGuid().ToString("N"));
+            factory, client, "alloc-relinked.png", "image/png", [.. pngBytes, 4], Guid.NewGuid().ToString("N"));
         var relinkedId = IntakeWebDriver.ReceiptId(relinked);
 
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -581,7 +582,7 @@ public sealed class LogsWebTests
             client,
             form.AntiforgeryToken,
             form.ExternalReceiptToken,
-            [("group-1.png", "image/png", pngBytes), ("group-2.png", "image/png", pngBytes)]);
+            [("group-1.png", "image/png", [.. pngBytes, 5]), ("group-2.png", "image/png", [.. pngBytes, 6])]);
         var groupId = Guid.Parse(groupUpload.Location!.OriginalString.Split('/').Last());
         Guid[] groupMemberIds;
         ImageIntakeRecord groupImageRecord;
@@ -611,7 +612,7 @@ public sealed class LogsWebTests
                 CancellationToken.None);
 
             var mergedUpload = await IntakeWebDriver.UploadAndProcessAsync(
-                factory, client, "merged-photo.png", "image/png", pngBytes, Guid.NewGuid().ToString("N"));
+                factory, client, "merged-photo.png", "image/png", [.. pngBytes, 7], Guid.NewGuid().ToString("N"));
             mergedReceiptId = IntakeWebDriver.ReceiptId(mergedUpload);
             var mergedOrigin = await services.GetRequiredService<IImageIntakeOriginResolver>()
                 .ResolveOriginAsync(mergedReceiptId, CancellationToken.None);
