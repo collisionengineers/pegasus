@@ -1,19 +1,25 @@
 // Offline WhatsApp classifier replay runner and CLI:
-//   npm run build && npm run replay -- <fixture-or-blinded-input.json> [--key <key.json>] [--mode smoke|scripted|model] [--script <actions.json>] [--model <id>] [--max-budget-usd <n>] [--dry-run] [--window <id> ...] [--out <record.json>]
+//   npm run build && npm run replay -- <fixture-or-blinded-input.json> [--key <key.json>] [--mode smoke|scripted|model] [--script <actions.json>] [--model <id>] [--batch <n>] [--max-budget-usd <n>] [--max-total-budget-usd <n>] [--dry-run] [--window <id> ...] [--out <record.json>]
 //
 // Runs strictly offline against FixtureWhatsAppPegasus (nothing reaches Pegasus).
-// --mode model calls the exact same runModelAgent + WhatsAppSystemPrompt +
-// createWhatsAppClassifierServer as run.ts and records driverKind="model_replay".
-// Every run — completed, nothing_to_do, cut_short, and failed — records
-// open/close RunRecords and persists an immutable ReplayRecord JSON file.
+// Pages through eligible windows in bounded cursor order (WA_CLASSIFIER_BATCH,
+// default 10, max 50) using fresh bounded model calls per batch, retains
+// aggregate scores/costs/outcomes over the full frozen input, fails nonempty
+// batches with zero explicit decisions, and exits non-zero on failure.
 
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runModelAgent, type ModelAgentOptions, type ModelAgentResult } from "./agent.js";
-import { DefaultMaxBudgetUsd, DefaultModel } from "./config.js";
-import type { WhatsAppWindowDetail, WhatsAppWindowSummary } from "./contract.js";
+import {
+  DefaultBatchWindows,
+  DefaultMaxBudgetUsd,
+  DefaultModel,
+  MaximumBatchWindows,
+  MaximumScanPages,
+} from "./config.js";
+import type { WhatsAppCandidateCase, WhatsAppWindowMessage, WhatsAppWindowSummary } from "./contract.js";
 import {
   combineBlindedInputAndKey,
   FixtureWhatsAppPegasus,
@@ -22,14 +28,19 @@ import {
   type ReplayFixture,
 } from "./fixture.js";
 import { detectCancellationWording } from "./guardrails.js";
+import { MemoryReviewedStore, reviewedAt, type ScanCursor } from "./reviewed.js";
+import { collectWindowBatch } from "./run.js";
 import {
   agentVersion,
   buildRunFacts,
   buildRunItems,
   emptyRun,
+  evaluateBatchTargetCoverage,
+  exitCodeForOutcome,
   failedRun,
   messageOf,
   newOutcomes,
+  recordMissingTargetFailures,
   runKey,
   type RunEnding,
   type RunOutcomes,
@@ -41,21 +52,25 @@ import {
   type ReplayRecord,
 } from "./scoring.js";
 import {
+  createToolCaller,
   createWhatsAppClassifierServer,
   createWhatsAppClassifierTools,
   type Logger,
+  type ToolCallResult,
+  type WhatsAppWindowReadPage,
 } from "./tools.js";
 
-export interface ToolCallResult {
-  text: string;
-  isError: boolean;
-}
+export type { ToolCallResult };
 
 export interface ReplayDriverContext {
   windows: readonly WhatsAppWindowSummary[];
   server: ReturnType<typeof createWhatsAppClassifierServer>;
   log: Logger;
   callTool(name: string, args: Record<string, unknown>): Promise<ToolCallResult>;
+  batchIndex: number;
+  maxBudgetUsd?: number;
+  /** Eligible windowIds across the full replay (used by scripted harness routing; never sent to the model). */
+  readonly allEligibleWindowIds?: ReadonlySet<string>;
 }
 
 export interface ReplayDriverOutput {
@@ -69,6 +84,7 @@ export interface ReplayDriverOutput {
 export interface ReplayDriver {
   kind: DriverKind;
   name: string;
+  readonly maxBudgetUsd?: number;
   run(context: ReplayDriverContext): Promise<ReplayDriverOutput>;
 }
 
@@ -76,7 +92,10 @@ export interface ModelReplayDriverOptions {
   anthropicApiKey: string;
   model?: string;
   maxBudgetUsd?: number;
-  runAgentFn?: (options: ModelAgentOptions) => Promise<ModelAgentResult>;
+  runAgentFn?: (
+    options: ModelAgentOptions,
+    context: ReplayDriverContext,
+  ) => Promise<ModelAgentResult>;
 }
 
 /**
@@ -86,20 +105,29 @@ export interface ModelReplayDriverOptions {
  */
 export function createModelReplayDriver(options: ModelReplayDriverOptions): ReplayDriver {
   const model = options.model ?? DefaultModel;
-  const maxBudgetUsd = options.maxBudgetUsd ?? DefaultMaxBudgetUsd;
+  const perCallMaxBudgetUsd = options.maxBudgetUsd ?? DefaultMaxBudgetUsd;
   const invoke = options.runAgentFn ?? runModelAgent;
   return {
     kind: "model_replay",
     name: model,
+    maxBudgetUsd: perCallMaxBudgetUsd,
     async run(context) {
-      const res = await invoke({
-        anthropicApiKey: options.anthropicApiKey,
-        model,
-        maxBudgetUsd,
-        server: context.server,
-        windowCount: context.windows.length,
-        log: context.log,
-      });
+      const effectiveBudgetUsd = context.maxBudgetUsd !== undefined
+        ? Math.min(perCallMaxBudgetUsd, context.maxBudgetUsd)
+        : perCallMaxBudgetUsd;
+      const batchTargetCount = context.windows.reduce((sum, win) => sum + win.targetMessageIds.length, 0);
+      const res = await invoke(
+        {
+          anthropicApiKey: options.anthropicApiKey,
+          model,
+          maxBudgetUsd: effectiveBudgetUsd,
+          server: context.server,
+          windowCount: context.windows.length,
+          targetCount: batchTargetCount,
+          log: context.log,
+        },
+        context,
+      );
       return {
         completed: res.completed,
         outcome: res.outcome,
@@ -128,6 +156,8 @@ export interface RunReplayOptions {
   fixtureRawText?: string;
   windowIds?: readonly string[];
   dryRun?: boolean;
+  batch?: number;
+  maxTotalBudgetUsd?: number;
   driver?: ReplayDriver;
   outPath?: string;
   log?: Logger;
@@ -146,19 +176,61 @@ export interface RunReplayResult {
  * Creates a deterministic scripted driver from an explicit list of tool calls,
  * used in CI tests and operator harness checks to exercise every tool and
  * guardrail path without network or model calls.
+ *
+ * Across paged batches, window-specific calls (args.windowId) are routed only
+ * to the batch that owns that eligible window so legitimate multi-batch scripts
+ * do not trigger spurious outside_batch refusals, while intentional calls for
+ * truly unlisted/excluded windows still run once.
  */
 export function createScriptedDriver(
   script: ScriptedActionFile,
   name = "scripted-calls",
 ): ReplayDriver {
+  const ranUnlistedSteps = new Set<number>();
+  const ranNonWindowSteps = new Set<number>();
   return {
     kind: "scripted_harness_check",
     name,
     async run(context) {
+      const batchWindowIds = new Set(context.windows.map((w) => w.windowId));
       let turns = 0;
-      for (const step of script.calls) {
-        turns++;
-        await context.callTool(step.tool, step.args);
+      for (let i = 0; i < script.calls.length; i++) {
+        const step = script.calls[i];
+        if (!step) {
+          continue;
+        }
+        const rawWindowId = step.args.windowId;
+        const stepWindowId = typeof rawWindowId === "string" && rawWindowId.trim().length > 0
+          ? rawWindowId.trim()
+          : undefined;
+
+        if (stepWindowId !== undefined) {
+          if (batchWindowIds.has(stepWindowId)) {
+            turns++;
+            await context.callTool(step.tool, step.args);
+          } else if (context.allEligibleWindowIds?.has(stepWindowId)) {
+            // Belongs to another eligible batch; will execute when that batch runs.
+            continue;
+          } else if (!ranUnlistedSteps.has(i)) {
+            // Truly unlisted or excluded window (intentional negative test): run once.
+            ranUnlistedSteps.add(i);
+            turns++;
+            await context.callTool(step.tool, step.args);
+          }
+          continue;
+        }
+
+        if (step.tool === "list_eligible_windows") {
+          turns++;
+          await context.callTool(step.tool, step.args);
+          continue;
+        }
+
+        if (!ranNonWindowSteps.has(i)) {
+          ranNonWindowSteps.add(i);
+          turns++;
+          await context.callTool(step.tool, step.args);
+        }
       }
       return {
         completed: script.completed ?? true,
@@ -187,13 +259,40 @@ export function createSmokeCheckDriver(): ReplayDriver {
       await context.callTool("list_eligible_windows", {});
 
       for (const summary of context.windows) {
-        turns++;
-        const readResult = await context.callTool("read_window", { windowId: summary.windowId });
-        if (readResult.isError) {
+        let pageCursor: string | null = null;
+        const candidateCases: WhatsAppCandidateCase[] = [];
+        const allMessages: WhatsAppWindowMessage[] = [];
+        const targetIds: string[] = [];
+        let readFailed = false;
+
+        for (;;) {
+          turns++;
+          const readResult = await context.callTool(
+            "read_window",
+            pageCursor !== null
+              ? { windowId: summary.windowId, cursor: pageCursor }
+              : { windowId: summary.windowId },
+          );
+          if (readResult.isError) {
+            readFailed = true;
+            break;
+          }
+          const page = JSON.parse(readResult.text) as WhatsAppWindowReadPage;
+          candidateCases.push(...page.candidateCases);
+          allMessages.push(...page.messages);
+          targetIds.push(...page.summary.targetMessageIds);
+          if (!page.page?.hasMore || !page.page.nextCursor) {
+            break;
+          }
+          pageCursor = page.page.nextCursor;
+        }
+        if (readFailed) {
           continue;
         }
-        const detail = JSON.parse(readResult.text) as WhatsAppWindowDetail;
-        const targetIds = detail.summary.targetMessageIds;
+        const detail = {
+          messages: allMessages,
+          candidateCases,
+        };
         if (targetIds.length === 0) {
           continue;
         }
@@ -263,13 +362,39 @@ export function createSmokeCheckDriver(): ReplayDriver {
   };
 }
 
+const BudgetEpsilon = 1e-6;
+
+/**
+ * Exit code for replay CLI runs: non-zero when an error was recorded or when
+ * the outcome is not an accepted non-failure ClassifierRunPolicy outcome.
+ */
+export function replayExitCode(record: Pick<ReplayRecord, "outcome" | "error">): number {
+  return record.error !== undefined ? 1 : exitCodeForOutcome(record.outcome);
+}
+
 export async function runReplay(options: RunReplayOptions): Promise<RunReplayResult> {
+  const rawBatch = options.batch ?? DefaultBatchWindows;
+  if (!Number.isInteger(rawBatch) || rawBatch <= 0 || rawBatch > MaximumBatchWindows) {
+    throw new Error(`batch must be an integer between 1 and ${MaximumBatchWindows}.`);
+  }
+  const batchSize = rawBatch;
+
+  const maxTotalBudgetUsd = options.maxTotalBudgetUsd;
+  if (maxTotalBudgetUsd !== undefined && (!Number.isFinite(maxTotalBudgetUsd) || maxTotalBudgetUsd <= 0)) {
+    throw new Error("maxTotalBudgetUsd must be a positive number.");
+  }
+
   const now = options.now ?? (() => new Date());
   const startedAt = now();
   const runId = options.runId ?? randomUUID();
   const dryRun = options.dryRun ?? false;
   const driver = options.driver ?? createSmokeCheckDriver();
   const log: Logger = options.log ?? (() => {});
+
+  // Preserve the prior single-call spending envelope when maxTotalBudgetUsd is
+  // not supplied: a model driver's per-call cap (default $2 or explicit
+  // --max-budget-usd) caps the whole run unless --max-total-budget-usd widens it.
+  const effectiveTotalBudgetUsd = maxTotalBudgetUsd ?? driver.maxBudgetUsd;
 
   const filterIds = options.windowIds;
   const filteredFixture: ReplayFixture = filterIds && filterIds.length > 0
@@ -285,114 +410,233 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
   const pegasus = new FixtureWhatsAppPegasus(filteredFixture, { dryRun });
   const outcomes = newOutcomes();
 
-  const eligiblePage = await pegasus.listEligibleWindows();
-  const batch = new Map<string, WhatsAppWindowSummary>(
-    eligiblePage.items.map((item) => [item.windowId, item]),
-  );
-  const eligibleTargetIds = eligiblePage.items.flatMap((w) => w.targetMessageIds);
+  // Baseline eligible inventory taken once before any mutations (never handed to the model).
+  const baselinePage = await pegasus.listEligibleWindows();
+  const baselineWindowIds = baselinePage.items.map((w) => w.windowId);
+  const baselineWindowIdSet = new Set(baselineWindowIds);
+  const baselineTargetIds: string[] = [];
+  const seenBaselineTargets = new Set<string>();
+  for (const win of baselinePage.items) {
+    for (const targetId of win.targetMessageIds) {
+      const lower = targetId.toLowerCase();
+      if (!seenBaselineTargets.has(lower)) {
+        seenBaselineTargets.add(lower);
+        baselineTargetIds.push(targetId);
+      }
+    }
+  }
 
-  const facts = buildRunFacts({
+  const openFacts = buildRunFacts({
     dryRun,
     model: `${driver.kind}:${driver.name}`,
-    batch: batch.size,
+    batch: batchSize,
     scanPages: 1,
-    maxBudgetUsd: 0,
+    maxBudgetUsd: effectiveTotalBudgetUsd ?? 0,
   });
 
   await pegasus.recordRun({
     runId,
     stage: "open",
     operationKey: runKey("open", runId),
-    facts,
+    facts: openFacts,
   });
 
-  let ending: RunEnding;
-  let completed = false;
+  const replayReviewed = new MemoryReviewedStore();
+  const seenCursors = new Set<string>();
+  const scanPages = Math.max(MaximumScanPages, Math.ceil(filteredFixture.windows.length / 100) + 2);
+
+  let cursor: ScanCursor | null = null;
+  let totalTurns = 0;
+  let totalCostUsd = 0;
+  let batchesRun = 0;
+  const batchSummaries: string[] = [];
+  let completed = true;
+  let finalOutcome = "success";
   let errorMessage: string | undefined;
 
-  if (batch.size === 0) {
+  if (baselineWindowIds.length > 0) {
+    while (true) {
+      const collected = await collectWindowBatch(
+        { batch: batchSize, scanPages },
+        pegasus,
+        replayReviewed,
+        cursor,
+        { wrapToHead: false },
+      );
+      const nextCursor = collected.nextCursor;
+
+      if (collected.batch.size === 0) {
+        if (nextCursor === null || seenCursors.has(nextCursor.beforeId)) {
+          break;
+        }
+        seenCursors.add(nextCursor.beforeId);
+        cursor = nextCursor;
+        continue;
+      }
+
+      let batchBudgetUsd: number | undefined;
+      if (effectiveTotalBudgetUsd !== undefined) {
+        const remaining = effectiveTotalBudgetUsd - totalCostUsd;
+        if (remaining <= BudgetEpsilon) {
+          completed = false;
+          finalOutcome = "error_max_budget_usd";
+          batchSummaries.push(
+            `Total replay budget ($${effectiveTotalBudgetUsd.toFixed(2)}) reached after ${batchesRun} batch(es).`,
+          );
+          break;
+        }
+        batchBudgetUsd = remaining;
+      }
+
+      const batchTargetIds = [...collected.batch.values()].flatMap((w) => w.targetMessageIds);
+      for (const targetId of batchTargetIds) {
+        const fp = collected.fingerprints.get(targetId) ?? targetId;
+        await replayReviewed.set(targetId, reviewedAt(fp));
+      }
+
+      batchesRun++;
+      const batchIndex = batchesRun;
+
+      const toolOptions = {
+        runId,
+        pegasus,
+        batch: collected.batch,
+        outcomes,
+        dryRun,
+        log,
+        now: () => now().toISOString(),
+      };
+      const tools = createWhatsAppClassifierTools(toolOptions);
+      const server = createWhatsAppClassifierServer(toolOptions);
+      const callTool = createToolCaller(tools);
+
+      log("replay batch start", {
+        batchIndex,
+        windows: collected.batch.size,
+        targets: batchTargetIds.length,
+        ...(batchBudgetUsd !== undefined ? { remainingBudgetUsd: Number(batchBudgetUsd.toFixed(6)) } : {}),
+      });
+
+      let driverOut: ReplayDriverOutput;
+      try {
+        driverOut = await driver.run({
+          windows: [...collected.batch.values()],
+          server,
+          log,
+          callTool,
+          batchIndex,
+          ...(batchBudgetUsd !== undefined ? { maxBudgetUsd: batchBudgetUsd } : {}),
+          allEligibleWindowIds: baselineWindowIdSet,
+        });
+      } catch (error) {
+        errorMessage = messageOf(error);
+        completed = false;
+        break;
+      }
+
+      totalTurns += driverOut.turns;
+      totalCostUsd += driverOut.costUsd;
+      if (driverOut.summary) {
+        batchSummaries.push(driverOut.summary);
+      }
+
+      // Shared per-target coverage check (also enforced in live run.ts):
+      // - When driver reports completion, EVERY eligible target in the batch
+      //   must have an explicit link_case, mark_no_case, or leave_messages decision
+      //   (including guardrail-enforced abstentions).
+      // - For model_replay, a nonempty batch with zero explicit decisions fails
+      //   regardless of completion signal.
+      const coverage = evaluateBatchTargetCoverage(collected.batch.values(), outcomes, {
+        completed: driverOut.completed,
+        requireProgressOnIncomplete: driver.kind === "model_replay",
+        batchLabel: `Batch ${batchIndex}`,
+        driverOutcome: driverOut.outcome,
+      });
+
+      log("replay batch complete", {
+        batchIndex,
+        windows: collected.batch.size,
+        targets: coverage.totalTargets,
+        decided: coverage.decidedTargets,
+        missingTargets: coverage.missingTargetIds.length,
+        missingWindows: coverage.missingByWindow.length,
+        completed: driverOut.completed,
+        outcome: driverOut.outcome ?? (driverOut.completed ? "success" : "incomplete"),
+        turns: driverOut.turns,
+        costUsd: driverOut.costUsd,
+        totalCostUsd,
+      });
+
+      if (coverage.failureMessage !== undefined) {
+        errorMessage = coverage.failureMessage;
+        recordMissingTargetFailures(coverage, outcomes);
+        completed = false;
+        break;
+      }
+
+      if (!driverOut.completed) {
+        completed = false;
+        finalOutcome = driverOut.outcome ?? "error_max_turns";
+        break;
+      }
+
+      if (nextCursor === null || seenCursors.has(nextCursor.beforeId)) {
+        break;
+      }
+      seenCursors.add(nextCursor.beforeId);
+      cursor = nextCursor;
+    }
+  }
+
+  let ending: RunEnding;
+  if (baselineWindowIds.length === 0) {
     completed = true;
     // Aligned with run.ts and #2523 ClassifierRunPolicy.OutcomeOf.
     ending = emptyRun("nothing eligible", 0);
+  } else if (errorMessage !== undefined) {
+    const items = buildRunItems(baselineTargetIds, outcomes, false);
+    ending = failedRun(new Error(errorMessage), {
+      eligible: baselineTargetIds.length,
+      awaitingDecision: 0,
+      verdicts: outcomes.verdicts.size,
+      failed: outcomes.failed.size,
+      deferred: outcomes.deferred.size,
+      turns: totalTurns,
+      costUsd: totalCostUsd,
+      ...(batchSummaries.length > 0 ? { summary: batchSummaries.join(" | ") } : {}),
+      items,
+    });
   } else {
-    const toolOptions = {
-      runId,
-      pegasus,
-      batch,
-      outcomes,
-      dryRun,
-      log,
-      now: () => now().toISOString(),
+    const items = buildRunItems(baselineTargetIds, outcomes, completed);
+    const runOutcome = completed ? "success" : finalOutcome;
+    ending = {
+      outcome: runOutcome,
+      eligible: baselineTargetIds.length,
+      awaitingDecision: 0,
+      candidatesHidden: false,
+      hiddenRuns: 0,
+      verdicts: outcomes.verdicts.size,
+      failed: outcomes.failed.size,
+      deferred: outcomes.deferred.size,
+      turns: totalTurns,
+      costUsd: totalCostUsd,
+      ...(batchSummaries.length > 0 ? { summary: batchSummaries.join(" | ") } : {}),
+      items,
     };
-    const tools = createWhatsAppClassifierTools(toolOptions);
-    const server = createWhatsAppClassifierServer(toolOptions);
-
-    const callTool = async (name: string, args: Record<string, unknown>): Promise<ToolCallResult> => {
-      const found = tools.find((item) => item.name === name);
-      if (!found) {
-        return { text: `Unknown tool '${name}'.`, isError: true };
-      }
-      const result = await (
-        found.handler as unknown as (
-          toolArgs: unknown,
-          extra: unknown,
-        ) => Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>
-      )(args, {});
-      return {
-        text: result.content.map((block) => block.text ?? "").join(""),
-        isError: result.isError === true,
-      };
-    };
-
-    try {
-      const driverOut = await driver.run({
-        windows: [...batch.values()],
-        server,
-        log,
-        callTool,
-      });
-      completed = driverOut.completed;
-      const items = buildRunItems(eligibleTargetIds, outcomes, completed);
-      const runOutcome = completed
-        ? "success"
-        : driverOut.outcome ?? "error_max_turns";
-      ending = {
-        outcome: runOutcome,
-        eligible: eligibleTargetIds.length,
-        awaitingDecision: 0,
-        candidatesHidden: false,
-        hiddenRuns: 0,
-        verdicts: outcomes.verdicts.size,
-        failed: outcomes.failed.size,
-        deferred: outcomes.deferred.size,
-        turns: driverOut.turns,
-        costUsd: driverOut.costUsd,
-        ...(driverOut.summary !== undefined ? { summary: driverOut.summary } : {}),
-        items,
-      };
-    } catch (error) {
-      errorMessage = messageOf(error);
-      completed = false;
-      const items = buildRunItems(eligibleTargetIds, outcomes, false);
-      ending = failedRun(error, {
-        eligible: eligibleTargetIds.length,
-        awaitingDecision: eligiblePage.awaitingDecisionCount,
-        verdicts: outcomes.verdicts.size,
-        failed: outcomes.failed.size,
-        deferred: outcomes.deferred.size,
-        items,
-      });
-    }
   }
 
   const finishedAt = now();
   const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
+  const closeFacts = {
+    ...openFacts,
+    scanPages: Math.max(1, batchesRun),
+  };
 
   await pegasus.recordRun({
     runId,
     stage: "close",
     operationKey: runKey("close", runId),
-    facts,
+    facts: closeFacts,
     result: {
       ...ending,
       durationMs,
@@ -414,8 +658,10 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
     completed,
     ...(errorMessage !== undefined ? { error: errorMessage } : {}),
     ...(ending.summary !== undefined ? { summary: ending.summary } : {}),
-    eligibleWindows: batch.size,
-    eligibleTargets: eligibleTargetIds.length,
+    eligibleWindows: baselineWindowIds.length,
+    eligibleTargets: baselineTargetIds.length,
+    batchSize,
+    batchesRun,
     turns: ending.turns,
     costUsd: ending.costUsd,
     durationMs,
@@ -442,10 +688,79 @@ export interface ParsedCliArgs {
   mode: "smoke" | "scripted" | "model";
   scriptPath?: string;
   model?: string;
+  batch?: number;
   maxBudgetUsd?: number;
+  maxTotalBudgetUsd?: number;
   dryRun: boolean;
   windowIds: string[];
   outPath?: string;
+}
+
+export interface ResolvedReplayRuntimeConfig {
+  batch: number;
+  perCallMaxBudgetUsd: number;
+  maxTotalBudgetUsd?: number;
+}
+
+export function resolveReplayRuntimeConfig(
+  parsed: Pick<ParsedCliArgs, "mode" | "batch" | "maxBudgetUsd" | "maxTotalBudgetUsd">,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): ResolvedReplayRuntimeConfig {
+  let batch: number;
+  if (parsed.batch !== undefined) {
+    batch = parsed.batch;
+  } else {
+    const rawBatchEnv = env.WA_CLASSIFIER_BATCH?.trim();
+    if (rawBatchEnv) {
+      const value = Number(rawBatchEnv);
+      if (!Number.isInteger(value) || value <= 0 || value > MaximumBatchWindows) {
+        throw new Error(`WA_CLASSIFIER_BATCH must be an integer between 1 and ${MaximumBatchWindows}.`);
+      }
+      batch = value;
+    } else {
+      batch = DefaultBatchWindows;
+    }
+  }
+
+  let perCallMaxBudgetUsd: number;
+  if (parsed.maxBudgetUsd !== undefined) {
+    perCallMaxBudgetUsd = parsed.maxBudgetUsd;
+  } else {
+    const rawPerCallEnv = env.WA_CLASSIFIER_MAX_BUDGET_USD?.trim();
+    if (rawPerCallEnv) {
+      const value = Number(rawPerCallEnv);
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new Error("WA_CLASSIFIER_MAX_BUDGET_USD must be a positive number.");
+      }
+      perCallMaxBudgetUsd = value;
+    } else {
+      perCallMaxBudgetUsd = DefaultMaxBudgetUsd;
+    }
+  }
+
+  let maxTotalBudgetUsd: number | undefined;
+  if (parsed.maxTotalBudgetUsd !== undefined) {
+    maxTotalBudgetUsd = parsed.maxTotalBudgetUsd;
+  } else {
+    const rawTotalEnv = env.WA_CLASSIFIER_MAX_TOTAL_BUDGET_USD?.trim();
+    if (rawTotalEnv) {
+      const value = Number(rawTotalEnv);
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new Error("WA_CLASSIFIER_MAX_TOTAL_BUDGET_USD must be a positive number.");
+      }
+      maxTotalBudgetUsd = value;
+    } else if (parsed.mode === "model") {
+      // Preserve the prior replay invocation's effective whole-run budget
+      // (default $2 or explicit --max-budget-usd) when no separate total cap is given.
+      maxTotalBudgetUsd = perCallMaxBudgetUsd;
+    }
+  }
+
+  return {
+    batch,
+    perCallMaxBudgetUsd,
+    ...(maxTotalBudgetUsd !== undefined ? { maxTotalBudgetUsd } : {}),
+  };
 }
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
@@ -454,7 +769,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let mode: "smoke" | "scripted" | "model" | undefined;
   let scriptPath: string | undefined;
   let model: string | undefined;
+  let batch: number | undefined;
   let maxBudgetUsd: number | undefined;
+  let maxTotalBudgetUsd: number | undefined;
   let dryRun = false;
   const windowIds: string[] = [];
   let outPath: string | undefined;
@@ -490,6 +807,13 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         throw new Error("--model requires a model identifier.");
       }
       model = next;
+    } else if (arg === "--batch") {
+      const next = argv[++i];
+      const parsedBatch = Number(next);
+      if (!next || !Number.isInteger(parsedBatch) || parsedBatch <= 0 || parsedBatch > MaximumBatchWindows) {
+        throw new Error(`--batch must be an integer between 1 and ${MaximumBatchWindows}.`);
+      }
+      batch = parsedBatch;
     } else if (arg === "--max-budget-usd") {
       const next = argv[++i];
       const parsedBudget = Number(next);
@@ -497,6 +821,13 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         throw new Error("--max-budget-usd must be a positive number.");
       }
       maxBudgetUsd = parsedBudget;
+    } else if (arg === "--max-total-budget-usd") {
+      const next = argv[++i];
+      const parsedTotalBudget = Number(next);
+      if (!next || !Number.isFinite(parsedTotalBudget) || parsedTotalBudget <= 0) {
+        throw new Error("--max-total-budget-usd must be a positive number.");
+      }
+      maxTotalBudgetUsd = parsedTotalBudget;
     } else if (arg === "--window") {
       const next = argv[++i];
       if (!next) {
@@ -520,7 +851,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 
   if (!fixturePath) {
     throw new Error(
-      "Usage: npm run replay -- <fixture-or-input.json> [--key <key.json>] [--mode smoke|scripted|model] [--script <actions.json>] [--model <id>] [--max-budget-usd <n>] [--dry-run] [--window <id> ...] [--out <record.json>]",
+      "Usage: npm run replay -- <fixture-or-input.json> [--key <key.json>] [--mode smoke|scripted|model] [--script <actions.json>] [--model <id>] [--batch <n>] [--max-budget-usd <n>] [--max-total-budget-usd <n>] [--dry-run] [--window <id> ...] [--out <record.json>]",
     );
   }
 
@@ -535,7 +866,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     mode: resolvedMode,
     ...(scriptPath !== undefined ? { scriptPath } : {}),
     ...(model !== undefined ? { model } : {}),
+    ...(batch !== undefined ? { batch } : {}),
     ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
+    ...(maxTotalBudgetUsd !== undefined ? { maxTotalBudgetUsd } : {}),
     dryRun,
     windowIds,
     ...(outPath !== undefined ? { outPath } : {}),
@@ -549,8 +882,10 @@ function defaultRecordPath(fixturePath: string, runId: string, now: Date): strin
 
 async function main(): Promise<void> {
   let parsed: ParsedCliArgs;
+  let runtimeConfig: ResolvedReplayRuntimeConfig;
   try {
     parsed = parseCliArgs(process.argv.slice(2));
+    runtimeConfig = resolveReplayRuntimeConfig(parsed, process.env);
   } catch (error) {
     console.error(messageOf(error));
     process.exit(2);
@@ -577,7 +912,7 @@ async function main(): Promise<void> {
     driver = createModelReplayDriver({
       anthropicApiKey: apiKey,
       model: parsed.model ?? (process.env.WA_CLASSIFIER_MODEL?.trim() || DefaultModel),
-      maxBudgetUsd: parsed.maxBudgetUsd ?? Number(process.env.WA_CLASSIFIER_MAX_BUDGET_USD?.trim() || String(DefaultMaxBudgetUsd)),
+      maxBudgetUsd: runtimeConfig.perCallMaxBudgetUsd,
     });
   } else if (parsed.mode === "scripted" && parsed.scriptPath) {
     driver = createScriptedDriver(JSON.parse(readFileSync(parsed.scriptPath, "utf8")) as ScriptedActionFile);
@@ -594,6 +929,10 @@ async function main(): Promise<void> {
     fixtureRawText: rawText,
     windowIds: parsed.windowIds,
     dryRun: parsed.dryRun,
+    batch: runtimeConfig.batch,
+    ...(runtimeConfig.maxTotalBudgetUsd !== undefined
+      ? { maxTotalBudgetUsd: runtimeConfig.maxTotalBudgetUsd }
+      : {}),
     driver,
     outPath,
     runId,
@@ -604,8 +943,9 @@ async function main(): Promise<void> {
 
   console.log(formatScoreSummary(result.record));
   console.log(`Replay record written: ${result.writtenPath ?? outPath}`);
-  if (result.record.error !== undefined) {
-    process.exit(1);
+  const exitCode = replayExitCode(result.record);
+  if (exitCode !== 0) {
+    process.exit(exitCode);
   }
 }
 

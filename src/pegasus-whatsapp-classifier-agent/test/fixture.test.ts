@@ -70,6 +70,68 @@ describe("FixtureWhatsAppPegasus", () => {
     assert.equal(ids.includes("W-SYN-11"), false);
   });
 
+  it("pages listEligibleWindows losslessly in stable cursor order in both dryRun and write modes", async () => {
+    for (const dryRun of [false, true]) {
+      const fixture = loadSyntheticFixture();
+      const pegasus = new FixtureWhatsAppPegasus(fixture, { dryRun });
+
+      const page1 = await pegasus.listEligibleWindows(3, null);
+      assert.deepEqual(
+        page1.items.map((w) => w.windowId),
+        ["W-SYN-01", "W-SYN-02", "W-SYN-03"],
+      );
+      assert.ok(page1.nextCursor !== null && page1.nextCursor !== undefined);
+      assert.equal(page1.nextCursor.beforeId, "W-SYN-03");
+
+      // Decide W-SYN-01 and W-SYN-03 while leaving W-SYN-02 Undecided;
+      // page 2 must still start at W-SYN-04 with zero repeats or skips.
+      await pegasus.linkCase({
+        caseId: "10000000-0000-4000-8000-000000000001",
+        messageIds: ["40000000-0000-4000-8000-000000000001"],
+        reason: "Page 1 link",
+        operationKey: `mcp:wa-link:page1-${dryRun}`,
+      });
+      await pegasus.markNoCase({
+        messageIds: ["40000000-0000-4000-8000-000000000003"],
+        decision: "NoCaseNeeded",
+        reason: "Page 1 mark",
+        operationKey: `mcp:wa-mark:page1-${dryRun}`,
+      });
+
+      const page2 = await pegasus.listEligibleWindows(3, page1.nextCursor);
+      assert.deepEqual(
+        page2.items.map((w) => w.windowId),
+        ["W-SYN-04", "W-SYN-05", "W-SYN-06"],
+      );
+      assert.ok(page2.nextCursor !== null && page2.nextCursor !== undefined);
+      assert.equal(page2.nextCursor.beforeId, "W-SYN-06");
+
+      const page3 = await pegasus.listEligibleWindows(3, page2.nextCursor);
+      assert.deepEqual(
+        page3.items.map((w) => w.windowId),
+        ["W-SYN-07", "W-SYN-08"],
+      );
+      assert.equal(page3.nextCursor, null);
+    }
+
+    // Exact multiple of page size terminates with nextCursor=null on final page,
+    // and an unknown cursor returns empty without looping.
+    const exactPegasus = new FixtureWhatsAppPegasus(loadSyntheticFixture());
+    const half1 = await exactPegasus.listEligibleWindows(4, null);
+    assert.equal(half1.items.length, 4);
+    assert.ok(half1.nextCursor !== null && half1.nextCursor !== undefined);
+    const half2 = await exactPegasus.listEligibleWindows(4, half1.nextCursor);
+    assert.equal(half2.items.length, 4);
+    assert.equal(half2.nextCursor, null);
+
+    const unknown = await exactPegasus.listEligibleWindows(4, {
+      beforeUtc: "2026-12-01T00:00:00Z",
+      beforeId: "W-DOES-NOT-EXIST",
+    });
+    assert.deepEqual(unknown.items, []);
+    assert.equal(unknown.nextCursor, null);
+  });
+
   it("shares canonical message state and preserves target ownership across overlapping windows in both orders", async () => {
     const base = loadSyntheticFixture();
     const eligibleWindow = base.windows.find((w) => w.windowId === "W-SYN-01");

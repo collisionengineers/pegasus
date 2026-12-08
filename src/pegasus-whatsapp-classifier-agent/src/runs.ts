@@ -11,6 +11,7 @@ import type {
   RunItem,
   RunRecord,
   RunResult,
+  WhatsAppWindowSummary,
 } from "./contract.js";
 
 export const PackageName = "pegasus-whatsapp-classifier-agent";
@@ -117,6 +118,130 @@ export function failedRun(error: unknown, partial?: Partial<RunEnding>): RunEndi
     outcome: `failed: ${message}`,
     error: message,
   };
+}
+
+export interface MissingWindowTargets {
+  windowId: string;
+  missingTargetIds: string[];
+  totalTargets: number;
+}
+
+export interface BatchTargetCoverage {
+  windowCount: number;
+  totalTargets: number;
+  decidedTargets: number;
+  missingTargetIds: string[];
+  missingByWindow: MissingWindowTargets[];
+  failureMessage?: string;
+}
+
+const MaxWindowsInCoverageError = 10;
+
+/**
+ * Shared per-target decision coverage check used by both offline replay and
+ * live sweeps.
+ *
+ * - Explicit decisions are link_case, mark_no_case, leave_messages, and
+ *   guardrail-enforced abstentions (recorded in outcomes.decisions).
+ * - When completed is true, every eligible target in the batch must have an
+ *   explicit decision; any missing target (whether a whole window or a single
+ *   omitted target inside a partially decided window) fails the batch.
+ * - When completed is false and requireProgressOnIncomplete is true, a nonempty
+ *   batch with zero explicit decisions also fails regardless of completion signal.
+ */
+export function evaluateBatchTargetCoverage(
+  windows: Iterable<Pick<WhatsAppWindowSummary, "windowId" | "targetMessageIds">>,
+  outcomes: Pick<RunOutcomes, "decisions" | "failed">,
+  options: {
+    completed: boolean;
+    requireProgressOnIncomplete?: boolean;
+    batchLabel: string;
+    driverOutcome?: string;
+  },
+): BatchTargetCoverage {
+  const decidedLower = new Set<string>();
+  for (const id of outcomes.decisions.keys()) {
+    decidedLower.add(id.toLowerCase());
+  }
+
+  let windowCount = 0;
+  let totalTargets = 0;
+  let decidedTargets = 0;
+  const missingTargetIds: string[] = [];
+  const missingByWindow: MissingWindowTargets[] = [];
+
+  for (const win of windows) {
+    windowCount++;
+    const windowMissing: string[] = [];
+    for (const targetId of win.targetMessageIds) {
+      totalTargets++;
+      if (decidedLower.has(targetId.toLowerCase())) {
+        decidedTargets++;
+      } else {
+        missingTargetIds.push(targetId);
+        windowMissing.push(targetId);
+      }
+    }
+    if (windowMissing.length > 0) {
+      missingByWindow.push({
+        windowId: win.windowId,
+        missingTargetIds: windowMissing,
+        totalTargets: win.targetMessageIds.length,
+      });
+    }
+  }
+
+  let failureMessage: string | undefined;
+  const zeroDecisionFailure =
+    totalTargets > 0
+    && decidedTargets === 0
+    && (options.completed || options.requireProgressOnIncomplete === true);
+
+  if (zeroDecisionFailure) {
+    const reported = options.driverOutcome ?? (options.completed ? "success" : "incomplete");
+    failureMessage = `${options.batchLabel} produced zero explicit decisions for ${totalTargets} eligible target(s) across ${windowCount} window(s) (driver outcome: ${reported}).`;
+  } else if (options.completed && missingTargetIds.length > 0) {
+    const shown = missingByWindow
+      .slice(0, MaxWindowsInCoverageError)
+      .map((entry) => `${entry.windowId} (${entry.missingTargetIds.length}/${entry.totalTargets} missing)`)
+      .join(", ");
+    const extra = missingByWindow.length > MaxWindowsInCoverageError
+      ? `, ... (+${missingByWindow.length - MaxWindowsInCoverageError} more)`
+      : "";
+    failureMessage = `${options.batchLabel} completed without explicit decisions for ${missingTargetIds.length} of ${totalTargets} eligible target(s) in ${missingByWindow.length} window(s): ${shown}${extra}.`;
+  }
+
+  return {
+    windowCount,
+    totalTargets,
+    decidedTargets,
+    missingTargetIds,
+    missingByWindow,
+    ...(failureMessage !== undefined ? { failureMessage } : {}),
+  };
+}
+
+/**
+ * Records missing targets into outcomes.failed while strictly preserving all
+ * confirmed decisions and any prior error/refusal evidence already recorded in
+ * outcomes.failed (e.g. stale_version or pegasus_refused).
+ */
+export function recordMissingTargetFailures(
+  coverage: Pick<BatchTargetCoverage, "missingTargetIds">,
+  outcomes: Pick<RunOutcomes, "failed">,
+  fallbackReason = NoVerdict,
+): void {
+  const failedLower = new Set<string>();
+  for (const id of outcomes.failed.keys()) {
+    failedLower.add(id.toLowerCase());
+  }
+  for (const targetId of coverage.missingTargetIds) {
+    const lower = targetId.toLowerCase();
+    if (!failedLower.has(lower)) {
+      outcomes.failed.set(targetId, fallbackReason);
+      failedLower.add(lower);
+    }
+  }
 }
 
 export function buildRunItems(

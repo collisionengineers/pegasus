@@ -131,6 +131,8 @@ export interface ReplayRecord {
   summary?: string;
   eligibleWindows: number;
   eligibleTargets: number;
+  batchSize?: number;
+  batchesRun?: number;
   turns: number;
   costUsd: number;
   durationMs: number;
@@ -493,7 +495,10 @@ export function formatScoreSummary(record: ReplayRecord): string {
   } else {
     lines.push("Model replay against frozen blinded input (scored separately against key; check staff-adjudicated vs proposed distinction below).");
   }
-  lines.push(`  driver=${record.driverName} dryRun=${record.dryRun} eligibleWindows=${record.eligibleWindows} eligibleTargets=${record.eligibleTargets} turns=${record.turns} durationMs=${record.durationMs}`);
+  const batchInfo = record.batchSize !== undefined
+    ? ` batchSize=${record.batchSize} batchesRun=${record.batchesRun ?? 0}`
+    : "";
+  lines.push(`  driver=${record.driverName} dryRun=${record.dryRun} eligibleWindows=${record.eligibleWindows} eligibleTargets=${record.eligibleTargets}${batchInfo} turns=${record.turns} costUsd=${record.costUsd.toFixed(4)} durationMs=${record.durationMs}`);
   if (record.error) {
     lines.push(`  error=${record.error}`);
   }
