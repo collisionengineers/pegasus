@@ -1146,7 +1146,7 @@ public sealed class VehicleLookupGapFillTests
     }
 
     [Theory]
-    [InlineData(CaseOdometerUnit.Miles, "Miles", "Miles")]
+    [InlineData(CaseOdometerUnit.Miles, "miles", "Miles")]
     [InlineData(CaseOdometerUnit.Kilometres, "kilometres", "Kilometres")]
     public async Task StaffMileageIsCheckedAtSaveAndRecheckedWithoutBeingOverwritten(
         CaseOdometerUnit unit, string expectedCaseUnit, string expectedCandidateUnit)
