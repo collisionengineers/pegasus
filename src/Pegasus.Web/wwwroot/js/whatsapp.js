@@ -396,6 +396,7 @@
     if (chaseBtn) {
       const dialog = document.getElementById('wa-chase-dialog');
       if (dialog) {
+        dialog.querySelector('[data-wa-action-failure]')?.remove();
         const idInput = dialog.querySelector('[data-wa-chase-msg-id]');
         const casesSelect = dialog.querySelector('[data-wa-chase-cases]');
         const recipientInput = dialog.querySelector('[data-wa-chase-recipient]');
@@ -419,6 +420,7 @@
     if (queryBtn) {
       const dialog = document.getElementById('wa-query-dialog');
       if (dialog) {
+        dialog.querySelector('[data-wa-action-failure]')?.remove();
         const idInput = dialog.querySelector('[data-wa-query-msg-id]');
         const casesSelect = dialog.querySelector('[data-wa-query-cases]');
         const detailsInput = dialog.querySelector('[data-wa-query-details]');

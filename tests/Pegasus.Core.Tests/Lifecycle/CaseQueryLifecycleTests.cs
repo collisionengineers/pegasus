@@ -24,6 +24,14 @@ public sealed class CaseQueryLifecycleTests
     }
 
     [Fact]
+    public void ExistingOpenRequestSerializationAndReplayMaterialAreUnchanged()
+    {
+        var request = new OpenCaseQueryRequest(CaseId, Actor, "open-phone", null, CaseQueryChannel.Phone, "Called.");
+        var previousShape = new { request.CaseId, request.Actor, request.OperationKey, request.RetainedMessageId, request.Channel, request.Details };
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(previousShape), System.Text.Json.JsonSerializer.Serialize(request));
+    }
+
+    [Fact]
     public async Task MarkDoneReopenAndAssignReachTheStoreWithoutALease()
     {
         var store = new QueryStore();
@@ -53,6 +61,17 @@ public sealed class CaseQueryLifecycleTests
         {
             CaseQueryRules.RequireCanOpen(reportIsSent: true, archived: false);
         }
+    }
+
+    [Fact]
+    public void WhatsAppSourceRequiresThatChannelAndCannotAlsoBeMail()
+    {
+        var source = Guid.NewGuid();
+        var valid = new OpenCaseQueryRequest(CaseId, Actor, "wa-query", null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = source };
+        CaseQueryRules.ValidateOpen(valid);
+        Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateOpen(valid with { Channel = CaseQueryChannel.Phone }));
+        Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateOpen(valid with { WhatsAppMessageId = Guid.Empty }));
+        Assert.Throws<ArgumentException>(() => CaseQueryRules.ValidateOpen(valid with { RetainedMessageId = Guid.NewGuid() }));
     }
 
     [Fact]

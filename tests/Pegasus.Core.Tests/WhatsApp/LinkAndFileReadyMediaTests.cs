@@ -375,9 +375,6 @@ public sealed class LinkAndFileReadyMediaTests
             ActionActor actor, Guid caseId, Guid messageId, string chaseOperationKey, DateTimeOffset nowUtc,
             CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task RecordQueryAsync(
-            ActionActor actor, Guid caseId, Guid messageId, Guid queryId, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class FakeStaging : IWhatsAppMediaStaging

@@ -1200,7 +1200,7 @@
                 </div>
                 @if (Model.DialogFailure is { Kind: "chase" } chaseFailure)
                 {
-                    <div class="notice notice--danger" role="alert">@chaseFailure.Error</div>
+                    <div class="notice notice--danger" role="alert" data-wa-action-failure>@chaseFailure.Error</div>
                 }
                 <p class="wa-dialog-hint">@Wa.RecordChaseLeaseHint</p>
             </div>
@@ -1253,7 +1253,7 @@
                 </div>
                 @if (Model.DialogFailure is { Kind: "query" } queryFailure)
                 {
-                    <div class="notice notice--danger" role="alert">@queryFailure.Error</div>
+                    <div class="notice notice--danger" role="alert" data-wa-action-failure>@queryFailure.Error</div>
                 }
                 <p class="wa-dialog-hint">@Wa.OpenQueryHint</p>
             </div>

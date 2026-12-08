@@ -9,6 +9,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -1332,6 +1333,17 @@ public sealed partial class EfCaseWorkflowStore(
         CaseQueryRules.RequireCanOpen(
             ReportIsSent(workflow),
             workflow.ArchivedAtUtc is not null);
+        WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
+        if (request.WhatsAppMessageId is { } whatsAppMessageId)
+        {
+            whatsAppLink = await EfWhatsAppCaseActionLocks.LockStandingAsync(
+                context, request.CaseId, whatsAppMessageId, outbound: false, cancellationToken);
+            if (whatsAppLink.CaseQueryId is not null)
+            {
+                throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
+            }
+        }
+
         var now = timeProvider.GetUtcNow();
         var beforeVersion = workflow.Version;
         var beforeJson = CaseQueryLedger.SnapshotState(workflow);
@@ -1350,6 +1362,15 @@ public sealed partial class EfCaseWorkflowStore(
             eventType = CaseQueryLedger.QueryLoggedEvent;
         }
 
+        if (whatsAppLink is not null)
+        {
+            whatsAppLink.CaseQueryId = queryId;
+            EfOrganizationAdministration.AddHistory(
+                context, "whatsapp_message", whatsAppLink.MessageId, "whatsapp_query_opened", request.Actor,
+                $"whatsapp-query:{queryId:N}", now, null,
+                new { CaseId = request.CaseId }, new { CaseId = request.CaseId, Recorded = queryId },
+                "whatsapp-case-actions/v1");
+        }
         CaseMutationGuard.Advance(workflow);
         CaseQueryLedger.AddQueryHistory(
             context, workflow, beforeVersion, eventType, request.Actor, operationKey, hash, null, now, beforeJson);

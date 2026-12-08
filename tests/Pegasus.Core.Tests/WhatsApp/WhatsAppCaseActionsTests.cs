@@ -161,7 +161,7 @@ public sealed class WhatsAppCaseActionsTests
     {
         var links = new FakeLinks(Linked());
         var queries = new FakeQuery();
-        var open = new OpenWhatsAppCaseQuery(links, queries, new FixedTime(At));
+        var open = new OpenWhatsAppCaseQuery(links, queries);
         var request = new WhatsAppQueryOnMessage(Staff, CaseId, MessageId, " q-1 ", "details");
 
         var id = await open.ExecuteAsync(request, CancellationToken.None);
@@ -171,9 +171,10 @@ public sealed class WhatsAppCaseActionsTests
         Assert.Equal(CaseQueryChannel.WhatsApp, sent.Channel);
         Assert.Null(sent.RetainedMessageId);
         Assert.Equal("q-1", sent.OperationKey);
-        Assert.Equal(id, links.QueryId);
+        Assert.Equal(MessageId, sent.WhatsAppMessageId);
 
         links.Message = Linked(query: Guid.NewGuid());
+        queries.RefuseAlreadyRecorded = true;
         Assert.Equal(
             WhatsAppCaseLinkError.AlreadyRecorded,
             (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => open.ExecuteAsync(request, CancellationToken.None))).Error);
@@ -199,7 +200,7 @@ public sealed class WhatsAppCaseActionsTests
     {
         var links = new FakeLinks(Linked() with { IsOutbound = true });
         var queries = new FakeQuery();
-        var command = new OpenWhatsAppCaseQuery(links, queries, new FixedTime(At));
+        var command = new OpenWhatsAppCaseQuery(links, queries);
         var error = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(new(Staff, CaseId, MessageId, "query", null), CancellationToken.None));
         Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, error.Error);
         Assert.Empty(queries.Requests);
@@ -231,7 +232,6 @@ public sealed class WhatsAppCaseActionsTests
         public WhatsAppLinkedMessage? Message { get; set; } = message;
         public Guid? Filed { get; private set; }
         public string? ChaseKey { get; private set; }
-        public Guid? QueryId { get; private set; }
 
         public Task<WhatsAppLinkedMessage?> ReadAsync(Guid caseId, Guid messageId, CancellationToken cancellationToken) =>
             Task.FromResult(Message);
@@ -252,13 +252,6 @@ public sealed class WhatsAppCaseActionsTests
             return Task.CompletedTask;
         }
 
-        public Task RecordQueryAsync(
-            ActionActor actor, Guid caseId, Guid messageId, Guid queryId, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken)
-        {
-            QueryId = queryId;
-            return Task.CompletedTask;
-        }
     }
 
     private sealed class FakeStaging(byte[]? content) : IWhatsAppMediaStaging
@@ -336,9 +329,11 @@ public sealed class WhatsAppCaseActionsTests
     {
         public Guid QueryId { get; } = Guid.NewGuid();
         public List<OpenCaseQueryRequest> Requests { get; } = [];
+        public bool RefuseAlreadyRecorded { get; set; }
 
         public Task<Guid> ExecuteAsync(OpenCaseQueryRequest request, CancellationToken cancellationToken)
         {
+            if (RefuseAlreadyRecorded) throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
             Requests.Add(request);
             return Task.FromResult(QueryId);
         }

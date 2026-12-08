@@ -135,6 +135,25 @@ public sealed class WhatsAppSelectionScriptContractTests
         Assert.DoesNotContain("name=\"fileReadyMedia\"", markup, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ReopeningAnotherMessageClearsOnlyTheOldActionFailure()
+    {
+        var script = Script("whatsapp.js");
+        foreach (var marker in new[] { "const chaseBtn =", "const queryBtn =" })
+        {
+            var start = script.IndexOf(marker, StringComparison.Ordinal);
+            var end = script.IndexOf("return;", start, StringComparison.Ordinal);
+            Assert.True(start >= 0 && end > start);
+            var explicitOpen = script[start..end];
+            Assert.Contains("dialog.querySelector('[data-wa-action-failure]')?.remove();", explicitOpen, StringComparison.Ordinal);
+        }
+        Assert.Equal(2, script.Split("dialog.querySelector('[data-wa-action-failure]')?.remove();", StringSplitOptions.None).Length - 1);
+        var markup = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "src", "Pegasus.Web", "Pages", "WhatsApp", "Index.cshtml"));
+        Assert.Contains("role=\"alert\" data-wa-action-failure>@chaseFailure.Error", markup, StringComparison.Ordinal);
+        Assert.Contains("role=\"alert\" data-wa-action-failure>@queryFailure.Error", markup, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open-on-load=", markup, StringComparison.Ordinal);
+    }
+
     private static string FunctionBody(string script, string header, string closing)
     {
         var start = script.IndexOf(header, StringComparison.Ordinal);

@@ -62,13 +62,7 @@ public interface IWhatsAppCaseActionLinks
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
-    Task RecordQueryAsync(
-        ActionActor actor,
-        Guid caseId,
-        Guid messageId,
-        Guid queryId,
-        DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
+
 }
 
 public sealed record WhatsAppFileToCase(
@@ -276,8 +270,7 @@ public sealed record WhatsAppQueryOnMessage(
 /// </summary>
 public sealed class OpenWhatsAppCaseQuery(
     IWhatsAppCaseActionLinks links,
-    IOpenCaseQuery openQuery,
-    TimeProvider timeProvider)
+    IOpenCaseQuery openQuery)
 {
     public async Task<Guid> ExecuteAsync(WhatsAppQueryOnMessage request, CancellationToken cancellationToken)
     {
@@ -290,27 +283,14 @@ public sealed class OpenWhatsAppCaseQuery(
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
-        if (message.CaseQueryId is not null)
-        {
-            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
-        }
-
-        var queryId = await openQuery.ExecuteAsync(
-            new(
+        return await openQuery.ExecuteAsync(
+            new OpenCaseQueryRequest(
                 request.CaseId,
                 request.Actor,
                 request.OperationKey.Trim(),
                 null,
                 CaseQueryChannel.WhatsApp,
-                request.Details),
+                request.Details) { WhatsAppMessageId = request.MessageId },
             cancellationToken);
-        await links.RecordQueryAsync(
-            request.Actor,
-            request.CaseId,
-            request.MessageId,
-            queryId,
-            timeProvider.GetUtcNow(),
-            cancellationToken);
-        return queryId;
     }
 }

@@ -4126,6 +4126,92 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
+    public async Task ConcurrentQueriesAndUnlinkNeverLeaveAnUnrecordedQuery()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        var (caseId, _, firstId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var secondId = await SeedTextMessageAsync(factory.Services, "wa-v64-query-unlink-race");
+        var thirdId = await SeedTextMessageAsync(factory.Services, "wa-v64-query-already-unlinked");
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesToCase>().ExecuteAsync(
+                new(actor, caseId, [firstId, secondId, thirdId], "v64 seed", "wa-v64-query-race-link"), CancellationToken.None);
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            await context.CaseWorkflows.Where(w => w.CaseId == caseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(w => w.State, nameof(CaseLifecycleState.ReportSent)));
+        }
+
+        async Task<(Guid? Id, WhatsAppCaseLinkError? Error)> OpenAsync(Guid messageId, string key)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            try
+            {
+                var id = await scope.ServiceProvider.GetRequiredService<OpenWhatsAppCaseQuery>()
+                    .ExecuteAsync(new(actor, caseId, messageId, key, "details"), CancellationToken.None);
+                return (id, null);
+            }
+            catch (WhatsAppCaseLinkException ex)
+            {
+                return (null, ex.Error);
+            }
+        }
+
+        var concurrent = await Task.WhenAll(OpenAsync(firstId, "wa-v64-query-race-1"), OpenAsync(firstId, "wa-v64-query-race-2"));
+        var winner = Assert.Single(concurrent, result => result.Id is not null);
+        Assert.Single(concurrent, result => result.Error == WhatsAppCaseLinkError.AlreadyRecorded);
+        var winningKey = concurrent[0].Id is not null ? "wa-v64-query-race-1" : "wa-v64-query-race-2";
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var query = new OpenCaseQueryRequest(caseId, actor, winningKey, null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = firstId };
+            Assert.Equal(winner.Id, await scope.ServiceProvider.GetRequiredService<IOpenCaseQuery>().ExecuteAsync(query, CancellationToken.None));
+            Assert.Equal(winner.Id, await scope.ServiceProvider.GetRequiredService<OpenWhatsAppCaseQuery>()
+                .ExecuteAsync(new(actor, caseId, firstId, winningKey, "details"), CancellationToken.None));
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            Assert.Equal(1, await context.CaseQueries.CountAsync(q => q.CaseId == caseId));
+            var firstAggregate = firstId.ToString("D");
+            Assert.Equal(1, await context.ActionHistory.CountAsync(h => h.EventKind == "whatsapp_query_opened" && h.AggregateId == firstAggregate));
+            var link = await context.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync(l => l.CaseId == caseId && l.MessageId == firstId);
+            Assert.Equal(winner.Id, link.CaseQueryId);
+        }
+
+        async Task UnlinkAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<UnlinkWhatsAppMessageFromCase>().ExecuteAsync(
+                new(actor, caseId, secondId, "wrong Case", "wa-v64-query-race-unlink"), CancellationToken.None);
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<UnlinkWhatsAppMessageFromCase>().ExecuteAsync(
+                new(actor, caseId, thirdId, "wrong Case", "wa-v64-query-already-unlinked"), CancellationToken.None);
+            var query = new OpenCaseQueryRequest(caseId, actor, "wa-v64-query-after-unlink", null, CaseQueryChannel.WhatsApp, "details") { WhatsAppMessageId = thirdId };
+            var refusal = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => scope.ServiceProvider.GetRequiredService<IOpenCaseQuery>().ExecuteAsync(query, CancellationToken.None));
+            Assert.Equal(WhatsAppCaseLinkError.LinkNotFound, refusal.Error);
+        }
+        var opening = OpenAsync(secondId, "wa-v64-query-unlink-open");
+        var unlinking = UnlinkAsync();
+        await Task.WhenAll(opening, unlinking);
+        var outcome = await opening;
+        Assert.True(outcome.Id is not null || outcome.Error == WhatsAppCaseLinkError.LinkNotFound);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var link = await context.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync(l => l.CaseId == caseId && l.MessageId == secondId);
+            Assert.NotNull(link.UnlinkedAtUtc);
+            Assert.Equal(outcome.Id, link.CaseQueryId);
+            Assert.Equal(outcome.Id is null ? 1 : 2, await context.CaseQueries.CountAsync(q => q.CaseId == caseId));
+        }
+    }
+
+    [Fact]
     public void StaleAndExpiredLeaseRefusalsUseTheCasePageSentences()
     {
         var caseId = Guid.NewGuid();

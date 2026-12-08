@@ -107,40 +107,6 @@ internal sealed class EfWhatsAppCaseActionLinks(IDbContextFactory<PegasusDbConte
             cancellationToken);
     }
 
-    public async Task RecordQueryAsync(
-        ActionActor actor,
-        Guid caseId,
-        Guid messageId,
-        Guid queryId,
-        DateTimeOffset nowUtc,
-        CancellationToken cancellationToken)
-    {
-        await using (var context = await contextFactory.CreateDbContextAsync(cancellationToken))
-        {
-            if (!await context.CaseQueries.AsNoTracking().AnyAsync(
-                    item => item.Id == queryId && item.CaseId == caseId,
-                    cancellationToken))
-            {
-                throw new InvalidOperationException("The query to keep on the message was not found.");
-            }
-        }
-
-        await SetOnceAsync(
-            actor,
-            caseId,
-            messageId,
-            "whatsapp_query_opened",
-            $"whatsapp-query:{queryId:N}",
-            nowUtc,
-            link => link.CaseQueryId,
-            link => link.CaseQueryId == null,
-            unset => unset.ExecuteUpdateAsync(
-                setters => setters.SetProperty(link => link.CaseQueryId, queryId),
-                cancellationToken),
-            queryId,
-            cancellationToken);
-    }
-
     private async Task SetOnceAsync(
         ActionActor actor,
         Guid caseId,

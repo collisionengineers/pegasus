@@ -1358,8 +1358,6 @@ public sealed class WhatsAppReadsPersistenceTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => links.RecordChaseAsync(
             staff, caseId, shot, "no-such-chase", At, CancellationToken.None));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => links.RecordQueryAsync(
-            staff, caseId, shot, Guid.NewGuid(), At, CancellationToken.None));
     }
 
     [Fact]
@@ -1480,7 +1478,7 @@ public sealed class WhatsAppReadsPersistenceTests
     };
 
     [Fact]
-    public async Task AChaseAndAQueryAreKeptOnTheStandingLinkOnceReplayedAndRefusedOnAnEndedOne()
+    public async Task AChaseIsKeptOnTheStandingLinkOnceReplayedAndRefusedOnAnEndedOne()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, 58);
@@ -1490,7 +1488,7 @@ public sealed class WhatsAppReadsPersistenceTests
             Message("gone", ContactChat, At.AddMinutes(1), "ended"));
         await LinkAsync(database, caseId, "talk", automatic: false);
         await LinkAsync(database, caseId, "gone", automatic: false, ended: true);
-        var (chase, otherChase, query, otherQuery) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var (chase, otherChase) = (Guid.NewGuid(), Guid.NewGuid());
         await using (var context = await database.CreateContextAsync())
         {
             var workflow = new CaseWorkflowEntity
@@ -1506,9 +1504,7 @@ public sealed class WhatsAppReadsPersistenceTests
                 workflow,
                 due,
                 ChaseRow(chase, caseId, due, "chase-1"),
-                ChaseRow(otherChase, caseId, due, "chase-2"),
-                QueryRow(query, caseId),
-                QueryRow(otherQuery, caseId));
+                ChaseRow(otherChase, caseId, due, "chase-2"));
             await context.SaveChangesAsync();
         }
 
@@ -1519,34 +1515,22 @@ public sealed class WhatsAppReadsPersistenceTests
 
         await links.RecordChaseAsync(staff, caseId, talk, "chase-1", At, CancellationToken.None);
         await links.RecordChaseAsync(staff, caseId, talk, "chase-1", At, CancellationToken.None);
-        await links.RecordQueryAsync(staff, caseId, talk, query, At, CancellationToken.None);
-        await links.RecordQueryAsync(staff, caseId, talk, query, At, CancellationToken.None);
 
         var read = await links.ReadAsync(caseId, talk, CancellationToken.None);
         Assert.Equal(chase, read!.CaseManualChaseId);
-        Assert.Equal(query, read.CaseQueryId);
         Assert.Equal(
             WhatsAppCaseLinkError.AlreadyRecorded,
             (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordChaseAsync(
                 staff, caseId, talk, "chase-2", At, CancellationToken.None))).Error);
         Assert.Equal(
-            WhatsAppCaseLinkError.AlreadyRecorded,
-            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordQueryAsync(
-                staff, caseId, talk, otherQuery, At, CancellationToken.None))).Error);
-        Assert.Equal(
             WhatsAppCaseLinkError.LinkNotFound,
             (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordChaseAsync(
                 staff, caseId, gone, "chase-2", At, CancellationToken.None))).Error);
-        Assert.Equal(
-            WhatsAppCaseLinkError.LinkNotFound,
-            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordQueryAsync(
-                staff, caseId, gone, otherQuery, At, CancellationToken.None))).Error);
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_chase_recorded'"));
-        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_query_opened'"));
         Assert.Equal(
             1,
             await database.ScalarAsync<int>(
-                "SELECT COUNT(*) FROM WhatsAppMessageCaseLinks WHERE CaseManualChaseId IS NOT NULL AND CaseQueryId IS NOT NULL"));
+                "SELECT COUNT(*) FROM WhatsAppMessageCaseLinks WHERE CaseManualChaseId IS NOT NULL"));
     }
 
     [Fact]
@@ -1585,19 +1569,6 @@ public sealed class WhatsAppReadsPersistenceTests
         AttemptedAtUtc = At,
         Outcome = "Answered",
         ResultingVersion = 1
-    };
-
-    private static CaseQueryEntity QueryRow(Guid id, Guid caseId) => new()
-    {
-        Id = id,
-        CaseId = caseId,
-        Source = "Staff",
-        Channel = "WhatsApp",
-        Details = "Asked about the estimate",
-        RaisedAtUtc = At,
-        RaisedByKind = "Staff",
-        RaisedBySubjectId = "staff-1",
-        RaisedOperationKey = $"query:{id:N}"
     };
 
     [Fact]

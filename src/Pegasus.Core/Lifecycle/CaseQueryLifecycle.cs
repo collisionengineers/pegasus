@@ -147,6 +147,12 @@ public static class CaseQueryRules
             throw new ArgumentOutOfRangeException(nameof(request), "The query channel is invalid.");
         }
 
+        if (request.WhatsAppMessageId is { } whatsappId
+            && (whatsappId == Guid.Empty || request.Channel != CaseQueryChannel.WhatsApp || hasMessage))
+        {
+            throw new ArgumentException("A query is opened from a message or a channel, not both and not neither.", nameof(request));
+        }
+
         if (hasMessage && !string.IsNullOrWhiteSpace(request.Details))
         {
             throw new ArgumentException("A message query has no details.", nameof(request));
