@@ -1723,8 +1723,9 @@ public sealed class GlassEstimateSundrySummaryTests
         Assert.Equal("case", sundry.EvidenceLabel);
         Assert.Null(sundry.Justification);
         Assert.Equal("summary:sundry", sundry.SourceRowIdentity);
-        Assert.Equal(50m, totals.Parts);
-        Assert.Equal(37.27m, totals.Materials);
+        // The amount is counted with the parts it lands among, not as material.
+        Assert.Equal(87.27m, totals.Parts);
+        Assert.Equal(0m, totals.Materials);
         Assert.Equal(167.27m, totals.Net);
     }
 
@@ -1743,7 +1744,7 @@ public sealed class GlassEstimateSundrySummaryTests
         var rejection = Assert.Throws<EstimateParseRejectedException>(() => GlassEstimatePdfParser.Parse(
             GlassEstimatePdfParserTests.SundrySummarySheet(37.27m, duplicate: true)));
 
-        Assert.Contains("Sundry items summary row is repeated", rejection.Message, StringComparison.Ordinal);
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1752,7 +1753,7 @@ public sealed class GlassEstimateSundrySummaryTests
         var rejection = Assert.Throws<EstimateParseRejectedException>(() => GlassEstimatePdfParser.Parse(
             GlassEstimatePdfParserTests.SundrySummarySheet(null, omitAmount: true)));
 
-        Assert.Contains("no readable material amount", rejection.Message, StringComparison.Ordinal);
+        Assert.Contains("unknown summary row", rejection.Message, StringComparison.Ordinal);
     }
 
     [Fact]

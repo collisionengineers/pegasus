@@ -444,11 +444,11 @@ internal static class GlassEstimatePdfParser
             else if (text.StartsWith("Total Material ", StringComparison.Ordinal)) { RequireUnset(totalMaterial); totalMaterial = LastAmount(row); }
             else if (text.StartsWith("Sundry items ", StringComparison.Ordinal))
             {
-                if (sundryItems is not null) throw Reject("A Sundry items summary row is repeated");
+                if (sundryItems is not null) throw Reject("An unknown summary row was found");
                 if (!HasSundryPercentage(text) || Cell(row, 225, 483).Length != 0)
                     throw Reject("An unknown summary row was found");
                 sundryItems = AmountCell(row, 483, 580)
-                    ?? throw Reject("The Sundry items row has no readable material amount");
+                    ?? throw Reject("An unknown summary row was found");
             }
             else if (text.StartsWith("Repair costs excl. VAT ", StringComparison.Ordinal)) { RequireUnset(net); net = LastAmount(row); }
             else if (text.StartsWith("VAT (", StringComparison.Ordinal))
@@ -775,9 +775,11 @@ internal static class GlassEstimatePdfParser
             var bodyHours = SummaryHoursOf(Section.Body); var auxiliaryHours = SummaryHoursOf(Section.Auxiliary);
             var identity = string.Join(' ', new[] { registration, vin, date, database }.Where(part => !string.IsNullOrEmpty(part)));
             return new(identity, lines, GlassEstimateXmlParser.ProviderName,
-                RepairSpecificationSourceRoute.Glasses, new(Parts: partsTotal,
+                // The Sundry items amount lands as a parts line, so the sheet's parts total counts it and its
+                // material total does not, as an Audatex report's Total Parts counts its Sundry Parts.
+                RepairSpecificationSourceRoute.Glasses, new(Parts: partsTotal + (sundryItems ?? 0m),
                     PanelWorkUnits: bodyHours is null && auxiliaryHours is null ? null : InHours((bodyHours ?? 0) + (auxiliaryHours ?? 0)),
-                    PaintWorkUnits: InHours(SummaryHoursOf(Section.Paint)), Materials: totalMaterial - partsTotal,
+                    PaintWorkUnits: InHours(SummaryHoursOf(Section.Paint)), Materials: totalMaterial - partsTotal - (sundryItems ?? 0m),
                     Net: net, Vat: vat, Gross: gross), vin, LabourRate: body?.SummaryRate);
         }
 
