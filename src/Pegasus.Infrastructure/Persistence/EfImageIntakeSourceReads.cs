@@ -21,7 +21,8 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
 {
     public async Task<ImageIntakeSource?> ReadAsync(
         IReadOnlyCollection<string> memberTokens,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeRegistrationMessages = false)
     {
         ArgumentNullException.ThrowIfNull(memberTokens);
         var tokens = memberTokens
@@ -59,65 +60,68 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
 
         var chatId = burstMessages[0].ChatId;
         var chatBurst = burstMessages.Where(message => message.ChatId == chatId).ToArray();
-        var windowFrom = chatBurst.Min(message => message.TimestampUtc) - ImageIntakeSource.CorrespondenceWindow;
-        var windowTo = chatBurst.Max(message => message.TimestampUtc) + ImageIntakeSource.CorrespondenceWindow;
         var chatName = await context.Set<WhatsAppChatEntity>()
             .AsNoTracking()
             .Where(chat => chat.Id == chatId)
             .Select(chat => chat.DisplayName)
             .SingleAsync(cancellationToken);
-        var windowMessages = await context.Set<RetainedWhatsAppMessageEntity>()
-            .AsNoTracking()
-            .Where(message => message.ChatId == chatId
-                && message.RevokedAtUtc == null
-                && message.TimestampUtc >= windowFrom
-                && message.TimestampUtc <= windowTo)
-            .OrderBy(message => message.TimestampUtc)
-            .ThenBy(message => message.Id)
-            .Select(message => new
-            {
-                message.Id,
-                message.TimestampUtc,
-                message.FromMe,
-                message.IsCollisionEngineersSender,
-                message.SenderDisplayName,
-                message.SenderPhoneNormalized,
-                message.Body,
-                message.Caption,
-                message.FileName
-            })
-            .ToListAsync(cancellationToken);
         var registrationMessages = new List<ImageIntakeChatRegistrationMessage>();
-        foreach (var message in windowMessages)
+        if (includeRegistrationMessages)
         {
-            var extractionText = string.Join('\n', new[] { message.Body, message.Caption, message.FileName }
-                .Where(part => !string.IsNullOrWhiteSpace(part)));
-            var registrations = MessageRegistrationExtractor.Extract(extractionText);
-            if (registrations.Count == 0)
+            var windowFrom = chatBurst.Min(message => message.TimestampUtc) - ImageIntakeSource.CorrespondenceWindow;
+            var windowTo = chatBurst.Max(message => message.TimestampUtc) + ImageIntakeSource.CorrespondenceWindow;
+            var windowMessages = await context.Set<RetainedWhatsAppMessageEntity>()
+                .AsNoTracking()
+                .Where(message => message.ChatId == chatId
+                    && message.RevokedAtUtc == null
+                    && message.TimestampUtc >= windowFrom
+                    && message.TimestampUtc <= windowTo)
+                .OrderBy(message => message.TimestampUtc)
+                .ThenBy(message => message.Id)
+                .Select(message => new
+                {
+                    message.Id,
+                    message.TimestampUtc,
+                    message.FromMe,
+                    message.IsCollisionEngineersSender,
+                    message.SenderDisplayName,
+                    message.SenderPhoneNormalized,
+                    message.Body,
+                    message.Caption,
+                    message.FileName
+                })
+                .ToListAsync(cancellationToken);
+            foreach (var message in windowMessages)
             {
-                continue;
-            }
+                var extractionText = string.Join('\n', new[] { message.Body, message.Caption, message.FileName }
+                    .Where(part => !string.IsNullOrWhiteSpace(part)));
+                var registrations = MessageRegistrationExtractor.Extract(extractionText);
+                if (registrations.Count == 0)
+                {
+                    continue;
+                }
 
-            var displayText = string.Join(" · ", new[] { message.Body?.Trim(), message.Caption?.Trim() }
-                .Where(part => !string.IsNullOrWhiteSpace(part)));
-            if (string.IsNullOrWhiteSpace(displayText))
-            {
-                displayText = message.FileName?.Trim() ?? string.Empty;
-            }
+                var displayText = string.Join(" · ", new[] { message.Body?.Trim(), message.Caption?.Trim() }
+                    .Where(part => !string.IsNullOrWhiteSpace(part)));
+                if (string.IsNullOrWhiteSpace(displayText))
+                {
+                    displayText = message.FileName?.Trim() ?? string.Empty;
+                }
 
-            var sender = message.FromMe || message.IsCollisionEngineersSender
-                ? "Collision Engineers"
-                : (message.SenderDisplayName?.Trim() is { Length: > 0 } name
-                    ? name
-                    : message.SenderPhoneNormalized?.Trim() is { Length: > 0 } phone
-                        ? phone
-                        : chatName);
-            registrationMessages.Add(new ImageIntakeChatRegistrationMessage(
-                message.Id,
-                message.TimestampUtc,
-                sender,
-                displayText,
-                registrations));
+                var sender = message.FromMe || message.IsCollisionEngineersSender
+                    ? "Collision Engineers"
+                    : (message.SenderDisplayName?.Trim() is { Length: > 0 } name
+                        ? name
+                        : message.SenderPhoneNormalized?.Trim() is { Length: > 0 } phone
+                            ? phone
+                            : chatName);
+                registrationMessages.Add(new ImageIntakeChatRegistrationMessage(
+                    message.Id,
+                    message.TimestampUtc,
+                    sender,
+                    displayText,
+                    registrations));
+            }
         }
 
         var contacts = await (
@@ -186,44 +190,44 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
 
     /// <summary>
     /// Active confirmed Repairer and Claim Source contacts (with an address)
-    /// from the WhatsApp chats whose messages supplied the given merged image
-    /// receipts, reusing the same token-to-chat and confirmed-contact lookup.
+    /// from the WhatsApp chats whose messages supplied Vehicle images records
+    /// that completed a merge into <paramref name="caseId"/>. Runs as a single
+    /// SQL query: every burst belongs to one chat, so each merged WhatsApp
+    /// record's origin receipt resolves its chat through a union of the
+    /// <c>IntakeReceiptId</c> index (post-link) and the filtered
+    /// <c>MediaBurstKey</c> index (pre-link).
     /// </summary>
-    internal static async Task<IReadOnlyList<ImageSourceInspectionAddress>> ReadConfirmedAddressesForMergedReceiptsAsync(
+    internal static async Task<IReadOnlyList<ImageSourceInspectionAddress>> ReadConfirmedAddressesForMergedCaseAsync(
         PegasusDbContext context,
-        IReadOnlyCollection<Guid> receiptIds,
-        IReadOnlyCollection<string> memberTokens,
+        Guid caseId,
         CancellationToken cancellationToken)
     {
-        var ids = receiptIds.Where(id => id != Guid.Empty).Distinct().ToArray();
-        var tokens = memberTokens
-            .Where(token => !string.IsNullOrWhiteSpace(token))
-            .Select(token => token.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        if (ids.Length == 0 && tokens.Length == 0)
-        {
-            return [];
-        }
-
-        var chatIds = await context.Set<RetainedWhatsAppMessageEntity>()
+        var mergedState = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
+        var mergedIntakes = context.ImageIntakes
             .AsNoTracking()
-            .Where(message =>
-                (tokens.Length > 0 && message.MediaBurstKey != null && tokens.Contains(message.MediaBurstKey))
-                || (ids.Length > 0 && message.IntakeReceiptId != null && ids.Contains(message.IntakeReceiptId.Value)))
-            .Select(message => message.ChatId)
-            .Distinct()
-            .ToArrayAsync(cancellationToken);
-        if (chatIds.Length == 0)
-        {
-            return [];
-        }
+            .Where(item => item.LifecycleState == mergedState
+                && item.MergedIntoCaseId == caseId
+                && item.SourceChannel == "whatsapp");
+        var chatIdsByReceipt =
+            from intake in mergedIntakes
+            join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+                on (Guid?)intake.OriginReceiptId equals message.IntakeReceiptId
+            select message.ChatId;
+        var chatIdsByToken =
+            from intake in mergedIntakes
+            join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+                on intake.ExternalReceiptToken equals message.MediaBurstKey
+            where message.IntakeReceiptId == null
+            select message.ChatId;
+        var chatIds = chatIdsByReceipt.Union(chatIdsByToken);
 
         var contacts = await (
-                from link in context.Set<WhatsAppChatContactLinkEntity>().AsNoTracking()
-                join organization in context.Organizations.AsNoTracking() on link.OrganizationId equals organization.Id
-                where chatIds.Contains(link.ChatId)
-                    && link.State == WhatsAppLinkStates.Confirmed
+                from chatId in chatIds
+                join link in context.Set<WhatsAppChatContactLinkEntity>().AsNoTracking()
+                    on chatId equals link.ChatId
+                join organization in context.Organizations.AsNoTracking()
+                    on link.OrganizationId equals organization.Id
+                where link.State == WhatsAppLinkStates.Confirmed
                     && organization.Active
                     && (organization.Role == "repairer" || organization.Role == "claim_source")
                 select new
@@ -234,6 +238,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                     organization.Address,
                     organization.Postcode
                 })
+            .Distinct()
             .ToListAsync(cancellationToken);
         return [.. contacts
             .Select(contact => new

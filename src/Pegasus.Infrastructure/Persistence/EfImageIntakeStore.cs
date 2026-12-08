@@ -405,7 +405,7 @@ public sealed class EfImageIntakeStore(
         return groups.TryGetValue(submissionGroupId, out var members) ? members : [];
     }
 
-    internal static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<(int Ordinal, Guid ProcessedReceiptId)>>>
+    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<(int Ordinal, Guid ProcessedReceiptId)>>>
         ResolveGroupMemberReceiptsAsync(
             PegasusDbContext context,
             Guid[] submissionGroupIds,

@@ -209,7 +209,7 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one Unidentified item by exact U-reference, including safe detail, immutable history, the registration readings the record shows (each with the readingId pegasus_unidentified_action dismiss_reading takes) and whether Register images is offered, with the registration the readings agree on. For photographs that came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type and the Principals they suggest; it is read, never stored.")]
+    [Description("Gets one Unidentified item by exact U-reference, including safe detail, immutable history, the registration readings the record shows (each with the readingId pegasus_unidentified_action dismiss_reading takes) and whether Register images is offered, with suggestedRegistration carrying the Register images prefill (the one agreeing pending plate reading, null on conflicting plate readings, or for a caller holding automation.whatsapp the chat's single registration within burst ±15 minutes when photographs offer none; never authorizes automatic registration without confirmation). For photographs that came from a WhatsApp chat, a caller holding the WhatsApp scope as well also gets imageSource: the chat, who sent, its confirmed contacts by type, the Principals they suggest, and chatRegistrations and registrationMessages naming UK registrations within burst ±15 minutes; read, never stored.")]
     public async Task<UnidentifiedToolDetail> GetAsync(
         [Description(ReferenceDescription)] string reference,
         CancellationToken cancellationToken = default)
@@ -233,9 +233,10 @@ internal sealed class UnidentifiedMcpTools(
                         (itemContext.Receipt is { } singleReceipt
                             ? new[] { singleReceipt.SourceIdentity.ExternalReceiptToken }
                             : itemContext.MemberReceipts.Select(receipt => receipt.SourceIdentity.ExternalReceiptToken)).ToArray(),
-                        cancellationToken)
+                        cancellationToken,
+                        includeRegistrationMessages: true)
                     : null;
-                var source = ImageSourceToolItem.From(rawSource);
+                var source = ImageSourceToolItem.From(rawSource, includeChatRegistrations: true);
                 return new UnidentifiedToolDetail(
                     Map(item),
                     await GetSourcesAsync(item, context.Actor, cancellationToken),

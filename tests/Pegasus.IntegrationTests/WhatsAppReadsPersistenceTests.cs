@@ -1104,7 +1104,12 @@ public sealed class WhatsAppReadsPersistenceTests
         await MarkTokenAsync(database, "b2", "wa-burst-2");
 
         var reads = new EfImageIntakeSourceReads(Factory(database));
-        var source = await reads.ReadAsync(["wa-burst-1", "wa-burst-2"], CancellationToken.None);
+        var withoutWindow = await reads.ReadAsync(["wa-burst-1", "wa-burst-2"], CancellationToken.None);
+        Assert.NotNull(withoutWindow);
+        Assert.Empty(withoutWindow.ChatRegistrations);
+        Assert.Empty(withoutWindow.RegistrationMessages);
+
+        var source = await reads.ReadAsync(["wa-burst-1", "wa-burst-2"], CancellationToken.None, includeRegistrationMessages: true);
 
         Assert.NotNull(source);
         Assert.Equal(["AB12CDE", "XY34ZZZ"], source.ChatRegistrations.ToArray());

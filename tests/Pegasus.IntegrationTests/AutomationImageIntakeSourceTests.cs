@@ -113,6 +113,123 @@ public sealed class AutomationImageIntakeSourceTests
         }
     }
 
+    [Fact]
+    public async Task UnidentifiedGetterCarriesChatRegistrationsAndPlateFirstPrefillOnlyUnderWhatsAppScope()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var factory = baseFactory.WithWebHostBuilder(builder => Configure(builder, "test-unidentified-chat-mcp-token"));
+        using var staff = IntakeWebDriver.CreateClient(factory);
+        using var client = factory.CreateClient();
+        var (recordId, unidentifiedReference) = await ArrangeWhatsAppRecordAsync(factory, staff);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+                new(
+                    Guid.NewGuid(), false, At.AddMinutes(5),
+                    new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 2, 0, 0, 0, null, false, At.AddMinutes(5), 1),
+                    null,
+                    [new WhatsAppChatInput(ChatJid, "Oakwood Repairs", false, null, null, null, null, null, false, At.AddMinutes(5), 0, 0, null, false, false)],
+                    null,
+                    [
+                        Message("chat-vrm-in", "Pat") with { TimestampUtc = At.AddMinutes(5), Body = "Car is XY34 ZZZ" },
+                        Message("chat-vrm-out", "Pat") with { TimestampUtc = At.AddMinutes(20), Body = "Other car ZZ99 ZZZ" }
+                    ],
+                    null, null, null),
+                WhatsAppOwnNumbers.None,
+                At.AddMinutes(5),
+                CancellationToken.None);
+        }
+
+        // Intake-only scope: no imageSource, suggestedRegistration stays null (no chat leakage).
+        var intakeOnly = await RequestTokenAsync(client, AutomationMcp.IntakeScope);
+        using (var response = await PostMcpAsync(
+            client, intakeOnly, ToolCallPayload(10, "pegasus_unidentified_get", new { reference = unidentifiedReference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.False(HasSource(detail));
+            Assert.Equal(JsonValueKind.Null, detail.GetProperty("suggestedRegistration").ValueKind);
+        }
+
+        // Both scopes: Vehicle images getter omits chatRegistrations/registrationMessages; Unidentified getter returns them + chat prefill.
+        var both = await RequestTokenAsync(client, AutomationMcp.IntakeScope + " " + AutomationMcp.WhatsAppScope);
+        using (var response = await PostMcpAsync(
+            client, both, ToolCallPayload(11, "pegasus_image_intake_get", new { imageIntakeId = recordId })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            var source = detail.GetProperty("imageSource");
+            Assert.True(
+                !source.TryGetProperty("chatRegistrations", out var cr) || cr.ValueKind == JsonValueKind.Null,
+                "pegasus_image_intake_get should not emit chatRegistrations.");
+        }
+
+        using (var response = await PostMcpAsync(
+            client, both, ToolCallPayload(12, "pegasus_unidentified_get", new { reference = unidentifiedReference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal("XY34ZZZ", detail.GetProperty("suggestedRegistration").GetString());
+            var source = detail.GetProperty("imageSource");
+            Assert.Equal(
+                ["XY34ZZZ"],
+                source.GetProperty("chatRegistrations").EnumerateArray().Select(item => item.GetString()!).ToArray());
+            var message = Assert.Single(source.GetProperty("registrationMessages").EnumerateArray());
+            Assert.Equal("Car is XY34 ZZZ", message.GetProperty("text").GetString());
+        }
+
+        // Add one pending plate reading -> plate wins (plate first); add a second -> conflicting plates stay null.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            var item = await services.GetRequiredService<IUnidentifiedStore>()
+                .GetByReferenceAsync(unidentifiedReference, CancellationToken.None);
+            var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var itemContext = await services.GetRequiredService<GetUnidentifiedItemContext>()
+                .ExecuteAsync(staffActor, item!.Id, CancellationToken.None);
+            var firstReceipt = itemContext!.MemberReceipts[0];
+            var firstPhoto = InstructionEvidenceImages.Select(firstReceipt.AssetRecords).First();
+            await services.GetRequiredService<IVrmSuggestionStore>().RecordAsync(
+                new ImageVrmSuggestionDraft(
+                    firstReceipt.Id, firstPhoto.Id, firstPhoto.StorageKey, firstPhoto.ContentHash,
+                    "test-engine", "1", "test-models", VrmRecognitionOutcomeKind.Suggested,
+                    "CD56EFG", 0.95, null, null, $"mcp-vrm-1:{firstReceipt.Id:N}"),
+                CancellationToken.None);
+        }
+
+        using (var response = await PostMcpAsync(
+            client, both, ToolCallPayload(13, "pegasus_unidentified_get", new { reference = unidentifiedReference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal("CD56EFG", detail.GetProperty("suggestedRegistration").GetString());
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            var item = await services.GetRequiredService<IUnidentifiedStore>()
+                .GetByReferenceAsync(unidentifiedReference, CancellationToken.None);
+            var staffActor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var itemContext = await services.GetRequiredService<GetUnidentifiedItemContext>()
+                .ExecuteAsync(staffActor, item!.Id, CancellationToken.None);
+            var secondReceipt = itemContext!.MemberReceipts[1];
+            var secondPhoto = InstructionEvidenceImages.Select(secondReceipt.AssetRecords).First();
+            await services.GetRequiredService<IVrmSuggestionStore>().RecordAsync(
+                new ImageVrmSuggestionDraft(
+                    secondReceipt.Id, secondPhoto.Id, secondPhoto.StorageKey, secondPhoto.ContentHash,
+                    "test-engine", "1", "test-models", VrmRecognitionOutcomeKind.Suggested,
+                    "MN78PQR", 0.95, null, null, $"mcp-vrm-2:{secondReceipt.Id:N}"),
+                CancellationToken.None);
+        }
+
+        using (var response = await PostMcpAsync(
+            client, both, ToolCallPayload(14, "pegasus_unidentified_get", new { reference = unidentifiedReference })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal(JsonValueKind.Null, detail.GetProperty("suggestedRegistration").ValueKind);
+        }
+    }
+
     private static bool HasSource(JsonElement detail) =>
         detail.TryGetProperty("imageSource", out var source) && source.ValueKind == JsonValueKind.Object;
 

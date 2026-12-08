@@ -63,9 +63,9 @@ internal sealed record ImageIntakeSourceToolItem(
     IReadOnlyList<ImageIntakeSourceToolContact> Contacts,
     IReadOnlyList<ImageIntakeToolPrincipal> SuggestedPrincipals)
 {
-    public IReadOnlyList<string> ChatRegistrations { get; init; } = [];
+    public IReadOnlyList<string>? ChatRegistrations { get; init; }
 
-    public IReadOnlyList<ImageIntakeChatRegistrationMessageToolItem> RegistrationMessages { get; init; } = [];
+    public IReadOnlyList<ImageIntakeChatRegistrationMessageToolItem>? RegistrationMessages { get; init; }
 }
 
 internal sealed record ImageIntakeSourceToolContact(Guid OrganizationId, string Name, string Role);
@@ -363,7 +363,7 @@ internal sealed class ImageIntakeMcpTools(
 
 internal static class ImageSourceToolItem
 {
-    public static ImageIntakeSourceToolItem? From(ImageIntakeSource? source) =>
+    public static ImageIntakeSourceToolItem? From(ImageIntakeSource? source, bool includeChatRegistrations = false) =>
         source is null
             ? null
             : new(
@@ -375,13 +375,15 @@ internal static class ImageSourceToolItem
                     OperatorLabels.Contacts.Type(contact.Role)))],
                 [.. source.SuggestedPrincipals.Select(principal => new ImageIntakeToolPrincipal(principal.Id, principal.Code))])
             {
-                ChatRegistrations = source.ChatRegistrations,
-                RegistrationMessages = [.. source.RegistrationMessages.Select(message =>
-                    new ImageIntakeChatRegistrationMessageToolItem(
-                        message.MessageId,
-                        message.TimestampUtc,
-                        message.Sender,
-                        message.Text,
-                        message.Registrations))]
+                ChatRegistrations = includeChatRegistrations ? source.ChatRegistrations : null,
+                RegistrationMessages = includeChatRegistrations
+                    ? [.. source.RegistrationMessages.Select(message =>
+                        new ImageIntakeChatRegistrationMessageToolItem(
+                            message.MessageId,
+                            message.TimestampUtc,
+                            message.Sender,
+                            message.Text,
+                            message.Registrations))]
+                    : null
             };
 }

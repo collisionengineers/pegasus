@@ -425,7 +425,13 @@ Vehicle images and Unidentified getters under `automation.intake` carry a
 record's **imageSource** (the chat, who sent, its confirmed contacts and the
 Principals they suggest) only for a client whose grant also holds this scope
 and only where the reader is configured; any other caller gets the record
-without it.
+without it. Under that same grant and configuration, `pegasus_unidentified_get`
+also carries **chatRegistrations** and **registrationMessages** on
+**imageSource** (UK registrations named in the chat within fifteen minutes
+before the burst's first message through fifteen minutes after its last) and
+prefills **suggestedRegistration** plate-first (one agreeing pending plate
+reading; blank on conflicting plate readings; else the chat's single
+registration; never automatic registration without confirmation).
 
 | Tool | What it does |
 | --- | --- |

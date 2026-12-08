@@ -518,7 +518,8 @@ public sealed partial class DetailsModel(
         {
             Source = await sourceReads!.ReadAsync(
                 MaterialReceipts.Select(receipt => receipt.SourceIdentity.ExternalReceiptToken).ToArray(),
-                cancellationToken);
+                cancellationToken,
+                includeRegistrationMessages: true);
         }
 
         if (!IsOpen && context.SourceMessageId is { } sourceMessageId

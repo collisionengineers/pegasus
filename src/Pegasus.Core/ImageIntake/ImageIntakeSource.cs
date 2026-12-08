@@ -104,7 +104,13 @@ public interface IImageIntakeSourceReads
 {
     /// <summary>
     /// The source of the photographs submitted under <paramref name="memberTokens"/>,
-    /// or null when no kept message carries one of them.
+    /// or null when no kept message carries one of them. Set
+    /// <paramref name="includeRegistrationMessages"/> to also read chat messages
+    /// within <see cref="ImageIntakeSource.CorrespondenceWindow"/> of the burst
+    /// that name a UK vehicle registration.
     /// </summary>
-    Task<ImageIntakeSource?> ReadAsync(IReadOnlyCollection<string> memberTokens, CancellationToken cancellationToken);
+    Task<ImageIntakeSource?> ReadAsync(
+        IReadOnlyCollection<string> memberTokens,
+        CancellationToken cancellationToken,
+        bool includeRegistrationMessages = false);
 }

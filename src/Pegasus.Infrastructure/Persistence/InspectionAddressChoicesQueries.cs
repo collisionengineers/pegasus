@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
-using Pegasus.Core.ImageIntake;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -76,44 +75,9 @@ public sealed class InspectionAddressChoicesQueries(
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var mergedState = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
-        var merged = await context.ImageIntakes.AsNoTracking()
-            .Where(item => item.LifecycleState == mergedState && item.MergedIntoCaseId == caseId)
-            .Select(item => new { item.OriginReceiptId, item.SubmissionGroupId })
-            .ToListAsync(cancellationToken);
-        if (merged.Count == 0)
-        {
-            return [];
-        }
-
-        var groupIds = merged
-            .Where(item => item.SubmissionGroupId is not null)
-            .Select(item => item.SubmissionGroupId!.Value)
-            .Distinct()
-            .ToArray();
-        var groupMembers = await EfImageIntakeStore.ResolveGroupMemberReceiptsAsync(
+        return await EfImageIntakeSourceReads.ReadConfirmedAddressesForMergedCaseAsync(
             context,
-            groupIds,
-            registeredOnly: true,
-            cancellationToken);
-        var receiptIds = merged
-            .Select(item => item.OriginReceiptId)
-            .Concat(groupMembers.Values.SelectMany(members => members.Select(member => member.ProcessedReceiptId)))
-            .Distinct()
-            .ToArray();
-        var whatsAppReceipts = await context.IntakeReceipts.AsNoTracking()
-            .Where(receipt => receiptIds.Contains(receipt.Id) && receipt.SourceChannel == "whatsapp")
-            .Select(receipt => new { receipt.Id, receipt.ExternalReceiptToken })
-            .ToListAsync(cancellationToken);
-        if (whatsAppReceipts.Count == 0)
-        {
-            return [];
-        }
-
-        return await EfImageIntakeSourceReads.ReadConfirmedAddressesForMergedReceiptsAsync(
-            context,
-            whatsAppReceipts.Select(receipt => receipt.Id).ToArray(),
-            whatsAppReceipts.Select(receipt => receipt.ExternalReceiptToken).ToArray(),
+            caseId,
             cancellationToken);
     }
 }

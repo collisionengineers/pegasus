@@ -169,8 +169,9 @@ public sealed class InspectionAddressChoicesPersistenceTests
         const string firstChatJid = "447700900811@s.whatsapp.net";
         const string secondChatJid = "447700900812@s.whatsapp.net";
         var at = new DateTimeOffset(2031, 5, 6, 11, 0, 0, TimeSpan.Zero);
+        var counter = new SqlStatementCounter();
         using var baseFactory = new IntakeWebApplicationFactory(
-            "Development", true, useIntegrationTestAuthentication: false);
+            "Development", true, useIntegrationTestAuthentication: false, commandInterceptor: counter);
         using var factory = baseFactory.WithWebHostBuilder(builder =>
             builder.UseSetting("WhatsApp:BridgeToken", "test-inspect-at-image-source-token"));
         var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory);
@@ -337,9 +338,22 @@ public sealed class InspectionAddressChoicesPersistenceTests
             await context.SaveChangesAsync();
         }
 
-        // Control: no merged WhatsApp images yet -> empty (mail Claim Source, merged manual upload, awaiting WA excluded).
+        // Control: no merged WhatsApp images yet -> empty in exactly 1 SQL statement (mail Claim Source, merged manual upload, awaiting WA excluded).
+        counter.Reset();
         Assert.Empty(await queries.GetImageSourceAddressesAsync(caseId, CancellationToken.None));
+        Assert.True(
+            counter.Count == 1,
+            $"GetImageSourceAddressesAsync with no merged WhatsApp images sent {counter.Count} SQL commands; expected 1."
+            + Environment.NewLine + counter.Describe());
         await Assert.ThrowsAsync<ArgumentException>(() => queries.GetImageSourceAddressesAsync(Guid.Empty, CancellationToken.None));
+
+        // Warm Case page with WhatsApp configured and 0 merged WhatsApp images: measure its SQL count.
+        using var client = IntakeWebDriver.CreateClient(factory);
+        _ = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        counter.Reset();
+        _ = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var caseCommandsWithoutMerged = counter.Count;
+        var caseDescriptionWithoutMerged = counter.Describe();
 
         // Merge first WhatsApp Image intake (mismatch: Case Claim Source is Mail Insurer Ltd; chat is Hallam Claims).
         await using (var context = await dbFactory.CreateDbContextAsync())
@@ -369,7 +383,12 @@ public sealed class InspectionAddressChoicesPersistenceTests
             await context.SaveChangesAsync();
         }
 
+        counter.Reset();
         var bothSources = await queries.GetImageSourceAddressesAsync(caseId, CancellationToken.None);
+        Assert.True(
+            counter.Count == 1,
+            $"GetImageSourceAddressesAsync with two merged WhatsApp records sent {counter.Count} SQL commands; expected 1."
+            + Environment.NewLine + counter.Describe());
         Assert.Equal(
             [
                 new ImageSourceInspectionAddress(hallamClaimsId, "Hallam Claims", ContactRole.ClaimSource, "42 Yard Way, S1 2AB"),
@@ -377,12 +396,20 @@ public sealed class InspectionAddressChoicesPersistenceTests
             ],
             bothSources);
 
+        // Case page with WhatsApp configured and 2 merged WhatsApp records sends the same SQL count as with 0.
+        counter.Reset();
+        _ = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        Assert.True(
+            counter.Count == caseCommandsWithoutMerged,
+            $"Case GET with WhatsApp configured grew from {caseCommandsWithoutMerged} to {counter.Count} SQL commands after merging two WhatsApp records."
+            + Environment.NewLine + caseDescriptionWithoutMerged
+            + Environment.NewLine + "---" + Environment.NewLine + counter.Describe());
+
         // Case page in edit mode: Inspect at offers both Image Sources named by contact/role + one-line differing notice.
         var admin = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
         var version = await AutomationMcpTestSupport.GetWorkflowVersionAsync(baseFactory, caseId);
         var adminLease = await services.GetRequiredService<CaseEditLeases>()
             .ClaimAsync(new(caseId, version, admin, $"src-addr-lease:{caseId:N}"), CancellationToken.None);
-        using var client = IntakeWebDriver.CreateClient(factory);
         var htmlWithNotice = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}");
         var decodedWithNotice = WebUtility.HtmlDecode(htmlWithNotice);
         Assert.Contains(
