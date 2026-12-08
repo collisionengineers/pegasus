@@ -81,18 +81,6 @@ internal static class WorkMileageWriter
             return false;
         }
 
-        var currentVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(fields);
-        if (reconsiderCandidateId is null && !treatAsUnsent
-            && offer.Value is { } offeredValue && offer.Unit is { } offeredUnit
-            && currentVehicle.Mileage == offeredValue
-            && CaseOdometer.TryParseUnit(
-                CaseOdometer.UnitOf(currentVehicle.Mileage, currentVehicle.MileageUnit), out var currentUnit)
-            && CaseOdometer.TryParseUnit(FormatUnit(offeredUnit), out var offeredCanonicalUnit)
-            && currentUnit == offeredCanonicalUnit)
-        {
-            return false;
-        }
-
         var registration = EfVehicleWorkflowStore.CurrentRegistration(
             fields.Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration)
                 .Select(item => (item.ValueKind, item.Value)));

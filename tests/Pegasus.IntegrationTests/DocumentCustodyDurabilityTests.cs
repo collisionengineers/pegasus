@@ -838,9 +838,11 @@ public sealed class DocumentCustodyDurabilityTests
         await using var verification = await database.CreateContextAsync();
         Assert.Equal("Confirmed", await verification.Set<CaseReportGenerationEntity>()
             .Where(item => item.Id == generationId).Select(item => item.State).SingleAsync());
-        Assert.Equal("Miles", await verification.CaseDataFields
+        Assert.Equal("miles", await verification.CaseDataFields
             .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileageUnit)
             .Select(item => item.Value).SingleAsync());
+        Assert.True(await verification.WorkMileageCandidates.AnyAsync(item => item.WorkId == caseId
+            && item.SourceIdentity == candidate.VersionId.ToString("D")));
     }
 
     /// <summary>

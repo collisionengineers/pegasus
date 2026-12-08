@@ -55,7 +55,10 @@ public sealed class EfDashboardMileageCandidateSink(
             offer = await InferUnitAsync(context, caseId.Value, registration, offer, cancellationToken);
         var mileageBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileage);
         var unitBefore = CaseDataFieldValues.Accepted(snapshot.Fields, CaseDataFieldNames.VehicleMileageUnit);
+        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields);
         var changed = await WorkMileageWriter.OfferAsync(context, caseId.Value, workId, snapshot.Fields, offer, cancellationToken);
+        var freshness = CaseReportFreshness.ClassifyVehicle(
+            beforeVehicle, EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields));
         if (changed)
         {
             var beforeVersion = workflow.Version;
@@ -71,8 +74,11 @@ public sealed class EfDashboardMileageCandidateSink(
                 }), "dashboard-mileage/v1", now);
             context.CaseWorkflowEvents.Local.Single(item => item.CaseId == caseId && item.OperationKey == operationKey)
                 .ResultJson = JsonSerializer.Serialize(new { Facts = AffectedFields });
-            await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, caseId.Value, workId,
-                CaseReportStaleReasons.AssessmentFactsChanged, now, cancellationToken);
+            if (freshness.IsStale)
+            {
+                await EfCaseReportGenerationStore.MarkWorkStaleAsync(context, caseId.Value, workId,
+                    freshness.ReasonCode!, now, cancellationToken);
+            }
             if (workId == caseId)
             {
                 CaseInstructionCompleteness.CompleteIfPresent(snapshot);
