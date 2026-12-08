@@ -209,20 +209,20 @@ public sealed class LinkAndFileReadyMediaTests
         Assert.Empty(h.Add.Commands);
     }
 
-    private sealed class Harness(long versionAfterFirstWrite, Exception? claimRefusal = null)
+    private sealed class Harness
     {
         public RecordingStore Store { get; } = new();
-        public Dictionary<Guid, Held> Messages { get; } = new();
-        public FakeLinks Links { get; }
+        public FakeLinks Links { get; } = new();
         public FakeAdd Add { get; } = new();
-        public FakeWorkflows Workflows { get; } = new(versionAfterFirstWrite);
-        public ScriptedCaseLeases Leases { get; } = new() { ClaimRefusal = claimRefusal };
-
+        public Dictionary<Guid, Held> Messages => Links.Messages;
+        public FakeWorkflows Workflows { get; }
+        public ScriptedCaseLeases Leases { get; }
         public LinkWhatsAppMessagesAndFileReadyMedia UseCase { get; }
 
-        public Harness()
+        public Harness(long versionAfterFirstWrite, Exception? claimRefusal = null)
         {
-            Links = new FakeLinks(Messages);
+            Workflows = new FakeWorkflows(versionAfterFirstWrite);
+            Leases = new ScriptedCaseLeases { ClaimRefusal = claimRefusal };
             var time = new FixedTime(At);
             UseCase = new LinkWhatsAppMessagesAndFileReadyMedia(
                 new LinkWhatsAppMessagesToCase(Store, time),
@@ -236,7 +236,7 @@ public sealed class LinkAndFileReadyMediaTests
         {
             var held = new Held(new WhatsAppLinkedMessage(
                 Guid.NewGuid(), messageId, At, "chat", blobKey, "file", mimeType, false, null, null, null));
-            Messages[messageId] = held;
+            Links.Messages[messageId] = held;
             return held;
         }
     }
@@ -246,10 +246,12 @@ public sealed class LinkAndFileReadyMediaTests
         public WhatsAppLinkedMessage Message { get; set; } = message;
     }
 
-    private sealed class FakeLinks(Dictionary<Guid, Held> messages) : IWhatsAppCaseActionLinks
+    private sealed class FakeLinks : IWhatsAppCaseActionLinks
     {
+        public Dictionary<Guid, Held> Messages { get; } = [];
+
         public Task<WhatsAppLinkedMessage?> ReadAsync(Guid caseId, Guid messageId, CancellationToken cancellationToken) =>
-            Task.FromResult(messages.TryGetValue(messageId, out var held) ? held.Message : null);
+            Task.FromResult(Messages.TryGetValue(messageId, out var held) ? held.Message : null);
 
         public List<string> FiledKeys { get; } = [];
 
@@ -257,7 +259,7 @@ public sealed class LinkAndFileReadyMediaTests
             ActionActor actor, Guid caseId, Guid messageId, Guid documentOccurrenceId, string operationKey,
             DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
-            messages[messageId].Message = messages[messageId].Message with { PromotedCaseDocumentId = documentOccurrenceId };
+            Messages[messageId].Message = Messages[messageId].Message with { PromotedCaseDocumentId = documentOccurrenceId };
             FiledKeys.Add(operationKey);
             return Task.CompletedTask;
         }
@@ -350,9 +352,11 @@ public sealed class LinkAndFileReadyMediaTests
             // The store replays a key it has linked under before: nothing new, every message already on the Case.
             var replay = Links.Any(link => link.OperationKey == request.OperationKey);
             Links.Add(request);
-            return Task.FromResult(replay
-                ? new WhatsAppLinkMessagesResult(0, request.MessageIds.Count)
-                : new WhatsAppLinkMessagesResult(request.MessageIds.Count, 0));
+            var outcome = replay ? WhatsAppLinkMessageOutcome.AlreadyLinked : WhatsAppLinkMessageOutcome.Linked;
+            return Task.FromResult(new WhatsAppLinkMessagesResult(
+                replay ? 0 : request.MessageIds.Count,
+                replay ? request.MessageIds.Count : 0,
+                request.MessageIds.Select(id => new WhatsAppLinkMessageResult(id, outcome)).ToList()));
         }
 
         public Task<WhatsAppUnlinkResult> UnlinkAsync(
