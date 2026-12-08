@@ -1123,6 +1123,48 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal(["XY34ZZZ"], source.RegistrationMessages[1].Registrations.ToArray());
     }
 
+    /// <summary>
+    /// A burst published but not yet marked is read through the first message
+    /// the token names by its id; a first message revoked, or never kept, names
+    /// no chat.
+    /// </summary>
+    [Fact]
+    public async Task ASourceIsReadThroughTheFirstMessageOfAnUnmarkedBurstAndNotThroughARevokedOne()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Message("u1", ContactChat, At, null) with { SenderDisplayName = "Sam", MessageType = "image" },
+            Message("u2", OtherChat, At, null) with { SenderDisplayName = "Pat", MessageType = "image" });
+        var first = await MessageIdAsync(database, "u1");
+        var revoked = await MessageIdAsync(database, "u2");
+        await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = '{At.AddMinutes(1):O}' WHERE Id = '{revoked:D}'");
+        await using (var context = await database.CreateContextAsync())
+        {
+            var qdos = await SeededPrincipals.QdosAsync(context);
+            await ConfirmChatAsync(database, ContactChat, qdos.OrganizationId, WhatsAppLinkStates.Confirmed);
+            await ConfirmChatAsync(database, OtherChat, qdos.OrganizationId, WhatsAppLinkStates.Confirmed);
+        }
+
+        var reads = new EfImageIntakeSourceReads(Factory(database));
+
+        // Published but not yet marked: every member token names the same first
+        // message by its id, so the chat and the sender are read without a mark.
+        var unmarked = await reads.ReadAsync(
+            [WhatsAppBurstIntake.GroupToken(first), WhatsAppBurstIntake.MemberToken(first, 1)], CancellationToken.None);
+        Assert.NotNull(unmarked);
+        Assert.Equal("A garage", unmarked.ChatName);
+        Assert.Equal(["Sam"], unmarked.Senders.ToArray());
+        Assert.Equal("QDOS", Assert.Single(unmarked.SuggestedPrincipals).Code);
+        Assert.Equal(
+            0,
+            await database.ScalarAsync<int>("SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE MediaBurstKey IS NOT NULL"));
+
+        // A first message revoked names no chat; neither does a token whose first message never existed.
+        Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(revoked)], CancellationToken.None));
+        Assert.Null(await reads.ReadAsync([WhatsAppBurstIntake.GroupToken(Guid.NewGuid())], CancellationToken.None));
+    }
+
     private static Task MarkTokenAsync(LocalDbTestDatabase database, string providerMessageId, string token) =>
         database.ExecuteAsync(
             $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{token}' WHERE ProviderMessageId = N'{providerMessageId}'");

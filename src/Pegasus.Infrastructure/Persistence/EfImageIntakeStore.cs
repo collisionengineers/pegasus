@@ -10,14 +10,14 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Triage;
+using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
 public sealed class EfImageIntakeStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider? timeProvider = null,
-    IIntakeStoreClock? storeClock = null) : IImageIntakeStore
+    TimeProvider? timeProvider = null) : IImageIntakeStore
 {
     public async Task<ImageIntakeOperationReplay?> ProbeRegisterReplayAsync(
         RegisterImageIntakeRequest request,
@@ -1193,15 +1193,11 @@ public sealed class EfImageIntakeStore(
             context, associations, rows.Select(row => row.OriginReceiptId), cancellationToken);
         var targeted = new List<(ImageIntakeSummary Intake, Guid Target, Guid? AutomaticTarget, bool StaffDecision)>();
         // A WhatsApp record with no known Principal whose unscoped match is a
-        // tie still reaches the pairing pass: the chat its photographs came
-        // from may name a Principal that settles it there, so it is not
-        // dropped here for having no target yet. The timer retries it only
-        // within the intake escape window of its registration; beyond that
-        // the record stays unassigned for staff like any other tie. The
-        // window is judged on the store's clock, read once when a record
-        // could be listed by it.
-        var awaitingScope = new List<ImageIntakeSummary>();
-        DateTimeOffset? withinWindowFrom = null;
+        // tie still reaches the pairing pass when its chat names a Principal
+        // that can settle it there; one whose chat names none could only stay
+        // a tie, so it is left for staff and takes no slot from the records a
+        // pass can resolve.
+        var tiedWhatsApp = new List<ImageIntakeSummary>();
         foreach (var intake in rows)
         {
             var matches = eligible.Where(candidate => VrmRegistrationMatching.IsMatch(
@@ -1215,10 +1211,9 @@ public sealed class EfImageIntakeStore(
                 && intake.AssociatedCaseId is null
                 && intake.Source == IntakeSourceChannel.WhatsApp
                 && matches.Length > 0
-                && (caseId is null || matches.Any(candidate => candidate.CaseId == caseId))
-                && intake.RegisteredAtUtc > (withinWindowFrom ??= await WithinWindowFromAsync(cancellationToken)))
+                && (caseId is null || matches.Any(candidate => candidate.CaseId == caseId)))
             {
-                awaitingScope.Add(intake);
+                tiedWhatsApp.Add(intake);
             }
             var staffDecision = false;
             if (intake.AssociatedCaseId is { } linkedCaseId)
@@ -1242,6 +1237,9 @@ public sealed class EfImageIntakeStore(
                 targeted.Add((intake, target, automaticTarget?.CaseId, staffDecision));
             }
         }
+        var awaitingScope = tiedWhatsApp.Count == 0
+            ? []
+            : await WhoseChatNamesAPrincipalAsync(context, tiedWhatsApp, cancellationToken);
         if (targeted.Count == 0 && awaitingScope.Count == 0)
         {
             return [];
@@ -1308,14 +1306,43 @@ public sealed class EfImageIntakeStore(
     }
 
     /// <summary>
-    /// The earliest registration time whose intake escape window is still
-    /// open, on the store's clock; the dawn of time where no store clock is
-    /// composed, so no record is left out by age.
+    /// Of the WhatsApp records awaiting their chat's Principal, those whose
+    /// chat is confirmed to an active Principal contact: the pass can record
+    /// that Principal and settle them. The chat is resolved as the record's
+    /// source is read, through the member token a kept message carries or
+    /// through the first message the token names (<see cref="EfImageSourceResolution"/>).
     /// </summary>
-    private async Task<DateTimeOffset> WithinWindowFromAsync(CancellationToken cancellationToken) =>
-        storeClock is null
-            ? DateTimeOffset.MinValue
-            : IntakeEscapeWindow.LatestClosedStart(await storeClock.GetUtcNowAsync(cancellationToken));
+    private static async Task<ImageIntakeSummary[]> WhoseChatNamesAPrincipalAsync(
+        PegasusDbContext context,
+        IReadOnlyList<ImageIntakeSummary> candidates,
+        CancellationToken cancellationToken)
+    {
+        var tokens = candidates
+            .Select(intake => intake.Origin.SourceIdentity.ExternalReceiptToken)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var resolved = await EfImageSourceResolution.ResolveAsync(context, tokens, cancellationToken);
+        var chatIds = resolved.Select(message => message.ChatId).Distinct().ToArray();
+        if (chatIds.Length == 0)
+        {
+            return [];
+        }
+
+        var principaledChats = await (
+                from link in context.Set<WhatsAppChatContactLinkEntity>().AsNoTracking()
+                join organization in context.Organizations.AsNoTracking() on link.OrganizationId equals organization.Id
+                where chatIds.Contains(link.ChatId)
+                    && link.State == WhatsAppLinkStates.Confirmed
+                    && organization.Active
+                    && organization.Role == "principal"
+                select link.ChatId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var settledChats = principaledChats.ToHashSet();
+        return [.. candidates.Where(intake =>
+            EfImageSourceResolution.ChatOf(resolved, intake.Origin.SourceIdentity.ExternalReceiptToken) is { } chat
+            && settledChats.Contains(chat))];
+    }
 
     /// <summary>
     /// Adds the manual associations of the receipts not already in

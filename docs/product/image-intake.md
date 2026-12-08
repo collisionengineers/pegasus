@@ -308,18 +308,17 @@ Instruction-initiated Case".
   and a chat confirmed to a Claim Source or Repairer, records nothing: the
   record's page lists the Principals suggested and staff or the Automation
   choose ([whatsapp](whatsapp.md#where-it-appears)). The system acts without
-  the record's edit lease, as a merge does. A burst is published before its
-  messages are marked with the token the receipt names them by, and the chat
-  is read through that mark: while no kept message carries the token, the
-  pass waits and never pairs without the chat's Principal, so a chat
-  confirmed to one Principal never pairs into another Principal's Case, and a
-  burst whose message was revoked or pruned before its mark never pairs at
-  all. Where two Principals' Cases share the record's plate, the timer lists
-  it for the pass only within the intake escape window of its registration,
-  because the chat's Principal is what settles it there; beyond the window
-  such a record stays unassigned for staff, like any record automation leaves
-  undecided. A record from an identified chat with no known Principal pairs
-  as before, without a scope.
+  the record's edit lease, as a merge does. The chat is read from the first
+  message the record's token names, so a chat confirmed to one Principal is
+  known before any candidate is counted, whether or not the running sweep has
+  marked the burst; with only another Principal's Case carrying the plate,
+  nothing merges. A token whose first message is gone or revoked names no
+  chat, and the record pairs as an unlinked chat would. Where two Principals'
+  Cases share the plate, the timer lists the record for the pass only while
+  its chat is confirmed to a Principal contact, since that is what can settle
+  it; a record whose chat names no Principal stays unassigned for staff. A
+  record from an identified chat with no known Principal pairs as before,
+  without a scope.
 - Staff with the casework right may correct the registration of a record
   Awaiting instruction while editing it. The correction is a named history
   event that states the old and the new registration, the Image reference
