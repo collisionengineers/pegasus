@@ -59,7 +59,7 @@ internal sealed class EfWhatsAppStore(
         var identities = LastWins(batch.Identities, item => item.LidJid!);
         var chatInputs = LastWins(batch.Chats, item => item.ChatJid!);
         var rosters = LastWins(batch.Participants, item => item.GroupChatJid!);
-        var messageInputs = LastWins(batch.Messages, item => item.ProviderMessageId!);
+        var messageInputs = (batch.Messages ?? []).ToList();
         var receiptInputs = (batch.Receipts ?? [])
             .GroupBy(item => (item.ProviderMessageId, item.ReceiverJid))
             .Select(group => group.Last())
@@ -142,7 +142,7 @@ internal sealed class EfWhatsAppStore(
             ApplyMessage(message, input, ownNumbers);
         }
 
-        var retainedMessageIds = messageInputs.Select(item => messages[item.ProviderMessageId!].Id).ToList();
+        var retainedMessageIds = messageInputs.Select(item => messages[item.ProviderMessageId!].Id).Distinct().ToList();
         var observations = await context.Set<WhatsAppMessageReaderObservationEntity>()
             .Where(item => item.ReaderId == readerId && retainedMessageIds.Contains(item.MessageId))
             .ToDictionaryAsync(item => item.MessageId, cancellationToken);
@@ -217,11 +217,11 @@ internal sealed class EfWhatsAppStore(
                 context.Set<WhatsAppIdentityMappingEntity>().Add(identity);
             }
 
-            identity.PhoneJid = WhatsAppIngestPolicy.Clip(input.PhoneJid, WhatsAppIngestPolicy.JidLength);
-            identity.NormalizedUkPhone = WhatsAppIngestPolicy.Clip(input.NormalizedUkPhone, WhatsAppIngestPolicy.PhoneLength);
-            identity.DisplayName = WhatsAppIngestPolicy.Clip(input.DisplayName, WhatsAppIngestPolicy.DisplayNameLength);
-            identity.PushName = WhatsAppIngestPolicy.Clip(input.PushName, WhatsAppIngestPolicy.DisplayNameLength);
-            identity.VerifiedBusinessName = WhatsAppIngestPolicy.Clip(input.VerifiedBusinessName, WhatsAppIngestPolicy.DisplayNameLength);
+            identity.PhoneJid = WhatsAppIngestPolicy.Clip(input.PhoneJid, WhatsAppIngestPolicy.JidLength) ?? identity.PhoneJid;
+            identity.NormalizedUkPhone = WhatsAppIngestPolicy.Clip(input.NormalizedUkPhone, WhatsAppIngestPolicy.PhoneLength) ?? identity.NormalizedUkPhone;
+            identity.DisplayName = WhatsAppIngestPolicy.Clip(input.DisplayName, WhatsAppIngestPolicy.DisplayNameLength) ?? identity.DisplayName;
+            identity.PushName = WhatsAppIngestPolicy.Clip(input.PushName, WhatsAppIngestPolicy.DisplayNameLength) ?? identity.PushName;
+            identity.VerifiedBusinessName = WhatsAppIngestPolicy.Clip(input.VerifiedBusinessName, WhatsAppIngestPolicy.DisplayNameLength) ?? identity.VerifiedBusinessName;
             identity.IsAddressBookContact = input.IsAddressBookContact;
             identity.UpdatedAtUtc = nowUtc;
         }
@@ -237,10 +237,10 @@ internal sealed class EfWhatsAppStore(
             ?? WhatsAppIngestPolicy.Clip(input.GroupSubject, WhatsAppIngestPolicy.DisplayNameLength)
             ?? chat.DisplayName;
         chat.IsGroup = input.IsGroup;
-        chat.CounterpartyPhoneNormalized = WhatsAppIngestPolicy.Clip(input.CounterpartyPhoneNormalized, WhatsAppIngestPolicy.PhoneLength);
-        chat.GroupDescription = WhatsAppIngestPolicy.Clip(input.GroupDescription, WhatsAppIngestPolicy.GroupDescriptionLength);
-        chat.GroupOwnerJid = WhatsAppIngestPolicy.Clip(input.GroupOwnerJid, WhatsAppIngestPolicy.JidLength);
-        chat.MemberCount = input.MemberCount;
+        chat.CounterpartyPhoneNormalized = WhatsAppIngestPolicy.Clip(input.CounterpartyPhoneNormalized, WhatsAppIngestPolicy.PhoneLength) ?? chat.CounterpartyPhoneNormalized;
+        chat.GroupDescription = WhatsAppIngestPolicy.Clip(input.GroupDescription, WhatsAppIngestPolicy.GroupDescriptionLength) ?? chat.GroupDescription;
+        chat.GroupOwnerJid = WhatsAppIngestPolicy.Clip(input.GroupOwnerJid, WhatsAppIngestPolicy.JidLength) ?? chat.GroupOwnerJid;
+        chat.MemberCount = input.MemberCount ?? chat.MemberCount;
         chat.IsAnnounceOnly = input.IsAnnounceOnly;
         chat.LastActivityUtc = input.LastActivityUtc ?? chat.LastActivityUtc;
         chat.UnreadCount = input.UnreadCount;
@@ -272,8 +272,8 @@ internal sealed class EfWhatsAppStore(
                 context.Set<WhatsAppGroupParticipantEntity>().Add(participant);
             }
 
-            participant.DisplayName = WhatsAppIngestPolicy.Clip(input.DisplayName, WhatsAppIngestPolicy.DisplayNameLength);
-            participant.PhoneNormalized = WhatsAppIngestPolicy.Clip(input.PhoneNormalized, WhatsAppIngestPolicy.PhoneLength);
+            participant.DisplayName = WhatsAppIngestPolicy.Clip(input.DisplayName, WhatsAppIngestPolicy.DisplayNameLength) ?? participant.DisplayName;
+            participant.PhoneNormalized = WhatsAppIngestPolicy.Clip(input.PhoneNormalized, WhatsAppIngestPolicy.PhoneLength) ?? participant.PhoneNormalized;
             participant.IsAdmin = input.IsAdmin;
             participant.IsSuperAdmin = input.IsSuperAdmin;
         }
@@ -297,16 +297,16 @@ internal sealed class EfWhatsAppStore(
         WhatsAppMessageInput input,
         WhatsAppOwnNumbers ownNumbers)
     {
-        message.RowId = input.RowId;
+        message.RowId = input.RowId ?? message.RowId;
         message.FromMe = input.FromMe;
-        message.IsCollisionEngineersSender = ownNumbers.IsCollisionEngineers(input.FromMe, input.SenderPhoneNormalized);
-        message.AuthorJid = WhatsAppIngestPolicy.Clip(input.AuthorJid, WhatsAppIngestPolicy.JidLength);
-        message.SenderDisplayName = WhatsAppIngestPolicy.Clip(input.SenderDisplayName, WhatsAppIngestPolicy.DisplayNameLength);
-        message.SenderPhoneNormalized = WhatsAppIngestPolicy.Clip(input.SenderPhoneNormalized, WhatsAppIngestPolicy.PhoneLength);
+        message.AuthorJid = WhatsAppIngestPolicy.Clip(input.AuthorJid, WhatsAppIngestPolicy.JidLength) ?? message.AuthorJid;
+        message.SenderDisplayName = WhatsAppIngestPolicy.Clip(input.SenderDisplayName, WhatsAppIngestPolicy.DisplayNameLength) ?? message.SenderDisplayName;
+        message.SenderPhoneNormalized = WhatsAppIngestPolicy.Clip(input.SenderPhoneNormalized, WhatsAppIngestPolicy.PhoneLength) ?? message.SenderPhoneNormalized;
+        message.IsCollisionEngineersSender = ownNumbers.IsCollisionEngineers(input.FromMe, message.SenderPhoneNormalized);
         message.TimestampUtc = input.TimestampUtc;
         message.MessageType = WhatsAppIngestPolicy.Clip(input.MessageType, WhatsAppIngestPolicy.MessageTypeLength) ?? message.MessageType;
-        message.Subtype = WhatsAppIngestPolicy.Clip(input.Subtype, WhatsAppIngestPolicy.SubtypeLength);
-        message.AckStatus = input.AckStatus;
+        message.Subtype = WhatsAppIngestPolicy.Clip(input.Subtype, WhatsAppIngestPolicy.SubtypeLength) ?? message.Subtype;
+        message.AckStatus = input.AckStatus ?? message.AckStatus;
         message.IsUnreadInChat = input.IsUnreadInChat;
         // A revocation still removes the message's visible content. Otherwise,
         // an edit with evidence of a later time wins over an older or unversioned snapshot.
@@ -317,13 +317,13 @@ internal sealed class EfWhatsAppStore(
                         && incomingEdit > message.LatestEditTimestampUtc)));
         if (applyContent)
         {
-            message.Body = input.Body;
-            message.Caption = input.Caption;
+            message.Body = input.RevokedAtUtc is null ? input.Body ?? message.Body : null;
+            message.Caption = input.RevokedAtUtc is null ? input.Caption ?? message.Caption : null;
         }
-        message.FileName = WhatsAppIngestPolicy.Clip(input.FileName, WhatsAppIngestPolicy.FileNameLength);
-        message.MimeType = WhatsAppIngestPolicy.Clip(input.MimeType, WhatsAppIngestPolicy.MimeTypeLength);
-        message.FileSize = input.FileSize;
-        message.FileHash = WhatsAppIngestPolicy.Clip(input.FileHash, WhatsAppIngestPolicy.FileHashLength);
+        message.FileName = WhatsAppIngestPolicy.Clip(input.FileName, WhatsAppIngestPolicy.FileNameLength) ?? message.FileName;
+        message.MimeType = WhatsAppIngestPolicy.Clip(input.MimeType, WhatsAppIngestPolicy.MimeTypeLength) ?? message.MimeType;
+        message.FileSize = input.FileSize ?? message.FileSize;
+        message.FileHash = WhatsAppIngestPolicy.Clip(input.FileHash, WhatsAppIngestPolicy.FileHashLength) ?? message.FileHash;
         message.IsMediaLocallyCachedOnHost = input.IsMediaLocallyCached || message.IsMediaLocallyCachedOnHost;
         // Set only when it differs, so the same batch sent again changes nothing.
         if (WhatsAppIngestPolicy.Thumbnail(input.InlineThumbnailBase64) is { } thumbnail
@@ -341,10 +341,10 @@ internal sealed class EfWhatsAppStore(
 
         message.PollName = WhatsAppIngestPolicy.Clip(input.PollName, WhatsAppIngestPolicy.DisplayNameLength) ?? message.PollName;
         message.EventName = WhatsAppIngestPolicy.Clip(input.EventName, WhatsAppIngestPolicy.DisplayNameLength) ?? message.EventName;
-        message.ParentAlbumMessageKey = WhatsAppIngestPolicy.Clip(input.ParentAlbumMessageKey, WhatsAppIngestPolicy.AlbumKeyLength);
-        message.QuotedStanzaId = WhatsAppIngestPolicy.Clip(input.QuotedStanzaId, WhatsAppIngestPolicy.ProviderMessageIdLength);
-        message.QuotedParticipantJid = WhatsAppIngestPolicy.Clip(input.QuotedParticipantJid, WhatsAppIngestPolicy.JidLength);
-        message.QuotedBody = WhatsAppIngestPolicy.Clip(input.QuotedBody, WhatsAppIngestPolicy.QuotedBodyLength);
+        message.ParentAlbumMessageKey = WhatsAppIngestPolicy.Clip(input.ParentAlbumMessageKey, WhatsAppIngestPolicy.AlbumKeyLength) ?? message.ParentAlbumMessageKey;
+        message.QuotedStanzaId = WhatsAppIngestPolicy.Clip(input.QuotedStanzaId, WhatsAppIngestPolicy.ProviderMessageIdLength) ?? message.QuotedStanzaId;
+        message.QuotedParticipantJid = WhatsAppIngestPolicy.Clip(input.QuotedParticipantJid, WhatsAppIngestPolicy.JidLength) ?? message.QuotedParticipantJid;
+        message.QuotedBody = WhatsAppIngestPolicy.Clip(input.QuotedBody, WhatsAppIngestPolicy.QuotedBodyLength) ?? message.QuotedBody;
         // A list the reader leaves out (null) is one it does not know in this
         // batch, so the stored one stays; a list it sends, empty or not, replaces it.
         if (input.FreshRegistrations is not null)

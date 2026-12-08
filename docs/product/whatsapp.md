@@ -66,7 +66,11 @@ minute from one address.
   messages, receipts, and which files the office PC has cached. A message
   that already exists is updated, never stored twice; an edit, a reaction, a
   delivery state or a revocation changes the stored message, and a revocation
-  or an edit time is never cleared by a later batch; reactions and
+  or an edit time is never cleared by a later batch. A timestamped edit takes
+  precedence over an unversioned one, and a later edit time takes precedence
+  over an earlier one. A reader's missing value leaves a known value in place;
+  a later non-null value replaces it, and a revocation removes message content.
+  Reactions and
   registrations a batch leaves out stay as stored, and a list sent empty
   clears them; a small JPEG, a place, a poll's or an event's name or a
   recipient's name a batch leaves out stays as stored. A small JPEG over 16 KiB,

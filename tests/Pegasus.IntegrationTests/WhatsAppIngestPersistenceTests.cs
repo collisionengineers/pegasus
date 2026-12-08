@@ -104,6 +104,13 @@ public sealed class WhatsAppIngestPersistenceTests
         Assert.Equal(3, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMediaReaderObservations"));
         Assert.Equal(40L, await database.ScalarAsync<long>("SELECT SUM(PutBytes) FROM WhatsAppMediaReaderObservations"));
         Assert.Equal(4L, await database.ScalarAsync<long>("SELECT SUM(PutCount) FROM WhatsAppMediaReaderObservations"));
+        var comparison = new EfWhatsAppReaderComparison(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options));
+        var report = await comparison.ReadAsync(At.AddSeconds(-1), At.AddMinutes(1),
+            ["first", "second", "third"], CancellationToken.None);
+        Assert.All(report.Readers, reader => Assert.Equal(1, reader.SharedMedia));
+        Assert.Equal(20, report.Readers[0].RetainedMediaPutBytes);
+        Assert.Equal(1d, report.Readers[1].MeanMediaFirstReceiptLagSeconds);
     }
 
     [Fact]
@@ -251,7 +258,11 @@ public sealed class WhatsAppIngestPersistenceTests
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var store = StoreOf(database);
         await store.ApplyBatchAsync("default",
-            Batch(messages: [Message("edit-order", GroupJid, body: "latest", editedAt: At.AddMinutes(3))]),
+            Batch(messages:
+            [
+                Message("edit-order", GroupJid, body: "latest", editedAt: At.AddMinutes(3)),
+                Message("edit-order", GroupJid, body: "older in batch", editedAt: At.AddMinutes(2))
+            ]),
             OwnNumbers, At, CancellationToken.None);
         await store.ApplyBatchAsync("default",
             Batch(messages: [Message("edit-order", GroupJid, body: "older", editedAt: At.AddMinutes(2))]),
@@ -264,6 +275,28 @@ public sealed class WhatsAppIngestPersistenceTests
         var message = await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking().SingleAsync();
         Assert.Equal("latest", message.Body);
         Assert.Equal(At.AddMinutes(3), message.LatestEditTimestampUtc);
+    }
+
+    [Fact]
+    public async Task ASparseReaderSnapshotKeepsKnownMediaAndSenderDetails()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var rich = Message("sparse", GroupJid, body: "known", type: "image", fileHash: "hash") with
+        {
+            MimeType = "image/jpeg", FileSize = 12, SenderDisplayName = "Sender", QuotedStanzaId = "quoted"
+        };
+        await store.ApplyBatchAsync("first", Batch(messages: [rich]), OwnNumbers, At, CancellationToken.None);
+        await store.ApplyBatchAsync("second", Batch(messages: [Message("sparse", GroupJid, body: null, type: "image")]),
+            OwnNumbers, At.AddSeconds(1), CancellationToken.None);
+        await using var context = await database.CreateContextAsync();
+        var kept = await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking().SingleAsync();
+        Assert.Equal("known", kept.Body);
+        Assert.Equal("hash", kept.FileHash);
+        Assert.Equal("image/jpeg", kept.MimeType);
+        Assert.Equal(12, kept.FileSize);
+        Assert.Equal("Sender", kept.SenderDisplayName);
+        Assert.Equal("quoted", kept.QuotedStanzaId);
     }
 
     [Fact]

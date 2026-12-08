@@ -6,6 +6,9 @@ public sealed record WhatsAppReaderComparisonRow(
     int OnlyReaderMessages,
     int SharedMessages,
     double? MeanFirstReceiptLagSeconds,
+    int OnlyReaderMedia,
+    int SharedMedia,
+    double? MeanMediaFirstReceiptLagSeconds,
     long RetainedMediaPutCount,
     long RetainedMediaPutBytes);
 
