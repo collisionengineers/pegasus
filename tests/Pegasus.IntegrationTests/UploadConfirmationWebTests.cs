@@ -2026,12 +2026,14 @@ public sealed class UploadConfirmationWebTests
         Assert.Contains(OperatorLabels.Upload.StateFailed, attachedPage, StringComparison.Ordinal);
 
         // Group 2: one completed image, one terminally failed member -> Discard closes the whole group.
+        // Distinct bytes from Group 1 so duplicate-upload settlement does not discard it against caseId.
         var form2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        byte[] png2 = [.. png, 2];
         var upload2 = await IntakeWebDriver.PostUploadManyAsync(
             client,
             form2.AntiforgeryToken,
             form2.ExternalReceiptToken,
-            [("keep.png", "image/png", png), ("broken.png", "image/png", png)]);
+            [("keep.png", "image/png", png2), ("broken.png", "image/png", png2)]);
         var groupId2 = Guid.Parse(upload2.Location!.OriginalString.Split('/').Last());
         await IntakeWebDriver.ProcessQueuedAsync(factory, upload2);
         Guid discardReceiptId;
@@ -2071,11 +2073,12 @@ public sealed class UploadConfirmationWebTests
 
         // Group 3: one completed image + one failed sibling that ALREADY persisted a linked receipt -> blocked from Attach and Discard.
         var form3 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        byte[] png3 = [.. png, 3];
         var upload3 = await IntakeWebDriver.PostUploadManyAsync(
             client,
             form3.AntiforgeryToken,
             form3.ExternalReceiptToken,
-            [("open.png", "image/png", png), ("failed-linked.png", "image/png", png)]);
+            [("open.png", "image/png", png3), ("failed-linked.png", "image/png", png3)]);
         var groupId3 = Guid.Parse(upload3.Location!.OriginalString.Split('/').Last());
         await IntakeWebDriver.ProcessQueuedAsync(factory, upload3);
         Guid openReceiptId3;

@@ -728,6 +728,18 @@ public sealed class GroupedImageIntakeConcurrencyTests
             [("race-1.png", "image/png", photoOne), ("race-2.png", "image/png", photoTwo)]);
         var groupId = Guid.Parse(groupUpload.Location!.OriginalString.Split('/').Last());
 
+        // Move the bare group's staged work to Dispatched without processing it
+        // so the subsequent ProcessQueuedAsync calls for c1/c2 do not drain the
+        // older bare group first and register it as group_no_accepted_vrm.
+        await using (var dispatchScope = factory.Services.CreateAsyncScope())
+        {
+            var dispatcher = new DispatchPendingIntakeWork(
+                dispatchScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                dispatchScope.ServiceProvider.GetRequiredService<TimeProvider>());
+            _ = await dispatcher.ExecuteAsync(10, CancellationToken.None);
+        }
+
         // File both hashes onto the Case before the Unidentified write runs.
         var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
