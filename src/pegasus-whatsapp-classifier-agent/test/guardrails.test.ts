@@ -188,9 +188,20 @@ describe("guardrails", () => {
     assert.equal(checkMarkNoCasePolicy([preCutoverVrm], "PrePegasusCase").ok, true);
     assert.equal(checkMarkNoCasePolicy([preCutoverVrm], "NoCaseNeeded").ok, false);
 
-    // Non-vehicle chatter allows NoCaseNeeded.
+    // Non-vehicle chatter allows NoCaseNeeded — including when an OCR reading was Dismissed or non-Suggested.
     const chatter = makeMessage({ timestampUtc: "2026-12-05T10:00:00Z", body: "Morning!", registrations: [] });
     assert.equal(checkMarkNoCasePolicy([chatter], "NoCaseNeeded").ok, true);
+
+    const dismissedOcr = makeMessage({
+      timestampUtc: "2026-12-05T10:00:00Z",
+      body: null,
+      registrations: [],
+      plateReads: [
+        { registration: "AB12CDE", confidence: 0.4, outcome: "Suggested", disposition: "Dismissed" },
+        { registration: "XY99ZZZ", confidence: 0.2, outcome: "NoReadableResult", disposition: "Pending" },
+      ],
+    });
+    assert.equal(checkMarkNoCasePolicy([dismissedOcr], "NoCaseNeeded").ok, true);
   });
 
   it("refuses writes on windows containing cancellation wording or out-of-batch targets", () => {

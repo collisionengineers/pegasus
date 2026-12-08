@@ -242,7 +242,15 @@ export function isVehicleBearingMessage(
   if ((message.photoPlateRead?.registrations.length ?? 0) > 0) {
     return true;
   }
-  if (message.plateReads?.some((p) => p.registration !== null && p.registration.trim().length > 0)) {
+  if (
+    message.plateReads?.some(
+      (p) =>
+        p.outcome.trim().toLowerCase() === "suggested"
+        && p.disposition.trim().toLowerCase() !== "dismissed"
+        && p.registration !== null
+        && p.registration.trim().length > 0,
+    )
+  ) {
     return true;
   }
   if (message.pdfText && DatedUkVrmPattern.test(message.pdfText)) {

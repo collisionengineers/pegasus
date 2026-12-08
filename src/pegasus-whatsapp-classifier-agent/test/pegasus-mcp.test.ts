@@ -587,6 +587,58 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     const hits = await archiveFallbackClient.searchCases("XY21ABC", 10);
     assert.equal(hits.length, 1);
     assert.equal(hits[0]?.archived, true);
+
+    // Triage Case without explicit `archived` flag is never misclassified as archived (no case_get lookup).
+    const triageClient = new PegasusWhatsAppClient(
+      new FakeMcpInvoker((name) => {
+        if (name === "pegasus_case_search") {
+          return {
+            structuredContent: {
+              items: [
+                {
+                  caseId: "10000000-0000-4000-8000-000000000088",
+                  reference: "TRG26001",
+                  caseType: "Triage",
+                  principal: "SYN",
+                  state: "Open",
+                  registration: "TR26AGE",
+                },
+              ],
+              nextCursor: null,
+              limit: 10,
+              correlationId: "c3",
+            },
+          };
+        }
+        throw new Error(`Unexpected ${name} (must not call pegasus_case_get for Triage)`);
+      }),
+    );
+    const triageHits = await triageClient.searchCases("TR26AGE", 10);
+    assert.equal(triageHits.length, 1);
+    assert.equal(triageHits[0]?.archived, false);
+    assert.equal(triageHits[0]?.isTriage, true);
+
+    // Malformed plateReads entry fails closed with EvidenceUnavailableError (not raw TypeError).
+    const badPlateClient = new PegasusWhatsAppClient(
+      new FakeMcpInvoker((name) => {
+        if (name === "pegasus_whatsapp_message_window") {
+          return {
+            structuredContent: {
+              chatId,
+              chatName: "Shop",
+              targetMessageId: msgId,
+              messages: [{ message: serverMessageRow({ messageId: msgId, chatId }), receipts: [] }],
+              plateReads: { [msgId]: [{ registration: "AB12CDE", outcome: null, disposition: "Pending" }] },
+            },
+          };
+        }
+        if (name === "pegasus_whatsapp_chat_get") {
+          return { structuredContent: serverChatGetResult(chatId, "Shop", true, "Business") };
+        }
+        throw new Error(`Unexpected ${name}`);
+      }),
+    );
+    await assert.rejects(() => badPlateClient.getWindow(`wa:${msgId}`), EvidenceUnavailableError);
   });
 
   it("emits lossless keyset nextCursor when listEligibleWindows caps a server page at limit", async () => {

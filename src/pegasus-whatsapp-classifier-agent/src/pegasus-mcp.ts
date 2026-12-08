@@ -545,7 +545,10 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
             `pegasus_whatsapp_message_window returned non-array plateReads for message ${mid}.`,
           );
         }
-        plateReadsMap.set(mid.toLowerCase(), reads);
+        const validated = reads.map((entry, idx) =>
+          assertValidPlateRead(entry, `pegasus_whatsapp_message_window.plateReads[${mid}][${idx}]`),
+        );
+        plateReadsMap.set(mid.toLowerCase(), validated);
       }
     }
 
@@ -703,6 +706,8 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     let archived: boolean;
     if (typeof s.archived === "boolean") {
       archived = s.archived;
+    } else if (s.isTriage === true || s.caseType?.toLowerCase() === "triage") {
+      archived = false;
     } else if (Array.isArray(raw.recentHistory)) {
       archived = raw.recentHistory.some((h) => h.eventType === "case_archived");
     } else if (isNonTerminalState(s.state)) {
@@ -881,6 +886,10 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     if (typeof item.archived === "boolean") {
       return item.archived;
     }
+    // Triage Cases have no CaseWorkflow and cannot be archived (nor read via pegasus_case_get).
+    if (item.isTriage === true || item.caseType?.toLowerCase() === "triage") {
+      return false;
+    }
     if (isNonTerminalState(item.state)) {
       return false;
     }
@@ -921,10 +930,25 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       || typeof header.chat.chatId !== "string"
       || typeof header.chat.name !== "string"
       || typeof header.chat.isGroup !== "boolean"
+      || (header.chat.contacts !== undefined && header.chat.contacts !== null && !Array.isArray(header.chat.contacts))
     ) {
       throw new EvidenceUnavailableError(
         `pegasus_whatsapp_chat_get returned an invalid chat header for chat ${chatId}.`,
       );
+    }
+    for (const [idx, contact] of (header.chat.contacts ?? []).entries()) {
+      if (
+        typeof contact !== "object"
+        || contact === null
+        || typeof contact.organizationId !== "string"
+        || typeof contact.contactName !== "string"
+        || typeof contact.contactRole !== "string"
+        || typeof contact.state !== "string"
+      ) {
+        throw new EvidenceUnavailableError(
+          `pegasus_whatsapp_chat_get returned malformed contact[${idx}] for chat ${chatId}.`,
+        );
+      }
     }
 
     this.chatCache.set(chatId.toLowerCase(), header);
@@ -1025,7 +1049,34 @@ function assertValidMessageRow(raw: unknown, label: string): WireMessageRow {
   ) {
     throw new EvidenceUnavailableError(`${label} is missing required WhatsAppMessageRow fields.`);
   }
+  for (const arrayField of ["registrations", "quotedRegistrations", "cases", "endedLinks"] as const) {
+    const val = row[arrayField];
+    if (val !== undefined && val !== null && !Array.isArray(val)) {
+      throw new EvidenceUnavailableError(`${label}.${arrayField} must be an array when present.`);
+    }
+  }
   return raw as WireMessageRow;
+}
+
+function assertValidPlateRead(raw: unknown, label: string): WhatsAppPlateReadDetail {
+  if (typeof raw !== "object" || raw === null) {
+    throw new EvidenceUnavailableError(`${label} is not an object.`);
+  }
+  const entry = raw as Record<string, unknown>;
+  if (
+    (entry.registration !== null && entry.registration !== undefined && typeof entry.registration !== "string")
+    || (entry.confidence !== null && entry.confidence !== undefined && typeof entry.confidence !== "number")
+    || typeof entry.outcome !== "string"
+    || typeof entry.disposition !== "string"
+  ) {
+    throw new EvidenceUnavailableError(`${label} is missing valid WhatsAppPlateRead fields.`);
+  }
+  return {
+    registration: (entry.registration as string | null | undefined) ?? null,
+    confidence: (entry.confidence as number | null | undefined) ?? null,
+    outcome: entry.outcome,
+    disposition: entry.disposition,
+  };
 }
 
 function unwrapThreadMessage(raw: unknown, label: string): WireMessageRow {
