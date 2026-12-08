@@ -1,0 +1,362 @@
+using Pegasus.Core.Documents;
+using Pegasus.Core.Identity;
+using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Tests.Assessment;
+using Pegasus.Core.Tests.Lifecycle;
+using Pegasus.Core.Tests.Workflow;
+using Pegasus.Core.WhatsApp;
+using Pegasus.Core.Workflow;
+
+namespace Pegasus.Core.Tests.WhatsApp;
+
+/// <summary>
+/// Linking messages and filing each one's ready file in one action: what is
+/// filed, under which key and lease, and what a retry or a lost edit session
+/// reports.
+/// </summary>
+public sealed class LinkAndFileReadyMediaTests
+{
+    private static readonly Guid CaseId = new("00000000-0000-0000-0000-00000000000a");
+    private static readonly Guid Pdf = new("00000000-0000-0000-0000-0000000000101");
+    private static readonly Guid Photo = new("00000000-0000-0000-0000-0000000000102");
+    private static readonly Guid Uncollected = new("00000000-0000-0000-0000-0000000000103");
+    private static readonly Guid OffCase = new("00000000-0000-0000-0000-0000000000104");
+    private static readonly Guid FiledBefore = new("00000000-0000-0000-0000-0000000000105");
+    private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+    private static readonly byte[] Content = [1, 2, 3];
+    private const string Token = "lease-token-from-the-page";
+
+    private static ActionActor Staff() => ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+    [Fact]
+    public async Task ReadyFilesAreFiledOnceEachUnderStableKeysAndAStaffLeaseIsClaimedAgainBetweenTheWrites()
+    {
+        var h = new Harness(versionAfterFirstWrite: 8);
+        h.Hold(Pdf, "application/pdf", "blob-pdf");
+        h.Hold(Photo, "image/jpeg", "blob-photo");
+        h.Hold(Uncollected, "image/jpeg", null);
+
+        var result = await h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [Pdf, Photo, Uncollected], null, "link-file-1", 7, Token), CancellationToken.None);
+
+        Assert.Equal(3, result.Linked);
+        Assert.Equal(0, result.AlreadyLinked);
+        Assert.Equal(WhatsAppFilingStop.None, result.Stop);
+        Assert.Collection(
+            result.Files,
+            pdf =>
+            {
+                Assert.Equal(WhatsAppReadyFileState.Filed, pdf.State);
+                Assert.Equal(WhatsAppFileTarget.Document, pdf.Target);
+                Assert.NotNull(pdf.CaseDocumentId);
+            },
+            photo =>
+            {
+                Assert.Equal(WhatsAppReadyFileState.Filed, photo.State);
+                Assert.Equal(WhatsAppFileTarget.Image, photo.Target);
+                Assert.NotNull(photo.CaseDocumentId);
+            },
+            none =>
+            {
+                Assert.Equal(WhatsAppReadyFileState.NoReadyFile, none.State);
+                Assert.Null(none.Target);
+                Assert.Null(none.CaseDocumentId);
+            });
+
+        // Each filing's key is the message's own, within the sixty characters an action allows.
+        Assert.Equal(
+            [LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Pdf), LinkWhatsAppMessagesAndFileReadyMedia.FileOperationKey(Photo)],
+            h.Add.Commands.Select(command => command.OperationKey).ToArray());
+        Assert.All(h.Add.Commands, command => Assert.InRange(command.OperationKey.Length, 1, LinkWhatsAppMessagesToCase.MaximumOperationKeyLength));
+
+        // The first write carries the page's version and lease; the second the version read again and a lease claimed again.
+        Assert.Equal(7, h.Add.Commands[0].ExpectedCaseVersion);
+        Assert.Equal(Token, h.Add.Commands[0].EditLeaseToken);
+        Assert.Equal(1, h.Workflows.Reads);
+        Assert.Equal(8, h.Add.Commands[1].ExpectedCaseVersion);
+        Assert.Equal(ScriptedCaseLeases.Token, h.Add.Commands[1].EditLeaseToken);
+        var claim = Assert.Single(h.Leases.Claims);
+        Assert.Equal(CaseId, claim.CaseId);
+        Assert.Equal(8, claim.ExpectedVersion);
+    }
+
+    [Fact]
+    public async Task ARetryWithTheSameKeyAddsNothingAndReportsEachFileAsItStands()
+    {
+        var h = new Harness(versionAfterFirstWrite: 8);
+        h.Hold(Pdf, "application/pdf", "blob-pdf");
+        h.Hold(Photo, "image/jpeg", "blob-photo");
+        h.Hold(Uncollected, "image/jpeg", null);
+        var request = new WhatsAppLinkAndFileRequest(Staff(), CaseId, [Pdf, Photo, Uncollected], null, "link-file-1", 7, Token);
+        _ = await h.UseCase.ExecuteAsync(request, CancellationToken.None);
+        var filedDocument = h.Messages[Pdf].Message.PromotedCaseDocumentId;
+        Assert.NotNull(filedDocument);
+        h.Add.Commands.Clear();
+
+        var retry = await h.UseCase.ExecuteAsync(request, CancellationToken.None);
+
+        Assert.Equal(0, retry.Linked);
+        Assert.Equal(3, retry.AlreadyLinked);
+        Assert.Equal(WhatsAppFilingStop.None, retry.Stop);
+        Assert.Equal(
+            [WhatsAppReadyFileState.AlreadyFiled, WhatsAppReadyFileState.AlreadyFiled, WhatsAppReadyFileState.NoReadyFile],
+            retry.Files.Select(file => file.State).ToArray());
+        Assert.Equal(filedDocument, retry.Files[0].CaseDocumentId);
+        Assert.Empty(h.Add.Commands);
+        Assert.Empty(h.Leases.Claims);
+    }
+
+    [Fact]
+    public async Task WhenTheLeaseIsRefusedAtAWriteTheFilingsBeforeItStandAndTheRestAreNotTried()
+    {
+        var h = new Harness(versionAfterFirstWrite: 8);
+        h.Hold(Pdf, "application/pdf", "blob-pdf");
+        h.Hold(Photo, "image/jpeg", "blob-photo");
+        h.Hold(Uncollected, "image/jpeg", "blob-photo");
+        h.Add.Failures.Enqueue(new CaseEditLeaseExpiredException(CaseId, 8));
+
+        var result = await h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [Pdf, Photo, Uncollected], null, "link-file-2", 7, Token), CancellationToken.None);
+
+        Assert.Equal(3, result.Linked);
+        Assert.Equal(WhatsAppFilingStop.EditSessionEnded, result.Stop);
+        Assert.Equal(
+            [WhatsAppReadyFileState.Filed, WhatsAppReadyFileState.NotTried, WhatsAppReadyFileState.NotTried],
+            result.Files.Select(file => file.State).ToArray());
+        Assert.NotNull(h.Messages[Pdf].Message.PromotedCaseDocumentId);
+        Assert.Null(h.Messages[Photo].Message.PromotedCaseDocumentId);
+        // The refused write recorded no add: the one before it stands alone.
+        Assert.Single(h.Add.Commands);
+    }
+
+    [Fact]
+    public async Task WhenTheLeaseCannotBeClaimedAgainTheNextFileIsNotTried()
+    {
+        var h = new Harness(versionAfterFirstWrite: 8, claimRefusal: new CaseEditLeaseConflictException(CaseId, 8));
+        h.Hold(Pdf, "application/pdf", "blob-pdf");
+        h.Hold(Photo, "image/jpeg", "blob-photo");
+
+        var result = await h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [Pdf, Photo], null, "link-file-3", 7, Token), CancellationToken.None);
+
+        Assert.Equal(WhatsAppFilingStop.EditSessionEnded, result.Stop);
+        Assert.Equal(
+            [WhatsAppReadyFileState.Filed, WhatsAppReadyFileState.NotTried],
+            result.Files.Select(file => file.State).ToArray());
+        Assert.Single(h.Add.Commands);
+    }
+
+    [Fact]
+    public async Task AnAutomationLeaseStandsAcrossTheWritesSoNoneIsClaimedAgain()
+    {
+        var h = new Harness(versionAfterFirstWrite: 8);
+        h.Hold(Pdf, "application/pdf", "blob-pdf");
+        h.Hold(Photo, "image/jpeg", "blob-photo");
+
+        var result = await h.UseCase.ExecuteAsync(
+            new(ActionActor.Automation("grant-1"), CaseId, [Pdf, Photo], null, "link-file-4", 7, Token), CancellationToken.None);
+
+        Assert.Equal(WhatsAppFilingStop.None, result.Stop);
+        Assert.Equal(2, result.Files.Count(file => file.State == WhatsAppReadyFileState.Filed));
+        Assert.Empty(h.Leases.Claims);
+        Assert.Equal(Token, h.Add.Commands[1].EditLeaseToken);
+        Assert.Equal(8, h.Add.Commands[1].ExpectedCaseVersion);
+    }
+
+    [Fact]
+    public async Task AMessageOffTheCaseOrFiledBeforeIsReportedAndLeftAlone()
+    {
+        var h = new Harness(versionAfterFirstWrite: 8);
+        var earlier = Guid.NewGuid();
+        h.Hold(Pdf, "application/pdf", "blob-pdf");
+        h.Messages[FiledBefore].Message = h.Hold(FiledBefore, "image/jpeg", "blob-photo").Message with { PromotedCaseDocumentId = earlier };
+
+        var result = await h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [OffCase, FiledBefore, Pdf], null, "link-file-5", 7, Token), CancellationToken.None);
+
+        Assert.Collection(
+            result.Files,
+            off => Assert.Equal(WhatsAppReadyFileState.NotOnCase, off.State),
+            filed =>
+            {
+                Assert.Equal(WhatsAppReadyFileState.AlreadyFiled, filed.State);
+                Assert.Equal(earlier, filed.CaseDocumentId);
+            },
+            pdf => Assert.Equal(WhatsAppReadyFileState.Filed, pdf.State));
+        Assert.Single(h.Add.Commands);
+        Assert.Empty(h.Leases.Claims);
+    }
+
+    [Fact]
+    public async Task TheActionNeedsCaseworkACaseOneToAHundredMessagesAKeyTheVersionAndTheLease()
+    {
+        var h = new Harness(versionAfterFirstWrite: 8);
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => h.UseCase.ExecuteAsync(
+            new(ActionActor.Principal(Guid.NewGuid()), CaseId, [Pdf], null, "key", 1, Token), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.UseCase.ExecuteAsync(
+            new(Staff(), Guid.Empty, [Pdf], null, "key", 1, Token), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [], null, "key", 1, Token), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, Enumerable.Range(0, 101).Select(_ => Guid.NewGuid()).ToList(), null, "key", 1, Token), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [Pdf], null, new string('k', 61), 1, Token), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [Pdf], null, "key", 1, " "), CancellationToken.None));
+        Assert.Empty(h.Store.Links);
+        Assert.Empty(h.Add.Commands);
+    }
+
+    private sealed class Harness(long versionAfterFirstWrite, Exception? claimRefusal = null)
+    {
+        public RecordingStore Store { get; } = new();
+        public Dictionary<Guid, Held> Messages { get; } = new();
+        public FakeLinks Links { get; }
+        public FakeAdd Add { get; } = new();
+        public FakeWorkflows Workflows { get; } = new(versionAfterFirstWrite);
+        public ScriptedCaseLeases Leases { get; } = new() { ClaimRefusal = claimRefusal };
+
+        public LinkWhatsAppMessagesAndFileReadyMedia UseCase { get; }
+
+        public Harness()
+        {
+            Links = new FakeLinks(Messages);
+            var time = new FixedTime(At);
+            UseCase = new LinkWhatsAppMessagesAndFileReadyMedia(
+                new LinkWhatsAppMessagesToCase(Store, time),
+                Links,
+                new FileWhatsAppMediaToCase(Links, new FakeStaging(), Add, time),
+                Workflows,
+                new CaseEditLeases(Leases, new RecordingCaseEditSignal()));
+        }
+
+        public Held Hold(Guid messageId, string mimeType, string? blobKey)
+        {
+            var held = new Held(new WhatsAppLinkedMessage(
+                Guid.NewGuid(), messageId, At, "chat", blobKey, "file", mimeType, false, null, null, null));
+            Messages[messageId] = held;
+            return held;
+        }
+    }
+
+    private sealed class Held(WhatsAppLinkedMessage message)
+    {
+        public WhatsAppLinkedMessage Message { get; set; } = message;
+    }
+
+    private sealed class FakeLinks(Dictionary<Guid, Held> messages) : IWhatsAppCaseActionLinks
+    {
+        public Task<WhatsAppLinkedMessage?> ReadAsync(Guid caseId, Guid messageId, CancellationToken cancellationToken) =>
+            Task.FromResult(messages.TryGetValue(messageId, out var held) ? held.Message : null);
+
+        public Task RecordFiledAsync(
+            ActionActor actor, Guid caseId, Guid messageId, Guid documentOccurrenceId, string operationKey,
+            DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            messages[messageId].Message = messages[messageId].Message with { PromotedCaseDocumentId = documentOccurrenceId };
+            return Task.CompletedTask;
+        }
+
+        public Task RecordChaseAsync(
+            ActionActor actor, Guid caseId, Guid messageId, string chaseOperationKey, DateTimeOffset nowUtc,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task RecordQueryAsync(
+            ActionActor actor, Guid caseId, Guid messageId, Guid queryId, DateTimeOffset nowUtc,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class FakeStaging : IWhatsAppMediaStaging
+    {
+        public Task<string> StoreAsync(string sha256, ReadOnlyMemory<byte> content, string contentType, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
+            Task.FromResult<ReadOnlyMemory<byte>?>(new ReadOnlyMemory<byte>(Content));
+
+        public Task DeleteAsync(string storageKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class FakeAdd : IAddCaseDocument
+    {
+        public Queue<Exception> Failures { get; } = new();
+        public List<AddCaseDocumentCommand> Commands { get; } = [];
+
+        public Task<AddCaseDocumentResult> ExecuteAsync(AddCaseDocumentCommand command, CancellationToken cancellationToken = default)
+        {
+            if (Failures.Count > 0)
+            {
+                throw Failures.Dequeue();
+            }
+
+            Commands.Add(command);
+            var version = new DocumentVersion(
+                Guid.NewGuid(), Guid.NewGuid(), 1, command.FileName, command.MediaType, command.Content.Length,
+                new string('A', 64), DocumentCustodyStatus.Confirmed, At, "staff", true, false, null);
+            var occurrence = new DocumentOccurrence(
+                Guid.NewGuid(), command.CaseId, version.DocumentId, version.Id, command.SemanticRole, command.Source,
+                command.SourceOccurrenceIdentity, At, []);
+            return Task.FromResult(new AddCaseDocumentResult(occurrence, version, false));
+        }
+    }
+
+    /// <summary>The Case's workflow as read between writes: each read gives the version after the write before it.</summary>
+    private sealed class FakeWorkflows(long versionAfterFirstWrite) : ICaseWorkflowQueries
+    {
+        public int Reads { get; private set; }
+
+        public Task<CaseWorkflowRecord?> GetAsync(Guid caseId, CancellationToken cancellationToken)
+        {
+            Reads++;
+            return Task.FromResult<CaseWorkflowRecord?>(
+                CaseQueryRulesTests.Workflow(CaseLifecycleState.Review, false) with
+                {
+                    CaseId = caseId,
+                    Version = versionAfterFirstWrite + Reads - 1
+                });
+        }
+
+        public Task<IReadOnlyDictionary<Guid, Guid?>> GetAssignedEngineersAsync(
+            IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<bool> HasOperationAsync(Guid caseId, string operationKey, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class RecordingStore : IWhatsAppCaseAssociationStore
+    {
+        public List<WhatsAppManualCaseLink> Links { get; } = [];
+
+        public Task<IReadOnlyList<WhatsAppAssociationPosition>> ListRetainedSinceAsync(
+            DateTimeOffset? sinceUtc, int maximum, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<WhatsAppAssociationPosition>> ListUnlinkedAsync(
+            WhatsAppAssociationPosition? after, int maximum, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<WhatsAppAssociationEvidence?> ReadEvidenceAsync(Guid messageId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<bool> LinkAutomaticallyAsync(
+            Guid messageId, WhatsAppAssociationTarget target, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<WhatsAppLinkMessagesResult> LinkAsync(
+            WhatsAppManualCaseLink request, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            // The store replays a key it has linked under before: nothing new, every message already on the Case.
+            var replay = Links.Any(link => link.OperationKey == request.OperationKey);
+            Links.Add(request);
+            return Task.FromResult(replay
+                ? new WhatsAppLinkMessagesResult(0, request.MessageIds.Count)
+                : new WhatsAppLinkMessagesResult(request.MessageIds.Count, 0));
+        }
+
+        public Task<WhatsAppUnlinkResult> UnlinkAsync(
+            WhatsAppManualCaseUnlink request, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+}

@@ -838,6 +838,7 @@ public static class DependencyInjection
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<ReadWhatsAppMedia>();
             services.AddScoped<FileWhatsAppMediaToCase>();
+            services.AddScoped<LinkWhatsAppMessagesAndFileReadyMedia>();
             services.AddScoped<ISnapshotCaseVideo>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<IDownloadCaseDocument>(provider =>
