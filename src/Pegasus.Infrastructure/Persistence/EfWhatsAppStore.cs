@@ -347,7 +347,7 @@ internal sealed class EfWhatsAppStore(
         message.QuotedBody = WhatsAppIngestPolicy.Clip(input.QuotedBody, WhatsAppIngestPolicy.QuotedBodyLength) ?? message.QuotedBody;
         // A list the reader leaves out (null) is one it does not know in this
         // batch, so the stored one stays; a list it sends, empty or not, replaces it.
-        if (input.FreshRegistrations is not null)
+        if (applyContent && input.FreshRegistrations is not null)
         {
             message.FreshRegistrationsJson = WhatsAppIngestPolicy.JsonList(input.FreshRegistrations, WhatsAppIngestPolicy.RegistrationsLength);
         }

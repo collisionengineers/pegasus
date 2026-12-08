@@ -19,7 +19,7 @@ internal sealed class EfWhatsAppReaderComparison(IDbContextFactory<PegasusDbCont
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var observations = await context.Set<WhatsAppMessageReaderObservationEntity>().AsNoTracking()
-            .Where(item => readerIds.Contains(item.ReaderId) && item.FirstSeenUtc >= fromUtc && item.FirstSeenUtc < untilUtc)
+            .Where(item => readerIds.Contains(item.ReaderId) && item.FirstSeenUtc < untilUtc)
             .Select(item => new { item.MessageId, item.ReaderId, item.FirstSeenUtc })
             .ToListAsync(cancellationToken);
         var media = await context.Set<WhatsAppMediaReaderObservationEntity>().AsNoTracking()
@@ -28,12 +28,14 @@ internal sealed class EfWhatsAppReaderComparison(IDbContextFactory<PegasusDbCont
             .Select(group => new { ReaderId = group.Key, Count = group.Sum(item => item.PutCount), Bytes = group.Sum(item => item.PutBytes) })
             .ToListAsync(cancellationToken);
         var mediaFirstReceipts = await context.Set<WhatsAppMediaReaderObservationEntity>().AsNoTracking()
-            .Where(item => readerIds.Contains(item.ReaderId) && item.FirstSeenUtc >= fromUtc && item.FirstSeenUtc < untilUtc)
+            .Where(item => readerIds.Contains(item.ReaderId) && item.FirstSeenUtc < untilUtc)
             .GroupBy(item => new { item.Sha256, item.ReaderId })
             .Select(group => new { group.Key.Sha256, group.Key.ReaderId, FirstSeenUtc = group.Min(item => item.FirstSeenUtc) })
             .ToListAsync(cancellationToken);
-        var mediaGroups = mediaFirstReceipts.GroupBy(item => item.Sha256, StringComparer.Ordinal).ToList();
-        var groups = observations.GroupBy(item => item.MessageId).ToList();
+        var mediaGroups = mediaFirstReceipts.GroupBy(item => item.Sha256, StringComparer.Ordinal)
+            .Where(group => group.Min(item => item.FirstSeenUtc) >= fromUtc).ToList();
+        var groups = observations.GroupBy(item => item.MessageId)
+            .Where(group => group.Min(item => item.FirstSeenUtc) >= fromUtc).ToList();
         var rows = readerIds.Select(readerId =>
         {
             var readerGroups = groups.Where(group => group.Any(item => item.ReaderId == readerId)).ToList();
