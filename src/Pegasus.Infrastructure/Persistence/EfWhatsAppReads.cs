@@ -501,35 +501,67 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
     }
 
     /// <summary>
-    /// The messages the automatic association is finished with: every message
-    /// but a photograph, and a photograph only once its burst was set aside as
-    /// unfileable, or once its intake receipt exists and the record it
-    /// originated has merged into a Case or was closed, or, with no record, no
-    /// open Unidentified item holds it. A photograph still in a settling burst,
-    /// or whose record may still merge, stays for the rule.
+    /// The messages the automatic association can have nothing more to do
+    /// with: every message but a photograph, and a photograph only once its
+    /// burst was set aside as unfileable, or once its receipt exists and
+    /// nothing of its intake is still in motion. A receipt's intake is the
+    /// Image Intake record and the Unidentified item that its receipt owns or
+    /// that a submission group it belongs to owns (the group of a WhatsApp
+    /// burst has one record for all its members, originated by one of them),
+    /// and the intake work items of its staged receipt and of the group's
+    /// members': all finished when no record awaits a Case, no Unidentified
+    /// item is open, and every work item completed or failed for good. With
+    /// no work item at all the routing has not reached it. A photograph still
+    /// settling, or whose intake may still merge, stays for the rule. This is
+    /// not evidence the rule ran: the caller's write asks the rule again.
     /// </summary>
     internal static IQueryable<RetainedWhatsAppMessageEntity> RuleFinished(
         PegasusDbContext context,
         IQueryable<RetainedWhatsAppMessageEntity> messages)
     {
         var records = context.Set<ImageIntakeEntity>().AsNoTracking();
-        var unidentified = context.Set<UnidentifiedItemEntity>().AsNoTracking();
-        var merged = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
-        var closed = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.StaffClosed);
+        var items = context.Set<UnidentifiedItemEntity>().AsNoTracking();
+        var evaluations = context.Set<IntakeEvaluationEntity>().AsNoTracking();
+        var members = context.Set<IntakeSubmissionGroupMemberEntity>().AsNoTracking();
+        var work = context.Set<IntakeWorkItemEntity>().AsNoTracking();
+        var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
         var byReceipt = UnidentifiedOriginKind.Receipt.ToString();
+        var byGroup = UnidentifiedOriginKind.SubmissionGroup.ToString();
         var open = UnidentifiedState.Open.ToString();
+        var completed = EfIntakeWorkStore.ToCode(IntakeWorkState.Completed);
+        var failed = EfIntakeWorkStore.ToCode(IntakeWorkState.Failed);
         var image = WhatsAppContentTypes.Image;
         var skipped = WhatsAppBurstIntake.SkippedKey;
+
+        // The submission groups a processed receipt belongs to, and the staged
+        // receipts of its groups' members: through the evaluation of each.
+        var groupsOf = from evaluation in evaluations
+                       join member in members on evaluation.StagedReceiptId equals member.StagedReceiptId
+                       select new { evaluation.ProcessedReceiptId, member.GroupId };
+        var stagedOf = from evaluation in evaluations
+                       join member in members on evaluation.StagedReceiptId equals member.StagedReceiptId
+                       select new { evaluation.ProcessedReceiptId, member.StagedReceiptId };
+
         return messages.Where(message => message.MessageType != image
             || message.MediaBurstKey == skipped
             || (message.IntakeReceiptId != null
-                && (records.Any(item => item.OriginReceiptId == message.IntakeReceiptId
-                        && (item.LifecycleState == merged || item.LifecycleState == closed))
-                    || (!records.Any(item => item.OriginReceiptId == message.IntakeReceiptId)
-                        && !unidentified.Any(item =>
-                            item.OriginKind == byReceipt
-                            && item.OriginId == message.IntakeReceiptId
-                            && item.State == open)))));
+                && !records.Any(record =>
+                    (record.OriginReceiptId == message.IntakeReceiptId
+                        || (record.SubmissionGroupId != null && groupsOf.Any(link =>
+                            link.ProcessedReceiptId == message.IntakeReceiptId && link.GroupId == record.SubmissionGroupId)))
+                    && record.LifecycleState == awaiting)
+                && !items.Any(item =>
+                    ((item.OriginKind == byReceipt && item.OriginId == message.IntakeReceiptId)
+                        || (item.OriginKind == byGroup && groupsOf.Any(link =>
+                            link.ProcessedReceiptId == message.IntakeReceiptId && link.GroupId == item.OriginId)))
+                    && item.State == open)
+                && work.Any(item => item.ProcessedReceiptId == message.IntakeReceiptId
+                    || stagedOf.Any(link => link.ProcessedReceiptId == message.IntakeReceiptId && link.StagedReceiptId == item.StagedReceiptId))
+                && !work.Any(item =>
+                    (item.ProcessedReceiptId == message.IntakeReceiptId
+                        || stagedOf.Any(link => link.ProcessedReceiptId == message.IntakeReceiptId && link.StagedReceiptId == item.StagedReceiptId))
+                    && item.State != completed
+                    && item.State != failed)));
     }
 
     public async Task<WhatsAppMessageWindow?> ReadWindowAsync(
@@ -600,14 +632,17 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
     /// <summary>
     /// The plate reads of the page's photographs, by message: one read of the
     /// Image Intake receipts its messages' bursts settled into, for the
-    /// receipts that exist.
+    /// receipts that exist. A revoked message's reads are neither looked up
+    /// nor returned: what it carried is gone, and a neighbouring message must
+    /// not take a vehicle from it.
     /// </summary>
     private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<WhatsAppPlateRead>>> PlateReadsOfAsync(
         PegasusDbContext context,
         IReadOnlyList<PageMessage> page,
         CancellationToken cancellationToken)
     {
-        var receipts = page
+        var live = page.Where(row => row.Message.RevokedAtUtc is null).ToList();
+        var receipts = live
             .Where(row => row.Message.IntakeReceiptId is { } receipt && receipt != Guid.Empty)
             .Select(row => row.Message.IntakeReceiptId!.Value)
             .Distinct()
@@ -633,7 +668,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             .ToLookup(
                 item => item.IntakeReceiptId,
                 item => new WhatsAppPlateRead(item.SuggestedRegistration, item.Confidence, item.Outcome, item.Disposition));
-        return page
+        return live
             .Where(row => row.Message.IntakeReceiptId is { } receipt && readings[receipt].Any())
             .ToDictionary(
                 row => row.Message.Id,

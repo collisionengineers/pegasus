@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -20,7 +22,8 @@ internal static class WhatsAppMessageEligibility
     /// <summary>
     /// The message rows, read <c>UPDLOCK, HOLDLOCK</c> for the rest of the
     /// caller's transaction: a second writer of any of them waits until the
-    /// first commits, then reads what it left.
+    /// first commits, then reads what it left. The ids go in as one JSON
+    /// parameter, so the statement is a constant.
     /// </summary>
     internal static async Task<Dictionary<Guid, RetainedWhatsAppMessageEntity>> LockAsync(
         PegasusDbContext context,
@@ -33,9 +36,10 @@ internal static class WhatsAppMessageEligibility
             return [];
         }
 
-        var ids = messageIds.Distinct().ToArray();
-        var query = context.Set<RetainedWhatsAppMessageEntity>().FromSql(
-            $"SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] IN ({ids})");
+        var ids = JsonSerializer.Serialize(messageIds.Distinct().ToArray());
+        var query = context.Set<RetainedWhatsAppMessageEntity>().FromSqlRaw(
+            "SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] IN (SELECT value FROM OPENJSON(@ids))",
+            new SqlParameter("ids", SqlDbType.NVarChar, -1) { Value = ids });
         if (!track)
         {
             query = query.AsNoTracking();
@@ -110,12 +114,13 @@ internal static class WhatsAppMessageEligibility
     }
 
     /// <summary>
-    /// Whether the automatic association is finished with the message, as the
-    /// undecided listing reads it (<see cref="EfWhatsAppReads.RuleFinished"/>):
-    /// every message but a photograph, and a photograph once its burst was set
-    /// aside, or once its intake receipt exists and the record it originated
-    /// has merged or was closed, or, with no record, no open Unidentified item
-    /// holds it.
+    /// Whether nothing more can come of the message's intake, as the undecided
+    /// listing reads it (<see cref="EfWhatsAppReads.RuleFinished"/>): every
+    /// message but a photograph, and a photograph once its burst was set aside,
+    /// or once its receipt exists with no Image Intake record of its receipt or
+    /// of a submission group it belongs to awaiting a Case, no Unidentified
+    /// item of either open, and every intake work item of its staged receipt
+    /// and of its groups' members' completed or failed for good.
     /// </summary>
     internal static async Task<bool> RuleFinishedAsync(
         PegasusDbContext context,
@@ -132,19 +137,51 @@ internal static class WhatsAppMessageEligibility
             return false;
         }
 
-        var records = context.Set<ImageIntakeEntity>().AsNoTracking().Where(item => item.OriginReceiptId == receipt);
-        var merged = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.MergedIntoInstructionCase);
-        var closed = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.StaffClosed);
-        var states = await records.Select(item => item.LifecycleState).ToListAsync(cancellationToken);
-        if (states.Count > 0)
+        // The staged receipts whose processed receipt this is, and the groups
+        // they are members of: a WhatsApp burst's record is originated by one
+        // member and owns them all.
+        var links = await (
+                from evaluation in context.Set<IntakeEvaluationEntity>().AsNoTracking()
+                join member in context.Set<IntakeSubmissionGroupMemberEntity>().AsNoTracking()
+                    on evaluation.StagedReceiptId equals member.StagedReceiptId
+                where evaluation.ProcessedReceiptId == receipt
+                select new { member.GroupId, member.StagedReceiptId })
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var groups = links.Select(link => (Guid?)link.GroupId).Distinct().ToArray();
+        var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
+        if (await context.Set<ImageIntakeEntity>().AsNoTracking().AnyAsync(
+                record => (record.OriginReceiptId == receipt || groups.Contains(record.SubmissionGroupId))
+                    && record.LifecycleState == awaiting,
+                cancellationToken))
         {
-            return states.All(state => state == merged || state == closed);
+            return false;
         }
 
         var byReceipt = UnidentifiedOriginKind.Receipt.ToString();
+        var byGroup = UnidentifiedOriginKind.SubmissionGroup.ToString();
         var open = UnidentifiedState.Open.ToString();
-        return !await context.Set<UnidentifiedItemEntity>().AsNoTracking()
-            .AnyAsync(item => item.OriginKind == byReceipt && item.OriginId == receipt && item.State == open, cancellationToken);
+        if (await context.Set<UnidentifiedItemEntity>().AsNoTracking().AnyAsync(
+                item => ((item.OriginKind == byReceipt && item.OriginId == receipt)
+                        || (item.OriginKind == byGroup && groups.Contains(item.OriginId)))
+                    && item.State == open,
+                cancellationToken))
+        {
+            return false;
+        }
+
+        var staged = links.Select(link => (Guid?)link.StagedReceiptId).Distinct().ToArray();
+        var work = context.Set<IntakeWorkItemEntity>().AsNoTracking().Where(item =>
+            item.ProcessedReceiptId == receipt || staged.Contains(item.StagedReceiptId));
+        if (!await work.AnyAsync(cancellationToken))
+        {
+            // The routing has not reached the receipt yet.
+            return false;
+        }
+
+        var completed = EfIntakeWorkStore.ToCode(IntakeWorkState.Completed);
+        var failed = EfIntakeWorkStore.ToCode(IntakeWorkState.Failed);
+        return !await work.AnyAsync(item => item.State != completed && item.State != failed, cancellationToken);
     }
 
     /// <summary>The mark store's name for the same outcome.</summary>
