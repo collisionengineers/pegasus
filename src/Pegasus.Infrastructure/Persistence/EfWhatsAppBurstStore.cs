@@ -242,7 +242,9 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             await context.SaveChangesAsync(cancellationToken);
 
             // Lock message rows in canonical MessageId order so overlapping
-            // concurrent claims never deadlock on opposite row lock order.
+            // concurrent claims never deadlock on opposite row lock order. The
+            // frozen key must still be current when this row is locked: a stale
+            // listing cannot create a reference after that key was restaged.
             foreach (var member in orderedMembers.OrderBy(item => item.MessageId))
             {
                 var token = member.MemberToken;
@@ -250,7 +252,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     .Where(item => item.Id == member.MessageId
                         && item.MediaBurstKey == null
                         && item.IntakeReceiptId == null
-                        && item.RevokedAtUtc == null)
+                        && item.RevokedAtUtc == null
+                        && item.StagedBlobKey == member.StagedBlobKey)
                     .ExecuteUpdateAsync(
                         setters => setters
                             .SetProperty(item => item.MediaBurstKey, token)

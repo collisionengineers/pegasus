@@ -635,7 +635,13 @@ internal sealed class EfWhatsAppStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         return await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
-            .AnyAsync(item => item.StagedBlobKey == storageKey, cancellationToken);
+                .AnyAsync(item => item.StagedBlobKey == storageKey, cancellationToken)
+            || await (from member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
+                      join claim in context.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
+                          on member.FirstMessageId equals claim.FirstMessageId
+                      where member.StagedBlobKey == storageKey
+                          && claim.State == WhatsAppBurstClaimStates.Pending
+                      select member).AnyAsync(cancellationToken);
     }
 
     private sealed class WhatsAppMediaLease(PegasusDbContext context, string resource) : IAsyncDisposable

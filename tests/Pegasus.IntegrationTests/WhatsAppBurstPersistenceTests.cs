@@ -528,6 +528,40 @@ public sealed class WhatsAppBurstPersistenceTests
     }
 
     [Fact]
+    public async Task PurgeFinalLeaseCheckProtectsLatePendingClaimAndRejectsStaleKey()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = WhatsAppStoreOf(database);
+        var bursts = StoreOf(database);
+        var oldKey = WhatsAppMediaKeys.KeyOf(new string('D', 64));
+        await ApplyAtAsync(database, At.AddDays(-60), Image("expired-sharer", At.AddDays(-60)));
+        await ReadyAsync(database, wanted: true);
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'D', 64) WHERE ProviderMessageId = N'expired-sharer'");
+
+        // Purge has selected the key for deletion, but has not yet acquired its lease.
+        var selected = await store.PurgeExpiredAsync(At.AddDays(-30), 20, CancellationToken.None);
+        Assert.Contains(oldKey, selected.UnreferencedMediaKeys);
+
+        await ApplyAtAsync(database, At, Image("later-claim", At));
+        await ReadyAsync(database, wanted: true);
+        var messageId = await MessageIdAsync(database, "later-claim");
+        var chatId = await ChatIdAsync(database);
+        var claim = new WhatsAppBurstClaim(
+            messageId, chatId, WhatsAppBurstIntake.GroupToken(messageId), null, At,
+            [new(messageId, 0, WhatsAppBurstIntake.MemberToken(messageId, 0), At, oldKey, "image/jpeg", "image.jpg")]);
+
+        // A listing of oldKey must not freeze it after the message has already changed.
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'E', 64) WHERE ProviderMessageId = N'later-claim'");
+        Assert.Null(await bursts.ClaimAsync(claim, At.AddMinutes(1), CancellationToken.None));
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'D', 64) WHERE ProviderMessageId = N'later-claim'");
+        Assert.NotNull(await bursts.ClaimAsync(claim, At.AddMinutes(2), CancellationToken.None));
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'E', 64) WHERE ProviderMessageId = N'later-claim'");
+
+        await using var lease = await store.AcquireMediaLeaseAsync(oldKey, CancellationToken.None);
+        Assert.True(await store.IsMediaReferencedAsync(oldKey, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task SourceResolutionReadsBothClaimedBurstsAndHistoricalUnclaimedTokens()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
