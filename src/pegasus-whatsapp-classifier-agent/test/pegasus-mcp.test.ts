@@ -544,7 +544,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     );
     await assert.rejects(() => flatWindowClient.getWindow(`wa:${msgId}`), EvidenceUnavailableError);
 
-    // Unreadable or over-count context PDF reports pdfStatus="unreadable" with pdfText=null without aborting the window (PDF1).
+    // Unreadable context PDF fails closed with EvidenceUnavailableError (PDF1: could hide cancellation wording).
     const ctxPdfId = "40000000-0000-4000-8000-000000000031";
     const targetMsgId = "40000000-0000-4000-8000-000000000032";
     const contextPdfClient = new PegasusWhatsAppClient(
@@ -606,13 +606,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
         throw new Error(`Unexpected ${name}`);
       }),
     );
-    const ctxWindow = await contextPdfClient.getWindow(`wa:${targetMsgId}`);
-    assert.ok(ctxWindow !== null);
-    assert.deepEqual(ctxWindow.summary.targetMessageIds, [targetMsgId]);
-    const ctxMsg = ctxWindow.messages.find((m) => m.messageId === ctxPdfId);
-    assert.ok(ctxMsg);
-    assert.equal(ctxMsg.pdfStatus, "unreadable");
-    assert.equal(ctxMsg.pdfText, null);
+    await assert.rejects(() => contextPdfClient.getWindow(`wa:${targetMsgId}`), EvidenceUnavailableError);
 
     // Case lifecycle state is read directly from case_search fields without scanning case_get history (CS1/CS2).
     const directStateClient = new PegasusWhatsAppClient(

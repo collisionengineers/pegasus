@@ -62,8 +62,6 @@ export interface WhatsAppWindowMessage {
   photoPlateRead?: WhatsAppPhotoPlateRead | null;
   plateReads?: WhatsAppPlateReadDetail[];
   pdfText?: string | null;
-  /** Extracted vs unreadable kept PDF status (context PDF failures report "unreadable" without aborting). */
-  pdfStatus?: "extracted" | "unreadable";
   /** Optional fixture flag simulating server burst_pending photo gate (#2520). */
   burstPending?: boolean;
   isTarget: boolean;
