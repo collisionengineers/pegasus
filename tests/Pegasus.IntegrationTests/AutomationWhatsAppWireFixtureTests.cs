@@ -94,8 +94,10 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
                 expectedVersions = new[] { new { messageId = third, version = 1 } }
             }),
             ["media-download.json"] = await WholeAsync("pegasus_whatsapp_media_download", new { messageId = fileMessage }),
+            // The PDF writer stamps each build with its own document id and date, so its hash is run-dependent.
             ["media-download-pdf.json"] = await WholeAsync("pegasus_whatsapp_media_download", new { messageId = pdfMessage })
         };
+        var runDependent = new HashSet<JsonNode> { files["media-download-pdf.json"] };
 
         var directory = FixtureDirectory();
         Directory.CreateDirectory(directory);
@@ -103,7 +105,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
         var differences = new List<string>();
         foreach (var (name, node) in files)
         {
-            var expected = Normalise(node, new Dictionary<string, string>()).ToJsonString(Indented) + "\n";
+            var expected = Normalise(node, new Dictionary<string, string>(), runDependent.Contains(node)).ToJsonString(Indented) + "\n";
             var path = Path.Combine(directory, name);
             if (update)
             {
@@ -126,17 +128,27 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
 
     /// <summary>
     /// The answer with what differs from run to run as placeholders: identifiers in
-    /// order of first appearance, times, Case references, and any text over 120
-    /// characters by its length (page text, base64).
+    /// order of first appearance, times, Case references, any text over 120
+    /// characters by its length (page text, base64), the request's correlation
+    /// id whatever its format, and, for a file whose bytes are built afresh
+    /// each run, its hash.
     /// </summary>
-    private static JsonNode Normalise(JsonNode node, Dictionary<string, string> identifiers)
+    private static JsonNode Normalise(JsonNode node, Dictionary<string, string> identifiers, bool hashIsRunDependent)
     {
         if (node is JsonObject objectNode)
         {
             var copy = new JsonObject();
             foreach (var (property, child) in objectNode)
             {
-                copy[property] = child is null ? null : Normalise(child, identifiers);
+                if (child is JsonValue named && named.GetValueKind() == JsonValueKind.String
+                    && (property == "correlationId" || (hashIsRunDependent && property == "sha256")))
+                {
+                    Assert.False(string.IsNullOrEmpty(named.GetValue<string>()), $"{property} is present and not empty");
+                    copy[property] = property == "correlationId" ? "<correlation>" : "<sha256>";
+                    continue;
+                }
+
+                copy[property] = child is null ? null : Normalise(child, identifiers, hashIsRunDependent);
             }
 
             return copy;
@@ -147,7 +159,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
             var copy = new JsonArray();
             foreach (var item in arrayNode)
             {
-                copy.Add(item is null ? null : Normalise(item, identifiers));
+                copy.Add(item is null ? null : Normalise(item, identifiers, hashIsRunDependent));
             }
 
             return copy;
