@@ -340,12 +340,14 @@ public sealed class OriginalReportPrefillAcceptanceTests
             .Select(item => item.Id)
             .SingleAsync();
         // The Original report cells only: the agreed fee the Case took from
-        // its Principal and its Good pre-incident condition are not
+        // its Principal, its Good pre-incident condition and the Desktop
+        // Assessment switch its Principal's Inspection mode set are not
         // the reading's.
         return await context.CaseAssessmentFields
             .Where(item => item.WorkId == caseId
                 && item.FieldPath != AssessmentVocabulary.AgreedFee
-                && item.FieldPath != AssessmentVocabulary.VehicleCondition)
+                && item.FieldPath != AssessmentVocabulary.VehicleCondition
+                && item.FieldPath != AssessmentVocabulary.ReportIncludeDesktopAssessment)
             .ToListAsync();
     }
 
