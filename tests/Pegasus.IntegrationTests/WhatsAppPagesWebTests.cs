@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
@@ -3450,7 +3451,8 @@ public sealed class WhatsAppPagesWebTests
         // Baseline GET shows bulk bar controls, inline bubble actions, exact Chase hint & Case option text.
         using var initialGet = await client.GetAsync($"/WhatsApp?chatId={chatId:D}");
         initialGet.EnsureSuccessStatusCode();
-        var initialHtml = WebUtility.HtmlDecode(await initialGet.Content.ReadAsStringAsync());
+        var initialRawHtml = await initialGet.Content.ReadAsStringAsync();
+        var initialHtml = WebUtility.HtmlDecode(initialRawHtml);
         Assert.Contains("data-wa-bulk-mark=\"NoCaseNeeded\"", initialHtml, StringComparison.Ordinal);
         Assert.Contains("data-wa-bulk-mark=\"PrePegasusCase\"", initialHtml, StringComparison.Ordinal);
         Assert.Contains("data-wa-prepare-file", initialHtml, StringComparison.Ordinal);
@@ -3458,7 +3460,14 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains($"data-wa-chase-open=\"{outboundChase1Id:D}\"", initialHtml, StringComparison.Ordinal);
         Assert.DoesNotContain($"data-wa-query-open=\"{keptInboundId:D}\"", initialHtml, StringComparison.Ordinal);
         Assert.Contains(OperatorLabels.WhatsApp.RecordChaseLeaseHint, initialHtml, StringComparison.Ordinal);
-        Assert.Contains($"{inspectionRef} · Not ready (due work scheduled)", initialHtml, StringComparison.Ordinal);
+        var chaseButton = Regex.Match(
+            initialRawHtml,
+            $"data-wa-chase-open=\"{outboundChase1Id:D}\"[^>]*data-wa-cases=\"([^\"]+)\"");
+        Assert.True(chaseButton.Success);
+        using var chaseCases = JsonDocument.Parse(WebUtility.HtmlDecode(chaseButton.Groups[1].Value));
+        var chaseCase = Assert.Single(chaseCases.RootElement.EnumerateArray());
+        Assert.Equal(inspectionId.ToString("D"), chaseCase.GetProperty("id").GetString());
+        Assert.Equal($"{inspectionRef} · Not ready (due work scheduled)", chaseCase.GetProperty("label").GetString());
 
         async Task CheckChaseRefusalAsync(string expected, string key)
         {
@@ -3971,7 +3980,7 @@ public sealed class WhatsAppPagesWebTests
         {
             var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
             var users = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
-            var colleague = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "Sarah Patel", IsEnabled = true, MustChangePassword = false };
+            var colleague = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "s.patel", IsEnabled = true, MustChangePassword = false };
             Assert.True((await users.CreateAsync(colleague, "Password-1")).Succeeded);
             Assert.True((await users.AddToRoleAsync(colleague, StaffRole.Administrator.ToString())).Succeeded);
             interceptor.ColleagueActor = ActionActor.Staff(colleague.Id, [StaffRole.Administrator]);
@@ -4010,7 +4019,7 @@ public sealed class WhatsAppPagesWebTests
         afterStop.EnsureSuccessStatusCode();
         var stopHtml = WebUtility.HtmlDecode(await afterStop.Content.ReadAsStringAsync());
         Assert.Contains($"Filed 1 of 2 files to {inspectionRef} before the edit session ended", stopHtml, StringComparison.Ordinal);
-        Assert.Contains("Sarah Patel", stopHtml, StringComparison.Ordinal);
+        Assert.Contains("s.patel", stopHtml, StringComparison.Ordinal);
         Assert.Contains("Retry files only the remaining file.", stopHtml, StringComparison.Ordinal);
         Assert.Contains("data-wa-retry-file", stopHtml, StringComparison.Ordinal);
         Assert.Contains($"name=\"messageIds\" value=\"{secondPdfId:D}\"", stopHtml, StringComparison.Ordinal);
