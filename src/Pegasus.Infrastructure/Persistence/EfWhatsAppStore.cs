@@ -146,17 +146,31 @@ internal sealed class EfWhatsAppStore(
         var observations = await context.Set<WhatsAppMessageReaderObservationEntity>()
             .Where(item => item.ReaderId == readerId && retainedMessageIds.Contains(item.MessageId))
             .ToDictionaryAsync(item => item.MessageId, cancellationToken);
-        foreach (var messageId in retainedMessageIds)
+        var hasStoreChange = false;
+        foreach (var group in messageInputs.GroupBy(item => item.ProviderMessageId!, StringComparer.Ordinal))
         {
-            if (!observations.TryGetValue(messageId, out var observation))
+            var messageId = messages[group.Key].Id;
+            observations.TryGetValue(messageId, out var observation);
+            var payloadJson = observation?.PayloadJson;
+            // Rows created before fingerprints existed have no comparable baseline.
+            var baseline = batch.IsBootstrapChunk || (observation is not null && payloadJson is null);
+            foreach (var input in group)
+            {
+                payloadJson = MergeMessageEvidence(input, payloadJson, baseline, out var messageChanged);
+                hasStoreChange |= messageChanged;
+                baseline = batch.IsBootstrapChunk;
+            }
+            if (observation is null)
             {
                 context.Set<WhatsAppMessageReaderObservationEntity>().Add(new WhatsAppMessageReaderObservationEntity
                 {
-                    MessageId = messageId, ReaderId = readerId, FirstSeenUtc = nowUtc, LastSeenUtc = nowUtc, Version = 1
+                    MessageId = messageId, ReaderId = readerId, FirstSeenUtc = nowUtc, LastSeenUtc = nowUtc, Version = 1,
+                    PayloadJson = payloadJson
                 });
             }
             else
             {
+                observation.PayloadJson = payloadJson;
                 observation.FirstSeenUtc = observation.FirstSeenUtc < nowUtc ? observation.FirstSeenUtc : nowUtc;
                 observation.LastSeenUtc = observation.LastSeenUtc > nowUtc ? observation.LastSeenUtc : nowUtc;
                 observation.Version++;
@@ -191,7 +205,127 @@ internal sealed class EfWhatsAppStore(
         }
 
         await ApplyReceiptsAsync(context, receiptInputs, messages, cancellationToken);
+        hasStoreChange |= await ObserveReceiptsAsync(context, readerId, receiptInputs, messages, batch.IsBootstrapChunk, cancellationToken);
+        if (hasStoreChange)
+        {
+            var state = await context.Set<WhatsAppBridgeStateEntity>().SingleOrDefaultAsync(item => item.Id == readerId, cancellationToken);
+            if (state is null)
+            {
+                context.Set<WhatsAppBridgeStateEntity>().Add(new WhatsAppBridgeStateEntity { Id = readerId, LastStoreChangeUtc = nowUtc });
+            }
+            else if (state.LastStoreChangeUtc is null || state.LastStoreChangeUtc < nowUtc)
+            {
+                state.LastStoreChangeUtc = nowUtc;
+            }
+        }
         return new(accepted, updated);
+    }
+
+    private static string MergeMessageEvidence(WhatsAppMessageInput input, string? previous, bool bootstrap, out bool changed)
+    {
+        var normalized = input with
+        {
+            RowId = null,
+            IsMediaLocallyCached = false,
+            FreshRegistrations = input.FreshRegistrations?.Order(StringComparer.Ordinal).ToArray(),
+            QuotedRegistrations = input.QuotedRegistrations?.Order(StringComparer.Ordinal).ToArray(),
+            Reactions = input.Reactions?.OrderBy(item => item.SenderJid, StringComparer.Ordinal)
+                .ThenBy(item => item.Emoji, StringComparer.Ordinal).ThenBy(item => item.TimestampUtc).ToArray()
+        };
+        return MergeEvidence(normalized, previous, bootstrap, out changed);
+    }
+
+    private static string MergeEvidence<T>(T input, string? previous, bool bootstrap, out bool changed)
+    {
+        var fields = previous is null
+            ? new SortedDictionary<string, string>(StringComparer.Ordinal)
+            : new SortedDictionary<string, string>(
+                JsonSerializer.Deserialize<Dictionary<string, string>>(previous)
+                    ?? throw new InvalidOperationException("Reader store evidence is invalid."),
+                StringComparer.Ordinal);
+        using var document = JsonDocument.Parse(JsonSerializer.SerializeToUtf8Bytes(input, ReactionJson));
+        var root = document.RootElement;
+        var previousEdit = fields.TryGetValue("latestEditTimestampUtc", out var editText)
+            && DateTimeOffset.TryParse(editText, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var parsedEdit)
+            ? parsedEdit : (DateTimeOffset?)null;
+        var incomingEdit = root.TryGetProperty("latestEditTimestampUtc", out var editValue)
+            && editValue.ValueKind == JsonValueKind.String && editValue.TryGetDateTimeOffset(out var parsedIncoming)
+            ? parsedIncoming : (DateTimeOffset?)null;
+        var olderEdit = previousEdit is not null && incomingEdit is not null && incomingEdit < previousEdit;
+        var newerEdit = previousEdit is not null && incomingEdit is not null && incomingEdit > previousEdit;
+        changed = false;
+        foreach (var property in root.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+            if (property.Name is "latestEditTimestampUtc" or "revokedAtUtc" or "deliveredAtUtc" or "readAtUtc" or "playedAtUtc")
+            {
+                var incoming = property.Value.GetDateTimeOffset();
+                var hasPrevious = fields.TryGetValue(property.Name, out var stored);
+                if (!hasPrevious || incoming > DateTimeOffset.Parse(stored!, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None))
+                {
+                    fields[property.Name] = incoming.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+                    changed |= hasPrevious || !bootstrap;
+                }
+                continue;
+            }
+            if (olderEdit)
+            {
+                continue;
+            }
+            var bytes = System.Text.Encoding.UTF8.GetBytes(property.Value.GetRawText());
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            if (!fields.TryGetValue(property.Name, out var previousDigest))
+            {
+                fields[property.Name] = digest;
+                changed |= !bootstrap;
+            }
+            else if (!string.Equals(previousDigest, digest, StringComparison.Ordinal)
+                && !olderEdit && (!bootstrap || newerEdit))
+            {
+                fields[property.Name] = digest;
+                changed |= !bootstrap;
+            }
+        }
+        return JsonSerializer.Serialize(fields);
+    }
+
+    private static async Task<bool> ObserveReceiptsAsync(
+        PegasusDbContext context, string readerId, List<WhatsAppReceiptInput> inputs,
+        Dictionary<string, RetainedWhatsAppMessageEntity> messages, bool bootstrap, CancellationToken cancellationToken)
+    {
+        var known = inputs.Where(item => messages.ContainsKey(item.ProviderMessageId!)).ToList();
+        var messageIds = known.Select(item => messages[item.ProviderMessageId!].Id).Distinct().ToList();
+        var existing = (await context.Set<WhatsAppReceiptReaderObservationEntity>()
+                .Where(item => item.ReaderId == readerId && messageIds.Contains(item.MessageId))
+                .ToListAsync(cancellationToken))
+            .ToDictionary(item => (item.MessageId, item.ReceiverJid));
+        var changed = false;
+        foreach (var input in known)
+        {
+            var messageId = messages[input.ProviderMessageId!].Id;
+            existing.TryGetValue((messageId, input.ReceiverJid!), out var observation);
+            var payloadJson = MergeEvidence(new { input.DeliveredAtUtc, input.ReadAtUtc, input.PlayedAtUtc },
+                observation?.PayloadJson, bootstrap, out var receiptChanged);
+            changed |= receiptChanged;
+            if (observation is null)
+            {
+                context.Set<WhatsAppReceiptReaderObservationEntity>().Add(new WhatsAppReceiptReaderObservationEntity
+                {
+                    MessageId = messageId, ReaderId = readerId, ReceiverJid = input.ReceiverJid!, PayloadJson = payloadJson, Version = 1
+                });
+            }
+            else if (receiptChanged || !string.Equals(observation.PayloadJson, payloadJson, StringComparison.Ordinal))
+            {
+                observation.PayloadJson = payloadJson;
+                observation.Version++;
+            }
+        }
+        return changed;
     }
 
     private static async Task ApplyIdentitiesAsync(

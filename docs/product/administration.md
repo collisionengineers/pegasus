@@ -406,7 +406,13 @@ has no row.
   WhatsApp Desktop is closed on that office PC, the store has not changed for
   more than two working hours, or the reader reports records it could not
   decrypt or decode. Working hours are Monday–Friday 08:30–17:30 London time;
-  a genuine accepted change or a later WAL write is evidence of activity.
+  a changed message or recipient receipt previously seen from that reader,
+  a first non-bootstrap observation, or a later WAL write is evidence of
+  activity. An initial bootstrap establishes a baseline; an older bootstrap,
+  retries and omitted fields do not move the activity time. Without a source
+  version, an ordinary delta cannot always be distinguished from an old replay.
+  The evidence does not establish
+  whether other store records changed when the WAL time is unchanged.
   The store reason is **WhatsApp store not updating**; **No recorded activity**
   applies until that
   reader has reported. No WhatsApp row raises an alert.

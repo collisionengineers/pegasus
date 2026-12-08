@@ -356,9 +356,8 @@ public static class WhatsAppBridgeHealthPolicy
     }
 
     /// <summary>
-    /// Failed when the reader reports faults; partial when it has not reported
-    /// for five minutes or WhatsApp is closed on the office PC; current
-    /// otherwise; no recorded activity when it has never reported.
+    /// Failed on reader faults; partial for a silent heartbeat, closed
+    /// Desktop or unchanged store; no recorded activity before a report.
     /// </summary>
     public static ServiceHealthState State(WhatsAppBridgeState? state, DateTimeOffset nowUtc) =>
         Assess(state, nowUtc).State;

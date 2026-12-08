@@ -74,7 +74,8 @@ internal sealed class EfWhatsAppBridgeStateStore(
 
                     setters.SetProperty(
                         item => item.LastWalWriteUtc,
-                        item => item.LastHeartbeatUtc == null || item.LastHeartbeatUtc <= nowUtc
+                        item => report.LastWalWriteUtc != null
+                            && (item.LastWalWriteUtc == null || item.LastWalWriteUtc < report.LastWalWriteUtc)
                             ? report.LastWalWriteUtc
                             : item.LastWalWriteUtc);
                     setters.SetProperty(
@@ -180,5 +181,5 @@ internal sealed class EfWhatsAppBridgeStateStore(
             entity.DiskFreeBytes),
         entity.LastHeartbeatUtc,
         entity.LastSuccessfulBatchUtc,
-        entity.LastFailureCode);
+        entity.LastFailureCode) { LastStoreChangeUtc = entity.LastStoreChangeUtc };
 }

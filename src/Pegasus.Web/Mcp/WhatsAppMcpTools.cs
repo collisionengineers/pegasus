@@ -19,7 +19,7 @@ internal sealed record WhatsAppReaderStatusToolItem(
     string ReaderId,
     string Label,
     string? HostMachineName,
-    [property: Description("How this reader reports: Current, Partial (silent for five minutes or WhatsApp closed), Failed (it reports faults), or Configured (never reported).")] string Bridge,
+    [property: Description("How this reader reports: Current, Partial (silent for five minutes, WhatsApp closed, or store not updating), Failed (it reports faults), or Configured (never reported).")] string Bridge,
     string Reason,
     DateTimeOffset? LastHeartbeatUtc,
     DateTimeOffset? LastSuccessfulBatchUtc,

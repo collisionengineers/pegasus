@@ -175,13 +175,69 @@ public sealed class WhatsAppIngestPersistenceTests
         await store.ApplyBatchAsync("second", edit, OwnNumbers, At.AddMinutes(4), CancellationToken.None);
         Assert.Equal(At.AddMinutes(4), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
         await store.ApplyBatchAsync("second", edit with { SentAtUtc = At.AddMinutes(5) }, OwnNumbers, At.AddMinutes(5), CancellationToken.None);
+        var oldBootstrap = initial with { IsBootstrapChunk = true, BatchId = Guid.NewGuid(), SentAtUtc = At.AddMinutes(6) };
+        await store.ApplyBatchAsync("second", oldBootstrap, OwnNumbers, At.AddMinutes(6), CancellationToken.None);
+        await store.ApplyBatchAsync("second", edit, OwnNumbers, At.AddMinutes(6).AddSeconds(30), CancellationToken.None);
         Assert.Equal(At.AddMinutes(4), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
         var receipt = Batch(receipts: [new("reader-change", MemberOne, null, At.AddMinutes(6), null, null)]);
         await store.ApplyBatchAsync("first", receipt, OwnNumbers, At.AddMinutes(7), CancellationToken.None);
         await store.ApplyBatchAsync("second", receipt, OwnNumbers, At.AddMinutes(8), CancellationToken.None);
         Assert.Equal(At.AddMinutes(8), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
         await store.ApplyBatchAsync("second", receipt, OwnNumbers, At.AddMinutes(9), CancellationToken.None);
+        await store.ApplyBatchAsync("second", Batch(receipts: [new("reader-change", MemberOne, null, null, null, null)]),
+            OwnNumbers, At.AddMinutes(10), CancellationToken.None);
         Assert.Equal(At.AddMinutes(8), (await states.GetAsync("second", CancellationToken.None))!.LastStoreChangeUtc);
+    }
+
+    [Fact]
+    public async Task ConcurrentChangesKeepTheNewestReaderActivityTime()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        var states = new EfWhatsAppBridgeStateStore(factory);
+        await states.RecordAsync("first",
+            new WhatsAppBridgeHealthReport("PC", true, 1, 1, 0, 0, 0, null, false, null, null),
+            batchAccepted: false, At, CancellationToken.None);
+        await Task.WhenAll(
+            store.ApplyBatchAsync("first", Batch(messages: [Message("concurrent-a", GroupJid)]), OwnNumbers, At.AddMinutes(1), CancellationToken.None),
+            store.ApplyBatchAsync("first", Batch(messages: [Message("concurrent-b", GroupJid)]), OwnNumbers, At.AddMinutes(2), CancellationToken.None));
+        Assert.Equal(At.AddMinutes(2), (await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+    }
+
+    [Fact]
+    public async Task BootstrapAndRestartEstablishTheSameBaselineWithoutInventingMovement()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+        var states = new EfWhatsAppBridgeStateStore(factory);
+        await states.RecordAsync("first",
+            new WhatsAppBridgeHealthReport("PC", true, 1, 1, 0, 0, 0, null, false, null, null),
+            batchAccepted: false, At, CancellationToken.None);
+        var first = Message("bootstrap", GroupJid) with { FreshRegistrations = ["AB12CDE", "XY98ZYX"] };
+        var bootstrap = Batch(messages: [first], receipts: [new("bootstrap", MemberOne, null, At, null, null)])
+            with { IsBootstrapChunk = true };
+        await store.ApplyBatchAsync("first", bootstrap, OwnNumbers, At, CancellationToken.None);
+        Assert.Null((await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        await store.ApplyBatchAsync("first", Batch(messages: [Message("bootstrap", GroupJid, body: null)]),
+            OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        Assert.Null((await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        // A reader observation written before evidence existed is an unknown baseline.
+        await database.ExecuteAsync("UPDATE WhatsAppMessageReaderObservations SET PayloadJson = NULL");
+        await store.ApplyBatchAsync("first", Batch(messages: [first]), OwnNumbers, At.AddMinutes(2), CancellationToken.None);
+        Assert.Null((await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        var reversed = first with { FreshRegistrations = ["XY98ZYX", "AB12CDE"] };
+        var restart = Batch(messages: [reversed], receipts: [new("bootstrap", MemberOne, "Name", At, null, null)])
+            with { IsBootstrapChunk = true, SentAtUtc = At.AddMinutes(5) };
+        await store.ApplyBatchAsync("first", restart, OwnNumbers, At.AddMinutes(5), CancellationToken.None);
+        Assert.Null((await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
+        var edited = Batch(messages: [Message("bootstrap", GroupJid, body: "new", editedAt: At.AddMinutes(6))])
+            with { IsBootstrapChunk = true };
+        await store.ApplyBatchAsync("first", edited, OwnNumbers, At.AddMinutes(7), CancellationToken.None);
+        Assert.Equal(At.AddMinutes(7), (await states.GetAsync("first", CancellationToken.None))!.LastStoreChangeUtc);
     }
 
     [Fact]
