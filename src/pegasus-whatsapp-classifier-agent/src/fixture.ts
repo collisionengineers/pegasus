@@ -555,12 +555,21 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
 
   async listEligibleWindows(
     limit?: number,
-    _cursor?: { beforeUtc: string; beforeId: string } | null,
+    cursor?: { beforeUtc: string; beforeId: string } | null,
   ): Promise<WhatsAppEligibleWindowPage> {
-    const eligible: WhatsAppWindowSummary[] = [];
     let awaitingDecisionCount = 0;
+    let startIndex = 0;
+    if (cursor) {
+      const cursorIdx = this.windowOrder.indexOf(cursor.beforeId);
+      startIndex = cursorIdx >= 0 ? cursorIdx + 1 : this.windowOrder.length;
+    }
 
-    for (const id of this.windowOrder) {
+    const remaining: WhatsAppWindowSummary[] = [];
+    for (let i = 0; i < this.windowOrder.length; i++) {
+      const id = this.windowOrder[i];
+      if (id === undefined) {
+        continue;
+      }
       const window = this.windowsById.get(id);
       if (!window) {
         continue;
@@ -573,14 +582,22 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         continue;
       }
       awaitingDecisionCount += eligibleTargetIds.length;
-      eligible.push(projectSummary(window, this.messagesById, eligibleTargetIds));
+      if (i >= startIndex) {
+        remaining.push(projectSummary(window, this.messagesById, eligibleTargetIds));
+      }
     }
 
-    const capped = limit !== undefined && limit > 0 ? eligible.slice(0, limit) : eligible;
+    const capped = limit !== undefined && limit > 0 ? remaining.slice(0, limit) : remaining;
+    const hasMore = limit !== undefined && limit > 0 && remaining.length > limit;
+    const lastItem = capped[capped.length - 1];
+    const nextCursor = hasMore && lastItem
+      ? (lastItem.anchorCursor ?? { beforeUtc: lastItem.latestTargetUtc ?? "", beforeId: lastItem.windowId })
+      : null;
+
     return {
       items: capped,
       awaitingDecisionCount,
-      nextCursor: null,
+      nextCursor,
     };
   }
 
@@ -1051,6 +1068,7 @@ function projectSummary(
     targetMessageIds: [...eligibleTargetIds],
     messageCount: window.messageIds.length,
     latestTargetUtc,
+    anchorCursor: { beforeUtc: latestTargetUtc ?? "", beforeId: window.windowId },
   };
 }
 

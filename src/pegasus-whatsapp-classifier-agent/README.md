@@ -20,9 +20,12 @@ Sibling package to `src/pegasus-classifier-agent` for `#2507`. **Test-instance-o
    ```
 2. **Offline model replay on frozen blinded input + separately loaded key:**
    ```bash
-   ANTHROPIC_API_KEY=... npm run replay -- <blinded-input.json> --key <key.json> --mode model --out <replay-record.json>
+   ANTHROPIC_API_KEY=... WA_CLASSIFIER_BATCH=10 \
+     npm run replay -- <blinded-input.json> --key <key.json> \
+     --mode model --max-budget-usd 2 --max-total-budget-usd 5 \
+     --out <replay-record.json>
    ```
-   `driverKind: "model_replay"` is reported distinctly from `driverKind: "scripted_harness_check"`, and analyst proposals (`staffAdjudicated: false`) are reported distinctly from staff-adjudicated truth.
+   Replay pages through all eligible windows in stable cursor order using the live sweep's `collectWindowBatch` and `WA_CLASSIFIER_BATCH` (or `--batch`, default `10`, max `50`), invoking one fresh bounded model call per batch and aggregating scores, turns, and USD cost across the full input. `--max-budget-usd` (`WA_CLASSIFIER_MAX_BUDGET_USD`, default `$2`) bounds each batch call; `--max-total-budget-usd` (`WA_CLASSIFIER_MAX_TOTAL_BUDGET_USD`) caps cumulative spend across all batches (pass `--max-total-budget-usd 5` for the $5 limit). Any nonempty model batch with zero explicit decisions fails regardless of completion signal, and any batch claiming completion while omitting a whole eligible window also fails (explicit `leave_messages` counts as a decision) and exits non-zero; a zero-eligible run remains `"nothing eligible"`. `driverKind: "model_replay"` is reported distinctly from `driverKind: "scripted_harness_check"`, and analyst proposals (`staffAdjudicated: false`) are reported distinctly from staff-adjudicated truth.
 3. **Test-instance dry run (default — zero writes to Pegasus):**
    Copy `.env.example` to `.env`, set the sole authorized hosted test instance's `PEGASUS_MCP_URL` / `PEGASUS_TOKEN_URL` (`https://cemattypc-1.tail432b53.ts.net/mcp` and `https://cemattypc-1.tail432b53.ts.net/connect/token`, or local loopback), Automation client credentials (scopes `automation.whatsapp automation.cases`), and `ANTHROPIC_API_KEY`. Keep `WA_CLASSIFIER_DRY_RUN=true`:
    ```bash
