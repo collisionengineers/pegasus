@@ -444,9 +444,10 @@ public interface IWhatsAppReads
     /// newest first and after the page's position: not revoked, undecided and
     /// with no Case link in any state, of a type a Case can be about,
     /// retained at or before <paramref name="notRetainedAfterUtc"/>, and, for
-    /// a photograph, with its burst settled or set aside and its intake record
-    /// terminal, so that the automatic association has had its whole chance
-    /// to link them. A message decided by staff is not among them.
+    /// a photograph, with its burst set aside or its intake finished. Nothing
+    /// among them is still settling; whether the automatic association has
+    /// linked what it can is not known here, and a write asks it again. A
+    /// message decided by staff is not among them.
     /// </summary>
     Task<IReadOnlyList<WhatsAppMessageRow>> ListUndecidedAsync(
         WhatsAppPage page,
@@ -557,12 +558,13 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
     }
 
     /// <summary>
-    /// The undecided messages the chat list shows, newest first, that the
-    /// automatic association has already had its whole chance to link: those
-    /// retained <see cref="WhatsAppBurstIntake.FileWait"/> (the longest a burst
-    /// waits for a file) and <see cref="WhatsAppCaseAssociationPolicy.RecentWindowOverlap"/>
-    /// before <paramref name="nowUtc"/>, so no burst of the listing is still
-    /// settling. A caller acting after the rule never pre-empts it.
+    /// The undecided messages the chat list shows, newest first, that nothing
+    /// is still settling for: those retained <see cref="WhatsAppBurstIntake.FileWait"/>
+    /// (the longest a burst waits for a file) and
+    /// <see cref="WhatsAppCaseAssociationPolicy.RecentWindowOverlap"/> before
+    /// <paramref name="nowUtc"/>, so no burst of the listing is still settling.
+    /// Whether the automatic association has since linked what it can is left
+    /// to the write, which asks the rule again.
     /// </summary>
     public Task<IReadOnlyList<WhatsAppMessageRow>> UndecidedAsync(
         ActionActor actor, WhatsAppPage? page, DateTimeOffset nowUtc, CancellationToken cancellationToken)

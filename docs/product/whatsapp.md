@@ -184,15 +184,16 @@ past retention with it and the system never links it again.
   `staff`.
 - **Acting only on what was read** (`eligibleOnly`, with the version each
   message read at) is for an Automation caller that links or marks only what
-  it has read and left undecided. Inside the write, holding the message as a mark, a link
-  and the rule's own link each hold it in turn, a message is linked or marked
-  only while it is still undecided, not revoked, without a Case link in any
-  state, in a chat the chat list shows by default, and at the version read;
-  of a type a Case can be about; a photograph only once the rule is finished
-  with it, as the undecided listing reads that; and not while the automatic
-  association's own signals, read again then, name another Case for a link or
-  any Case for a mark. A link to the Case the rule names proceeds, since it
-  is the rule's own effect. Every other message is left and reported:
+  it has read and left undecided. Inside the write, holding the message as a
+  mark, a link and the rule's own link each hold it in turn, a message is
+  linked or marked only while it is still undecided, not revoked, without a
+  Case link in any state, in a chat the chat list shows by default, and at the
+  version read; of a type a Case can be about; a photograph only once its
+  intake is finished, as the undecided listing reads that; and not while the
+  automatic association's own signals, read at the write, name another Case
+  for a link or any Case for a mark. That read at the write is what yields the
+  rule the messages it would link; the listing's age alone is not. A link to
+  the Case the rule names proceeds, since it is the rule's own effect. Every other message is left and reported:
   `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
   `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
   `ineligible_type`. Such a link asks for no follow-on. The rule's own link
@@ -269,18 +270,22 @@ and the Automation actor.
   it is undecided or marked as needing no Case or as a pre-Pegasus job, and
   its version, which moves on every edit, reaction, revocation and file
   arrival: a link or mark asked to act only on what the caller read expects it.
-- The **undecided messages the automatic association is finished with**,
-  across every chat the list shows, are read with `undecidedOnly` on the
-  message list, alone: not revoked, undecided and with no Case link in any
-  state, newest first and paged as the list is; only those of a type a Case
-  can be about (not album containers, call logs, protocol, system and
-  notification types, or an unknown type); only those retained for longer
-  than a burst waits for a file (one hour) and the rule's three-minute
-  look-back together; and, for a photograph, only once its burst was set
-  aside as unfileable, or its intake record has merged into a Case or was
-  closed, or, with no record, no Unidentified item of its receipt is open. A
-  caller acting after the rule is thereby never offered a message the rule
-  may still link. It is the listing such a caller works from.
+- The **undecided messages nothing is still settling for**, across every chat
+  the list shows, are read with `undecidedOnly` on the message list, alone:
+  not revoked, undecided and with no Case link in any state, newest first and
+  paged as the list is; only those of a type a Case can be about (not album
+  containers, call logs, protocol, system and notification types, or an
+  unknown type); only those retained for longer than a burst waits for a file
+  (one hour) and the rule's three-minute look-back together, so no burst among
+  them is still settling; and, for a photograph, only once its burst was set
+  aside as unfileable, or its intake is finished: no Image Intake record of its
+  receipt, or of a submission group it belongs to, awaits a Case, no
+  Unidentified item of either is open, and every intake work item of its
+  staged receipt and of its groups' members' completed or failed for good (a
+  work item still retrying holds it, whatever its age). This does not say the
+  automatic association has linked what it can: a caller acting after the rule
+  asks the rule again when it writes (below). It is the listing such a caller
+  works from.
 - A page is at most 100 messages, 50 unless asked; the next page is asked for
   by the last message's time and id. A search reads at most 100 characters.
 - A message's **file**, or the small JPEG it carries, can be opened when Pegasus
