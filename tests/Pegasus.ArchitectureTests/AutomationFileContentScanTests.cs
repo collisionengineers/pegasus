@@ -190,19 +190,25 @@ public sealed class AutomationFileContentScanTests
         var firstPageBudget = documentBoundary + pageHeadingBytes + minimumImageDataBytes;
 
         // H+100 is the header plus the 100-byte continuation. Page 1 adds its
-        // 57-byte heading and the fake renderer's 6 raw bytes (8 base64 bytes),
-        // so H+165 includes page 1 and still reserves the H+100 continuation.
+        // 57-byte heading and the fake renderer's 6 raw bytes (8 base64 bytes):
+        // H+65. Three pages, so page 2 is not the last and must reserve the
+        // 100-byte line naming page 3: H+65+65+100 = H+230, over H+165, and it
+        // is left out. The answer is H+65 plus the 100-byte line naming page 2,
+        // H+165 exactly. (With two pages, page 2 would be the last, reserve no
+        // line, and fit at H+130.) "3 page(s)" and "Page 1 of 3" are as long as
+        // their two-page forms, so H and the heading are unchanged.
         var firstPageFits = await DeliverAsync(
             new PageReader(
                 new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
-                new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false)),
+                new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false),
+                new PdfPageText(3, string.Empty, NeedsOcr: true, Truncated: false)),
             firstPageBudget);
 
         Assert.True(firstPageFits.ContentIncluded);
         Assert.Equal(firstPageBudget, EncodedSize(firstPageFits.Blocks));
         Assert.Single(firstPageFits.Blocks.OfType<ImageContentBlock>());
         Assert.Contains(firstPageFits.Blocks.OfType<TextContentBlock>(), block =>
-            block.Text.StartsWith("Page 1 of 2", StringComparison.Ordinal));
+            block.Text.StartsWith("Page 1 of 3", StringComparison.Ordinal));
         Assert.Contains("fromPage=2", firstPageFits.Notice, StringComparison.Ordinal);
 
         var documentLimit = documentBoundary - 1;
