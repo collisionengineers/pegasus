@@ -464,9 +464,9 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.Equal(Staff.SubjectId.ToString(), await database.ScalarAsync<string>(
             $"SELECT LinkedByActor FROM WhatsAppMessageCaseLinks WHERE MessageId = '{ids[1]:D}' AND UnlinkedAtUtc IS NULL"));
 
-        // The rule's own link still takes the message its evidence names (the stale and hidden ones it tries and
-        // leaves), and steps over the one already linked.
-        Assert.Equal(new WhatsAppAssociationSummary(3, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
+        // The rule's own link still takes the message its evidence names (the stale, hidden and Triage-target ones it
+        // tries and leaves), and steps over the one already linked.
+        Assert.Equal(new WhatsAppAssociationSummary(4, 1), await SweepOf(database).ExecuteAsync(100, CancellationToken.None));
         Assert.Equal(anotherRulesCase, Assert.Single(await LinksOfAsync(database, "elsewhere")).CaseId);
         Assert.Single(await LinksOfAsync(database, "same"));
 
