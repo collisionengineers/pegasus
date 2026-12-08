@@ -1978,13 +1978,13 @@ public sealed class ImageIntakePersistenceTests
 
     /// <summary>
     /// A WhatsApp record whose burst is published but not yet marked waits on
-    /// the pairing pass: its first message is kept and carries no mark, so
-    /// nothing is paired and no Principal is recorded, and a chat confirmed to
-    /// one Principal cannot merge into another Principal's Case in that
-    /// interval. Once the mark is there the timer still reaches the record
-    /// although two Principals' Cases now share its plate, the pass records the
-    /// chat's Principal and merges within it; a record from an identified chat
-    /// with no confirmed contact pairs unscoped, as before.
+    /// the pairing pass: its chat cannot be read, so nothing is paired and no
+    /// Principal is recorded, and a chat confirmed to one Principal cannot
+    /// merge into another Principal's Case in that interval. Once the mark is
+    /// there the timer still reaches the record although two Principals' Cases
+    /// now share its plate, the pass records the chat's Principal and merges
+    /// within it; a record from an identified chat with no confirmed contact
+    /// pairs unscoped, as before.
     /// </summary>
     [Fact]
     public async Task AWhatsAppRecordWaitsForItsBurstsMarkThenRecordsTheChatsPrincipalAndMergesWithinIt()
@@ -2083,7 +2083,7 @@ public sealed class ImageIntakePersistenceTests
             await context.SaveChangesAsync();
         }
 
-        // The timer's own prefilter still lists the record: with no stored Principal
+        // The timer still lists the record within its window: with no stored Principal
         // its unscoped match is a tie, and the chat's Principal is what settles it.
         Assert.Contains(
             await store.ListPendingPairingAsync(10, null, CancellationToken.None),
@@ -2101,12 +2101,14 @@ public sealed class ImageIntakePersistenceTests
     }
 
     /// <summary>
-    /// When the mark can never come, the record does not wait: a burst whose
-    /// first message was revoked before its mark, and one whose first message
-    /// is gone, pair unscoped as before a chat could be read.
+    /// Beyond the intake escape window of its registration, a WhatsApp record
+    /// whose chat still cannot be read (its burst's message revoked or pruned
+    /// before the mark) stays an unassigned Vehicle images record for staff:
+    /// the timer no longer lists a tie for it, the pass never pairs it without
+    /// its chat's Principal, and nothing merges whatever Case carries its plate.
     /// </summary>
     [Fact]
-    public async Task ARecordWhoseBurstCanNeverBeMarkedPairsUnscoped()
+    public async Task ARecordWhoseChatCannotBeReadBeyondTheEscapeWindowStaysUnassigned()
     {
         const string chat = "447700900141@s.whatsapp.net";
         var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
@@ -2114,13 +2116,14 @@ public sealed class ImageIntakePersistenceTests
             "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
         using var client = IntakeWebDriver.CreateClient(factory);
         var revokedReceipt = await UploadImageAsync(factory, client);
-        var goneReceipt = await UploadImageAsync(factory, client);
+        var prunedReceipt = await UploadImageAsync(factory, client);
         var revokedOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-61");
-        var goneOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-62");
+        var prunedOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-62");
+        var prunedOtherOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-63");
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         await RegisterAsync(services, revokedReceipt, "EF71LMN", "whatsapp-revoked-image");
-        await RegisterAsync(services, goneReceipt, "GH82OPQ", "whatsapp-gone-image");
+        await RegisterAsync(services, prunedReceipt, "GH82OPQ", "whatsapp-pruned-image");
         var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
             new(
@@ -2135,7 +2138,7 @@ public sealed class ImageIntakePersistenceTests
             at,
             CancellationToken.None);
         string revokedToken;
-        string goneToken;
+        string prunedToken;
         await using (var context = await contextFactory.CreateDbContextAsync())
         {
             var revokedMessageId = await context.Set<RetainedWhatsAppMessageEntity>()
@@ -2143,31 +2146,52 @@ public sealed class ImageIntakePersistenceTests
                 .Select(message => message.Id)
                 .SingleAsync();
             revokedToken = WhatsAppBurstIntake.GroupToken(revokedMessageId);
-            goneToken = WhatsAppBurstIntake.GroupToken(Guid.NewGuid());
+            // No message ever carried the pruned record's token.
+            prunedToken = WhatsAppBurstIntake.GroupToken(Guid.NewGuid());
             await context.Database.ExecuteSqlAsync(
                 $"UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = {at.AddMinutes(1)} WHERE Id = {revokedMessageId}");
-            foreach (var (receiptId, token) in new[] { (revokedReceipt, revokedToken), (goneReceipt, goneToken) })
+            foreach (var (receiptId, token) in new[] { (revokedReceipt, revokedToken), (prunedReceipt, prunedToken) })
             {
                 await context.Database.ExecuteSqlAsync(
                     $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {receiptId}");
                 await context.Database.ExecuteSqlAsync(
                     $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE OriginReceiptId = {receiptId}");
             }
+
+            // Both registrations are three hours old on the store's clock: the
+            // two-hour window has closed.
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE ImageIntakes SET CreatedAtUtc = DATEADD(hour, -3, SYSUTCDATETIME()) WHERE OriginReceiptId IN ({revokedReceipt}, {prunedReceipt})");
         }
 
-        // Only another Principal's Case carries each plate: nothing names a Principal,
-        // so each record pairs into it, unscoped, instead of waiting for a mark that
-        // can never come.
-        var revokedCase = await SeedCaseAsync(
+        // Another Principal's Case carries the revoked record's plate alone (the
+        // timer lists it, and the pass defers it); two Principals' Cases share
+        // the pruned record's plate (a tie, not listed beyond the window).
+        await SeedCaseAsync(
             services, revokedOrigin, "IMG26061", nameof(CaseLifecycleState.Review), "EF71LMN", CreatedAfterRegistration);
-        var goneCase = await SeedCaseAsync(
-            services, goneOrigin, "IMG26062", nameof(CaseLifecycleState.Review), "GH82OPQ", CreatedAfterRegistration);
+        await SeedCaseAsync(
+            services, prunedOrigin, "IMG26062", nameof(CaseLifecycleState.Review), "GH82OPQ", CreatedAfterRegistration);
+        await SeedCaseAsync(
+            services, prunedOtherOrigin, "IMG26063", nameof(CaseLifecycleState.Review), "GH82OPQ", CreatedAfterRegistration);
         var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
         var store = services.GetRequiredService<IImageIntakeStore>();
 
-        Assert.Equal(new ImageIntakePairingResult(2, 2, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
-        Assert.Equal(revokedCase, (await store.GetByOriginReceiptAsync(revokedReceipt, CancellationToken.None))!.MergedIntoCaseId);
-        Assert.Equal(goneCase, (await store.GetByOriginReceiptAsync(goneReceipt, CancellationToken.None))!.MergedIntoCaseId);
+        var revoked = (await store.GetByOriginReceiptAsync(revokedReceipt, CancellationToken.None))!;
+        var pruned = (await store.GetByOriginReceiptAsync(prunedReceipt, CancellationToken.None))!;
+        var listed = await store.ListPendingPairingAsync(10, null, CancellationToken.None);
+        Assert.Contains(listed, pending => pending.Id == revoked.Record.Id);
+        Assert.DoesNotContain(listed, pending => pending.Id == pruned.Record.Id);
+
+        Assert.Equal(new ImageIntakePairingResult(1, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
+        Assert.Equal(new ImageIntakePairingResult(1, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
+        foreach (var receipt in new[] { revokedReceipt, prunedReceipt })
+        {
+            var record = (await store.GetByOriginReceiptAsync(receipt, CancellationToken.None))!;
+            Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, record.State);
+            Assert.Null(record.Record.PrincipalId);
+            Assert.Null(record.MergedIntoCaseId);
+            Assert.Null(record.AssociatedCaseId);
+        }
     }
 
     private static WhatsAppMessageInput Message(string id, string chatJid, DateTimeOffset at, string sender) =>

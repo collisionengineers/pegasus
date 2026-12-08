@@ -24,23 +24,6 @@ public sealed record WhatsAppBurst(
 /// <summary>A message and the receipt token its image was submitted under.</summary>
 public sealed record WhatsAppBurstMember(Guid MessageId, string MemberToken);
 
-/// <summary>
-/// Whether a burst's messages carry the mark that names their submission. A
-/// burst is published before it is marked; a record made from it waits for the
-/// mark while the mark can still come, and pairs unscoped once it never can.
-/// </summary>
-public enum WhatsAppBurstMarkState
-{
-    /// <summary>The first message is kept, not revoked and carries no mark: the mark is still to come.</summary>
-    Pending,
-
-    /// <summary>The first message carries a mark (its token, or set aside): the chat can be read, or never will.</summary>
-    Marked,
-
-    /// <summary>The first message is gone or revoked: the mark can never come.</summary>
-    Gone
-}
-
 public interface IWhatsAppBurstStore
 {
     /// <summary>
@@ -68,14 +51,6 @@ public interface IWhatsAppBurstStore
     /// once that receipt exists; returns how many it set.
     /// </summary>
     Task<int> LinkReceiptsAsync(int maximum, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// The mark state of the burst whose first message is
-    /// <paramref name="firstMessageId"/> (<see cref="WhatsAppBurstIntake.TryReadFirstMessageId"/>).
-    /// A double that keeps no messages answers <see cref="WhatsAppBurstMarkState.Gone"/>.
-    /// </summary>
-    Task<WhatsAppBurstMarkState> MarkStateAsync(Guid firstMessageId, CancellationToken cancellationToken) =>
-        Task.FromResult(WhatsAppBurstMarkState.Gone);
 }
 
 /// <param name="Bursts">Bursts submitted this pass.</param>

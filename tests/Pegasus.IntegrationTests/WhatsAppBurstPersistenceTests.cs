@@ -292,37 +292,6 @@ public sealed class WhatsAppBurstPersistenceTests
         await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'd', 64) WHERE MimeType IS NOT NULL");
     }
 
-    /// <summary>
-    /// The mark state a receipt's token alone can tell: a kept, unrevoked first
-    /// message with no mark is pending (the mark is still to come); marked, it
-    /// is marked; revoked or gone, the mark can never come.
-    /// </summary>
-    [Fact]
-    public async Task AMarkStateReadsTheFirstMessageAlone()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        await ApplyAsync(database, Image("r-1", At), Image("r-2", At.AddSeconds(10)));
-        var first = await database.ScalarAsync<Guid>(
-            $"SELECT Id FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'r-1'");
-        var second = await database.ScalarAsync<Guid>(
-            $"SELECT Id FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'r-2'");
-        var store = StoreOf(database);
-
-        Assert.Equal(WhatsAppBurstMarkState.Pending, await store.MarkStateAsync(first, CancellationToken.None));
-        Assert.Equal(WhatsAppBurstMarkState.Pending, await store.MarkStateAsync(second, CancellationToken.None));
-
-        await store.MarkSubmittedAsync([new(first, "wa-" + first.ToString("N"))], At.AddMinutes(1), CancellationToken.None);
-        Assert.Equal(WhatsAppBurstMarkState.Marked, await store.MarkStateAsync(first, CancellationToken.None));
-        await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = '{At.AddMinutes(2):O}' WHERE Id = '{second:D}'");
-        Assert.Equal(WhatsAppBurstMarkState.Gone, await store.MarkStateAsync(second, CancellationToken.None));
-        Assert.Equal(WhatsAppBurstMarkState.Gone, await store.MarkStateAsync(Guid.NewGuid(), CancellationToken.None));
-        Assert.Equal(WhatsAppBurstIntake.GroupToken(first), "wa-" + first.ToString("N"));
-        Assert.True(WhatsAppBurstIntake.TryReadFirstMessageId(WhatsAppBurstIntake.MemberToken(first, 2), out var read));
-        Assert.Equal(first, read);
-        Assert.False(WhatsAppBurstIntake.TryReadFirstMessageId(WhatsAppBurstIntake.SkippedKey, out _));
-        Assert.False(WhatsAppBurstIntake.TryReadFirstMessageId("token", out _));
-    }
-
     private static Task ApplyAsync(LocalDbTestDatabase database, params WhatsAppMessageInput[] messages) =>
         ApplyAtAsync(database, At, messages);
 

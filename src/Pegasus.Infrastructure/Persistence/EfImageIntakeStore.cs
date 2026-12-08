@@ -16,7 +16,8 @@ namespace Pegasus.Infrastructure.Persistence;
 
 public sealed class EfImageIntakeStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider? timeProvider = null) : IImageIntakeStore
+    TimeProvider? timeProvider = null,
+    IIntakeStoreClock? storeClock = null) : IImageIntakeStore
 {
     public async Task<ImageIntakeOperationReplay?> ProbeRegisterReplayAsync(
         RegisterImageIntakeRequest request,
@@ -1194,8 +1195,13 @@ public sealed class EfImageIntakeStore(
         // A WhatsApp record with no known Principal whose unscoped match is a
         // tie still reaches the pairing pass: the chat its photographs came
         // from may name a Principal that settles it there, so it is not
-        // dropped here for having no target yet.
+        // dropped here for having no target yet. The timer retries it only
+        // within the intake escape window of its registration; beyond that
+        // the record stays unassigned for staff like any other tie. The
+        // window is judged on the store's clock, read once when a record
+        // could be listed by it.
         var awaitingScope = new List<ImageIntakeSummary>();
+        DateTimeOffset? withinWindowFrom = null;
         foreach (var intake in rows)
         {
             var matches = eligible.Where(candidate => VrmRegistrationMatching.IsMatch(
@@ -1209,7 +1215,8 @@ public sealed class EfImageIntakeStore(
                 && intake.AssociatedCaseId is null
                 && intake.Source == IntakeSourceChannel.WhatsApp
                 && matches.Length > 0
-                && (caseId is null || matches.Any(candidate => candidate.CaseId == caseId)))
+                && (caseId is null || matches.Any(candidate => candidate.CaseId == caseId))
+                && intake.RegisteredAtUtc > (withinWindowFrom ??= await WithinWindowFromAsync(cancellationToken)))
             {
                 awaitingScope.Add(intake);
             }
@@ -1299,6 +1306,16 @@ public sealed class EfImageIntakeStore(
         }
         return pending;
     }
+
+    /// <summary>
+    /// The earliest registration time whose intake escape window is still
+    /// open, on the store's clock; the dawn of time where no store clock is
+    /// composed, so no record is left out by age.
+    /// </summary>
+    private async Task<DateTimeOffset> WithinWindowFromAsync(CancellationToken cancellationToken) =>
+        storeClock is null
+            ? DateTimeOffset.MinValue
+            : IntakeEscapeWindow.LatestClosedStart(await storeClock.GetUtcNowAsync(cancellationToken));
 
     /// <summary>
     /// Adds the manual associations of the receipts not already in

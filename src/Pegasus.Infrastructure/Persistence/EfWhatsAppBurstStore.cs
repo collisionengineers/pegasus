@@ -127,22 +127,6 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         }
     }
 
-    public async Task<WhatsAppBurstMarkState> MarkStateAsync(Guid firstMessageId, CancellationToken cancellationToken)
-    {
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var row = await context.Set<RetainedWhatsAppMessageEntity>()
-            .AsNoTracking()
-            .Where(message => message.Id == firstMessageId)
-            .Select(message => new { message.RevokedAtUtc, message.MediaBurstKey })
-            .SingleOrDefaultAsync(cancellationToken);
-        if (row is null || row.RevokedAtUtc is not null)
-        {
-            return WhatsAppBurstMarkState.Gone;
-        }
-
-        return row.MediaBurstKey is null ? WhatsAppBurstMarkState.Pending : WhatsAppBurstMarkState.Marked;
-    }
-
     public async Task<int> LinkReceiptsAsync(int maximum, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximum);
