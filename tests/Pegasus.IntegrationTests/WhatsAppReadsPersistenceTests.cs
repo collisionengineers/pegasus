@@ -64,6 +64,46 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task MessageFiltersApplyBeforePagingAcrossChatCaseAndContact()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 61);
+        var contact = await AddContactAsync(database, "Filtered contact");
+        var sharedAt = At.AddMinutes(1);
+        await ApplyAsync(database,
+            Message("filter-in", ContactChat, At, "inbound") with { IsUnreadInChat = true },
+            Message("filter-own-account", ContactChat, sharedAt, "own account") with { FromMe = true, IsUnreadInChat = true },
+            Message("filter-own-number", ContactChat, sharedAt, "own number") with { IsUnreadInChat = true },
+            Message("filter-read", ContactChat, At.AddMinutes(2), "read") with { FromMe = true },
+            Message("filter-boundary", ContactChat, At.AddMinutes(3), "boundary") with { FromMe = true, IsUnreadInChat = true });
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET IsCollisionEngineersSender = 1 WHERE ProviderMessageId = N'filter-own-number'");
+        await ConfirmChatAsync(database, ContactChat, contact, WhatsAppLinkStates.Confirmed);
+        foreach (var id in new[] { "filter-in", "filter-own-account", "filter-own-number", "filter-read", "filter-boundary" })
+        {
+            await LinkAsync(database, caseId, id, automatic: false);
+        }
+        var reads = new EfWhatsAppReads(Factory(database));
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var filter = new WhatsAppMessageListFilter(WhatsAppMessageDirection.Outbound, true, At.AddMinutes(3));
+        var first = new WhatsAppPage(null, null, 1) { MessageFilter = filter };
+        var casePage = await reads.ListForCaseAsync(caseId, first, CancellationToken.None);
+        var firstRow = Assert.Single(casePage);
+        var next = new WhatsAppPage(firstRow.TimestampUtc, firstRow.MessageId, 1) { MessageFilter = filter };
+        var secondRow = Assert.Single(await reads.ListForCaseAsync(caseId, next, CancellationToken.None));
+        Assert.NotEqual(firstRow.MessageId, secondRow.MessageId);
+        Assert.True(firstRow.ProviderMessageId is "filter-own-account" or "filter-own-number");
+        Assert.True(secondRow.ProviderMessageId is "filter-own-account" or "filter-own-number");
+        var all = new WhatsAppPage(null, null, 10) { MessageFilter = filter };
+        Assert.Equal(2, (await reads.ListThreadAsync(chatId, all, CancellationToken.None)).Count);
+        Assert.Equal(2, (await reads.ListFromContactAsync(contact, WhatsAppContactFeedFilter.None, all, CancellationToken.None)).Count);
+        var since = new WhatsAppContactFeedFilter(sharedAt, null, null);
+        Assert.Equal(2, (await reads.ListFromContactAsync(contact, since, all, CancellationToken.None)).Count);
+        var inbound = all with { MessageFilter = new(WhatsAppMessageDirection.Inbound, true, At.AddMinutes(3)) };
+        Assert.Equal("filter-in", Assert.Single(await reads.ListForCaseAsync(caseId, inbound, CancellationToken.None)).ProviderMessageId);
+        Assert.Equal(5, (await reads.ListForCaseAsync(caseId, new(null, null, 10), CancellationToken.None)).Count);
+    }
+
+    [Fact]
     public async Task AContactsFeedHoldsEveryMessageOfItsConfirmedChatsAndOnlyThose()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

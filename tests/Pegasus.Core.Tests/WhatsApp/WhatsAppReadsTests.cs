@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Pegasus.Core.Identity;
 using Pegasus.Core.WhatsApp;
 
@@ -23,6 +24,20 @@ public sealed class WhatsAppReadsTests
         var whole = new WhatsAppPage(At, MessageId, 10).Normalized();
         Assert.Equal(At, whole.BeforeUtc);
         Assert.Equal(MessageId, whole.BeforeId);
+        var filter = new WhatsAppMessageListFilter(WhatsAppMessageDirection.Outbound, true, At);
+        var filtered = new WhatsAppPage(null, null, 9999) { MessageFilter = filter }.Normalized();
+        Assert.Equal(filter, filtered.MessageFilter);
+        Assert.Equal(WhatsAppPage.MaximumTake, filtered.Take);
+    }
+
+    [Fact]
+    public void MessageDirectionUsesStringValuesAndRejectsNumbersAndUnknownNames()
+    {
+        Assert.Equal(WhatsAppMessageDirection.Inbound, JsonSerializer.Deserialize<WhatsAppMessageDirection>("\"inbound\""));
+        Assert.Equal(WhatsAppMessageDirection.Outbound, JsonSerializer.Deserialize<WhatsAppMessageDirection>("\"outbound\""));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<WhatsAppMessageDirection>("1"));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<WhatsAppMessageDirection>("\"1\""));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<WhatsAppMessageDirection>("\"sideways\""));
     }
 
     [Fact]
@@ -169,9 +184,14 @@ public sealed class WhatsAppReadsTests
             WhatsAppBurstIntake.FileWait + WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
             ReadWhatsAppChats.YieldToAssociationFor);
         Assert.Equal(WhatsAppPage.DefaultTake, reads.Page!.Take);
-        await read.UndecidedAsync(staff, new WhatsAppPage(At, MessageId, 9999), At, CancellationToken.None);
+        var page = new WhatsAppPage(At, MessageId, 9999)
+        {
+            MessageFilter = new(WhatsAppMessageDirection.Outbound, true, At)
+        };
+        await read.UndecidedAsync(staff, page, At, CancellationToken.None);
         Assert.Equal(WhatsAppPage.MaximumTake, reads.Page.Take);
         Assert.Equal(MessageId, reads.Page.BeforeId);
+        Assert.Null(reads.Page.MessageFilter);
     }
 
     [Fact]

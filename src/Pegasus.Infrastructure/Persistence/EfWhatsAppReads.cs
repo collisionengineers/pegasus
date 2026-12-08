@@ -769,6 +769,26 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         WhatsAppPage page,
         CancellationToken cancellationToken)
     {
+        if (page.MessageFilter is { } filter)
+        {
+            if (filter.Direction is WhatsAppMessageDirection.Outbound)
+            {
+                messages = messages.Where(message => message.FromMe || message.IsCollisionEngineersSender);
+            }
+            else if (filter.Direction is WhatsAppMessageDirection.Inbound)
+            {
+                messages = messages.Where(message => !message.FromMe && !message.IsCollisionEngineersSender);
+            }
+            if (filter.UnreadOnly)
+            {
+                messages = messages.Where(message => message.IsUnreadInChat);
+            }
+            if (filter.UntilUtc is { } until)
+            {
+                messages = messages.Where(message => message.TimestampUtc < until);
+            }
+        }
+
         var hasPosition = page.BeforeUtc is not null && page.BeforeId is not null;
         var beforeAt = page.BeforeUtc ?? DateTimeOffset.MaxValue;
         var beforeId = page.BeforeId ?? Guid.Empty;

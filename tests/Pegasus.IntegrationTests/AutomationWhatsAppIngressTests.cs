@@ -95,6 +95,11 @@ public sealed class AutomationWhatsAppIngressTests
         Assert.Equal(
             WhatsAppTools,
             tools.Select(tool => tool.GetProperty("name").GetString()!).OrderBy(name => name, StringComparer.Ordinal).ToArray());
+        var listMessages = tools.Single(tool => tool.GetProperty("name").GetString() == "pegasus_whatsapp_message_list");
+        var inputSchema = listMessages.GetProperty("inputSchema");
+        Assert.True(inputSchema.GetProperty("properties").TryGetProperty("direction", out _));
+        Assert.Contains("\"inbound\"", inputSchema.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains("\"outbound\"", inputSchema.GetRawText(), StringComparison.Ordinal);
         foreach (var tool in tools)
         {
             var name = tool.GetProperty("name").GetString()!;
@@ -193,6 +198,42 @@ public sealed class AutomationWhatsAppIngressTests
         using (var missing = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_whatsapp_message_window", new { messageId = Guid.NewGuid() })))
         {
             Assert.Contains("The message was not found.", await RefusalAsync(missing), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task MessageListBindsDirectionUnreadAndUntilBeforePagingAndRejectsInvalidDirection()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET FromMe = 1, IsUnreadInChat = 1 WHERE ProviderMessageId = N'm-2'");
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        using (var filtered = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_message_list", new
+        {
+            chatId, direction = "outbound", unreadOnly = true, untilUtc = At.AddMinutes(2), take = 1
+        })))
+        {
+            var row = Assert.Single((await ReadStructuredContentAsync(filtered)).GetProperty("messages").EnumerateArray());
+            Assert.Equal("m-2", row.GetProperty("providerMessageId").GetString());
+        }
+        using (var invalidScope = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_message_list", new
+        {
+            undecidedOnly = true, unreadOnly = true
+        })))
+        {
+            Assert.Contains("Give exactly one of chatId", await RefusalAsync(invalidScope), StringComparison.Ordinal);
+        }
+        foreach (var value in new object[] { 1, "sideways" })
+        {
+            using var invalid = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_message_list", new { chatId, direction = value }));
+            using var response = await ReadJsonRpcAsync(invalid);
+            var root = response.RootElement;
+            Assert.True(root.TryGetProperty("error", out _) ||
+                (root.TryGetProperty("result", out var result) && result.TryGetProperty("isError", out var error) && error.GetBoolean()), root.ToString());
         }
     }
 

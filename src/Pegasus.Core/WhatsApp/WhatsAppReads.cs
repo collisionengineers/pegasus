@@ -2,6 +2,28 @@ using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.WhatsApp;
 
+/// <summary>The established sender sides used by the Case WhatsApp feed.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(WhatsAppMessageDirectionJsonConverter))]
+public enum WhatsAppMessageDirection
+{
+    Inbound,
+    Outbound
+}
+
+/// <summary>The direction is a string on the MCP wire, never a numeric enum value.</summary>
+public sealed class WhatsAppMessageDirectionJsonConverter : System.Text.Json.Serialization.JsonStringEnumConverter<WhatsAppMessageDirection>
+{
+    public WhatsAppMessageDirectionJsonConverter() : base(System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false)
+    {
+    }
+}
+
+/// <summary>Optional message-level restrictions, applied before pagination.</summary>
+public sealed record WhatsAppMessageListFilter(
+    WhatsAppMessageDirection? Direction,
+    bool UnreadOnly,
+    DateTimeOffset? UntilUtc);
+
 /// <summary>
 /// One page of messages, newest first, read after the last message of the
 /// page before it (its time and id). A page with no position is the newest.
@@ -13,11 +35,15 @@ public sealed record WhatsAppPage(DateTimeOffset? BeforeUtc, Guid? BeforeId, int
 
     public static WhatsAppPage Newest { get; } = new(null, null, DefaultTake);
 
+    public WhatsAppMessageListFilter? MessageFilter { get; init; }
+
     /// <summary>The page as the store reads it: a size from 1 to 100, and a position only when it has both parts.</summary>
-    public WhatsAppPage Normalized() => new(
-        BeforeUtc is not null && BeforeId is not null ? BeforeUtc : null,
-        BeforeUtc is not null && BeforeId is not null ? BeforeId : null,
-        Take <= 0 ? DefaultTake : Math.Min(Take, MaximumTake));
+    public WhatsAppPage Normalized() => this with
+    {
+        BeforeUtc = BeforeUtc is not null && BeforeId is not null ? BeforeUtc : null,
+        BeforeId = BeforeUtc is not null && BeforeId is not null ? BeforeId : null,
+        Take = Take <= 0 ? DefaultTake : Math.Min(Take, MaximumTake)
+    };
 }
 
 /// <summary>A message's standing link to a Case, as a chip on it.</summary>
@@ -543,7 +569,7 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
     {
         Authorize(actor);
         return reads.ListUndecidedAsync(
-            (page ?? WhatsAppPage.Newest).Normalized(),
+            (page ?? WhatsAppPage.Newest).Normalized() with { MessageFilter = null },
             nowUtc - WhatsAppBurstIntake.FileWait - WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
             cancellationToken);
     }

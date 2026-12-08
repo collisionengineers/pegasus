@@ -226,7 +226,10 @@ and the Automation actor.
   first, each with the Cases it stands linked to; the count is the number of
   messages that stand linked. For one of the Case's contacts, everything said
   in the chats confirmed to that contact can be read too, linked to the Case
-  or not.
+  or not. The Automation message list can narrow these and a chat's messages
+  to inbound or outbound, to messages the reader reports unread in the chat,
+  and to messages sent before an exclusive time; a configured own-number sender
+  is outbound. Its standalone undecided queue keeps its own eligibility rules.
 - The **chat list** is the chats by latest activity, with each chat's message
   count, how many of its messages need a Case (not revoked, no Case link in
   any state), its latest message and its suggested and confirmed contacts. It
