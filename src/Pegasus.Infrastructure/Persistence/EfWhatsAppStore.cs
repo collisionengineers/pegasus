@@ -156,8 +156,8 @@ internal sealed class EfWhatsAppStore(
             var baseline = batch.IsBootstrapChunk || (observation is not null && payloadJson is null);
             foreach (var input in group)
             {
-                payloadJson = MergeMessageEvidence(input, payloadJson, baseline, out var messageChanged);
-                hasStoreChange |= messageChanged;
+                payloadJson = MergeMessageEvidence(input, payloadJson, baseline, observation?.FirstSeenUtc, out var messageChanged);
+                hasStoreChange |= messageChanged && !(batch.IsBootstrapChunk && observation is null);
                 baseline = batch.IsBootstrapChunk;
             }
             if (observation is null)
@@ -221,7 +221,8 @@ internal sealed class EfWhatsAppStore(
         return new(accepted, updated);
     }
 
-    private static string MergeMessageEvidence(WhatsAppMessageInput input, string? previous, bool bootstrap, out bool changed)
+    private static string MergeMessageEvidence(WhatsAppMessageInput input, string? previous, bool bootstrap,
+        DateTimeOffset? firstSeenUtc, out bool changed)
     {
         var normalized = input with
         {
@@ -232,10 +233,11 @@ internal sealed class EfWhatsAppStore(
             Reactions = input.Reactions?.OrderBy(item => item.SenderJid, StringComparer.Ordinal)
                 .ThenBy(item => item.Emoji, StringComparer.Ordinal).ThenBy(item => item.TimestampUtc).ToArray()
         };
-        return MergeEvidence(normalized, previous, bootstrap, out changed);
+        return MergeEvidence(normalized, previous, bootstrap, firstSeenUtc, out changed);
     }
 
-    private static string MergeEvidence<T>(T input, string? previous, bool bootstrap, out bool changed)
+    private static string MergeEvidence<T>(T input, string? previous, bool bootstrap,
+        DateTimeOffset? firstSeenUtc, out bool changed)
     {
         var fields = previous is null
             ? new SortedDictionary<string, string>(StringComparer.Ordinal)
@@ -253,7 +255,9 @@ internal sealed class EfWhatsAppStore(
             && editValue.ValueKind == JsonValueKind.String && editValue.TryGetDateTimeOffset(out var parsedIncoming)
             ? parsedIncoming : (DateTimeOffset?)null;
         var olderEdit = previousEdit is not null && incomingEdit is not null && incomingEdit < previousEdit;
-        var newerEdit = previousEdit is not null && incomingEdit is not null && incomingEdit > previousEdit;
+        var newerEdit = incomingEdit is not null
+            && ((previousEdit is not null && incomingEdit > previousEdit)
+                || (previousEdit is null && firstSeenUtc is not null && incomingEdit > firstSeenUtc));
         changed = false;
         foreach (var property in root.EnumerateObject())
         {
@@ -269,7 +273,7 @@ internal sealed class EfWhatsAppStore(
                         System.Globalization.DateTimeStyles.None))
                 {
                     fields[property.Name] = incoming.ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture);
-                    changed |= hasPrevious || !bootstrap;
+                    changed |= hasPrevious || !bootstrap || (firstSeenUtc is not null && incoming > firstSeenUtc);
                 }
                 continue;
             }
@@ -310,7 +314,7 @@ internal sealed class EfWhatsAppStore(
             var messageId = messages[input.ProviderMessageId!].Id;
             existing.TryGetValue((messageId, input.ReceiverJid!), out var observation);
             var payloadJson = MergeEvidence(new { input.DeliveredAtUtc, input.ReadAtUtc, input.PlayedAtUtc },
-                observation?.PayloadJson, bootstrap, out var receiptChanged);
+                observation?.PayloadJson, bootstrap, null, out var receiptChanged);
             changed |= receiptChanged;
             if (observation is null)
             {
