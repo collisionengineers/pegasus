@@ -180,6 +180,12 @@ past retention with it and the system never links it again.
   when exactly one Case is left. A registration two Cases share waits for
   staff unless the message's own photograph is on one of them; the chat's
   contact does not narrow it.
+- **A plate read is evidence, not a signal.** A registration Pegasus's plate
+  reader read in a photograph is none of the five signals, so the system
+  links no message from a raw plate read. Staff and the classifier use it as
+  evidence, a term to search Cases with, as a registration written in a
+  message is used; the classifier's own limits on it are under
+  [Classifier](#classifier).
 - **Staff** link up to 100 messages to one Case in one request, or end one
   message's link to a Case. A Case that is archived takes no link. A message
   already on the Case is left as it is, and so is one a request linked
@@ -412,6 +418,10 @@ what they made.
 - **Chase** and **Query**: a chase recorded, or a query opened, from the
   message goes through the Case's own chase and query with the channel
   WhatsApp, and is kept on the link. A message's link keeps one of each.
+  Both are staff actions on a linked message: nothing is recorded, opened,
+  changed or sent because of what a message says. No wording in a chat
+  records a chase, opens a query, notifies an Engineer or moves a Case's
+  chase schedule.
 
 ## Retention
 
@@ -442,6 +452,9 @@ from the contact of the chats its messages stand linked from.
 - Only an empty party is filled. Where the Case already holds a Claim Source
   or Repairer, or only its name, or staff emptied the box, nothing is written.
   Two different contacts of one type leave that party empty for staff.
+- None of this happens without a link: a chat's confirmed contact fills no
+  party of a Case that none of its messages stands linked to, and it never
+  breaks a tie between two Cases a message could belong to.
 - The fill writes the contact's record, version and name (and, for a Claim
   Source, its telephone and e-mail; for a Repairer, its address, as linking a
   Repairer by hand does, so Repairer location is one of the Case's Inspect at
@@ -463,7 +476,9 @@ from the contact of the chats its messages stand linked from.
   Unidentified item, the record also shows any UK registrations named in chat
   messages within fifteen minutes before the burst's first message through
   fifteen minutes after its last message, and the messages naming them, to
-  offer a plate-first prefill for **Register images**. The intake tools the
+  offer a plate-first prefill for **Register images**: a prefill only, since
+  a registration named in neighbouring messages never registers a burst or
+  links a message by itself, and staff confirm it. The intake tools the
   Automation reads carry the same only for a client that also holds the
   WhatsApp scope. When a Vehicle images record made from a chat completes a
   merge into a Case, its confirmed Repairer or Claim Source contact's address
@@ -551,7 +566,10 @@ from the contact of the chats its messages stand linked from.
   Where no reader is current, the tab shows the reader's state as a notice
   above the tabs, with the words Administration › Integrations uses. **Open in
   WhatsApp** opens the
-  chat of the newest message shown. On a standard open, non-archived Case,
+  chat of the newest message shown; an Engineer's inspection-day details
+  (gate codes, keys, who is on site) are read by opening the chat that way,
+  and the Case has no separate section for them. On a standard open,
+  non-archived Case,
   linked messages also
   offer **File to Case** (under the Case's edit lease; JPEG/PNG filed to Images,
   other files to Documents), **Record chase** on outbound messages of a *Not
