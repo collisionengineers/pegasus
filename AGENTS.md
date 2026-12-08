@@ -17,6 +17,14 @@ Pegasus is Collision Engineers' case-management and reporting application.
 - Subtract before you add: the simplest correct design, reusing the existing
   owner. A new doc, term, feature flag, skill, cache, edit-authority concept
   or plan names the one it replaces, or shows that none exists.
+- Shared functions (registration, vehicle lookup, MOT mileage, money,
+  phone numbers, `.doc` and `.msg` reading, the WhatsApp reader and its JSON)
+  also live in the
+  [collision-packages](https://github.com/collisionengineers/collision-packages)
+  repository. Before changing one, decide whether the change belongs to the
+  package or to Pegasus:
+  [shared packages](docs/architecture.md#shared-packages) lists what each
+  package does, which ones Pegasus uses and where a change goes.
 - Efficiency needs a number: build only to bring a page under its
   [budget](docs/engineering.md#page-budgets) or save 100 ms at p95, shown
   before and after in the PR.

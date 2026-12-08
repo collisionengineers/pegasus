@@ -104,6 +104,53 @@ off and seven-day blob soft delete; none has a lifecycle rule.
 - `reference/`, `docs/external-component-documents/`: supplied evidence and
   vendor specifications, never read at runtime. `corpus/` is local.
 
+## Shared packages
+
+Collision Engineers' shared .NET packages are built in the private repository
+[collision-packages](https://github.com/collisionengineers/collision-packages)
+and published to the account's GitHub Packages feed; `nuget.config` maps
+`CollisionEngineers.*` to it. Each package's README there states its
+behaviour, where it was taken from and the repositories that use it. Every
+package carries one version, set when the operator asks for a release.
+
+| Package | What it does | In Pegasus |
+| --- | --- | --- |
+| `CollisionEngineers.MotMileage` | The latest MOT mileage, the `mot-mileage-estimate` projection, the figure to fill with its reason, stated-mileage plausibility and the range check of a figure against MOT history | Referenced by `Pegasus.Core`; owns MOT mileage estimation and its fill policy |
+| `CollisionEngineers.Registration` | Normalises a UK registration, checks its shape, writes it as on the vehicle, finds registrations in text | Not referenced; Pegasus keeps its own normalisers |
+| `CollisionEngineers.VehicleLookup` | Lookup contracts, DVLA and DVSA records, MOT defects, the provider merge, compliance checks, odometer conversion | Not referenced; `Core/Vehicle/LookupContracts.cs` and the fill policy are Pegasus's own |
+| `CollisionEngineers.VehicleLookup.DvlaDvsa` | The DVLA VES and DVSA MOT History HTTP clients and fixture replay | Not referenced; `Infrastructure/Vehicle/DvlaDvsaProductionAdapter.cs` is Pegasus's own |
+| `CollisionEngineers.CompoundDocuments` | Legacy Word `.doc` and Outlook `.msg` readers with resource limits | Not referenced; `Infrastructure/Intake/DocumentExtraction` holds Pegasus's own copy |
+| `CollisionEngineers.Money` | Exact GBP rounding, whole-pence checks, `£` formatting and VAT splits | Not referenced; Pegasus rounds in its own policies |
+| `CollisionEngineers.Phone` | A UK mobile in E.164 and the keys numbers are compared by | Not referenced; Pegasus keeps its own (`UkMobile`, `NormalizePhone`) |
+| `CollisionEngineers.WhatsApp.Contracts` | The JSON the office PC's WhatsApp reader sends and Pegasus answers, with its routes and limits | Not referenced; Core's `WhatsApp…Input` records are Pegasus's side of the same JSON |
+| `CollisionEngineers.WhatsAppReader` | The read-only reader of WhatsApp Desktop's storage; `WhatsAppSync.exe` is built from its `tools/WhatsAppReader.Cli` | Not referenced; runs on the office PC ([runbook](runbook.md)) |
+| `CollisionEngineers.Valuation` | Collision Engineers' own valuation model | Not used; Pegasus values through its outside providers |
+
+Where a change belongs:
+
+- **Business policy stays in Pegasus.** Case, Principal, matching, fill and
+  sending rules and every Principal policy are `Pegasus.Core`'s, even where
+  they call a package.
+- **A package Pegasus references is changed in collision-packages.** Fix or
+  extend it there, have the operator release it, then move the
+  `PackageReference` version in a Pegasus pull request. Pegasus carries no
+  copy of, and no workaround for, a referenced package's code.
+- **A function Pegasus keeps its own copy of is changed in Pegasus.** When
+  the package has the same function, the pull request says whether the
+  package needs the same change, and that need is an issue on
+  collision-packages so the copies do not drift. Replacing Pegasus's copy with
+  the package is its own pull request, never part of a fix.
+- **The WhatsApp reader's JSON spans both repositories.** A change to what the
+  reader sends or Pegasus answers is made in `WhatsApp.Contracts` and the
+  reader, and in Pegasus's bridge endpoints.
+- **Code that changes often stays out of packages.** The MCP tools, the
+  Glass's readers and Principal policies would put every Pegasus fix behind a
+  package release.
+- **A new package is for a function another repository also needs.** A
+  function only Pegasus uses stays in Pegasus.
+- **Agents never release a package.** A `v*` tag on collision-packages
+  publishes every package; it is pushed only on the operator's word.
+
 ## Technical decisions
 
 ### Hosting

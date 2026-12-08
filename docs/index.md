@@ -12,6 +12,7 @@ acceptance.
 | What Pegasus does, area by area | [Product overview](product/README.md) and the area docs beside it |
 | What WhatsApp stores, keeps and shows | [WhatsApp](product/whatsapp.md) |
 | How it is built: hosting, data, ports, caching, tests, CI | [Architecture](architecture.md) |
+| What each shared package does, which ones Pegasus uses, and whether a change belongs in the package or in Pegasus | [Architecture: shared packages](architecture.md#shared-packages) |
 | Engineering and verification policy, page budgets, migrations, branches and releases | [Engineering](engineering.md) |
 | What each configuration setting means | [Configuration](engineering/configuration.md) |
 | What the test instance's verification walk proves | [Local live verification](engineering/local-live-verification.md) |
