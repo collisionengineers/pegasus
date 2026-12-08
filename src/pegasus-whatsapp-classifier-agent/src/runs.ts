@@ -17,8 +17,8 @@ import type {
 export const PackageName = "pegasus-whatsapp-classifier-agent";
 export const NoVerdict = "The run completed without giving this message a verdict.";
 
-const ReasonLimit = 1000;
-const RefusalLimit = 500;
+const ReasonLimit = 500;
+const RefusalLimit = 1000;
 const ErrorLimit = 1000;
 
 export type RunAct = Omit<RunItem, "messageId">;

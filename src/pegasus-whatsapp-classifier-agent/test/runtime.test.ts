@@ -30,7 +30,7 @@ import {
   reviewedAt,
 } from "../src/reviewed.js";
 import { collectWindowBatch, runWhatsAppClassifier } from "../src/run.js";
-import { exitCodeForOutcome, newOutcomes, NoVerdict } from "../src/runs.js";
+import { buildRunItems, exitCodeForOutcome, newOutcomes, NoVerdict } from "../src/runs.js";
 import { createWhatsAppClassifierTools } from "../src/tools.js";
 
 function loadSyntheticFixture(): ReplayFixture {
@@ -252,6 +252,17 @@ class KeysetStreamPegasus implements WhatsAppClassifierPegasus {
 }
 
 describe("WhatsApp classifier runtime (PR 06)", () => {
+  it("bounds a run item's reason while keeping a longer valid refusal", () => {
+    const outcomes = newOutcomes();
+    const reason = "r".repeat(700);
+    const refusal = "f".repeat(700);
+    outcomes.verdicts.add("message");
+    outcomes.acts.set("message", { action: "marked", reason, refusal });
+
+    const [item] = buildRunItems(["message"], outcomes, true);
+    assert.equal(item?.reason, reason.slice(0, 500));
+    assert.equal(item?.refusal, refusal);
+  });
   it("runs a paper-only dry run with aligned ClassifierRunPolicy outcome 'success' and prevents dry-run state from suppressing later writes", async () => {
     const fixture = loadSyntheticFixture();
     const pegasus = new FixtureWhatsAppPegasus(fixture);
