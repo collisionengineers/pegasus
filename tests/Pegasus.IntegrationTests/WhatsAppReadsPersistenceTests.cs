@@ -1001,7 +1001,10 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.False(besideRevoked.PlateReads.ContainsKey(revoked));
         var live = Assert.Single(besideRevoked.PlateReads);
         Assert.Equal(shot, live.Key);
-        Assert.Equal(["AB12CDE", "CD99EFG"], live.Value.Select(item => item.Registration).ToArray());
+        Assert.Collection(
+            live.Value,
+            item => Assert.Equal("AB12CDE", item.Registration),
+            item => Assert.Equal("CD99EFG", item.Registration));
     }
 
     private static long UnidentifiedSequence;
