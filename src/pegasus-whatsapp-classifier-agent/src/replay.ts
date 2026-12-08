@@ -67,6 +67,8 @@ export interface ReplayDriverContext {
   callTool(name: string, args: Record<string, unknown>): Promise<ToolCallResult>;
   batchIndex: number;
   maxBudgetUsd?: number;
+  /** Eligible windowIds across the full replay (used by scripted harness routing; never sent to the model). */
+  readonly allEligibleWindowIds?: ReadonlySet<string>;
 }
 
 export interface ReplayDriverOutput {
@@ -170,19 +172,61 @@ export interface RunReplayResult {
  * Creates a deterministic scripted driver from an explicit list of tool calls,
  * used in CI tests and operator harness checks to exercise every tool and
  * guardrail path without network or model calls.
+ *
+ * Across paged batches, window-specific calls (args.windowId) are routed only
+ * to the batch that owns that eligible window so legitimate multi-batch scripts
+ * do not trigger spurious outside_batch refusals, while intentional calls for
+ * truly unlisted/excluded windows still run once.
  */
 export function createScriptedDriver(
   script: ScriptedActionFile,
   name = "scripted-calls",
 ): ReplayDriver {
+  const ranUnlistedSteps = new Set<number>();
+  const ranNonWindowSteps = new Set<number>();
   return {
     kind: "scripted_harness_check",
     name,
     async run(context) {
+      const batchWindowIds = new Set(context.windows.map((w) => w.windowId));
       let turns = 0;
-      for (const step of script.calls) {
-        turns++;
-        await context.callTool(step.tool, step.args);
+      for (let i = 0; i < script.calls.length; i++) {
+        const step = script.calls[i];
+        if (!step) {
+          continue;
+        }
+        const rawWindowId = step.args.windowId;
+        const stepWindowId = typeof rawWindowId === "string" && rawWindowId.trim().length > 0
+          ? rawWindowId.trim()
+          : undefined;
+
+        if (stepWindowId !== undefined) {
+          if (batchWindowIds.has(stepWindowId)) {
+            turns++;
+            await context.callTool(step.tool, step.args);
+          } else if (context.allEligibleWindowIds?.has(stepWindowId)) {
+            // Belongs to another eligible batch; will execute when that batch runs.
+            continue;
+          } else if (!ranUnlistedSteps.has(i)) {
+            // Truly unlisted or excluded window (intentional negative test): run once.
+            ranUnlistedSteps.add(i);
+            turns++;
+            await context.callTool(step.tool, step.args);
+          }
+          continue;
+        }
+
+        if (step.tool === "list_eligible_windows") {
+          turns++;
+          await context.callTool(step.tool, step.args);
+          continue;
+        }
+
+        if (!ranNonWindowSteps.has(i)) {
+          ranNonWindowSteps.add(i);
+          turns++;
+          await context.callTool(step.tool, step.args);
+        }
       }
       return {
         completed: script.completed ?? true,
@@ -316,6 +360,11 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
   const driver = options.driver ?? createSmokeCheckDriver();
   const log: Logger = options.log ?? (() => {});
 
+  // Preserve the prior single-call spending envelope when maxTotalBudgetUsd is
+  // not supplied: a model driver's per-call cap (default $2 or explicit
+  // --max-budget-usd) caps the whole run unless --max-total-budget-usd widens it.
+  const effectiveTotalBudgetUsd = maxTotalBudgetUsd ?? driver.maxBudgetUsd;
+
   const filterIds = options.windowIds;
   const filteredFixture: ReplayFixture = filterIds && filterIds.length > 0
     ? {
@@ -333,6 +382,7 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
   // Baseline eligible inventory taken once before any mutations (never handed to the model).
   const baselinePage = await pegasus.listEligibleWindows();
   const baselineWindowIds = baselinePage.items.map((w) => w.windowId);
+  const baselineWindowIdSet = new Set(baselineWindowIds);
   const baselineTargetIds: string[] = [];
   const seenBaselineTargets = new Set<string>();
   for (const win of baselinePage.items) {
@@ -350,7 +400,7 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
     model: `${driver.kind}:${driver.name}`,
     batch: batchSize,
     scanPages: 1,
-    maxBudgetUsd: maxTotalBudgetUsd ?? driver.maxBudgetUsd ?? 0,
+    maxBudgetUsd: effectiveTotalBudgetUsd ?? 0,
   });
 
   await pegasus.recordRun({
@@ -394,13 +444,13 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
       }
 
       let batchBudgetUsd: number | undefined;
-      if (maxTotalBudgetUsd !== undefined) {
-        const remaining = maxTotalBudgetUsd - totalCostUsd;
+      if (effectiveTotalBudgetUsd !== undefined) {
+        const remaining = effectiveTotalBudgetUsd - totalCostUsd;
         if (remaining <= BudgetEpsilon) {
           completed = false;
           finalOutcome = "error_max_budget_usd";
           batchSummaries.push(
-            `Total replay budget ($${maxTotalBudgetUsd.toFixed(2)}) reached after ${batchesRun} batch(es).`,
+            `Total replay budget ($${effectiveTotalBudgetUsd.toFixed(2)}) reached after ${batchesRun} batch(es).`,
           );
           break;
         }
@@ -461,6 +511,7 @@ export async function runReplay(options: RunReplayOptions): Promise<RunReplayRes
           callTool,
           batchIndex,
           ...(batchBudgetUsd !== undefined ? { maxBudgetUsd: batchBudgetUsd } : {}),
+          allEligibleWindowIds: baselineWindowIdSet,
         });
       } catch (error) {
         errorMessage = messageOf(error);
@@ -674,7 +725,7 @@ export interface ResolvedReplayRuntimeConfig {
 }
 
 export function resolveReplayRuntimeConfig(
-  parsed: Pick<ParsedCliArgs, "batch" | "maxBudgetUsd" | "maxTotalBudgetUsd">,
+  parsed: Pick<ParsedCliArgs, "mode" | "batch" | "maxBudgetUsd" | "maxTotalBudgetUsd">,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ResolvedReplayRuntimeConfig {
   let batch: number;
@@ -720,6 +771,10 @@ export function resolveReplayRuntimeConfig(
         throw new Error("WA_CLASSIFIER_MAX_TOTAL_BUDGET_USD must be a positive number.");
       }
       maxTotalBudgetUsd = value;
+    } else if (parsed.mode === "model") {
+      // Preserve the prior replay invocation's effective whole-run budget
+      // (default $2 or explicit --max-budget-usd) when no separate total cap is given.
+      maxTotalBudgetUsd = perCallMaxBudgetUsd;
     }
   }
 

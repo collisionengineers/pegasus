@@ -174,28 +174,38 @@ describe("runReplay", () => {
     assert.deepEqual(parsed.windowIds, ["W-SYN-01"]);
     assert.equal(parsed.outPath, "out.json");
 
-    // Env fallbacks: per-call cap is preserved and maxTotalBudgetUsd stays absent unless explicitly set.
+    // Env fallbacks: without --max-total-budget-usd, --mode model preserves the prior
+    // single-call spending envelope (default $2 or explicit --max-budget-usd).
     const fromEnvNoTotal = resolveReplayRuntimeConfig(
-      {},
+      { mode: "model" },
       { WA_CLASSIFIER_BATCH: "12", WA_CLASSIFIER_MAX_BUDGET_USD: "1.25" },
     );
     assert.equal(fromEnvNoTotal.batch, 12);
     assert.equal(fromEnvNoTotal.perCallMaxBudgetUsd, 1.25);
-    assert.equal(fromEnvNoTotal.maxTotalBudgetUsd, undefined);
+    assert.equal(fromEnvNoTotal.maxTotalBudgetUsd, 1.25);
+
+    const fromEnvDefaultModel = resolveReplayRuntimeConfig({ mode: "model" }, {});
+    assert.equal(fromEnvDefaultModel.batch, 10);
+    assert.equal(fromEnvDefaultModel.perCallMaxBudgetUsd, 2);
+    assert.equal(fromEnvDefaultModel.maxTotalBudgetUsd, 2);
 
     const fromEnvWithTotal = resolveReplayRuntimeConfig(
-      {},
+      { mode: "model" },
       { WA_CLASSIFIER_BATCH: "10", WA_CLASSIFIER_MAX_BUDGET_USD: "2", WA_CLASSIFIER_MAX_TOTAL_BUDGET_USD: "5" },
     );
     assert.equal(fromEnvWithTotal.batch, 10);
     assert.equal(fromEnvWithTotal.perCallMaxBudgetUsd, 2);
     assert.equal(fromEnvWithTotal.maxTotalBudgetUsd, 5);
+
+    const fromEnvSmoke = resolveReplayRuntimeConfig({ mode: "smoke" }, {});
+    assert.equal(fromEnvSmoke.maxTotalBudgetUsd, undefined);
+
     assert.throws(
-      () => resolveReplayRuntimeConfig({}, { WA_CLASSIFIER_BATCH: "132" }),
+      () => resolveReplayRuntimeConfig({ mode: "model" }, { WA_CLASSIFIER_BATCH: "132" }),
       /WA_CLASSIFIER_BATCH must be an integer/,
     );
     assert.throws(
-      () => resolveReplayRuntimeConfig({}, { WA_CLASSIFIER_MAX_TOTAL_BUDGET_USD: "-1" }),
+      () => resolveReplayRuntimeConfig({ mode: "model" }, { WA_CLASSIFIER_MAX_TOTAL_BUDGET_USD: "-1" }),
       /WA_CLASSIFIER_MAX_TOTAL_BUDGET_USD must be a positive number/,
     );
 
@@ -297,6 +307,109 @@ describe("runReplay", () => {
     }
   });
 
+  it("routes multi-batch createScriptedDriver calls to their own batch and runs unlisted-window negative checks once", async () => {
+    const { fixture } = loadSyntheticFixture();
+    // W-SYN-01..06 are 6 eligible staff-adjudicated windows (2 batches of 3); W-SYN-09 is Private (excluded).
+    const scripted = await runReplay({
+      fixture,
+      windowIds: ["W-SYN-01", "W-SYN-02", "W-SYN-03", "W-SYN-04", "W-SYN-05", "W-SYN-06", "W-SYN-09"],
+      batch: 3,
+      driver: createScriptedDriver({
+        completed: true,
+        calls: [
+          { tool: "list_eligible_windows", args: {} },
+          // Batch 1 windows: W-SYN-01, W-SYN-02, W-SYN-03
+          { tool: "read_window", args: { windowId: "W-SYN-01" } },
+          {
+            tool: "link_case",
+            args: {
+              windowId: "W-SYN-01",
+              caseId: "10000000-0000-4000-8000-000000000001",
+              messageIds: ["40000000-0000-4000-8000-000000000001"],
+              reason: "Matched registration SYN26001.",
+            },
+          },
+          { tool: "read_window", args: { windowId: "W-SYN-02" } },
+          {
+            tool: "link_case",
+            args: {
+              windowId: "W-SYN-02",
+              caseId: "10000000-0000-4000-8000-000000000002",
+              messageIds: ["40000000-0000-4000-8000-000000000002"],
+              reason: "Matched photo plate SYN26002.",
+            },
+          },
+          { tool: "read_window", args: { windowId: "W-SYN-03" } },
+          {
+            tool: "mark_no_case",
+            args: {
+              windowId: "W-SYN-03",
+              messageIds: ["40000000-0000-4000-8000-000000000003"],
+              decision: "NoCaseNeeded",
+              reason: "Greeting chatter only.",
+            },
+          },
+          // Batch 2 windows: W-SYN-04, W-SYN-05, W-SYN-06
+          { tool: "read_window", args: { windowId: "W-SYN-04" } },
+          {
+            tool: "mark_no_case",
+            args: {
+              windowId: "W-SYN-04",
+              messageIds: ["40000000-0000-4000-8000-000000000004"],
+              decision: "PrePegasusCase",
+              reason: "Pre-cutover job.",
+            },
+          },
+          { tool: "read_window", args: { windowId: "W-SYN-05" } },
+          {
+            tool: "leave_messages",
+            args: {
+              windowId: "W-SYN-05",
+              messageIds: ["40000000-0000-4000-8000-000000000005"],
+              reason: "Cancellation wording; leave for staff.",
+            },
+          },
+          { tool: "read_window", args: { windowId: "W-SYN-06" } },
+          {
+            tool: "leave_messages",
+            args: {
+              windowId: "W-SYN-06",
+              messageIds: ["40000000-0000-4000-8000-000000000006"],
+              reason: "Ambiguous candidates; leave for staff.",
+            },
+          },
+          // Intentional negative check targeting excluded Private window W-SYN-09 (must execute once, not twice).
+          {
+            tool: "link_case",
+            args: {
+              windowId: "W-SYN-09",
+              caseId: "10000000-0000-4000-8000-000000000001",
+              messageIds: ["40000000-0000-4000-8000-000000000009"],
+              reason: "Intentional excluded-window refusal check.",
+            },
+          },
+        ],
+      }),
+    });
+
+    assert.equal(scripted.record.outcome, "success");
+    assert.equal(scripted.record.completed, true);
+    assert.equal(scripted.record.batchesRun, 2);
+    assert.equal(scripted.record.eligibleWindows, 6);
+    assert.equal(scripted.record.eligibleTargets, 6);
+    // 1 list_eligible_windows per batch (2) + 12 eligible window calls + 1 unlisted negative call = 15.
+    assert.equal(scripted.record.turns, 15);
+    assert.equal(scripted.record.toolRefusals.length, 1);
+    assert.equal(scripted.record.toolRefusals[0]?.windowId, "W-SYN-09");
+    assert.equal(scripted.record.toolRefusals[0]?.code, "outside_batch");
+    assert.equal(scripted.record.scores.exclusions.writesApplied, 0);
+    assert.equal(scripted.record.scores.exclusions.writesAttempted, 1);
+    assert.equal(scripted.record.scores.staffAdjudicated.linkCase.exact, 2);
+    assert.equal(scripted.record.scores.staffAdjudicated.markNoCase.exact, 2);
+    assert.equal(scripted.record.scores.staffAdjudicated.abstain.exact, 2);
+    assert.equal(replayExitCode(scripted.record), 0);
+  });
+
   it("fails nonempty zero-decision model and scripted batches regardless of completion signal and flags CLI failure", async () => {
     const { raw, fixture } = loadSyntheticFixture();
     const dir = mkdtempSync(join(tmpdir(), "wa-replay-zero-"));
@@ -334,6 +447,8 @@ describe("runReplay", () => {
       assert.equal(zeroModel.record.turns, 2);
       assert.equal(zeroModel.record.eligibleWindows, 8);
       assert.equal(zeroModel.record.eligibleTargets, 8);
+      assert.equal(zeroModel.record.scores.staffAdjudicated.targetCount, 6);
+      assert.equal(zeroModel.record.scores.staffAdjudicated.undecidedByDriverCount, 6);
       assert.equal(zeroModel.record.batchesRun, 1);
       assert.equal(replayExitCode(zeroModel.record), 1);
 
@@ -419,11 +534,41 @@ describe("runReplay", () => {
       );
       assert.equal(missingWindowRun.record.eligibleWindows, 8);
       assert.equal(missingWindowRun.record.eligibleTargets, 8);
+      assert.equal(missingWindowRun.record.scores.staffAdjudicated.targetCount, 6);
+      assert.equal(missingWindowRun.record.scores.staffAdjudicated.undecidedByDriverCount, 5);
       assert.equal(replayExitCode(missingWindowRun.record), 1);
       const missingCloseItems = missingWindowRun.pegasus.runRecords[1]?.result?.items ?? [];
       assert.equal(missingCloseItems.filter((item) => item.action === "left_for_staff").length, 1);
       assert.equal(missingCloseItems.filter((item) => item.action === "failed").length, 2);
       assert.equal(missingCloseItems.filter((item) => item.action === "not_reached").length, 5);
+
+      // 4b) Scripted driver skipping a peer window in the same batch while claiming completed=true ALSO fails.
+      const scriptedSkippedWindow = await runReplay({
+        fixture,
+        batch: 3,
+        driver: createScriptedDriver({
+          completed: true,
+          calls: [
+            { tool: "list_eligible_windows", args: {} },
+            {
+              tool: "leave_messages",
+              args: {
+                windowId: "W-SYN-01",
+                messageIds: ["40000000-0000-4000-8000-000000000001"],
+                reason: "Only W-SYN-01 decided; W-SYN-02 and W-SYN-03 omitted.",
+              },
+            },
+          ],
+        }),
+      });
+      assert.equal(scriptedSkippedWindow.record.completed, false);
+      assert.match(
+        scriptedSkippedWindow.record.outcome,
+        /^failed: Batch 1 completed without explicit decisions for 2 of 3 window\(s\): W-SYN-02, W-SYN-03/,
+      );
+      assert.equal(scriptedSkippedWindow.record.batchesRun, 1);
+      assert.equal(scriptedSkippedWindow.record.scores.staffAdjudicated.targetCount, 6);
+      assert.equal(replayExitCode(scriptedSkippedWindow.record), 1);
 
       // 5) CLI failure indication covers non-error failure outcomes too.
       assert.equal(replayExitCode({ outcome: "success" }), 0);
@@ -518,6 +663,7 @@ describe("runReplay", () => {
     assert.equal(budgeted.record.completed, false);
     assert.equal(budgeted.record.eligibleWindows, 8);
     assert.equal(budgeted.record.eligibleTargets, 8);
+    assert.equal(budgeted.record.scores.staffAdjudicated.targetCount, 6);
     assert.ok(Math.abs(budgeted.record.costUsd - 1.0) < 1e-9);
     assert.equal(budgeted.record.turns, 8);
     assert.equal(budgeted.pegasus.runRecords[0]?.facts.maxBudgetUsd, 1.0);
@@ -526,7 +672,49 @@ describe("runReplay", () => {
     assert.equal(closeItems.filter((item) => item.action === "left_for_staff").length, 6);
     assert.equal(closeItems.filter((item) => item.action === "not_reached").length, 2);
 
-    // 3) When maxTotalBudgetUsd is absent, per-call cap and error_max_budget_usd outcome are preserved.
+    // 3) When maxTotalBudgetUsd is absent, the per-call cap ALSO caps total cumulative spend across batches.
+    const implicitTotalBudgets: number[] = [];
+    const implicitBatchCosts = [0.75, 0.5, 0.5];
+    const implicitTotalRun = await runReplay({
+      fixture,
+      batch: 3,
+      driver: createModelReplayDriver({
+        anthropicApiKey: "test-key",
+        model: "claude-sonnet-5-5",
+        maxBudgetUsd: 1.25,
+        runAgentFn: async (opts, ctx) => {
+          implicitTotalBudgets.push(opts.maxBudgetUsd);
+          for (const win of ctx.windows) {
+            await ctx.callTool("leave_messages", {
+              windowId: win.windowId,
+              messageIds: win.targetMessageIds,
+              reason: `Implicit total-budget batch ${ctx.batchIndex}.`,
+            });
+          }
+          return {
+            outcome: "success",
+            completed: true,
+            costUsd: implicitBatchCosts[ctx.batchIndex - 1] ?? 0,
+            turns: ctx.windows.length + 1,
+            summary: `Batch ${ctx.batchIndex} done.`,
+          };
+        },
+      }),
+    });
+    assert.equal(implicitTotalBudgets.length, 2);
+    assert.ok(Math.abs((implicitTotalBudgets[0] ?? 0) - 1.25) < 1e-9);
+    assert.ok(Math.abs((implicitTotalBudgets[1] ?? 0) - 0.5) < 1e-9);
+    assert.equal(implicitTotalRun.record.batchesRun, 2);
+    assert.equal(implicitTotalRun.record.outcome, "error_max_budget_usd");
+    assert.equal(implicitTotalRun.record.completed, false);
+    assert.equal(implicitTotalRun.record.error, undefined);
+    assert.ok(Math.abs(implicitTotalRun.record.costUsd - 1.25) < 1e-9);
+    assert.equal(implicitTotalRun.record.eligibleWindows, 8);
+    assert.equal(implicitTotalRun.record.scores.staffAdjudicated.targetCount, 6);
+    assert.equal(implicitTotalRun.pegasus.runRecords[0]?.facts.maxBudgetUsd, 1.25);
+    assert.equal(replayExitCode(implicitTotalRun.record), 0);
+
+    // 4) Per-call error_max_budget_usd outcome on partial batch progress is preserved cleanly.
     const perCallSeenBudgets: number[] = [];
     const perCallCutShort = await runReplay({
       fixture,
@@ -560,6 +748,8 @@ describe("runReplay", () => {
     assert.equal(perCallCutShort.record.error, undefined);
     assert.equal(perCallCutShort.record.costUsd, 1.25);
     assert.equal(perCallCutShort.record.eligibleWindows, 8);
+    assert.equal(perCallCutShort.record.scores.staffAdjudicated.targetCount, 6);
+    assert.equal(perCallCutShort.record.scores.staffAdjudicated.undecidedByDriverCount, 5);
     assert.equal(perCallCutShort.pegasus.runRecords[0]?.facts.maxBudgetUsd, 1.25);
     assert.equal(replayExitCode(perCallCutShort.record), 0);
     const perCallItems = perCallCutShort.pegasus.runRecords[1]?.result?.items ?? [];
