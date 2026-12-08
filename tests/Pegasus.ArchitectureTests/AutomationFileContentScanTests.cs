@@ -118,10 +118,9 @@ public sealed class AutomationFileContentScanTests
             "sha",
             Pdf,
             100_000,
-            "none: WhatsApp files are handed over inline only",
+            "/automation/file",
             CancellationToken.None,
-            renderScannedPages: true,
-            contentUrlAvailable: false);
+            renderScannedPages: true);
 
         Assert.Contains(result.Blocks.OfType<TextContentBlock>(), block =>
             block.Text.Contains("Page 1 of 2", StringComparison.Ordinal)
@@ -131,47 +130,7 @@ public sealed class AutomationFileContentScanTests
     }
 
     [Fact]
-    public async Task WhatsAppContinuationNamesTheNextPageWithoutAContentUrl()
-    {
-        var reader = new PageReader(new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false));
-        var header = (await AutomationFileContent.DeliverAsync(
-            new PageImageRenderer(),
-            reader,
-            "media.pdf",
-            "application/pdf",
-            Pdf.Length,
-            "sha",
-            Pdf,
-            100_000,
-            "none: WhatsApp files are handed over inline only",
-            CancellationToken.None,
-            renderScannedPages: true,
-            contentUrlAvailable: false)).Blocks.OfType<TextContentBlock>().First().Text;
-        const string continuation = "Pages from 1 were not included; call again with fromPage=1.";
-        var exactBudget = Encoding.UTF8.GetByteCount(header) + Encoding.UTF8.GetByteCount(continuation);
-
-        var result = await AutomationFileContent.DeliverAsync(
-            new PageImageRenderer(),
-            new PageReader(new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false)),
-            "media.pdf",
-            "application/pdf",
-            Pdf.Length,
-            "sha",
-            Pdf,
-            exactBudget,
-            "none: WhatsApp files are handed over inline only",
-            CancellationToken.None,
-            renderScannedPages: true,
-            contentUrlAvailable: false);
-
-        Assert.Equal(exactBudget, EncodedSize(result.Blocks));
-        Assert.True(result.ContentIncluded);
-        Assert.Contains("fromPage=1", result.Notice, StringComparison.Ordinal);
-        Assert.DoesNotContain("contentUrl", result.Notice, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task OneByteBelowTheHeaderAndContinuationBoundaryIsWithheldForBothSingleDownloadForms()
+    public async Task OneByteBelowTheHeaderAndContinuationBoundaryIsWithheldForDocumentDownload()
     {
         var documentReader = new PageReader(
             new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
@@ -184,9 +143,9 @@ public sealed class AutomationFileContentScanTests
         var documentLimit = documentBoundary - 1;
 
         // The header is H bytes and both page notices are 100 ASCII bytes. At H+99,
-        // page 1 reserves the 100-byte page-2 notice, leaving -1 bytes for its
-        // 57-byte heading and 8-byte base64 image; the final page-1 notice also
-        // makes the header-plus-notice response one byte too large.
+        // page 1's 57-byte heading plus 8-byte image and its reserved 100-byte
+        // page-2 notice need H+165, so no page content fits. The fallback header
+        // plus page-1 notice is H+100, one byte above the limit.
         var document = await DeliverAsync(
             new PageReader(
                 new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
@@ -200,56 +159,6 @@ public sealed class AutomationFileContentScanTests
         Assert.Single(document.Blocks.OfType<TextContentBlock>());
         Assert.Empty(document.Blocks.OfType<ImageContentBlock>());
         Assert.Contains("contentUrl:", Assert.IsType<TextContentBlock>(document.Blocks[0]).Text, StringComparison.Ordinal);
-
-        var whatsappReader = new PageReader(
-            new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false));
-        var whatsappFull = await AutomationFileContent.DeliverAsync(
-            new PageImageRenderer(),
-            whatsappReader,
-            "media.pdf",
-            "application/pdf",
-            Pdf.Length,
-            "sha",
-            Pdf,
-            100_000,
-            "none: WhatsApp files are handed over inline only",
-            CancellationToken.None,
-            renderScannedPages: true,
-            contentUrlAvailable: false);
-        var whatsappHeader = Assert.IsType<TextContentBlock>(whatsappFull.Blocks[0]).Text;
-        const string whatsappContinuation = "Pages from 1 were not included; call again with fromPage=1.";
-        var whatsappBoundary = Encoding.UTF8.GetByteCount(whatsappHeader)
-            + Encoding.UTF8.GetByteCount(whatsappContinuation);
-        var whatsappLimit = whatsappBoundary - 1;
-        // The header is H bytes; the notice is 59 bytes. At H+58, the 57-byte
-        // page heading leaves 1 byte for the image, whose already-base64 Data is
-        // 8 bytes (6 raw bytes). It cannot fit, and H+59 for the notice is one
-        // byte over the limit, so the result must use the no-URL withheld form.
-        var whatsapp = await AutomationFileContent.DeliverAsync(
-            new PageImageRenderer(),
-            new PageReader(new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false)),
-            "media.pdf",
-            "application/pdf",
-            Pdf.Length,
-            "sha",
-            Pdf,
-            whatsappLimit,
-            "none: WhatsApp files are handed over inline only",
-            CancellationToken.None,
-            renderScannedPages: true,
-            contentUrlAvailable: false);
-
-        Assert.False(whatsapp.ContentIncluded);
-        Assert.Equal(
-            AutomationFileContent.InlineLimitNotice(
-                Pdf.Length,
-                "application/pdf",
-                whatsappLimit,
-                contentUrlAvailable: false),
-            whatsapp.Notice);
-        Assert.Single(whatsapp.Blocks.OfType<TextContentBlock>());
-        Assert.Empty(whatsapp.Blocks.OfType<ImageContentBlock>());
-        Assert.DoesNotContain("contentUrl", Assert.IsType<TextContentBlock>(whatsapp.Blocks[0]).Text, StringComparison.Ordinal);
     }
 
     private static Task<AutomationFileDelivery> DeliverAsync(

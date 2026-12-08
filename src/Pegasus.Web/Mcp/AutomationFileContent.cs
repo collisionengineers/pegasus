@@ -88,8 +88,7 @@ internal static class AutomationFileContent
         string contentUrl,
         CancellationToken cancellationToken,
         int? fromPage = null,
-        bool renderScannedPages = false,
-        bool contentUrlAvailable = true)
+        bool renderScannedPages = false)
     {
         var summary = Summary(fileName, mediaType, contentLength, sha256);
         if (fromPage is < 1)
@@ -149,17 +148,15 @@ internal static class AutomationFileContent
                     firstPage,
                     inlineLimit,
                     contentUrl,
-                    contentUrlAvailable,
                     cancellationToken);
             }
 
             return PageText(
-                summary + PdfHeaderTail(extracted.PageCount, contentUrlAvailable: contentUrlAvailable),
+                summary + PdfHeaderTail(extracted.PageCount),
                 extracted,
                 inlineLimit,
                 firstPage,
-                renderScannedPages,
-                contentUrlAvailable);
+                renderScannedPages);
         }
 
         if (IsText(mediaType) && contentLength <= inlineLimit)
@@ -208,14 +205,13 @@ internal static class AutomationFileContent
         PdfTextExtraction extracted,
         int inlineLimit,
         int fromPage = 1,
-        bool continuation = false,
-        bool contentUrlAvailable = true)
+        bool continuation = false)
     {
         var blocks = PdfBlocks(header, extracted);
         var nextPage = extracted.Pages.Count == 0 ? fromPage : extracted.Pages[^1].Number + 1;
         var notice = nextPage <= extracted.PageCount
             ? continuation
-                ? ContinuationNotice(nextPage, contentUrlAvailable)
+                ? ContinuationNotice(nextPage)
                 : $"Only {extracted.Pages.Count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} characters; raise maxInlineBytes or fetch contentUrl."
             : null;
         if (notice is not null)
@@ -235,13 +231,9 @@ internal static class AutomationFileContent
         int fromPage,
         int inlineLimit,
         string contentUrl,
-        bool contentUrlAvailable,
         CancellationToken cancellationToken)
     {
-        var headerTail = PdfHeaderTail(
-            extracted.PageCount,
-            hasScannedPages: true,
-            contentUrlAvailable: contentUrlAvailable);
+        var headerTail = PdfHeaderTail(extracted.PageCount, hasScannedPages: true);
         var header = summary + headerTail;
         var blocks = new List<ContentBlock> { new TextContentBlock { Text = header } };
         var charged = Encoding.UTF8.GetByteCount(header);
@@ -254,7 +246,7 @@ internal static class AutomationFileContent
             var textBytes = Encoding.UTF8.GetByteCount(text);
             var hasMorePages = page.Number < extracted.PageCount;
             var followingPageNoticeBytes = hasMorePages
-                ? Encoding.UTF8.GetByteCount(ContinuationNotice(page.Number + 1, contentUrlAvailable))
+                ? Encoding.UTF8.GetByteCount(ContinuationNotice(page.Number + 1))
                 : 0;
             var reservedNoticeBytes = followingPageNoticeBytes;
 
@@ -349,16 +341,15 @@ internal static class AutomationFileContent
                 : extracted.Pages[^1].Number + 1;
         }
         var notice = nextPage is { } firstOmitted
-            ? ContinuationNotice(firstOmitted, contentUrlAvailable)
+            ? ContinuationNotice(firstOmitted)
             : null;
         if (charged + (notice is null ? 0 : Encoding.UTF8.GetByteCount(notice)) > inlineLimit)
         {
             var withheldNotice = InlineLimitNotice(
                 content.Length,
                 mediaType,
-                inlineLimit,
-                contentUrlAvailable);
-            return Withheld(summary, withheldNotice, contentUrl, contentUrlAvailable);
+                inlineLimit);
+            return Withheld(summary, withheldNotice, contentUrl);
         }
         if (notice is not null)
         {
@@ -371,10 +362,8 @@ internal static class AutomationFileContent
     private static int EncodedImageByteBound(int availableBytes) =>
         availableBytes < 4 ? 0 : availableBytes / 4 * 3;
 
-    private static string ContinuationNotice(int nextPage, bool contentUrlAvailable) =>
-        contentUrlAvailable
-            ? $"Pages from {nextPage} were not included; call again with fromPage={nextPage}. Fetch contentUrl with this bearer token."
-            : $"Pages from {nextPage} were not included; call again with fromPage={nextPage}.";
+    private static string ContinuationNotice(int nextPage) =>
+        $"Pages from {nextPage} were not included; call again with fromPage={nextPage}. Fetch contentUrl with this bearer token.";
 
     /// <summary>
     /// The notice a download uses when the bytes are not handed back inline.
@@ -382,11 +371,8 @@ internal static class AutomationFileContent
     public static string InlineLimitNotice(
         long contentLength,
         string mediaType,
-        int inlineLimit,
-        bool contentUrlAvailable = true) =>
-        contentUrlAvailable
-            ? $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; fetch contentUrl with this bearer token."
-            : $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; Pegasus has no other way to hand a WhatsApp file over.";
+        int inlineLimit) =>
+        $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; fetch contentUrl with this bearer token.";
 
     /// <summary>The reason a batch item that does not fit whole in what remains is withheld.</summary>
     public static string DoesNotFitWholeNotice(int inlineLimit) =>
@@ -762,15 +748,10 @@ internal static class AutomationFileContent
     /// <summary>What follows the summary in a PDF's header block.</summary>
     private static string PdfHeaderTail(
         int pageCount,
-        bool hasScannedPages = false,
-        bool contentUrlAvailable = true) =>
+        bool hasScannedPages = false) =>
         hasScannedPages
-            ? contentUrlAvailable
-                ? $" {pageCount} page(s); page text and scanned page pictures follow. The PDF itself is at contentUrl."
-                : $" {pageCount} page(s); page text and scanned page pictures follow."
-            : contentUrlAvailable
-                ? $" {pageCount} page(s); text follows per page. The PDF itself is at contentUrl."
-                : $" {pageCount} page(s); text follows per page.";
+            ? $" {pageCount} page(s); page text and scanned page pictures follow. The PDF itself is at contentUrl."
+            : $" {pageCount} page(s); text follows per page. The PDF itself is at contentUrl.";
 
     /// <summary>What follows the summary in a Word document's header block.</summary>
     private static string WordHeaderTail(int pageCount) =>
@@ -782,12 +763,11 @@ internal static class AutomationFileContent
     private static AutomationFileDelivery Withheld(
         string summary,
         string notice,
-        string contentUrl,
-        bool contentUrlAvailable = true) =>
+        string contentUrl) =>
         new(false, notice,
         [new TextContentBlock
         {
-            Text = contentUrlAvailable ? summary + WithheldTail(notice, contentUrl) : $"{summary} {notice}"
+            Text = summary + WithheldTail(notice, contentUrl)
         }]);
 
     /// <summary>What follows the summary in a metadata-only line: the reason and where the bytes are.</summary>

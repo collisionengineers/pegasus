@@ -262,11 +262,7 @@ public sealed class AutomationMcpIngressTests
             .EnumerateArray()
             .Single(tool => tool.GetProperty("name").GetString() == "pegasus_whatsapp_media_download");
         var whatsappDownloadSchema = whatsappDownload.GetProperty("inputSchema");
-        Assert.True(whatsappDownloadSchema.GetProperty("properties").TryGetProperty("fromPage", out _));
-        var whatsappDownloadRequired = whatsappDownloadSchema.TryGetProperty("required", out var whatsappRequiredElement)
-            ? whatsappRequiredElement.EnumerateArray().Select(item => item.GetString()).ToArray()
-            : [];
-        Assert.DoesNotContain("fromPage", whatsappDownloadRequired);
+        Assert.False(whatsappDownloadSchema.GetProperty("properties").TryGetProperty("fromPage", out _));
 
         var batchDownload = toolsDocument.RootElement
             .GetProperty("result")

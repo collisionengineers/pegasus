@@ -620,44 +620,28 @@ public sealed class AutomationWhatsAppIngressTests
     }
 
     [Fact]
-    public async Task WhatsAppPdfDownloadStartsAtFromPageAndNamesTheNextPageWithoutAUrl()
+    public async Task WhatsAppPdfDownloadKeepsLowTextPagesAsTextOnly()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithAutomationMcp(factory);
         await SeedMessagesAsync(mcpFactory);
-        var pdf = IntakeTestEvidence.CreateMultiPagePdf(
-            "First page " + new string('A', 100),
-            "Second page " + new string('B', 100),
-            "Third page " + new string('C', 100));
-        await StageFileAsync(mcpFactory, "m-pdf", pdf, "pages.pdf", "application/pdf");
+        var pdf = IntakeTestEvidence.CreatePdf("Estimate total 1234.56 pounds for the nearside door.");
+        await StageFileAsync(mcpFactory, "m-pdf", pdf, "scan.pdf", "application/pdf");
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
         var messageId = await MessageIdAsync(factory, "m-pdf");
 
-        using (var download = await PostMcpAsync(
+        using var download = await PostMcpAsync(
             client,
             token,
-            ToolCallPayload(3, "pegasus_whatsapp_media_download", new { messageId, fromPage = 2, maxInlineBytes = 80 })))
-        {
-            var (blocks, structured) = await ReadToolResultAsync(download);
-            Assert.True(structured.GetProperty("contentIncluded").GetBoolean());
-            var text = string.Concat(blocks.EnumerateArray()
-                .Where(block => block.TryGetProperty("text", out _))
-                .Select(block => block.GetProperty("text").GetString()));
-            Assert.Contains("Page 2 of 3", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("Page 1 of 3", text, StringComparison.Ordinal);
-            Assert.Contains("fromPage=3", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("contentUrl", text, StringComparison.Ordinal);
-        }
-
-        using var beyond = await PostMcpAsync(
-            client,
-            token,
-            ToolCallPayload(4, "pegasus_whatsapp_media_download", new { messageId, fromPage = 4 }));
-        Assert.Contains(
-            "fromPage 4 exceeds this PDF's 3 pages",
-            await RefusalAsync(beyond),
-            StringComparison.Ordinal);
+            ToolCallPayload(3, "pegasus_whatsapp_media_download", new { messageId }));
+        var (blocks, structured) = await ReadToolResultAsync(download);
+        Assert.True(structured.GetProperty("contentIncluded").GetBoolean());
+        Assert.NotEmpty(blocks.EnumerateArray());
+        Assert.All(blocks.EnumerateArray(), block => Assert.Equal("text", block.GetProperty("type").GetString()));
+        var text = string.Concat(blocks.EnumerateArray().Select(block => block.GetProperty("text").GetString()));
+        Assert.Contains("Page 1 of 1 (little readable text; this page needs OCR)", text, StringComparison.Ordinal);
+        Assert.Contains("Estimate total 1234.56", text, StringComparison.Ordinal);
     }
 
     [Fact]

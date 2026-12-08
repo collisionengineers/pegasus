@@ -462,11 +462,10 @@ internal sealed class WhatsAppMcpTools(
         Destructive = false,
         Idempotent = true,
         OpenWorld = false)]
-    [Description("Returns the file Pegasus keeps for a WhatsApp message as native content: an image as a JPEG image block re-encoded to fit maxInlineBytes, a PDF as its page text with scanned pages as JPEG image blocks, a small text file as text; any other file as metadata only. For a PDF, fromPage selects the first 1-based page to return; the page line names the next page to request if pages remain. Every result carries the file name, media type, size and SHA-256. A message whose file Pegasus does not hold, or that was revoked, has none.")]
+    [Description("Returns the file Pegasus keeps for a WhatsApp message as native content: an image as a JPEG image block re-encoded to fit maxInlineBytes, a PDF as its page text, a small text file as text; any other file as metadata only. Every result carries the file name, media type, size and SHA-256. A message whose file Pegasus does not hold, or that was revoked, has none.")]
     public async Task<CallToolResult> DownloadMediaAsync(
         [Description("The message's identifier.")] Guid messageId,
         [Description("Byte budget for inline content; 0 selects 100 KiB, at most 10 MiB.")] int maxInlineBytes = 0,
-        [Description("For a PDF only, the first page to return (1-based); omit to start at page 1.")] int? fromPage = null,
         CancellationToken cancellationToken = default)
     {
         return await auditor.CallAsync(
@@ -475,17 +474,9 @@ internal sealed class WhatsAppMcpTools(
             async context =>
             {
                 AutomationMcpErrors.RequireId(messageId, "message identifier");
-                if (fromPage is < 1)
-                {
-                    throw new McpException("fromPage must be 1 or greater.");
-                }
                 var inlineLimit = AutomationFileContent.NormalizeInlineLimit(maxInlineBytes);
                 var file = await mediaReads.ExecuteAsync(context.Actor, messageId, cancellationToken)
                     ?? throw new McpException("The message has no file Pegasus holds.");
-                if (fromPage is not null && !AutomationFileContent.IsPdf(file.ContentType))
-                {
-                    throw new McpException("fromPage is only valid for a PDF.");
-                }
                 var fileName = WhatsAppFileNames.Usable(file.FileName)
                     ?? string.Create(CultureInfo.InvariantCulture, $"whatsapp-{messageId:N}");
                 var sha256 = Convert.ToHexString(SHA256.HashData(file.Content.Span)).ToLowerInvariant();
@@ -502,18 +493,11 @@ internal sealed class WhatsAppMcpTools(
                         file.Content,
                         inlineLimit,
                         NoContentUrl,
-                        cancellationToken,
-                        fromPage,
-                        renderScannedPages: true,
-                        contentUrlAvailable: false);
+                        cancellationToken);
                 }
                 else
                 {
-                    var notice = AutomationFileContent.InlineLimitNotice(
-                        file.Content.Length,
-                        file.ContentType,
-                        inlineLimit,
-                        contentUrlAvailable: false);
+                    var notice = $"The content ({file.Content.Length} bytes, {file.ContentType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; Pegasus has no other way to hand a WhatsApp file over.";
                     delivery = new AutomationFileDelivery(
                         false,
                         notice,
