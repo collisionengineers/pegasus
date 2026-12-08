@@ -1130,6 +1130,21 @@ a.wa-media-row-name {
 .wa-inline-action summary::-webkit-details-marker {
   display: none;
 }
+/* All from contact: the filing choice beside Link to Case */
+.wa-bulk-bar .wa-file-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wa-bulk-bar .wa-file-choice input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--navy);
+}
+
 .wa-inline-action-form {
   margin-top: 6px;
   padding: 8px;

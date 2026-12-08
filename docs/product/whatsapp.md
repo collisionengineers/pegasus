@@ -343,6 +343,19 @@ what they made.
   a WebP picture) is filed as a document. A file name the Case's document store
   would refuse (over 255 characters, a path, a control character) is replaced
   by the generated one.
+- **File ready media to Case** with **Link to Case** in **All from contact**:
+  an unticked choice beside **Link to Case**, offered where the Case is being
+  edited, as **File to Case** is. Ticked, linking the ticked messages also
+  files each one's held file once, as **File to Case** files it, under the same
+  edit lease; because a member of staff's write ends that lease, it is claimed
+  again between files, as the holder's next write would claim it. A message
+  whose file is not held is linked and keeps its state word in the list. The
+  notice reads **Linked to {ref}.** and then, for what was filed, **Filed to
+  Case Images.** and **Filed to Case Documents.**; if the edit session ends
+  before every file's turn, the rest stay linked and unfiled, and **Start
+  editing the Case to perform this action.** shows. Asked for from a page that
+  holds no edit session, the selection is linked and nothing is filed, with the
+  same sentence. The choice is not offered on `/WhatsApp`.
 - **Chase** and **Query**: a chase recorded, or a query opened, from the
   message goes through the Case's own chase and query with the channel
   WhatsApp, and is kept on the link. A message's link keeps one of each.
@@ -459,7 +472,10 @@ from the contact of the chats its messages stand linked from.
   from contact**,
   **Select** shows a tick beside each message not on the Case, and the bar's
   **Link to Case** links every ticked message at once; a message already on
-  the Case, or a deleted one, takes no tick.
+  the Case, or a deleted one, takes no tick. Where the Case is being edited,
+  an unticked **File ready media to Case** choice beside **Link to Case** also
+  files each ticked message's held file once
+  ([Work from a message](#work-from-a-message)).
   Where no reader is current, the tab shows the reader's state as a notice
   above the tabs, with the words Administration › Integrations uses. **Open in
   WhatsApp** opens the

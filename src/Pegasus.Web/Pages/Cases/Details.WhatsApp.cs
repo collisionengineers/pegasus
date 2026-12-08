@@ -269,6 +269,9 @@ public sealed partial class DetailsModel
         string? caseReference,
         string? reason,
         string? operationKey,
+        bool fileReadyMedia = false,
+        long? expectedVersion = null,
+        string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
     {
         if (!WhatsAppConfigured || linkWhatsAppMessagesToCase is null)
@@ -292,15 +295,72 @@ public sealed partial class DetailsModel
         try
         {
             var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
+            var linkedNotice = string.IsNullOrWhiteSpace(caseReference)
+                ? OperatorLabels.WhatsApp.LinkedToThisCase
+                : OperatorLabels.WhatsApp.LinkedTo(caseReference);
+
+            // With the choice ticked the selection is linked and each held file is filed once
+            // under the edit lease; the notice uses the sentences the tab already has.
+            if (fileReadyMedia && !isTriage && linkAndFileReadyMedia is not null)
+            {
+                if (expectedVersion is not { } version || string.IsNullOrWhiteSpace(editLeaseToken))
+                {
+                    // The page that asked holds no edit session: the selection is still linked, and nothing is filed.
+                    await linkWhatsAppMessagesToCase.ExecuteAsync(
+                        new WhatsAppManualCaseLink(actor, id, ids, reason, key),
+                        cancellationToken);
+                    SetWhatsAppNotice(isTriage, isError: false, linkedNotice);
+                    TempData[ErrorTempDataKey] = OperatorLabels.WhatsApp.EditLeaseRequiredNotice;
+                    return RedirectToCaseWhatsApp(id, isTriage);
+                }
+
+                var result = await linkAndFileReadyMedia.ExecuteAsync(
+                    new WhatsAppLinkAndFileRequest(actor, id, ids, reason, key, version, editLeaseToken),
+                    cancellationToken);
+                var parts = new List<string> { linkedNotice };
+                if (result.Files.Any(file => file.Target == WhatsAppFileTarget.Image
+                        && (file.State is WhatsAppReadyFileState.Filed or WhatsAppReadyFileState.AlreadyFiled)))
+                {
+                    parts.Add(OperatorLabels.WhatsApp.FiledToCaseImages);
+                }
+
+                if (result.Files.Any(file => file.Target == WhatsAppFileTarget.Document
+                        && (file.State is WhatsAppReadyFileState.Filed or WhatsAppReadyFileState.AlreadyFiled)))
+                {
+                    parts.Add(OperatorLabels.WhatsApp.FiledToCaseDocuments);
+                }
+
+                SetWhatsAppNotice(isTriage, isError: false, string.Join(" ", parts));
+                if (result.Stop != WhatsAppFilingStop.None)
+                {
+                    // The edit session ended before every file's turn; the rest stay linked, unfiled,
+                    // and the page leaves edit mode rather than reclaiming a lost session.
+                    ClearLeaseState();
+                    TempData[ErrorTempDataKey] = OperatorLabels.WhatsApp.EditLeaseRequiredNotice;
+                }
+                else
+                {
+                    if (result.Files.FirstOrDefault(file => file.State == WhatsAppReadyFileState.Refused)?.Error is { } refused)
+                    {
+                        TempData[ErrorTempDataKey] = OperatorLabels.WhatsApp.CaseLinkErrorText(refused);
+                    }
+
+                    if (result.Files.Any(file => file.State == WhatsAppReadyFileState.Filed))
+                    {
+                        // A member of staff's write ended the lease: claim it again so the Case stays in edit mode,
+                        // by the steps every Case command takes that keeps the session.
+                        ClearLeaseState();
+                        await ReclaimLeaseAsync(id, CancellationToken.None);
+                    }
+                }
+
+                return RedirectToCaseWhatsApp(id, isTriage);
+            }
+
             await linkWhatsAppMessagesToCase.ExecuteAsync(
                 new WhatsAppManualCaseLink(actor, id, ids, reason, key),
                 cancellationToken);
-            SetWhatsAppNotice(
-                isTriage,
-                isError: false,
-                string.IsNullOrWhiteSpace(caseReference)
-                    ? OperatorLabels.WhatsApp.LinkedToThisCase
-                    : OperatorLabels.WhatsApp.LinkedTo(caseReference));
+            SetWhatsAppNotice(isTriage, isError: false, linkedNotice);
         }
         catch (WhatsAppCaseLinkException ex)
         {

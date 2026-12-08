@@ -315,6 +315,12 @@
                           hidden>
                         <input type="hidden" name="caseReference" value="@Model.CaseReference" />
                         <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                        @* The filing choice is offered where File to Case is: on a standard, open, non-archived Case under its edit lease. *@
+                        @if (Model.CanEditCase)
+                        {
+                            <input type="hidden" name="expectedVersion" value="@Model.CaseVersion" />
+                            <input type="hidden" name="editLeaseToken" value="@Model.EditLeaseToken" />
+                        }
                         <div data-wa-selected-inputs></div>
                         <span data-wa-selected-count data-wa-empty-hint="@Wa.SelectMessagesHint">@Wa.SelectMessagesHint</span>
                         <div class="button-row">
@@ -322,6 +328,13 @@
                                 <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-link")" /></svg>
                                 <span>@Wa.LinkToCase</span>
                             </button>
+                            @if (Model.CanEditCase)
+                            {
+                                <label class="wa-file-choice">
+                                    <input type="checkbox" name="fileReadyMedia" value="true" />
+                                    <span>@Wa.FileReadyMediaToCase</span>
+                                </label>
+                            }
                             <button type="button" class="btn btn--small" data-wa-clear-selection>@Wa.Clear</button>
                         </div>
                     </form>
