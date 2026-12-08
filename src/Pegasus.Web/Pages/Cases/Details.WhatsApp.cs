@@ -326,20 +326,16 @@ public sealed partial class DetailsModel
                 var result = await linkAndFileReadyMedia.ExecuteAsync(
                     new WhatsAppLinkAndFileRequest(actor, id, ids, reason, key, version, editLeaseToken),
                     cancellationToken);
-                var parts = new List<string> { linkedNotice };
-                if (result.Files.Any(file => file.Target == WhatsAppFileTarget.Image
-                        && (file.State is WhatsAppReadyFileState.Filed or WhatsAppReadyFileState.AlreadyFiled)))
+                var (noticeText, isWarning) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(result);
+                if (isWarning)
                 {
-                    parts.Add(OperatorLabels.WhatsApp.FiledToCaseImages);
+                    TempData[WarningTempDataKey] = noticeText;
+                }
+                else
+                {
+                    SetWhatsAppNotice(isTriage, isError: false, noticeText);
                 }
 
-                if (result.Files.Any(file => file.Target == WhatsAppFileTarget.Document
-                        && (file.State is WhatsAppReadyFileState.Filed or WhatsAppReadyFileState.AlreadyFiled)))
-                {
-                    parts.Add(OperatorLabels.WhatsApp.FiledToCaseDocuments);
-                }
-
-                SetWhatsAppNotice(isTriage, isError: false, string.Join(" ", parts));
                 if (result.Stop != WhatsAppFilingStop.None)
                 {
                     // The edit session ended before every file's turn; the rest stay linked, unfiled,
@@ -347,20 +343,12 @@ public sealed partial class DetailsModel
                     ClearLeaseState();
                     TempData[ErrorTempDataKey] = OperatorLabels.WhatsApp.EditLeaseRequiredNotice;
                 }
-                else
+                else if (result.Files.Any(file => file.State == WhatsAppReadyFileState.Filed))
                 {
-                    if (result.Files.FirstOrDefault(file => file.State == WhatsAppReadyFileState.Refused)?.Error is { } refused)
-                    {
-                        TempData[ErrorTempDataKey] = OperatorLabels.WhatsApp.CaseLinkErrorText(refused);
-                    }
-
-                    if (result.Files.Any(file => file.State == WhatsAppReadyFileState.Filed))
-                    {
-                        // A member of staff's write ended the lease: claim it again so the Case stays in edit mode,
-                        // by the steps every Case command takes that keeps the session.
-                        ClearLeaseState();
-                        await ReclaimLeaseAsync(id, CancellationToken.None);
-                    }
+                    // A member of staff's write ended the lease: claim it again so the Case stays in edit mode,
+                    // by the steps every Case command takes that keeps the session.
+                    ClearLeaseState();
+                    await ReclaimLeaseAsync(id, CancellationToken.None);
                 }
 
                 return RedirectToCaseWhatsApp(id, isTriage);

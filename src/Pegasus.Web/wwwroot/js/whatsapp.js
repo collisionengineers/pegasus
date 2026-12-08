@@ -54,6 +54,13 @@
       if (linkBtn) {
         linkBtn.disabled = selectedIds.length === 0;
       }
+      const readyEl = bar.querySelector('[data-wa-ready-count]');
+      if (readyEl) {
+        const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;
+        readyEl.textContent = readyCount > 0
+          ? `Files ready to file on ${readyCount} of ${selectedCount} selected messages.`
+          : (readyEl.dataset.waReadyNone || 'No selected message has a file ready to file.');
+      }
     }
   }
 

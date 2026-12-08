@@ -1738,7 +1738,8 @@ public sealed class WhatsAppPagesWebTests
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = ConfiguredPagesFactory(baseFactory);
         using var client = IntakeWebDriver.CreateClient(factory);
-        var (inspectionId, triageId, _, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var (inspectionId, triageId, keptId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var textOnlyId = await SeedTextMessageAsync(factory.Services, "wa-choice-ready-attr-text");
 
         // Reading (letter C): the choice stays visible and disabled with its reason beside Link to Case, and holds no edit-session inputs.
         using var reading = await client.GetAsync($"/Cases/{inspectionId:D}?handler=WhatsAppTab&mode=contact&filter=all");
@@ -1749,11 +1750,12 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("File ready media to Case", readingBar, StringComparison.Ordinal);
         Assert.Matches(@"<input type=""checkbox"" name=""fileReadyMedia"" value=""true"" disabled\s*/>", readingBar);
         Assert.Contains(OperatorLabels.WhatsApp.StartEditingToFileMedia, readingBar, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-ready-count", readingBar, StringComparison.Ordinal);
         Assert.True(readingBar.IndexOf("Link to Case", StringComparison.Ordinal) < readingBar.IndexOf("fileReadyMedia", StringComparison.Ordinal));
         Assert.DoesNotContain("name=\"expectedVersion\"", readingBar, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"editLeaseToken\"", readingBar, StringComparison.Ordinal);
 
-        // Editing: the unticked choice in the operator's words beside Link to Case, with the page's version and lease for the filing.
+        // Editing: the unticked choice and ready-count line beside Link to Case, with the page's version, lease, and per-tick readiness markers.
         var (leaseToken, version) = await ClaimLeaseAsync(factory.Services, inspectionId, "wa-choice-lease-1");
         using var editingRequest = new HttpRequestMessage(HttpMethod.Get, $"/Cases/{inspectionId:D}?handler=WhatsAppTab&mode=contact&filter=all");
         editingRequest.Headers.Add("X-Pegasus-Edit-Lease", leaseToken);
@@ -1766,9 +1768,14 @@ public sealed class WhatsAppPagesWebTests
         Assert.Matches(@"<input type=""checkbox"" name=""fileReadyMedia"" value=""true""\s*/>", bar);
         Assert.DoesNotContain("checked", bar, StringComparison.Ordinal);
         Assert.DoesNotContain(OperatorLabels.WhatsApp.StartEditingToFileMedia, bar, StringComparison.Ordinal);
+        Assert.Contains("data-wa-ready-count", bar, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-ready-none=\"{OperatorLabels.WhatsApp.NoSelectedMessageReadyToFile}\"", bar, StringComparison.Ordinal);
+        Assert.Contains($">{OperatorLabels.WhatsApp.NoSelectedMessageReadyToFile}</span>", bar, StringComparison.Ordinal);
         Assert.True(bar.IndexOf("Link to Case", StringComparison.Ordinal) < bar.IndexOf("fileReadyMedia", StringComparison.Ordinal));
         Assert.Contains($"name=\"expectedVersion\" value=\"{version}\"", bar, StringComparison.Ordinal);
         Assert.Contains($"name=\"editLeaseToken\" value=\"{leaseToken}\"", bar, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-msg-tick=\"{keptId:D}\" data-wa-msg-ready=\"true\"", editingHtml, StringComparison.Ordinal);
+        Assert.Contains($"data-wa-msg-tick=\"{textOnlyId:D}\" data-wa-msg-ready=\"false\"", editingHtml, StringComparison.Ordinal);
 
         // A Triage Case takes none (letter K), as it takes no File to Case.
         using var triage = await client.GetAsync($"/Cases/{triageId:D}?handler=WhatsAppTab&mode=contact&filter=all");
@@ -2030,16 +2037,95 @@ public sealed class WhatsAppPagesWebTests
             Assert.Null(links[waitingId].PromotedCaseDocumentId);
         }
 
-        // The notice in the tab's existing sentences, and the edit session kept: the write ended the page's lease and another was claimed.
+        // The approved v63 warning notice names the waiting file and its state, and the edit session is kept via lease reclaim.
         using var page = await client.GetAsync($"/Cases/{inspectionId:D}?section=files");
         page.EnsureSuccessStatusCode();
         var html = await page.Content.ReadAsStringAsync();
-        Assert.Contains("Linked to ", html, StringComparison.Ordinal);
-        Assert.Contains("Filed to Case Images.", html, StringComparison.Ordinal);
-        Assert.Contains("Filed to Case Documents.", html, StringComparison.Ordinal);
+        Assert.Contains("data-case-warning", html, StringComparison.Ordinal);
+        Assert.Contains(
+            "Linked 3 messages to this Case. 1 file filed to Images, 1 file filed to Documents. 1 file was not filed: waiting.jpg (Not on office PC).",
+            html,
+            StringComparison.Ordinal);
         var reclaimed = Regex.Match(html, """name="editLeaseToken"\s+value="([^"]+)""");
         Assert.True(reclaimed.Success, "The Case stays in edit mode with a lease claimed again after the filing.");
         Assert.NotEqual(leaseToken, reclaimed.Groups[1].Value);
+    }
+
+    [Fact]
+    public async Task LinkingWithTheChoiceReportsAllReadyAndNothingReadyOutcomes()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (inspectionId, _, keptId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var secondImageId = await SeedReadyImageAsync(factory.Services, "wa-choice-all-ready-png", "image/png");
+        var textOneId = await SeedTextMessageAsync(factory.Services, "wa-choice-nothing-ready-1");
+        var textTwoId = await SeedTextMessageAsync(factory.Services, "wa-choice-nothing-ready-2");
+        var (leaseToken, version) = await ClaimLeaseAsync(factory.Services, inspectionId, "wa-choice-outcomes-lease");
+
+        // All ready: success confirmation without the not-filed sentence, lease reclaimed.
+        var token1 = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using (var allReady = await client.PostAsync(
+            $"/Cases/{inspectionId:D}?handler=LinkWhatsApp",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", token1),
+                new KeyValuePair<string, string>("messageIds", keptId.ToString("D")),
+                new KeyValuePair<string, string>("messageIds", secondImageId.ToString("D")),
+                new KeyValuePair<string, string>("operationKey", "wa-choice-all-ready"),
+                new KeyValuePair<string, string>("fileReadyMedia", "true"),
+                new KeyValuePair<string, string>("expectedVersion", version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                new KeyValuePair<string, string>("editLeaseToken", leaseToken)
+            ])))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, allReady.StatusCode);
+        }
+
+        string reclaimedToken;
+        long reclaimedVersion;
+        using (var page1 = await client.GetAsync($"/Cases/{inspectionId:D}?section=files"))
+        {
+            page1.EnsureSuccessStatusCode();
+            var html1 = await page1.Content.ReadAsStringAsync();
+            Assert.Contains("data-confirmation", html1, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-case-warning", html1, StringComparison.Ordinal);
+            Assert.Contains("Linked 2 messages to this Case. 2 files filed to Images.", html1, StringComparison.Ordinal);
+            Assert.DoesNotContain("not filed", html1, StringComparison.Ordinal);
+            var tokenMatch = Regex.Match(html1, """name="editLeaseToken"\s+value="([^"]+)""");
+            Assert.True(tokenMatch.Success);
+            reclaimedToken = tokenMatch.Groups[1].Value;
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var workflow = await scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>().GetAsync(inspectionId, CancellationToken.None);
+            reclaimedVersion = workflow!.Version;
+        }
+
+        // Nothing ready (two text-only messages): success confirmation with the exact v63 nothing-ready sentence.
+        var token2 = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using (var nothingReady = await client.PostAsync(
+            $"/Cases/{inspectionId:D}?handler=LinkWhatsApp",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", token2),
+                new KeyValuePair<string, string>("messageIds", textOneId.ToString("D")),
+                new KeyValuePair<string, string>("messageIds", textTwoId.ToString("D")),
+                new KeyValuePair<string, string>("operationKey", "wa-choice-nothing-ready"),
+                new KeyValuePair<string, string>("fileReadyMedia", "true"),
+                new KeyValuePair<string, string>("expectedVersion", reclaimedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                new KeyValuePair<string, string>("editLeaseToken", reclaimedToken)
+            ])))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, nothingReady.StatusCode);
+        }
+
+        using var page2 = await client.GetAsync($"/Cases/{inspectionId:D}?section=files");
+        page2.EnsureSuccessStatusCode();
+        var html2 = await page2.Content.ReadAsStringAsync();
+        Assert.Contains("data-confirmation", html2, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-warning", html2, StringComparison.Ordinal);
+        Assert.Contains("Linked 2 messages to this Case. No selected message had a file ready to file.", html2, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2130,9 +2216,10 @@ public sealed class WhatsAppPagesWebTests
         using var page = await client.GetAsync($"/Cases/{inspectionId:D}?section=files");
         page.EnsureSuccessStatusCode();
         var html = await page.Content.ReadAsStringAsync();
-        Assert.Contains("Linked to ", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Filed to Case Images.", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("Filed to Case Documents.", html, StringComparison.Ordinal);
+        Assert.Contains("Linked 1 message to this Case.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("No selected message had a file ready to file.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("filed to Images", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("filed to Documents", html, StringComparison.Ordinal);
         Assert.DoesNotContain(OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile), html, StringComparison.Ordinal);
         Assert.Contains("Start editing the Case to perform this action.", html, StringComparison.Ordinal);
         Assert.DoesNotMatch("""name="editLeaseToken"\s+value="([^"]+)""", html);
@@ -2185,13 +2272,86 @@ public sealed class WhatsAppPagesWebTests
         using var page = await client.GetAsync($"/Cases/{inspectionId:D}?section=files");
         page.EnsureSuccessStatusCode();
         var html = await page.Content.ReadAsStringAsync();
-        Assert.Contains("Linked to ", html, StringComparison.Ordinal);
-        Assert.Contains("Filed to Case Images.", html, StringComparison.Ordinal);
-        Assert.Contains(OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile), html, StringComparison.Ordinal);
+        Assert.Contains("data-case-warning", html, StringComparison.Ordinal);
+        Assert.Contains(
+            $"Linked 3 messages to this Case. 2 files filed to Images. 1 file was not filed: missing-blob.jpg ({OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile)}).",
+            html,
+            StringComparison.Ordinal);
         Assert.DoesNotContain(OperatorLabels.WhatsApp.EditLeaseRequiredNotice, html, StringComparison.Ordinal);
         var reclaimed = Regex.Match(html, """name="editLeaseToken"\s+value="([^"]+)""");
         Assert.True(reclaimed.Success, "A filing refusal keeps the edit session rather than ending it like a lost lease.");
         Assert.NotEqual(leaseToken, reclaimed.Groups[1].Value);
+    }
+
+    [Fact]
+    public void V63OutcomeNoticeAndReadySelectionLineMatchApprovedStringsAcrossAllBranches()
+    {
+        Assert.Equal("No selected message has a file ready to file.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(0, 0));
+        Assert.Equal("No selected message has a file ready to file.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(0, 2));
+        Assert.Equal("Files ready to file on 1 of 1 selected messages.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(1, 1));
+        Assert.Equal("Files ready to file on 2 of 3 selected messages.", OperatorLabels.WhatsApp.ReadyFilesSelectionLine(2, 3));
+
+        var id1 = Guid.NewGuid();
+        var id2 = Guid.NewGuid();
+        var id3 = Guid.NewGuid();
+        var id4 = Guid.NewGuid();
+
+        var (mixedText, mixedWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
+            Linked: 3,
+            AlreadyLinked: 0,
+            Files:
+            [
+                new(id1, WhatsAppReadyFileState.Filed, WhatsAppFileTarget.Image, Guid.NewGuid(), null, "front.jpg"),
+                new(id2, WhatsAppReadyFileState.Filed, WhatsAppFileTarget.Document, Guid.NewGuid(), null, "estimate.pdf"),
+                new(id3, WhatsAppReadyFileState.NotOnOfficePc, null, null, null, "MA59BDY_osf.jpg")
+            ],
+            Stop: WhatsAppFilingStop.None));
+        Assert.True(mixedWarn);
+        Assert.Equal("Linked 3 messages to this Case. 1 file filed to Images, 1 file filed to Documents. 1 file was not filed: MA59BDY_osf.jpg (Not on office PC).", mixedText);
+
+        var (multiUnfiledText, multiUnfiledWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
+            Linked: 4,
+            AlreadyLinked: 0,
+            Files:
+            [
+                new(id1, WhatsAppReadyFileState.WaitingForUpload, null, null, null, null),
+                new(id2, WhatsAppReadyFileState.NotCollectedVideo, null, null, null, "clip.mp4"),
+                new(id3, WhatsAppReadyFileState.NotCollectedAudio, null, null, null, "voice.ogg"),
+                new(id4, WhatsAppReadyFileState.Refused, WhatsAppFileTarget.Image, null, WhatsAppCaseLinkError.NoFileToFile, "gone.jpg")
+            ],
+            Stop: WhatsAppFilingStop.None));
+        Assert.True(multiUnfiledWarn);
+        Assert.Equal(
+            $"Linked 4 messages to this Case. 4 files were not filed: File (Waiting for upload), clip.mp4 (Not collected (video)), voice.ogg (Audio not collected), gone.jpg ({OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile)}).",
+            multiUnfiledText);
+
+        var (singleDocText, singleDocWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
+            Linked: 1,
+            AlreadyLinked: 0,
+            Files: [new(id1, WhatsAppReadyFileState.Filed, WhatsAppFileTarget.Document, Guid.NewGuid(), null, "a.pdf")],
+            Stop: WhatsAppFilingStop.None));
+        Assert.False(singleDocWarn);
+        Assert.Equal("Linked 1 message to this Case. 1 file filed to Documents.", singleDocText);
+
+        var (nothingReadyText, nothingReadyWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
+            Linked: 2,
+            AlreadyLinked: 0,
+            Files:
+            [
+                new(id1, WhatsAppReadyFileState.NoReadyFile, null, null, null, null),
+                new(id2, WhatsAppReadyFileState.NoReadyFile, null, null, null, null)
+            ],
+            Stop: WhatsAppFilingStop.None));
+        Assert.False(nothingReadyWarn);
+        Assert.Equal("Linked 2 messages to this Case. No selected message had a file ready to file.", nothingReadyText);
+
+        var (endedText, endedWarn) = OperatorLabels.WhatsApp.LinkAndFileOutcomeNotice(new(
+            Linked: 1,
+            AlreadyLinked: 0,
+            Files: [new(id1, WhatsAppReadyFileState.NotTried, WhatsAppFileTarget.Image, null, null, "front.jpg")],
+            Stop: WhatsAppFilingStop.EditSessionEnded));
+        Assert.False(endedWarn);
+        Assert.Equal("Linked 1 message to this Case.", endedText);
     }
 
     [Fact]

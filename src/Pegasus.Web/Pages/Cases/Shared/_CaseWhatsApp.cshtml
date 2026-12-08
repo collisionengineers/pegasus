@@ -315,7 +315,7 @@
                           hidden>
                         <input type="hidden" name="caseReference" value="@Model.CaseReference" />
                         <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                        @* v63 letters A, C, K: Triage takes no choice; standard open non-Held Cases enable it under an edit lease; without a lease or on closed/Held Cases it stays visible, disabled, with its reason. *@
+                        @* v63 letters A, C, E, K: Triage takes no choice; standard open non-Held Cases enable it under an edit lease with the ready-file count line; without a lease or on closed/Held Cases it stays visible, disabled, with its reason. *@
                         @if (Model.CanFileReadyMedia)
                         {
                             <input type="hidden" name="expectedVersion" value="@Model.CaseVersion" />
@@ -336,6 +336,7 @@
                                         <input type="checkbox" name="fileReadyMedia" value="true" />
                                         <span>@Wa.FileReadyMediaToCase</span>
                                     </label>
+                                    <span class="wa-bulk-hint" data-wa-ready-count data-wa-ready-none="@Wa.NoSelectedMessageReadyToFile">@Wa.NoSelectedMessageReadyToFile</span>
                                 }
                                 else
                                 {
@@ -358,6 +359,7 @@
                         var isOutbound = msg.FromMe || msg.IsCollisionEngineersSender;
                         var sender = Wa.SenderDisplayName(msg.FromMe, msg.IsCollisionEngineersSender, msg.SenderName, msg.SenderPhone, msg.ChatName);
                         var linkable = canLinkFromFeed && !onThisCase && !msg.Revoked;
+                        var readyToFile = linkable && msg.FileKept && !string.IsNullOrWhiteSpace(msg.MimeType);
                         var contactMarker = Model.ChatContacts.TryGetValue(msg.ChatId, out var chatContacts)
                             ? Wa.ContactMarker(chatContacts)
                             : null;
@@ -377,7 +379,7 @@
                             @if (linkable)
                             {
                                 <span class="wa-msg-tick-wrap">
-                                    <input type="checkbox" class="wa-msg-tick" data-wa-msg-tick="@msg.MessageId" aria-label="Select message from @sender" />
+                                    <input type="checkbox" class="wa-msg-tick" data-wa-msg-tick="@msg.MessageId" data-wa-msg-ready="@(readyToFile ? "true" : "false")" aria-label="Select message from @sender" />
                                 </span>
                             }
                             <div class="wa-case-card">

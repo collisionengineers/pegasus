@@ -62,6 +62,24 @@ public sealed class WhatsAppSelectionScriptContractTests
         Assert.Contains("data-wa-clear-selection", markup, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void CaseFeedBulkBarUpdatesReadyFilesCountLineWithV63Wording()
+    {
+        var script = Script("whatsapp.js");
+        var update = FunctionBody(script, "  function updateSelectionUi() {", "  }");
+
+        Assert.Contains("const readyEl = bar.querySelector('[data-wa-ready-count]');", update, StringComparison.Ordinal);
+        Assert.Contains("const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;", update, StringComparison.Ordinal);
+        Assert.Contains("`Files ready to file on ${readyCount} of ${selectedCount} selected messages.`", update, StringComparison.Ordinal);
+        Assert.Contains("readyEl.dataset.waReadyNone || 'No selected message has a file ready to file.'", update, StringComparison.Ordinal);
+
+        var caseMarkup = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "Pages", "Cases", "Shared", "_CaseWhatsApp.cshtml"));
+        Assert.Contains("data-wa-ready-count", caseMarkup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-ready-none=\"@Wa.NoSelectedMessageReadyToFile\"", caseMarkup, StringComparison.Ordinal);
+        Assert.Contains("data-wa-msg-ready=\"@(readyToFile ? \"true\" : \"false\")\"", caseMarkup, StringComparison.Ordinal);
+    }
+
     private static string FunctionBody(string script, string header, string closing)
     {
         var start = script.IndexOf(header, StringComparison.Ordinal);
