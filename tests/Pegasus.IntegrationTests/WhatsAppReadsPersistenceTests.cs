@@ -616,6 +616,9 @@ public sealed class WhatsAppReadsPersistenceTests
             Message("shot-failed", ContactChat, At.AddMinutes(19), null) with { MessageType = "image", MimeType = "image/jpeg" },
             Message("shot-origin", ContactChat, At.AddMinutes(20), null) with { MessageType = "image", MimeType = "image/jpeg" },
             Message("shot-sibling", ContactChat, At.AddMinutes(21), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-complete", ContactChat, At.AddMinutes(24), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-pending", ContactChat, At.AddMinutes(25), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-alone", ContactChat, At.AddMinutes(26), null) with { MessageType = "image", MimeType = "image/jpeg" },
             Message("p1", GroupChat, At.AddMinutes(22), "private"));
         await database.ExecuteAsync($"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{GroupChat}'");
         await LinkAsync(database, caseId, "l1", automatic: true);
@@ -628,7 +631,7 @@ public sealed class WhatsAppReadsPersistenceTests
             CancellationToken.None);
         await database.ExecuteAsync(
             $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.SkippedKey}' WHERE ProviderMessageId = N'shot-skipped'");
-        foreach (var name in new[] { "shot-member", "shot-awaiting", "shot-merged", "shot-open", "shot-resolved", "shot-filed", "shot-processing", "shot-failed", "shot-origin", "shot-sibling" })
+        foreach (var name in new[] { "shot-member", "shot-awaiting", "shot-merged", "shot-open", "shot-resolved", "shot-filed", "shot-processing", "shot-failed", "shot-origin", "shot-sibling", "shot-complete", "shot-pending", "shot-alone" })
         {
             await database.ExecuteAsync(
                 $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'wa-member' WHERE ProviderMessageId = N'{name}'");
@@ -682,11 +685,21 @@ public sealed class WhatsAppReadsPersistenceTests
         await AddIntakeChainAsync(database, sibling, "completed", group: group!.Value);
         await AddIntakeRecordAsync(database, origin, "awaiting_instruction", null, group);
 
+        // Before any outcome: one member's finished work does not pass a sibling's still-pending intake, and a group
+        // with a declared member not yet arrived is still receiving.
+        var complete = await AddReceiptAsync(database, "complete");
+        var pending = await AddReceiptAsync(database, "pending");
+        var preOutcome = await AddIntakeChainAsync(database, complete, "completed", group: Guid.NewGuid());
+        await AddIntakeChainAsync(database, pending, "pending", group: preOutcome!.Value);
+        var alone = await AddReceiptAsync(database, "alone");
+        var receiving = await AddIntakeChainAsync(database, alone, "completed", group: Guid.NewGuid());
+
         foreach (var (name, receipt) in new[]
                  {
                      ("shot-awaiting", awaiting), ("shot-merged", merged), ("shot-open", open), ("shot-resolved", resolved),
                      ("shot-filed", filed), ("shot-processing", processing), ("shot-failed", failedForGood),
-                     ("shot-origin", origin), ("shot-sibling", sibling)
+                     ("shot-origin", origin), ("shot-sibling", sibling), ("shot-complete", complete), ("shot-pending", pending),
+                     ("shot-alone", alone)
                  })
         {
             await database.ExecuteAsync(
@@ -704,13 +717,23 @@ public sealed class WhatsAppReadsPersistenceTests
             ["shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "o1", "u2", "u1"],
             await ListedAsync(now));
 
+        // Once the sibling's work item completes, both members are offered; the group still one member short is not.
+        await database.ExecuteAsync($"UPDATE IntakeWorkItems SET State = 'completed' WHERE ProcessedReceiptId = '{pending:D}'");
+        Assert.Equal(
+            ["shot-pending", "shot-complete", "shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "o1", "u2", "u1"],
+            await ListedAsync(now));
+        await AddIntakeChainAsync(database, await AddReceiptAsync(database, "arrived"), "completed", group: receiving!.Value);
+        Assert.Equal(
+            ["shot-alone", "shot-pending", "shot-complete", "shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "o1", "u2", "u1"],
+            await ListedAsync(now));
+
         // Past the hour and three minutes, the fresh message leads; a mark takes a message out.
         await mark.MarkAsync(
             new(actor, [await MessageIdAsync(database, "o1")], WhatsAppTriageDecision.NoCaseNeeded, null, "mcp:mark-2"),
             At.AddHours(2),
             CancellationToken.None);
         Assert.Equal(
-            ["toofresh", "shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "u2", "u1"],
+            ["shot-alone", "shot-pending", "shot-complete", "toofresh", "shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "u2", "u1"],
             await ListedAsync(now.AddHours(1)));
     }
 
@@ -776,7 +799,7 @@ public sealed class WhatsAppReadsPersistenceTests
     /// state, and, for a burst, its membership of the group.
     /// </summary>
     private static async Task<Guid?> AddIntakeChainAsync(
-        LocalDbTestDatabase database, Guid receiptId, string workState, Guid? group = null)
+        LocalDbTestDatabase database, Guid receiptId, string workState, Guid? group = null, int expectedMembers = 2)
     {
         await using var context = await database.CreateContextAsync();
         var staged = Guid.NewGuid();
@@ -811,7 +834,7 @@ public sealed class WhatsAppReadsPersistenceTests
                 context.IntakeSubmissionGroups.Add(new IntakeSubmissionGroupEntity
                 {
                     Id = groupId, SourceChannel = "whatsapp", SubmissionToken = "wa-chain-" + groupId.ToString("N"),
-                    ExpectedMemberCount = 2, Actor = "whatsapp-burst", ReceivedAtUtc = At, Version = 1
+                    ExpectedMemberCount = expectedMembers, Actor = "whatsapp-burst", ReceivedAtUtc = At, Version = 1
                 });
             }
         }

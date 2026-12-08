@@ -523,6 +523,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         var items = context.Set<UnidentifiedItemEntity>().AsNoTracking();
         var evaluations = context.Set<IntakeEvaluationEntity>().AsNoTracking();
         var members = context.Set<IntakeSubmissionGroupMemberEntity>().AsNoTracking();
+        var groups = context.Set<IntakeSubmissionGroupEntity>().AsNoTracking();
         var work = context.Set<IntakeWorkItemEntity>().AsNoTracking();
         var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
         var byReceipt = UnidentifiedOriginKind.Receipt.ToString();
@@ -533,15 +534,17 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
         var image = WhatsAppContentTypes.Image;
         var skipped = WhatsAppBurstIntake.SkippedKey;
 
-        // The submission groups a processed receipt belongs to, and the staged
-        // receipts of its groups' members: through the evaluation of each.
+        // The submission groups a processed receipt belongs to: through the
+        // evaluation of the staged receipt of each of their members.
         var groupsOf = from evaluation in evaluations
                        join member in members on evaluation.StagedReceiptId equals member.StagedReceiptId
                        select new { evaluation.ProcessedReceiptId, member.GroupId };
-        var stagedOf = from evaluation in evaluations
-                       join member in members on evaluation.StagedReceiptId equals member.StagedReceiptId
-                       select new { evaluation.ProcessedReceiptId, member.StagedReceiptId };
 
+        // The work items that are the receipt's: of its own staged receipts
+        // (the evaluations into it), or of a staged receipt of a member of a
+        // group it belongs to. The groups come first, so one member's finished
+        // work does not pass another's still-running intake in the same burst;
+        // and every member a group declares must have arrived.
         return messages.Where(message => message.MessageType != image
             || message.MediaBurstKey == skipped
             || (message.IntakeReceiptId != null
@@ -555,11 +558,23 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         || (item.OriginKind == byGroup && groupsOf.Any(link =>
                             link.ProcessedReceiptId == message.IntakeReceiptId && link.GroupId == item.OriginId)))
                     && item.State == open)
+                && !groups.Any(group =>
+                    group.DiscardedAtUtc == null
+                    && groupsOf.Any(link => link.ProcessedReceiptId == message.IntakeReceiptId && link.GroupId == group.Id)
+                    && group.ExpectedMemberCount > members.Count(member => member.GroupId == group.Id))
                 && work.Any(item => item.ProcessedReceiptId == message.IntakeReceiptId
-                    || stagedOf.Any(link => link.ProcessedReceiptId == message.IntakeReceiptId && link.StagedReceiptId == item.StagedReceiptId))
+                    || evaluations.Any(evaluation =>
+                        evaluation.ProcessedReceiptId == message.IntakeReceiptId && evaluation.StagedReceiptId == item.StagedReceiptId)
+                    || members.Any(member =>
+                        member.StagedReceiptId == item.StagedReceiptId
+                        && groupsOf.Any(link => link.ProcessedReceiptId == message.IntakeReceiptId && link.GroupId == member.GroupId)))
                 && !work.Any(item =>
                     (item.ProcessedReceiptId == message.IntakeReceiptId
-                        || stagedOf.Any(link => link.ProcessedReceiptId == message.IntakeReceiptId && link.StagedReceiptId == item.StagedReceiptId))
+                        || evaluations.Any(evaluation =>
+                            evaluation.ProcessedReceiptId == message.IntakeReceiptId && evaluation.StagedReceiptId == item.StagedReceiptId)
+                        || members.Any(member =>
+                            member.StagedReceiptId == item.StagedReceiptId
+                            && groupsOf.Any(link => link.ProcessedReceiptId == message.IntakeReceiptId && link.GroupId == member.GroupId)))
                     && item.State != completed
                     && item.State != failed)));
     }
