@@ -1554,7 +1554,7 @@ public sealed partial class EfCaseWorkflowStore(
         {
             throw new InvalidOperationException(RecordManualCaseChase.NotScheduledRefusal);
         }
-        ApplyChase(
+        var chase = ApplyChase(
             context,
             workflow,
             due,
@@ -1572,6 +1572,25 @@ public sealed partial class EfCaseWorkflowStore(
             "manual_chase_recorded",
             timeProvider.GetUtcNow(),
             (await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken)).ChaseIntervalDays);
+        if (request.WhatsAppMessageId is { } messageId)
+        {
+            // A chase made from a WhatsApp message is kept on the message's
+            // link in this same transaction: a link that ended, or one that
+            // already keeps a chase, refuses the chase and nothing is saved.
+            await WhatsAppCaseLinkClaims.ClaimAsync(
+                context,
+                request.CaseId,
+                messageId,
+                link => link.CaseManualChaseId,
+                (link, chaseId) => link.CaseManualChaseId = chaseId,
+                chase.Id,
+                "whatsapp_chase_recorded",
+                request.Actor,
+                request.OperationKey.Trim(),
+                timeProvider.GetUtcNow(),
+                cancellationToken);
+        }
+
         CaseMutationGuard.EndWriteLease(workflow);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -1585,7 +1604,8 @@ public sealed partial class EfCaseWorkflowStore(
     /// checks; the actor is passed as stored, so a send observed by the
     /// Worker records the staff member who sent it without rebuilding them.
     /// </summary>
-    internal static void ApplyChase(
+    /// <returns>The chase row it added.</returns>
+    internal static CaseManualChaseEntity ApplyChase(
         PegasusDbContext context,
         CaseWorkflowEntity workflow,
         CaseDueWorkEntity due,
@@ -1610,7 +1630,7 @@ public sealed partial class EfCaseWorkflowStore(
         due.NextChaseAtUtc = CaseChaseSchedule.NextChaseAt(attemptedAtUtc, chaseIntervalDays);
         due.Version++;
         workflow.Version++;
-        context.CaseManualChases.Add(new()
+        var chase = new CaseManualChaseEntity
         {
             Id = Guid.NewGuid(),
             CaseId = workflow.CaseId,
@@ -1625,7 +1645,8 @@ public sealed partial class EfCaseWorkflowStore(
             Outcome = outcome,
             Note = note,
             ResultingVersion = workflow.Version
-        });
+        };
+        context.CaseManualChases.Add(chase);
         AddEvent(
             context,
             workflow,
@@ -1649,6 +1670,7 @@ public sealed partial class EfCaseWorkflowStore(
                 Outcome = outcome.Trim(),
                 DueWork = Map(due)
             }));
+        return chase;
     }
 
     private Task<CaseWorkflowRecord> MutateAsync(

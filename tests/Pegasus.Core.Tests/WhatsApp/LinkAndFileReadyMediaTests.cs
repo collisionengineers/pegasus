@@ -371,10 +371,6 @@ public sealed class LinkAndFileReadyMediaTests
             return Task.CompletedTask;
         }
 
-        public Task RecordChaseAsync(
-            ActionActor actor, Guid caseId, Guid messageId, string chaseOperationKey, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken) => Task.CompletedTask;
-
     }
 
     private sealed class FakeStaging : IWhatsAppMediaStaging

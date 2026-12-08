@@ -53,16 +53,6 @@ public interface IWhatsAppCaseActionLinks
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
-    /// <summary>Records the chase the Case made under the operation key.</summary>
-    Task RecordChaseAsync(
-        ActionActor actor,
-        Guid caseId,
-        Guid messageId,
-        string chaseOperationKey,
-        DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
-
-
 }
 
 public sealed record WhatsAppFileToCase(
@@ -212,13 +202,13 @@ public sealed record WhatsAppChaseOnMessage(Guid MessageId, ManualChaseRecord Ch
 
 /// <summary>
 /// Staff record a chase made by WhatsApp about a message linked to the Case.
-/// The Case's own manual chase does the recording, with the channel
-/// WhatsApp; the chase is then kept on the message's link.
+/// The Case's own manual chase does the recording, with the channel WhatsApp,
+/// and keeps the chase on the message's link in the same transaction as the
+/// chase itself.
 /// </summary>
 public sealed class RecordWhatsAppCaseChase(
     IWhatsAppCaseActionLinks links,
-    IRecordManualCaseChase recordChase,
-    TimeProvider timeProvider)
+    IRecordManualCaseChase recordChase)
 {
     public const string Channel = "WhatsApp";
 
@@ -237,22 +227,14 @@ public sealed class RecordWhatsAppCaseChase(
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
-        if (message.CaseManualChaseId is not null)
-        {
-            throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
-        }
-
-        var recorded = await recordChase.ExecuteAsync(
-            chase with { Channel = Channel, OperationKey = chase.OperationKey.Trim() },
+        return await recordChase.ExecuteAsync(
+            chase with
+            {
+                Channel = Channel,
+                OperationKey = chase.OperationKey.Trim(),
+                WhatsAppMessageId = request.MessageId,
+            },
             cancellationToken);
-        await links.RecordChaseAsync(
-            chase.Actor,
-            chase.CaseId,
-            request.MessageId,
-            chase.OperationKey.Trim(),
-            timeProvider.GetUtcNow(),
-            cancellationToken);
-        return recorded;
     }
 }
 

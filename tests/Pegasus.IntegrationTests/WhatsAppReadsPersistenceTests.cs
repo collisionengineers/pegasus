@@ -1356,8 +1356,6 @@ public sealed class WhatsAppReadsPersistenceTests
                 staff, caseId, goneId, occurrence, "file-3", At, CancellationToken.None))).Error);
         Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_media_filed'"));
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => links.RecordChaseAsync(
-            staff, caseId, shot, "no-such-chase", At, CancellationToken.None));
     }
 
     [Fact]
@@ -1478,62 +1476,6 @@ public sealed class WhatsAppReadsPersistenceTests
     };
 
     [Fact]
-    public async Task AChaseIsKeptOnTheStandingLinkOnceReplayedAndRefusedOnAnEndedOne()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var caseId = await SeedCaseAsync(database, 58);
-        await ApplyAsync(
-            database,
-            Message("talk", ContactChat, At, "the garage chased"),
-            Message("gone", ContactChat, At.AddMinutes(1), "ended"));
-        await LinkAsync(database, caseId, "talk", automatic: false);
-        await LinkAsync(database, caseId, "gone", automatic: false, ended: true);
-        var (chase, otherChase) = (Guid.NewGuid(), Guid.NewGuid());
-        await using (var context = await database.CreateContextAsync())
-        {
-            var workflow = new CaseWorkflowEntity
-            {
-                CaseId = caseId, State = "NotReady", Version = 0, ConcurrencyToken = Guid.NewGuid()
-            };
-            var due = new CaseDueWorkEntity
-            {
-                CaseId = caseId, Workflow = workflow, MissingMaterialReason = "Waiting for images",
-                State = nameof(CaseDueWorkState.Scheduled), Version = 0
-            };
-            context.AddRange(
-                workflow,
-                due,
-                ChaseRow(chase, caseId, due, "chase-1"),
-                ChaseRow(otherChase, caseId, due, "chase-2"));
-            await context.SaveChangesAsync();
-        }
-
-        var links = new EfWhatsAppCaseActionLinks(Factory(database));
-        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var talk = await MessageIdAsync(database, "talk");
-        var gone = await MessageIdAsync(database, "gone");
-
-        await links.RecordChaseAsync(staff, caseId, talk, "chase-1", At, CancellationToken.None);
-        await links.RecordChaseAsync(staff, caseId, talk, "chase-1", At, CancellationToken.None);
-
-        var read = await links.ReadAsync(caseId, talk, CancellationToken.None);
-        Assert.Equal(chase, read!.CaseManualChaseId);
-        Assert.Equal(
-            WhatsAppCaseLinkError.AlreadyRecorded,
-            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordChaseAsync(
-                staff, caseId, talk, "chase-2", At, CancellationToken.None))).Error);
-        Assert.Equal(
-            WhatsAppCaseLinkError.LinkNotFound,
-            (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => links.RecordChaseAsync(
-                staff, caseId, gone, "chase-2", At, CancellationToken.None))).Error);
-        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_chase_recorded'"));
-        Assert.Equal(
-            1,
-            await database.ScalarAsync<int>(
-                "SELECT COUNT(*) FROM WhatsAppMessageCaseLinks WHERE CaseManualChaseId IS NOT NULL"));
-    }
-
-    [Fact]
     public async Task AChatsContactChipsAreConfirmedFirstThenByEvidenceThenByName()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -1554,22 +1496,6 @@ public sealed class WhatsAppReadsPersistenceTests
             chat.Contacts.Select(item => item.ContactName).ToArray());
     }
 
-    private static CaseManualChaseEntity ChaseRow(Guid id, Guid caseId, CaseDueWorkEntity due, string operationKey) => new()
-    {
-        Id = id,
-        CaseId = caseId,
-        DueWork = due,
-        OperationKey = operationKey,
-        RequestHash = new string('a', 64),
-        ActorKind = "Staff",
-        ActorSubjectId = "staff-1",
-        ActorRolesJson = "[]",
-        Channel = "WhatsApp",
-        TargetPartyOrAddress = "Oakwood Repairs",
-        AttemptedAtUtc = At,
-        Outcome = "Answered",
-        ResultingVersion = 1
-    };
 
     [Fact]
     public async Task AWindowIsTheMessageAndItsNeighboursInItsOwnChatOldestFirst()

@@ -129,21 +129,23 @@ public sealed class WhatsAppCaseActionsTests
     }
 
     [Fact]
-    public async Task AChaseIsRecordedByTheCasesChaseOnTheWhatsAppChannelAndKeptOnTheLinkOnlyOnce()
+    public async Task AChaseIsRecordedByTheCasesChaseOnTheWhatsAppChannelAndKeptOnTheLinkByTheSameWrite()
     {
         var links = new FakeLinks(Linked() with { IsOutbound = true });
         var chases = new FakeChase();
-        var chase = new RecordWhatsAppCaseChase(links, chases, new FixedTime(At));
+        var chase = new RecordWhatsAppCaseChase(links, chases);
         var record = new ManualChaseRecord(CaseId, 3, "lease", Staff, " chase-1 ", "Phone", "Oakwood", At.AddMinutes(-1), "Spoke");
 
         await chase.ExecuteAsync(new(MessageId, record), CancellationToken.None);
 
+        // The message is named on the chase itself: the Case's chase keeps it on the link in its own transaction.
         var sent = Assert.Single(chases.Records);
         Assert.Equal("WhatsApp", sent.Channel);
         Assert.Equal("chase-1", sent.OperationKey);
-        Assert.Equal("chase-1", links.ChaseKey);
+        Assert.Equal(MessageId, sent.WhatsAppMessageId);
 
         links.Message = Linked(chase: Guid.NewGuid()) with { IsOutbound = true };
+        chases.RefuseAlreadyRecorded = true;
         Assert.Equal(
             WhatsAppCaseLinkError.AlreadyRecorded,
             (await Assert.ThrowsAsync<WhatsAppCaseLinkException>(
@@ -188,7 +190,7 @@ public sealed class WhatsAppCaseActionsTests
     {
         var links = new FakeLinks(Linked());
         var chases = new FakeChase();
-        var command = new RecordWhatsAppCaseChase(links, chases, new FixedTime(At));
+        var command = new RecordWhatsAppCaseChase(links, chases);
         var record = new ManualChaseRecord(CaseId, 3, "lease", Staff, "chase", "WhatsApp", "Oakwood", At, "Spoke");
         var error = await Assert.ThrowsAsync<WhatsAppCaseLinkException>(() => command.ExecuteAsync(new(MessageId, record), CancellationToken.None));
         Assert.Equal(WhatsAppCaseLinkError.ActionNotApplicable, error.Error);
@@ -231,7 +233,6 @@ public sealed class WhatsAppCaseActionsTests
     {
         public WhatsAppLinkedMessage? Message { get; set; } = message;
         public Guid? Filed { get; private set; }
-        public string? ChaseKey { get; private set; }
 
         public Task<WhatsAppLinkedMessage?> ReadAsync(Guid caseId, Guid messageId, CancellationToken cancellationToken) =>
             Task.FromResult(Message);
@@ -241,14 +242,6 @@ public sealed class WhatsAppCaseActionsTests
             DateTimeOffset nowUtc, CancellationToken cancellationToken)
         {
             Filed = documentOccurrenceId;
-            return Task.CompletedTask;
-        }
-
-        public Task RecordChaseAsync(
-            ActionActor actor, Guid caseId, Guid messageId, string chaseOperationKey, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken)
-        {
-            ChaseKey = chaseOperationKey;
             return Task.CompletedTask;
         }
 
@@ -315,9 +308,11 @@ public sealed class WhatsAppCaseActionsTests
     private sealed class FakeChase : IRecordManualCaseChase
     {
         public List<ManualChaseRecord> Records { get; } = [];
+        public bool RefuseAlreadyRecorded { get; set; }
 
         public Task<CaseDueWork> ExecuteAsync(ManualChaseRecord request, CancellationToken cancellationToken)
         {
+            if (RefuseAlreadyRecorded) throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.AlreadyRecorded);
             Records.Add(request);
             return Task.FromResult(new CaseDueWork(
                 request.CaseId, "QDOS31001", "Report", null, CaseDueWorkState.Scheduled, null, null, null,

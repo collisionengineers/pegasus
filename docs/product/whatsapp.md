@@ -441,7 +441,10 @@ what they made.
   `/WhatsApp`.
 - **Chase** and **Query**: a chase recorded, or a query opened, from the
   message goes through the Case's own chase and query with the channel
-  WhatsApp, and is kept on the link. A message's link keeps one of each.
+  WhatsApp, and is kept on the link. A message's link keeps one of each. A
+  chase is kept on the link in the same write as the chase itself: a link
+  that ended before the write, or one that already keeps a chase, refuses the
+  chase and nothing is recorded.
   Both are staff actions on a linked message: no wording in a chat records
   a chase, opens a query, notifies an Engineer or moves a Case's chase
   schedule. On `/WhatsApp`, eligible linked outbound messages offer an inline
