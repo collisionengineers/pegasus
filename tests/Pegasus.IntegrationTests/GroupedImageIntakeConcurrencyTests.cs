@@ -1460,7 +1460,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 new IntakeSource(
                     "whatsapp-photo.png",
                     "image/png",
-                    [.. TinyPngBytes, 107],
+                    (byte[])[.. TinyPngBytes, 107],
                     DateTimeOffset.UtcNow,
                     "system-worker:whatsapp-burst",
                     new(IntakeSourceChannel.WhatsApp, $"wa:{Guid.NewGuid():N}")),
@@ -1620,6 +1620,68 @@ public sealed class GroupedImageIntakeConcurrencyTests
 
         Assert.Equal(0, holdingCounter.Value);
         await AssertSupersededDiscardedOnceWithZeroSideEffectsAsync(factory, groupId);
+    }
+
+    [Fact]
+    public async Task PartialCoveragePlainPdfDrainedFirstStillSuppressesCoveredPhotoWithoutDiscardingGroup()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("PC26 PDF"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "PC26 PDF", "PARTIAL-PDF-FIRST-01");
+
+        byte[] photoBytes = [.. TinyPngBytes, 123];
+        var unmatchedPdfBytes = IntakeTestEvidence.CreatePdf(
+            "Unmatched plain estimate PDF not filed on the Case.");
+
+        // Only the photo is on the Case; the plain PDF is new and unmatched.
+        var c1 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        _ = await IntakeWebDriver.ProcessQueuedAsync(factory, await IntakeWebDriver.PostUploadAsync(
+            client, c1.AntiforgeryToken, "vehicle.png", "image/png", photoBytes,
+            c1.ExternalReceiptToken, declaredCaseId: caseId));
+
+        var gForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var gUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, gForm.AntiforgeryToken, gForm.ExternalReceiptToken,
+            [
+                ("unmatched-estimate.pdf", "application/pdf", unmatchedPdfBytes),
+                ("vehicle.png", "image/png", photoBytes)
+            ]);
+        var groupId = Guid.Parse(gUpload.Location!.OriginalString.Split('/').Last());
+
+        Guid[] stagedIds;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var group = Assert.IsType<IntakeSubmissionGroup>(
+                await scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(groupId));
+            stagedIds = group.Members.OrderBy(member => member.Ordinal).Select(member => member.StagedReceiptId).ToArray();
+            var dispatcher = new DispatchPendingIntakeWork(
+                scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
+                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(),
+                scope.ServiceProvider.GetRequiredService<TimeProvider>());
+            await dispatcher.ExecuteAsync(10);
+        }
+
+        // Drain the unmatched plain PDF FIRST (enters Box holding), then the covered photo SECOND.
+        foreach (var stagedId in stagedIds)
+        {
+            await using var drainScope = factory.Services.CreateAsyncScope();
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(drainScope.ServiceProvider);
+            _ = await processor.ProcessAsync(stagedId, CancellationToken.None);
+        }
+
+        Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "ImageIntakes"));
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            Assert.Empty(await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+            var groups = scope.ServiceProvider.GetRequiredService<IIntakeSubmissionGroupStore>();
+            var group = Assert.IsType<IntakeSubmissionGroup>(await groups.GetAsync(groupId));
+            Assert.Null(group.Discard);
+            Assert.Empty(await groups.ListPendingImageGroupReceiptsAsync(10));
+        }
     }
 
     [Fact]
