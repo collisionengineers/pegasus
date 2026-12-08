@@ -249,6 +249,35 @@ public sealed class WhatsAppCaseActionsTests
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
+    [Fact]
+    public void ClassifyUnheldFileDistinguishesWaitingNotOnOfficePcVideoAudioAndNoReadyFile()
+    {
+        var baseMsg = new WhatsAppLinkedMessage(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            At,
+            "image",
+            StagedBlobKey: null,
+            FileName: "photo.jpg",
+            MimeType: "image/jpeg",
+            Revoked: false,
+            PromotedCaseDocumentId: null,
+            CaseManualChaseId: null,
+            CaseQueryId: null,
+            FileHash: new string('A', 64),
+            FileSize: 1024,
+            CachedOnOfficePc: true);
+
+        Assert.Equal(WhatsAppReadyFileState.WaitingForUpload, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg));
+        Assert.Equal(WhatsAppReadyFileState.NotOnOfficePc, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { CachedOnOfficePc = false }));
+        Assert.Equal(WhatsAppReadyFileState.NotCollected, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { FileHash = null }));
+        Assert.Equal(WhatsAppReadyFileState.NotCollectedVideo, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { MessageType = "video", MimeType = "video/mp4" }));
+        Assert.Equal(WhatsAppReadyFileState.NotCollectedAudio, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { MessageType = "ptt", MimeType = "audio/ogg" }));
+        Assert.Equal(WhatsAppReadyFileState.NoReadyFile, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { Revoked = true }));
+        Assert.Equal(WhatsAppReadyFileState.NoReadyFile, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { MessageType = "sticker" }));
+        Assert.Equal(WhatsAppReadyFileState.NoReadyFile, LinkWhatsAppMessagesAndFileReadyMedia.ClassifyUnheldFile(baseMsg with { MessageType = "chat", FileName = null, FileHash = null, MimeType = null }));
+    }
+
     private sealed class FakeAdd : IAddCaseDocument
     {
         public Guid OccurrenceId { get; } = Guid.NewGuid();

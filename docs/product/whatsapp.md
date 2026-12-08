@@ -197,9 +197,15 @@ past retention with it and the system never links it again.
   `NoCaseNeeded` (chatter that belongs to no Case) or `PrePegasusCase` (a job
   dealt with before Pegasus held Cases) records who decided and when, with
   one history entry for each message marked, and takes it out of the count of
-  messages that need a Case. Up to 100 are marked at once. A message that
-  already carries a decision, or stands linked to a Case, is never changed,
-  and marking changes how long a message is kept not at all.
+  messages that need a Case. Up to 100 are marked at once, either through the
+  Automation or by casework staff on `/WhatsApp` via the bulk selection bar's
+  **No Case needed** and **Pre-Pegasus** buttons (one click, no Case edit
+  lease). A message that already carries a decision, or stands linked to a
+  Case, is never changed; marked messages show a grey triage pill
+  (**No Case needed** or **Pre-Pegasus**) in the thread, mixed selections
+  report what was marked and left unchanged, re-marking an already-marked
+  message reports nothing changed, and marking changes how long a message is
+  kept not at all.
 - The reasons a link records are the signals that agreed, such as
   `quoted_reply` or `vehicle_registration`, or the staff member's reason, or
   `staff`.
@@ -390,7 +396,17 @@ what they made.
   nothing. Only a JPEG or PNG can be filed as an image; any other file (a PDF,
   a WebP picture) is filed as a document. A file name the Case's document store
   would refuse (over 255 characters, a path, a control character) is replaced
-  by the generated one.
+  by the generated one. On `/WhatsApp`, casework staff can file either a
+  single linked message carrying ready media (via its inline **File to Case**
+  button) or a multi-message selection (via the bulk bar's **File to Case**
+  button and modal, targeting only Cases the selected messages stand linked
+  to). Because `/WhatsApp` holds no open Case edit session, Pegasus briefly
+  claims the target Case's edit lease for each file and releases it
+  immediately; closed, Held, archived, and Triage Cases refuse, colleague-held
+  edit leases refuse cleanly naming the editor with **Retry**, unheld or
+  refused files are listed in a warning notice, and if the edit lease is lost
+  mid-batch earlier filings stand and **Retry** files only the remaining
+  files without duplicating.
 - **File ready media to Case** with **Link to Case** in **All from contact**:
   an unticked choice beside **Link to Case** on every non-archived standard
   Case. While an open, non-Held Case is being edited under its edit lease, the
@@ -426,7 +442,17 @@ what they made.
   WhatsApp, and is kept on the link. A message's link keeps one of each.
   Both are staff actions on a linked message: no wording in a chat records
   a chase, opens a query, notifies an Engineer or moves a Case's chase
-  schedule.
+  schedule. On `/WhatsApp`, eligible linked outbound messages offer an inline
+  **Record chase** button opening a modal (`Case`, `Recipient` prefilled with
+  the chat name, `Outcome`, `Content`) that briefly claims and releases the
+  Case's edit lease and refuses cleanly if the Case is not *Not ready*
+  (*A manual chase can be recorded only while a case is Not ready.*), if a
+  colleague is editing it, or if already recorded; eligible linked inbound
+  messages offer an inline **Open query** button opening a modal (`Case`,
+  `Details`) that needs no edit lease and refuses cleanly if the report is not
+  sent (*A query can be opened only once the report is sent.*) or if already
+  recorded. Both act on linked messages only and offer a Case selector when
+  a message stands linked to more than one Case.
 
 ## Retention
 
@@ -526,7 +552,9 @@ from the contact of the chats its messages stand linked from.
   *Showing {from}–{to} of {total} suggested links* for more than one). The thread pane shows the
   chat's confirmed contact (linked to its contact page for Administrators,
   without the relationship note), its group description when present, a
-  **Select** toggle for linking messages to a Case, and an Administrator-only
+  **Select** toggle revealing the bulk bar (**Link to Case**, **File to
+  Case**, **No Case needed**, **Pre-Pegasus**, and **Clear**, available to
+  all casework staff), and an Administrator-only
   **Manage** menu holding linked-contact actions (**Edit note**, **Unlink**,
   **Add contact link** / **Link to contact**), suggested-contact decisions
   (**Confirm** omitted where that role is already linked, **Dismiss**), and
@@ -535,8 +563,8 @@ from the contact of the chats its messages stand linked from.
   ten minutes apart) with Collision Engineers' office
   account labelled **Collision Engineers** (and colleagues' own numbers
   keeping their name on the outbound side), consecutive images from one sender
-  with the same Case links grouped and selected as an album (an album counts as
-  one selected item in the bulk bar while linking still submits every
+  with the same Case links and triage decision grouped and selected as an album (an album counts as
+  one selected item in the bulk bar while linking, filing and marking still submit every
   underlying photo message; a part with only
   an inline thumbnail takes its cell in the grid; when every part of an album
   shares one not-held state it is shown once on the album's foot line, and
@@ -548,7 +576,10 @@ from the contact of the chats its messages stand linked from.
   thumbnails drawn as non-expanding previews
   (`/WhatsApp/Media/{messageId}?thumbnail=true`, `NoStore`) with their
   not-held state word, revoked messages showing none of those, members and
-  receipts in dialogs, and Case chips with unlink.
+  receipts in dialogs, Case chips with unlink, grey triage pills
+  (**No Case needed** / **Pre-Pegasus**) on marked messages, and inline
+  bubble buttons (**File to Case**, **Record chase**, and **Open query**) on
+  eligible linked messages opening shared modal dialogs.
 - **A Case's Files.** On a Case, a Triage Case included, **Files** has a
   **WhatsApp · N** tab. N, the count of linked messages, is one read on the
   Case page where WhatsApp is configured; the linked messages and the **All

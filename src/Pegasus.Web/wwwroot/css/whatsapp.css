@@ -8,6 +8,27 @@
   flex-wrap: wrap;
 }
 
+.wa-notice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.wa-notice-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.wa-notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
 .wa-workbench {
   display: grid;
   grid-template-columns: 360px minmax(0, 1fr);
@@ -553,7 +574,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px 10px;
   flex-wrap: wrap;
   flex: 0 0 auto;
   font-size: 12.5px;
@@ -562,6 +583,18 @@
 }
 .wa-bulk-bar[hidden] {
   display: none;
+}
+.wa-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wa-bulk-sep {
+  width: 1px;
+  height: 18px;
+  background: #c5d7e5;
+  margin: 0 2px;
 }
 
 /* ---------------- Conversation stream ---------------- */
@@ -970,6 +1003,27 @@ a.wa-media-row-name {
   color: var(--muted);
 }
 
+.wa-msg-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.wa-bubble .wa-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.wa-bubble .wa-msg-actions .btn--xs {
+  min-height: 24px;
+  height: 24px;
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.2;
+}
 .wa-msg-meta-foot {
   display: flex;
   align-items: center;
@@ -979,6 +1033,7 @@ a.wa-media-row-name {
   font-size: 11px;
   color: var(--quiet);
   line-height: 1.2;
+  margin-left: auto;
 }
 .wa-ack--read {
   color: var(--blue);
@@ -1088,6 +1143,31 @@ a.wa-media-row-name {
 .wa-tag-pill--neutral {
   background: var(--surface-3);
   color: var(--muted);
+}
+.wa-tag-pill--triage {
+  background: var(--surface-3);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.wa-dialog-summary {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--ink);
+  display: grid;
+  gap: 3px;
+}
+.wa-dialog-summary-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.wa-dialog-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.4;
 }
 
 .wa-reactions {
@@ -1274,5 +1354,14 @@ a.wa-media-row-name {
   }
   .wa-bubble {
     max-width: 92%;
+  }
+  .wa-bulk-sep {
+    display: none;
+  }
+  .wa-bulk-bar {
+    align-items: flex-start;
+  }
+  .wa-msg-foot-row {
+    align-items: flex-start;
   }
 }
