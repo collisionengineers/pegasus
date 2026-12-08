@@ -421,6 +421,9 @@ WhatsApp page and the Case page use, so the same rules, refusals and history
 apply; the Automation Actor, a connector and a member of staff signed in from
 Pegasus Desktop may call them. No tool sends a WhatsApp message, and a grant that
 holds casework holds no WhatsApp tool until WhatsApp is ticked at consent. The
+classifier's run record, `pegasus_classifier_run_record`, is reached from this
+scope as from the mail scope, so the WhatsApp classifier records its runs
+without holding the mail scope ([run record](#mail-classifier-agent)). The
 Vehicle images and Unidentified getters under `automation.intake` carry a
 record's **imageSource** (the chat, who sent, its confirmed contacts and the
 Principals they suggest) only for a client whose grant also holds this scope
@@ -968,12 +971,19 @@ is settled by reading the e-mail again.
 **Run record.** Each sweep Pegasus answers is recorded through
 `pegasus_classifier_run_record`: opened with its settings, closed with how
 it ended, its counts, cost and summary, and one row per e-mail (what it did
-or would have done, the type, the Case, its reason, Pegasus's refusal). A
-close with no open opens the run, a repeated stage changes nothing, and a
-failed record is logged while the sweep goes on. Only the Automation Actor
-writes runs, which change no mail, Case or classification. Production also
-keeps runs in the agent's own storage. Administration › Mail classifier
-shows them ([administration](administration.md)).
+or would have done, the type, the Case, its reason, Pegasus's refusal). The
+record names which classifier's run it is (`source`): a mail run, which is
+what an absent source means, is recorded only by a caller holding the mail
+scope; a WhatsApp run only by one holding the WhatsApp scope, so the
+WhatsApp classifier records with no mail scope; and an identifier already
+recorded for one classifier's run is refused to the other, never read as a
+replay. The act `marked` is a WhatsApp message marked as needing no Case,
+with the decision as its category. A close with no open opens the run, a
+repeated stage changes nothing, and a failed record is logged while the
+sweep goes on. Only the Automation Actor writes runs, which change no mail,
+WhatsApp message, Case or classification. Production also keeps runs in the
+agent's own storage. Administration › Mail classifier shows the runs of both
+classifiers ([administration](administration.md)).
 
 ## Wording an Automation client reads
 

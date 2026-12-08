@@ -294,6 +294,44 @@ public sealed class ClassifierRunsTests
     }
 
     [Fact]
+    public async Task ARunKeepsItsSourceRefusesAnUnknownOneAndCountsAMarkAsAnAct()
+    {
+        var store = new Store();
+        ClassifierRunItem[] items =
+        [
+            Item(ClassifierRunAction.Marked) with { Category = "NoCaseNeeded" },
+            Item(ClassifierRunAction.Left)
+        ];
+
+        await Record(store).ExecuteAsync(
+            new(
+                Guid.NewGuid(),
+                ActionActor.Automation("pegasus-automation"),
+                "mcp:run-close:w1",
+                Facts with { Source = ClassifierRunSource.WhatsApp },
+                Result("success", items)),
+            CancellationToken.None);
+
+        var closed = Assert.IsType<ClassifierRunClosing>(store.Closed);
+        Assert.Equal(ClassifierRunSource.WhatsApp, closed.Facts.Source);
+        Assert.Equal(1, closed.Acted);
+        Assert.Equal("marked", ClassifierRunPolicy.WireName(ClassifierRunAction.Marked));
+        Assert.Equal(ClassifierRunAction.Marked, ClassifierRunPolicy.ActionFromWire("marked"));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Record(store).ExecuteAsync(
+            new(
+                Guid.NewGuid(),
+                ActionActor.Automation("pegasus-automation"),
+                "mcp:run-open:w2",
+                Facts with { Source = (ClassifierRunSource)9 },
+                null),
+            CancellationToken.None));
+        Assert.Equal(ClassifierRunSource.WhatsApp, ClassifierRunPolicy.SourceFromWire(" WhatsApp "));
+        Assert.Null(ClassifierRunPolicy.SourceFromWire("phone"));
+        Assert.Null(ClassifierRunPolicy.SourceFromWire(null));
+    }
+
+    [Fact]
     public void EveryActHasOneWireNameAndReadsBackFromIt()
     {
         foreach (var action in Enum.GetValues<ClassifierRunAction>())

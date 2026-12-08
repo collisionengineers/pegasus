@@ -3385,6 +3385,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<int>("ScanPages")
                         .HasColumnType("int");
 
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<DateTimeOffset>("StartedAtUtc")
                         .HasColumnType("datetimeoffset");
 

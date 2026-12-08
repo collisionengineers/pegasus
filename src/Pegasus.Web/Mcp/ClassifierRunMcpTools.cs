@@ -8,15 +8,16 @@ namespace Pegasus.Web.Mcp;
 internal sealed record ClassifierRunFactsToolInput(
     [property: Description("Whether the run writes nothing to Pegasus.")] bool DryRun,
     [property: Description("The model the run calls.")] string Model,
-    [property: Description("The most e-mails one run deals with.")] int Batch,
-    [property: Description("The mail list pages one run reads.")] int ScanPages,
+    [property: Description("The most messages one run deals with (e-mails for the mail classifier, windows for the WhatsApp classifier).")] int Batch,
+    [property: Description("The list pages one run reads.")] int ScanPages,
     [property: Description("The run's spending cap, in US dollars.")] decimal MaxBudgetUsd,
-    [property: Description("The classifier's version, from its package.")] string? AgentVersion = null);
+    [property: Description("The classifier's version, from its package.")] string? AgentVersion = null,
+    [property: Description("Which classifier's run it is: mail (when omitted) or whatsapp. A mail run is recorded only by a caller holding the mail scope, a WhatsApp run only by one holding the WhatsApp scope, and an identifier already used for the other classifier's run is refused.")] string? Source = null);
 
 internal sealed record ClassifierRunItemToolInput(
-    [property: Description("The retained message identifier from pegasus_mail_list.")] Guid MessageId,
-    [property: Description("What the run did with it: classified, linked, case_created, one_off_case, triage_opened, query_opened, left, left_for_staff, deferred, failed, set_aside or not_reached.")] string Action,
-    [property: Description("The mail category the run gave it, when it gave one.")] string? Category = null,
+    [property: Description("The message's identifier, from pegasus_mail_list or the WhatsApp tools.")] Guid MessageId,
+    [property: Description("What the run did with it: classified, linked, case_created, one_off_case, triage_opened, query_opened, marked (a WhatsApp message marked NoCaseNeeded or PrePegasusCase), left, left_for_staff, deferred, failed, set_aside or not_reached.")] string Action,
+    [property: Description("The mail category the run gave it, when it gave one, or the decision a WhatsApp message was marked with.")] string? Category = null,
     [property: Description("The Case it was linked to or became, when there is one.")] Guid? CaseId = null,
     [property: Description("That Case's reference.")] string? CaseReference = null,
     [property: Description("The reason the run gave for the act.")] string? Reason = null,
@@ -25,8 +26,8 @@ internal sealed record ClassifierRunItemToolInput(
 
 internal sealed record ClassifierRunResultToolInput(
     [property: Description("How the run ended, as the classifier reports it.")] string Outcome,
-    [property: Description("The e-mails the run had to deal with.")] int Eligible,
-    [property: Description("Pegasus's count of mail awaiting a decision, from the first list page.")] int AwaitingDecision,
+    [property: Description("The messages the run had to deal with.")] int Eligible,
+    [property: Description("Pegasus's count of mail awaiting a decision, from the first list page (0 for the WhatsApp classifier).")] int AwaitingDecision,
     [property: Description("Whether the list showed no candidate while that count was above zero.")] bool CandidatesHidden,
     [property: Description("Runs in a row that found the list hiding mail.")] int HiddenRuns,
     [property: Description("Messages given a verdict.")] int Verdicts,
@@ -68,7 +69,7 @@ internal sealed class ClassifierRunMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("The mail classifier's record of one run, for the Administrator's Classifier page: open as a run starts, with the settings it runs with; close as it ends, with how it ended and one row per message of its batch. A close whose open never arrived opens the run too. A run is opened once and closed once: repeating either answers the run as recorded and changes nothing. Changes no mail, Case or classification. For the Automation Actor only.")]
+    [Description("A classifier's record of one run, for the Administrator's Classifier page: open as a run starts, with the settings it runs with and which classifier it is (facts.source); close as it ends, with how it ended and one row per message of its batch. A close whose open never arrived opens the run too. A run is opened once and closed once: repeating either answers the run as recorded and changes nothing. The source is bound to the scope the caller holds and to the identifier already stored, so one classifier never records for the other. Changes no mail, WhatsApp message, Case or classification. For the Automation Actor only.")]
     public async Task<ClassifierRunRecordToolResult> RecordAsync(
         [Description("The run's identifier, made by the classifier once per run.")] Guid runId,
         [Description("open or close.")] string stage,
@@ -94,12 +95,26 @@ internal sealed class ClassifierRunMcpTools(
                     throw new McpException("result belongs to close, and close needs it.");
                 }
 
+                var runFacts = Facts(facts);
+                // A classifier records only from the scope its messages live
+                // under: the mail classifier holds the mail scope, the WhatsApp
+                // classifier the WhatsApp scope. The store then binds the
+                // identifier to the source it was first recorded with.
+                var requiredScope = runFacts.Source == ClassifierRunSource.WhatsApp
+                    ? AutomationMcp.WhatsAppScope
+                    : AutomationMcp.MailScope;
+                if (!context.Scopes.Contains(requiredScope, StringComparer.Ordinal))
+                {
+                    throw new McpException(
+                        $"A {ClassifierRunPolicy.WireName(runFacts.Source)} run is recorded by a caller holding the {requiredScope} scope.");
+                }
+
                 var recorded = await record.ExecuteAsync(
                     new(
                         AutomationMcpErrors.RequireId(runId, "run identifier"),
                         context.Actor,
                         key,
-                        Facts(facts),
+                        runFacts,
                         result is null ? null : Result(result)),
                     cancellationToken);
                 return new ClassifierRunRecordToolResult(
@@ -116,7 +131,17 @@ internal sealed class ClassifierRunMcpTools(
     private static ClassifierRunFacts Facts(ClassifierRunFactsToolInput facts) =>
         facts is null
             ? throw new McpException("facts are required on both stages.")
-            : new(facts.DryRun, facts.Model, facts.Batch, facts.ScanPages, facts.MaxBudgetUsd, facts.AgentVersion ?? string.Empty);
+            : new(
+                facts.DryRun,
+                facts.Model,
+                facts.Batch,
+                facts.ScanPages,
+                facts.MaxBudgetUsd,
+                facts.AgentVersion ?? string.Empty,
+                string.IsNullOrWhiteSpace(facts.Source)
+                    ? ClassifierRunSource.Mail
+                    : ClassifierRunPolicy.SourceFromWire(facts.Source)
+                        ?? throw new McpException("'source' must be mail or whatsapp."));
 
     private static ClassifierRunResult Result(ClassifierRunResultToolInput result) =>
         new(
