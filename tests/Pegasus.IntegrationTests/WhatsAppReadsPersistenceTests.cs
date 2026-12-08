@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
@@ -59,6 +61,46 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal("first", Assert.Single(next).Body);
         Assert.Empty(await reads.ListForCaseAsync(
             caseId, new(next[0].TimestampUtc, next[0].MessageId, 1), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task MessageFiltersApplyBeforePagingAcrossChatCaseAndContact()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 61);
+        var contact = await AddContactAsync(database, "Filtered contact");
+        var sharedAt = At.AddMinutes(1);
+        await ApplyAsync(database,
+            Message("filter-in", ContactChat, At, "inbound") with { IsUnreadInChat = true },
+            Message("filter-own-account", ContactChat, sharedAt, "own account") with { FromMe = true, IsUnreadInChat = true },
+            Message("filter-own-number", ContactChat, sharedAt, "own number") with { IsUnreadInChat = true },
+            Message("filter-read", ContactChat, At.AddMinutes(2), "read") with { FromMe = true },
+            Message("filter-boundary", ContactChat, At.AddMinutes(3), "boundary") with { FromMe = true, IsUnreadInChat = true });
+        await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET IsCollisionEngineersSender = 1 WHERE ProviderMessageId = N'filter-own-number'");
+        await ConfirmChatAsync(database, ContactChat, contact, WhatsAppLinkStates.Confirmed);
+        foreach (var id in new[] { "filter-in", "filter-own-account", "filter-own-number", "filter-read", "filter-boundary" })
+        {
+            await LinkAsync(database, caseId, id, automatic: false);
+        }
+        var reads = new EfWhatsAppReads(Factory(database));
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var filter = new WhatsAppMessageListFilter(WhatsAppMessageDirection.Outbound, true, At.AddMinutes(3));
+        var first = new WhatsAppPage(null, null, 1) { MessageFilter = filter };
+        var casePage = await reads.ListForCaseAsync(caseId, first, CancellationToken.None);
+        var firstRow = Assert.Single(casePage);
+        var next = new WhatsAppPage(firstRow.TimestampUtc, firstRow.MessageId, 1) { MessageFilter = filter };
+        var secondRow = Assert.Single(await reads.ListForCaseAsync(caseId, next, CancellationToken.None));
+        Assert.NotEqual(firstRow.MessageId, secondRow.MessageId);
+        Assert.True(firstRow.ProviderMessageId is "filter-own-account" or "filter-own-number");
+        Assert.True(secondRow.ProviderMessageId is "filter-own-account" or "filter-own-number");
+        var all = new WhatsAppPage(null, null, 10) { MessageFilter = filter };
+        Assert.Equal(2, (await reads.ListThreadAsync(chatId, all, CancellationToken.None)).Count);
+        Assert.Equal(2, (await reads.ListFromContactAsync(contact, WhatsAppContactFeedFilter.None, all, CancellationToken.None)).Count);
+        var since = new WhatsAppContactFeedFilter(sharedAt, null, null);
+        Assert.Equal(2, (await reads.ListFromContactAsync(contact, since, all, CancellationToken.None)).Count);
+        var inbound = all with { MessageFilter = new(WhatsAppMessageDirection.Inbound, true, At.AddMinutes(3)) };
+        Assert.Equal("filter-in", Assert.Single(await reads.ListForCaseAsync(caseId, inbound, CancellationToken.None)).ProviderMessageId);
+        Assert.Equal(5, (await reads.ListForCaseAsync(caseId, new(null, null, 10), CancellationToken.None)).Count);
     }
 
     [Fact]
@@ -145,8 +187,8 @@ public sealed class WhatsAppReadsPersistenceTests
             Message("not-kept", ContactChat, At.AddMinutes(1), null) with { MessageType = "image", FileHash = new string('B', 64) },
             Message("revoked", ContactChat, At.AddMinutes(2), null) with { MessageType = "image", FileHash = new string('C', 64), RevokedAtUtc = At.AddMinutes(3) });
         var store = new EfWhatsAppStore(Factory(database));
-        await store.RecordStagedMediaAsync("kept", WhatsAppMediaKeys.KeyOf(new string('A', 64)), new string('A', 64), At, CancellationToken.None);
-        await store.RecordStagedMediaAsync("revoked", WhatsAppMediaKeys.KeyOf(new string('C', 64)), new string('C', 64), At, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", "kept", WhatsAppMediaKeys.KeyOf(new string('A', 64)), new string('A', 64), 1, At, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default", "revoked", WhatsAppMediaKeys.KeyOf(new string('C', 64)), new string('C', 64), 1, At, CancellationToken.None);
         var reads = new EfWhatsAppReads(Factory(database));
 
         var reference = await reads.FindMediaAsync(await MessageIdAsync(database, "kept"), CancellationToken.None);
@@ -215,7 +257,7 @@ public sealed class WhatsAppReadsPersistenceTests
             database,
             Message("a1", ContactChat, At, "here it is") with { FreshRegistrations = ["AB12 CDE"] },
             Message("b1", OtherChat, At.AddMinutes(1), "which one") with { QuotedRegistrations = ["XY34FGH"] });
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
@@ -300,6 +342,62 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task APagesDetailsHoldTheReceiptsOfWhatWasSentAndEachChatsConfirmedContactsOnly()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var repairer = await AddContactAsync(database, "Oakwood Repairs");
+        var suggested = await AddContactAsync(database, "Elsewhere Ltd");
+        await ApplyAsync(
+            database,
+            Message("sent", ContactChat, At, "we sent this") with { FromMe = true },
+            Message("said", ContactChat, At.AddMinutes(1), "they answered"),
+            Message("other", OtherChat, At.AddMinutes(2), "elsewhere"));
+        var sentId = await MessageIdAsync(database, "sent");
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Add(new WhatsAppMessageReceiptEntity
+            {
+                MessageId = sentId, ReceiverJid = "447700900302@s.whatsapp.net", ReceiverDisplayName = "Other garage",
+                DeliveredAtUtc = At.AddSeconds(5), ReadAtUtc = At.AddSeconds(30)
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // A confirmed link is the chat's contact; a suggestion is not.
+        await ConfirmChatAsync(database, ContactChat, repairer, WhatsAppLinkStates.Confirmed);
+        await ConfirmChatAsync(database, OtherChat, suggested, WhatsAppLinkStates.Suggested);
+        var reads = new EfWhatsAppReads(Factory(database));
+        var contactChat = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var otherChat = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{OtherChat}'");
+        IReadOnlyList<WhatsAppMessageRow> page =
+        [
+            .. (await reads.ListThreadAsync(contactChat, new(null, null, 10), CancellationToken.None)).Select(item => item.Message),
+            .. (await reads.ListThreadAsync(otherChat, new(null, null, 10), CancellationToken.None)).Select(item => item.Message)
+        ];
+
+        var details = await reads.ReadPageDetailsAsync(page, CancellationToken.None);
+
+        var receipts = Assert.Single(details.Receipts);
+        Assert.Equal(sentId, receipts.Key);
+        var receipt = Assert.Single(receipts.Value);
+        Assert.Equal("Other garage", receipt.ReceiverName);
+        Assert.Equal(At.AddSeconds(5), receipt.DeliveredAtUtc);
+        Assert.Equal(At.AddSeconds(30), receipt.ReadAtUtc);
+        var contacts = Assert.Single(details.ChatContacts);
+        Assert.Equal(contactChat, contacts.Key);
+        var chip = Assert.Single(contacts.Value);
+        Assert.Equal(repairer, chip.OrganizationId);
+        Assert.Equal("repairer", chip.ContactRole);
+        Assert.Equal(WhatsAppLinkStates.Confirmed, chip.State);
+
+        var empty = await reads.ReadPageDetailsAsync([], CancellationToken.None);
+        Assert.Empty(empty.Receipts);
+        Assert.Empty(empty.ChatContacts);
+        await Assert.ThrowsAsync<ArgumentNullException>(
+            () => reads.ReadPageDetailsAsync(null!, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task TheChatListCanBeNarrowedToUnreadByTheContactItHasAndByCategoryAndCountsAllThatMatch()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -341,6 +439,102 @@ public sealed class WhatsAppReadsPersistenceTests
         // A chat marked unread on the office PC reads -1.
         await database.ExecuteAsync($"UPDATE WhatsAppChats SET UnreadCount = -1 WHERE ChatJid = N'{OtherChat}'");
         Assert.Equal("Other garage", Assert.Single((await Page(WhatsAppChatScope.Unread, WhatsAppContactFilter.Any)).Chats).Name);
+    }
+
+    [Fact]
+    public async Task SuggestedLinksAreListedOneRowPerSuggestionStrongestEvidenceFirstWithStablePagingAcrossTies()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database, Message("a1", ContactChat, At, "hello"));
+        const string privateChatJid = "447700900309@s.whatsapp.net";
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
+            new(
+                Guid.NewGuid(), false, At,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
+                null,
+                [new WhatsAppChatInput(privateChatJid, "Private chat", false, null, null, null, null, null, false, At, 0, 0, null, false, false)],
+                null, null, null, null, null),
+            WhatsAppOwnNumbers.None, At, CancellationToken.None);
+        await database.ExecuteAsync(
+            $"UPDATE WhatsAppChats SET AuditSeedCategory = N'{WhatsAppAuditCategories.Private}' WHERE ChatJid = N'{privateChatJid}'");
+
+        var existingRepairer = await AddContactAsync(database, "Existing Repairer", "repairer");
+        var phoneClaimSource = await AddContactAsync(database, "Phone Claim Source", "claim_source");
+        var conflictRepairer = await AddContactAsync(database, "Conflict Repairer", "repairer");
+        var sharedRepairer = await AddContactAsync(database, "Shared Repairer", "repairer");
+        var dismissedCo = await AddContactAsync(database, "Dismissed Co", "claim_source");
+        var auditContactCo = await AddContactAsync(database, "Audit Contact Co", "claim_source");
+        var auditMailCo = await AddContactAsync(database, "Audit Mail Co", "claim_source");
+        var auditMsgCo = await AddContactAsync(database, "Audit Msg Co", "claim_source");
+        var auditNameCo = await AddContactAsync(database, "Audit Name Co", "claim_source");
+        var privateContact = await AddContactAsync(database, "Private Contact", "repairer");
+
+        // A garage is confirmed to Existing Repairer and has two suggestions: one of another type (phone) and one of the same type (name).
+        await ConfirmChatAsync(database, ContactChat, existingRepairer, WhatsAppLinkStates.Confirmed);
+        await ConfirmChatAsync(database, ContactChat, phoneClaimSource, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Phone, "phone=447700900301");
+        await ConfirmChatAsync(database, ContactChat, conflictRepairer, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Name, "name=AGARAGE");
+        await ConfirmChatAsync(database, GroupChat, sharedRepairer, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.SharedMembers, "shared_members=3");
+        await ConfirmChatAsync(database, GroupChat, dismissedCo, WhatsAppLinkStates.Dismissed, WhatsAppLinkEvidence.Phone, "phone=447700900399");
+        await ConfirmChatAsync(database, OtherChat, auditMailCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=mail");
+        await ConfirmChatAsync(database, OtherChat, auditContactCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=contact_details");
+        await ConfirmChatAsync(database, OtherChat, auditMsgCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=messages");
+        await ConfirmChatAsync(database, OtherChat, auditNameCo, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Audit, "audit=name_only");
+        await ConfirmChatAsync(database, privateChatJid, privateContact, WhatsAppLinkStates.Suggested, WhatsAppLinkEvidence.Phone, "phone=447700900398");
+
+        var reads = new EfWhatsAppReads(Factory(database));
+        var all = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 0, 50), CancellationToken.None);
+
+        Assert.Equal(7, all.Total);
+        Assert.Equal(
+            [
+                "Phone Claim Source",
+                "Shared Repairer",
+                "Conflict Repairer",
+                "Audit Contact Co",
+                "Audit Mail Co",
+                "Audit Msg Co",
+                "Audit Name Co"
+            ],
+            all.Links.Select(row => row.ContactName).ToArray());
+        Assert.False(all.Links[0].RoleAlreadyConfirmed);
+        Assert.True(all.Links[1].ChatIsGroup);
+        Assert.True(all.Links[2].RoleAlreadyConfirmed);
+        Assert.Equal(all.Links[0].ChatId, all.Links[2].ChatId);
+
+        // Paging across the audit contact_details / mail rank tie keeps every row once.
+        var tieFirst = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 3, 1), CancellationToken.None);
+        var tieSecond = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 4, 1), CancellationToken.None);
+        Assert.Equal(7, tieFirst.Total);
+        Assert.Equal(7, tieSecond.Total);
+        Assert.Equal("Audit Contact Co", Assert.Single(tieFirst.Links).ContactName);
+        Assert.Equal("Audit Mail Co", Assert.Single(tieSecond.Links).ContactName);
+
+        // Category=All includes Private chats; Contact and Search narrow as on the chat list.
+        var withPrivate = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 0, 50, WhatsAppContactFilter.Any, WhatsAppAuditCategories.All),
+            CancellationToken.None);
+        Assert.Equal(8, withPrivate.Total);
+        Assert.Equal("Private Contact", withPrivate.Links[1].ContactName);
+
+        var confirmedRepairerChats = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 0, 50, WhatsAppContactFilter.Repairer),
+            CancellationToken.None);
+        Assert.Equal(2, confirmedRepairerChats.Total);
+        Assert.All(confirmedRepairerChats.Links, row => Assert.Equal("A garage", row.ChatName));
+
+        var searched = await reads.ListSuggestedLinksAsync(
+            new(WhatsAppChatScope.SuggestedLinks, "Oakwood", 0, 50), CancellationToken.None);
+        Assert.Equal(1, searched.Total);
+        Assert.Equal("Shared Repairer", Assert.Single(searched.Links).ContactName);
+
+        // Existing chat-level SuggestedLinks scope (used by MCP) keeps one row per chat.
+        var mcpChats = await reads.ListChatsAsync(
+            new(WhatsAppChatScope.SuggestedLinks, null, 0, 50), CancellationToken.None);
+        Assert.Equal(3, mcpChats.Total);
+        Assert.Equal(3, mcpChats.Chats.Count);
     }
 
     [Fact]
@@ -499,8 +693,8 @@ public sealed class WhatsAppReadsPersistenceTests
         // A file cached after the link is asked for then; one that is held, or whose link ends, no longer is.
         await database.ExecuteAsync("UPDATE RetainedWhatsAppMessages SET IsMediaLocallyCachedOnHost = 1 WHERE ProviderMessageId = N'uncached'");
         Assert.Equal(["linked", "uncached"], await Requested());
-        await store.RecordStagedMediaAsync(
-            "linked", WhatsAppMediaKeys.KeyOf(new string('D', 64)), new string('D', 64), At, CancellationToken.None);
+        await store.RecordStagedMediaAsync("default",
+            "linked", WhatsAppMediaKeys.KeyOf(new string('D', 64)), new string('D', 64), 1, At, CancellationToken.None);
         Assert.Equal("uncached", Assert.Single(await Requested()));
         await database.ExecuteAsync("UPDATE WhatsAppMessageCaseLinks SET UnlinkedAtUtc = LinkedAtUtc WHERE OperationKey = N'key-uncached'");
         Assert.Empty(await Requested());
@@ -553,6 +747,459 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Null(await reads.FindThumbnailAsync(rows["video"].MessageId, CancellationToken.None));
         Assert.Null(await reads.FindThumbnailAsync(Guid.NewGuid(), CancellationToken.None));
     }
+
+    [Fact]
+    public async Task ARowSaysItsDecisionAndTheVersionAMarkMoves()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 58);
+        await ApplyAsync(database, Message("t1", ContactChat, At, "t1"), Message("t2", ContactChat, At.AddMinutes(1), "t2"));
+        await LinkAsync(database, caseId, "t2", automatic: true);
+        var reads = new EfWhatsAppReads(Factory(database));
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+
+        async Task<Dictionary<string, WhatsAppMessageRow>> RowsAsync() =>
+            (await reads.ListThreadAsync(chatId, new(null, null, 10), CancellationToken.None))
+                .ToDictionary(item => item.Message.ProviderMessageId, item => item.Message, StringComparer.Ordinal);
+
+        var rows = await RowsAsync();
+        Assert.Equal("Undecided", rows["t1"].Decision);
+        Assert.Equal("Undecided", rows["t2"].Decision);
+        Assert.Equal(1, rows["t1"].Version);
+        Assert.Equal(1, rows["t2"].Version);
+
+        // A mark moves the version; a link, made before, did not.
+        await new EfWhatsAppTriageStore(Factory(database)).MarkAsync(
+            new(ActionActor.Automation("grant-1"), [rows["t1"].MessageId], WhatsAppTriageDecision.NoCaseNeeded, null, "mcp:mark-1"),
+            At.AddMinutes(5),
+            CancellationToken.None);
+        rows = await RowsAsync();
+        Assert.Equal("NoCaseNeeded", rows["t1"].Decision);
+        Assert.Equal(2, rows["t1"].Version);
+        Assert.Equal("Undecided", rows["t2"].Decision);
+        Assert.Equal(1, rows["t2"].Version);
+    }
+
+    [Fact]
+    public async Task TheUndecidedListingIsWhatTheRuleLeftOnceItIsFinishedWithIt()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 59);
+        await ApplyAsync(
+            database,
+            Message("u1", ContactChat, At, "u1"),
+            Message("u2", ContactChat, At.AddMinutes(1), "u2"),
+            Message("m1", ContactChat, At.AddMinutes(2), "marked"),
+            Message("l1", ContactChat, At.AddMinutes(3), "linked"),
+            Message("e1", ContactChat, At.AddMinutes(4), "ended"),
+            Message("r1", ContactChat, At.AddMinutes(5), "revoked") with { RevokedAtUtc = At.AddMinutes(6) },
+            Message("o1", OtherChat, At.AddMinutes(7), "other chat"),
+            Message("n-album", ContactChat, At.AddMinutes(8), null) with { MessageType = "album" },
+            Message("n-call", ContactChat, At.AddMinutes(9), null) with { MessageType = "call_log" },
+            Message("shot-unmarked", ContactChat, At.AddMinutes(10), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-skipped", ContactChat, At.AddMinutes(11), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-member", ContactChat, At.AddMinutes(12), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-awaiting", ContactChat, At.AddMinutes(13), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-merged", ContactChat, At.AddMinutes(14), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-open", ContactChat, At.AddMinutes(15), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-resolved", ContactChat, At.AddMinutes(16), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-filed", ContactChat, At.AddMinutes(17), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-processing", ContactChat, At.AddMinutes(18), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-failed", ContactChat, At.AddMinutes(19), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-origin", ContactChat, At.AddMinutes(20), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-sibling", ContactChat, At.AddMinutes(21), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-complete", ContactChat, At.AddMinutes(24), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-pending", ContactChat, At.AddMinutes(25), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("shot-alone", ContactChat, At.AddMinutes(26), null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("p1", GroupChat, At.AddMinutes(22), "private"));
+        await database.ExecuteAsync($"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{GroupChat}'");
+        await LinkAsync(database, caseId, "l1", automatic: true);
+        await LinkAsync(database, caseId, "e1", automatic: false, ended: true);
+        var mark = new EfWhatsAppTriageStore(Factory(database));
+        var actor = ActionActor.Automation("grant-1");
+        await mark.MarkAsync(
+            new(actor, [await MessageIdAsync(database, "m1")], WhatsAppTriageDecision.NoCaseNeeded, null, "mcp:mark-1"),
+            At.AddMinutes(30),
+            CancellationToken.None);
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'{WhatsAppBurstIntake.SkippedKey}' WHERE ProviderMessageId = N'shot-skipped'");
+        foreach (var name in new[] { "shot-member", "shot-awaiting", "shot-merged", "shot-open", "shot-resolved", "shot-filed", "shot-processing", "shot-failed", "shot-origin", "shot-sibling", "shot-complete", "shot-pending", "shot-alone" })
+        {
+            await database.ExecuteAsync(
+                $"UPDATE RetainedWhatsAppMessages SET MediaBurstKey = N'wa-member' WHERE ProviderMessageId = N'{name}'");
+        }
+
+        // A fresh message retained ninety minutes in: inside the hour and three minutes the rule may still be settling a burst.
+        await ApplyRetainedAsync(database, At.AddMinutes(90), Message("toofresh", OtherChat, At.AddMinutes(23), "fresh"));
+
+        var reads = new EfWhatsAppReads(Factory(database));
+        var now = At.AddHours(2);
+        async Task<string[]> ListedAsync(DateTimeOffset nowUtc) =>
+            [.. (await reads.ListUndecidedAsync(new(null, null, 20), nowUtc - ReadWhatsAppChats.YieldToAssociationFor, CancellationToken.None))
+                .Select(row => row.ProviderMessageId)];
+
+        // Decided, revoked, linked and ended-linked messages are out; so are the non-content types and every
+        // photograph the rule is not finished with; the skipped one is in, and the rest page newest first.
+        Assert.Equal(["shot-skipped", "o1", "u2", "u1"], await ListedAsync(now));
+        var first = await reads.ListUndecidedAsync(new(null, null, 2), now - ReadWhatsAppChats.YieldToAssociationFor, CancellationToken.None);
+        Assert.Equal(["shot-skipped", "o1"], first.Select(row => row.ProviderMessageId).ToArray());
+        Assert.Equal("Undecided", first[0].Decision);
+        Assert.Equal(1, first[0].Version);
+        var second = await reads.ListUndecidedAsync(
+            new(first[^1].TimestampUtc, first[^1].MessageId, 2), now - ReadWhatsAppChats.YieldToAssociationFor, CancellationToken.None);
+        Assert.Equal(["u2", "u1"], second.Select(row => row.ProviderMessageId).ToArray());
+
+        // Once its receipt exists, a photograph is the rule's while its intake is in motion, and is offered once nothing
+        // more can come of it: the record merged or was closed, the Unidentified item was resolved, the work item completed
+        // or failed for good, with or without a record. A work item still retrying holds it whatever its age.
+        var awaiting = await AddReceiptAsync(database, "awaiting");
+        var merged = await AddReceiptAsync(database, "merged");
+        var open = await AddReceiptAsync(database, "open");
+        var resolved = await AddReceiptAsync(database, "resolved");
+        var filed = await AddReceiptAsync(database, "filed");
+        var processing = await AddReceiptAsync(database, "processing");
+        var failedForGood = await AddReceiptAsync(database, "failed");
+        await AddIntakeRecordAsync(database, awaiting, "awaiting_instruction");
+        await AddIntakeRecordAsync(database, merged, "merged_into_instruction_case", caseId);
+        await AddUnidentifiedAsync(database, open, "Open");
+        await AddUnidentifiedAsync(database, resolved, "Resolved");
+        foreach (var receipt in new[] { awaiting, merged, open, resolved, filed, failedForGood })
+        {
+            await AddIntakeChainAsync(database, receipt, "completed");
+        }
+
+        await AddIntakeChainAsync(database, processing, "retry_scheduled");
+
+        // A burst whose record one member originates for the whole group: its other member is held too, until the record merges.
+        var origin = await AddReceiptAsync(database, "origin");
+        var sibling = await AddReceiptAsync(database, "sibling");
+        var group = await AddIntakeChainAsync(database, origin, "completed", group: Guid.NewGuid());
+        await AddIntakeChainAsync(database, sibling, "completed", group: group!.Value);
+        await AddIntakeRecordAsync(database, origin, "awaiting_instruction", null, group);
+
+        // Before any outcome: one member's finished work does not pass a sibling's still-pending intake, and a group
+        // with a declared member not yet arrived is still receiving.
+        var complete = await AddReceiptAsync(database, "complete");
+        var pending = await AddReceiptAsync(database, "pending");
+        var preOutcome = await AddIntakeChainAsync(database, complete, "completed", group: Guid.NewGuid());
+        await AddIntakeChainAsync(database, pending, "pending", group: preOutcome!.Value);
+        var alone = await AddReceiptAsync(database, "alone");
+        var receiving = await AddIntakeChainAsync(database, alone, "completed", group: Guid.NewGuid());
+
+        foreach (var (name, receipt) in new[]
+                 {
+                     ("shot-awaiting", awaiting), ("shot-merged", merged), ("shot-open", open), ("shot-resolved", resolved),
+                     ("shot-filed", filed), ("shot-processing", processing), ("shot-failed", failedForGood),
+                     ("shot-origin", origin), ("shot-sibling", sibling), ("shot-complete", complete), ("shot-pending", pending),
+                     ("shot-alone", alone)
+                 })
+        {
+            await database.ExecuteAsync(
+                $"UPDATE RetainedWhatsAppMessages SET IntakeReceiptId = '{receipt:D}' WHERE ProviderMessageId = N'{name}'");
+        }
+
+        Assert.Equal(
+            ["shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "o1", "u2", "u1"],
+            await ListedAsync(now));
+
+        await database.ExecuteAsync(
+            "UPDATE ImageIntakes SET LifecycleState = 'merged_into_instruction_case', LifecycleVersion = 2, "
+            + $"MergedIntoCaseId = '{caseId:D}', MergedIntoCaseReference = 'QDOS310059' WHERE OriginReceiptId = '{origin:D}'");
+        Assert.Equal(
+            ["shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "o1", "u2", "u1"],
+            await ListedAsync(now));
+
+        // Once the sibling's work item completes, both members are offered; the group still one member short is not.
+        await database.ExecuteAsync($"UPDATE IntakeWorkItems SET State = 'completed' WHERE ProcessedReceiptId = '{pending:D}'");
+        Assert.Equal(
+            ["shot-pending", "shot-complete", "shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "o1", "u2", "u1"],
+            await ListedAsync(now));
+        await AddIntakeChainAsync(database, await AddReceiptAsync(database, "arrived"), "completed", group: receiving!.Value);
+        Assert.Equal(
+            ["shot-alone", "shot-pending", "shot-complete", "shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "o1", "u2", "u1"],
+            await ListedAsync(now));
+
+        // Past the hour and three minutes, the fresh message leads; a mark takes a message out.
+        await mark.MarkAsync(
+            new(actor, [await MessageIdAsync(database, "o1")], WhatsAppTriageDecision.NoCaseNeeded, null, "mcp:mark-2"),
+            At.AddHours(2),
+            CancellationToken.None);
+        Assert.Equal(
+            ["shot-alone", "shot-pending", "shot-complete", "toofresh", "shot-sibling", "shot-origin", "shot-failed", "shot-filed", "shot-resolved", "shot-merged", "shot-skipped", "u2", "u1"],
+            await ListedAsync(now.AddHours(1)));
+    }
+
+    private static async Task<Guid> AddReceiptAsync(LocalDbTestDatabase database, string token)
+    {
+        await using var context = await database.CreateContextAsync();
+        var id = Guid.NewGuid();
+        context.IntakeReceipts.Add(new IntakeReceiptEntity
+        {
+            Id = id,
+            SourceFileName = "shot.jpg",
+            MediaType = "image/jpeg",
+            SourceLength = 3,
+            SourceHash = $"{id:N}{id:N}",
+            SourceChannel = "whatsapp",
+            ExternalReceiptToken = "wa-" + token,
+            ReceivedAtUtc = At,
+            ProcessedAtUtc = At,
+            SourceReaderKey = "test",
+            SourceReaderVersion = "1",
+            Version = 1,
+            Decision = "needs_sorting",
+            DecisionReason = "test",
+            EvidenceJson = EfIntakeReceiptStore.SerializeEvidence([]),
+            FieldsJson = EfIntakeReceiptStore.SerializeFields([]),
+            OcrCandidatesJson = EfIntakeReceiptStore.SerializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>([])
+        });
+        await context.SaveChangesAsync();
+        return id;
+    }
+
+    private static async Task AddIntakeRecordAsync(
+        LocalDbTestDatabase database, Guid receiptId, string lifecycleState, Guid? mergedInto = null, Guid? group = null)
+    {
+        await using var context = await database.CreateContextAsync();
+        context.ImageIntakes.Add(new ImageIntakeEntity
+        {
+            Id = Guid.NewGuid(),
+            OriginReceiptId = receiptId,
+            SubmissionGroupId = group,
+            SourceChannel = "whatsapp",
+            ExternalReceiptToken = $"wa-{receiptId:N}",
+            SourceHash = new string('s', 64),
+            EvaluationRevisionId = Guid.NewGuid(),
+            NormalizedVehicleRegistration = "ST34UVW",
+            ImageIntakeReference = "ST34UVW-" + receiptId.ToString("N")[..6].ToUpperInvariant(),
+            CreatedAtUtc = At,
+            CreatedByActorKind = "SystemWorker",
+            CreatedByActorSubjectId = "image-intake-automation",
+            Reason = "Registered.",
+            CreationOperationKey = $"image-intake-register:group:{receiptId:N}",
+            RequestFingerprint = new string('a', 64),
+            LifecycleState = lifecycleState,
+            LifecycleVersion = lifecycleState == "awaiting_instruction" ? 1 : 2,
+            MergedIntoCaseId = mergedInto
+        });
+        await context.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// The intake behind a processed receipt, as the pipeline leaves it: a staged
+    /// receipt, its evaluation into the processed one, its work item in the given
+    /// state, and, for a burst, its membership of the group.
+    /// </summary>
+    private static async Task<Guid?> AddIntakeChainAsync(
+        LocalDbTestDatabase database, Guid receiptId, string workState, Guid? group = null, int expectedMembers = 2)
+    {
+        await using var context = await database.CreateContextAsync();
+        var staged = Guid.NewGuid();
+        context.AddRange(
+            new IntakeStagedReceiptEntity
+            {
+                Id = staged, SourceFileName = "shot.jpg", MediaType = "image/jpeg",
+                SourceLength = 3, SourceHash = new string('a', 64), SourceChannel = "whatsapp",
+                ExternalReceiptToken = "wa-chain-" + receiptId.ToString("N"), ReceivedAtUtc = At,
+                Actor = "whatsapp-burst", StorageKey = "wa/" + receiptId.ToString("N"), StagedAtUtc = At
+            },
+            new IntakeEvaluationEntity
+            {
+                Id = Guid.NewGuid(), StagedReceiptId = staged, ProcessedReceiptId = receiptId, Revision = 1, EvaluatedAtUtc = At
+            },
+            new IntakeWorkItemEntity
+            {
+                Id = Guid.NewGuid(), StagedReceiptId = staged, OperationKey = "wa-chain:" + receiptId.ToString("N"),
+                State = workState, AttemptCount = 1, DueAtUtc = At, ProcessedReceiptId = receiptId
+            });
+        if (group is { } groupId)
+        {
+            context.IntakeSubmissionGroupMembers.Add(new IntakeSubmissionGroupMemberEntity
+            {
+                Id = Guid.NewGuid(), GroupId = groupId,
+                Ordinal = await context.IntakeSubmissionGroupMembers.CountAsync(item => item.GroupId == groupId),
+                StagedReceiptId = staged,
+                SourceFileName = "shot.jpg", SourceHash = new string('a', 64), AddedAtUtc = At
+            });
+            if (!await context.IntakeSubmissionGroups.AnyAsync(item => item.Id == groupId))
+            {
+                context.IntakeSubmissionGroups.Add(new IntakeSubmissionGroupEntity
+                {
+                    Id = groupId, SourceChannel = "whatsapp", SubmissionToken = "wa-chain-" + groupId.ToString("N"),
+                    ExpectedMemberCount = expectedMembers, Actor = "whatsapp-burst", ReceivedAtUtc = At, Version = 1
+                });
+            }
+        }
+
+        await context.SaveChangesAsync();
+        return group;
+    }
+
+    private static async Task AddUnidentifiedAsync(LocalDbTestDatabase database, Guid receiptId, string state)
+    {
+        await using var context = await database.CreateContextAsync();
+        var sequence = Interlocked.Increment(ref UnidentifiedSequence);
+        context.UnidentifiedItems.Add(new UnidentifiedItemEntity
+        {
+            Id = Guid.NewGuid(),
+            Sequence = sequence,
+            Reference = UnidentifiedReferenceFormat.Create(sequence),
+            OriginKind = UnidentifiedOriginKind.Receipt.ToString(),
+            OriginId = receiptId,
+            ReasonCode = "NoRegistration",
+            SafeDetail = "No plate read.",
+            RegistrationOperationKey = $"unidentified-register:{receiptId:N}",
+            RegistrationFingerprint = new string('f', 64),
+            State = state,
+            CreatedAtUtc = At,
+            CreatedByActorKind = "SystemWorker",
+            CreatedByActorSubjectId = "image-intake-automation",
+            CreatedByActorRolesJson = "[]"
+        });
+        await context.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task AMessageWindowCarriesThePlateReadsOfItsPhotographsAndNoOtherReadDoes()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Message("shot", ContactChat, At, null) with { MessageType = "image", MimeType = "image/jpeg" },
+            Message("revoked-shot", ContactChat, At.AddMinutes(1), null) with
+            {
+                MessageType = "image", MimeType = "image/jpeg", RevokedAtUtc = At.AddMinutes(2)
+            },
+            Message("after", ContactChat, At.AddMinutes(3), "AB12 CDE please"));
+        var receiptId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var revokedReceiptId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Add(new IntakeReceiptEntity
+            {
+                Id = receiptId,
+                SourceFileName = "shot.jpg",
+                MediaType = "image/jpeg",
+                SourceLength = 1,
+                SourceHash = new string('1', 64),
+                SourceChannel = "whatsapp",
+                ExternalReceiptToken = "plate-window",
+                ReceivedAtUtc = At,
+                ProcessedAtUtc = At,
+                SourceReaderKey = "whatsapp-window-test",
+                SourceReaderVersion = "1",
+                Version = 0,
+                Decision = "needs_sorting",
+                DecisionReason = "Test fixture",
+                EvidenceJson = "[]",
+                FieldsJson = "[]",
+                OcrCandidatesJson = "[]"
+            });
+            context.Add(new IntakeReceiptEntity
+            {
+                Id = revokedReceiptId,
+                SourceFileName = "shot.jpg",
+                MediaType = "image/jpeg",
+                SourceLength = 1,
+                SourceHash = new string('2', 64),
+                SourceChannel = "whatsapp",
+                ExternalReceiptToken = "plate-window-revoked",
+                ReceivedAtUtc = At,
+                ProcessedAtUtc = At,
+                SourceReaderKey = "whatsapp-window-test",
+                SourceReaderVersion = "1",
+                Version = 0,
+                Decision = "needs_sorting",
+                DecisionReason = "Test fixture",
+                EvidenceJson = "[]",
+                FieldsJson = "[]",
+                OcrCandidatesJson = "[]"
+            });
+            context.Add(new IntakeAssetEntity
+            {
+                Id = assetId,
+                IntakeReceiptId = receiptId,
+                SourceLabel = "shot.jpg",
+                FileName = "shot.jpg",
+                MediaType = "image/jpeg",
+                Kind = "attachment",
+                Disposition = "attachment",
+                ContentLength = 1,
+                ContentHash = new string('a', 64),
+                StorageKey = $"test/{assetId:N}"
+            });
+            context.AddRange(
+                new ImageVrmSuggestionEntity
+                {
+                    Id = Guid.NewGuid(), IntakeReceiptId = receiptId, IntakeAssetId = assetId,
+                    StorageKey = $"test/{assetId:N}", ContentHash = new string('b', 64),
+                    EngineKey = "onnx", EngineVersion = "1", ModelHashes = "m",
+                    Outcome = "suggested", SuggestedRegistration = "AB12CDE", Confidence = 0.91,
+                    OccurredAtUtc = At, OperationKey = "plate-window-1", Disposition = "pending"
+                },
+                new ImageVrmSuggestionEntity
+                {
+                    Id = Guid.NewGuid(), IntakeReceiptId = receiptId, IntakeAssetId = assetId,
+                    StorageKey = $"test/{assetId:N}", ContentHash = new string('c', 64),
+                    EngineKey = "onnx", EngineVersion = "1", ModelHashes = "m",
+                    Outcome = "suggested", SuggestedRegistration = "CD99EFG", Confidence = 0.4,
+                    OccurredAtUtc = At.AddSeconds(1), OperationKey = "plate-window-2", Disposition = "dismissed"
+                },
+                new ImageVrmSuggestionEntity
+                {
+                    Id = Guid.NewGuid(), IntakeReceiptId = revokedReceiptId, IntakeAssetId = assetId,
+                    StorageKey = $"/test/{assetId:N}", ContentHash = new string('d', 64),
+                    EngineKey = "onnx", EngineVersion = "1", ModelHashes = "m",
+                    Outcome = "suggested", SuggestedRegistration = "ZZ99ZZZ", Confidence = 0.99,
+                    OccurredAtUtc = At.AddSeconds(2), OperationKey = "plate-window-3", Disposition = "pending"
+                });
+            await context.SaveChangesAsync();
+        }
+
+        var shot = await MessageIdAsync(database, "shot");
+        var after = await MessageIdAsync(database, "after");
+        var revoked = await MessageIdAsync(database, "revoked-shot");
+        await database.ExecuteAsync($"UPDATE RetainedWhatsAppMessages SET IntakeReceiptId = '{receiptId:D}' WHERE Id = '{shot:D}'");
+        // A revoked photograph keeps its receipt; what it read is gone with it.
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET IntakeReceiptId = '{revokedReceiptId:D}' WHERE Id = '{revoked:D}'");
+        var reads = new EfWhatsAppReads(Factory(database));
+
+        var window = await reads.ReadWindowAsync(shot, 1, 1, CancellationToken.None);
+        Assert.NotNull(window);
+        var readings = Assert.Single(window.PlateReads);
+        Assert.Equal(shot, readings.Key);
+        Assert.Collection(
+            readings.Value,
+            item =>
+            {
+                Assert.Equal("AB12CDE", item.Registration);
+                Assert.Equal(0.91, item.Confidence);
+                Assert.Equal("suggested", item.Outcome);
+                Assert.Equal("pending", item.Disposition);
+            },
+            item =>
+            {
+                Assert.Equal("CD99EFG", item.Registration);
+                Assert.Equal("dismissed", item.Disposition);
+            });
+
+        // A window around a message with no photograph has none; one beside a revoked photograph
+        // carries the live photograph's reads and nothing under the revoked one's key.
+        Assert.Empty((await reads.ReadWindowAsync(after, 1, 0, CancellationToken.None))!.PlateReads);
+        var besideRevoked = (await reads.ReadWindowAsync(after, 2, 0, CancellationToken.None))!;
+        Assert.Equal(3, besideRevoked.Messages.Count);
+        Assert.False(besideRevoked.PlateReads.ContainsKey(revoked));
+        var live = Assert.Single(besideRevoked.PlateReads);
+        Assert.Equal(shot, live.Key);
+        Assert.Collection(
+            live.Value,
+            item => Assert.Equal("AB12CDE", item.Registration),
+            item => Assert.Equal("CD99EFG", item.Registration));
+    }
+
+    private static long UnidentifiedSequence;
 
     private static WhatsAppMessageInput FileMessage(string id, DateTimeOffset at, string mimeType) =>
         Message(id, ContactChat, at, null) with
@@ -608,8 +1255,8 @@ public sealed class WhatsAppReadsPersistenceTests
             Message("shot", ContactChat, At, null) with { FileHash = new string('A', 64), IsMediaLocallyCached = true },
             Message("gone", ContactChat, At.AddMinutes(1), "ended"),
             Message("loose", ContactChat, At.AddMinutes(2), "never linked"));
-        await new EfWhatsAppStore(Factory(database)).RecordStagedMediaAsync(
-            "shot", WhatsAppMediaKeys.KeyOf(new string('A', 64)), new string('A', 64), At, CancellationToken.None);
+        await new EfWhatsAppStore(Factory(database)).RecordStagedMediaAsync("default",
+            "shot", WhatsAppMediaKeys.KeyOf(new string('A', 64)), new string('A', 64), 1, At, CancellationToken.None);
         await LinkAsync(database, caseId, "shot", automatic: false);
         await LinkAsync(database, caseId, "gone", automatic: false, ended: true);
         var links = new EfWhatsAppCaseActionLinks(Factory(database));
@@ -1308,10 +1955,13 @@ public sealed class WhatsAppReadsPersistenceTests
         new(new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
 
     private static async Task ApplyAsync(LocalDbTestDatabase database, params WhatsAppMessageInput[] messages) =>
-        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync(
+        await ApplyRetainedAsync(database, At, messages);
+
+    private static async Task ApplyRetainedAsync(LocalDbTestDatabase database, DateTimeOffset retainedAt, params WhatsAppMessageInput[] messages) =>
+        await new EfWhatsAppStore(Factory(database)).ApplyBatchAsync("default",
             new(
-                Guid.NewGuid(), false, At,
-                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),
+                Guid.NewGuid(), false, retainedAt,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, retainedAt, 1),
                 null,
                 [
                     new WhatsAppChatInput(ContactChat, "A garage", false, null, null, null, null, null, false, At, 0, 0, null, false, false),
@@ -1324,7 +1974,7 @@ public sealed class WhatsAppReadsPersistenceTests
                 null,
                 null),
             WhatsAppOwnNumbers.None,
-            At,
+            retainedAt,
             CancellationToken.None);
 
     private static WhatsAppMessageInput Message(string id, string chatJid, DateTimeOffset at, string? body) =>

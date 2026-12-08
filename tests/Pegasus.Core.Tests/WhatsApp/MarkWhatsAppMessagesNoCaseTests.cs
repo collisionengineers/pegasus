@@ -55,7 +55,11 @@ public sealed class MarkWhatsAppMessagesNoCaseTests
             Request(staff, [.. Enumerable.Range(0, 101).Select(_ => Guid.NewGuid())]),
             Request(staff, [First]) with { OperationKey = " " },
             Request(staff, [First]) with { OperationKey = new string('k', 101) },
-            Request(staff, [First]) with { Decision = (WhatsAppTriageDecision)9 }
+            Request(staff, [First]) with { Decision = (WhatsAppTriageDecision)9 },
+            // Marking that acts only on what was read needs the version of every message; versions alone are refused.
+            Request(staff, [First, Second]) with { EligibleOnly = true },
+            Request(staff, [First, Second]) with { EligibleOnly = true, ExpectedVersions = new Dictionary<Guid, long> { [First] = 1 } },
+            Request(staff, [First]) with { ExpectedVersions = new Dictionary<Guid, long> { [First] = 1 } }
         })
         {
             await Assert.ThrowsAsync<ArgumentException>(() => mark.ExecuteAsync(bad, CancellationToken.None));

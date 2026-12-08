@@ -127,7 +127,7 @@ public sealed class AutomationImageIntakeSourceTests
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var services = scope.ServiceProvider;
-            await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
                 new(
                     Guid.NewGuid(), false, At.AddMinutes(5),
                     new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 2, 0, 0, 0, null, false, At.AddMinutes(5), 1),
@@ -246,7 +246,7 @@ public sealed class AutomationImageIntakeSourceTests
         builder.UseSetting("AutomationMcp:RegistrationCacheSeconds", "0");
         if (bridgeToken is not null)
         {
-            builder.UseSetting("WhatsApp:BridgeToken", bridgeToken);
+            builder.UseSetting("WhatsApp:Readers:office1:Token", bridgeToken);
         }
     }
 
@@ -301,7 +301,7 @@ public sealed class AutomationImageIntakeSourceTests
         var itemContext = await services.GetRequiredService<GetUnidentifiedItemContext>()
             .ExecuteAsync(staffActor, item.Id, CancellationToken.None);
         var itemReceipts = itemContext!.MemberReceipts.Select(receipt => receipt.Id).ToArray();
-        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync("default",
             new(
                 Guid.NewGuid(), false, At,
                 new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1),

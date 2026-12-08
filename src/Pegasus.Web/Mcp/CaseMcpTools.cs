@@ -20,7 +20,9 @@ internal sealed record CaseSearchToolItem(
     string? ClaimNumber,
     DateTimeOffset ReceivedAtUtc,
     string Origin,
-    [property: Description("Whether the Case holds an open query (operator, 11 October 2026); such a Case reads as the Query stage.")] bool HasOpenQuery = false);
+    [property: Description("Whether the Case holds an open query (operator, 11 October 2026); such a Case reads as the Query stage.")] bool HasOpenQuery = false,
+    [property: Description("Whether the Case is archived: it takes no WhatsApp link and no new work.")] bool Archived = false,
+    [property: Description("Whether the row is a Triage Case, whose state is a Triage state rather than a Case stage.")] bool IsTriage = false);
 
 internal sealed record CaseSearchToolResult(
     IReadOnlyList<CaseSearchToolItem> Items,
@@ -344,5 +346,7 @@ internal sealed class CaseMcpTools(
         item.ClaimNumber,
         item.ReceivedAtUtc,
         item.Origin,
-        item.HasOpenQuery);
+        item.HasOpenQuery,
+        item.Archived,
+        item.CaseType == CaseType.Triage);
 }

@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
@@ -13,6 +14,82 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
 {
     /// <summary>How many unsubmitted images one pass reads; the oldest first.</summary>
     private const int CandidateLimit = 600;
+
+    public async Task<IReadOnlyList<WhatsAppBurstClaim>> ListPendingClaimsAsync(
+        int maximumClaims,
+        WhatsAppBurstClaimPosition? after,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumClaims);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var query = context.Set<WhatsAppBurstClaimEntity>()
+            .AsNoTracking()
+            .Where(item => item.State == WhatsAppBurstClaimStates.Pending);
+        if (after is not null)
+        {
+            var afterClaimed = after.ClaimedAtUtc;
+            var afterId = after.FirstMessageId;
+            if (after.LastAttemptedAtUtc is { } afterAttempted)
+            {
+                query = query.Where(item => item.LastAttemptedAtUtc != null
+                    && (item.LastAttemptedAtUtc > afterAttempted
+                        || (item.LastAttemptedAtUtc == afterAttempted
+                            && (item.ClaimedAtUtc > afterClaimed
+                                || (item.ClaimedAtUtc == afterClaimed
+                                    && item.FirstMessageId.CompareTo(afterId) > 0)))));
+            }
+            else
+            {
+                query = query.Where(item => item.LastAttemptedAtUtc != null
+                    || item.ClaimedAtUtc > afterClaimed
+                    || (item.ClaimedAtUtc == afterClaimed
+                        && item.FirstMessageId.CompareTo(afterId) > 0));
+            }
+        }
+
+        var claims = await query
+            .OrderBy(item => item.LastAttemptedAtUtc)
+            .ThenBy(item => item.ClaimedAtUtc)
+            .ThenBy(item => item.FirstMessageId)
+            .Take(maximumClaims)
+            .ToListAsync(cancellationToken);
+        if (claims.Count == 0)
+        {
+            return [];
+        }
+
+        var firstIds = claims.Select(item => item.FirstMessageId).ToList();
+        var membersByClaim = (await context.Set<WhatsAppBurstClaimMemberEntity>()
+                .AsNoTracking()
+                .Where(member => firstIds.Contains(member.FirstMessageId))
+                .OrderBy(member => member.FirstMessageId)
+                .ThenBy(member => member.Ordinal)
+                .ToListAsync(cancellationToken))
+            .ToLookup(member => member.FirstMessageId);
+        return
+        [
+            .. claims.Select(claim => new WhatsAppBurstClaim(
+                claim.FirstMessageId,
+                claim.ChatId,
+                claim.SubmissionToken,
+                claim.DeclaredCaseId,
+                claim.FirstTimestampUtc,
+                [
+                    .. membersByClaim[claim.FirstMessageId]
+                        .OrderBy(member => member.Ordinal)
+                        .Select(member => new WhatsAppBurstClaimMember(
+                            member.MessageId,
+                            member.Ordinal,
+                            member.MemberToken,
+                            member.TimestampUtc,
+                            member.StagedBlobKey,
+                            member.MimeType,
+                            member.FileName))
+                ],
+                claim.ClaimedAtUtc,
+                claim.LastAttemptedAtUtc))
+        ];
+    }
 
     public async Task<IReadOnlyList<WhatsAppBurst>> ListSettledAsync(
         DateTimeOffset nowUtc,
@@ -105,6 +182,267 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
                     item => item.MessageId,
                     item => (IReadOnlyList<Guid>)[.. links[item.MessageId].Distinct()])))
         ];
+    }
+
+    public async Task<WhatsAppBurstClaim?> ClaimAsync(
+        WhatsAppBurstClaim claim,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        if (claim.Members.Count == 0)
+        {
+            throw new ArgumentException("A burst claim must contain at least one member.", nameof(claim));
+        }
+
+        var orderedMembers = claim.Members.OrderBy(member => member.Ordinal).ToList();
+        var memberIds = orderedMembers.Select(member => member.MessageId).ToList();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        try
+        {
+            var eligibleCount = await context.Set<RetainedWhatsAppMessageEntity>()
+                .AsNoTracking()
+                .CountAsync(
+                    message => memberIds.Contains(message.Id)
+                        && message.MediaBurstKey == null
+                        && message.IntakeReceiptId == null
+                        && message.RevokedAtUtc == null,
+                    cancellationToken);
+            if (eligibleCount != orderedMembers.Count)
+            {
+                return null;
+            }
+
+            context.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
+            {
+                FirstMessageId = claim.FirstMessageId,
+                ChatId = claim.ChatId,
+                SubmissionToken = claim.SubmissionToken,
+                DeclaredCaseId = claim.DeclaredCaseId,
+                FirstTimestampUtc = claim.FirstTimestampUtc,
+                State = WhatsAppBurstClaimStates.Pending,
+                ClaimedAtUtc = nowUtc
+            });
+            foreach (var member in orderedMembers.OrderBy(item => item.MessageId))
+            {
+                context.Set<WhatsAppBurstClaimMemberEntity>().Add(new WhatsAppBurstClaimMemberEntity
+                {
+                    MessageId = member.MessageId,
+                    FirstMessageId = claim.FirstMessageId,
+                    Ordinal = member.Ordinal,
+                    MemberToken = member.MemberToken,
+                    TimestampUtc = member.TimestampUtc,
+                    StagedBlobKey = member.StagedBlobKey,
+                    MimeType = member.MimeType,
+                    FileName = member.FileName
+                });
+            }
+
+            await context.SaveChangesAsync(cancellationToken);
+
+            // Lock message rows in canonical MessageId order so overlapping
+            // concurrent claims never deadlock on opposite row lock order. The
+            // frozen key must still be current when this row is locked: a stale
+            // listing cannot create a reference after that key was restaged.
+            foreach (var member in orderedMembers.OrderBy(item => item.MessageId))
+            {
+                var token = member.MemberToken;
+                var updated = await context.Set<RetainedWhatsAppMessageEntity>()
+                    .Where(item => item.Id == member.MessageId
+                        && item.MediaBurstKey == null
+                        && item.IntakeReceiptId == null
+                        && item.RevokedAtUtc == null
+                        && item.StagedBlobKey == member.StagedBlobKey)
+                    .ExecuteUpdateAsync(
+                        setters => setters
+                            .SetProperty(item => item.MediaBurstKey, token)
+                            .SetProperty(item => item.UpdatedAtUtc, nowUtc)
+                            .SetProperty(item => item.Version, item => item.Version + 1),
+                        cancellationToken);
+                if (updated != 1)
+                {
+                    return null;
+                }
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return claim with { Members = orderedMembers };
+        }
+        catch (DbUpdateException exception)
+            when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 or 1205 })
+        {
+            return null;
+        }
+        catch (SqlException exception) when (exception.Number is 2601 or 2627 or 1205)
+        {
+            return null;
+        }
+    }
+
+    public async Task CompleteClaimAsync(
+        Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await context.Set<WhatsAppBurstClaimEntity>()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.State, WhatsAppBurstClaimStates.Submitted)
+                    .SetProperty(item => item.CompletedAtUtc, nowUtc),
+                cancellationToken);
+    }
+
+    public async Task<bool> TryCompleteCommittedClaimAsync(
+        Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var claim = await context.Set<WhatsAppBurstClaimEntity>()
+            .AsNoTracking()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .Select(item => new { item.FirstMessageId, item.SubmissionToken })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (claim is null)
+        {
+            return false;
+        }
+
+        var members = await context.Set<WhatsAppBurstClaimMemberEntity>()
+            .AsNoTracking()
+            .Where(member => member.FirstMessageId == firstMessageId)
+            .Select(member => new { member.Ordinal, member.MemberToken })
+            .ToListAsync(cancellationToken);
+        if (members.Count == 0)
+        {
+            return false;
+        }
+
+        var channel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        var group = await context.IntakeSubmissionGroups
+            .AsNoTracking()
+            .Where(item => item.SourceChannel == channel && item.SubmissionToken == claim.SubmissionToken)
+            .Select(item => new { item.Id, item.ExpectedMemberCount })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (group is null || group.ExpectedMemberCount != members.Count)
+        {
+            return false;
+        }
+
+        var committedOrdinals = await context.IntakeSubmissionGroupMembers
+            .AsNoTracking()
+            .Where(item => item.GroupId == group.Id)
+            .Select(item => item.Ordinal)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        if (committedOrdinals.Count != members.Count
+            || !members.All(member => committedOrdinals.Contains(member.Ordinal)))
+        {
+            return false;
+        }
+
+        var tokens = members.Select(member => member.MemberToken).ToList();
+        var stagedCount = await context.IntakeStagedReceipts
+            .AsNoTracking()
+            .CountAsync(
+                receipt => receipt.SourceChannel == channel && tokens.Contains(receipt.ExternalReceiptToken),
+                cancellationToken);
+        if (stagedCount != members.Count)
+        {
+            return false;
+        }
+
+        var updated = await context.Set<WhatsAppBurstClaimEntity>()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.State, WhatsAppBurstClaimStates.Submitted)
+                    .SetProperty(item => item.CompletedAtUtc, nowUtc),
+                cancellationToken);
+        return updated == 1;
+    }
+
+    public async Task DeferPendingClaimAsync(
+        Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await context.Set<WhatsAppBurstClaimEntity>()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(item => item.LastAttemptedAtUtc, nowUtc),
+                cancellationToken);
+    }
+
+    public async Task AbandonClaimAsSkippedAsync(
+        Guid firstMessageId,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var members = await context.Set<WhatsAppBurstClaimMemberEntity>()
+            .AsNoTracking()
+            .Where(member => member.FirstMessageId == firstMessageId)
+            .Select(member => new { member.MessageId, member.MemberToken })
+            .ToListAsync(cancellationToken);
+        var abandoned = await context.Set<WhatsAppBurstClaimEntity>()
+            .Where(item => item.FirstMessageId == firstMessageId
+                && item.State == WhatsAppBurstClaimStates.Pending)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.State, WhatsAppBurstClaimStates.Skipped)
+                    .SetProperty(item => item.CompletedAtUtc, nowUtc),
+                cancellationToken);
+        if (abandoned == 0)
+        {
+            return;
+        }
+
+        // Preserve any member token that already has a durable staged or
+        // processed intake receipt so LinkReceiptsAsync can still attach it.
+        var channel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        foreach (var member in members)
+        {
+            var expectedToken = member.MemberToken;
+            var hasDurableReceipt = await context.IntakeStagedReceipts
+                    .AsNoTracking()
+                    .AnyAsync(
+                        receipt => receipt.SourceChannel == channel
+                            && receipt.ExternalReceiptToken == expectedToken,
+                        cancellationToken)
+                || await context.IntakeReceipts
+                    .AsNoTracking()
+                    .AnyAsync(
+                        receipt => receipt.SourceChannel == channel
+                            && receipt.ExternalReceiptToken == expectedToken,
+                        cancellationToken);
+            if (hasDurableReceipt)
+            {
+                continue;
+            }
+
+            await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(item => item.Id == member.MessageId
+                    && item.IntakeReceiptId == null
+                    && item.MediaBurstKey == expectedToken)
+                .ExecuteUpdateAsync(
+                    setters => setters
+                        .SetProperty(item => item.MediaBurstKey, WhatsAppBurstIntake.SkippedKey)
+                        .SetProperty(item => item.UpdatedAtUtc, nowUtc)
+                        .SetProperty(item => item.Version, item => item.Version + 1),
+                    cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task MarkSubmittedAsync(

@@ -178,10 +178,31 @@ internal sealed class AutomationActorResolver(
     ISecurityEventWriter securityEvents,
     TimeProvider timeProvider)
 {
-    public Task<AutomationActorContext> RequireAsync(
+    public async Task<AutomationActorContext> RequireAsync(
         string toolName,
-        CancellationToken cancellationToken) =>
-        RequireScopeAsync(AutomationToolScopes.RequiredScope(toolName), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var scopes = AutomationToolScopes.ScopesOf(toolName);
+        if (scopes.Count == 1)
+        {
+            return await RequireScopeAsync(scopes[0], cancellationToken);
+        }
+
+        // A tool declared under several scopes is reached through any of them:
+        // the token names which, and with none the first is named in the refusal.
+        if (httpContextAccessor.HttpContext?.User is { } principal)
+        {
+            foreach (var scope in scopes.Skip(1))
+            {
+                if (principal.HasScope(scope))
+                {
+                    return await RequireScopeAsync(scope, cancellationToken);
+                }
+            }
+        }
+
+        return await RequireScopeAsync(scopes[0], cancellationToken);
+    }
 
     /// <summary>
     /// The edit-lease tools, whose call takes the scope of the record kind:

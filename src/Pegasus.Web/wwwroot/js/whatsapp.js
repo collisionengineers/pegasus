@@ -35,8 +35,9 @@
       if (row) row.classList.toggle('is-checked', cb.checked);
     });
 
+    const selectedCount = checkedBoxes.length;
     const selectedIds = collectSelectedIds();
-    const active = selectModeExplicit || checkedBoxes.length > 0;
+    const active = selectModeExplicit || selectedCount > 0;
 
     if (pane) pane.classList.toggle('is-selecting', active);
     if (toggle) toggle.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -45,13 +46,27 @@
       bar.hidden = !active;
       const countEl = bar.querySelector('[data-wa-selected-count]');
       if (countEl) {
-        countEl.textContent = selectedIds.length === 0
+        countEl.textContent = selectedCount === 0
           ? (countEl.dataset.waEmptyHint || '')
-          : `${selectedIds.length} selected`;
+          : `${selectedCount} selected`;
       }
       const linkBtn = bar.querySelector('[data-wa-prepare-link]');
       if (linkBtn) {
         linkBtn.disabled = selectedIds.length === 0;
+      }
+      const readyEl = bar.querySelector('[data-wa-ready-count]');
+      if (readyEl) {
+        const readyCount = checkedBoxes.filter((cb) => cb.dataset.waMsgReady === 'true').length;
+        if (readyCount > 0) {
+          const template = selectedCount === 1
+            ? (readyEl.dataset.waReadyOne || '')
+            : (readyEl.dataset.waReadyMany || '');
+          readyEl.textContent = template
+            .replace('{ready}', String(readyCount))
+            .replace('{selected}', String(selectedCount));
+        } else {
+          readyEl.textContent = readyEl.dataset.waReadyNone || '';
+        }
       }
     }
   }
@@ -171,15 +186,18 @@
       selectModeExplicit = !selectModeExplicit;
       if (!selectModeExplicit) {
         document.querySelectorAll('[data-wa-msg-tick]:checked').forEach((cb) => { cb.checked = false; });
+        document.querySelectorAll('[data-wa-bulk-bar] [name="fileReadyMedia"]:checked').forEach((cb) => { cb.checked = false; });
       }
       updateSelectionUi();
       return;
     }
 
     if (t.closest('[data-wa-prepare-link]')) {
+      // Every host is filled: the WhatsApp page's Link to Case dialog, and a
+      // Case tab's bulk bar, whose own submit button carries the attribute and
+      // so posts once the ids are in.
       const ids = collectSelectedIds();
-      const host = document.querySelector('[data-wa-selected-inputs]');
-      if (host) {
+      document.querySelectorAll('[data-wa-selected-inputs]').forEach((host) => {
         host.innerHTML = '';
         ids.forEach((id) => {
           const inp = document.createElement('input');
@@ -188,13 +206,14 @@
           inp.value = id;
           host.appendChild(inp);
         });
-      }
+      });
       return;
     }
 
     if (t.closest('[data-wa-clear-selection]')) {
       selectModeExplicit = false;
       document.querySelectorAll('[data-wa-msg-tick]:checked').forEach((cb) => { cb.checked = false; });
+      document.querySelectorAll('[data-wa-bulk-bar] [name="fileReadyMedia"]:checked').forEach((cb) => { cb.checked = false; });
       updateSelectionUi();
       return;
     }

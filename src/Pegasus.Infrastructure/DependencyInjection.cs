@@ -535,6 +535,7 @@ public static class DependencyInjection
         // The WhatsApp tables for the reader's endpoints and the hourly purge. Nothing
         // reads them where WhatsApp is not composed.
         services.AddScoped<IWhatsAppStore, EfWhatsAppStore>();
+        services.AddScoped<IWhatsAppReaderComparison, EfWhatsAppReaderComparison>();
         services.AddScoped<IWhatsAppContactLinks, EfWhatsAppContactLinks>();
         services.AddScoped<IWhatsAppCaseAssociationStore, EfWhatsAppCaseAssociationStore>();
         services.AddScoped<IWhatsAppBurstStore, EfWhatsAppBurstStore>();
@@ -837,6 +838,7 @@ public static class DependencyInjection
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<ReadWhatsAppMedia>();
             services.AddScoped<FileWhatsAppMediaToCase>();
+            services.AddScoped<LinkWhatsAppMessagesAndFileReadyMedia>();
             services.AddScoped<ISnapshotCaseVideo>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<IDownloadCaseDocument>(provider =>
@@ -917,9 +919,9 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// The WhatsApp reader's state row. Web composes it only where
-    /// <c>WhatsApp:BridgeToken</c> is configured, so a deployment without the
-    /// reader has no WhatsApp row in Service health.
+    /// The WhatsApp readers' state rows. Web composes this only where
+    /// <c>WhatsApp:Readers:&lt;id&gt;:Token</c> is configured, so a deployment
+    /// without configured readers has no WhatsApp rows in Service health.
     /// </summary>
     public static IServiceCollection AddWhatsAppBridgeState(this IServiceCollection services)
     {

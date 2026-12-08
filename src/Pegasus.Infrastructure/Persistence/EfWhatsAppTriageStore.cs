@@ -33,16 +33,29 @@ internal sealed class EfWhatsAppTriageStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var ids = request.MessageIds.ToArray();
-        var messages = (await context.Set<RetainedWhatsAppMessageEntity>()
-                .Where(message => ids.Contains(message.Id))
-                .ToListAsync(cancellationToken))
-            .ToDictionary(message => message.Id);
+        // The rows are held from here, as a link holds them, so a link and a
+        // mark on one message stand in order.
+        var messages = await WhatsAppMessageEligibility.LockAsync(context, ids, track: true, cancellationToken);
         var linked = (await context.Set<WhatsAppMessageCaseLinkEntity>()
                 .AsNoTracking()
                 .Where(link => ids.Contains(link.MessageId) && link.UnlinkedAtUtc == null)
                 .Select(link => link.MessageId)
                 .ToListAsync(cancellationToken))
             .ToHashSet();
+        HashSet<Guid> shownChats = [];
+        HashSet<Guid> everLinked = [];
+        if (request.EligibleOnly)
+        {
+            shownChats = await WhatsAppMessageEligibility.ShownChatIdsAsync(
+                context, messages.Values.Select(message => message.ChatId), cancellationToken);
+            everLinked = (await context.Set<WhatsAppMessageCaseLinkEntity>()
+                    .AsNoTracking()
+                    .Where(link => ids.Contains(link.MessageId))
+                    .Select(link => link.MessageId)
+                    .ToListAsync(cancellationToken))
+                .ToHashSet();
+        }
+
         var decision = CodeOf(request.Decision);
         var outcomes = new List<WhatsAppMarkedMessage>(ids.Length);
         foreach (var id in ids)
@@ -62,6 +75,28 @@ internal sealed class EfWhatsAppTriageStore(
             else if (linked.Contains(id))
             {
                 outcomes.Add(new(id, WhatsAppMarkOutcome.StandsLinked));
+            }
+            else if (request.EligibleOnly && everLinked.Contains(id))
+            {
+                // A link staff ended stays as a row: the message is theirs to decide.
+                outcomes.Add(new(id, WhatsAppMarkOutcome.WasUnlinked));
+            }
+            else if (request.EligibleOnly
+                && WhatsAppMessageEligibility.OutcomeOf(message, shownChats.Contains(message.ChatId), request.ExpectedVersions!.GetValueOrDefault(id)) is { } refused)
+            {
+                outcomes.Add(new(id, WhatsAppMessageEligibility.MarkOutcomeOf(refused)));
+            }
+            else if (request.EligibleOnly
+                && !await WhatsAppMessageEligibility.RuleFinishedAsync(context, message, cancellationToken))
+            {
+                // A photograph whose burst is still settling, or whose intake record may still merge, is the rule's.
+                outcomes.Add(new(id, WhatsAppMarkOutcome.BurstPending));
+            }
+            else if (request.EligibleOnly
+                && await WhatsAppMessageEligibility.RuleTargetAsync(context, id, cancellationToken) is not null)
+            {
+                // The automatic association is about to link it: the rule's link stands.
+                outcomes.Add(new(id, WhatsAppMarkOutcome.RulePointsElsewhere));
             }
             else
             {

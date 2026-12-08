@@ -28,7 +28,10 @@ public sealed record WhatsAppLinkedMessage(
     bool Revoked,
     Guid? PromotedCaseDocumentId,
     Guid? CaseManualChaseId,
-    Guid? CaseQueryId);
+    Guid? CaseQueryId,
+    string? FileHash = null,
+    long? FileSize = null,
+    bool CachedOnOfficePc = false);
 
 /// <summary>
 /// What a message's Case link records of the work staff did from it: the

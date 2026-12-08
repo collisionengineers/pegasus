@@ -327,10 +327,12 @@ stored whatever the host composes. What each does is in
   Glass's starts on; the other four start off. One Save ("Save automatic
   requests") writes only the switches that changed, each as attributed
   history.
-- Where `WhatsApp:BridgeToken` is configured, a **WhatsApp** panel stands
-  below the table with the reader's state chip and an **Open WhatsApp** link
-  opening `/WhatsApp` ([whatsapp](whatsapp.md)). Where WhatsApp is not
-  configured, the panel is absent and nothing is read for it.
+- Where at least one reader is configured under `WhatsApp:Readers:<id>:Token`,
+  a **WhatsApp** panel stands below the table with an overall state chip, one
+  row per configured reader (including readers that have never reported) and an
+  **Open WhatsApp** link opening `/WhatsApp` ([whatsapp](whatsapp.md)). Where
+  no WhatsApp reader is configured, the panel is absent and nothing is read for
+  it.
 
 ### Logins
 
@@ -392,24 +394,37 @@ has no row.
   (Microsoft Graph); Receiving dispatch (Worker); External work, one row per
   retryable failed item named by its kind, or one row for the queue when
   nothing has failed (Box or Worker); AI jobs; Automation clients; and,
-  only where WhatsApp is configured, WhatsApp (the office PC's reader).
+  only where WhatsApp readers are configured, one WhatsApp row per configured
+  reader (named by its configured id and last reported host machine name).
 - State reads **Working**, **Needs attention** or **No recorded activity**.
   A failed poll shows its reason; a completed poll older than the Inbox's
   stale threshold ([mailbox](mailbox.md)) needs attention; Send to AI
   switched off reads No recorded activity; a failed AI job needs attention.
-- WhatsApp reads **Working** while the reader's last report is under five
-  minutes old and it reports no fault, **Needs attention** when it is older
-  or WhatsApp is closed on the office PC, or when the reader reports records
-  it could not decrypt or decode (its reason shows), and **No recorded
-  activity** until it has reported. The row never raises an alert.
+- Each WhatsApp reader row reads **Working** while that reader's last report is
+  under five minutes old, WhatsApp Desktop is open and it reports no fault;
+  **Needs attention** with its reason when it has been silent for five minutes,
+  WhatsApp Desktop is closed on that office PC, the store has not changed for
+  more than two working hours, or the reader reports records it could not
+  decrypt or decode. Working hours are Monday–Friday 08:30–17:30 London time;
+  a genuine new message delivered in a normal batch, a changed message or
+  recipient receipt previously seen from that reader, or a later WAL write is
+  evidence of activity. An initial bootstrap establishes a baseline; an older bootstrap,
+  retries and omitted fields do not move the activity time. Without a source
+  version, an ordinary delta cannot always be distinguished from an old replay.
+  The evidence does not establish whether other store records changed when
+  the WAL time is unchanged. The store reason is **WhatsApp store not updating**;
+  **No recorded activity** applies until that reader has reported. No WhatsApp row raises an alert.
 - If any read fails, the page shows its unavailable notice instead of the
   table, never an empty or partial table, answers 200 and logs a Warning.
 
 ## Mail classifier
 
-The runs the mail classifier records of itself ([automation](automation.md)).
-The page is "Mail classifier", with the sections "Health" and "Runs"; its
-other words are the classifier-runs labels in the code.
+The runs the mail classifier records of itself ([automation](automation.md)),
+and the WhatsApp classifier's with them: a run keeps which classifier's it
+is, and a WhatsApp run's items show the chat and the sender where a mail
+run's show the subject and the sender. The page is "Mail classifier", with
+the sections "Health" and "Runs"; its other words are the classifier-runs
+labels in the code, which are the mail classifier's for a WhatsApp run too.
 
 - Production shows its own runs. The hosted test instance shows its own
   and, where given the read, production's (read when the page opens, never
