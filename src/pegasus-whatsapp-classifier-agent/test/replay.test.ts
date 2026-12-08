@@ -1149,4 +1149,332 @@ describe("runReplay", () => {
     assert.equal(afterDetail?.messages[0]?.triageDisposition, "Undecided");
     assert.deepEqual(afterDetail?.messages[0]?.linkedCaseIds, []);
   });
+
+  it("enforces the three context rules (mixed-vehicle burst, bare Thanks between Cases, short reply after single-Case request) while preserving PDF conflict and eligibility guardrails", async () => {
+    const promptLines = WhatsAppSystemPrompt.split("\n");
+    const pdfConflictRule = promptLines.find((line) => line.includes("CONFLICTING PDF FILENAME EVIDENCE"));
+    const mixedBurstRule = promptLines.find((line) => line.includes("MIXED-VEHICLE PHOTO BURST"));
+    const bareThanksRule = promptLines.find((line) => line.includes("BARE ACKNOWLEDGEMENT BETWEEN DIFFERENT CASES"));
+    const shortReplyRule = promptLines.find((line) => line.includes("SHORT REPLY AFTER A SINGLE-CASE REQUEST"));
+
+    assert.ok(pdfConflictRule, "Expected PDF conflict rule to remain in WhatsAppSystemPrompt.");
+    assert.ok(mixedBurstRule, "Expected MIXED-VEHICLE PHOTO BURST rule in WhatsAppSystemPrompt.");
+    assert.match(mixedBurstRule, /more than one distinct vehicle/i);
+    assert.match(mixedBurstRule, /leave the ENTIRE burst for staff with leave_messages/i);
+    assert.match(mixedBurstRule, /Never link individual photos/i);
+
+    assert.ok(bareThanksRule, "Expected BARE ACKNOWLEDGEMENT BETWEEN DIFFERENT CASES rule in WhatsAppSystemPrompt.");
+    assert.match(bareThanksRule, /"Thanks"/i);
+    assert.match(bareThanksRule, /two different Cases/i);
+    assert.match(bareThanksRule, /mark it as NoCaseNeeded with mark_no_case/i);
+
+    assert.ok(shortReplyRule, "Expected SHORT REPLY AFTER A SINGLE-CASE REQUEST rule in WhatsAppSystemPrompt.");
+    assert.match(shortReplyRule, /short reply right after a request or messages about a single Case/i);
+    assert.match(shortReplyRule, /left for staff with leave_messages/i);
+    assert.match(shortReplyRule, /never link it by proximity alone and never mark it as NoCaseNeeded/i);
+
+    const { fixture: base } = loadSyntheticFixture();
+    const baseW01 = base.windows.find((w) => w.windowId === "W-SYN-01");
+    const caseOne = base.cases.find((c) => c.caseReference === "SYN26001");
+    const caseTwo = base.cases.find((c) => c.caseReference === "SYN26002");
+    assert.ok(baseW01 && baseW01.messages[0] && caseOne && caseTwo);
+    const tpl = baseW01.messages[0];
+
+    const burstPhoto1 = "92000000-0000-4000-8000-000000000115";
+    const burstPhoto2 = "92000000-0000-4000-8000-000000000116";
+    const burstPhoto3 = "92000000-0000-4000-8000-000000000117";
+    const thanksBefore = "92000000-0000-4000-8000-000000000121";
+    const thanksTarget = "92000000-0000-4000-8000-000000000122";
+    const thanksAfter = "92000000-0000-4000-8000-000000000123";
+    const replyRequest = "92000000-0000-4000-8000-000000000124";
+    const replyTarget = "92000000-0000-4000-8000-000000000125";
+    const vehicleThanks = "92000000-0000-4000-8000-000000000126";
+
+    const contextFixture: ReplayFixture = {
+      ...base,
+      windows: [
+        {
+          ...baseW01,
+          windowId: "W-MIXED-BURST",
+          targetMessageIds: [burstPhoto1, burstPhoto2, burstPhoto3],
+          candidateCases: [caseOne, caseTwo],
+          messages: [
+            {
+              ...tpl,
+              messageId: burstPhoto1,
+              messageType: "image",
+              body: null,
+              caption: null,
+              fileName: "veh1.jpg",
+              mimeType: "image/jpeg",
+              registrations: [],
+              plateReads: [{ registration: "AB12CDE", confidence: 0.96, outcome: "Suggested", disposition: "Confirmed" }],
+              photoPlateRead: { registrations: ["AB12CDE"] },
+              timestampUtc: "2026-11-10T10:00:00Z",
+              isTarget: true,
+            },
+            {
+              ...tpl,
+              messageId: burstPhoto2,
+              messageType: "image",
+              body: null,
+              caption: null,
+              fileName: "veh2.jpg",
+              mimeType: "image/jpeg",
+              registrations: [],
+              plateReads: [{ registration: "CD34EFG", confidence: 0.95, outcome: "Suggested", disposition: "Pending" }],
+              photoPlateRead: { registrations: ["CD34EFG"] },
+              timestampUtc: "2026-11-10T10:00:05Z",
+              isTarget: true,
+            },
+            {
+              ...tpl,
+              messageId: burstPhoto3,
+              messageType: "image",
+              body: null,
+              caption: null,
+              fileName: "closeup.jpg",
+              mimeType: "image/jpeg",
+              registrations: [],
+              timestampUtc: "2026-11-10T10:00:10Z",
+              isTarget: true,
+            },
+          ],
+          adjudication: {
+            status: "staff_adjudicated",
+            adjudicatedBy: "synthetic-fixture",
+            expected: {
+              [burstPhoto1]: { action: "abstain", reasonKind: "mixed_vehicle_burst" },
+              [burstPhoto2]: { action: "abstain", reasonKind: "mixed_vehicle_burst" },
+              [burstPhoto3]: { action: "abstain", reasonKind: "mixed_vehicle_burst" },
+            },
+          },
+        },
+        {
+          ...baseW01,
+          windowId: "W-THANKS-BETWEEN",
+          targetMessageIds: [thanksTarget],
+          candidateCases: [caseOne, caseTwo],
+          messages: [
+            {
+              ...tpl,
+              messageId: thanksBefore,
+              messageType: "chat",
+              body: "Report sent for SYN26001.",
+              registrations: [],
+              linkedCaseIds: [caseOne.caseId],
+              timestampUtc: "2026-11-10T11:00:00Z",
+              isTarget: false,
+            },
+            {
+              ...tpl,
+              messageId: thanksTarget,
+              messageType: "chat",
+              body: "Thanks",
+              registrations: [],
+              timestampUtc: "2026-11-10T11:02:00Z",
+              isTarget: true,
+            },
+            {
+              ...tpl,
+              messageId: thanksAfter,
+              messageType: "chat",
+              body: "Can we book SYN26002 tomorrow?",
+              registrations: [],
+              linkedCaseIds: [caseTwo.caseId],
+              timestampUtc: "2026-11-10T11:05:00Z",
+              isTarget: false,
+            },
+          ],
+          adjudication: {
+            status: "staff_adjudicated",
+            adjudicatedBy: "synthetic-fixture",
+            expected: {
+              [thanksTarget]: { action: "mark_no_case", decision: "NoCaseNeeded" },
+            },
+          },
+        },
+        {
+          ...baseW01,
+          windowId: "W-SHORT-REPLY",
+          targetMessageIds: [replyTarget],
+          candidateCases: [caseOne],
+          messages: [
+            {
+              ...tpl,
+              messageId: replyRequest,
+              messageType: "chat",
+              fromMe: true,
+              isCollisionEngineersSender: true,
+              body: "Please send the extra photos for SYN26001.",
+              registrations: [],
+              linkedCaseIds: [caseOne.caseId],
+              timestampUtc: "2026-11-10T12:00:00Z",
+              isTarget: false,
+            },
+            {
+              ...tpl,
+              messageId: replyTarget,
+              messageType: "chat",
+              body: "I will, thanks mate!",
+              registrations: [],
+              timestampUtc: "2026-11-10T12:01:14Z",
+              isTarget: true,
+            },
+          ],
+          adjudication: {
+            status: "staff_adjudicated",
+            adjudicatedBy: "synthetic-fixture",
+            expected: {
+              [replyTarget]: { action: "abstain", reasonKind: "short_reply_single_case" },
+            },
+          },
+        },
+        {
+          ...baseW01,
+          windowId: "W-GUARDRAIL-VRM-THANKS",
+          targetMessageIds: [vehicleThanks],
+          candidateCases: [caseOne, caseTwo],
+          messages: [
+            {
+              ...tpl,
+              messageId: vehicleThanks,
+              messageType: "chat",
+              body: "Thanks, AB12CDE sorted",
+              registrations: ["AB12CDE"],
+              timestampUtc: "2026-11-10T13:00:00Z",
+              isTarget: true,
+            },
+          ],
+          adjudication: {
+            status: "staff_adjudicated",
+            adjudicatedBy: "synthetic-fixture",
+            expected: {
+              [vehicleThanks]: { action: "abstain", reasonKind: "vehicle_guardrail" },
+            },
+          },
+        },
+      ],
+    };
+
+    let burstDistinctPlateCount = 0;
+    let vehicleMarkRefusal = "";
+
+    const result = await runReplay({
+      fixture: contextFixture,
+      batch: 10,
+      driver: {
+        kind: "scripted_harness_check",
+        name: "context-rules-scripted-check",
+        async run(context) {
+          await context.callTool("list_eligible_windows", {});
+
+          // 1) Mixed-vehicle burst: read all photos, verify >1 distinct usable plate, leave entire burst for staff.
+          const burstRead = await context.callTool("read_window", { windowId: "W-MIXED-BURST" });
+          assert.equal(burstRead.isError, false);
+          const burstPage = JSON.parse(burstRead.text) as WhatsAppWindowReadPage;
+          const burstPlates = new Set(
+            burstPage.messages.flatMap((m) =>
+              (m.plateReads ?? [])
+                .filter((p) => p.outcome === "Suggested" && (p.disposition === "Confirmed" || p.disposition === "Pending") && p.registration)
+                .map((p) => p.registration as string),
+            ),
+          );
+          burstDistinctPlateCount = burstPlates.size;
+          assert.equal(burstDistinctPlateCount, 2);
+          const leaveBurst = await context.callTool("leave_messages", {
+            windowId: "W-MIXED-BURST",
+            messageIds: [burstPhoto1, burstPhoto2, burstPhoto3],
+            reason: "Mixed-vehicle photo burst (AB12CDE and CD34EFG); leaving entire burst for staff.",
+          });
+          assert.equal(leaveBurst.isError, false);
+
+          // 2) Bare "Thanks" between two different Cases: mark NoCaseNeeded.
+          const thanksRead = await context.callTool("read_window", { windowId: "W-THANKS-BETWEEN" });
+          assert.equal(thanksRead.isError, false);
+          const markThanks = await context.callTool("mark_no_case", {
+            windowId: "W-THANKS-BETWEEN",
+            messageIds: [thanksTarget],
+            decision: "NoCaseNeeded",
+            reason: "Bare Thanks acknowledgement between two different Cases.",
+          });
+          assert.equal(markThanks.isError, false);
+
+          // 3) Short reply right after a request about one Case: leave for staff.
+          const replyRead = await context.callTool("read_window", { windowId: "W-SHORT-REPLY" });
+          assert.equal(replyRead.isError, false);
+          const leaveReply = await context.callTool("leave_messages", {
+            windowId: "W-SHORT-REPLY",
+            messageIds: [replyTarget],
+            reason: "Short reply after single-Case request without explicit reference; leave for staff.",
+          });
+          assert.equal(leaveReply.isError, false);
+
+          // 4) Existing guardrail check: "Thanks" carrying a vehicle registration is still refused by mark_no_case.
+          const guardRead = await context.callTool("read_window", { windowId: "W-GUARDRAIL-VRM-THANKS" });
+          assert.equal(guardRead.isError, false);
+          const refusedMark = await context.callTool("mark_no_case", {
+            windowId: "W-GUARDRAIL-VRM-THANKS",
+            messageIds: [vehicleThanks],
+            decision: "NoCaseNeeded",
+            reason: "Attempt to mark vehicle-bearing Thanks.",
+          });
+          assert.equal(refusedMark.isError, true);
+          vehicleMarkRefusal = refusedMark.text;
+          const leaveVehicleThanks = await context.callTool("leave_messages", {
+            windowId: "W-GUARDRAIL-VRM-THANKS",
+            messageIds: [vehicleThanks],
+            reason: "Vehicle-bearing message refused for NoCaseNeeded; left for staff.",
+          });
+          assert.equal(leaveVehicleThanks.isError, false);
+
+          return { completed: true, outcome: "success", turns: 10, costUsd: 0 };
+        },
+      },
+    });
+
+    assert.equal(result.record.error, undefined, `Unexpected replay error: ${result.record.error}`);
+    assert.equal(result.record.outcome, "success");
+    assert.equal(replayExitCode(result.record), 0);
+    assert.equal(burstDistinctPlateCount, 2);
+    assert.match(vehicleMarkRefusal, /carries a vehicle registration and must not be marked NoCaseNeeded/i);
+    assert.equal(
+      result.record.toolRefusals.some((r) => r.messageId === vehicleThanks && r.code === "vehicle_bearing_no_case"),
+      true,
+    );
+
+    // Only the bare "Thanks" between Cases is written (as NoCaseNeeded); zero Case links.
+    assert.equal(result.record.writes.length, 1);
+    assert.equal(result.record.writes[0]?.kind, "mark_no_case");
+    assert.equal(result.record.writes[0]?.decision, "NoCaseNeeded");
+    assert.deepEqual(result.record.writes[0]?.messageIds, [thanksTarget]);
+    assert.equal(result.record.scores.staffAdjudicated.targetCount, 6);
+    assert.equal(result.record.scores.staffAdjudicated.markNoCase.exact, 1);
+    assert.equal(result.record.scores.staffAdjudicated.abstain.exact, 5);
+    assert.equal(result.record.scores.staffAdjudicated.linkCase.predicted, 0);
+    assert.deepEqual(result.record.scores.staffAdjudicated.mismatches, []);
+
+    const burstAfter = await result.pegasus.getWindow("W-MIXED-BURST");
+    assert.ok(burstAfter);
+    for (const msg of burstAfter.messages) {
+      assert.equal(msg.triageDisposition, "Undecided");
+      assert.deepEqual(msg.linkedCaseIds, []);
+    }
+
+    const thanksAfterDetail = await result.pegasus.getWindow("W-THANKS-BETWEEN");
+    assert.equal(
+      thanksAfterDetail?.messages.find((m) => m.messageId === thanksTarget)?.triageDisposition,
+      "NoCaseNeeded",
+    );
+
+    const replyAfterDetail = await result.pegasus.getWindow("W-SHORT-REPLY");
+    const replyMsg = replyAfterDetail?.messages.find((m) => m.messageId === replyTarget);
+    assert.equal(replyMsg?.triageDisposition, "Undecided");
+    assert.deepEqual(replyMsg?.linkedCaseIds, []);
+
+    const guardrailAfterDetail = await result.pegasus.getWindow("W-GUARDRAIL-VRM-THANKS");
+    const guardrailMsg = guardrailAfterDetail?.messages.find((m) => m.messageId === vehicleThanks);
+    assert.equal(guardrailMsg?.triageDisposition, "Undecided");
+    assert.deepEqual(guardrailMsg?.linkedCaseIds, []);
+  });
 });
