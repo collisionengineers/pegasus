@@ -87,6 +87,16 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
     private static bool IsGlassProvider(string text) =>
         text is "Glass's Information Services" or "Glass`s Information Services";
 
+    /// <summary>The narrowest gap, in points, that separates two columns' words.</summary>
+    private const double MinimumColumnGap = 1.0;
+
+    /// <summary>
+    /// How far before the column's own start a letter may begin and still be
+    /// in it: the heading and the number are printed at the same x, and the
+    /// two are compared as computed positions.
+    /// </summary>
+    private const double ColumnStartTolerance = 0.05;
+
     private static Func<VisualRow, double, VisualRow> PartsColumnSplitter(
         Dictionary<(int Page, double Y), List<Word>> pdfWords) =>
         (row, columnX) => SplitRowAtColumnGap(pdfWords, row, columnX);
@@ -187,10 +197,26 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
         target.Add(FromLetters(letters, start, letters.Count));
     }
 
+    /// <summary>
+    /// The gap is measured on the baseline, where each letter starts and
+    /// ends, never on the letter's box: Glass's sheets embed a font whose
+    /// every glyph reports the font's whole box (QDOS26225-p's <c>t</c> of
+    /// <c>Kit</c> ends at 203.068 on the baseline while its box runs to
+    /// 213.229, past the column), so the boxes of neighbouring letters
+    /// overlap and show no gap at all.
+    /// </summary>
     private static bool IsColumnGap(Letter previous, Letter current, double columnX) =>
-        previous.BoundingBox.Right < columnX
-        && current.BoundingBox.Left >= columnX
-        && current.BoundingBox.Left - previous.BoundingBox.Right >= 1.0;
+        IsColumnGap(previous.EndBaseLine.X, current.StartBaseLine.X, columnX);
+
+    /// <summary>
+    /// Whether a letter ending at <paramref name="previousEnd"/> and the next
+    /// starting at <paramref name="currentStart"/> stand either side of the
+    /// column at <paramref name="columnX"/> with a real gap between them.
+    /// </summary>
+    internal static bool IsColumnGap(double previousEnd, double currentStart, double columnX) =>
+        previousEnd < columnX
+        && currentStart >= columnX - ColumnStartTolerance
+        && currentStart - previousEnd >= MinimumColumnGap;
 
     private static PlacedWord FromLetters(IReadOnlyList<Letter> letters, int start, int end)
     {
@@ -200,7 +226,8 @@ public sealed class PdfEstimateDocumentParser : IEstimateDocumentParser
             builder.Append(letters[index].Value);
         }
 
-        return new(letters[start].BoundingBox.Left, builder.ToString());
+        // Placed where the letter starts on the baseline, as a whole word is.
+        return new(letters[start].StartBaseLine.X, builder.ToString());
     }
 
     internal sealed record PlacedWord(double X, string Text);
