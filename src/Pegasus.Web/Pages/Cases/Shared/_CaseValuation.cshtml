@@ -177,6 +177,23 @@
                                     data-valuation-url="@GetValuationAction(source)"><span>@ValuationLabels.GetValuation</span></button>
                         </div>
                     }
+                    @* Why the automatic Glass's valuation came back empty, in
+                       both modes, in the words a press of Get valuation gives
+                       for that reason (operator, 8 December 2026), until a
+                       Glass's valuation is recorded. While editing a source
+                       with no connected provider, the standing notice below
+                       already says it is unavailable, so that is not said twice. *@
+                    @{ var automatic = source == ValuationSource.Glasses ? Model.GlassesAutomaticNotice : null; }
+                    @if (automatic is { Outcome: AutomaticRequestOutcome.NotValued, NotValuedReason: { } notValuedReason })
+                    {
+                        <div class="notice notice--info valuation-card-note" data-valuation-automatic>@ValuationLabels.NotValued(source, notValuedReason)</div>
+                    }
+                    else if (automatic is { Outcome: AutomaticRequestOutcome.Unavailable } && !(editable && !connected))
+                    {
+                        <div class="notice notice--danger valuation-card-note" data-valuation-automatic>
+                            <span>@ValuationLabels.UnavailableLead(source)<button type="button" class="link-button" data-dialog-open="problem-dialog">@ValuationLabels.ReportAProblem</button>.</span>
+                        </div>
+                    }
                     @if (editable)
                     {
                         @* The card's own answer to Get valuation (operator-approved

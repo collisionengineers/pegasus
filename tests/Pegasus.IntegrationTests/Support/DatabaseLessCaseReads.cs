@@ -19,8 +19,8 @@ namespace Pegasus.IntegrationTests.Support;
 /// A recording-store test serves its Case from the store, so these are the
 /// reads it used to send to a restored database: no kind, preparation,
 /// previous address, reviewed inspection location, AI job, estimate, saved unroadworthy reason,
-/// report, valuation, market research submission, repairer, image intake or
-/// lease to resume; Send
+/// report, valuation, settled automatic request, market research submission,
+/// repairer, image intake or lease to resume; Send
 /// to AI switched on, because no row says otherwise; and the reference rows the
 /// migrations seed (the labour-rate cards, the valuation presets, the built-in
 /// image tags and the claim sources). <c>DatabaseLessWebHostTests</c> compares
@@ -41,6 +41,7 @@ internal sealed class DatabaseLessCaseReads :
     ISendToAiControl,
     IListCaseValuations,
     IListAppliedValuations,
+    IAutomaticRequestStore,
     IMarketResearchSubmissionQueries,
     IValuationPresetStore,
     IContactDirectoryQueries,
@@ -353,6 +354,49 @@ internal sealed class DatabaseLessCaseReads :
     Task<decimal?> IListAppliedValuations.SuggestedPriorTotalLossAsync(
         Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
         Task.FromResult<decimal?>(null);
+
+    /// <summary>The Valuation section reads how the automatic Glass's request settled; nothing else is answered.</summary>
+    Task<AutomaticRequestSettlement?> IAutomaticRequestStore.ReadSettledAutomaticAsync(
+        Guid caseId, AutomaticRequestKind kind, CaseWorkSelector work, CancellationToken cancellationToken) =>
+        Task.FromResult<AutomaticRequestSettlement?>(null);
+
+    Task<IReadOnlyList<AutomaticRequest>> IAutomaticRequestStore.ListDueAutomaticAsync(
+        DateTimeOffset nowUtc, int maximumItems, CancellationToken cancellationToken) =>
+        Refused<IReadOnlyList<AutomaticRequest>>(nameof(IAutomaticRequestStore));
+
+    Task<AutomaticRequestTarget?> IAutomaticRequestStore.ReadAutomaticTargetAsync(
+        Guid caseId, AutomaticRequestKind kind, CancellationToken cancellationToken) =>
+        Refused<AutomaticRequestTarget?>(nameof(IAutomaticRequestStore));
+
+    Task IAutomaticRequestStore.DeferAutomaticAsync(
+        Guid workItemId, DateTimeOffset dueAtUtc, bool isReadingWait, CancellationToken cancellationToken) =>
+        Refused<bool>(nameof(IAutomaticRequestStore));
+
+    Task<Guid?> IAutomaticRequestStore.BeginAutomaticAsync(
+        Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Refused<Guid?>(nameof(IAutomaticRequestStore));
+
+    Task IAutomaticRequestStore.AskAgainAutomaticAsync(
+        Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
+        Refused<bool>(nameof(IAutomaticRequestStore));
+
+    Task IAutomaticRequestStore.CompleteAutomaticAsync(
+        Guid workItemId,
+        AutomaticRequestOutcome outcome,
+        GuideValuationNotValuedReason? notValuedReason,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) =>
+        Refused<bool>(nameof(IAutomaticRequestStore));
+
+    Task<bool> IAutomaticRequestStore.RecordAutomaticAsync(
+        Guid caseId,
+        Guid workId,
+        ActionActor actor,
+        string operationKey,
+        ValuationDetails card,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) =>
+        Refused<bool>(nameof(IAutomaticRequestStore));
 
     Task<IReadOnlyList<StoredMarketResearchSubmission>> IMarketResearchSubmissionQueries.ListForCaseAsync(
         Guid caseId, CancellationToken cancellationToken) =>
