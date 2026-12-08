@@ -100,11 +100,14 @@ lifetimes it offers are settings an Administrator changes on Administration
 In the local settings file (`Read-PegasusLocalSettingsFile`) the keys are
 `WhatsApp__Readers__<id>__Token` and `WhatsApp__OwnNumbers`; both hosts accept
 the `WhatsApp__` prefix. Because local env-file keys must match
-`^[A-Za-z_][A-Za-z0-9_]*$` and `__` separates configuration sections, a reader
-`<id>` written in the local settings file must use only `1` to `32` lowercase
-ASCII letters, digits and single underscores starting with a letter or digit
-(for example `cealex_may25`, no `-` or `__`), whereas general
-`WhatsApp:Readers:<id>:Token` configuration syntax also accepts hyphens.
+`^[A-Za-z_][A-Za-z0-9_]*$` and `__` separates configuration sections (so `__`
+inside `<id>` or a trailing `_` before `__Token` misbinds the key), a reader
+`<id>` written in the local settings file must be `1` to `32` lowercase ASCII
+letters, digits and single internal underscores, starting and ending with a
+letter or digit (for example `cealex_may25`, no `-`, `__` or trailing `_`),
+whereas general `WhatsApp:Readers:<id>:Token` configuration syntax
+(`WhatsAppReaderIds.IsValid`) also accepts hyphens, repeated underscores and a
+trailing underscore.
 
 How long messages not linked to a Case are kept is a workflow setting an
 Administrator changes on Administration › Configuration, not a deployment
