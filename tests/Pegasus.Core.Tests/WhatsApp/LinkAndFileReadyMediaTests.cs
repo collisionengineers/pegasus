@@ -70,7 +70,8 @@ public sealed class LinkAndFileReadyMediaTests
             },
             none =>
             {
-                Assert.Equal(WhatsAppReadyFileState.NoReadyFile, none.State);
+                Assert.Equal(WhatsAppReadyFileState.NotOnOfficePc, none.State);
+                Assert.True(none.IsWaitingForMedia);
                 Assert.Null(none.Target);
                 Assert.Null(none.CaseDocumentId);
             });
@@ -115,7 +116,7 @@ public sealed class LinkAndFileReadyMediaTests
         Assert.Equal(3, retry.AlreadyLinked);
         Assert.Equal(WhatsAppFilingStop.None, retry.Stop);
         Assert.Equal(
-            [WhatsAppReadyFileState.AlreadyFiled, WhatsAppReadyFileState.AlreadyFiled, WhatsAppReadyFileState.NoReadyFile],
+            [WhatsAppReadyFileState.AlreadyFiled, WhatsAppReadyFileState.AlreadyFiled, WhatsAppReadyFileState.NotOnOfficePc],
             retry.Files.Select(file => file.State).ToArray());
         Assert.Equal(filedDocument, retry.Files[0].CaseDocumentId);
         Assert.Empty(h.Add.Commands);
@@ -205,6 +206,47 @@ public sealed class LinkAndFileReadyMediaTests
     }
 
     [Fact]
+    public async Task WaitingMediaStatesAreDistinguishedFromTextOnlyRevokedAndUncollectibleMessages()
+    {
+        var waitingUpload = new Guid("00000000-0000-0000-0000-000000000201");
+        var notOnOfficePc = new Guid("00000000-0000-0000-0000-000000000202");
+        var textOnly = new Guid("00000000-0000-0000-0000-000000000203");
+        var revoked = new Guid("00000000-0000-0000-0000-000000000204");
+        var video = new Guid("00000000-0000-0000-0000-000000000205");
+        var sticker = new Guid("00000000-0000-0000-0000-000000000206");
+        var oversized = new Guid("00000000-0000-0000-0000-000000000207");
+
+        var h = new Harness(versionAfterFirstWrite: 8);
+        h.Hold(waitingUpload, "image/jpeg", null, cachedOnOfficePc: true);
+        h.Hold(notOnOfficePc, "application/pdf", null, messageType: "document", cachedOnOfficePc: false);
+        h.HoldText(textOnly);
+        h.Hold(revoked, "image/jpeg", "blob-revoked", cachedOnOfficePc: true, revoked: true);
+        h.Hold(video, "video/mp4", null, messageType: "video", cachedOnOfficePc: false);
+        h.Hold(sticker, "image/webp", null, messageType: "sticker", cachedOnOfficePc: true);
+        h.Hold(oversized, "application/pdf", null, messageType: "document", fileSize: StageWhatsAppMedia.MaximumBytes + 1, cachedOnOfficePc: true);
+
+        var result = await h.UseCase.ExecuteAsync(
+            new(Staff(), CaseId, [waitingUpload, notOnOfficePc, textOnly, revoked, video, sticker, oversized], null, "link-file-wait-1", 7, Token),
+            CancellationToken.None);
+
+        Assert.Equal(WhatsAppFilingStop.None, result.Stop);
+        Assert.Equal(
+            [
+                WhatsAppReadyFileState.WaitingForUpload,
+                WhatsAppReadyFileState.NotOnOfficePc,
+                WhatsAppReadyFileState.NoReadyFile,
+                WhatsAppReadyFileState.NoReadyFile,
+                WhatsAppReadyFileState.NoReadyFile,
+                WhatsAppReadyFileState.NoReadyFile,
+                WhatsAppReadyFileState.NoReadyFile
+            ],
+            result.Files.Select(file => file.State).ToArray());
+        // Only collectible media awaiting bytes count as waiting; text-only, revoked and uncollectible do not inflate the count.
+        Assert.Equal(2, result.Files.Count(file => file.IsWaitingForMedia));
+        Assert.Empty(h.Add.Commands);
+    }
+
+    [Fact]
     public async Task TheActionNeedsCaseworkACaseOneToAHundredMessagesAKeyTheVersionAndTheLease()
     {
         var h = new Harness(versionAfterFirstWrite: 8);
@@ -247,13 +289,25 @@ public sealed class LinkAndFileReadyMediaTests
                 new CaseEditLeases(Leases, new RecordingCaseEditSignal()));
         }
 
-        public Held Hold(Guid messageId, string mimeType, string? blobKey)
+        public Held Hold(
+            Guid messageId,
+            string? mimeType,
+            string? blobKey,
+            string messageType = "image",
+            string? fileName = "file",
+            string? fileHash = "hash",
+            long? fileSize = null,
+            bool cachedOnOfficePc = false,
+            bool revoked = false)
         {
             var held = new Held(new WhatsAppLinkedMessage(
-                Guid.NewGuid(), messageId, At, "chat", blobKey, "file", mimeType, false, null, null, null));
+                Guid.NewGuid(), messageId, At, messageType, blobKey, fileName, mimeType, revoked, null, null, null, fileHash, fileSize, cachedOnOfficePc));
             Links.Messages[messageId] = held;
             return held;
         }
+
+        public Held HoldText(Guid messageId) =>
+            Hold(messageId, mimeType: null, blobKey: null, messageType: "chat", fileName: null, fileHash: null);
     }
 
     private sealed class Held(WhatsAppLinkedMessage message)

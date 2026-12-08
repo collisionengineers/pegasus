@@ -1612,7 +1612,11 @@ public sealed class WhatsAppPagesWebTests
     }
 
     /// <summary>A media message on the business chat whose file is not yet held in Pegasus.</summary>
-    private static async Task<Guid> SeedUnheldMediaAsync(IServiceProvider services, string providerId)
+    private static async Task<Guid> SeedUnheldMediaAsync(
+        IServiceProvider services,
+        string providerId,
+        bool cachedOnOfficePc = false,
+        char hashChar = 'C')
     {
         await using var scope = services.CreateAsyncScope();
         var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(5);
@@ -1632,8 +1636,69 @@ public sealed class WhatsAppPagesWebTests
             FileName = "waiting.jpg",
             MimeType = "image/jpeg",
             FileSize = 1024,
-            FileHash = new string('C', 64),
-            IsMediaLocallyCachedOnHost = false,
+            FileHash = new string(hashChar, 64),
+            IsMediaLocallyCachedOnHost = cachedOnOfficePc,
+            TriageDisposition = "Undecided",
+            RetainedAtUtc = now,
+            UpdatedAtUtc = now
+        });
+        await context.SaveChangesAsync();
+        return id;
+    }
+
+    /// <summary>A plain text message on the business chat carrying no file.</summary>
+    private static async Task<Guid> SeedTextMessageAsync(IServiceProvider services, string providerId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(6);
+        var id = Guid.NewGuid();
+        var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var context = await dbFactory.CreateDbContextAsync();
+        var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.ChatJid == BusinessChatJid);
+        context.Add(new RetainedWhatsAppMessageEntity
+        {
+            Id = id,
+            ChatId = chat.Id,
+            ProviderMessageId = providerId,
+            FromMe = false,
+            SenderDisplayName = "Chloe Norris",
+            TimestampUtc = now,
+            MessageType = "chat",
+            Body = "Just checking in",
+            TriageDisposition = "Undecided",
+            RetainedAtUtc = now,
+            UpdatedAtUtc = now
+        });
+        await context.SaveChangesAsync();
+        return id;
+    }
+
+    /// <summary>A message marked staged in SQL whose blob is absent from staging, so filing refuses with NoFileToFile.</summary>
+    private static async Task<Guid> SeedMissingStagedBlobAsync(IServiceProvider services, string providerId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var now = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(7);
+        var id = Guid.NewGuid();
+        var sha = new string('E', 64);
+        var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var context = await dbFactory.CreateDbContextAsync();
+        var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.ChatJid == BusinessChatJid);
+        context.Add(new RetainedWhatsAppMessageEntity
+        {
+            Id = id,
+            ChatId = chat.Id,
+            ProviderMessageId = providerId,
+            FromMe = false,
+            SenderDisplayName = "Chloe Norris",
+            TimestampUtc = now,
+            MessageType = "image",
+            FileName = "missing-blob.jpg",
+            MimeType = "image/jpeg",
+            FileSize = 1024,
+            FileHash = sha,
+            IsMediaLocallyCachedOnHost = true,
+            StagedBlobKey = WhatsAppMediaKeys.KeyOf(sha),
+            StagedBlobSha256 = sha,
             TriageDisposition = "Undecided",
             RetainedAtUtc = now,
             UpdatedAtUtc = now
@@ -1815,6 +1880,8 @@ public sealed class WhatsAppPagesWebTests
         var html = await page.Content.ReadAsStringAsync();
         Assert.Contains("Linked to ", html, StringComparison.Ordinal);
         Assert.Contains("Start editing the Case to perform this action.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile), html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Filed to Case", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1872,8 +1939,94 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("Linked to ", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Filed to Case Images.", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Filed to Case Documents.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile), html, StringComparison.Ordinal);
         Assert.Contains("Start editing the Case to perform this action.", html, StringComparison.Ordinal);
         Assert.False(Regex.IsMatch(html, """name="editLeaseToken"\s+value="([^"]+)"""));
+    }
+
+    [Fact]
+    public async Task LinkingWithTheChoiceReportsAFilingRefusalDistinctFromAMissingLease()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (inspectionId, _, keptId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var missingBlobId = await SeedMissingStagedBlobAsync(factory.Services, "wa-choice-missing-blob");
+        var thirdId = await SeedReadyImageAsync(factory.Services, "wa-choice-after-refusal", "image/png");
+        var (leaseToken, version) = await ClaimLeaseAsync(factory.Services, inspectionId, "wa-choice-lease-refusal");
+
+        var antiforgery = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var response = await client.PostAsync(
+            $"/Cases/{inspectionId:D}?handler=LinkWhatsApp",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", antiforgery),
+                new KeyValuePair<string, string>("messageIds", keptId.ToString("D")),
+                new KeyValuePair<string, string>("messageIds", missingBlobId.ToString("D")),
+                new KeyValuePair<string, string>("messageIds", thirdId.ToString("D")),
+                new KeyValuePair<string, string>("operationKey", "wa-choice-link-refusal"),
+                new KeyValuePair<string, string>("fileReadyMedia", "true"),
+                new KeyValuePair<string, string>("expectedVersion", version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                new KeyValuePair<string, string>("editLeaseToken", leaseToken)
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Contains("#case-files-whatsapp", response.Headers.Location?.ToString() ?? string.Empty, StringComparison.Ordinal);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            var occurrences = await context.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                .Where(item => item.CaseId == inspectionId)
+                .ToListAsync();
+            Assert.Equal(2, occurrences.Count);
+            var links = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
+                .Where(item => item.CaseId == inspectionId && item.UnlinkedAtUtc == null)
+                .ToDictionaryAsync(item => item.MessageId);
+            Assert.Equal(3, links.Count);
+            Assert.NotNull(links[keptId].PromotedCaseDocumentId);
+            Assert.Null(links[missingBlobId].PromotedCaseDocumentId);
+            Assert.NotNull(links[thirdId].PromotedCaseDocumentId);
+        }
+
+        using var page = await client.GetAsync($"/Cases/{inspectionId:D}?section=files");
+        page.EnsureSuccessStatusCode();
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.Contains("Linked to ", html, StringComparison.Ordinal);
+        Assert.Contains("Filed to Case Images.", html, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile), html, StringComparison.Ordinal);
+        Assert.DoesNotContain(OperatorLabels.WhatsApp.EditLeaseRequiredNotice, html, StringComparison.Ordinal);
+        var reclaimed = Regex.Match(html, """name="editLeaseToken"\s+value="([^"]+)""");
+        Assert.True(reclaimed.Success, "A filing refusal keeps the edit session rather than ending it like a lost lease.");
+        Assert.NotEqual(leaseToken, reclaimed.Groups[1].Value);
+    }
+
+    [Fact]
+    public async Task WaitingResultPreservesExistingMediaStatesWithoutCountingTextOrRevoked()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        var (inspectionId, _, keptId, revokedId, _) = await SeedCaseAndMessagesAsync(factory.Services);
+        var waitingUploadId = await SeedUnheldMediaAsync(factory.Services, "wa-wait-upload", cachedOnOfficePc: true, hashChar: 'D');
+        var notOnOfficePcId = await SeedUnheldMediaAsync(factory.Services, "wa-wait-uncached", cachedOnOfficePc: false, hashChar: 'F');
+        var textOnlyId = await SeedTextMessageAsync(factory.Services, "wa-wait-text");
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var (leaseToken, version) = await ClaimLeaseAsync(factory.Services, inspectionId, "wa-wait-lease-1");
+        var useCase = scope.ServiceProvider.GetRequiredService<LinkWhatsAppMessagesAndFileReadyMedia>();
+
+        var result = await useCase.ExecuteAsync(
+            new(actor, inspectionId, [keptId, waitingUploadId, notOnOfficePcId, textOnlyId, revokedId], null, "wa-wait-file-1", version, leaseToken),
+            CancellationToken.None);
+
+        Assert.Equal(WhatsAppFilingStop.None, result.Stop);
+        var byMessage = result.Files.ToDictionary(item => item.MessageId);
+        Assert.Equal(WhatsAppReadyFileState.Filed, byMessage[keptId].State);
+        Assert.Equal(WhatsAppReadyFileState.WaitingForUpload, byMessage[waitingUploadId].State);
+        Assert.Equal(WhatsAppReadyFileState.NotOnOfficePc, byMessage[notOnOfficePcId].State);
+        Assert.Equal(WhatsAppReadyFileState.NoReadyFile, byMessage[textOnlyId].State);
+        Assert.Equal(WhatsAppReadyFileState.NoReadyFile, byMessage[revokedId].State);
+        Assert.Equal(2, result.Files.Count(item => item.IsWaitingForMedia));
     }
 
     private static WebApplicationFactory<Program> ConfiguredPagesFactory(IntakeWebApplicationFactory factory) =>

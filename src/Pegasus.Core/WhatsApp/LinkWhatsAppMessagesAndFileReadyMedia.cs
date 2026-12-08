@@ -29,7 +29,13 @@ public enum WhatsAppReadyFileState
     /// <summary>The message's link already carried a Case file, or the add had been made before; nothing was added.</summary>
     AlreadyFiled,
 
-    /// <summary>The message holds no file that can be filed: none is kept, or the message is revoked.</summary>
+    /// <summary>The office PC holds the file and the Case link is asking for it; Pegasus does not hold the bytes yet.</summary>
+    WaitingForUpload,
+
+    /// <summary>The message carries a collectible file that is not cached on the office PC yet.</summary>
+    NotOnOfficePc,
+
+    /// <summary>The message holds no collectible file to file: text-only, revoked, or a kind or size Pegasus does not collect.</summary>
     NoReadyFile,
 
     /// <summary>The message does not stand linked to the Case after the link, so nothing was filed.</summary>
@@ -48,7 +54,12 @@ public sealed record WhatsAppReadyFileOutcome(
     WhatsAppReadyFileState State,
     WhatsAppFileTarget? Target,
     Guid? CaseDocumentId,
-    WhatsAppCaseLinkError? Error);
+    WhatsAppCaseLinkError? Error)
+{
+    /// <summary>Whether the message carries a collectible file whose bytes Pegasus does not hold yet.</summary>
+    public bool IsWaitingForMedia =>
+        State is WhatsAppReadyFileState.WaitingForUpload or WhatsAppReadyFileState.NotOnOfficePc;
+}
 
 /// <summary>Why the request stopped filing before its last ready file.</summary>
 public enum WhatsAppFilingStop
@@ -131,7 +142,8 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
         var stop = WhatsAppFilingStop.None;
         var version = request.ExpectedCaseVersion;
         var token = request.EditLeaseToken;
-        var writes = 0;
+        var needsRefresh = false;
+        var needsClaim = false;
 
         foreach (var messageId in messageIds)
         {
@@ -156,7 +168,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
 
             if (message.Revoked || message.StagedBlobKey is null || message.MimeType is null)
             {
-                files.Add(new(messageId, WhatsAppReadyFileState.NoReadyFile, null, null, null));
+                files.Add(new(messageId, UnheldFileState(message), null, null, null));
                 continue;
             }
 
@@ -165,7 +177,8 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                 : WhatsAppFileTarget.Document;
 
             // After a write the version has moved and, for a member of staff, the lease has ended.
-            if (writes > 0)
+            // A refused file that wrote nothing leaves the claimed lease live for the next file.
+            if (needsRefresh)
             {
                 try
                 {
@@ -179,13 +192,15 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                     }
 
                     version = current.Version;
-                    if (leaseEnds)
+                    needsRefresh = false;
+                    if (needsClaim)
                     {
                         // A claim is no operation of record: each is new.
                         var lease = await leases.ClaimAsync(
                             new(request.CaseId, version, request.Actor, Guid.NewGuid().ToString("N")),
                             cancellationToken);
                         token = lease.Token;
+                        needsClaim = false;
                     }
                 }
                 catch (Exception exception) when (IsEditSessionRefusal(exception))
@@ -213,7 +228,8 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                     : new(messageId, WhatsAppReadyFileState.Filed, target, filing.DocumentOccurrenceId, null));
                 if (!filing.AlreadyFiled)
                 {
-                    writes++;
+                    needsRefresh = true;
+                    needsClaim = leaseEnds;
                 }
             }
             catch (WhatsAppCaseLinkException exception)
@@ -228,6 +244,50 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
         }
 
         return new(link.Linked, link.AlreadyLinked, files, stop);
+    }
+
+    /// <summary>
+    /// Classifies a linked message that is not ready to file using the existing media state:
+    /// collectible media awaiting bytes is distinguished (<see cref="WhatsAppReadyFileState.WaitingForUpload"/>
+    /// or <see cref="WhatsAppReadyFileState.NotOnOfficePc"/>) from text-only, revoked, or uncollectible
+    /// messages (<see cref="WhatsAppReadyFileState.NoReadyFile"/>).
+    /// </summary>
+    private static WhatsAppReadyFileState UnheldFileState(WhatsAppLinkedMessage message)
+    {
+        if (message.Revoked)
+        {
+            return WhatsAppReadyFileState.NoReadyFile;
+        }
+
+        var hasFile = !string.IsNullOrWhiteSpace(message.FileHash) || !string.IsNullOrWhiteSpace(message.FileName);
+        if (!hasFile || string.IsNullOrWhiteSpace(message.MimeType))
+        {
+            return WhatsAppReadyFileState.NoReadyFile;
+        }
+
+        if (string.Equals(message.MessageType, "sticker", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(message.MessageType, "audio", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(message.MessageType, "ptt", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(message.MessageType, "video", StringComparison.OrdinalIgnoreCase))
+        {
+            return WhatsAppReadyFileState.NoReadyFile;
+        }
+
+        var mimeType = message.MimeType.Split(';')[0].Trim();
+        if (!StageWhatsAppMedia.AllowedTypes.Contains(mimeType, StringComparer.OrdinalIgnoreCase)
+            || message.FileSize is > StageWhatsAppMedia.MaximumBytes)
+        {
+            return WhatsAppReadyFileState.NoReadyFile;
+        }
+
+        if (!message.CachedOnOfficePc)
+        {
+            return WhatsAppReadyFileState.NotOnOfficePc;
+        }
+
+        return !string.IsNullOrWhiteSpace(message.FileHash)
+            ? WhatsAppReadyFileState.WaitingForUpload
+            : WhatsAppReadyFileState.NoReadyFile;
     }
 
     private static bool IsEditSessionRefusal(Exception exception) =>

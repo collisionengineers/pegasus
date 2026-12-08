@@ -36,7 +36,10 @@ internal sealed class EfWhatsAppCaseActionLinks(IDbContextFactory<PegasusDbConte
                     message.RevokedAtUtc != null,
                     link.PromotedCaseDocumentId,
                     link.CaseManualChaseId,
-                    link.CaseQueryId))
+                    link.CaseQueryId,
+                    message.FileHash,
+                    message.FileSize,
+                    message.IsMediaLocallyCachedOnHost))
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
     }
