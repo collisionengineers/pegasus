@@ -1191,6 +1191,11 @@ public sealed class EfImageIntakeStore(
         await LoadAssociationsAsync(
             context, associations, rows.Select(row => row.OriginReceiptId), cancellationToken);
         var targeted = new List<(ImageIntakeSummary Intake, Guid Target, Guid? AutomaticTarget, bool StaffDecision)>();
+        // A WhatsApp record with no known Principal whose unscoped match is a
+        // tie still reaches the pairing pass: the chat its photographs came
+        // from may name a Principal that settles it there, so it is not
+        // dropped here for having no target yet.
+        var awaitingScope = new List<ImageIntakeSummary>();
         foreach (var intake in rows)
         {
             var matches = eligible.Where(candidate => VrmRegistrationMatching.IsMatch(
@@ -1199,6 +1204,15 @@ public sealed class EfImageIntakeStore(
                 intake.NormalizedVehicleRegistration, intake.PrincipalId, intake.GroupExpectedMemberCount,
                 intake.Source, intake.RegisteredAtUtc, intake.DeclaredIncidentDate);
             var targetCaseId = automaticTarget?.CaseId;
+            if (automaticTarget is null
+                && intake.PrincipalId is null
+                && intake.AssociatedCaseId is null
+                && intake.Source == IntakeSourceChannel.WhatsApp
+                && matches.Length > 0
+                && (caseId is null || matches.Any(candidate => candidate.CaseId == caseId)))
+            {
+                awaitingScope.Add(intake);
+            }
             var staffDecision = false;
             if (intake.AssociatedCaseId is { } linkedCaseId)
             {
@@ -1221,7 +1235,7 @@ public sealed class EfImageIntakeStore(
                 targeted.Add((intake, target, automaticTarget?.CaseId, staffDecision));
             }
         }
-        if (targeted.Count == 0)
+        if (targeted.Count == 0 && awaitingScope.Count == 0)
         {
             return [];
         }
@@ -1270,6 +1284,18 @@ public sealed class EfImageIntakeStore(
                 }
                 pending.Add(intake);
             }
+        }
+
+        // The records awaiting their chat's scope have no target to check
+        // against yet; the pairing pass reads the chat and decides.
+        foreach (var intake in awaitingScope)
+        {
+            if (pending.Count >= maximumItems)
+            {
+                break;
+            }
+
+            pending.Add(intake);
         }
         return pending;
     }

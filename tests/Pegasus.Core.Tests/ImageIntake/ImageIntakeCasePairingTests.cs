@@ -3,6 +3,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.ThirdPartyReports;
 using Pegasus.Core.Tests.Intake.ThirdPartyReports;
+using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Core.Tests.ImageIntake;
 
@@ -794,19 +795,28 @@ public sealed class ImageIntakeCasePairingTests
         // Principal's Case carries the plate until the token is stamped.
         var principalId = Guid.NewGuid();
         var otherCaseId = Guid.NewGuid();
-        var queries = new FakeQueries { Unassociated = [Summary("AB12CDE-01", "AB12CDE")], OriginChannel = IntakeSourceChannel.WhatsApp };
+        var firstMessageId = Guid.NewGuid();
+        var token = WhatsAppBurstIntake.MemberToken(firstMessageId, 0);
+        var queries = new FakeQueries
+        {
+            Unassociated = [Summary("AB12CDE-01", "AB12CDE")], OriginChannel = IntakeSourceChannel.WhatsApp, Token = token
+        };
         var candidates = new FakeCandidates
         {
             Result = [new(otherCaseId, "QDS26002", 0, "AB12CDE", DateTimeOffset.UnixEpoch, Guid.NewGuid())]
         };
         var mutationStore = new FakeMutationStore();
         var sources = new FakeSources { Source = null };
+        var burst = new FakeBurstStore { State = WhatsAppBurstMarkState.Pending };
         var pairing = new ImageIntakeCasePairing(
-            queries, candidates, mutationStore, TimeProvider.System, new CommittedWorkPublisherDouble(), queries, sourceReads: sources);
+            queries, candidates, mutationStore, TimeProvider.System, new CommittedWorkPublisherDouble(), queries,
+            sourceReads: sources, burstStore: burst);
 
-        // Before the burst's messages are marked: no chat can be read, so the
-        // pass waits rather than pairing unscoped into the other Principal's Case.
+        // Before the burst's messages are marked: no chat can be read, and the
+        // first message is kept and unmarked, so the pass waits rather than
+        // pairing unscoped into the other Principal's Case.
         Assert.Equal(new ImageIntakePairingResult(1, 0, 0), await pairing.PairAcceptedCaseAsync(otherCaseId, CancellationToken.None));
+        Assert.Equal(firstMessageId, Assert.Single(burst.Asked).firstMessageId);
         Assert.Empty(mutationStore.AutoLinks);
         Assert.Empty(queries.PrincipalSets);
         Assert.Empty(queries.Merges);
@@ -823,12 +833,50 @@ public sealed class ImageIntakeCasePairingTests
         sources.Source = new ImageIntakeSource("A garage", ["Sam"], [PrincipalContact(principalId)]);
 
         var result = await new ImageIntakeCasePairing(
-                queries, candidates, mutationStore, TimeProvider.System, new CommittedWorkPublisherDouble(), queries, sourceReads: sources)
+                queries, candidates, mutationStore, TimeProvider.System, new CommittedWorkPublisherDouble(), queries,
+                sourceReads: sources, burstStore: burst)
             .PairAcceptedCaseAsync(CaseId, CancellationToken.None);
 
         Assert.Equal(principalId, Assert.Single(queries.PrincipalSets).PrincipalId);
         Assert.Equal(1, result.Merged);
         Assert.Equal(CaseId, Assert.Single(queries.Merges).CaseId);
+    }
+
+    /// <summary>
+    /// When the mark can never come (the burst's first message revoked, pruned
+    /// or set aside) the chat cannot be read, and the record pairs unscoped as
+    /// it did before a chat could be read: nothing is waited for.
+    /// </summary>
+    [Fact]
+    public async Task ARecordWhoseBurstCanNeverBeMarkedPairsUnscoped()
+    {
+        foreach (var state in new[] { WhatsAppBurstMarkState.Gone, WhatsAppBurstMarkState.Marked })
+        {
+            var onlyCase = Guid.NewGuid();
+            var firstMessageId = Guid.NewGuid();
+            var token = WhatsAppBurstIntake.MemberToken(firstMessageId, 1);
+            var queries = new FakeQueries
+            {
+                Unassociated = [Summary("AB12CDE-01", "AB12CDE")], OriginChannel = IntakeSourceChannel.WhatsApp, Token = token
+            };
+            var candidates = new FakeCandidates
+            {
+                Result = [new(onlyCase, "QDS26002", 0, "AB12CDE", DateTimeOffset.UnixEpoch, Guid.NewGuid())]
+            };
+            var sources = new FakeSources { Source = null };
+            var burst = new FakeBurstStore { State = state };
+
+            var result = await new ImageIntakeCasePairing(
+                    queries, candidates, new FakeMutationStore(), TimeProvider.System, new CommittedWorkPublisherDouble(), queries,
+                    sourceReads: sources, burstStore: burst)
+                .PairAcceptedCaseAsync(onlyCase, CancellationToken.None);
+
+            var asked = Assert.Single(burst.Asked);
+            Assert.Equal(firstMessageId, asked.firstMessageId);
+            Assert.Equal(state, asked.state);
+            Assert.Equal(1, result.Merged);
+            Assert.Equal(onlyCase, Assert.Single(queries.Merges).CaseId);
+        }
     }
 
     [Fact]
@@ -931,6 +979,9 @@ public sealed class ImageIntakeCasePairingTests
 
         public Guid? PendingExternalWorkId { get; set; }
 
+        /// <summary>The member token the origin receipt was submitted under.</summary>
+        public string Token { get; init; } = "token";
+
         public Task<ImageIntakeOperationReplay?> ProbeRegisterReplayAsync(
             RegisterImageIntakeRequest request,
             CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -952,7 +1003,7 @@ public sealed class ImageIntakeCasePairingTests
             var originId = source?.Record.Origin.ReceiptId
                 ?? Unassociated.Single(item => item.Id == request.ImageIntakeId).OriginReceiptId;
             var origin = source?.Record.Origin
-                ?? new(originId, new(OriginChannel, "token"), new string('a', 64), Guid.NewGuid());
+                ?? new(originId, new(OriginChannel, Token), new string('a', 64), Guid.NewGuid());
             var updated = new ImageIntakeRecord(request.ImageIntakeId,
                 origin,
                 "AB12CDE", "AB12CDE-01", ImageInitiatedCaseState.MergedIntoInstructionCase,
@@ -969,7 +1020,7 @@ public sealed class ImageIntakeCasePairingTests
             var summary = Unassociated.Single(item => item.Id == request.ImageIntakeId);
             return Task.FromResult(new ImageIntakeRecord(
                 summary.Id,
-                new(summary.OriginReceiptId, new(OriginChannel, "token"), new string('a', 64), Guid.NewGuid()),
+                new(summary.OriginReceiptId, new(OriginChannel, Token), new string('a', 64), Guid.NewGuid()),
                 summary.NormalizedVehicleRegistration,
                 summary.ImageIntakeReference,
                 summary.State,
@@ -1034,7 +1085,7 @@ public sealed class ImageIntakeCasePairingTests
             var summary = Unassociated.SingleOrDefault(item => item.OriginReceiptId == intakeReceiptId);
             return summary is null ? null : new ImageIntakeDetail(
                 new(summary.Id, new(intakeReceiptId,
-                    new(OriginChannel, "token"), new string('a', 64), Guid.NewGuid()),
+                    new(OriginChannel, Token), new string('a', 64), Guid.NewGuid()),
                     summary.NormalizedVehicleRegistration, summary.ImageIntakeReference,
                     summary.State, PrincipalId: summary.PrincipalId),
                 summary.RegisteredAtUtc, summary.AssociatedCaseId, summary.AssociatedCaseReference);
@@ -1049,7 +1100,7 @@ public sealed class ImageIntakeCasePairingTests
                 ?? summary?.AssociatedCaseId;
             return Task.FromResult<IntakeReceipt?>(new(
                 id, "retained.png", "image/png", 1, new string('a', 64),
-                new(OriginChannel, "token"), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+                new(OriginChannel, Token), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
                 IntakeDecision.ImageIntakeRegistered, "Registered", [], [], null, [], null, null,
                 false, "retained", "1", null, null,
                 ManualLinkedCaseId: caseId,
@@ -1069,6 +1120,30 @@ public sealed class ImageIntakeCasePairingTests
             string normalizedVehicleRegistration,
             CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<ImageIntakeSummary>>([]);
+    }
+
+    private sealed class FakeBurstStore : IWhatsAppBurstStore
+    {
+        public WhatsAppBurstMarkState State { get; init; }
+
+        public List<(Guid firstMessageId, WhatsAppBurstMarkState state)> Asked { get; } = [];
+
+        public Task<WhatsAppBurstMarkState> MarkStateAsync(Guid firstMessageId, CancellationToken cancellationToken)
+        {
+            Asked.Add((firstMessageId, State));
+            return Task.FromResult(State);
+        }
+
+        public Task<IReadOnlyList<WhatsAppBurst>> ListSettledAsync(
+            DateTimeOffset nowUtc, int maximumBursts, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task MarkSubmittedAsync(
+            IReadOnlyList<WhatsAppBurstMember> members, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<int> LinkReceiptsAsync(int maximum, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FakeSources : IImageIntakeSourceReads
