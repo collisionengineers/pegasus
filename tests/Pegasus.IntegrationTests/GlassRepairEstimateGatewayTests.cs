@@ -3841,13 +3841,15 @@ public sealed partial class GlassRepairEstimateGatewayTests
         public async Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
         {
+            var caseId = request.CaseId
+                ?? throw new InvalidOperationException("The custody double requires a Case id.");
             if (Failure is not null) { throw Failure; }
             using var buffer = new MemoryStream();
             await request.Content.CopyToAsync(buffer, cancellationToken);
             var normalizedSha = request.Sha256.Trim().ToLowerInvariant();
             var mediaType = request.MediaType.Trim();
             var fileName = Path.GetFileName(request.FileName);
-            if (byOperationKey.TryGetValue((request.CaseId, request.OperationKey), out var prior))
+            if (byOperationKey.TryGetValue((caseId, request.OperationKey), out var prior))
             {
                 if (!string.Equals(prior.Request.OccurrenceIdentity, request.OccurrenceIdentity, StringComparison.Ordinal)
                     || !string.Equals(prior.Request.FileName, fileName, StringComparison.Ordinal)
@@ -3881,7 +3883,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             var kind = request.OccurrenceIdentity[(request.OccurrenceIdentity.LastIndexOf(':') + 1)..];
             identities[kind] = identity;
             byOccurrenceId[identity.Item3] = retention;
-            byOperationKey[(request.CaseId, request.OperationKey)] = (retention, result);
+            byOperationKey[(caseId, request.OperationKey)] = (retention, result);
             return result;
         }
 
