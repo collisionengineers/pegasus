@@ -127,7 +127,9 @@ public sealed partial class OrganizationAdministrationWebTests
             ["InvoiceVatNumber"] = "GB 987 6543 21",
             ["InvoicePaymentTerms"] = "30 days",
             ["AuditReportNameFirst"] = "{REG}_{CASE REF}_AUDIT",
-            ["AuditReportNameInitial"] = "{REG}_{CASE REF}_INITIAL"
+            ["AuditReportNameInitial"] = "{REG}_{CASE REF}_INITIAL",
+            ["SecondAuditReportNameFirst"] = "{REG}_{CASE REF}_SECOND",
+            ["SecondAuditReportNameResend"] = "{REG}_{CASE REF}_SECOND."
         };
         // The Audit workflow and the Principal's own invoice are chosen here,
         // with the two values the invoice prints;
@@ -173,6 +175,26 @@ public sealed partial class OrganizationAdministrationWebTests
                 < reportSettingsHtml.IndexOf("id=\"report-name-audit-initial\"", StringComparison.Ordinal),
             "Initial follows Re-send.");
         Assert.DoesNotContain("report-name-inspection-initial", reportSettingsHtml, StringComparison.Ordinal);
+        // The second Audit's report names its First send and Re-send, after the
+        // Audit's group, with the same tokens and no Initial box (#2567).
+        Assert.Contains(
+            ">Second Audit report name</legend>",
+            reportSettingsHtml,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            ">First send</label><input id=\"report-name-second-audit-first\" name=\"SecondAuditReportNameFirst\"",
+            reportSettingsHtml,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            ">Re-send</label><input id=\"report-name-second-audit-resend\" name=\"SecondAuditReportNameResend\"",
+            reportSettingsHtml,
+            StringComparison.Ordinal);
+        Assert.Contains("data-insert-placeholder=\"{CASE REF}\" data-insert-target=\"report-name-second-audit-first report-name-second-audit-resend\"", reportSettingsHtml, StringComparison.Ordinal);
+        Assert.True(
+            reportSettingsHtml.IndexOf("id=\"report-name-audit-initial\"", StringComparison.Ordinal)
+                < reportSettingsHtml.IndexOf("id=\"report-name-second-audit-first\"", StringComparison.Ordinal),
+            "The Second Audit group follows the Audit group.");
+        Assert.DoesNotContain("report-name-second-audit-initial", reportSettingsHtml, StringComparison.Ordinal);
         using var reportSettingsPost = await client.PostAsync(
             $"{reportSettingsPath}?handler=UpdateReportSettings",
             new FormUrlEncodedContent(reportSettingsForm));
@@ -202,6 +224,13 @@ public sealed partial class OrganizationAdministrationWebTests
             "name=\"AuditReportNameInitial\" value=\"{REG}_{CASE REF}_INITIAL\"",
             await EditContactAsync(client, reportSettingsPath, "report-generation"),
             StringComparison.Ordinal);
+        Assert.Equal(
+            "{REG}_{CASE REF}_SECOND|{REG}_{CASE REF}_SECOND.",
+            await (await factory.DatabaseAsync).ScalarAsync<string>(
+                $"SELECT SecondAuditReportNameFirst + '|' + SecondAuditReportNameResend FROM Principals WHERE Id = '{principalId:D}';"));
+        var savedSecondAuditHtml = await EditContactAsync(client, reportSettingsPath, "report-generation");
+        Assert.Contains("name=\"SecondAuditReportNameFirst\" value=\"{REG}_{CASE REF}_SECOND\"", savedSecondAuditHtml, StringComparison.Ordinal);
+        Assert.Contains("name=\"SecondAuditReportNameResend\" value=\"{REG}_{CASE REF}_SECOND.\"", savedSecondAuditHtml, StringComparison.Ordinal);
         Assert.Equal(
             "GB 123 4567 89",
             await (await factory.DatabaseAsync).ScalarAsync<string>(
@@ -239,6 +268,23 @@ public sealed partial class OrganizationAdministrationWebTests
         var refusedBody = WebUtility.HtmlDecode(await refusedPost.Content.ReadAsStringAsync());
         Assert.Contains("Inspection report name: use only {REG}, {CASE REF} and {OUTCOME}.", refusedBody, StringComparison.Ordinal);
         Assert.Contains("value=\"{VRM} Initial\"", refusedBody, StringComparison.Ordinal);
+
+        // A Second Audit name is refused naming its own report.
+        var secondRefusedHtml = await EditContactAsync(client, reportSettingsPath, "report-generation");
+        using var secondRefusedPost = await client.PostAsync(
+            $"{reportSettingsPath}?handler=UpdateReportSettings",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = InputValue(secondRefusedHtml, "__RequestVerificationToken"),
+                ["ReportSettingsOperationKey"] = InputValue(secondRefusedHtml, "ReportSettingsOperationKey"),
+                ["PrincipalExpectedVersion"] = InputValue(secondRefusedHtml, "PrincipalExpectedVersion"),
+                ["ExpectedVersion"] = InputValue(secondRefusedHtml, "ExpectedVersion"),
+                ["SecondAuditReportNameResend"] = "{VRM} second"
+            }));
+        Assert.Equal(HttpStatusCode.OK, secondRefusedPost.StatusCode);
+        var secondRefusedBody = WebUtility.HtmlDecode(await secondRefusedPost.Content.ReadAsStringAsync());
+        Assert.Contains("Second Audit report name: use only {REG}, {CASE REF} and {OUTCOME}.", secondRefusedBody, StringComparison.Ordinal);
+        Assert.Contains("value=\"{VRM} second\"", secondRefusedBody, StringComparison.Ordinal);
 
         await AssertCredentialControlsAsync(factory, client, principalId, reportSettingsPath);
 

@@ -464,6 +464,65 @@ public sealed class CaseReportDeliveryNamingTests
             expected,
             CaseReportDeliveryNaming.ReportName("QDOS26001", "PK12TMZ", "Repairable", 0, PchNames.For(caseType, workKind, 0)));
 
+    /// <summary>
+    /// A standalone Audit's second Audit report (its ap. report) takes the
+    /// Second Audit names, its First send before the work was sent and its
+    /// Re-send after; the first Audit's report keeps the Audit names (#2567).
+    /// </summary>
+    [Fact]
+    public void ASecondAuditsReportTakesTheSecondAuditNames()
+    {
+        var names = PchNames with { SecondAuditFirst = "{REG}_{CASE REF}_SECOND", SecondAuditResend = "{REG}_{CASE REF}_SECOND." };
+
+        Assert.Equal("{REG}_{CASE REF}_SECOND", names.For(CaseType.Audit, CaseWorkKind.Audit, 0));
+        Assert.Equal("{REG}_{CASE REF}_SECOND.", names.For(CaseType.Audit, CaseWorkKind.Audit, 2));
+        Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.Audit, CaseWorkKind.Primary, 0));
+        // An Inspection + Audit Case's Audit is no second Audit.
+        Assert.Equal("{REG}_{CASE REF}_AUDIT", names.For(CaseType.InspectionAndAudit, CaseWorkKind.Audit, 0));
+        Assert.Equal(
+            "AB12CDE_ap.QDOS26101-p_SECOND",
+            CaseReportDeliveryNaming.ReportName(
+                "ap.QDOS26101-p", "AB12CDE", "Total loss", 0, names.For(CaseType.Audit, CaseWorkKind.Audit, 0)));
+    }
+
+    /// <summary>
+    /// With no Second Audit names, a second Audit's report takes the
+    /// standard name, even when the Audit names are set: it never takes them.
+    /// </summary>
+    [Fact]
+    public void ASecondAuditWithoutItsNamesTakesTheStandardName()
+    {
+        var names = PchNames with { AuditResend = "{REG}_{CASE REF}_AUDIT." };
+
+        Assert.Null(names.For(CaseType.Audit, CaseWorkKind.Audit, 0));
+        Assert.Null(names.For(CaseType.Audit, CaseWorkKind.Audit, 1));
+        Assert.Equal(
+            "ap.QDOS26101-p AB12CDE Total loss report.",
+            CaseReportDeliveryNaming.ReportName(
+                "ap.QDOS26101-p", "AB12CDE", "Total loss", 1, names.For(CaseType.Audit, CaseWorkKind.Audit, 1)));
+    }
+
+    /// <summary>
+    /// PCH's Audit names are empty, so its a. report keeps the standard name;
+    /// its ap. report takes a Second Audit name once one is set, as any
+    /// Principal's does (operator, 8 December 2026).
+    /// </summary>
+    [Fact]
+    public void PchsSecondAuditTakesASetNameWhileItsFirstAuditKeepsTheStandardName()
+    {
+        var pch = new PrincipalReportNames(
+            "{REG} Initial", "{REG} Supplementary", null, null, SecondAuditFirst: "{REG}_{CASE REF}_SECOND");
+
+        Assert.Equal(
+            "a.PCH26118-p AB12CDE Repairable report",
+            CaseReportDeliveryNaming.ReportName(
+                "a.PCH26118-p", "AB12CDE", "Repairable", 0, pch.For(CaseType.Audit, CaseWorkKind.Primary, 0)));
+        Assert.Equal(
+            "AB12CDE_ap.PCH26118-p_SECOND",
+            CaseReportDeliveryNaming.ReportName(
+                "ap.PCH26118-p", "AB12CDE", "Repairable", 0, pch.For(CaseType.Audit, CaseWorkKind.Audit, 0)));
+    }
+
     [Fact]
     public void ANameFillsTheReferenceRegistrationAndOutcomeInAnyCaseAndClosesUpAMissingOne()
     {
