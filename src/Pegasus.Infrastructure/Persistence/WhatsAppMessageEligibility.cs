@@ -1,4 +1,3 @@
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -35,16 +34,8 @@ internal static class WhatsAppMessageEligibility
         }
 
         var ids = messageIds.Distinct().ToArray();
-        var parameters = new SqlParameter[ids.Length];
-        for (var index = 0; index < ids.Length; index++)
-        {
-            parameters[index] = new SqlParameter($"p{index}", ids[index]);
-        }
-
-        var placeholders = string.Join(", ", ids.Select((_, index) => $"@p{index}"));
-        var query = context.Set<RetainedWhatsAppMessageEntity>().FromSqlRaw(
-            $"SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] IN ({placeholders})",
-            parameters);
+        var query = context.Set<RetainedWhatsAppMessageEntity>().FromSql(
+            $"SELECT * FROM [RetainedWhatsAppMessages] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] IN ({ids})");
         if (!track)
         {
             query = query.AsNoTracking();
