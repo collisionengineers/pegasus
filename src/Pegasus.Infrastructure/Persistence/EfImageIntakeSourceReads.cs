@@ -8,10 +8,11 @@ namespace Pegasus.Infrastructure.Persistence;
 /// The Image Source of a record's photographs: the chat its messages came
 /// from, who sent them, and the chat's confirmed contacts with the active
 /// Principals behind them. The messages are found by the member token each
-/// keeps, which the burst settle step writes as soon as the burst is
-/// submitted, so the read answers before the message's receipt link is
-/// written. Nothing is stored: a chat linked again later changes what an old
-/// record shows.
+/// keeps as its mark or, for a burst published but not yet marked, through the
+/// first message the token names (<see cref="EfImageSourceResolution"/>), so
+/// the read answers before the message's receipt link is written and whatever
+/// the running sweep has done. Nothing is stored: a chat linked again later
+/// changes what an old record shows.
 /// </summary>
 internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContext> contextFactory)
     : IImageIntakeSourceReads
@@ -33,28 +34,16 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // A burst is one sender's messages in one chat, so one message of it
-        // names the chat for them all.
-        var chatId = await context.Set<RetainedWhatsAppMessageEntity>()
-            .AsNoTracking()
-            .Where(message => message.MediaBurstKey != null && tokens.Contains(message.MediaBurstKey))
-            .OrderBy(message => message.TimestampUtc)
-            .ThenBy(message => message.Id)
-            .Select(message => (Guid?)message.ChatId)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (chatId is null)
+        // names the chat for them all. The token names its messages through their
+        // mark or, for a burst published but not yet marked, through the first
+        // message it names by its id (EfImageSourceResolution).
+        var resolved = await EfImageSourceResolution.ResolveAsync(context, tokens, cancellationToken);
+        if (resolved.Count == 0)
         {
             return null;
         }
 
-        var sent = await context.Set<RetainedWhatsAppMessageEntity>()
-            .AsNoTracking()
-            .Where(message => message.ChatId == chatId
-                && message.MediaBurstKey != null
-                && tokens.Contains(message.MediaBurstKey)
-                && !message.FromMe
-                && !message.IsCollisionEngineersSender)
-            .Select(message => new { message.SenderDisplayName, message.SenderPhoneNormalized })
-            .ToListAsync(cancellationToken);
+        var chatId = resolved[0].ChatId;
         var chatName = await context.Set<WhatsAppChatEntity>()
             .AsNoTracking()
             .Where(chat => chat.Id == chatId)
@@ -67,7 +56,9 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
                 select new { organization.Id, organization.Name, organization.Role })
             .ToListAsync(cancellationToken);
         var organizationIds = contacts.Select(contact => contact.Id).Distinct().ToArray();
-        var senders = Senders(sent.Select(row => (row.SenderDisplayName, row.SenderPhoneNormalized)));
+        var senders = Senders(resolved
+            .Where(message => !message.FromMe && !message.IsCollisionEngineersSender)
+            .Select(message => (message.SenderDisplayName, message.SenderPhoneNormalized)));
         if (organizationIds.Length == 0)
         {
             return new ImageIntakeSource(chatName, senders, []);

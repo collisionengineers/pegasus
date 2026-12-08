@@ -1977,17 +1977,18 @@ public sealed class ImageIntakePersistenceTests
     }
 
     /// <summary>
-    /// A WhatsApp record whose burst is published but not yet marked waits on
-    /// the pairing pass: its chat cannot be read, so nothing is paired and no
-    /// Principal is recorded, and a chat confirmed to one Principal cannot
-    /// merge into another Principal's Case in that interval. Once the mark is
-    /// there the timer still reaches the record although two Principals' Cases
-    /// now share its plate, the pass records the chat's Principal and merges
-    /// within it; a record from an identified chat with no confirmed contact
-    /// pairs unscoped, as before.
+    /// A WhatsApp record whose burst is published but its messages not yet
+    /// marked still reads its chat: the chat is resolved through the first
+    /// message the receipt's token names, kept and unrevoked, whether or not
+    /// the running sweep has marked it or still collects the chat's files. So
+    /// a chat confirmed to one Principal is recorded before any candidate is
+    /// counted, and with only another Principal's Case carrying the plate
+    /// nothing merges; once the Principal's own Case exists the record merges
+    /// there, never into the other. A record from an identified chat with no
+    /// confirmed contact pairs unscoped, as before.
     /// </summary>
     [Fact]
-    public async Task AWhatsAppRecordWaitsForItsBurstsMarkThenRecordsTheChatsPrincipalAndMergesWithinIt()
+    public async Task ARecordFromAPublishedBurstRecordsTheChatsPrincipalAndMergesWithinIt()
     {
         const string principalChat = "447700900131@s.whatsapp.net";
         const string unlinkedChat = "120363043077428499@g.us";
@@ -2006,8 +2007,9 @@ public sealed class ImageIntakePersistenceTests
         await RegisterAsync(services, unlinkedReceipt, "CD62EFG", "whatsapp-unlinked-image");
         var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
 
-        // The bursts are published: each chat holds its message, kept, unrevoked and
-        // not yet marked with the token the receipt names it by.
+        // The bursts are published: each chat holds its first message, kept and
+        // unrevoked, and the sweep has not marked either; the first chat no longer
+        // collects files, so it never will.
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
             new(
                 Guid.NewGuid(), false, at,
@@ -2025,6 +2027,7 @@ public sealed class ImageIntakePersistenceTests
             CancellationToken.None);
         string token;
         string unlinkedToken;
+        Guid principalChatId;
         await using (var context = await contextFactory.CreateDbContextAsync())
         {
             var firstMessageId = await context.Set<RetainedWhatsAppMessageEntity>()
@@ -2045,6 +2048,12 @@ public sealed class ImageIntakePersistenceTests
                 $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE OriginReceiptId = {imageReceipt}");
             await context.Database.ExecuteSqlAsync(
                 $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {unlinkedToken} WHERE OriginReceiptId = {unlinkedReceipt}");
+            principalChatId = await context.Set<WhatsAppChatEntity>()
+                .Where(chat => chat.ChatJid == principalChat)
+                .Select(chat => chat.Id)
+                .SingleAsync();
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE WhatsAppChats SET AutoIngestImagesOverride = 0 WHERE Id = {principalChatId}");
         }
 
         // So far only another Principal's Case carries each plate.
@@ -2052,63 +2061,171 @@ public sealed class ImageIntakePersistenceTests
             services, otherPrincipalOrigin, "IMG26051", nameof(CaseLifecycleState.Review), "AB12CDE", CreatedAfterRegistration);
         var unlinkedChatCase = await SeedCaseAsync(
             services, unlinkedOrigin, "IMG26053", nameof(CaseLifecycleState.Review), "CD62EFG", CreatedAfterRegistration);
-        var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
-        var store = services.GetRequiredService<IImageIntakeStore>();
 
-        Assert.Equal(new ImageIntakePairingResult(2, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
-        var waiting = (await store.GetByOriginReceiptAsync(imageReceipt, CancellationToken.None))!;
-        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, waiting.State);
-        Assert.Null(waiting.Record.PrincipalId);
-        Assert.Null(waiting.AssociatedCaseId);
-
-        // Marked: the first chat is confirmed to a Principal, which now has a Case
-        // of its own for the plate, so two Principals' Cases share it.
+        // The first chat is confirmed to a Principal of its own, whose Case does
+        // not carry the plate yet.
         var principalsCase = await SeedCaseAsync(
-            services, principalOrigin, "IMG26052", nameof(CaseLifecycleState.Review), "AB12CDE", CreatedAfterRegistration);
+            services, principalOrigin, "IMG26052", nameof(CaseLifecycleState.Review), "ZZ99ZZZ", CreatedAfterRegistration);
         Guid principalId;
         Guid organizationId;
         await using (var context = await contextFactory.CreateDbContextAsync())
         {
             principalId = await context.Cases.Where(item => item.Id == principalsCase).Select(item => item.PrincipalId).SingleAsync();
             organizationId = await context.Principals.Where(item => item.Id == principalId).Select(item => item.OrganizationId).SingleAsync();
-            await context.Database.ExecuteSqlAsync(
-                "UPDATE RetainedWhatsAppMessages SET MediaBurstKey = ProviderMessageId WHERE ProviderMessageId IN (N'm-principal', N'm-unlinked')");
-            var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(item => item.ChatJid == principalChat);
             context.Add(new WhatsAppChatContactLinkEntity
             {
-                Id = Guid.NewGuid(), ChatId = chat.Id, OrganizationId = organizationId,
+                Id = Guid.NewGuid(), ChatId = principalChatId, OrganizationId = organizationId,
                 State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
                 CreatedAtUtc = at, OperationKey = "whatsapp-token-" + imageReceipt.ToString("N"), Version = 1
             });
             await context.SaveChangesAsync();
         }
 
-        // The timer still lists the record within its window: with no stored Principal
-        // its unscoped match is a tie, and the chat's Principal is what settles it.
-        Assert.Contains(
-            await store.ListPendingPairingAsync(10, null, CancellationToken.None),
-            pending => pending.Id == waiting.Record.Id);
-        Assert.Equal(new ImageIntakePairingResult(2, 2, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
-        var merged = (await store.GetAsync(waiting.Record.Id, CancellationToken.None))!;
-        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
-        Assert.Equal(principalsCase, merged.MergedIntoCaseId);
-        Assert.NotEqual(otherPrincipalsCase, merged.MergedIntoCaseId);
-        Assert.Equal(principalId, merged.Record.PrincipalId);
+        var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+
+        // Only the other Principal's Case carries the plate: the chat's Principal is
+        // recorded first, and the unscoped match into it is refused.
+        Assert.Equal(new ImageIntakePairingResult(2, 1, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
+        var recorded = (await store.GetByOriginReceiptAsync(imageReceipt, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, recorded.State);
+        Assert.Equal(principalId, recorded.Record.PrincipalId);
+        Assert.Null(recorded.MergedIntoCaseId);
         var unscoped = (await store.GetByOriginReceiptAsync(unlinkedReceipt, CancellationToken.None))!;
         Assert.Equal(unlinkedChatCase, unscoped.MergedIntoCaseId);
         Assert.Null(unscoped.Record.PrincipalId);
+
+        // The Principal's own Case now carries the plate: the record merges there,
+        // and the timer lists it although two Principals' Cases share the plate.
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            await context.Database.ExecuteSqlAsync(
+                $"UPDATE CaseMatchIndex SET NormalizedVrm = N'AB12CDE' WHERE CaseId = {principalsCase}");
+        }
+
+        Assert.Contains(
+            await store.ListPendingPairingAsync(10, null, CancellationToken.None),
+            pending => pending.Id == recorded.Record.Id);
+        Assert.Equal(new ImageIntakePairingResult(1, 1, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
+        var merged = (await store.GetAsync(recorded.Record.Id, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.MergedIntoInstructionCase, merged.State);
+        Assert.Equal(principalsCase, merged.MergedIntoCaseId);
+        Assert.NotEqual(otherPrincipalsCase, merged.MergedIntoCaseId);
         Assert.Equal(new ImageIntakePairingResult(0, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
     }
 
     /// <summary>
-    /// Beyond the intake escape window of its registration, a WhatsApp record
-    /// whose chat still cannot be read (its burst's message revoked or pruned
-    /// before the mark) stays an unassigned Vehicle images record for staff:
-    /// the timer no longer lists a tie for it, the pass never pairs it without
-    /// its chat's Principal, and nothing merges whatever Case carries its plate.
+    /// The timer lists a tied WhatsApp record only when its chat names a
+    /// Principal to record, so records whose chat cannot settle them never take
+    /// the batch from those a pass can resolve.
     /// </summary>
     [Fact]
-    public async Task ARecordWhoseChatCannotBeReadBeyondTheEscapeWindowStaysUnassigned()
+    public async Task ATiedRecordIsListedByTheTimerOnlyWhenItsChatNamesAPrincipal()
+    {
+        const string principalChat = "447700900151@s.whatsapp.net";
+        const string strangerChat = "447700900152@s.whatsapp.net";
+        var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var principaledReceipt = await UploadImageAsync(factory, client);
+        var strangerReceipt = await UploadImageAsync(factory, client);
+        var otherOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-71");
+        var principalOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-72");
+        var strangerAOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-73");
+        var strangerBOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-74");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, principaledReceipt, "IJ34KLM", "whatsapp-tie-principaled");
+        await RegisterAsync(services, strangerReceipt, "MN56PQR", "whatsapp-tie-stranger");
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
+            new(
+                Guid.NewGuid(), false, at,
+                new WhatsAppHealthInput("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, at, 1),
+                null,
+                [
+                    new WhatsAppChatInput(principalChat, "A garage", false, null, null, null, null, null, false, at, 0, 0, null, false, false),
+                    new WhatsAppChatInput(strangerChat, "Another garage", false, null, null, null, null, null, false, at, 0, 0, null, false, false)
+                ],
+                null,
+                [Message("m-principaled", principalChat, at, "Sam"), Message("m-stranger", strangerChat, at, "Pat")],
+                null, null, null),
+            WhatsAppOwnNumbers.None,
+            at,
+            CancellationToken.None);
+        string principaledToken;
+        string strangerToken;
+        Guid principalChatId;
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var firstIds = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(message => message.ProviderMessageId == "m-principaled" || message.ProviderMessageId == "m-stranger")
+                .ToDictionaryAsync(message => message.ProviderMessageId!, message => message.Id, cancellationToken: CancellationToken.None);
+            principaledToken = WhatsAppBurstIntake.GroupToken(firstIds["m-principaled"]);
+            strangerToken = WhatsAppBurstIntake.GroupToken(firstIds["m-stranger"]);
+            foreach (var (receiptId, receiptToken) in new[] { (principaledReceipt, principaledToken), (strangerReceipt, strangerToken) })
+            {
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {receiptToken} WHERE Id = {receiptId}");
+                await context.Database.ExecuteSqlAsync(
+                    $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {receiptToken} WHERE OriginReceiptId = {receiptId}");
+            }
+
+            principalChatId = await context.Set<WhatsAppChatEntity>()
+                .Where(chat => chat.ChatJid == principalChat)
+                .Select(chat => chat.Id)
+                .SingleAsync();
+        }
+
+        // Two Principals' Cases share each plate; only the first record's chat is
+        // confirmed to a Principal, and that Principal owns one of its plate's Cases.
+        await SeedCaseAsync(services, otherOrigin, "IMG26071", nameof(CaseLifecycleState.Review), "IJ34KLM", CreatedAfterRegistration);
+        var principalsCase = await SeedCaseAsync(
+            services, principalOrigin, "IMG26072", nameof(CaseLifecycleState.Review), "IJ34KLM", CreatedAfterRegistration);
+        await SeedCaseAsync(services, strangerAOrigin, "IMG26073", nameof(CaseLifecycleState.Review), "MN56PQR", CreatedAfterRegistration);
+        await SeedCaseAsync(services, strangerBOrigin, "IMG26074", nameof(CaseLifecycleState.Review), "MN56PQR", CreatedAfterRegistration);
+        Guid principalId;
+        Guid organizationId;
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            principalId = await context.Cases.Where(item => item.Id == principalsCase).Select(item => item.PrincipalId).SingleAsync();
+            organizationId = await context.Principals.Where(item => item.Id == principalId).Select(item => item.OrganizationId).SingleAsync();
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(), ChatId = principalChatId, OrganizationId = organizationId,
+                State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
+                CreatedAtUtc = at, OperationKey = "whatsapp-tie-" + principaledReceipt.ToString("N"), Version = 1
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var principaled = (await store.GetByOriginReceiptAsync(principaledReceipt, CancellationToken.None))!;
+        var stranger = (await store.GetByOriginReceiptAsync(strangerReceipt, CancellationToken.None))!;
+
+        var listed = await store.ListPendingPairingAsync(10, null, CancellationToken.None);
+        Assert.Contains(listed, pending => pending.Id == principaled.Record.Id);
+        Assert.DoesNotContain(listed, pending => pending.Id == stranger.Record.Id);
+
+        Assert.Equal(new ImageIntakePairingResult(1, 1, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
+        var merged = (await store.GetAsync(principaled.Record.Id, CancellationToken.None))!;
+        Assert.Equal(principalsCase, merged.MergedIntoCaseId);
+        Assert.Equal(principalId, merged.Record.PrincipalId);
+        var waiting = (await store.GetByOriginReceiptAsync(strangerReceipt, CancellationToken.None))!;
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, waiting.State);
+        Assert.Null(waiting.Record.PrincipalId);
+        Assert.Null(waiting.MergedIntoCaseId);
+    }
+
+    /// <summary>
+    /// When the first message the receipt's token names is gone or revoked, the
+    /// chat cannot be read, and the record pairs as an unlinked chat would:
+    /// unscoped into the only Case carrying its plate.
+    /// </summary>
+    [Fact]
+    public async Task ARecordWhoseBurstCannotBeReadPairsAsAnUnlinkedChatWould()
     {
         const string chat = "447700900141@s.whatsapp.net";
         var at = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
@@ -2119,11 +2236,10 @@ public sealed class ImageIntakePersistenceTests
         var prunedReceipt = await UploadImageAsync(factory, client);
         var revokedOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-61");
         var prunedOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-62");
-        var prunedOtherOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-63");
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         await RegisterAsync(services, revokedReceipt, "EF71LMN", "whatsapp-revoked-image");
-        await RegisterAsync(services, prunedReceipt, "GH82OPQ", "whatsapp-pruned-image");
+        await RegisterAsync(services, prunedReceipt, "GH82OPQ", "whatsapp-gone-image");
         var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await services.GetRequiredService<IWhatsAppStore>().ApplyBatchAsync(
             new(
@@ -2150,48 +2266,555 @@ public sealed class ImageIntakePersistenceTests
             prunedToken = WhatsAppBurstIntake.GroupToken(Guid.NewGuid());
             await context.Database.ExecuteSqlAsync(
                 $"UPDATE RetainedWhatsAppMessages SET RevokedAtUtc = {at.AddMinutes(1)} WHERE Id = {revokedMessageId}");
-            foreach (var (receiptId, token) in new[] { (revokedReceipt, revokedToken), (prunedReceipt, prunedToken) })
+            foreach (var (receiptId, receiptToken) in new[] { (revokedReceipt, revokedToken), (prunedReceipt, prunedToken) })
             {
                 await context.Database.ExecuteSqlAsync(
-                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE Id = {receiptId}");
+                    $"UPDATE IntakeReceipts SET SourceChannel = N'whatsapp', ExternalReceiptToken = {receiptToken} WHERE Id = {receiptId}");
                 await context.Database.ExecuteSqlAsync(
-                    $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {token} WHERE OriginReceiptId = {receiptId}");
+                    $"UPDATE ImageIntakes SET SourceChannel = N'whatsapp', ExternalReceiptToken = {receiptToken} WHERE OriginReceiptId = {receiptId}");
             }
-
-            // Both registrations are three hours old on the store's clock: the
-            // two-hour window has closed.
-            await context.Database.ExecuteSqlAsync(
-                $"UPDATE ImageIntakes SET CreatedAtUtc = DATEADD(hour, -3, SYSUTCDATETIME()) WHERE OriginReceiptId IN ({revokedReceipt}, {prunedReceipt})");
         }
 
-        // Another Principal's Case carries the revoked record's plate alone (the
-        // timer lists it, and the pass defers it); two Principals' Cases share
-        // the pruned record's plate (a tie, not listed beyond the window).
-        await SeedCaseAsync(
+        // Another Principal's Case carries each plate alone: the chat is confirmed
+        // to that other Principal for the revoked record only to show it makes no
+        // difference; neither record can read a chat, so both pair unscoped.
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var chatId = await context.Set<WhatsAppChatEntity>().Where(item => item.ChatJid == chat).Select(item => item.Id).SingleAsync();
+            var qdos = await SeededPrincipals.QdosAsync(context);
+            context.Add(new WhatsAppChatContactLinkEntity
+            {
+                Id = Guid.NewGuid(), ChatId = chatId, OrganizationId = qdos.OrganizationId,
+                State = WhatsAppLinkStates.Confirmed, EvidenceKind = WhatsAppLinkEvidence.Staff,
+                CreatedAtUtc = at, OperationKey = "whatsapp-revoked-" + revokedReceipt.ToString("N"), Version = 1
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var revokedCase = await SeedCaseAsync(
             services, revokedOrigin, "IMG26061", nameof(CaseLifecycleState.Review), "EF71LMN", CreatedAfterRegistration);
-        await SeedCaseAsync(
+        var prunedCase = await SeedCaseAsync(
             services, prunedOrigin, "IMG26062", nameof(CaseLifecycleState.Review), "GH82OPQ", CreatedAfterRegistration);
-        await SeedCaseAsync(
-            services, prunedOtherOrigin, "IMG26063", nameof(CaseLifecycleState.Review), "GH82OPQ", CreatedAfterRegistration);
         var pairing = services.GetRequiredService<IImageIntakeCasePairing>();
         var store = services.GetRequiredService<IImageIntakeStore>();
 
+        Assert.Equal(new ImageIntakePairingResult(2, 2, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
         var revoked = (await store.GetByOriginReceiptAsync(revokedReceipt, CancellationToken.None))!;
+        Assert.Equal(revokedCase, revoked.MergedIntoCaseId);
+        Assert.Null(revoked.Record.PrincipalId);
         var pruned = (await store.GetByOriginReceiptAsync(prunedReceipt, CancellationToken.None))!;
-        var listed = await store.ListPendingPairingAsync(10, null, CancellationToken.None);
-        Assert.Contains(listed, pending => pending.Id == revoked.Record.Id);
-        Assert.DoesNotContain(listed, pending => pending.Id == pruned.Record.Id);
+        Assert.Equal(prunedCase, pruned.MergedIntoCaseId);
+        Assert.Null(pruned.Record.PrincipalId);
+    }
 
-        Assert.Equal(new ImageIntakePairingResult(1, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
-        Assert.Equal(new ImageIntakePairingResult(1, 0, 0), await pairing.ReconcileAsync(10, CancellationToken.None));
-        foreach (var receipt in new[] { revokedReceipt, prunedReceipt })
-        {
-            var record = (await store.GetByOriginReceiptAsync(receipt, CancellationToken.None))!;
-            Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, record.State);
-            Assert.Null(record.Record.PrincipalId);
-            Assert.Null(record.MergedIntoCaseId);
-            Assert.Null(record.AssociatedCaseId);
-        }
+    /// <summary>
+    /// A corrected registration is recorded in the record's history under the
+    /// same Image reference, and the registration that was first read still
+    /// answers: a replay of the original registration returns the record and
+    /// conflicts with nothing.
+    /// </summary>
+    [Fact]
+    public async Task ACorrectedRegistrationKeepsTheReferenceRecordsItAndStillAnswersTheOriginalReplay()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var receiptId = await UploadImageAsync(factory, client);
+        var actor = StaffActor();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var origin = await services.GetRequiredService<IImageIntakeOriginResolver>()
+            .ResolveOriginAsync(receiptId, CancellationToken.None);
+        var registration = new RegisterImageIntakeRequest(
+            origin!,
+            "XY34ZZZ",
+            actor,
+            "correction-register",
+            "Staff confirmed the registration from the retained image.");
+        var register = services.GetRequiredService<IRegisterImageIntake>();
+        var registered = await register.ExecuteAsync(registration, CancellationToken.None);
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var queries = services.GetRequiredService<IImageIntakeQueries>();
+        var correct = services.GetRequiredService<CorrectImageIntakeRegistration>();
+
+        var corrected = await correct.ExecuteAsync(
+            new(registered.Id, "AB12CDE", actor, registered.LifecycleVersion)
+            {
+                EditLeaseToken = await ClaimImageEditLeaseAsync(
+                    services, registered.Id, registered.LifecycleVersion, actor, "correction-lease-1")
+            },
+            CancellationToken.None);
+
+        Assert.Equal("AB12CDE", corrected.NormalizedVehicleRegistration);
+        Assert.Equal(registered.ImageIntakeReference, corrected.ImageIntakeReference);
+        Assert.Equal(registered.LifecycleVersion + 1, corrected.LifecycleVersion);
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, corrected.State);
+        var entry = Assert.Single(await store.ListHistoryAsync(registered.Id, CancellationToken.None));
+        Assert.Equal("image_intake_registration_corrected", entry.EventType);
+        Assert.Equal("Registration corrected from XY34ZZZ to AB12CDE.", entry.Reason);
+        Assert.Equal(registered.LifecycleVersion, entry.BeforeVersion);
+        Assert.Equal(corrected.LifecycleVersion, entry.AfterVersion);
+        Assert.Equal(actor.SubjectId, entry.Actor.SubjectId);
+        Assert.Equal(
+            registered.Id,
+            Assert.Single(await queries.SearchByRegistrationAsync("AB12CDE", CancellationToken.None)).Id);
+        Assert.Empty(await queries.SearchByRegistrationAsync("XY34ZZZ", CancellationToken.None));
+
+        var replayed = await register.ExecuteAsync(registration, CancellationToken.None);
+        Assert.Equal(registered.Id, replayed.Id);
+        Assert.Equal("AB12CDE", replayed.NormalizedVehicleRegistration);
+        Assert.Single(await store.ListHistoryAsync(registered.Id, CancellationToken.None));
+
+        // The same registration again is a no-op that leaves the version alone.
+        var repeated = await correct.ExecuteAsync(
+            new(registered.Id, "AB12CDE", actor, corrected.LifecycleVersion)
+            {
+                EditLeaseToken = await ClaimImageEditLeaseAsync(
+                    services, registered.Id, corrected.LifecycleVersion, actor, "correction-lease-2")
+            },
+            CancellationToken.None);
+        Assert.Equal(corrected.LifecycleVersion, repeated.LifecycleVersion);
+        Assert.Single(await store.ListHistoryAsync(registered.Id, CancellationToken.None));
+
+        // A stale version, a missing edit scope and an unnormalised value are refused.
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => correct.ExecuteAsync(
+            new(registered.Id, "QR56STU", actor, registered.LifecycleVersion),
+            CancellationToken.None));
+        await Assert.ThrowsAsync<EditScopeExpiredException>(() => correct.ExecuteAsync(
+            new(registered.Id, "QR56STU", actor, corrected.LifecycleVersion),
+            CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => correct.ExecuteAsync(
+            new(registered.Id, "QR-56", actor, corrected.LifecycleVersion),
+            CancellationToken.None));
+        Assert.Equal(
+            "AB12CDE",
+            Assert.IsType<ImageIntakeDetail>(
+                await queries.GetAsync(registered.Id, CancellationToken.None)).Record.NormalizedVehicleRegistration);
+    }
+
+    [Fact]
+    public async Task ARegistrationOfAClosedRecordCannotBeCorrected()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var receiptId = await UploadImageAsync(factory, client);
+        var actor = StaffActor();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, receiptId, "XY34ZZZ", "closed-correction-register");
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var detail = Assert.IsType<ImageIntakeDetail>(await services.GetRequiredService<IImageIntakeQueries>()
+            .GetByOriginReceiptAsync(receiptId, CancellationToken.None));
+        var closed = await store.CloseAsync(
+            new(detail.Record.Id, actor, "closed-correction-close", "Formal instructions will not arrive.",
+                detail.LifecycleVersion)
+            {
+                EditLeaseToken = await ClaimImageEditLeaseAsync(
+                    services, detail.Record.Id, detail.LifecycleVersion, actor, "closed-correction-lease-1")
+            },
+            CancellationToken.None);
+
+        var lease = await ClaimImageEditLeaseAsync(
+            services, detail.Record.Id, closed.LifecycleVersion, actor, "closed-correction-lease-2");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => services
+            .GetRequiredService<CorrectImageIntakeRegistration>().ExecuteAsync(
+                new(detail.Record.Id, "AB12CDE", actor, closed.LifecycleVersion)
+                {
+                    EditLeaseToken = lease
+                },
+                CancellationToken.None));
+        Assert.Equal(
+            "XY34ZZZ",
+            Assert.IsType<ImageIntakeDetail>(
+                await store.GetAsync(detail.Record.Id, CancellationToken.None)).Record.NormalizedVehicleRegistration);
+    }
+
+    /// <summary>
+    /// Pairing runs again on the corrected registration: a record that read a
+    /// Case's plate wrongly joins the Case once staff correct it.
+    /// </summary>
+    [Fact]
+    public async Task ACorrectedRegistrationPairsWithTheCaseItNowMatches()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var receiptId = await UploadImageAsync(factory, client);
+        var caseOrigin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-01");
+        var actor = StaffActor();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, receiptId, "XY34ZZZ", "pairing-correction-register");
+        var caseId = await SeedCaseAsync(services, caseOrigin, "IMG26011",
+            nameof(CaseLifecycleState.Review), "AB12CDE", CreatedAfterRegistration);
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var detail = Assert.IsType<ImageIntakeDetail>(
+            await store.GetByOriginReceiptAsync(receiptId, CancellationToken.None));
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, detail.State);
+        Assert.Null(detail.AssociatedCaseId);
+
+        await services.GetRequiredService<CorrectImageIntakeRegistration>().ExecuteAsync(
+            new(detail.Record.Id, "AB12CDE", actor, detail.LifecycleVersion)
+            {
+                EditLeaseToken = await ClaimImageEditLeaseAsync(
+                    services, detail.Record.Id, detail.LifecycleVersion, actor, "pairing-correction-lease")
+            },
+            CancellationToken.None);
+
+        var paired = Assert.IsType<ImageIntakeDetail>(
+            await store.GetByOriginReceiptAsync(receiptId, CancellationToken.None));
+        Assert.Equal(caseId, paired.AssociatedCaseId);
+    }
+
+    [Fact]
+    public async Task StaffImageIntakeMutationRequiresItsOwnLiveEditScope()
+    {
+        var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            timeProvider: clock,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var receiptId = await UploadImageAsync(factory, client);
+        var principalId = await ImageIntakeTestData.SeedPrincipalAsync(factory.Services, "ALPHA");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, receiptId, "AB12CDE", "edit-scope-registration");
+        var queries = services.GetRequiredService<IImageIntakeQueries>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var leases = services.GetRequiredService<IEditScopeLeases>();
+        var detail = Assert.IsType<ImageIntakeDetail>(
+            await queries.GetByOriginReceiptAsync(receiptId, CancellationToken.None));
+        var owner = StaffActor();
+
+        await Assert.ThrowsAsync<EditScopeExpiredException>(() => store.SetPrincipalAsync(
+            new(detail.Record.Id, principalId, owner, detail.LifecycleVersion),
+            CancellationToken.None));
+
+        var lease = await leases.ClaimAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, owner,
+                "image-intake-scope-owner"),
+            CancellationToken.None);
+        var other = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => leases.ClaimAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, other,
+                "image-intake-scope-other"),
+            CancellationToken.None));
+
+        // A colleague's scope is asked for: taking it over needs an unanswered request, so a
+        // take-over before the request is made, or before its window closes, is refused.
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => leases.ClaimAsync(
+            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, detail.Record.Id,
+                detail.LifecycleVersion, other, "image-intake-scope-early-takeover")
+            {
+                TakeOver = true
+            },
+            CancellationToken.None));
+        var requests = services.GetRequiredService<IEditScopeRequests>();
+        var raised = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, other,
+                "image-intake-scope-takeover"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.Pending, raised.Outcome);
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => leases.ClaimAsync(
+            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, detail.Record.Id,
+                detail.LifecycleVersion, other, "image-intake-scope-takeover")
+            {
+                TakeOver = true
+            },
+            CancellationToken.None));
+        clock.Advance(CaseEditAuthority.RequestAnswerWindow + TimeSpan.FromSeconds(1));
+        var takeover = await leases.ClaimAsync(
+            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, detail.Record.Id,
+                detail.LifecycleVersion, other, "image-intake-scope-takeover")
+            {
+                TakeOver = true
+            },
+            CancellationToken.None);
+        Assert.NotEqual(lease.Token, takeover.Token);
+        Assert.Contains(await store.ListHistoryAsync(detail.Record.Id, CancellationToken.None),
+            entry => entry.EventType == "edit_lease_taken_over");
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => store.SetPrincipalAsync(
+            new(detail.Record.Id, principalId, owner, detail.LifecycleVersion)
+            {
+                EditLeaseToken = lease.Token
+            },
+            CancellationToken.None));
+        var saved = await store.SetPrincipalAsync(
+            new(detail.Record.Id, principalId, other, detail.LifecycleVersion)
+            {
+                EditLeaseToken = takeover.Token
+            },
+            CancellationToken.None);
+        Assert.Equal(principalId, saved.PrincipalId);
+        await Assert.ThrowsAsync<EditScopeExpiredException>(() => store.SetPrincipalAsync(
+            new(detail.Record.Id, null, owner, saved.LifecycleVersion)
+            {
+                EditLeaseToken = lease.Token
+            },
+            CancellationToken.None));
+    }
+
+    /// <summary>
+    /// A member of staff takes over an Image Intake scope the Automation Actor holds, and the
+    /// history line names the Actor as AI, never by its grant id (operator, 15 and 16 October
+    /// 2026).
+    /// </summary>
+    [Fact]
+    public async Task StaffTakeOverOfAnAutomationHeldImageScopeNamesTheAutomationActorInHistory()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var receiptId = await UploadImageAsync(factory, client);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, receiptId, "AB12CDE", "automation-scope-registration");
+        var queries = services.GetRequiredService<IImageIntakeQueries>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var leases = services.GetRequiredService<IEditScopeLeases>();
+        var detail = Assert.IsType<ImageIntakeDetail>(
+            await queries.GetByOriginReceiptAsync(receiptId, CancellationToken.None));
+        var automation = ActionActor.Automation($"grant:{Guid.NewGuid():N}");
+        var staff = StaffActor();
+
+        var held = await leases.ClaimAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, automation,
+                "image-intake-scope-automation"),
+            CancellationToken.None);
+        var taken = await leases.ClaimAsync(
+            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, detail.Record.Id,
+                detail.LifecycleVersion, staff, "image-intake-scope-staff-takeover")
+            {
+                TakeOver = true
+            },
+            CancellationToken.None);
+
+        Assert.NotEqual(held.Token, taken.Token);
+        var history = Assert.Single(
+            await store.ListHistoryAsync(detail.Record.Id, CancellationToken.None),
+            entry => entry.EventType == "edit_lease_taken_over");
+        Assert.Equal(ActorKind.Staff, history.Actor.Kind);
+        Assert.Equal(staff.SubjectId, history.Actor.SubjectId);
+        Assert.Equal("Edit lease taken over from AI.", history.Reason);
+    }
+
+    /// <summary>
+    /// A colleague asks the member of staff holding a Vehicle images record's scope; the holder's
+    /// Accept hands it over under a new token, in the record's history, and the old token is
+    /// refused. A second colleague is refused while the first is being answered.
+    /// </summary>
+    [Fact]
+    public async Task AcceptingARequestHandsTheImageScopeOverAndRecordsIt()
+    {
+        var (factory, services, detail) = await RegisteredRecordAsync("accept-request");
+        using var _ = factory;
+        var leases = services.GetRequiredService<IEditScopeLeases>();
+        var requests = services.GetRequiredService<IEditScopeRequests>();
+        var store = services.GetRequiredService<IImageIntakeStore>();
+        var owner = StaffActor();
+        var asker = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        var third = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+
+        var held = await leases.ClaimAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, owner, "accept-request-owner"),
+            CancellationToken.None);
+        var raised = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, asker, "accept-request-ask"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.Pending, raised.Outcome);
+        var request = Assert.IsType<CaseEditRequestSnapshot>(raised.Request);
+
+        var again = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, asker, "accept-request-ask"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.Pending, again.Outcome);
+        Assert.Equal(request.Id, again.Request!.Id);
+        var refused = await Assert.ThrowsAsync<EditScopeRequestRefusedException>(() => requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, third, "accept-request-third"),
+            CancellationToken.None));
+        Assert.Equal(CaseEditRequestRefusal.AlreadyAsked, refused.Refusal);
+
+        // Only the holder, by their own token, answers.
+        await Assert.ThrowsAnyAsync<Exception>(() => requests.AnswerRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, asker, request.Id,
+                CaseEditRequestAnswer.Accepted, held.Token),
+            CancellationToken.None));
+        await requests.AnswerRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, owner, request.Id,
+                CaseEditRequestAnswer.Accepted, held.Token),
+            CancellationToken.None);
+
+        var handed = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, asker, "accept-request-ask"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.Accepted, handed.Outcome);
+        var lease = Assert.IsType<EditScopeLease>(handed.Lease);
+        Assert.NotEqual(held.Token, lease.Token);
+        Assert.Equal(asker.SubjectId, lease.Holder);
+        var history = Assert.Single(
+            await store.ListHistoryAsync(detail.Record.Id, CancellationToken.None),
+            entry => entry.EventType == "edit_lease_taken_over");
+        Assert.StartsWith("Edit lease handed over to ", history.Reason, StringComparison.Ordinal);
+        Assert.EndsWith(" at their request.", history.Reason, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => leases.HeartbeatAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, owner, held.Token),
+            CancellationToken.None));
+        await leases.HeartbeatAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, asker, lease.Token),
+            CancellationToken.None);
+    }
+
+    /// <summary>
+    /// A declined request ends the matter: the asker gets the refusal on asking again and cannot
+    /// take the scope over, and a request the asker withdrew leaves nothing to take over by.
+    /// </summary>
+    [Fact]
+    public async Task ADeclinedOrWithdrawnRequestNeverLetsTheAskerTakeOver()
+    {
+        var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
+        var (factory, services, detail) = await RegisteredRecordAsync("decline-request", clock);
+        using var _ = factory;
+        var leases = services.GetRequiredService<IEditScopeLeases>();
+        var requests = services.GetRequiredService<IEditScopeRequests>();
+        var owner = StaffActor();
+        var asker = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        var held = await leases.ClaimAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, owner, "decline-request-owner"),
+            CancellationToken.None);
+
+        var raised = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, asker, "decline-request-ask"),
+            CancellationToken.None);
+        await requests.AnswerRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, owner, raised.Request!.Id,
+                CaseEditRequestAnswer.Declined, held.Token),
+            CancellationToken.None);
+        var declined = await Assert.ThrowsAsync<EditScopeRequestRefusedException>(() => requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, asker, "decline-request-ask"),
+            CancellationToken.None));
+        Assert.Equal(CaseEditRequestRefusal.Declined, declined.Refusal);
+        clock.Advance(CaseEditAuthority.RequestAnswerWindow + TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => leases.ClaimAsync(
+            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, detail.Record.Id,
+                detail.LifecycleVersion, asker, "decline-request-takeover")
+            {
+                TakeOver = true
+            },
+            CancellationToken.None));
+
+        // A new ask under a new key is a new request; withdrawing it leaves it unanswerable.
+        var second = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, asker, "withdraw-request-ask"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.Pending, second.Outcome);
+        await requests.AnswerRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, asker, second.Request!.Id,
+                CaseEditRequestAnswer.Withdrawn, LeaseToken: null),
+            CancellationToken.None);
+        clock.Advance(CaseEditAuthority.RequestAnswerWindow + TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => leases.ClaimAsync(
+            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, detail.Record.Id,
+                detail.LifecycleVersion, asker, "withdraw-request-takeover")
+            {
+                TakeOver = true
+            },
+            CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Nobody is asked for a free scope or one the Automation Actor holds: the first is free to
+    /// claim and the second is taken by staff at once. A Triage Case's scope takes no requests.
+    /// </summary>
+    [Fact]
+    public async Task ARequestOnAFreeOrAutomationHeldScopeIsAnsweredWithoutAsking()
+    {
+        var (factory, services, detail) = await RegisteredRecordAsync("free-request");
+        using var _ = factory;
+        var leases = services.GetRequiredService<IEditScopeLeases>();
+        var requests = services.GetRequiredService<IEditScopeRequests>();
+        var staff = StaffActor();
+        var automation = ActionActor.Automation($"grant:{Guid.NewGuid():N}");
+
+        var free = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, staff, "free-request-ask"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.Free, free.Outcome);
+        Assert.Null(free.Request);
+
+        await leases.ClaimAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, automation, "free-request-automation"),
+            CancellationToken.None);
+        var automationHeld = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, staff, "free-request-automation-ask"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.AutomationHeld, automationHeld.Outcome);
+        var taken = await leases.ClaimAsync(
+            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, detail.Record.Id,
+                detail.LifecycleVersion, staff, "free-request-staff-takeover")
+            {
+                TakeOver = true
+            },
+            CancellationToken.None);
+        Assert.Equal(staff.SubjectId, taken.Holder);
+
+        // The Automation Actor asks the member of staff who now holds it, and never forces.
+        var asked = await requests.RaiseRequestAsync(
+            new(EditScopeKind.ImageIntake, detail.Record.Id, detail.LifecycleVersion, automation, "free-request-automation-asks"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.Pending, asked.Outcome);
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => leases.ClaimAsync(
+            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, detail.Record.Id,
+                detail.LifecycleVersion, automation, "free-request-automation-force")
+            {
+                TakeOver = true
+            },
+            CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => requests.RaiseRequestAsync(
+            new(EditScopeKind.Triage, detail.Record.Id, 0, staff, "free-request-triage"),
+            CancellationToken.None));
+    }
+
+    private static async Task<(IntakeWebApplicationFactory Factory, IServiceProvider Services, ImageIntakeDetail Detail)>
+        RegisteredRecordAsync(string key, TimeProvider? clock = null)
+    {
+        var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            timeProvider: clock,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        var client = IntakeWebDriver.CreateClient(factory);
+        var receiptId = await UploadImageAsync(factory, client);
+        var services = factory.Services.CreateAsyncScope().ServiceProvider;
+        await RegisterAsync(services, receiptId, "AB12CDE", $"{key}-registration");
+        var detail = Assert.IsType<ImageIntakeDetail>(
+            await services.GetRequiredService<IImageIntakeQueries>()
+                .GetByOriginReceiptAsync(receiptId, CancellationToken.None));
+        return (factory, services, detail);
+    }
+
+    private static async Task<Guid> UploadImageAsync(
+        IntakeWebApplicationFactory factory,
+        HttpClient client)
+    {
+        var upload = await IntakeWebDriver.UploadAndProcessAsync(
+            factory,
+            client,
+            "vehicle.png",
+            "image/png",
+            Convert.FromBase64String(TinyPngBase64),
+            Guid.NewGuid().ToString("N"));
+        return IntakeWebDriver.ReceiptId(upload);
     }
 
     private static WhatsAppMessageInput Message(string id, string chatJid, DateTimeOffset at, string sender) =>
