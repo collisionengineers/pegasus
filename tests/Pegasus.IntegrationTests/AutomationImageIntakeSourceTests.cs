@@ -79,7 +79,8 @@ public sealed class AutomationImageIntakeSourceTests
             Assert.True(HasSource(detail));
             var source = detail.GetProperty("imageSource");
             Assert.Equal("Oakwood Repairs", source.GetProperty("chatName").GetString());
-            Assert.Equal(["Sam", "Pat"], source.GetProperty("senders").EnumerateArray().Select(item => item.GetString()!).ToArray());
+            // Both members were Pat's; Sam's message is the Vehicle images record's, not this item's.
+            Assert.Equal(["Pat"], source.GetProperty("senders").EnumerateArray().Select(item => item.GetString()!).ToArray());
             Assert.Equal(
                 "QDOS",
                 Assert.Single(source.GetProperty("suggestedPrincipals").EnumerateArray()).GetProperty("code").GetString());
