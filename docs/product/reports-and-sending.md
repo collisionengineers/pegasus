@@ -60,9 +60,15 @@ names and sending rules.
   heading and the two court declarations; the parts-price caveat, fee-note
   paragraph and sign-off still print.
 - Vehicle Details prints the template's eight facts; unprinted facts
-  (transmission, colour, MOT expiry, equity) stale nothing. Every report
-  carries the Desktop Assessment section; "Vehicle located at:" prints the
-  place, or Image Based Assessment.
+  (transmission, colour, MOT expiry, equity) stale nothing. "Vehicle
+  located at:" prints the place, or Image Based Assessment, whether or not
+  the report carries the Desktop Assessment section.
+- **Desktop Assessment** opens page 2, before the wording blocks, while its
+  tick under Report wording is on, and is left out when it is off. A new
+  Case of a Physical address Principal starts with it off; any other Case,
+  including every Case made before 8 December 2026, starts with it on. It
+  is set once, when the Case is made: a later change to the Case's Inspect
+  at or to the Principal's Inspection mode does not move it.
 - Repairs Required lists Repair lines only; Audatex "Specialist …" labour
   lines print as Specialist by hours under Additional Operations.
 - The sign-off is the Case's Sign-off Engineer: name and signature image
@@ -83,8 +89,9 @@ Settlement (Contract Repair on a contract repair) and Salvage.
   wording. The Engineer may rename, move, take off and put back blocks and
   add a paragraph ("New paragraph" until named). Wording equal to the
   composed sentence or heading is no change.
-- The settings list ticks each offered block, then Disclose guide source
-  and Include statement of truth (which starts on). The
+- The settings list ticks Desktop Assessment first, then each offered
+  block, then Disclose guide source and Include statement of truth (which
+  starts on). The
   PAV commentary tick reads "PAV commentary"; it and Unrelated damage print
   exactly while ticked.
 - PAV commentary prints the PAV commentary text (up to 4,000

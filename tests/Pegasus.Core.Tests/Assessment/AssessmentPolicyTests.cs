@@ -1023,6 +1023,8 @@ public sealed class AssessmentPolicyTests
     [InlineData(AssessmentVocabulary.ReportIncludeUnrelatedDamage, "true", false)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth, "true", true)]
     [InlineData(AssessmentVocabulary.ReportIncludeStatementOfTruth, "false", false)]
+    [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment, "true", true)]
+    [InlineData(AssessmentVocabulary.ReportIncludeDesktopAssessment, "false", false)]
     [InlineData(AssessmentVocabulary.SettlementClaimantVatRegistered, "false", false)]
     public void OnlyWhatAnUntouchedControlPostsIsUnchosen(string path, string value, bool unchosen)
     {

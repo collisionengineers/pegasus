@@ -310,7 +310,7 @@ public sealed class AutomationAssessmentIngressTests
         using var document = await ReadJsonRpcAsync(response);
         Assert.Contains("not part of the assessment vocabulary", document.RootElement.ToString(), StringComparison.Ordinal);
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND RecordedBy NOT IN (N'{PrincipalDefaultFeePolicy.RecorderId}', N'{VehicleConditionDefault.RecorderId}')"));
+            $"SELECT COUNT(*) FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND RecordedBy NOT IN (N'{PrincipalDefaultFeePolicy.RecorderId}', N'{VehicleConditionDefault.RecorderId}', N'{Pegasus.Core.Reports.CaseReportContentSwitches.DesktopAssessmentDefaultRecorderId}')"));
 
         using var estimateResponse = await PostMcpAsync(client, token, ToolCallPayload(42,
             "pegasus_assessment_update", new
@@ -393,7 +393,7 @@ public sealed class AutomationAssessmentIngressTests
             using var document = await ReadJsonRpcAsync(response);
             Assert.Contains(refusal, document.RootElement.ToString(), StringComparison.Ordinal);
             Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
-                $"SELECT COUNT(*) FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND RecordedBy NOT IN (N'{PrincipalDefaultFeePolicy.RecorderId}', N'{VehicleConditionDefault.RecorderId}')"));
+                $"SELECT COUNT(*) FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND RecordedBy NOT IN (N'{PrincipalDefaultFeePolicy.RecorderId}', N'{VehicleConditionDefault.RecorderId}', N'{Pegasus.Core.Reports.CaseReportContentSwitches.DesktopAssessmentDefaultRecorderId}')"));
         }
 
         // The Inspection section records the recovery charge, so automation
@@ -413,7 +413,7 @@ public sealed class AutomationAssessmentIngressTests
             Assert.Equal(lease.CaseVersion + 1, structured.GetProperty("caseVersion").GetInt64());
         }
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
-            $"SELECT COUNT(*) FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND RecordedBy NOT IN (N'{PrincipalDefaultFeePolicy.RecorderId}', N'{VehicleConditionDefault.RecorderId}')"));
+            $"SELECT COUNT(*) FROM CaseAssessmentFields WHERE WorkId = '{caseId:D}' AND RecordedBy NOT IN (N'{PrincipalDefaultFeePolicy.RecorderId}', N'{VehicleConditionDefault.RecorderId}', N'{Pegasus.Core.Reports.CaseReportContentSwitches.DesktopAssessmentDefaultRecorderId}')"));
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"""
             SELECT COUNT(*) FROM CaseAssessmentFields
@@ -552,7 +552,7 @@ public sealed class AutomationAssessmentIngressTests
             $"""
             SELECT COUNT(*) FROM CaseAssessmentFields
             WHERE RecordedByKind = N'Automation'
-              AND RecordedBy NOT IN (N'{PrincipalDefaultFeePolicy.RecorderId}', N'{VehicleConditionDefault.RecorderId}')
+              AND RecordedBy NOT IN (N'{PrincipalDefaultFeePolicy.RecorderId}', N'{VehicleConditionDefault.RecorderId}', N'{Pegasus.Core.Reports.CaseReportContentSwitches.DesktopAssessmentDefaultRecorderId}')
             """));
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
             "SELECT COUNT(*) FROM CaseEstimateLines WHERE RecordedByKind = N'Automation'"));

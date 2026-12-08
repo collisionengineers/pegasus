@@ -159,10 +159,11 @@ internal static class AssessmentReportLayout
                     planSlot);
             });
 
-        // Page 2: the narrative, in the Engineer's order (v28 P30). The
+        // Page 2: Desktop Assessment while its switch is on, then the
+        // narrative, in the Engineer's order (v28 P30). The
         // settlement block keeps the value box that belongs to it.
         var narrative = new List<(string Title, Action<ColumnDescriptor> Body)>();
-        if (snapshot.IsImageBased)
+        if (snapshot.Content.IncludeDesktopAssessment)
         {
             narrative.Add((DesktopAssessmentHeading, section => Paragraphs(section, DesktopAssessment)));
         }

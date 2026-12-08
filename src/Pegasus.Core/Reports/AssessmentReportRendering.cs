@@ -595,13 +595,6 @@ public sealed record AssessmentReportSnapshot(
     public bool IsUnroadworthy => LegalStatus.Equals("unroadworthy", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Whether the vehicle was assessed from images. The report then names no
-    /// address and carries the Desktop Assessment section.
-    /// </summary>
-    [JsonIgnore]
-    public bool IsImageBased => AssessmentMethod == "image_based";
-
-    /// <summary>
     /// The images in printed order: Overview first, Close-up second, then
     /// Supporting by its persisted order (operator, 7 October 2026).
     /// </summary>

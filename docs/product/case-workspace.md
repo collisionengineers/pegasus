@@ -274,7 +274,8 @@ report's own, a Held Case included; otherwise the first that applies:
   records nothing and is not named in the save's history line: the damage
   markers and impacts empty, Skip impacts off, and each report content
   switch at its default (Disclose guide source, PAV commentary and
-  Include unrelated damage off; Include statement of truth on). A switch staff change is recorded.
+  Include unrelated damage off; Include statement of truth and Desktop
+  Assessment on). A switch staff change is recorded.
 - Emptying a box records that staff cleared it: it stays empty, and the
   extracted or looked-up value is then neither shown nor used (mail linking,
   Recent cases search and the estimate fallback included), though history

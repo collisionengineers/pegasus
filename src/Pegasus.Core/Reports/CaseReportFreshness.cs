@@ -73,6 +73,7 @@ public static class CaseReportFreshness
         AssessmentVocabulary.ReportValuationCommentary,
         AssessmentVocabulary.ReportIncludeUnrelatedDamage,
         AssessmentVocabulary.ReportIncludeStatementOfTruth,
+        AssessmentVocabulary.ReportIncludeDesktopAssessment,
     };
 
     // The assessment facts the report prints: the ones its snapshot carries

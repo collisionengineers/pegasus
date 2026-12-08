@@ -598,9 +598,8 @@ public sealed class AssessmentReportProjectionTests
     }
 
     /// <summary>
-    /// Every Case is an Image Based Assessment, so the report carries
-    /// Desktop Assessment whatever Inspect at holds, and prints that: a place,
-    /// or the words themselves.
+    /// The report prints what Inspect at holds, a place or the words
+    /// themselves, whatever the Desktop Assessment switch says.
     /// </summary>
     [Theory]
     [InlineData("Image Based Assessment")]
@@ -620,7 +619,6 @@ public sealed class AssessmentReportProjectionTests
         Assert.True(result.IsReady);
         var snapshot = result.Snapshot!;
         Assert.Equal("image_based", snapshot.AssessmentMethod);
-        Assert.True(snapshot.IsImageBased);
         Assert.Equal(inspectAt, snapshot.LocationAddress);
         Assert.Contains($"Vehicle located at: {inspectAt}.", AssessmentReportWording.Introduction(snapshot), StringComparison.Ordinal);
     }
@@ -1017,6 +1015,31 @@ public sealed class AssessmentReportProjectionTests
         }).Snapshot!;
 
         Assert.Equal(on, snapshot.Content.IncludeStatementOfTruth);
+    }
+
+    /// <summary>
+    /// Desktop Assessment is on until the Case records false, so a Case made
+    /// before the switch existed keeps the section (operator, 8 December 2026).
+    /// </summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void TheDesktopAssessmentSwitchIsOnUntilRecordedOff(string? recorded, bool on)
+    {
+        var input = ReadyInput();
+        var fields = input.Assessment.Fields.ToList();
+        if (recorded is not null)
+        {
+            fields.Add(Field(AssessmentVocabulary.ReportIncludeDesktopAssessment, recorded));
+        }
+
+        var snapshot = AssessmentReportProjection.Project(input with
+        {
+            Assessment = input.Assessment with { Fields = fields },
+        }).Snapshot!;
+
+        Assert.Equal(on, snapshot.Content.IncludeDesktopAssessment);
     }
 
     /// <summary>

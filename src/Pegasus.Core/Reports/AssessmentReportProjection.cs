@@ -204,8 +204,9 @@ public static class AssessmentReportProjection
             Outcome: reportOutcome,
             LegalStatus: Field(fields, AssessmentVocabulary.LegalStatus)!,
             UnroadworthyReason: Field(fields, AssessmentVocabulary.UnroadworthyReason),
-            // Every assessment is image based: the report carries
-            // Desktop Assessment and prints what Inspect at holds.
+            // Every assessment is recorded as image based; whether the report
+            // carries Desktop Assessment is its report content switch's, and
+            // it prints what Inspect at holds.
             AssessmentMethod: ImageBasedMethod,
             LocationAddress: locationAddress,
             EngineerValue: ParseMoney(Field(fields, AssessmentVocabulary.ValueEngineer)) ?? 0m,

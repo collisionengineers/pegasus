@@ -474,6 +474,31 @@ public sealed partial class AssessmentReportRendererTests
     }
 
     /// <summary>
+    /// Desktop Assessment opens page 2 while its switch is on and is left out
+    /// when it is off; the first wording block then opens the page, and
+    /// "Vehicle located at:" still prints on page 1 (operator, 4 and 8
+    /// December 2026).
+    /// </summary>
+    [Fact]
+    public async Task DesktopAssessmentPrintsExactlyWhileItsSwitchIsOn()
+    {
+        await using var provider = RendererProvider();
+        var draft = new GenerateAssessmentReportDraft(provider.GetRequiredService<IAssessmentReportRenderer>());
+        var ready = ReadySnapshot();
+        Assert.True(ready.Content.IncludeDesktopAssessment);
+
+        var on = PageTexts((await draft.ExecuteAsync(ready, CaseReportArtifactKind.AssessmentReport)).Pdf);
+        var off = PageTexts((await draft.ExecuteAsync(
+            ready with { Content = ready.Content with { IncludeDesktopAssessment = false } },
+            CaseReportArtifactKind.AssessmentReport)).Pdf);
+
+        Assert.Contains(AssessmentReportWording.DesktopAssessmentHeading, on[1], StringComparison.Ordinal);
+        var offText = string.Join(" ", off);
+        Assert.DoesNotContain(AssessmentReportWording.DesktopAssessmentHeading, offText, StringComparison.Ordinal);
+        Assert.Contains("Vehicle located at:", off[0], StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// With Include statement of truth off the last page prints no heading:
     /// the parts-price caveat and the fee-note paragraph stand at its top,
     /// then the sign-off.
