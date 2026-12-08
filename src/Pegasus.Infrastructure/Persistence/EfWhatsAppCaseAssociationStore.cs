@@ -328,7 +328,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         }
 
         var linked = new List<Guid>();
-        var outcomes = new List<WhatsAppLinkedMessage>(messageIds.Length);
+        var outcomes = new List<WhatsAppLinkMessageResult>(messageIds.Length);
         foreach (var messageId in messageIds)
         {
             if (settled.Contains(messageId))

@@ -259,7 +259,7 @@ public enum WhatsAppLinkMessageOutcome
 }
 
 /// <summary>What one message's link came to.</summary>
-public sealed record WhatsAppLinkedMessage(Guid MessageId, WhatsAppLinkMessageOutcome Outcome);
+public sealed record WhatsAppLinkMessageResult(Guid MessageId, WhatsAppLinkMessageOutcome Outcome);
 
 /// <summary>
 /// A link request's result: how many messages went on the Case, how many were
@@ -269,7 +269,7 @@ public sealed record WhatsAppLinkedMessage(Guid MessageId, WhatsAppLinkMessageOu
 public sealed record WhatsAppLinkMessagesResult(
     int Linked,
     int AlreadyLinked,
-    IReadOnlyList<WhatsAppLinkedMessage> Messages);
+    IReadOnlyList<WhatsAppLinkMessageResult> Messages);
 
 /// <summary>Staff ending one message's link to a Case.</summary>
 public sealed record WhatsAppManualCaseUnlink(
