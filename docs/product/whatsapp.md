@@ -18,8 +18,9 @@ Case.
   and of messages that stand linked to a Case.
 - A phone number may suggest that a chat belongs to a contact; staff confirm
   or dismiss the suggestion.
-- WhatsApp shows nowhere in Pegasus, and its endpoints answer 404, unless
-  `WhatsApp:BridgeToken` is configured ([configuration](../engineering/configuration.md)).
+- WhatsApp shows nowhere in Pegasus, and its endpoints answer 404, unless at
+  least one reader is configured under `WhatsApp:Readers:<id>:Token`
+  ([configuration](../engineering/configuration.md)).
 
 ## What Pegasus keeps
 
@@ -46,16 +47,17 @@ Case.
   *Confirmed* or *Dismissed*, with its evidence, who decided it and when.
 - **Case links**, one per message and Case while the link stands, with who
   made it, why and when, and who unlinked it.
-- **The reader's own report**: the machine, whether WhatsApp is open, how
-  many keys it loaded and how many records it could not decrypt or decode,
-  its last report and its last accepted batch.
+- **Each reader's own report**: keyed by its configured reader id, recording
+  the machine name, whether WhatsApp is open, how many keys it loaded and how
+  many records it could not decrypt or decode, its last WAL write time, its
+  last report and its last accepted batch.
 
 ## What the reader sends
 
-The reader presents `WhatsApp:BridgeToken` as a bearer token to four
-endpoints under `/api/whatsapp`; a refused token is a security event, the
-answer is never a redirect to sign-in, and the surface allows 120 calls a
-minute from one address.
+Each configured reader presents its own `WhatsApp:Readers:<id>:Token` as a
+bearer token to four endpoints under `/api/whatsapp`; a refused token is a
+security event, the answer is never a redirect to sign-in, and the surface
+allows 120 calls a minute from one address.
 
 - `GET /api/whatsapp/state` and `POST /api/whatsapp/heartbeat` answer with the
   retention days, the chats whose files Pegasus wants and up to 100 single
@@ -343,10 +345,15 @@ from the contact of the chats its messages stand linked from.
   ([case-workspace](case-workspace.md#inspection-details)). The record's own
   rules are [image-intake](image-intake.md#image-intake-records)'s.
 - **Administration › Integrations and the WhatsApp page.** WhatsApp is not in
-  the left rail or command palette. Where `WhatsApp:BridgeToken` is
-  configured, **Administration › Integrations** (Administrators only) shows a
-  **WhatsApp** panel with the reader's state and a link opening `/WhatsApp`;
-  other staff reach `/WhatsApp` from a Case's **Open in WhatsApp** link.
+  the left rail or command palette. Where at least one reader is configured
+  under `WhatsApp:Readers:<id>:Token`, **Administration › Integrations**
+  (Administrators only) shows a **WhatsApp** panel listing every configured
+  reader (named by its configured id and last reported machine name, including
+  readers that have never reported) with its state and last recorded store
+  activity, and a link opening `/WhatsApp`; other staff reach `/WhatsApp` from
+  a Case's **Open in WhatsApp** link. On `/WhatsApp`, the header status reads
+  current while any configured reader is current, and shows a warning only when
+  none is current.
   `/WhatsApp` shows under Administration (for Administrators the rail marks
   **Administration** current and the header carries a **Back to Integrations**
   link; the eyebrow reads **Administration** and the page keeps the full
@@ -400,9 +407,10 @@ from the contact of the chats its messages stand linked from.
   inactive contact has no Confirm and no Link a chat. The link's note is not
   shown. The Contacts list has a **WhatsApp** column with the number of chats
   confirmed to each contact. Each is one read, and neither is drawn nor read
-  where `WhatsApp:BridgeToken` is not configured.
+  where no WhatsApp reader is configured.
 - **Administration › Configuration** has a WhatsApp panel with the number of
   days messages not linked to a Case are kept, on its own Save like the other panels. The
-  panel shows only where `WhatsApp:BridgeToken` is configured.
-- **Administration › Health** has a WhatsApp row ([administration](administration.md#service-health)).
-  The row is a report of the reader's last report and raises no alert.
+  panel shows only where at least one WhatsApp reader is configured.
+- **Administration › Health** has one WhatsApp row per configured reader
+  ([administration](administration.md#service-health)).
+  Each row is a report of that reader's last report and raises no alert.

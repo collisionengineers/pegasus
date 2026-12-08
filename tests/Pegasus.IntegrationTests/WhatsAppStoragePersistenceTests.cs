@@ -22,27 +22,29 @@ public sealed class WhatsAppStoragePersistenceTests
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task TheBridgeStateIsOneRowEveryReportUpdatesAndABatchMovesTheLastBatchTime()
+    public async Task TheBridgeStateKeepsOneRowPerReaderAndABatchMovesOnlyThatReadersLastBatchTime()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync(
             configureServices: services => services.AddWhatsAppBridgeState());
         await using var scope = database.CreateAsyncScope();
         var states = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
-        Assert.Null(await states.GetAsync(CancellationToken.None));
+        Assert.Empty(await states.ListAsync(CancellationToken.None));
+        Assert.Null(await states.GetAsync("alex", CancellationToken.None));
 
         var healthy = new WhatsAppBridgeHealthReport(
             "OFFICE-PC", true, 41, 12, 0, 0, 0, null, false, At.AddSeconds(-3), 5_000_000_000);
-        await states.RecordAsync(healthy, batchAccepted: false, At, CancellationToken.None);
-        var first = await states.GetAsync(CancellationToken.None);
+        await states.RecordAsync("alex", healthy, batchAccepted: false, At, CancellationToken.None);
+        var first = await states.GetAsync("alex", CancellationToken.None);
         Assert.NotNull(first);
+        Assert.Equal("alex", first.ReaderId);
         Assert.Equal(healthy, first.Report);
         Assert.Equal(At, first.LastHeartbeatUtc);
         Assert.Null(first.LastSuccessfulBatchUtc);
         Assert.Null(first.LastFailureCode);
 
         var faulty = healthy with { WhatsAppProcessRunning = false, DecryptionFailureCount = 2, UnresolvedKeyIdsJson = "[7]" };
-        await states.RecordAsync(faulty, batchAccepted: true, At.AddMinutes(1), CancellationToken.None);
-        var second = await states.GetAsync(CancellationToken.None);
+        await states.RecordAsync("alex", faulty, batchAccepted: true, At.AddMinutes(1), CancellationToken.None);
+        var second = await states.GetAsync("alex", CancellationToken.None);
         Assert.NotNull(second);
         Assert.Equal(faulty, second.Report);
         Assert.Equal(At.AddMinutes(1), second.LastHeartbeatUtc);
@@ -50,12 +52,24 @@ public sealed class WhatsAppStoragePersistenceTests
         Assert.Equal(WhatsAppBridgeHealthPolicy.DecryptFailureCode, second.LastFailureCode);
 
         // A later heartbeat without a batch keeps the last batch's time.
-        await states.RecordAsync(healthy, batchAccepted: false, At.AddMinutes(2), CancellationToken.None);
-        var third = await states.GetAsync(CancellationToken.None);
+        await states.RecordAsync("alex", healthy, batchAccepted: false, At.AddMinutes(2), CancellationToken.None);
+        var third = await states.GetAsync("alex", CancellationToken.None);
         Assert.NotNull(third);
         Assert.Equal(At.AddMinutes(1), third.LastSuccessfulBatchUtc);
         Assert.Null(third.LastFailureCode);
-        Assert.Equal(1, await database.ScalarAsync<int>("SELECT COUNT(*) FROM [WhatsAppBridgeStates]"));
+
+        // A second reader keeps its own independent row.
+        var secondReader = healthy with { HostMachineName = "OFFICE-PC-2", WhatsAppProcessRunning = false };
+        await states.RecordAsync("office2", secondReader, batchAccepted: false, At.AddMinutes(3), CancellationToken.None);
+        var all = await states.ListAsync(CancellationToken.None);
+        Assert.Equal(2, all.Count);
+        Assert.Equal("alex", all[0].ReaderId);
+        Assert.Equal("OFFICE-PC", all[0].Report.HostMachineName);
+        Assert.True(all[0].Report.WhatsAppProcessRunning);
+        Assert.Equal("office2", all[1].ReaderId);
+        Assert.Equal("OFFICE-PC-2", all[1].Report.HostMachineName);
+        Assert.False(all[1].Report.WhatsAppProcessRunning);
+        Assert.Equal(2, await database.ScalarAsync<int>("SELECT COUNT(*) FROM [WhatsAppBridgeStates]"));
     }
 
     [Fact]

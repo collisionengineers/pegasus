@@ -78,7 +78,10 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+        {
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token");
+            builder.UseSetting("WhatsApp:Readers:office2:Token", "test-whatsapp-pages-token-2");
+        });
         using var client = IntakeWebDriver.CreateClient(factory);
 
         await SeedChatsAsync(factory.Services);
@@ -86,6 +89,7 @@ public sealed class WhatsAppPagesWebTests
         {
             var bridge = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
             await bridge.RecordAsync(
+                "alex",
                 new WhatsAppBridgeHealthReport("OFFICE-PC", true, 2, 1, 0, 0, 0, null, false, At, 1),
                 batchAccepted: true,
                 At,
@@ -104,6 +108,7 @@ public sealed class WhatsAppPagesWebTests
         Assert.Contains("data-wa-back-integrations", defaultHtml, StringComparison.Ordinal);
         Assert.Contains("href=\"/Administration/Integrations\"", defaultHtml, StringComparison.Ordinal);
         Assert.Contains("data-whatsapp-workbench", defaultHtml, StringComparison.Ordinal);
+        Assert.Contains("Current &#xB7; Last report", defaultHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("kept 14 days", defaultHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Messages with no Case link kept", defaultHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Business (default)", defaultHtml, StringComparison.Ordinal);
@@ -125,8 +130,18 @@ public sealed class WhatsAppPagesWebTests
         var integrationsHtml = await integrationsPage.Content.ReadAsStringAsync();
         Assert.Contains("data-integrations-whatsapp", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("data-integrations-whatsapp-open", integrationsHtml, StringComparison.Ordinal);
+        Assert.Contains("data-integrations-whatsapp-reader=\"alex\"", integrationsHtml, StringComparison.Ordinal);
+        Assert.Contains("alex (OFFICE-PC)", integrationsHtml, StringComparison.Ordinal);
+        Assert.Contains("data-integrations-whatsapp-reader=\"office2\"", integrationsHtml, StringComparison.Ordinal);
+        Assert.Contains("No recorded activity", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("href=\"/WhatsApp\"", integrationsHtml, StringComparison.Ordinal);
         Assert.Contains("Current &#xB7; Last report", integrationsHtml, StringComparison.Ordinal);
+
+        using var healthPage = await client.GetAsync("/Administration/Health");
+        healthPage.EnsureSuccessStatusCode();
+        var healthHtml = await healthPage.Content.ReadAsStringAsync();
+        Assert.Contains("WhatsApp &#xB7; alex (OFFICE-PC)", healthHtml, StringComparison.Ordinal);
+        Assert.Contains("WhatsApp &#xB7; office2", healthHtml, StringComparison.Ordinal);
 
         using var allPage = await client.GetAsync($"/WhatsApp?category={WhatsAppAuditCategories.All}");
         allPage.EnsureSuccessStatusCode();
@@ -146,7 +161,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         var (inspectionId, triageId, keptMessageId, revokedMessageId, jpegBytes) =
@@ -355,7 +370,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         Guid chatId;
@@ -535,7 +550,7 @@ public sealed class WhatsAppPagesWebTests
         // Engineer sees no admin controls and receives 403 Forbidden (never 500) on admin handlers.
         using var engFactory = baseFactory.WithWebHostBuilder(builder =>
         {
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token");
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token");
             builder.ConfigureServices(services =>
                 services.PostConfigure<PolicySchemeOptions>(
                     "Pegasus",
@@ -594,7 +609,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         var (inspectionId, triageId, keptInboundId, _, _) = await SeedCaseAndMessagesAsync(factory.Services);
@@ -809,7 +824,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         // Empty deployment shows "No chats yet."
@@ -1055,7 +1070,7 @@ public sealed class WhatsAppPagesWebTests
     {
         using var baseFactory = new IntakeWebApplicationFactory();
         using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.UseSetting("WhatsApp:BridgeToken", "test-whatsapp-pages-token"));
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-pages-token"));
         using var client = IntakeWebDriver.CreateClient(factory);
 
         var thumbB64 = Convert.ToBase64String(SampleThumbnailJpeg);

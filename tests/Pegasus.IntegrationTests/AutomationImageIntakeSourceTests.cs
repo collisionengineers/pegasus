@@ -246,7 +246,7 @@ public sealed class AutomationImageIntakeSourceTests
         builder.UseSetting("AutomationMcp:RegistrationCacheSeconds", "0");
         if (bridgeToken is not null)
         {
-            builder.UseSetting("WhatsApp:BridgeToken", bridgeToken);
+            builder.UseSetting("WhatsApp:Readers:office1:Token", bridgeToken);
         }
     }
 
