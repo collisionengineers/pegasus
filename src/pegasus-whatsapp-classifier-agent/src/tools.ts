@@ -11,6 +11,7 @@ import { z } from "zod";
 import type {
   WhatsAppCandidateCase,
   WhatsAppClassifierPegasus,
+  WhatsAppExpectedVersion,
   WhatsAppWindowDetail,
   WhatsAppWindowSummary,
 } from "./contract.js";
@@ -83,6 +84,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
   // Cases the agent is allowed to link a given window to: candidateCases from
   // read_window plus open Cases returned by search_cases for that window.
   const allowedCasesByWindow = new Map<string, Map<string, WhatsAppCandidateCase>>();
+  // Observed message versions per window at read_window time so late edits/context
+  // changes between read and write fail safely as stale_version.
+  const observedVersionsByWindow = new Map<string, Map<string, number>>();
 
   function allowedCasesFor(windowId: string): Map<string, WhatsAppCandidateCase> {
     let map = allowedCasesByWindow.get(windowId);
@@ -98,6 +102,57 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
     for (const item of cases) {
       map.set(item.caseId.toLowerCase(), item);
     }
+  }
+
+  function recordObservedVersions(windowId: string, detail: WhatsAppWindowDetail): void {
+    const map = new Map<string, number>();
+    for (const msg of detail.messages) {
+      if (msg.version !== undefined) {
+        map.set(msg.messageId.toLowerCase(), msg.version);
+      }
+    }
+    observedVersionsByWindow.set(windowId, map);
+  }
+
+  function checkAndBuildExpectedVersions(
+    windowId: string,
+    fresh: WhatsAppWindowDetail,
+    uniqueIds: readonly string[],
+  ): { ok: true; expectedVersions: WhatsAppExpectedVersion[] } | { ok: false; message: string; staleIds: string[] } {
+    const observed = observedVersionsByWindow.get(windowId);
+    const freshById = new Map(fresh.messages.map((m) => [m.messageId.toLowerCase(), m]));
+    const expectedVersions: WhatsAppExpectedVersion[] = [];
+    const staleIds: string[] = [];
+
+    for (const id of uniqueIds) {
+      const lower = id.toLowerCase();
+      const msg = freshById.get(lower);
+      const currentVersion = msg?.version ?? 1;
+      const seenVersion = observed?.get(lower);
+      if (seenVersion !== undefined && seenVersion !== currentVersion) {
+        staleIds.push(id);
+      } else {
+        expectedVersions.push({ messageId: id, version: currentVersion });
+      }
+    }
+
+    if (staleIds.length > 0) {
+      return {
+        ok: false,
+        staleIds,
+        message: `Target message(s) changed since read_window (${staleIds.join(", ")}); re-read window before deciding.`,
+      };
+    }
+    return { ok: true, expectedVersions };
+  }
+
+  function isLostResponseError(error: unknown): boolean {
+    const msg = messageOf(error).toLowerCase();
+    return msg.includes("timed out")
+      || msg.includes("timeout")
+      || msg.includes("econnreset")
+      || msg.includes("socket hang up")
+      || msg.includes("fetch failed");
   }
 
   function hasCommittedWriteDecision(messageId: string): boolean {
@@ -132,6 +187,30 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
     }
   }
 
+  function scopeDetailToBatch(windowId: string, detail: WhatsAppWindowDetail): WhatsAppWindowDetail {
+    const assigned = batch.get(windowId);
+    if (!assigned) {
+      return detail;
+    }
+    const assignedLower = new Set(assigned.targetMessageIds.map((id) => id.toLowerCase()));
+    const scopedTargets = detail.summary.targetMessageIds.filter((id) => assignedLower.has(id.toLowerCase()));
+    const scopedTargetSet = new Set(scopedTargets.map((id) => id.toLowerCase()));
+    const scopedMessages = detail.messages.map((msg) => ({
+      ...msg,
+      isTarget: scopedTargetSet.has(msg.messageId.toLowerCase()),
+    }));
+    const latestTarget = scopedMessages.filter((m) => m.isTarget).at(-1);
+    return {
+      ...detail,
+      summary: {
+        ...detail.summary,
+        targetMessageIds: scopedTargets,
+        latestTargetUtc: latestTarget?.timestampUtc ?? detail.summary.latestTargetUtc,
+      },
+      messages: scopedMessages,
+    };
+  }
+
   const listEligibleWindows = tool(
     "list_eligible_windows",
     "Lists the undecided WhatsApp chat windows in this run's batch (headers only). Call this first.",
@@ -151,14 +230,26 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
       windowId: z.string().min(1).describe("windowId from list_eligible_windows"),
     },
     async (args) => {
-      if (!batch.has(args.windowId)) {
+      const assigned = batch.get(args.windowId);
+      if (!assigned) {
         return text(`Window '${args.windowId}' is not in this run's eligible batch.`, true);
       }
-      const detail = await pegasus.getWindow(args.windowId);
-      if (!detail) {
+      let rawDetail: WhatsAppWindowDetail | null;
+      try {
+        rawDetail = await pegasus.getWindow(args.windowId);
+      } catch (error) {
+        const msg = messageOf(error);
+        const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
+        recordRefusal(args.windowId, assigned.targetMessageIds, "read_window", "evidence_unavailable", msg, abstain);
+        log("read_window failed", { windowId: args.windowId, error: msg, abstain });
+        return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
+      }
+      if (!rawDetail) {
         return text(`Window '${args.windowId}' is no longer available.`, true);
       }
+      const detail = scopeDetailToBatch(args.windowId, rawDetail);
       registerCases(args.windowId, detail.candidateCases);
+      recordObservedVersions(args.windowId, detail);
       log("read_window", {
         windowId: args.windowId,
         targets: detail.summary.targetMessageIds.length,
@@ -227,11 +318,21 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         return text(`Window '${args.windowId}' is not in this run's eligible batch.`, true);
       }
 
-      const fresh = await pegasus.getWindow(args.windowId);
-      if (!fresh) {
+      let rawFresh: WhatsAppWindowDetail | null;
+      try {
+        rawFresh = await pegasus.getWindow(args.windowId);
+      } catch (error) {
+        const msg = messageOf(error);
+        const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
+        recordRefusal(args.windowId, uniqueIds, "link_case", "evidence_unavailable", msg, abstain);
+        log("link_case failed", { windowId: args.windowId, error: msg, abstain });
+        return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
+      }
+      if (!rawFresh) {
         recordRefusal(args.windowId, uniqueIds, "link_case", "outside_batch", `Window '${args.windowId}' is no longer available.`, false);
         return text(`Window '${args.windowId}' is no longer available.`, true);
       }
+      const fresh = scopeDetailToBatch(args.windowId, rawFresh);
       registerCases(args.windowId, fresh.candidateCases);
 
       const messageCheck = checkWindowWriteMessages(fresh, uniqueIds);
@@ -261,8 +362,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
       const allowedCases = allowedCasesFor(args.windowId);
       const caseCheck = checkLinkCaseDestination(args.caseId, allowedCases);
       if (!caseCheck.ok) {
-        recordRefusal(args.windowId, uniqueIds, "link_case", caseCheck.code, caseCheck.message, false);
-        log("link_case refused", { windowId: args.windowId, code: caseCheck.code, caseId: args.caseId });
+        const abstain = caseCheck.code === "archived_case" || caseCheck.code === "ineligible_case_destination";
+        recordRefusal(args.windowId, uniqueIds, "link_case", caseCheck.code, caseCheck.message, abstain);
+        log("link_case refused", { windowId: args.windowId, code: caseCheck.code, caseId: args.caseId, abstain });
         return text(caseCheck.message, true);
       }
 
@@ -271,6 +373,14 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         recordRefusal(args.windowId, uniqueIds, "link_case", "unknown_case", `Case ${args.caseId} was not found.`, false);
         return text(`Case ${args.caseId} was not found.`, true);
       }
+
+      const versionCheck = checkAndBuildExpectedVersions(args.windowId, fresh, uniqueIds);
+      if (!versionCheck.ok) {
+        recordRefusal(args.windowId, versionCheck.staleIds, "link_case", "stale_version", versionCheck.message, false);
+        log("link_case refused", { windowId: args.windowId, code: "stale_version", messageIds: versionCheck.staleIds });
+        return text(versionCheck.message, true);
+      }
+
       const reason = normalizeReason(args.reason);
       const opKey = buildOperationKey("link", runId, args.windowId, uniqueIds, targetCase.caseId);
       const at = nowIso();
@@ -297,30 +407,69 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         return text(`Dry run: would link ${uniqueIds.length} message(s) to ${targetCase.caseReference}.`);
       }
 
+      const linkPayload = {
+        caseId: targetCase.caseId,
+        messageIds: uniqueIds,
+        reason,
+        operationKey: opKey,
+        eligibleOnly: true,
+        expectedVersions: versionCheck.expectedVersions,
+      };
+
       try {
-        const result = await pegasus.linkCase({
-          caseId: targetCase.caseId,
-          messageIds: uniqueIds,
-          reason,
-          operationKey: opKey,
-        });
-        for (const id of result.linkedMessageIds) {
+        let result;
+        let retried = false;
+        try {
+          result = await pegasus.linkCase(linkPayload);
+        } catch (firstError) {
+          if (!isLostResponseError(firstError)) {
+            throw firstError;
+          }
+          retried = true;
+          log("link_case lost_response_retry", { windowId: args.windowId, operationKey: opKey, error: messageOf(firstError) });
+          result = await pegasus.linkCase(linkPayload);
+        }
+
+        const allowAlreadyLinkedAsSettled = retried || result.replayed;
+        const settledIds = [
+          ...result.linkedMessageIds,
+          ...(allowAlreadyLinkedAsSettled ? result.alreadyLinkedMessageIds : []),
+        ];
+        const unexpectedAlreadyLinkedIds = allowAlreadyLinkedAsSettled ? [] : result.alreadyLinkedMessageIds;
+        const accountedLower = new Set(
+          [...result.linkedMessageIds, ...result.alreadyLinkedMessageIds, ...result.refusedMessageIds]
+            .map((id) => id.toLowerCase()),
+        );
+        const unaccountedIds = uniqueIds.filter((id) => !accountedLower.has(id.toLowerCase()));
+        const caseReference = targetCase.caseReference;
+
+        for (const id of settledIds) {
           outcomes.verdicts.add(id);
           outcomes.written.add(id);
           outcomes.failed.delete(id);
           outcomes.acts.set(id, {
             action: "linked",
-            caseId: result.caseId,
-            caseReference: result.caseReference,
+            caseId: targetCase.caseId,
+            caseReference,
             reason,
             at,
           });
           outcomes.decisions.set(id, {
             action: "link_case",
-            caseId: result.caseId,
-            caseReference: result.caseReference,
+            caseId: targetCase.caseId,
+            caseReference,
             reason,
           });
+        }
+        if (unexpectedAlreadyLinkedIds.length > 0) {
+          recordRefusal(
+            args.windowId,
+            unexpectedAlreadyLinkedIds,
+            "link_case",
+            "already_linked",
+            `Pegasus reported ${unexpectedAlreadyLinkedIds.length} message(s) already linked to ${caseReference} before this write.`,
+            false,
+          );
         }
         if (result.refusedMessageIds.length > 0) {
           recordRefusal(
@@ -328,16 +477,29 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
             result.refusedMessageIds,
             "link_case",
             "pegasus_refused",
-            `Pegasus refused linking ${result.refusedMessageIds.length} message(s) to ${result.caseReference}.`,
+            `Pegasus refused linking ${result.refusedMessageIds.length} message(s) to ${caseReference}.`,
             false,
           );
+        }
+        if (unaccountedIds.length > 0) {
+          recordRefusal(
+            args.windowId,
+            unaccountedIds,
+            "link_case",
+            "pegasus_error",
+            `Pegasus returned no outcome for ${unaccountedIds.length} requested message(s).`,
+            false,
+          );
+        }
+        const totalNotLinked = unexpectedAlreadyLinkedIds.length + result.refusedMessageIds.length + unaccountedIds.length;
+        if (totalNotLinked > 0) {
           return text(
-            `Linked ${result.linkedMessageIds.length} message(s) to ${result.caseReference}; Pegasus refused ${result.refusedMessageIds.length} message(s).`,
+            `Linked ${settledIds.length} message(s) to ${caseReference}; Pegasus did not link ${totalNotLinked} message(s).`,
             true,
           );
         }
-        log("link_case", { windowId: args.windowId, caseReference: result.caseReference, count: result.linkedMessageIds.length, replayed: result.replayed });
-        return text(`Linked ${result.linkedMessageIds.length} message(s) to ${result.caseReference}.`);
+        log("link_case", { windowId: args.windowId, caseReference, count: settledIds.length, replayed: retried || result.replayed });
+        return text(`Linked ${settledIds.length} message(s) to ${caseReference}.`);
       } catch (error) {
         const msg = messageOf(error);
         recordRefusal(args.windowId, uniqueIds, "link_case", "pegasus_error", msg, false);
@@ -364,11 +526,21 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         return text(`Window '${args.windowId}' is not in this run's eligible batch.`, true);
       }
 
-      const fresh = await pegasus.getWindow(args.windowId);
-      if (!fresh) {
+      let rawFresh: WhatsAppWindowDetail | null;
+      try {
+        rawFresh = await pegasus.getWindow(args.windowId);
+      } catch (error) {
+        const msg = messageOf(error);
+        const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
+        recordRefusal(args.windowId, uniqueIds, "mark_no_case", "evidence_unavailable", msg, abstain);
+        log("mark_no_case failed", { windowId: args.windowId, error: msg, abstain });
+        return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
+      }
+      if (!rawFresh) {
         recordRefusal(args.windowId, uniqueIds, "mark_no_case", "outside_batch", `Window '${args.windowId}' is no longer available.`, false);
         return text(`Window '${args.windowId}' is no longer available.`, true);
       }
+      const fresh = scopeDetailToBatch(args.windowId, rawFresh);
 
       const messageCheck = checkWindowWriteMessages(fresh, uniqueIds);
       if (!messageCheck.ok) {
@@ -403,6 +575,13 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         return text(markPolicy.message, true);
       }
 
+      const versionCheck = checkAndBuildExpectedVersions(args.windowId, fresh, uniqueIds);
+      if (!versionCheck.ok) {
+        recordRefusal(args.windowId, versionCheck.staleIds, "mark_no_case", "stale_version", versionCheck.message, false);
+        log("mark_no_case refused", { windowId: args.windowId, code: "stale_version", messageIds: versionCheck.staleIds });
+        return text(versionCheck.message, true);
+      }
+
       const reason = normalizeReason(args.reason);
       const opKey = buildOperationKey("mark", runId, args.windowId, uniqueIds, args.decision);
       const at = nowIso();
@@ -411,32 +590,53 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         for (const id of uniqueIds) {
           outcomes.verdicts.add(id);
           outcomes.failed.delete(id);
-          outcomes.acts.set(id, { action: "classified", category: args.decision, reason, at });
+          outcomes.acts.set(id, { action: "marked", category: args.decision, reason, at });
           outcomes.decisions.set(id, { action: "mark_no_case", decision: args.decision, reason });
         }
         log("mark_no_case dry_run", { windowId: args.windowId, decision: args.decision, count: uniqueIds.length });
         return text(`Dry run: would mark ${uniqueIds.length} message(s) as ${args.decision}.`);
       }
 
+      const markPayload = {
+        messageIds: uniqueIds,
+        decision: args.decision,
+        reason,
+        operationKey: opKey,
+        eligibleOnly: true,
+        expectedVersions: versionCheck.expectedVersions,
+      };
+
       try {
-        const result = await pegasus.markNoCase({
-          messageIds: uniqueIds,
-          decision: args.decision,
-          reason,
-          operationKey: opKey,
-        });
+        let result;
+        let retried = false;
+        try {
+          result = await pegasus.markNoCase(markPayload);
+        } catch (firstError) {
+          if (!isLostResponseError(firstError)) {
+            throw firstError;
+          }
+          retried = true;
+          log("mark_no_case lost_response_retry", { windowId: args.windowId, operationKey: opKey, error: messageOf(firstError) });
+          result = await pegasus.markNoCase(markPayload);
+        }
+        const allowAlreadyMarkedAsSettled = retried || result.replayed;
+        const settled: string[] = [];
         const refused: string[] = [];
+        const seenLower = new Set<string>();
         for (const item of result.items) {
-          if (item.outcome === "Marked") {
+          seenLower.add(item.messageId.toLowerCase());
+          if (item.outcome === "Marked" || (allowAlreadyMarkedAsSettled && item.outcome === "AlreadyMarked")) {
+            settled.push(item.messageId);
             outcomes.verdicts.add(item.messageId);
             outcomes.written.add(item.messageId);
             outcomes.failed.delete(item.messageId);
-            outcomes.acts.set(item.messageId, { action: "classified", category: args.decision, reason, at });
+            outcomes.acts.set(item.messageId, { action: "marked", category: args.decision, reason, at });
             outcomes.decisions.set(item.messageId, { action: "mark_no_case", decision: args.decision, reason });
           } else {
             refused.push(item.messageId);
           }
         }
+        const unaccounted = uniqueIds.filter((id) => !seenLower.has(id.toLowerCase()));
         if (refused.length > 0) {
           recordRefusal(
             args.windowId,
@@ -446,13 +646,25 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
             `Pegasus did not mark ${refused.length} message(s) as ${args.decision}.`,
             false,
           );
+        }
+        if (unaccounted.length > 0) {
+          recordRefusal(
+            args.windowId,
+            unaccounted,
+            "mark_no_case",
+            "pegasus_error",
+            `Pegasus returned no mark outcome for ${unaccounted.length} requested message(s).`,
+            false,
+          );
+        }
+        if (refused.length > 0 || unaccounted.length > 0) {
           return text(
-            `Marked ${result.markedCount} message(s) as ${args.decision}; ${refused.length} message(s) were not marked.`,
+            `Marked ${settled.length} message(s) as ${args.decision}; ${refused.length + unaccounted.length} message(s) were not marked.`,
             true,
           );
         }
-        log("mark_no_case", { windowId: args.windowId, decision: args.decision, count: result.markedCount, replayed: result.replayed });
-        return text(`Marked ${result.markedCount} message(s) as ${args.decision}.`);
+        log("mark_no_case", { windowId: args.windowId, decision: args.decision, count: settled.length, replayed: retried || result.replayed });
+        return text(`Marked ${settled.length} message(s) as ${args.decision}.`);
       } catch (error) {
         const msg = messageOf(error);
         recordRefusal(args.windowId, uniqueIds, "mark_no_case", "pegasus_error", msg, false);

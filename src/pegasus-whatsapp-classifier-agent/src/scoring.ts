@@ -18,7 +18,7 @@ import type {
 } from "./fixture.js";
 import type { PredictedOutcome, RunOutcomes } from "./runs.js";
 
-export type DriverKind = "scripted_harness_check";
+export type DriverKind = "scripted_harness_check" | "model_replay";
 
 export interface ActionScore {
   exact: number;
@@ -490,6 +490,8 @@ export function formatScoreSummary(record: ReplayRecord): string {
   lines.push(`WhatsApp classifier replay ${record.runId} (${record.outcome})`);
   if (record.driverKind === "scripted_harness_check") {
     lines.push("NOTE: driverKind=scripted_harness_check validates the harness and guardrails only; it is NOT real model accuracy.");
+  } else {
+    lines.push("Model replay against frozen blinded input (scored separately against key; check staff-adjudicated vs proposed distinction below).");
   }
   lines.push(`  driver=${record.driverName} dryRun=${record.dryRun} eligibleWindows=${record.eligibleWindows} eligibleTargets=${record.eligibleTargets} turns=${record.turns} durationMs=${record.durationMs}`);
   if (record.error) {

@@ -57,11 +57,13 @@ export type GuardrailRefusalCode =
   | "already_linked"
   | "staff_unlinked"
   | "already_marked"
+  | "stale_version"
   | "cancellation_wording"
   | "vehicle_bearing_no_case"
   | "vehicle_bearing_post_cutover"
   | "unknown_case"
   | "archived_case"
+  | "ineligible_case_destination"
   | "invalid_decision"
   | "empty_messages"
   | "too_many_messages"
@@ -228,14 +230,50 @@ export function detectCancellationWording(
   };
 }
 
-/** Whether a message carries vehicle registration evidence (text, quote, photo plate read, or PDF text). */
+/** Non-terminal Pegasus CaseLifecycleState values eligible for classifier linking (CS1/CS2). */
+export const LinkableCaseLifecycleStates: ReadonlySet<string> = new Set([
+  "notready",
+  "held",
+  "review",
+  "reportpreparation",
+  "reportsent",
+]);
+
+export function isLinkableCaseState(state: string | null | undefined): boolean {
+  if (!state) {
+    return false;
+  }
+  return LinkableCaseLifecycleStates.has(state.trim().toLowerCase());
+}
+
+/**
+ * Shared usable-plate predicate (MR1): only Suggested, non-Dismissed OCR
+ * readings with a non-empty registration are usable for Case search and
+ * vehicle-bearing classification.
+ */
+export function isUsablePlateRead(
+  read: Pick<NonNullable<WhatsAppWindowMessage["plateReads"]>[number], "registration" | "outcome" | "disposition">,
+): boolean {
+  return read.outcome.trim().toLowerCase() === "suggested"
+    && read.disposition.trim().toLowerCase() !== "dismissed"
+    && read.registration !== null
+    && read.registration.trim().length > 0;
+}
+
+/** Whether a message carries vehicle registration evidence (text, quote, usable plate reads, or PDF text). */
 export function isVehicleBearingMessage(
-  message: Pick<WhatsAppWindowMessage, "registrations" | "quotedRegistrations" | "photoPlateRead" | "pdfText">,
+  message: Pick<
+    WhatsAppWindowMessage,
+    "registrations" | "quotedRegistrations" | "photoPlateRead" | "plateReads" | "pdfText"
+  >,
 ): boolean {
   if (message.registrations.length > 0 || message.quotedRegistrations.length > 0) {
     return true;
   }
   if ((message.photoPlateRead?.registrations.length ?? 0) > 0) {
+    return true;
+  }
+  if (message.plateReads?.some((p) => isUsablePlateRead(p))) {
     return true;
   }
   if (message.pdfText && DatedUkVrmPattern.test(message.pdfText)) {
@@ -253,7 +291,7 @@ export function isVehicleBearingMessage(
 export function checkMarkNoCasePolicy(
   messages: readonly Pick<
     WhatsAppWindowMessage,
-    "messageId" | "timestampUtc" | "registrations" | "quotedRegistrations" | "photoPlateRead" | "pdfText"
+    "messageId" | "timestampUtc" | "registrations" | "quotedRegistrations" | "photoPlateRead" | "plateReads" | "pdfText"
   >[],
   decision: WhatsAppTriageDecision,
 ): GuardrailResult {
@@ -386,7 +424,21 @@ export function checkLinkCaseDestination(
     return {
       ok: false,
       code: "archived_case",
-      message: `Case ${found.caseReference} (${found.caseId}) is archived and cannot accept WhatsApp links.`,
+      message: `Case ${found.caseReference} (${found.caseId}) is archived and cannot accept classifier links; abstain for staff.`,
+    };
+  }
+  if (found.isTriage || found.caseType?.trim().toLowerCase() === "triage") {
+    return {
+      ok: false,
+      code: "ineligible_case_destination",
+      message: `Case ${found.caseReference} (${found.caseId}) is a Triage Case; classifier must abstain for staff.`,
+    };
+  }
+  if (!isLinkableCaseState(found.state)) {
+    return {
+      ok: false,
+      code: "ineligible_case_destination",
+      message: `Case ${found.caseReference} (${found.caseId}) is in non-linkable state '${found.state}'; classifier links only to non-terminal, non-Triage, non-archived Cases.`,
     };
   }
   return { ok: true };

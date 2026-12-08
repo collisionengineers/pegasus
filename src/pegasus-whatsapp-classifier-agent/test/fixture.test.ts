@@ -160,7 +160,7 @@ describe("FixtureWhatsAppPegasus", () => {
       operationKey: "mcp:wa-mark:key-2",
     });
     assert.equal(markAfterLink.markedCount, 0);
-    assert.equal(markAfterLink.items[0]?.outcome, "AlreadyLinked");
+    assert.equal(markAfterLink.items[0]?.outcome, "StandsLinked");
 
     // Attempting to link a Private chat message or cancellation-wording message is refused.
     const priv = await pegasus.linkCase({
@@ -180,6 +180,29 @@ describe("FixtureWhatsAppPegasus", () => {
     });
     assert.equal(cancel.linkedMessageIds.length, 0);
     assert.deepEqual(cancel.refusedMessageIds, ["40000000-0000-4000-8000-000000000005"]);
+    assert.deepEqual(cancel.messageOutcomes, [{ messageId: "40000000-0000-4000-8000-000000000005", outcome: "decided" }]);
+
+    // MR2: FixtureWhatsAppPegasus.linkCase reports messageOutcomes including burst_pending and ineligible_type.
+    const burstFixture = structuredClone(fixture);
+    const w01Copy = burstFixture.windows.find((w) => w.windowId === "W-SYN-01");
+    const w02Copy = burstFixture.windows.find((w) => w.windowId === "W-SYN-02");
+    assert.ok(w01Copy && w02Copy);
+    const m01 = w01Copy.messages[0];
+    const m02 = w02Copy.messages[0];
+    assert.ok(m01 && m02);
+    m01.burstPending = true;
+    m02.messageType = "album";
+    const outcomePegasus = new FixtureWhatsAppPegasus(burstFixture);
+    const mixed = await outcomePegasus.linkCase({
+      caseId: "10000000-0000-4000-8000-000000000001",
+      messageIds: [m01.messageId, m02.messageId],
+      reason: "Test burst_pending and ineligible_type outcomes",
+      operationKey: "mcp:wa-link:key-outcomes",
+    });
+    assert.deepEqual(mixed.messageOutcomes, [
+      { messageId: m01.messageId, outcome: "burst_pending" },
+      { messageId: m02.messageId, outcome: "ineligible_type" },
+    ]);
   });
 
   it("leaves message state unchanged when dryRun is true", async () => {

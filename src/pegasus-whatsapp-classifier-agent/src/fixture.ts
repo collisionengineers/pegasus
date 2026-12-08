@@ -17,6 +17,7 @@ import type {
   WhatsAppEligibleWindowPage,
   WhatsAppLinkCaseArgs,
   WhatsAppLinkCaseResult,
+  WhatsAppLinkMessageOutcome,
   WhatsAppMarkNoCaseArgs,
   WhatsAppMarkNoCaseResult,
   WhatsAppMarkedItem,
@@ -26,6 +27,7 @@ import type {
   WhatsAppWindowSummary,
 } from "./contract.js";
 import {
+  checkLinkCaseDestination,
   checkMarkDecision,
   checkMarkNoCasePolicy,
   checkMessageEligibility,
@@ -551,7 +553,10 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     return this.targetOwnerByMessageId.get(lower) ?? this.fallbackWindowByMessageId.get(lower);
   }
 
-  async listEligibleWindows(limit?: number): Promise<WhatsAppEligibleWindowPage> {
+  async listEligibleWindows(
+    limit?: number,
+    _cursor?: { beforeUtc: string; beforeId: string } | null,
+  ): Promise<WhatsAppEligibleWindowPage> {
     const eligible: WhatsAppWindowSummary[] = [];
     let awaitingDecisionCount = 0;
 
@@ -575,6 +580,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     return {
       items: capped,
       awaitingDecisionCount,
+      nextCursor: null,
     };
   }
 
@@ -638,20 +644,22 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       throw new Error("Give 1 to 100 message identifiers.");
     }
 
-    const targetCase = this.casesById.get(args.caseId.trim().toLowerCase());
-    if (!targetCase) {
-      this.recordRefusal("link_case", null, ids, "unknown_case", `Case ${args.caseId} was not found.`, args.operationKey);
-      throw new Error(`Case ${args.caseId} was not found.`);
+    const caseCheck = checkLinkCaseDestination(args.caseId, this.casesById);
+    if (!caseCheck.ok) {
+      this.recordRefusal("link_case", null, ids, caseCheck.code, caseCheck.message, args.operationKey);
+      throw new Error(caseCheck.message);
     }
-    if (targetCase.archived) {
-      this.recordRefusal("link_case", null, ids, "archived_case", `Case ${targetCase.caseReference} is archived.`, args.operationKey);
-      throw new Error(`Case ${targetCase.caseReference} is archived.`);
-    }
+    const targetCase = this.casesById.get(args.caseId.trim().toLowerCase())!;
 
     const linkedMessageIds: string[] = [];
     const alreadyLinkedMessageIds: string[] = [];
     const refusedMessageIds: string[] = [];
+    const messageOutcomes: { messageId: string; outcome: WhatsAppLinkMessageOutcome }[] = [];
     let ownerWindowId: string | null = null;
+
+    const expectedVersions = new Map(
+      (args.expectedVersions ?? []).map((ev) => [ev.messageId.toLowerCase(), ev.version]),
+    );
 
     // Commit-time rechecks against canonical per-message state and target owner window.
     for (const id of ids) {
@@ -660,19 +668,54 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       const ownerWindow = this.ownerWindowOf(id);
       if (!message || !ownerWindow) {
         refusedMessageIds.push(id);
+        messageOutcomes.push({ messageId: id, outcome: "not_found" });
         this.recordRefusal("link_case", null, [id], "outside_batch", `Message ${id} not found.`, args.operationKey);
         continue;
       }
       ownerWindowId ??= ownerWindow.windowId;
 
+      if (expectedVersions.has(lower)) {
+        const expected = expectedVersions.get(lower);
+        const currentVersion = message.version ?? 1;
+        if (expected !== currentVersion) {
+          refusedMessageIds.push(message.messageId);
+          messageOutcomes.push({ messageId: message.messageId, outcome: "changed" });
+          this.recordRefusal(
+            "link_case",
+            ownerWindow.windowId,
+            [message.messageId],
+            "stale_version",
+            `Message ${message.messageId} changed from version ${String(expected)} to ${currentVersion}.`,
+            args.operationKey,
+          );
+          continue;
+        }
+      }
+
       if (message.linkedCaseIds.some((cid) => cid.toLowerCase() === targetCase.caseId.toLowerCase())) {
         alreadyLinkedMessageIds.push(message.messageId);
+        messageOutcomes.push({ messageId: message.messageId, outcome: "already_linked" });
+        continue;
+      }
+
+      if (message.burstPending === true) {
+        refusedMessageIds.push(message.messageId);
+        messageOutcomes.push({ messageId: message.messageId, outcome: "burst_pending" });
+        this.recordRefusal(
+          "link_case",
+          ownerWindow.windowId,
+          [message.messageId],
+          "burst_pending",
+          `Message ${message.messageId} photo burst is still pending intake completion.`,
+          args.operationKey,
+        );
         continue;
       }
 
       const eligibility = checkMessageEligibility(ownerWindow.auditCategory, message);
       if (!eligibility.ok) {
         refusedMessageIds.push(message.messageId);
+        messageOutcomes.push({ messageId: message.messageId, outcome: linkOutcomeForGuardrail(eligibility.code) });
         this.recordRefusal("link_case", ownerWindow.windowId, [message.messageId], eligibility.code, eligibility.message, args.operationKey);
         continue;
       }
@@ -680,6 +723,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       const cancellation = detectCancellationWording(this.windowMessages(ownerWindow));
       if (cancellation.matched) {
         refusedMessageIds.push(message.messageId);
+        messageOutcomes.push({ messageId: message.messageId, outcome: "decided" });
         this.recordRefusal(
           "link_case",
           ownerWindow.windowId,
@@ -693,8 +737,10 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
 
       if (!this.dryRun) {
         message.linkedCaseIds.push(targetCase.caseId);
+        message.version = (message.version ?? 1) + 1;
       }
       linkedMessageIds.push(message.messageId);
+      messageOutcomes.push({ messageId: message.messageId, outcome: "linked" });
     }
 
     if (linkedMessageIds.length > 0) {
@@ -716,6 +762,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       linkedMessageIds,
       alreadyLinkedMessageIds,
       refusedMessageIds,
+      messageOutcomes,
       replayed: false,
       operationKey: args.operationKey,
     };
@@ -744,6 +791,10 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     const newlyMarked: string[] = [];
     let ownerWindowId: string | null = null;
 
+    const expectedVersions = new Map(
+      (args.expectedVersions ?? []).map((ev) => [ev.messageId.toLowerCase(), ev.version]),
+    );
+
     for (const id of ids) {
       const lower = id.toLowerCase();
       const message = this.messagesById.get(lower);
@@ -755,8 +806,25 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
       }
       ownerWindowId ??= ownerWindow.windowId;
 
+      if (expectedVersions.has(lower)) {
+        const expected = expectedVersions.get(lower);
+        const currentVersion = message.version ?? 1;
+        if (expected !== currentVersion) {
+          items.push({ messageId: message.messageId, outcome: "Changed" });
+          this.recordRefusal(
+            "mark_no_case",
+            ownerWindow.windowId,
+            [message.messageId],
+            "stale_version",
+            `Message ${message.messageId} changed from version ${String(expected)} to ${currentVersion}.`,
+            args.operationKey,
+          );
+          continue;
+        }
+      }
+
       if (isExcludedAuditCategory(ownerWindow.auditCategory)) {
-        items.push({ messageId: message.messageId, outcome: "AlreadyMarked" });
+        items.push({ messageId: message.messageId, outcome: "HiddenChat" });
         this.recordRefusal(
           "mark_no_case",
           ownerWindow.windowId,
@@ -773,7 +841,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         continue;
       }
       if (isIneligibleMessageType(message.messageType)) {
-        items.push({ messageId: message.messageId, outcome: "AlreadyMarked" });
+        items.push({ messageId: message.messageId, outcome: "IneligibleType" });
         this.recordRefusal(
           "mark_no_case",
           ownerWindow.windowId,
@@ -784,14 +852,33 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
         );
         continue;
       }
-      if (message.linkedCaseIds.length > 0 || message.endedCaseIds.length > 0) {
-        items.push({ messageId: message.messageId, outcome: "AlreadyLinked" });
-        const code = message.endedCaseIds.length > 0 ? "staff_unlinked" : "already_linked";
-        this.recordRefusal("mark_no_case", ownerWindow.windowId, [message.messageId], code, "Message already has a Case link history.", args.operationKey);
+      if (message.burstPending === true) {
+        items.push({ messageId: message.messageId, outcome: "BurstPending" });
+        this.recordRefusal(
+          "mark_no_case",
+          ownerWindow.windowId,
+          [message.messageId],
+          "burst_pending",
+          `Message ${message.messageId} photo burst is still pending intake completion.`,
+          args.operationKey,
+        );
+        continue;
+      }
+      if (message.endedCaseIds.length > 0) {
+        items.push({ messageId: message.messageId, outcome: "WasUnlinked" });
+        this.recordRefusal("mark_no_case", ownerWindow.windowId, [message.messageId], "staff_unlinked", "Message was unlinked by staff.", args.operationKey);
+        continue;
+      }
+      if (message.linkedCaseIds.length > 0) {
+        items.push({ messageId: message.messageId, outcome: "StandsLinked" });
+        this.recordRefusal("mark_no_case", ownerWindow.windowId, [message.messageId], "already_linked", "Message stands linked to a Case.", args.operationKey);
         continue;
       }
       if (message.triageDisposition !== "Undecided") {
-        items.push({ messageId: message.messageId, outcome: "AlreadyMarked" });
+        items.push({
+          messageId: message.messageId,
+          outcome: message.triageDisposition === args.decision ? "AlreadyMarked" : "AlreadyDecided",
+        });
         this.recordRefusal("mark_no_case", ownerWindow.windowId, [message.messageId], "already_marked", "Message already carries a triage decision.", args.operationKey);
         continue;
       }
@@ -826,6 +913,7 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
 
       if (!this.dryRun) {
         message.triageDisposition = args.decision;
+        message.version = (message.version ?? 1) + 1;
       }
       newlyMarked.push(message.messageId);
       items.push({ messageId: message.messageId, outcome: "Marked" });
@@ -884,6 +972,25 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
   }
 }
 
+function linkOutcomeForGuardrail(code: string): WhatsAppLinkMessageOutcome {
+  switch (code) {
+    case "excluded_chat_category":
+      return "hidden_chat";
+    case "revoked_message":
+      return "revoked";
+    case "ineligible_message_type":
+      return "ineligible_type";
+    case "already_linked":
+      return "stands_linked";
+    case "staff_unlinked":
+      return "was_unlinked";
+    case "already_marked":
+      return "decided";
+    default:
+      return "not_found";
+  }
+}
+
 function mergeCanonicalMessage(target: WhatsAppWindowMessage, incoming: WhatsAppWindowMessage): void {
   if (incoming.revoked) {
     target.revoked = true;
@@ -906,6 +1013,9 @@ function mergeCanonicalMessage(target: WhatsAppWindowMessage, incoming: WhatsApp
   }
   if (!target.photoPlateRead && incoming.photoPlateRead) {
     target.photoPlateRead = cloneMessage(incoming).photoPlateRead;
+  }
+  if (incoming.burstPending) {
+    target.burstPending = true;
   }
 }
 
@@ -948,6 +1058,7 @@ function cloneMessage(msg: WhatsAppWindowMessage): WhatsAppWindowMessage {
   return {
     messageId: msg.messageId,
     ...(msg.providerMessageId !== undefined ? { providerMessageId: msg.providerMessageId } : {}),
+    ...(msg.version !== undefined ? { version: msg.version } : {}),
     timestampUtc: msg.timestampUtc,
     fromMe: msg.fromMe,
     isCollisionEngineersSender: msg.isCollisionEngineersSender,
@@ -980,7 +1091,9 @@ function cloneMessage(msg: WhatsAppWindowMessage): WhatsAppWindowMessage {
               },
         }
       : {}),
+    ...(msg.plateReads !== undefined ? { plateReads: msg.plateReads.map((p) => ({ ...p })) } : {}),
     ...(msg.pdfText !== undefined ? { pdfText: msg.pdfText } : {}),
+    ...(msg.burstPending !== undefined ? { burstPending: msg.burstPending } : {}),
     isTarget: msg.isTarget,
   };
 }
