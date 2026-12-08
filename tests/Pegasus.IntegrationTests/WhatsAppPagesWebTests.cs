@@ -1941,7 +1941,7 @@ public sealed class WhatsAppPagesWebTests
         Assert.DoesNotContain("Filed to Case Documents.", html, StringComparison.Ordinal);
         Assert.DoesNotContain(OperatorLabels.WhatsApp.CaseLinkErrorText(WhatsAppCaseLinkError.NoFileToFile), html, StringComparison.Ordinal);
         Assert.Contains("Start editing the Case to perform this action.", html, StringComparison.Ordinal);
-        Assert.False(Regex.IsMatch(html, """name="editLeaseToken"\s+value="([^"]+)"""));
+        Assert.DoesNotMatch("""name="editLeaseToken"\s+value="([^"]+)""", html);
     }
 
     [Fact]
