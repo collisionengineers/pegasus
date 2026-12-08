@@ -267,14 +267,28 @@ internal sealed class WhatsAppMcpTools(
                     {
                         throw new McpException("undecidedOnly stands alone: give none of chatId, caseId and contactOrganizationId with it.");
                     }
-                    if (direction is not null || unreadOnly || untilUtc is not null)
-                    {
-                        throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId, or undecidedOnly alone.");
-                    }
                 }
                 else if (modes != 1)
                 {
                     throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId, or undecidedOnly alone.");
+                }
+
+                var incompatibleFilter = contactOrganizationId is null
+                    ? sinceUtc is not null ? "sinceUtc"
+                    : text is not null ? "text"
+                    : registration is not null ? "registration"
+                    : notOnCaseId is not null ? "notOnCaseId"
+                    : null
+                    : null;
+                incompatibleFilter ??= undecidedOnly
+                    ? direction is not null ? "direction"
+                    : unreadOnly ? "unreadOnly"
+                    : untilUtc is not null ? "untilUtc"
+                    : null
+                    : null;
+                if (incompatibleFilter is not null)
+                {
+                    throw new McpProtocolException($"{incompatibleFilter} does not apply to this request.", McpErrorCode.InvalidParams);
                 }
 
                 var page = PageOf(beforeUtc, beforeId, take);

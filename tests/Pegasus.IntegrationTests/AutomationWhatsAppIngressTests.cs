@@ -202,6 +202,45 @@ public sealed class AutomationWhatsAppIngressTests
     }
 
     [Fact]
+    public async Task MessageListRefusesFiltersOutsideTheirScope()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var contactFilters = new Dictionary<string, object>
+        {
+            ["sinceUtc"] = At,
+            ["text"] = "example",
+            ["registration"] = "AB12CDE",
+            ["notOnCaseId"] = Guid.NewGuid()
+        };
+        var queueFilters = new Dictionary<string, object>
+        {
+            ["direction"] = "inbound",
+            ["unreadOnly"] = true,
+            ["untilUtc"] = At
+        };
+        foreach (var scope in new[] { "chatId", "caseId", "undecidedOnly" })
+        {
+            var filters = scope == "undecidedOnly" ? contactFilters.Concat(queueFilters) : contactFilters;
+            foreach (var (name, value) in filters)
+            {
+                var args = new Dictionary<string, object>
+                {
+                    [scope] = scope == "undecidedOnly" ? true : Guid.NewGuid(),
+                    [name] = value
+                };
+                using var refused = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_message_list", args));
+                using var response = await ReadJsonRpcAsync(refused);
+                var error = response.RootElement.GetProperty("error");
+                Assert.Equal(-32602, error.GetProperty("code").GetInt32());
+                Assert.Contains(name, error.GetProperty("message").GetString(), StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
     public async Task MessageListBindsDirectionUnreadAndUntilBeforePagingAndRejectsInvalidDirection()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
@@ -225,7 +264,9 @@ public sealed class AutomationWhatsAppIngressTests
             undecidedOnly = true, unreadOnly = true
         })))
         {
-            Assert.Contains("Give exactly one of chatId", await RefusalAsync(invalidScope), StringComparison.Ordinal);
+            using var response = await ReadJsonRpcAsync(invalidScope);
+            Assert.Equal(-32602, response.RootElement.GetProperty("error").GetProperty("code").GetInt32());
+            Assert.Contains("unreadOnly", response.RootElement.GetProperty("error").GetProperty("message").GetString(), StringComparison.Ordinal);
         }
         foreach (var value in new object[] { 1, "sideways" })
         {
