@@ -94,6 +94,9 @@ public sealed class LinkAndFileReadyMediaTests
         var filedDocument = h.Messages[Pdf].Message.PromotedCaseDocumentId;
         Assert.NotNull(filedDocument);
         h.Add.Commands.Clear();
+        // The first run claimed the lease once, between its two filings; the retry must claim none.
+        var claimsBefore = h.Leases.Claims.Count;
+        Assert.Equal(1, claimsBefore);
 
         var retry = await h.UseCase.ExecuteAsync(request, CancellationToken.None);
 
@@ -105,7 +108,7 @@ public sealed class LinkAndFileReadyMediaTests
             retry.Files.Select(file => file.State).ToArray());
         Assert.Equal(filedDocument, retry.Files[0].CaseDocumentId);
         Assert.Empty(h.Add.Commands);
-        Assert.Empty(h.Leases.Claims);
+        Assert.Equal(claimsBefore, h.Leases.Claims.Count);
     }
 
     [Fact]
@@ -115,7 +118,7 @@ public sealed class LinkAndFileReadyMediaTests
         h.Hold(Pdf, "application/pdf", "blob-pdf");
         h.Hold(Photo, "image/jpeg", "blob-photo");
         h.Hold(Uncollected, "image/jpeg", "blob-photo");
-        h.Add.Failures.Enqueue(new CaseEditLeaseExpiredException(CaseId, 8));
+        h.Add.FailuresOn[2] = new CaseEditLeaseExpiredException(CaseId, 8);
 
         var result = await h.UseCase.ExecuteAsync(
             new(Staff(), CaseId, [Pdf, Photo, Uncollected], null, "link-file-2", 7, Token), CancellationToken.None);
@@ -286,14 +289,19 @@ public sealed class LinkAndFileReadyMediaTests
 
     private sealed class FakeAdd : IAddCaseDocument
     {
-        public Queue<Exception> Failures { get; } = new();
+        public int Calls { get; private set; }
+
+        /// <summary>What the add throws on a call, by the call's number from one.</summary>
+        public Dictionary<int, Exception> FailuresOn { get; } = new();
+
         public List<AddCaseDocumentCommand> Commands { get; } = [];
 
         public Task<AddCaseDocumentResult> ExecuteAsync(AddCaseDocumentCommand command, CancellationToken cancellationToken = default)
         {
-            if (Failures.Count > 0)
+            Calls++;
+            if (FailuresOn.TryGetValue(Calls, out var failure))
             {
-                throw Failures.Dequeue();
+                throw failure;
             }
 
             Commands.Add(command);
