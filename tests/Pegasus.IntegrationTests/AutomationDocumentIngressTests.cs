@@ -179,6 +179,15 @@ public sealed class AutomationDocumentIngressTests
             asset = Assert.Single(receipt!.AssetRecords, item => item.FileName == "source.bin");
         }
 
+        // The lease is held across the three adds, as in the base64 replay test: a replay sent
+        // without one claims a lease for its command at the version the first add has moved on from.
+        var (caseVersion, leaseToken) = await AutomationMcpTestSupport.BeginEditAsync(
+            client,
+            token,
+            caseId,
+            expectedVersion: 0,
+            rpcId: 100);
+
         using var added = await AutomationMcpTestSupport.PostMcpAsync(
             client,
             token,
@@ -191,7 +200,8 @@ public sealed class AutomationDocumentIngressTests
                     fileName = "copied.bin",
                     mediaType = "application/octet-stream",
                     semanticRole = "Other",
-                    expectedCaseVersion = 0,
+                    expectedCaseVersion = caseVersion,
+                    editLeaseToken = leaseToken,
                     operationKey = "mcp:copy-intake-asset",
                     intakeReceiptId = receiptId,
                     intakeAssetId = asset.Id
@@ -213,7 +223,8 @@ public sealed class AutomationDocumentIngressTests
                     fileName = "copied.bin",
                     mediaType = "application/octet-stream",
                     semanticRole = "Other",
-                    expectedCaseVersion = 0,
+                    expectedCaseVersion = caseVersion,
+                    editLeaseToken = leaseToken,
                     operationKey = "mcp:copy-intake-asset",
                     intakeReceiptId = receiptId,
                     intakeAssetId = asset.Id
@@ -264,7 +275,8 @@ public sealed class AutomationDocumentIngressTests
                     fileName = "tampered-copy.bin",
                     mediaType = "application/octet-stream",
                     semanticRole = "Other",
-                    expectedCaseVersion = 1,
+                    expectedCaseVersion = caseVersion,
+                    editLeaseToken = leaseToken,
                     operationKey = "mcp:copy-tampered-intake-asset",
                     intakeReceiptId = receiptId,
                     intakeAssetId = asset.Id
@@ -625,10 +637,10 @@ public sealed class AutomationDocumentIngressTests
                 105,
                 "pegasus_document_download",
                 new { caseId, occurrenceId, versionId, fromPage = 4 }));
-        Assert.Contains(
-            "fromPage 4 exceeds this PDF's 3 pages",
-            await AutomationMcpTestSupport.ReadErrorTextAsync(beyond),
-            StringComparison.Ordinal);
+        // The refusal is read as raw JSON, where the apostrophe of "PDF's" is escaped.
+        var beyondError = await AutomationMcpTestSupport.ReadErrorTextAsync(beyond);
+        Assert.Contains("fromPage 4 exceeds this PDF", beyondError, StringComparison.Ordinal);
+        Assert.Contains("3 pages", beyondError, StringComparison.Ordinal);
     }
 
     /// <summary>
