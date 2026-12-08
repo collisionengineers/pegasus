@@ -1390,7 +1390,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
         ScriptUnknownPlate(harness.Mva);
         var session = await harness.LaunchAsync();
         harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
-        ScriptEstimator(harness.Mva, GlassEstimateEmptySheetParserTests.EmptySheetPdf());
+        var sheet = GlassEstimateEmptySheetParserTests.EmptySheetPdf();
+        ScriptEstimator(harness.Mva, sheet);
 
         var settled = await harness.CompleteAsync(session);
 
@@ -1400,7 +1401,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Empty(harness.Import.Requests);
         var kept = Assert.Single(harness.Custody.Retained);
         Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
-        Assert.Equal(GlassEstimateEmptySheetParserTests.EmptySheetPdf(), kept.Content);
+        Assert.Equal(sheet, kept.Content);
     }
 
     [Fact]
