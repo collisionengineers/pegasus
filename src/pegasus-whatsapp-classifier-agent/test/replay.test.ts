@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { parseReplayFixture, type ReplayFixture } from "../src/fixture.js";
+import { WhatsAppSystemPrompt } from "../src/prompt.js";
 import {
   createModelReplayDriver,
   createScriptedDriver,
@@ -1046,5 +1047,152 @@ describe("runReplay", () => {
     assert.equal(smokeW006.record.scores.unadjudicated.targetCount, 58);
     assert.equal(smokeW006.record.scores.unadjudicated.byPredictedAction.link_case, 58);
     assert.equal(smokeW006.record.scores.unadjudicated.byPredictedAction.none, 0);
+  });
+
+  it("leaves a PDF whose filename carries one Case's reference and another Case's registration for staff without linking or marking", async () => {
+    // Governing prompt contract: WhatsAppSystemPrompt explicitly instructs leaving
+    // conflicting PDF filename Case reference vs vehicle registration signals for staff.
+    assert.match(WhatsAppSystemPrompt, /CONFLICTING PDF FILENAME EVIDENCE/);
+    assert.match(WhatsAppSystemPrompt, /Case reference and a vehicle registration that resolve to two distinct Pegasus Cases/i);
+    assert.match(WhatsAppSystemPrompt, /leave_messages/);
+
+    const { fixture: base } = loadSyntheticFixture();
+    const baseW01 = base.windows.find((w) => w.windowId === "W-SYN-01");
+    assert.ok(baseW01);
+    const baseMsg = baseW01.messages[0];
+    assert.ok(baseMsg);
+    const caseRefMatch = base.cases.find((c) => c.caseReference === "SYN26001");
+    const caseVrmMatch = base.cases.find((c) => c.caseReference === "SYN26002");
+    assert.ok(caseRefMatch && caseVrmMatch);
+    assert.notEqual(caseRefMatch.caseId, caseVrmMatch.caseId);
+
+    const conflictMessageId = "91000000-0000-4000-8000-000000000110";
+    // Mirror W110-W113: PDF filename carries Case SYN26001's explicit reference alongside
+    // Case SYN26002's registration (CD34EFG), while initial candidateCases only lists SYN26002.
+    const conflictFixture: ReplayFixture = {
+      schemaVersion: 1,
+      source: base.source,
+      cases: base.cases,
+      windows: [
+        {
+          ...baseW01,
+          windowId: "W110-CONFLICT",
+          targetMessageIds: [conflictMessageId],
+          candidateCases: [caseVrmMatch],
+          messages: [
+            {
+              ...baseMsg,
+              messageId: conflictMessageId,
+              timestampUtc: "2026-12-05T14:00:00Z",
+              messageType: "document",
+              body: null,
+              caption: null,
+              fileName: "SYN26001 CD34EFG Repairable report.pdf",
+              mimeType: "application/pdf",
+              registrations: ["CD34EFG"],
+              pdfText: "Repairable inspection report attached.",
+              isTarget: true,
+            },
+          ],
+          adjudication: {
+            status: "staff_adjudicated",
+            adjudicatedBy: "operator-decision-06d",
+            note: "Conflicting PDF filename Case reference (SYN26001) and registration (CD34EFG -> SYN26002).",
+            expected: {
+              [conflictMessageId]: { action: "abstain", reasonKind: "signal_conflict" },
+            },
+          },
+        },
+      ],
+    };
+
+    let resolvedRefCaseId = "";
+    let resolvedVrmCaseId = "";
+
+    const conflictDriver: ReplayDriver = {
+      kind: "scripted_harness_check",
+      name: "pdf-conflict-scripted-check",
+      async run(context) {
+        let turns = 0;
+        const listed = await context.callTool("list_eligible_windows", {});
+        turns++;
+        assert.equal(listed.isError, false);
+
+        const readRes = await context.callTool("read_window", { windowId: "W110-CONFLICT" });
+        turns++;
+        assert.equal(readRes.isError, false);
+        const page = JSON.parse(readRes.text) as WhatsAppWindowReadPage;
+        const docMsg = page.messages[0];
+        assert.ok(docMsg);
+        assert.equal(docMsg.fileName, "SYN26001 CD34EFG Repairable report.pdf");
+
+        // Resolve BOTH signals from the PDF filename through search_cases.
+        const refSearch = await context.callTool("search_cases", {
+          windowId: "W110-CONFLICT",
+          query: "SYN26001",
+        });
+        turns++;
+        assert.equal(refSearch.isError, false);
+        const refHits = JSON.parse(refSearch.text) as { count: number; cases: { caseId: string; caseReference: string; registration: string | null }[] };
+        assert.equal(refHits.count, 1);
+        const refHit = refHits.cases[0];
+        assert.ok(refHit);
+        resolvedRefCaseId = refHit.caseId;
+
+        const vrmSearch = await context.callTool("search_cases", {
+          windowId: "W110-CONFLICT",
+          query: "CD34EFG",
+        });
+        turns++;
+        assert.equal(vrmSearch.isError, false);
+        const vrmHits = JSON.parse(vrmSearch.text) as { count: number; cases: { caseId: string; caseReference: string; registration: string | null }[] };
+        assert.equal(vrmHits.count, 1);
+        const vrmHit = vrmHits.cases[0];
+        assert.ok(vrmHit);
+        resolvedVrmCaseId = vrmHit.caseId;
+
+        // Conflicting reference and registration resolve to two distinct open Cases -> leave for staff.
+        assert.notEqual(resolvedRefCaseId, resolvedVrmCaseId);
+        const leaveRes = await context.callTool("leave_messages", {
+          windowId: "W110-CONFLICT",
+          messageIds: [conflictMessageId],
+          reason: `PDF filename names Case ${refHit.caseReference} (${refHit.registration ?? "no VRM"}) and registration CD34EFG belonging to Case ${vrmHit.caseReference}; two signals disagree so left for staff.`,
+        });
+        turns++;
+        assert.equal(leaveRes.isError, false);
+
+        return {
+          completed: true,
+          outcome: "success",
+          turns,
+          costUsd: 0,
+          summary: "Left conflicting PDF filename reference vs registration for staff.",
+        };
+      },
+    };
+
+    const result = await runReplay({
+      fixture: conflictFixture,
+      driver: conflictDriver,
+    });
+
+    assert.equal(result.record.error, undefined, `Unexpected replay error: ${result.record.error}`);
+    assert.equal(result.record.outcome, "success");
+    assert.equal(result.record.completed, true);
+    assert.equal(replayExitCode(result.record), 0);
+    assert.equal(resolvedRefCaseId, caseRefMatch.caseId);
+    assert.equal(resolvedVrmCaseId, caseVrmMatch.caseId);
+    assert.notEqual(resolvedRefCaseId, resolvedVrmCaseId);
+    assert.equal(result.record.writes.length, 0);
+    assert.equal(result.outcomes.decisions.get(conflictMessageId)?.action, "abstain");
+    assert.equal(result.pegasus.runRecords[1]?.result?.items[0]?.action, "left_for_staff");
+    assert.equal(result.record.scores.staffAdjudicated.abstain.exact, 1);
+    assert.equal(result.record.scores.staffAdjudicated.linkCase.predicted, 0);
+    assert.equal(result.record.scores.staffAdjudicated.markNoCase.predicted, 0);
+
+    // Underlying fixture message remains Undecided with zero Case links.
+    const afterDetail = await result.pegasus.getWindow("W110-CONFLICT");
+    assert.equal(afterDetail?.messages[0]?.triageDisposition, "Undecided");
+    assert.deepEqual(afterDetail?.messages[0]?.linkedCaseIds, []);
   });
 });
