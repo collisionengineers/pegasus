@@ -962,10 +962,11 @@ describe("runReplay", () => {
           );
           turns++;
           assert.equal(readRes.isError, false);
-          observedToolPayloadSizes.push(readRes.text.length);
+          const readByteLength = Buffer.byteLength(readRes.text, "utf8");
+          observedToolPayloadSizes.push(readByteLength);
           assert.ok(
-            readRes.text.length <= ReadWindowMaxResponseChars,
-            `read_window page ${readPages + 1} length ${readRes.text.length} exceeded ${ReadWindowMaxResponseChars}`,
+            readByteLength <= ReadWindowMaxResponseChars,
+            `read_window page ${readPages + 1} UTF-8 byte length ${readByteLength} exceeded ${ReadWindowMaxResponseChars}`,
           );
           readPages++;
           const page = JSON.parse(readRes.text) as WhatsAppWindowReadPage;

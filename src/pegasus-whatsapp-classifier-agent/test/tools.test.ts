@@ -429,9 +429,10 @@ describe("WhatsApp classifier tools", () => {
         cursor !== null ? { windowId: "W006", cursor } : { windowId: "W006" },
       );
       assert.equal(res.isError, false, `read_window failed on page ${pageCount + 1}: ${res.text}`);
+      const pageBytes = Buffer.byteLength(res.text, "utf8");
       assert.ok(
-        res.text.length <= ReadWindowMaxResponseChars,
-        `Page ${pageCount + 1} serialized size ${res.text.length} exceeded ReadWindowMaxResponseChars (${ReadWindowMaxResponseChars}).`,
+        pageBytes <= ReadWindowMaxResponseChars,
+        `Page ${pageCount + 1} serialized UTF-8 byte size ${pageBytes} exceeded ReadWindowMaxResponseChars (${ReadWindowMaxResponseChars}).`,
       );
       pageCount++;
       const parsed = JSON.parse(res.text) as WhatsAppWindowReadPage;
@@ -606,5 +607,177 @@ describe("WhatsApp classifier tools", () => {
     });
     assert.equal(freshWrite.isError, false);
     assert.equal(editPegasus.writes.length, 1);
+  });
+
+  it("emits lossless UTF-8 bounded overflowFragment pages for escaped/UTF-8 oversized single messages and oversized metadata", async () => {
+    const base = loadSyntheticFixture();
+    const baseW01 = base.windows.find((w) => w.windowId === "W-SYN-01");
+    assert.ok(baseW01);
+    const baseMsg = baseW01.messages[0];
+    assert.ok(baseMsg);
+    const baseCase = base.cases[0];
+    assert.ok(baseCase);
+
+    // 1) Single legal message whose escaped body + multi-byte UTF-8/emoji caption + quotedBody + pdfText
+    //    far exceeds ReadWindowMaxResponseChars (20,000 UTF-8 bytes) on its own.
+    const heavyEscapedBody = `START_BODY ${'"quote\\line"\n'.repeat(280)} END_BODY`;
+    const heavyUtf8Caption = `START_UTF8 ${"£—🚗".repeat(900)} END_UTF8`;
+    const heavyQuotedBody = `START_QUOTED ${'"q"\n'.repeat(800)} END_QUOTED`;
+    const heavyPdfText = `START_PDF ${'"AUDATEX\\LINE"\n'.repeat(360)} END_PDF`;
+    const oversizedMsgId = "90000000-0000-4000-8000-000000000001";
+
+    const msgOverflowFixture: ReplayFixture = {
+      schemaVersion: 1,
+      source: base.source,
+      cases: base.cases,
+      windows: [
+        {
+          ...baseW01,
+          windowId: "W-OVF-MSG",
+          targetMessageIds: [oversizedMsgId],
+          messages: [
+            {
+              ...baseMsg,
+              messageId: oversizedMsgId,
+              body: heavyEscapedBody,
+              caption: heavyUtf8Caption,
+              quotedBody: heavyQuotedBody,
+              pdfText: heavyPdfText,
+              fileName: "estimate.pdf",
+              mimeType: "application/pdf",
+              isTarget: true,
+              version: 1,
+            },
+          ],
+          adjudication: { status: "unadjudicated" },
+        },
+      ],
+    };
+
+    const msgSetup = await setupTools({ fixture: msgOverflowFixture });
+    let msgCursor: string | null = null;
+    const msgChunks: string[] = [];
+    let msgPages = 0;
+
+    for (;;) {
+      const res = await msgSetup.call(
+        "read_window",
+        msgCursor !== null ? { windowId: "W-OVF-MSG", cursor: msgCursor } : { windowId: "W-OVF-MSG" },
+      );
+      assert.equal(res.isError, false, `Oversized message read failed: ${res.text}`);
+      const bytes = Buffer.byteLength(res.text, "utf8");
+      assert.ok(
+        bytes <= ReadWindowMaxResponseChars,
+        `Oversized message page ${msgPages + 1} was ${bytes} UTF-8 bytes (> ${ReadWindowMaxResponseChars})`,
+      );
+      msgPages++;
+      const parsed = JSON.parse(res.text) as WhatsAppWindowReadPage;
+      if (parsed.overflowFragment) {
+        assert.equal(parsed.overflowFragment.kind, "message");
+        assert.equal(parsed.overflowFragment.messageId, oversizedMsgId);
+        msgChunks.push(parsed.overflowFragment.jsonChunk);
+      }
+      if (!parsed.page.hasMore) {
+        break;
+      }
+      assert.ok(parsed.page.nextCursor !== null);
+      msgCursor = parsed.page.nextCursor;
+      assert.ok(msgPages < 30);
+    }
+
+    assert.ok(msgChunks.length >= 2, "Expected oversized escaped/UTF-8 message to span multiple fragment pages");
+    const reconstructedMsg = JSON.parse(msgChunks.join("")) as (typeof baseW01.messages)[number];
+    assert.equal(reconstructedMsg.messageId, oversizedMsgId);
+    assert.ok(reconstructedMsg.body?.startsWith("START_BODY") && reconstructedMsg.body.includes('"quote\\line"\n'));
+    assert.ok(reconstructedMsg.caption?.startsWith("START_UTF8") && reconstructedMsg.caption.includes("£—🚗"));
+    assert.ok(reconstructedMsg.quotedBody?.startsWith("START_QUOTED"));
+    assert.ok(reconstructedMsg.pdfText?.startsWith("START_PDF") && reconstructedMsg.pdfText.includes("END_PDF"));
+
+    // 2) Oversized first-page metadata (100 candidateCases exceeding ReadWindowMaxResponseChars)
+    //    must fragment losslessly without losing candidateCases or subsequent messages.
+    const manyCases: typeof base.cases = [];
+    for (let i = 1; i <= 100; i++) {
+      manyCases.push({
+        ...baseCase,
+        caseId: `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        caseReference: `SYN26${String(i).padStart(3, "0")}`,
+        claimant: `Claimant ${i} — ${"LongName".repeat(12)}`,
+      });
+    }
+    const metaMsgId1 = "90000000-0000-4000-8000-000000000101";
+    const metaMsgId2 = "90000000-0000-4000-8000-000000000102";
+    const metaOverflowFixture: ReplayFixture = {
+      schemaVersion: 1,
+      source: base.source,
+      cases: manyCases,
+      windows: [
+        {
+          ...baseW01,
+          windowId: "W-OVF-META",
+          targetMessageIds: [metaMsgId1, metaMsgId2],
+          candidateCases: manyCases,
+          messages: [
+            { ...baseMsg, messageId: metaMsgId1, timestampUtc: "2026-12-05T09:15:00Z", isTarget: true },
+            { ...baseMsg, messageId: metaMsgId2, timestampUtc: "2026-12-05T09:16:00Z", isTarget: true },
+          ],
+          adjudication: { status: "unadjudicated" },
+        },
+      ],
+    };
+
+    const metaSetup = await setupTools({ fixture: metaOverflowFixture });
+    let metaCursor: string | null = null;
+    const metaChunks: string[] = [];
+    const seenMetaMessageIds: string[] = [];
+    let metaPages = 0;
+
+    for (;;) {
+      const res = await metaSetup.call(
+        "read_window",
+        metaCursor !== null ? { windowId: "W-OVF-META", cursor: metaCursor } : { windowId: "W-OVF-META" },
+      );
+      assert.equal(res.isError, false, `Oversized metadata read failed: ${res.text}`);
+      const bytes = Buffer.byteLength(res.text, "utf8");
+      assert.ok(
+        bytes <= ReadWindowMaxResponseChars,
+        `Oversized metadata page ${metaPages + 1} was ${bytes} UTF-8 bytes (> ${ReadWindowMaxResponseChars})`,
+      );
+      metaPages++;
+      const parsed = JSON.parse(res.text) as WhatsAppWindowReadPage;
+      if (parsed.overflowFragment) {
+        assert.equal(parsed.overflowFragment.kind, "metadata");
+        metaChunks.push(parsed.overflowFragment.jsonChunk);
+      } else {
+        for (const msg of parsed.messages) {
+          seenMetaMessageIds.push(msg.messageId);
+        }
+      }
+      if (!parsed.page.hasMore) {
+        break;
+      }
+      assert.ok(parsed.page.nextCursor !== null);
+      metaCursor = parsed.page.nextCursor;
+      assert.ok(metaPages < 30);
+    }
+
+    assert.ok(metaChunks.length >= 2, "Expected 100-case metadata to span multiple lossless fragment pages");
+    const reconstructedMeta = JSON.parse(metaChunks.join("")) as {
+      summary: { windowId: string; targetMessageIds: string[] };
+      candidateCases: { caseId: string; caseReference: string }[];
+    };
+    assert.equal(reconstructedMeta.summary.windowId, "W-OVF-META");
+    assert.deepEqual(reconstructedMeta.summary.targetMessageIds, [metaMsgId1, metaMsgId2]);
+    assert.equal(reconstructedMeta.candidateCases.length, 100);
+    assert.deepEqual(seenMetaMessageIds, [metaMsgId1, metaMsgId2]);
+
+    // Full-window candidateCases registration still allows linking to candidate #100.
+    const link100 = await metaSetup.call("link_case", {
+      windowId: "W-OVF-META",
+      caseId: "10000000-0000-4000-8000-000000000100",
+      messageIds: [metaMsgId1],
+      reason: "Matched candidate #100 from fragmented metadata.",
+    });
+    assert.equal(link100.isError, false);
+    assert.equal(metaSetup.pegasus.writes.length, 1);
   });
 });

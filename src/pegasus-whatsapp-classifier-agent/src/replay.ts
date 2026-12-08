@@ -19,7 +19,7 @@ import {
   MaximumBatchWindows,
   MaximumScanPages,
 } from "./config.js";
-import type { WhatsAppWindowMessage, WhatsAppWindowSummary } from "./contract.js";
+import type { WhatsAppCandidateCase, WhatsAppWindowMessage, WhatsAppWindowSummary } from "./contract.js";
 import {
   combineBlindedInputAndKey,
   FixtureWhatsAppPegasus,
@@ -260,8 +260,13 @@ export function createSmokeCheckDriver(): ReplayDriver {
 
       for (const summary of context.windows) {
         let pageCursor: string | null = null;
-        let firstPage: WhatsAppWindowReadPage | undefined;
+        let resolvedSummary: WhatsAppWindowSummary | undefined;
+        let candidateCases: WhatsAppCandidateCase[] = [];
         const allMessages: WhatsAppWindowMessage[] = [];
+        let metadataChunks: string[] = [];
+        const messageChunks = new Map<string, string[]>();
+        let readFailed = false;
+
         for (;;) {
           turns++;
           const readResult = await context.callTool(
@@ -271,26 +276,52 @@ export function createSmokeCheckDriver(): ReplayDriver {
               : { windowId: summary.windowId },
           );
           if (readResult.isError) {
-            firstPage = undefined;
+            readFailed = true;
             break;
           }
           const page = JSON.parse(readResult.text) as WhatsAppWindowReadPage;
-          if (!firstPage) {
-            firstPage = page;
+          if (page.overflowFragment) {
+            const frag = page.overflowFragment;
+            if (frag.kind === "metadata") {
+              metadataChunks.push(frag.jsonChunk);
+              if (frag.partIndex === frag.totalParts - 1) {
+                const parsedMeta = JSON.parse(metadataChunks.join("")) as {
+                  summary: WhatsAppWindowSummary;
+                  candidateCases: WhatsAppCandidateCase[];
+                };
+                resolvedSummary = parsedMeta.summary;
+                candidateCases = parsedMeta.candidateCases;
+                metadataChunks = [];
+              }
+            } else {
+              const key = frag.messageId ?? String(page.page.startIndex);
+              const chunks = messageChunks.get(key) ?? [];
+              chunks.push(frag.jsonChunk);
+              messageChunks.set(key, chunks);
+              if (frag.partIndex === frag.totalParts - 1) {
+                allMessages.push(JSON.parse(chunks.join("")) as WhatsAppWindowMessage);
+                messageChunks.delete(key);
+              }
+            }
+          } else {
+            if (!resolvedSummary) {
+              resolvedSummary = page.summary;
+              candidateCases = page.candidateCases;
+            }
+            allMessages.push(...page.messages);
           }
-          allMessages.push(...page.messages);
           if (!page.page?.hasMore || !page.page.nextCursor) {
             break;
           }
           pageCursor = page.page.nextCursor;
         }
-        if (!firstPage) {
+        if (readFailed || !resolvedSummary) {
           continue;
         }
         const detail = {
-          summary: firstPage.summary,
+          summary: resolvedSummary,
           messages: allMessages,
-          candidateCases: firstPage.candidateCases,
+          candidateCases,
         };
         const targetIds = detail.summary.targetMessageIds;
         if (targetIds.length === 0) {

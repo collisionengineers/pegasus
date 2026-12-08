@@ -41,8 +41,8 @@ export type WhatsAppToolName = (typeof ToolNames)[number];
 
 export const BodyLimit = 4000;
 export const PdfTextLimit = 6000;
-/** Hard serialized character budget for one read_window tool response. */
-export const ReadWindowMaxResponseChars = 24_000;
+/** Hard serialized UTF-8 byte budget for one read_window tool response. */
+export const ReadWindowMaxResponseChars = 20_000;
 const SearchLimit = 10;
 
 export interface ToolCallResult {
@@ -50,7 +50,16 @@ export interface ToolCallResult {
   isError: boolean;
 }
 
+export interface WhatsAppWindowOverflowFragment {
+  kind: "metadata" | "message";
+  messageId?: string;
+  partIndex: number;
+  totalParts: number;
+  jsonChunk: string;
+}
+
 export interface WhatsAppWindowReadPage extends WhatsAppWindowDetail {
+  overflowFragment?: WhatsAppWindowOverflowFragment;
   page: {
     startIndex: number;
     endIndex: number;
@@ -104,9 +113,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
   // Observed message versions per window at read_window time so late edits/context
   // changes between read and write fail safely as stale_version.
   const observedVersionsByWindow = new Map<string, Map<string, number>>();
-  // Consistent read snapshot per window across paged read_window turns (populated
+  // Consistent paged read snapshot per window across read_window turns (populated
   // on fresh page-1 reads when cursor is omitted; writes always re-read live state).
-  const windowReadSnapshots = new Map<string, WhatsAppWindowDetail>();
+  const windowReadSnapshots = new Map<string, { detail: WhatsAppWindowDetail; pages: BuiltReadWindowPage[] }>();
 
   function allowedCasesFor(windowId: string): Map<string, WhatsAppCandidateCase> {
     let map = allowedCasesByWindow.get(windowId);
@@ -255,10 +264,10 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
 
   const readWindow = tool(
     "read_window",
-    "Reads one eligible chat window: confirmed contacts, ±5 surrounding messages, photo plate reads, extracted PDF text, and candidate open Cases. Large windows are paged in bounded chunks; when page.hasMore is true, call read_window again with cursor=page.nextCursor until page.hasMore is false. candidateCases is returned on the first page.",
+    "Reads one eligible chat window: confirmed contacts, ±5 surrounding messages, photo plate reads, extracted PDF text, and candidate open Cases. Large windows are paged in bounded UTF-8 chunks; when page.hasMore is true, call read_window again with cursor=page.nextCursor until page.hasMore is false. Oversized metadata or single messages are emitted losslessly as overflowFragment jsonChunk parts across consecutive pages. candidateCases is returned on the first page (or metadata fragments).",
     {
       windowId: z.string().min(1).describe("windowId from list_eligible_windows"),
-      cursor: z.string().min(1).optional().describe("Optional message page cursor returned as page.nextCursor by a previous read_window call for this window"),
+      cursor: z.string().min(1).optional().describe("Optional page cursor returned as page.nextCursor by a previous read_window call for this window"),
     },
     async (args) => {
       const assigned = batch.get(args.windowId);
@@ -266,16 +275,16 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         return text(`Window '${args.windowId}' is not in this run's eligible batch.`, true);
       }
       const isContinuation = args.cursor !== undefined;
-      let startIndex = 0;
+      let pageIndex = 0;
       if (isContinuation) {
         const trimmedCursor = args.cursor!.trim();
         if (!/^\d+$/.test(trimmedCursor)) {
           return text(`Invalid read_window cursor '${args.cursor}' for window '${args.windowId}'.`, true);
         }
-        startIndex = Number(trimmedCursor);
+        pageIndex = Number(trimmedCursor);
       }
 
-      let detail: WhatsAppWindowDetail;
+      let snapshot: { detail: WhatsAppWindowDetail; pages: BuiltReadWindowPage[] };
       if (isContinuation) {
         const cached = windowReadSnapshots.get(args.windowId);
         if (!cached) {
@@ -284,7 +293,7 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
             true,
           );
         }
-        detail = cached;
+        snapshot = cached;
       } else {
         let rawDetail: WhatsAppWindowDetail | null;
         try {
@@ -299,34 +308,44 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         if (!rawDetail) {
           return text(`Window '${args.windowId}' is no longer available.`, true);
         }
-        detail = scopeDetailToBatch(args.windowId, rawDetail);
-        windowReadSnapshots.set(args.windowId, detail);
+        const detail = scopeDetailToBatch(args.windowId, rawDetail);
+        const pages = buildReadWindowPages(detail, ReadWindowMaxResponseChars);
+        snapshot = { detail, pages };
+        windowReadSnapshots.set(args.windowId, snapshot);
         registerCases(args.windowId, detail.candidateCases);
       }
 
-      if (startIndex > 0 && startIndex >= detail.messages.length) {
+      const selectedPage = snapshot.pages[pageIndex];
+      if (!selectedPage) {
         return text(
-          `Invalid read_window cursor '${args.cursor}' for window '${args.windowId}' (totalMessages=${detail.messages.length}).`,
+          `Invalid read_window cursor '${args.cursor}' for window '${args.windowId}' (totalPages=${snapshot.pages.length}).`,
           true,
         );
       }
 
-      const { payload, serialized } = projectWindowPageForTool(detail, startIndex, ReadWindowMaxResponseChars);
       // Record observed versions strictly for the messages shown on this page;
       // continuation pages reuse the page-1 snapshot and never refresh earlier pages' versions.
-      recordObservedVersions(args.windowId, payload.messages, !isContinuation);
+      recordObservedVersions(args.windowId, selectedPage.observedMessages, !isContinuation);
       log("read_window", {
         windowId: args.windowId,
-        targets: detail.summary.targetMessageIds.length,
-        messages: payload.messages.length,
-        totalMessages: payload.page.totalMessages,
-        startIndex: payload.page.startIndex,
-        endIndex: payload.page.endIndex,
-        hasMore: payload.page.hasMore,
-        responseChars: serialized.length,
-        candidateCases: payload.candidateCases.length,
+        targets: snapshot.detail.summary.targetMessageIds.length,
+        pageIndex,
+        totalPages: snapshot.pages.length,
+        messages: selectedPage.payload.messages.length,
+        totalMessages: selectedPage.payload.page.totalMessages,
+        startIndex: selectedPage.payload.page.startIndex,
+        endIndex: selectedPage.payload.page.endIndex,
+        hasMore: selectedPage.payload.page.hasMore,
+        ...(selectedPage.payload.overflowFragment
+          ? {
+              overflowKind: selectedPage.payload.overflowFragment.kind,
+              overflowPart: `${selectedPage.payload.overflowFragment.partIndex + 1}/${selectedPage.payload.overflowFragment.totalParts}`,
+            }
+          : {}),
+        responseBytes: Buffer.byteLength(selectedPage.serialized, "utf8"),
+        candidateCases: selectedPage.payload.candidateCases.length,
       });
-      return text(serialized);
+      return text(selectedPage.serialized);
     },
     { annotations: { readOnlyHint: true, openWorldHint: false } },
   );
@@ -833,11 +852,149 @@ export function createWhatsAppClassifierServer(options: WhatsAppClassifierToolOp
   });
 }
 
-function projectWindowPageForTool(
+interface BuiltReadWindowPage {
+  payload: WhatsAppWindowReadPage;
+  serialized: string;
+  observedMessages: WhatsAppWindowDetail["messages"];
+}
+
+interface PendingReadWindowPage {
+  payload: Omit<WhatsAppWindowReadPage, "page"> & {
+    page: { startIndex: number; endIndex: number; totalMessages: number };
+  };
+  observedMessages: WhatsAppWindowDetail["messages"];
+}
+
+const PlaceholderNextCursor = "999999";
+
+function minimalSummaryHeader(summary: WhatsAppWindowSummary): WhatsAppWindowSummary {
+  return {
+    windowId: summary.windowId,
+    chatId: summary.chatId,
+    chatName: clip(summary.chatName, 200) ?? "",
+    chatIsGroup: summary.chatIsGroup,
+    auditCategory: summary.auditCategory,
+    confirmedContacts: [],
+    targetMessageIds: [],
+    messageCount: summary.messageCount,
+    latestTargetUtc: summary.latestTargetUtc,
+  };
+}
+
+function safeSliceEnd(value: string, start: number, end: number): number {
+  if (end <= start || end >= value.length) {
+    return end;
+  }
+  const lastCode = value.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff && end - 1 > start) {
+    return end - 1;
+  }
+  return end;
+}
+
+function probePageSizeBytes(page: PendingReadWindowPage): number {
+  const probe: WhatsAppWindowReadPage = {
+    ...page.payload,
+    page: {
+      ...page.payload.page,
+      hasMore: true,
+      nextCursor: PlaceholderNextCursor,
+    },
+  };
+  return Buffer.byteLength(JSON.stringify(probe), "utf8");
+}
+
+function buildOverflowFragmentPages(
   detail: WhatsAppWindowDetail,
-  startIndex: number,
-  maxResponseChars: number,
-): { payload: WhatsAppWindowReadPage; serialized: string } {
+  totalMessages: number,
+  maxResponseBytes: number,
+  input: {
+    kind: "metadata" | "message";
+    fullJson: string;
+    startIndex: number;
+    endIndex: number;
+    message?: WhatsAppWindowDetail["messages"][number];
+  },
+): PendingReadWindowPage[] {
+  const header = minimalSummaryHeader(detail.summary);
+  const chunks: string[] = [];
+  let pos = 0;
+
+  while (pos < input.fullJson.length) {
+    let minEnd = pos + 1;
+    if (
+      pos + 1 < input.fullJson.length
+      && input.fullJson.charCodeAt(pos) >= 0xd800
+      && input.fullJson.charCodeAt(pos) <= 0xdbff
+    ) {
+      minEnd = pos + 2;
+    }
+    let low = minEnd;
+    let high = input.fullJson.length;
+    let bestEnd = minEnd;
+
+    while (low <= high) {
+      const rawMid = Math.floor((low + high) / 2);
+      const mid = safeSliceEnd(input.fullJson, pos, rawMid);
+      const chunk = input.fullJson.slice(pos, mid);
+      const probePage: PendingReadWindowPage = {
+        payload: {
+          summary: header,
+          messages: [],
+          candidateCases: [],
+          overflowFragment: {
+            kind: input.kind,
+            ...(input.message ? { messageId: input.message.messageId } : {}),
+            partIndex: 9999,
+            totalParts: 9999,
+            jsonChunk: chunk,
+          },
+          page: {
+            startIndex: input.startIndex,
+            endIndex: input.endIndex,
+            totalMessages,
+          },
+        },
+        observedMessages: [],
+      };
+      if (probePageSizeBytes(probePage) <= maxResponseBytes) {
+        bestEnd = mid;
+        low = rawMid + 1;
+      } else {
+        high = rawMid - 1;
+      }
+    }
+
+    chunks.push(input.fullJson.slice(pos, bestEnd));
+    pos = bestEnd;
+  }
+
+  return chunks.map((jsonChunk, partIndex) => ({
+    payload: {
+      summary: header,
+      messages: [],
+      candidateCases: [],
+      overflowFragment: {
+        kind: input.kind,
+        ...(input.message ? { messageId: input.message.messageId } : {}),
+        partIndex,
+        totalParts: chunks.length,
+        jsonChunk,
+      },
+      page: {
+        startIndex: input.startIndex,
+        endIndex: input.endIndex,
+        totalMessages,
+      },
+    },
+    observedMessages: partIndex === 0 && input.message ? [input.message] : [],
+  }));
+}
+
+function buildReadWindowPages(
+  detail: WhatsAppWindowDetail,
+  maxResponseBytes: number,
+): BuiltReadWindowPage[] {
   const clippedMessages = detail.messages.map((msg) => ({
     ...msg,
     body: clip(msg.body, BodyLimit),
@@ -845,42 +1002,143 @@ function projectWindowPageForTool(
     quotedBody: clip(msg.quotedBody, BodyLimit),
     ...(msg.pdfText !== undefined ? { pdfText: clip(msg.pdfText, PdfTextLimit) } : {}),
   }));
+  const totalMessages = clippedMessages.length;
+  const pending: PendingReadWindowPage[] = [];
 
-  const buildPage = (endExclusive: number): { payload: WhatsAppWindowReadPage; serialized: string } => {
-    const slice = clippedMessages.slice(startIndex, endExclusive);
-    const hasMore = endExclusive < clippedMessages.length;
-    const pageTargetIds = startIndex === 0
-      ? detail.summary.targetMessageIds
-      : slice.filter((m) => m.isTarget).map((m) => m.messageId);
-    const payload: WhatsAppWindowReadPage = {
-      summary: {
-        ...detail.summary,
-        targetMessageIds: pageTargetIds,
-      },
-      messages: slice,
-      candidateCases: startIndex === 0 ? detail.candidateCases : [],
+  const makeFirstPage = (endExclusive: number): PendingReadWindowPage => ({
+    payload: {
+      summary: detail.summary,
+      messages: clippedMessages.slice(0, endExclusive),
+      candidateCases: detail.candidateCases,
       page: {
-        startIndex,
+        startIndex: 0,
         endIndex: endExclusive,
-        totalMessages: clippedMessages.length,
-        hasMore,
-        nextCursor: hasMore ? String(endExclusive) : null,
+        totalMessages,
       },
+    },
+    observedMessages: clippedMessages.slice(0, endExclusive),
+  });
+
+  const makeContinuationPage = (startIndex: number, endExclusive: number): PendingReadWindowPage => {
+    const slice = clippedMessages.slice(startIndex, endExclusive);
+    const pageTargetIds = slice.filter((m) => m.isTarget).map((m) => m.messageId);
+    return {
+      payload: {
+        summary: {
+          ...minimalSummaryHeader(detail.summary),
+          targetMessageIds: pageTargetIds,
+        },
+        messages: slice,
+        candidateCases: [],
+        page: {
+          startIndex,
+          endIndex: endExclusive,
+          totalMessages,
+        },
+      },
+      observedMessages: slice,
     };
-    return { payload, serialized: JSON.stringify(payload) };
   };
 
-  if (clippedMessages.length === 0) {
-    return buildPage(0);
+  let cursorIdx = 0;
+
+  // Step 1: First page / metadata. Guarantee the metadata page is <= maxResponseBytes,
+  // emitting lossless metadata JSON fragments if summary + candidateCases alone overflow.
+  if (totalMessages === 0) {
+    const emptyPage = makeFirstPage(0);
+    if (probePageSizeBytes(emptyPage) <= maxResponseBytes) {
+      pending.push(emptyPage);
+    } else {
+      pending.push(
+        ...buildOverflowFragmentPages(detail, 0, maxResponseBytes, {
+          kind: "metadata",
+          fullJson: JSON.stringify({ summary: detail.summary, candidateCases: detail.candidateCases }),
+          startIndex: 0,
+          endIndex: 0,
+        }),
+      );
+    }
+  } else {
+    const firstWithOne = makeFirstPage(1);
+    if (probePageSizeBytes(firstWithOne) <= maxResponseBytes) {
+      let best = firstWithOne;
+      let bestEnd = 1;
+      for (let end = 2; end <= totalMessages; end++) {
+        const candidate = makeFirstPage(end);
+        if (probePageSizeBytes(candidate) > maxResponseBytes) {
+          break;
+        }
+        best = candidate;
+        bestEnd = end;
+      }
+      pending.push(best);
+      cursorIdx = bestEnd;
+    } else {
+      const metadataOnly = makeFirstPage(0);
+      if (probePageSizeBytes(metadataOnly) <= maxResponseBytes) {
+        pending.push(metadataOnly);
+      } else {
+        pending.push(
+          ...buildOverflowFragmentPages(detail, totalMessages, maxResponseBytes, {
+            kind: "metadata",
+            fullJson: JSON.stringify({ summary: detail.summary, candidateCases: detail.candidateCases }),
+            startIndex: 0,
+            endIndex: 0,
+          }),
+        );
+      }
+      cursorIdx = 0;
+    }
   }
 
-  let best = buildPage(startIndex + 1);
-  for (let end = startIndex + 2; end <= clippedMessages.length; end++) {
-    const candidate = buildPage(end);
-    if (Buffer.byteLength(candidate.serialized, "utf8") > maxResponseChars) {
-      break;
+  // Step 2: Remaining messages. Pack greedily under maxResponseBytes; if a single message
+  // exceeds maxResponseBytes on its own (e.g. heavily escaped body/caption/quoted/PDF),
+  // emit lossless message JSON fragments.
+  while (cursorIdx < totalMessages) {
+    const oneMsgPage = makeContinuationPage(cursorIdx, cursorIdx + 1);
+    if (probePageSizeBytes(oneMsgPage) <= maxResponseBytes) {
+      let best = oneMsgPage;
+      let bestEnd = cursorIdx + 1;
+      for (let end = cursorIdx + 2; end <= totalMessages; end++) {
+        const candidate = makeContinuationPage(cursorIdx, end);
+        if (probePageSizeBytes(candidate) > maxResponseBytes) {
+          break;
+        }
+        best = candidate;
+        bestEnd = end;
+      }
+      pending.push(best);
+      cursorIdx = bestEnd;
+    } else {
+      const oversizedMsg = clippedMessages[cursorIdx]!;
+      pending.push(
+        ...buildOverflowFragmentPages(detail, totalMessages, maxResponseBytes, {
+          kind: "message",
+          fullJson: JSON.stringify(oversizedMsg),
+          startIndex: cursorIdx,
+          endIndex: cursorIdx + 1,
+          message: oversizedMsg,
+        }),
+      );
+      cursorIdx++;
     }
-    best = candidate;
   }
-  return best;
+
+  // Step 3: Finalize hasMore / nextCursor and exact serialized string for every page.
+  return pending.map((entry, idx) => {
+    const hasMore = idx < pending.length - 1;
+    const payload: WhatsAppWindowReadPage = {
+      ...entry.payload,
+      page: {
+        ...entry.payload.page,
+        hasMore,
+        nextCursor: hasMore ? String(idx + 1) : null,
+      },
+    };
+    return {
+      payload,
+      serialized: JSON.stringify(payload),
+      observedMessages: entry.observedMessages,
+    };
+  });
 }
