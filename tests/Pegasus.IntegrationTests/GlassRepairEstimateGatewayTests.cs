@@ -1413,23 +1413,33 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     /// <summary>
     /// A sheet is reconciled by the placeholder rule as an export is: one
-    /// that names another vehicle's plate is refused and nothing is imported.
+    /// that names another vehicle's plate is refused, kept on the Case as a
+    /// rejected PDF in its own series, and nothing is imported.
     /// </summary>
     [Fact]
-    public async Task APlaceholderSheetNamingAnotherVehicleIsRefused()
+    public async Task APlaceholderSheetNamingAnotherVehicleIsRefusedAndKeptOnTheCase()
     {
         var harness = Harness.Create();
         ScriptUnknownPlate(harness.Mva);
         var session = await harness.LaunchAsync();
         harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
-        ScriptEstimator(harness.Mva, CalculationSheet(registration: "ZZ99 ZZZ"));
+        var sheet = CalculationSheet(registration: "ZZ99 ZZZ");
+        ScriptEstimator(harness.Mva, sheet);
 
         var settled = await harness.CompleteAsync(session);
 
         Assert.Equal(GlassRepairEstimateSessionState.Failed, settled.State);
         Assert.Equal(GlassFailure.IdentityRegistration, settled.FailureCode);
-        Assert.Empty(harness.Custody.Retained);
+        Assert.False(GlassRepairEstimateSessionPolicy.CanRefetchExport(settled.State, settled.FailureCode));
         Assert.Empty(harness.Import.Requests);
+        var kept = Assert.Single(harness.Custody.Retained);
+        Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
+        Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
+        Assert.Equal("application/pdf", kept.MediaType);
+        Assert.Equal(DocumentSemanticRole.CeEstimate, kept.SemanticRole);
+        Assert.Equal(sheet, kept.Content);
+        Assert.Contains("\"rejectedPdf\":{", harness.Store.ResultsOf(session.Id)!, StringComparison.Ordinal);
     }
 
     public static TheoryData<string, string, int, string, string> UnreadableSheets() => new()
@@ -1449,7 +1459,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
     /// An estimator page that cannot be asked for or read, or a sheet that is
     /// not one, stops the session Failed under the export's own codes: the
     /// estimate is saved at Glass's and nothing was written there, so the
-    /// owner can fetch it again.
+    /// owner can fetch it again. Once a PDF was downloaded, refusing it keeps
+    /// the sheet on the Case as a rejected calculation sheet PDF.
     /// </summary>
     [Theory]
     [MemberData(nameof(UnreadableSheets))]
@@ -1469,8 +1480,142 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Assert.Equal(GlassRepairEstimateSessionState.Failed, settled.State);
         Assert.Equal(expectedFailure, settled.FailureCode);
         Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(settled.State, settled.FailureCode));
+        Assert.Empty(harness.Import.Requests);
+        if (name == "sheet-not-glass")
+        {
+            var kept = Assert.Single(harness.Custody.Retained);
+            Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+            Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
+            Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
+            Assert.Equal("application/pdf", kept.MediaType);
+            Assert.Equal(DocumentSemanticRole.CeEstimate, kept.SemanticRole);
+            Assert.Equal(Encoding.Latin1.GetBytes(body), kept.Content);
+            Assert.Contains("\"rejectedPdf\":{", harness.Store.ResultsOf(session.Id)!, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(harness.Custody.Retained);
+        }
+    }
+
+    /// <summary>
+    /// A refused calculation sheet stays on the Case as a CE estimate document
+    /// in its own series, logs the reader's refusal, and can be fetched again
+    /// onto the Case once the reader accepts it. If keeping the refused sheet
+    /// fails custody, the reader refusal still settles the session Failed.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedCalculationSheetIsKeptOnTheCaseAndFetchedAgainOnceFixed()
+    {
+        var logger = new CapturingLogger();
+        var harness = Harness.Create(logger: logger);
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        var rejectedSheet = Encoding.Latin1.GetBytes("%PDF-1.4\nrefused sheet");
+        ScriptEstimator(harness.Mva, rejectedSheet);
+
+        var failed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        Assert.Equal(GlassFailure.ExportUnreadable, failed.FailureCode);
+        Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(failed.State, failed.FailureCode));
+        var kept = Assert.Single(harness.Custody.Retained);
+        Assert.Equal(GlassRepairEstimateGateway.RejectedPdfOccurrenceIdentity(session.Id), kept.OccurrenceIdentity);
+        Assert.Equal(GlassRepairEstimateGateway.SeriesIdentity(EreId, "rejected-pdf"), kept.SeriesIdentity);
+        Assert.Equal($"glass-estimate-{EreId}-rejected.pdf", kept.FileName);
+        Assert.Equal("application/pdf", kept.MediaType);
+        Assert.Equal(DocumentSemanticRole.CeEstimate, kept.SemanticRole);
+        Assert.Equal(rejectedSheet, kept.Content);
+        Assert.Contains("\"rejectedPdf\":{", harness.Store.ResultsOf(session.Id)!, StringComparison.Ordinal);
+        var settledLine = Assert.Single(logger.Messages, message => message.Contains("settled Failed", StringComparison.Ordinal));
+        Assert.Contains("nothing was imported", settledLine, StringComparison.Ordinal);
+
+        var acceptedSheet = CalculationSheet();
+        harness.Mva.Set(
+            EstimatorSheet,
+            new(HttpStatusCode.OK, string.Empty, ContentType: "application/pdf", Bytes: acceptedSheet));
+
+        var completed = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, failed.Version, Harness.CaseVersion, Harness.LeaseToken));
+
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        Assert.Single(harness.Import.Requests);
+        Assert.Contains(
+            harness.Custody.Retained,
+            item => item.OccurrenceIdentity == GlassRepairEstimateGateway.PdfOccurrenceIdentity(session.Id)
+                && item.SeriesIdentity == GlassRepairEstimateGateway.SeriesIdentity(EreId, "pdf"));
+    }
+
+    [Fact]
+    public async Task ACustodyFailureKeepingARefusedCalculationSheetStillSettlesFailedWithTheReaderReason()
+    {
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        ScriptEstimator(harness.Mva, "%PDF-1.4\nrefused sheet"u8.ToArray());
+        harness.Custody.Failure = new InvalidOperationException("Module checksum failed");
+
+        var failed = await harness.CompleteAsync(session);
+
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed.State);
+        Assert.Equal(GlassFailure.ExportUnreadable, failed.FailureCode);
         Assert.Empty(harness.Custody.Retained);
         Assert.Empty(harness.Import.Requests);
+    }
+
+    [Fact]
+    public async Task ARepeatedlyRefusedCalculationSheetReplaysIdempotentlyOnEqualBytesAndVersionsOnChangedBytes()
+    {
+        var harness = Harness.Create();
+        ScriptUnknownPlate(harness.Mva);
+        var session = await harness.LaunchAsync();
+        harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, string.Empty));
+        var sheetV1 = "%PDF-1.4\nrefused sheet v1"u8.ToArray();
+        var sheetV2 = "%PDF-1.4\nrefused sheet v2"u8.ToArray();
+        ScriptEstimator(harness.Mva, sheetV1);
+
+        var failed1 = await harness.CompleteAsync(session);
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed1.State);
+        Assert.Equal(GlassFailure.ExportUnreadable, failed1.FailureCode);
+        var first = Assert.Single(harness.Custody.Retained);
+
+        // Equal bytes on retry: idempotent replay with the same OperationKey, no duplicate document.
+        var failed2 = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, failed1.Version, Harness.CaseVersion, Harness.LeaseToken));
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed2.State);
+        Assert.Equal(GlassFailure.ExportUnreadable, failed2.FailureCode);
+        Assert.Single(harness.Custody.Retained);
+        Assert.Equal(first.OperationKey, harness.Custody.Retained[0].OperationKey);
+
+        // Changed bytes on retry: distinct OperationKey produces a new document/version
+        // record in the same rejected-pdf series (mirroring EfCaseArtifactCustody.RetainAsync).
+        harness.Mva.Set(
+            EstimatorSheet,
+            new(HttpStatusCode.OK, string.Empty, ContentType: "application/pdf", Bytes: sheetV2));
+        var failed3 = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, failed2.Version, Harness.CaseVersion, Harness.LeaseToken));
+        Assert.Equal(GlassRepairEstimateSessionState.Failed, failed3.State);
+        Assert.Equal(GlassFailure.ExportUnreadable, failed3.FailureCode);
+        Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(failed3.State, failed3.FailureCode));
+        Assert.Equal(2, harness.Custody.Retained.Count);
+        var second = harness.Custody.Retained[1];
+        Assert.Equal(first.OccurrenceIdentity, second.OccurrenceIdentity);
+        Assert.Equal(first.SeriesIdentity, second.SeriesIdentity);
+        Assert.NotEqual(first.OperationKey, second.OperationKey);
+        Assert.NotEqual(first.Result.DocumentId, second.Result.DocumentId);
+        Assert.Equal(sheetV2, second.Content);
+
+        // Recovery after repeated rejections: accepted sheet still lands and imports cleanly.
+        var accepted = CalculationSheet();
+        harness.Mva.Set(
+            EstimatorSheet,
+            new(HttpStatusCode.OK, string.Empty, ContentType: "application/pdf", Bytes: accepted));
+        var completed = await harness.ResumeAsync(
+            new(harness.Engineer, session.Id, failed3.Version, Harness.CaseVersion, Harness.LeaseToken));
+        Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
+        Assert.Single(harness.Import.Requests);
     }
 
     /// <summary>
@@ -3667,10 +3812,18 @@ public sealed partial class GlassRepairEstimateGatewayTests
             Task.FromResult(held.GetValueOrDefault(actor.SubjectId)?.Reference);
     }
 
+    /// <summary>
+    /// Mirrors <c>EfCaseArtifactCustody</c>'s operation-key contract: replays within
+    /// (CaseId, OperationKey) verify occurrence, safe file name, trimmed media type,
+    /// length and normalized SHA-256 and return the original result, while distinct
+    /// keys allocate a new document/version/occurrence record carrying the shared SeriesIdentity.
+    /// </summary>
     private sealed class CustodyDouble : ICaseArtifactCustody, ICaseArtifactCustodyStatus
     {
         private readonly Dictionary<string, (Guid Document, Guid Version, Guid Occurrence)> identities =
             new(StringComparer.Ordinal);
+        private readonly Dictionary<(Guid CaseId, string OperationKey), (Retention Request, CaseArtifactCustodyResult Result)> byOperationKey = [];
+        private readonly Dictionary<Guid, Retention> byOccurrenceId = [];
 
         public CaseArtifactCustodyDisposition Disposition { get; set; } = CaseArtifactCustodyDisposition.Confirmed;
 
@@ -3688,25 +3841,50 @@ public sealed partial class GlassRepairEstimateGatewayTests
         public async Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
         {
+            var caseId = request.CaseId
+                ?? throw new InvalidOperationException("The custody double requires a Case id.");
             if (Failure is not null) { throw Failure; }
             using var buffer = new MemoryStream();
             await request.Content.CopyToAsync(buffer, cancellationToken);
-            Retained.Add(new(
+            var normalizedSha = request.Sha256.Trim().ToLowerInvariant();
+            var mediaType = request.MediaType.Trim();
+            var fileName = Path.GetFileName(request.FileName);
+            if (byOperationKey.TryGetValue((caseId, request.OperationKey), out var prior))
+            {
+                if (!string.Equals(prior.Request.OccurrenceIdentity, request.OccurrenceIdentity, StringComparison.Ordinal)
+                    || !string.Equals(prior.Request.FileName, fileName, StringComparison.Ordinal)
+                    || !string.Equals(prior.Request.MediaType, mediaType, StringComparison.OrdinalIgnoreCase)
+                    || prior.Request.ContentLength != request.ContentLength
+                    || !string.Equals(prior.Request.Sha256, normalizedSha, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        "The artifact operation key was reused with different content or metadata.");
+                }
+                return prior.Result;
+            }
+
+            // EfCaseArtifactCustody creates a new CaseDocumentEntity per new OperationKey;
+            // SeriesIdentity links separate documents onto the same Box file at confirmation.
+            var identity = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+            var result = Result(identity, normalizedSha, request.ContentLength, mediaType, Disposition);
+            var retention = new Retention(
                 request.OccurrenceIdentity,
                 request.OperationKey,
-                request.FileName,
-                request.MediaType,
-                request.Sha256,
+                fileName,
+                mediaType,
+                normalizedSha,
                 request.ContentLength,
                 buffer.ToArray(),
                 request.SemanticRole,
-                request.SeriesIdentity));
+                request.SeriesIdentity,
+                result);
+            Retained.Add(retention);
 
             var kind = request.OccurrenceIdentity[(request.OccurrenceIdentity.LastIndexOf(':') + 1)..];
-            var identity = identities.TryGetValue(kind, out var existing)
-                ? existing
-                : identities[kind] = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-            return Result(identity, request.Sha256, request.ContentLength, request.MediaType, Disposition);
+            identities[kind] = identity;
+            byOccurrenceId[identity.Item3] = retention;
+            byOperationKey[(caseId, request.OperationKey)] = (retention, result);
+            return result;
         }
 
         public Task<CaseArtifactCustodyResult> GetAsync(
@@ -3714,9 +3892,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
             CancellationToken cancellationToken)
         {
             StatusQueries.Add((documentId, versionId, occurrenceId));
-            var retained = Retained.Single(
-                item => identities[item.OccurrenceIdentity[(item.OccurrenceIdentity.LastIndexOf(':') + 1)..]]
-                    .Occurrence == occurrenceId);
+            var retained = byOccurrenceId[occurrenceId];
             return Task.FromResult(Result(
                 (documentId, versionId, occurrenceId),
                 retained.Sha256,
@@ -3757,7 +3933,8 @@ public sealed partial class GlassRepairEstimateGatewayTests
             long ContentLength,
             byte[] Content,
             DocumentSemanticRole SemanticRole,
-            string? SeriesIdentity);
+            string? SeriesIdentity,
+            CaseArtifactCustodyResult Result);
     }
 
     private sealed class ImportDouble : IImportRawEstimate

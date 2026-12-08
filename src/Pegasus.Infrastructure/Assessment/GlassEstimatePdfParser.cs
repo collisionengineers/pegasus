@@ -52,7 +52,10 @@ internal static class GlassEstimatePdfParser
     /// <summary>The longest word read as an operation code; Glass's own are one or two letters.</summary>
     private const int MaximumOperationCodeLength = 4;
 
-    internal static ParsedEstimate Parse(IReadOnlyList<VisualRow> source) => Read(source).Estimate;
+    internal static ParsedEstimate Parse(
+        IReadOnlyList<VisualRow> source,
+        Func<VisualRow, double, VisualRow>? splitPartsRowAt = null) =>
+        Read(source, splitPartsRowAt).Estimate;
 
     /// <summary>
     /// The sheet read whole, with what it prints about its vehicle: the plate,
@@ -60,9 +63,11 @@ internal static class GlassEstimatePdfParser
     /// code and the VIN. A sheet embeds no sheet of its own. The gateway
     /// reconciles these against the session, as it does an export's.
     /// </summary>
-    internal static GlassEstimateExport Read(IReadOnlyList<VisualRow> source)
+    internal static GlassEstimateExport Read(
+        IReadOnlyList<VisualRow> source,
+        Func<VisualRow, double, VisualRow>? splitPartsRowAt = null)
     {
-        var reader = new Reader();
+        var reader = new Reader(splitPartsRowAt);
         foreach (var row in Coalesce(source)) reader.Read(row);
         return new(reader.Complete(), reader.Identity(), CalculationSheet: null);
     }
@@ -170,7 +175,7 @@ internal static class GlassEstimatePdfParser
         public decimal? SummaryMaterial { get; set; }
     }
 
-    private sealed class Reader
+    private sealed class Reader(Func<VisualRow, double, VisualRow>? splitPartsRowAt = null)
     {
         private readonly List<Row> rows = [];
         private readonly Dictionary<Section, Totals> totals = [];
@@ -185,6 +190,7 @@ internal static class GlassEstimatePdfParser
         private decimal? totalHours, totalLabour, totalMaterial, net, vat, vatPercent, gross, partsTotal;
         private string? positionDescription;
         private string? positionCodes;
+        private double? partNumberColumnX;
 
         public void Read(VisualRow row)
         {
@@ -215,6 +221,7 @@ internal static class GlassEstimatePdfParser
             {
                 FlushPosition();
                 section = text.Contains("Previous part no.", StringComparison.Ordinal) ? Section.Parts : Section.Positions;
+                partNumberColumnX = section == Section.Parts ? PartNumberColumnX(row) : null;
                 return;
             }
             if (section == Section.Summary) { ReadSummary(row, text); return; }
@@ -444,7 +451,15 @@ internal static class GlassEstimatePdfParser
             }
             if (number.Length == 0)
             {
-                if (parts.Count == 0 || row.Words.Any(word => word.X >= 200)) throw Reject("An appendix part has no identity");
+                if (parts.Count == 0 || row.Words.Any(word => word.X >= 200))
+                {
+                    if (TrySplitAtColumnGap(row, out var splitDescription, out var splitNumber, out var splitAmount))
+                    {
+                        parts.Add((splitDescription, splitNumber, splitAmount));
+                        return;
+                    }
+                    throw Reject("An appendix part has no identity");
+                }
                 var previous = parts[^1];
                 parts[^1] = (previous.Description + " " + description, previous.Part, previous.Amount);
                 return;
@@ -452,6 +467,39 @@ internal static class GlassEstimatePdfParser
             if (Cell(row, 330, 475).Length != 0) throw Reject("A previous part number requires source review");
             parts.Add((description, number, AmountCell(row, 475, 580, true)!.Value));
         }
+
+        private bool TrySplitAtColumnGap(
+            VisualRow row,
+            out string description,
+            out string number,
+            out decimal amount)
+        {
+            description = string.Empty;
+            number = string.Empty;
+            amount = 0;
+            if (partNumberColumnX is not { } columnX || splitPartsRowAt is null) return false;
+            var splitRow = splitPartsRowAt(row, columnX);
+            if (ReferenceEquals(splitRow, row)) return false;
+            var candidateNumber = Cell(splitRow, 200, 330);
+            var candidateDescription = Cell(splitRow, 0, 200);
+            if (!IsPlausiblePartCode(candidateNumber)
+                || Cell(splitRow, 330, 475).Length != 0
+                || AmountCell(splitRow, 475, 580) is not { } candidateAmount
+                || !UnpositionedRows().Any(item => item.Fit(candidateDescription) >= 0))
+            {
+                return false;
+            }
+            description = candidateDescription;
+            number = candidateNumber;
+            amount = candidateAmount;
+            return true;
+        }
+
+        private static bool IsPlausiblePartCode(string code) =>
+            code.Length > 0
+            && code.All(character => char.IsAsciiLetterOrDigit(character) || character is '+' or '-')
+            && (code.Any(char.IsAsciiDigit)
+                || (code.Length >= 3 && code.All(char.IsAsciiLetterUpper)));
 
         private void ReadPosition(VisualRow row)
         {
@@ -529,6 +577,21 @@ internal static class GlassEstimatePdfParser
                 return true;
             }
             return false;
+        }
+
+        private static double? PartNumberColumnX(VisualRow row)
+        {
+            for (var index = 0; index < row.Words.Count; index++)
+            {
+                var word = row.Words[index];
+                if (word.X < 100) continue;
+                if (word.Text == "Part no."
+                    || (word.Text == "Part" && index + 1 < row.Words.Count && row.Words[index + 1].Text == "no."))
+                {
+                    return word.X;
+                }
+            }
+            return null;
         }
 
         private void FlushPosition()

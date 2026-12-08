@@ -1629,16 +1629,21 @@ it stopped.
   export, for example the Box sign-in failing. Read the exception logged just
   before it, then press Glass's. A custody answer that names a failed artifact
   settles `Failed` with the same code and cannot be continued.
-- `glass.export.unreadable`: the reader refused the export. The warning names
-  the position or field, the rejected XML is on the Case in Files, and
-  **Fetch again** reads the same estimate once the reader is fixed. An unseen
+- `glass.export.unreadable`: the reader refused the export or calculation
+  sheet. The warning names the position or field, the rejected XML or rejected
+  calculation sheet PDF is kept on the Case in Files; if custody failed, the
+  file may be missing or still pending, with the error logged just before the
+  settlement warning. **Fetch again** reads the same estimate once the reader
+  is fixed. An unseen
   repair kind does not refuse an export; it lands as an Other line that names
   it. A position type that begins with none of `Part_`, `Free_` and `Paint_`
   does, and the warning names the type.
 - `glass.identity.registration`, `glass.identity.mileage`,
-  `glass.identity.natcode` and `glass.export.empty`: the export came back for
-  another vehicle or with no estimate in it. The XML is kept on the Case in
-  Files as a rejected export, and there is no **Fetch again**.
+  `glass.identity.natcode` and `glass.export.empty`: the export or sheet came
+  back for another vehicle or with no estimate in it. The downloaded file is
+  kept on the Case in Files as a rejected export or rejected calculation sheet
+  PDF; if custody failed, it may be missing or still pending, with the error
+  logged just before the settlement warning. There is no **Fetch again**.
 - `glass.export.request`, `glass.export.ambiguous`, `glass.export.off_origin`,
   `glass.download.request` and `glass.download.oversize` (`Failed`): the
   relay succeeded but the export could not be fetched, for example a sign-in

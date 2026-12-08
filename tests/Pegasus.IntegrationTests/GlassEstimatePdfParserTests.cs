@@ -582,6 +582,115 @@ public sealed class GlassEstimatePdfParserTests
     }
 
     /// <summary>
+    /// On QDOS26225-p (4 December 2026), an unnumbered repair/fastening kit
+    /// carried Glass's code <c>KET</c> printed at the number column (x=205)
+    /// just 1.93 pt after wrapped <c>Kit</c> (ending at x=203), coalesced by
+    /// PdfPig's default word extractor. Splitting only at a real letter-box gap
+    /// entering column x >= 200 separates <c>KET</c> in the number column
+    /// without guessing letters-only suffixes inside contiguous words.
+    /// </summary>
+    [Fact]
+    public void ALettersOnlyPartCodeAtTheNumberColumnWithATightGapSplitsAndParses()
+    {
+        var pdf = GluedLettersPdf(includeGapAtColumn: true);
+
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+
+        Assert.Equal("51487112684", parsed.Lines[0].PartNumber);
+        var kit = parsed.Lines[1];
+        Assert.Equal("new_part", kit.Type);
+        Assert.Equal("Bonnet Insulation Repair/Fastening Kit", kit.Description);
+        Assert.Equal("KET", kit.PartNumber);
+        Assert.Equal(0.00m, kit.Price);
+        Assert.Equal("NN", kit.GuideCode);
+
+        var sheet = PdfEstimateDocumentParser.ReadGlassSheet(pdf);
+        Assert.Equal("KET", sheet.Estimate.Lines[1].PartNumber);
+    }
+
+    [Fact]
+    public void AnUnnumberedPartWithATightColumnCrossingGapReadsAsUnnumberedIdenticallyToDev()
+    {
+        // Helvetica 9 pt "Wind" at x=183.2 ends at x=203.70, leaving a 1.30 pt gap before "screen" at x=205.
+        var pdf = SingleWordAcrossColumnPdf(
+            mainName: "Windscreen",
+            amount: "100.00",
+            (183.2, "Wind"),
+            (205, "screen"));
+
+        var (rows, glass) = PdfEstimateDocumentParser.ExtractRows(pdf);
+        Assert.True(glass);
+        Assert.Contains(rows, row => row.Words.Any(word => word.Text == "Windscreen" && word.X < 200));
+
+        var parsed = new PdfEstimateDocumentParser().Parse(pdf);
+
+        var line = Assert.Single(parsed.Lines, item => item.Description == "Windscreen");
+        Assert.Null(line.PartNumber);
+        Assert.Equal(100.00m, line.Price);
+    }
+
+    [Fact]
+    public void AMixedCaseWordEndingPrintedAcrossTheColumnBoundaryInAPdfIsRefused()
+    {
+        var pdf = SingleWordAcrossColumnPdf(mainName: "Wheel", amount: "100.00", (190, "WheelARCH"));
+
+        var refusal = Assert.Throws<EstimateParseRejectedException>(
+            () => new PdfEstimateDocumentParser().Parse(pdf));
+
+        Assert.Contains("no identity", refusal.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ADigitBearingGluedCodeEndingBeforeTheNumberColumnStillSplits()
+    {
+        var parsed = GlassEstimatePdfParser.Parse(Sheet(
+            [new SectionRows("Body", new SheetRow("1001", "Wing", "RP", 0.00m, 0m, 100.00m))],
+            [new PaintRow("Prep. metal (on vehicle without pre-painting)", "200", null, 1.00m, 0.00m)],
+            [],
+            [new PartRow("Wing", "A123", 100.00m, Glued: true, GluedX: 160d)],
+            [new PositionRow("Wing", "1001")]));
+
+        Assert.Equal("Wing", parsed.Lines[0].Description);
+        Assert.Equal("A123", parsed.Lines[0].PartNumber);
+    }
+
+    [Fact]
+    public void OverlappingMainRowNamesWithADigitBearingCodeTakeTheLongestMatch()
+    {
+        var parsed = GlassEstimatePdfParser.Parse(Sheet(
+            [new SectionRows("Body",
+                new SheetRow("1001", "Wing", "RP", 0.00m, 0m, 10.00m),
+                new SheetRow("1002", "WingA", "RP", 0.00m, 0m, 20.00m))],
+            [new PaintRow("Prep. metal (on vehicle without pre-painting)", "200", null, 1.00m, 0.00m)],
+            [],
+            [new PartRow("Wing", "PN-1", 10.00m),
+             new PartRow("WingA", "123", 20.00m, Glued: true)],
+            [new PositionRow("Wing", "1001"),
+             new PositionRow("WingA", "1002")]));
+
+        Assert.Equal("PN-1", parsed.Lines[0].PartNumber);
+        Assert.Equal("WingA", parsed.Lines[1].Description);
+        Assert.Equal("123", parsed.Lines[1].PartNumber);
+    }
+
+    [Theory]
+    [InlineData("lowercase-ending", "Bonnet Insulation Repair/Fastening Kit", "Bonnet Insulation Repair/Fastening Kits", 0.00)]
+    [InlineData("short-uppercase-plural", "PANEL", "PANELS", 0.00)]
+    [InlineData("wide-uppercase-plural", "Repair/Fastening PANEL", "Repair/Fastening PANELS", 185.00)]
+    [InlineData("wide-uppercase-ing", "Repair/Fastening MOUNT", "Repair/Fastening MOUNTING", 185.00)]
+    [InlineData("mixed-case-across-column", "Wheel", "WheelARCH", 190.00)]
+    [InlineData("letters-code-without-column-gap", "Bonnet Clip", "Bonnet ClipKET", 160.00)]
+    public void ALettersOnlyGluedWordWithoutAColumnGapIsRefused(
+        string scenario, string mainName, string appendixName, double lastWordX)
+    {
+        _ = scenario;
+        var refusal = Assert.Throws<EstimateParseRejectedException>(
+            () => GlassEstimatePdfParser.Parse(UnmatchedLettersGluedSheet(mainName, appendixName, lastWordX)));
+
+        Assert.Contains("no identity", refusal.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The paint block of the 5 October 2026 export of forty positions: every
     /// printed level and paint type, the Z flag, the Annotation (price) line,
     /// and the rows with no type and no level.
@@ -795,7 +904,7 @@ public sealed class GlassEstimatePdfParserTests
     }
 
     /// <summary>One parts appendix row; an empty number prints none, and flags print run together with the amount.</summary>
-    private sealed record PartRow(string Name, string Number, decimal Amount, bool Glued = false, string? AmountFlags = null);
+    private sealed record PartRow(string Name, string Number, decimal Amount, bool Glued = false, string? AmountFlags = null, double? GluedX = null);
 
     private sealed record PositionRow(string Name, string? Codes, bool Glued = false);
 
@@ -833,7 +942,8 @@ public sealed class GlassEstimatePdfParserTests
         void Put(params (double X, string Text)[] words)
         {
             y -= 11;
-            rows.Add(new(1, y, [.. words.Select(word => new PdfEstimateDocumentParser.PlacedWord(word.X, word.Text))],
+            rows.Add(new(1, y, [.. words.Select(word =>
+                new PdfEstimateDocumentParser.PlacedWord(word.X, word.Text))],
                 string.Join(' ', words.Select(word => word.Text))));
         }
 
@@ -933,6 +1043,10 @@ public sealed class GlassEstimatePdfParserTests
         foreach (var part in parts)
         {
             List<(double X, string Text)> words = [.. NameWords(part.Name, part.Glued ? part.Number : null)];
+            if (part.Glued && part.GluedX is { } gluedX)
+            {
+                words[^1] = (gluedX, words[^1].Text);
+            }
             if (!part.Glued && part.Number.Length > 0) words.Add((205, part.Number));
             words.Add((528, Money(part.Amount) + part.AmountFlags));
             Put([.. words]);
@@ -1031,6 +1145,157 @@ public sealed class GlassEstimatePdfParserTests
         [],
         [new PartRow(partName, "LR114261", 978.77m, Glued: true)],
         [new PositionRow("Windscreen (Heat Reflecting & Heated)", "768101", Glued: true)]);
+
+    private static PdfEstimateDocumentParser.VisualRow[] UnmatchedLettersGluedSheet(
+        string mainName, string appendixText, double lastWordX)
+    {
+        var sheet = Sheet(
+            [new SectionRows("Body", new SheetRow("1001", mainName, "RP", 0.00m, 0m, 50.00m))],
+            [new PaintRow("Prep. metal (on vehicle without pre-painting)", "200", null, 1.00m, 0.00m)],
+            [],
+            [new PartRow(appendixText, string.Empty, 50.00m, GluedX: lastWordX > 0 ? lastWordX : null)],
+            [new PositionRow(mainName, "1001")]);
+        if (lastWordX <= 0) return sheet;
+        var last = appendixText.Split(' ')[^1];
+        for (var i = 0; i < sheet.Length; i++)
+        {
+            if (sheet[i].Words.Any(word => word.Text == last) && sheet[i].Words.Any(word => word.X >= 500))
+            {
+                var updated = sheet[i].Words.Select(word => word.Text == last
+                    ? new PdfEstimateDocumentParser.PlacedWord(lastWordX, word.Text)
+                    : word).ToArray();
+                sheet[i] = sheet[i] with { Words = updated };
+            }
+        }
+        return sheet;
+    }
+
+    private static byte[] GluedLettersPdf(bool includeGapAtColumn)
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var page = builder.AddPage(PageSize.A4);
+        var y = 800d;
+        void Put(double fontSize, params (double X, string Text)[] words)
+        {
+            y -= 11;
+            foreach (var (x, text) in words)
+            {
+                page.AddText(text, fontSize, new PdfPoint(x, y), font);
+            }
+        }
+
+        Put(5, (28, "Glass's Information Services"));
+        Put(5, (28, "Vehicle Registration Number:"), (200, "AB12 CDE"));
+        Put(5, (28, "VIN:"), (200, "TESTVIN1234567890"));
+        Put(5, (28, "Date:"), (200, "5.10.2026"));
+        Put(5, (28, "Database version:"), (200, "TEST"));
+        Put(5, (28, "Labour time unit:"), (200, "1 Hour"));
+        Put(5, (28, "Currency:"), (200, "GBP"));
+
+        Put(5, (28, "Body"), (237, "Repair"), (359, "Overlap-time"));
+        Put(5, (239, "type"), (311, "time"), (462, "costs"), (521, "costs"));
+        Put(5, (28, "5148001"), (92, "Bonnet Insulation"), (247, "RP"), (318, "0.00"), (467, "0.00"), (526, "186.82"));
+        Put(5, (28, "NN"), (92, "Bonnet Insulation"), (247, "RP"), (318, "0.00"), (467, "0.00"), (526, "0.00"));
+        Put(5, (92, "Repair/Fastening Kit"));
+        Put(5, (28, "Labour costs"), (465, "0.00"));
+        Put(5, (28, "Material costs"), (530, "186.82"));
+        Put(5, (28, "Total Body"), (510, "186.82"));
+
+        Put(5, (28, "Paint"), (233, "Paint type"), (304, "Paint level"), (512, "Material"));
+        Put(5, (302, "level"), (375, "time"), (521, "costs"));
+        Put(5, (28, "Prep. metal (on vehicle without pre-painting)"), (253, "200"), (383, "1.00"), (457, "80.00"), (527, "0.00"));
+        Put(5, (28, "Labour costs"), (448, "80.00"));
+        Put(5, (28, "Material costs"), (518, "0.00"));
+        Put(5, (28, "Total Paint"), (510, "80.00"));
+
+        Put(5, (28, "Summary"), (230, "Labour rate"));
+        Put(5, (28, "Body"), (249, "80.00"), (395, "0.00"), (454, "0.00"), (515, "186.82"));
+        Put(5, (28, "Paint"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
+        Put(5, (28, "Total Labour"), (387, "1.00"), (441, "80.00"));
+        Put(5, (28, "Total Material"), (511, "186.82"));
+        Put(5, (28, "Repair costs excl. VAT"), (511, "266.82"));
+        Put(5, (28, "VAT"), (49, "(20.00"), (82, "%)"), (515, "53.36"));
+        Put(5, (28, "Repair costs incl. VAT"), (505.5, "320.18"));
+
+        Put(5, (28, "Part name"), (205, "Part no."), (334, "Previous part no."), (478, "Material costs"));
+        Put(5, (28, "Bonnet Insulation"), (205, "51487112684"), (528, "186.82"));
+        if (includeGapAtColumn)
+        {
+            // Helvetica 9 pt "Kit" placed at x=193 ends at x=203.50, leaving a 1.50 pt gap before "KET" at x=205.
+            Put(9, (28, "Bonnet"), (63, "Insulation"), (111, "Repair/Fastening"), (193, "Kit"), (205, "KET"), (528, "0.00"));
+        }
+        else
+        {
+            Put(9, (28, "Bonnet"), (63, "Insulation"), (111, "Repair/Fastening"), (193, "KitKET"), (528, "0.00"));
+        }
+        Put(5, (28, "Total Parts"), (509.5, "186.82"));
+
+        Put(5, (28, "Part name"), (205, "Position no."));
+        Put(5, (28, "Bonnet Insulation"), (205, "5148001"));
+        Put(5, (28, "Bonnet Insulation Repair/Fastening Kit"));
+        Put(5, (28, "Abbreviations"), (205, "Description"));
+        return builder.Build();
+    }
+
+    private static byte[] SingleWordAcrossColumnPdf(
+        string mainName,
+        string amount,
+        params (double X, string Text)[] partsWords)
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        var page = builder.AddPage(PageSize.A4);
+        var y = 800d;
+        void Put(double fontSize, params (double X, string Text)[] words)
+        {
+            y -= 11;
+            foreach (var (x, text) in words)
+            {
+                page.AddText(text, fontSize, new PdfPoint(x, y), font);
+            }
+        }
+
+        Put(5, (28, "Glass's Information Services"));
+        Put(5, (28, "Vehicle Registration Number:"), (200, "AB12 CDE"));
+        Put(5, (28, "VIN:"), (200, "TESTVIN1234567890"));
+        Put(5, (28, "Date:"), (200, "5.10.2026"));
+        Put(5, (28, "Database version:"), (200, "TEST"));
+        Put(5, (28, "Labour time unit:"), (200, "1 Hour"));
+        Put(5, (28, "Currency:"), (200, "GBP"));
+
+        Put(5, (28, "Body"), (237, "Repair"), (359, "Overlap-time"));
+        Put(5, (239, "type"), (311, "time"), (462, "costs"), (521, "costs"));
+        Put(5, (28, "1001"), (92, mainName), (247, "RP"), (318, "0.00"), (467, "0.00"), (526, amount));
+        Put(5, (28, "Labour costs"), (465, "0.00"));
+        Put(5, (28, "Material costs"), (530, amount));
+        Put(5, (28, "Total Body"), (510, amount));
+
+        Put(5, (28, "Paint"), (233, "Paint type"), (304, "Paint level"), (512, "Material"));
+        Put(5, (302, "level"), (375, "time"), (521, "costs"));
+        Put(5, (28, "Prep. metal (on vehicle without pre-painting)"), (253, "200"), (383, "1.00"), (457, "80.00"), (527, "0.00"));
+        Put(5, (28, "Labour costs"), (448, "80.00"));
+        Put(5, (28, "Material costs"), (518, "0.00"));
+        Put(5, (28, "Total Paint"), (510, "80.00"));
+
+        Put(5, (28, "Summary"), (230, "Labour rate"));
+        Put(5, (28, "Body"), (249, "80.00"), (395, "0.00"), (454, "0.00"), (515, amount));
+        Put(5, (28, "Paint"), (249, "80.00"), (395, "1.00"), (454, "80.00"), (515, "0.00"));
+        Put(5, (28, "Total Labour"), (387, "1.00"), (441, "80.00"));
+        Put(5, (28, "Total Material"), (511, amount));
+        Put(5, (28, "Repair costs excl. VAT"), (511, "180.00"));
+        Put(5, (28, "VAT"), (49, "(20.00"), (82, "%)"), (515, "36.00"));
+        Put(5, (28, "Repair costs incl. VAT"), (505.5, "216.00"));
+
+        Put(5, (28, "Part name"), (205, "Part no."), (334, "Previous part no."), (478, "Material costs"));
+        Put(9, [.. partsWords, (528, amount)]);
+        Put(5, (28, "Total Parts"), (509.5, amount));
+
+        Put(5, (28, "Part name"), (205, "Position no."));
+        Put(5, (28, mainName), (205, "1001"));
+        Put(5, (28, "Abbreviations"), (205, "Description"));
+        return builder.Build();
+    }
 
     /// <summary>
     /// Body, Paint and Additional costs at the Glass's rate of 83.28 an hour,
