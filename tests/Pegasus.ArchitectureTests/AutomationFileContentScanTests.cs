@@ -62,6 +62,37 @@ public sealed class AutomationFileContentScanTests
     }
 
     [Fact]
+    public async Task LaterDownscaledPageIsDeferredAndFirstDownscaledPageIsDelivered()
+    {
+        var laterReader = new PageReader(
+            new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
+            new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false));
+        var laterRenderer = new PageImageRenderer().DownscalePage(2);
+
+        var later = await DeliverAsync(laterReader, 100_000, renderer: laterRenderer);
+
+        Assert.Collection(laterReader.RenderedPages,
+            page => Assert.Equal(1, page),
+            page => Assert.Equal(2, page));
+        Assert.Single(later.Blocks.OfType<ImageContentBlock>());
+        Assert.Contains(later.Blocks.OfType<TextContentBlock>(), block =>
+            block.Text.StartsWith("Page 1 of 2", StringComparison.Ordinal));
+        Assert.Contains("Pages from 2 were not included; call again with fromPage=2", later.Notice, StringComparison.Ordinal);
+        Assert.DoesNotContain(later.Blocks.OfType<TextContentBlock>(), block =>
+            block.Text.StartsWith("Page 2 of 2", StringComparison.Ordinal));
+
+        var firstReader = new PageReader(new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false));
+        var firstRenderer = new PageImageRenderer().DownscalePage(1);
+
+        var first = await DeliverAsync(firstReader, 100_000, renderer: firstRenderer);
+
+        Assert.Collection(firstReader.RenderedPages, page => Assert.Equal(1, page));
+        Assert.Single(first.Blocks.OfType<ImageContentBlock>());
+        Assert.True(first.ContentIncluded);
+        Assert.Null(first.Notice);
+    }
+
+    [Fact]
     public async Task FromPageReturnsTheLastPageAndRefusesInvalidPageSelections()
     {
         var lastPage = new PageReader(
@@ -140,6 +171,46 @@ public sealed class AutomationFileContentScanTests
         const string documentContinuation = "Pages from 1 were not included; call again with fromPage=1. Fetch contentUrl with this bearer token.";
         var documentBoundary = Encoding.UTF8.GetByteCount(documentHeader)
             + Encoding.UTF8.GetByteCount(documentContinuation);
+
+        var exactOverhead = await DeliverAsync(
+            new PageReader(
+                new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
+                new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false)),
+            documentBoundary);
+
+        Assert.False(exactOverhead.ContentIncluded);
+        Assert.Equal(
+            AutomationFileContent.InlineLimitNotice(Pdf.Length, "application/pdf", documentBoundary),
+            exactOverhead.Notice);
+        Assert.Single(exactOverhead.Blocks.OfType<TextContentBlock>());
+        Assert.Empty(exactOverhead.Blocks.OfType<ImageContentBlock>());
+
+        const int pageHeadingBytes = 57;
+        const int minimumImageDataBytes = 8;
+        var firstPageBudget = documentBoundary + pageHeadingBytes + minimumImageDataBytes;
+
+        // H+100 is the header plus the 100-byte continuation. Page 1 adds its
+        // 57-byte heading and the fake renderer's 6 raw bytes (8 base64 bytes):
+        // H+65. Three pages, so page 2 is not the last and must reserve the
+        // 100-byte line naming page 3: H+65+65+100 = H+230, over H+165, and it
+        // is left out. The answer is H+65 plus the 100-byte line naming page 2,
+        // H+165 exactly. (With two pages, page 2 would be the last, reserve no
+        // line, and fit at H+130.) "3 page(s)" and "Page 1 of 3" are as long as
+        // their two-page forms, so H and the heading are unchanged.
+        var firstPageFits = await DeliverAsync(
+            new PageReader(
+                new PdfPageText(1, string.Empty, NeedsOcr: true, Truncated: false),
+                new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false),
+                new PdfPageText(3, string.Empty, NeedsOcr: true, Truncated: false)),
+            firstPageBudget);
+
+        Assert.True(firstPageFits.ContentIncluded);
+        Assert.Equal(firstPageBudget, EncodedSize(firstPageFits.Blocks));
+        Assert.Single(firstPageFits.Blocks.OfType<ImageContentBlock>());
+        Assert.Contains(firstPageFits.Blocks.OfType<TextContentBlock>(), block =>
+            block.Text.StartsWith("Page 1 of 3", StringComparison.Ordinal));
+        Assert.Contains("fromPage=2", firstPageFits.Notice, StringComparison.Ordinal);
+
         var documentLimit = documentBoundary - 1;
 
         // The header is H bytes and both page notices are 100 ASCII bytes. At H+99,
@@ -164,9 +235,10 @@ public sealed class AutomationFileContentScanTests
     private static Task<AutomationFileDelivery> DeliverAsync(
         PageReader reader,
         int inlineLimit,
-        int? fromPage = null) =>
+        int? fromPage = null,
+        PageImageRenderer? renderer = null) =>
         AutomationFileContent.DeliverAsync(
-            new PageImageRenderer(),
+            renderer ?? new PageImageRenderer(),
             reader,
             "scan.pdf",
             "application/pdf",
@@ -230,13 +302,23 @@ public sealed class AutomationFileContentScanTests
 
             // The cast matters: a bare null would convert to an empty ReadOnlyMemory, not to no page.
             return Task.FromResult(
-                blank.Contains(pageNumber) ? (ReadOnlyMemory<byte>?)null : new ReadOnlyMemory<byte>([1, 2, 3, 4, 5, 6]));
+                blank.Contains(pageNumber)
+                    ? (ReadOnlyMemory<byte>?)null
+                    : new ReadOnlyMemory<byte>([(byte)pageNumber, 2, 3, 4, 5, 6]));
         }
     }
 
     private sealed class PageImageRenderer : IRenderImageForDelivery
     {
+        private readonly HashSet<int> downscaledPages = [];
+
         public int MinimumBytes => 1;
+
+        public PageImageRenderer DownscalePage(int pageNumber)
+        {
+            downscaledPages.Add(pageNumber);
+            return this;
+        }
 
         public Task<DeliveryImageRendering> RenderAsync(
             ReadOnlyMemory<byte> content,
@@ -250,6 +332,6 @@ public sealed class AutomationFileContentScanTests
                     "image/jpeg",
                     longestEdge,
                     longestEdge,
-                    Downscaled: false)));
+                    Downscaled: downscaledPages.Contains(content.Span[0]))));
     }
 }

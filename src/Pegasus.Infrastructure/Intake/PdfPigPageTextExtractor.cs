@@ -89,7 +89,7 @@ internal sealed class PdfPigPageTextExtractor : IExtractPdfPageText
                 return Task.FromResult<ReadOnlyMemory<byte>?>(null);
             }
 
-            var scale = Math.Min(1d, longestEdge / longestSide);
+            var scale = longestEdge / longestSide;
             var width = Math.Max(1, (int)Math.Round(page.Width * scale));
             var height = Math.Max(1, (int)Math.Round(page.Height * scale));
             var jpeg = PdfPageRasteriser.RenderJpeg(

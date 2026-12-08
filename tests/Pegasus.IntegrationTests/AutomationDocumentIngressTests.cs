@@ -464,7 +464,7 @@ public sealed class AutomationDocumentIngressTests
             AutomationMcpTestSupport.ToolCallPayload(
                 6,
                 "pegasus_document_download",
-                new { caseId, occurrenceId = scanOccurrence, versionId = scanVersion }));
+                new { caseId, occurrenceId = scanOccurrence, versionId = scanVersion, maxInlineBytes = 1_000_000 }));
         var (scanBlocks, scanStructured) = await AutomationMcpTestSupport.ReadToolResultAsync(scanDownload);
         Assert.True(scanStructured.GetProperty("contentIncluded").GetBoolean());
         Assert.Contains(scanBlocks.EnumerateArray(), block =>
@@ -475,6 +475,11 @@ public sealed class AutomationDocumentIngressTests
             scanBlocks.EnumerateArray(),
             block => block.GetProperty("type").GetString() == "image");
         Assert.Equal("image/jpeg", scanImage.GetProperty("mimeType").GetString());
+        using var decodedScan = SKBitmap.Decode(ImageBytes(scanImage));
+        Assert.NotNull(decodedScan);
+        Assert.True(
+            Math.Max(decodedScan.Width, decodedScan.Height) > 1_000,
+            $"The delivered scan's longest edge was {Math.Max(decodedScan.Width, decodedScan.Height)} px.");
     }
 
     /// <summary>

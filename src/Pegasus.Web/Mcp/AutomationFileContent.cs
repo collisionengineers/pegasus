@@ -238,6 +238,7 @@ internal static class AutomationFileContent
         var blocks = new List<ContentBlock> { new TextContentBlock { Text = header } };
         var charged = Encoding.UTF8.GetByteCount(header);
         var nextPage = (int?)null;
+        var hasDeliveredPage = false;
 
         foreach (var page in extracted.Pages)
         {
@@ -296,6 +297,12 @@ internal static class AutomationFileContent
 
                         if (imageRendering?.Image is { } image)
                         {
+                            if (hasDeliveredPage && image.Downscaled)
+                            {
+                                nextPage = page.Number;
+                                break;
+                            }
+
                             var imageBytes = Base64Length(image.Content.Length);
                             if (charged + textBytes + imageBytes + reservedNoticeBytes > inlineLimit)
                             {
@@ -305,6 +312,7 @@ internal static class AutomationFileContent
                             blocks.Add(new TextContentBlock { Text = text });
                             blocks.Add(ImageContentBlock.FromBytes(image.Content, image.MediaType));
                             charged += textBytes + imageBytes;
+                            hasDeliveredPage = true;
                             continue;
                         }
                         if (imageRendering?.Refusal == DeliveryImageRefusal.NoQualityFits)
@@ -329,6 +337,7 @@ internal static class AutomationFileContent
 
             blocks.Add(new TextContentBlock { Text = text });
             charged += textBytes;
+            hasDeliveredPage = true;
         }
 
         if (nextPage is null
@@ -340,6 +349,14 @@ internal static class AutomationFileContent
                 ? fromPage
                 : extracted.Pages[^1].Number + 1;
         }
+        if (!hasDeliveredPage && nextPage == fromPage)
+        {
+            return Withheld(
+                summary,
+                InlineLimitNotice(content.Length, mediaType, inlineLimit),
+                contentUrl);
+        }
+
         var notice = nextPage is { } firstOmitted
             ? ContinuationNotice(firstOmitted)
             : null;
