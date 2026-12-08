@@ -144,9 +144,11 @@ internal static class AutomationFileContent
                     pdfText,
                     content,
                     summary,
+                    mediaType,
                     extracted,
                     firstPage,
                     inlineLimit,
+                    contentUrl,
                     contentUrlAvailable,
                     cancellationToken);
             }
@@ -228,9 +230,11 @@ internal static class AutomationFileContent
         IExtractPdfPageText pdfText,
         ReadOnlyMemory<byte> content,
         string summary,
+        string mediaType,
         PdfTextExtraction extracted,
         int fromPage,
         int inlineLimit,
+        string contentUrl,
         bool contentUrlAvailable,
         CancellationToken cancellationToken)
     {
@@ -347,6 +351,15 @@ internal static class AutomationFileContent
         var notice = nextPage is { } firstOmitted
             ? ContinuationNotice(firstOmitted, contentUrlAvailable)
             : null;
+        if (charged + (notice is null ? 0 : Encoding.UTF8.GetByteCount(notice)) > inlineLimit)
+        {
+            var withheldNotice = InlineLimitNotice(
+                content.Length,
+                mediaType,
+                inlineLimit,
+                contentUrlAvailable);
+            return Withheld(summary, withheldNotice, contentUrl, contentUrlAvailable);
+        }
         if (notice is not null)
         {
             blocks.Add(new TextContentBlock { Text = notice });
@@ -366,8 +379,14 @@ internal static class AutomationFileContent
     /// <summary>
     /// The notice a download uses when the bytes are not handed back inline.
     /// </summary>
-    public static string InlineLimitNotice(long contentLength, string mediaType, int inlineLimit) =>
-        $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; fetch contentUrl with this bearer token.";
+    public static string InlineLimitNotice(
+        long contentLength,
+        string mediaType,
+        int inlineLimit,
+        bool contentUrlAvailable = true) =>
+        contentUrlAvailable
+            ? $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; fetch contentUrl with this bearer token."
+            : $"The content ({contentLength} bytes, {mediaType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; Pegasus has no other way to hand a WhatsApp file over.";
 
     /// <summary>The reason a batch item that does not fit whole in what remains is withheld.</summary>
     public static string DoesNotFitWholeNotice(int inlineLimit) =>
@@ -760,8 +779,16 @@ internal static class AutomationFileContent
     /// <summary>The length of <paramref name="bytes"/> bytes as base64 text.</summary>
     private static int Base64Length(int bytes) => (bytes + 2) / 3 * 4;
 
-    private static AutomationFileDelivery Withheld(string summary, string notice, string contentUrl) =>
-        new(false, notice, [new TextContentBlock { Text = summary + WithheldTail(notice, contentUrl) }]);
+    private static AutomationFileDelivery Withheld(
+        string summary,
+        string notice,
+        string contentUrl,
+        bool contentUrlAvailable = true) =>
+        new(false, notice,
+        [new TextContentBlock
+        {
+            Text = contentUrlAvailable ? summary + WithheldTail(notice, contentUrl) : $"{summary} {notice}"
+        }]);
 
     /// <summary>What follows the summary in a metadata-only line: the reason and where the bytes are.</summary>
     private static string WithheldTail(string notice, string contentUrl) =>

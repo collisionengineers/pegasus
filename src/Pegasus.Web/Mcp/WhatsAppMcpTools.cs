@@ -509,7 +509,11 @@ internal sealed class WhatsAppMcpTools(
                 }
                 else
                 {
-                    var notice = $"The content ({file.Content.Length} bytes, {file.ContentType}) exceeds the inline limit of {inlineLimit} bytes or is not an image, PDF or text file; Pegasus has no other way to hand a WhatsApp file over.";
+                    var notice = AutomationFileContent.InlineLimitNotice(
+                        file.Content.Length,
+                        file.ContentType,
+                        inlineLimit,
+                        contentUrlAvailable: false);
                     delivery = new AutomationFileDelivery(
                         false,
                         notice,
