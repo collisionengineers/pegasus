@@ -133,11 +133,11 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal(3, chat.Count);
         Assert.Equal(3, cases.Count);
         Assert.Equal(3, contacts.Count);
-        Assert.All(chat, row => Assert.True(row.HasFile));
-        Assert.Contains(chat, row => row.ProviderMessageId == "media-hash" && !row.FileKept);
-        Assert.Contains(chat, row => row.ProviderMessageId == "media-name" && row.FileKept);
-        Assert.Contains(chat, row => row.ProviderMessageId == "media-revoked" && row.Revoked);
-        Assert.Equal("media-missing", Assert.Single(await reads.ListThreadAsync(chatId, hasNot, CancellationToken.None)).ProviderMessageId);
+        Assert.All(chat, row => Assert.True(row.Message.HasFile));
+        Assert.Contains(chat, row => row.Message.ProviderMessageId == "media-hash" && !row.Message.FileKept);
+        Assert.Contains(chat, row => row.Message.ProviderMessageId == "media-name" && row.Message.FileKept);
+        Assert.Contains(chat, row => row.Message.ProviderMessageId == "media-revoked" && row.Message.Revoked);
+        Assert.Equal("media-missing", Assert.Single(await reads.ListThreadAsync(chatId, hasNot, CancellationToken.None)).Message.ProviderMessageId);
         Assert.Equal("media-missing", Assert.Single(await reads.ListForCaseAsync(caseId, hasNot, CancellationToken.None)).ProviderMessageId);
         Assert.Equal("media-missing", Assert.Single(await reads.ListFromContactAsync(contact, WhatsAppContactFeedFilter.None, hasNot, CancellationToken.None)).ProviderMessageId);
         Assert.Equal(4, (await reads.ListForCaseAsync(caseId, omitted, CancellationToken.None)).Count);
