@@ -81,8 +81,12 @@ Policy: [engineering](docs/engineering.md#verification). Commands:
 
 `main` is the live deployment and moves only after a release's full smoke,
 or by the promotion-only route. `dev` is what the test instance runs; a
-change is vetted there and released to `main` as a Semantic Version, and a
-fix is a PATCH of `dev`'s tip ([details](docs/engineering.md#branches-and-releases)).
+change is vetted there and released to `main` as a Semantic Version: PATCH
+when every change is a bug fix, MINOR for any release that adds or changes
+behaviour or has a migration (destructive or not; its class is in the release
+record), and MAJOR only when the operator names a new generation of Pegasus.
+The release script never proposes MAJOR; a fix is a PATCH of `dev`'s tip
+([details](docs/engineering.md#branches-and-releases)).
 Agents do not merge pull requests, close issues, push to `dev` or `main`,
 force-push or rebase unless the operator says so for that case; the
 rulesets' one bypass is the operator's account, so this rule is procedural.

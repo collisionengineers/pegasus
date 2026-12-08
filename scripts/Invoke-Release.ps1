@@ -23,10 +23,10 @@ copies the azd environment back to the primary checkout, retains the
 artifacts and prints the record skeleton for docs/operations.md.
 
 Releases are Semantic Versions from 1.0.0. The live version is the
-highest v* tag on main; the read-only run proposes the next one from the
-range and builds it unless -Version says otherwise; the approved run
-refuses a version that is not one step above the live one, or not the one
-the manifest was built with.
+highest v* tag on main; the read-only run proposes PATCH or MINOR from the
+range and builds it unless -Version says otherwise. MAJOR is only when the
+operator names a new generation of Pegasus. The approved run refuses a
+version that is not one step above live, or not the one the manifest was built with.
 
 A destructive run that failed after containment is resumed with the same
 -Execute line: the script reads where it is (Web Stopped and the migration
@@ -93,10 +93,10 @@ param(
     [ValidatePattern('^[0-9a-f]{40}$')]
     [string] $ApprovedReleaseSha,
 
-    # The Semantic Version the release carries. The read-only run
-    # proposes one from the live tag and the range and builds it unless
-    # given here; the approved run names the one the approval granted, one
-    # step above the live version and the one the manifest was built with.
+    # The Semantic Version the release carries. The read-only run proposes
+    # PATCH or MINOR from the live tag and range; MAJOR is only when the
+    # operator names a new generation of Pegasus. The approved run names the
+    # version the approval granted, one step above live and built in manifest.
     [Parameter(ParameterSetName = 'Prepare')]
     [Parameter(Mandatory, ParameterSetName = 'Execute')]
     [ValidatePattern('^\d+\.\d+\.\d+$')]
@@ -276,8 +276,9 @@ function Get-NextVersions {
 }
 
 function Assert-VersionStep {
-    # The first Semantic Version is 1.0.0; after it a release is
-    # exactly one step above the live version. Returns the step.
+    # The first Semantic Version is 1.0.0; after it the approval must name
+    # exactly one step above live. MAJOR remains valid because the operator
+    # names the approved version; Get-ProposedVersion never selects it.
     param([version] $Live, [Parameter(Mandatory)][string] $Candidate)
     if ($null -eq $Live) {
         if ($Candidate -ne '1.0.0') { throw "No v* tag on main: the first Semantic Version is 1.0.0, not $Candidate." }
@@ -285,22 +286,21 @@ function Assert-VersionStep {
     }
     $next = Get-NextVersions -Live $Live
     foreach ($step in $next.Keys) { if ($next[$step] -eq [version]$Candidate) { return $step } }
-    throw "$Candidate is not one step above the live v${Live}: the next versions are $($next.PATCH) (PATCH), $($next.MINOR) (MINOR) or $($next.MAJOR) (MAJOR)."
+    throw "$Candidate is not one step above the live v${Live}: the next versions are $($next.PATCH) (PATCH), $($next.MINOR) (MINOR) or $($next.MAJOR) (MAJOR, only on the operator's word)."
 }
 
 function Get-ProposedVersion {
-    # PATCH when every pull request in the range closes only type:bug
-    # issues, MAJOR when the route is destructive, MINOR otherwise. The route
-    # is classified after the preflight, so a range that adds a migration is
-    # proposed both ways. A proposal: the approval names the version.
+    # PATCH when every change is a bug fix and there is no migration; MINOR
+    # when the range changes behaviour or adds any migration. MAJOR is never
+    # proposed; the operator names a new generation when approving one.
     param([version] $Live, [Parameter(Mandatory)][bool] $BugFixesOnly, [Parameter(Mandatory)][string] $BugFixesReason, [Parameter(Mandatory)][bool] $AddsMigration)
     if ($null -eq $Live) {
-        return [pscustomobject]@{ Version = '1.0.0'; Step = 'first'; Reason = 'no v* tag on main, so the first Semantic Version is 1.0.0'; Alternative = '' }
+        return [pscustomobject]@{ Version = '1.0.0'; Step = 'first'; Reason = 'no v* tag on main, so the first Semantic Version is 1.0.0' }
     }
     $next = Get-NextVersions -Live $Live
-    $step = if ($BugFixesOnly) { 'PATCH' } else { 'MINOR' }
-    $alternative = if ($AddsMigration) { "$($next.MAJOR) (MAJOR) if the migration is non-additive and the route destructive" } else { '' }
-    return [pscustomobject]@{ Version = [string]$next[$step]; Step = $step; Reason = $BugFixesReason; Alternative = $alternative }
+    $step = if ($BugFixesOnly -and -not $AddsMigration) { 'PATCH' } else { 'MINOR' }
+    $reason = if ($AddsMigration) { 'the range includes a migration' } else { $BugFixesReason }
+    return [pscustomobject]@{ Version = [string]$next[$step]; Step = $step; Reason = $reason }
 }
 
 function Get-RemoteTagSha {
@@ -631,7 +631,7 @@ function Get-LostStartupSettings {
     # whose setting the live template sets and the candidate's does not; and
     # a warm-up path or status the candidate adds or changes, which the live
     # package cannot answer. Provisioning first would restart the live
-    # package onto settings it stops on (Release 5.2.0), and deploying first
+    # package onto settings it stops on (Release 1.10.0), and deploying first
     # would start the new package without its own, so the normal route stops
     # the site for both. A file that cannot be read is a refusal, never "none".
     param([Parameter(Mandatory)][string] $LiveSha, [Parameter(Mandatory)][string] $CandidateSha)
@@ -747,7 +747,7 @@ function Publish-FunctionApp {
     # For a Flex Consumption app the CLI reports the deployment id only as a
     # warning on stderr ('... for deployment id "<guid>"'); its stdout is the
     # status poll's dictionary, which carried no id on Releases 1.0.0 and
-    # 2.0.0 (#1932). Both streams are read: the lines go to the host as they
+    # 1.1.0 (#1932). Both streams are read: the lines go to the host as they
     # always did, and the id comes from the JSON when it has one, else from
     # that warning.
     param([Parameter(Mandatory)][string] $Name, [Parameter(Mandatory)][string] $PackagePath, [Parameter(Mandatory)][string] $Label)
@@ -1024,7 +1024,7 @@ function Invoke-Provision {
     # deployment state and skips a provision that shows no change. The
     # destructive route writes the Worker Disabled census outside Bicep, so
     # that comparison cannot see the drift and left the census disabled on
-    # Releases 134, 136 and 2.0.0 (#1857); --no-state applies the template.
+    # Releases 134, 136 and 1.1.0 (#1857); --no-state applies the template.
     param(
         [Parameter(Mandatory)][string] $Root,
         [Parameter(Mandatory)][ValidateSet('disabled', 'approved-live-worker')][string] $ExpectedLiveWorkerActivation,
@@ -1494,7 +1494,7 @@ function Invoke-Preflight {
     $proposal = $null
     if ($deployable.Count -gt 0) {
         $proposal = Get-ProposedVersion -Live $live -BugFixesOnly $bugFixesOnly -BugFixesReason $bugFixesReason -AddsMigration ($migrationFiles.Count -gt 0)
-        Write-Host "Proposed: $($proposal.Version) ($($proposal.Step): $($proposal.Reason))$(if ($proposal.Alternative) { "; or $($proposal.Alternative)" })"
+        Write-Host "Proposed: $($proposal.Version) ($($proposal.Step): $($proposal.Reason))"
         if ($Version) {
             $step = Assert-VersionStep -Live $live -Candidate $Version
             Write-Host "Build version: $Version ($step, given)"
