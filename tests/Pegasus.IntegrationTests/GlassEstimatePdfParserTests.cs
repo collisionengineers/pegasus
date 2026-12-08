@@ -1519,8 +1519,10 @@ public sealed class GlassEstimatePdfNoteTests
         rows.Insert(8, new(1, 675, [new(92, note)], note));
 
         var parsed = GlassEstimatePdfParser.Parse(rows);
+        Assert.Equal(["repair", "paint_blend", "specialist_wu"], parsed.Lines.Select(line => line.Type));
+        var bodyLine = Assert.Single(parsed.Lines, line => line.Type == "repair");
 
-        Assert.Equal(500, Assert.Single(parsed.Lines).Justification?.Length);
+        Assert.Equal(500, bodyLine.Justification?.Length);
     }
 }
 
