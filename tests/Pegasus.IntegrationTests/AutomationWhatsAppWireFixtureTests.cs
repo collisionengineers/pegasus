@@ -40,8 +40,9 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
         using var mcpFactory = WithAutomationMcp(factory);
         var caseId = await SeedAcceptedCaseAsync(mcpFactory);
         await SeedMessagesAsync(mcpFactory);
-        await StageFileAsync(mcpFactory, "m-file", "note.txt", "text/plain", "Plate AB12 CDE seen on the left rear."u8.ToArray());
-        await StageFileAsync(mcpFactory, "m-pdf", "estimate.pdf", "application/pdf", AudatexEstimateFixture.Build());
+        // Distinct times: the lists order ties by message id, which is new every run.
+        await StageFileAsync(mcpFactory, "m-file", "note.txt", "text/plain", "Plate AB12 CDE seen on the left rear."u8.ToArray(), At.AddMinutes(5));
+        await StageFileAsync(mcpFactory, "m-pdf", "estimate.pdf", "application/pdf", AudatexEstimateFixture.Build(), At.AddMinutes(6));
         var database = await factory.DatabaseAsync;
         await database.ExecuteAsync(
             $"UPDATE RetainedWhatsAppMessages SET RetainedAtUtc = '{DateTimeOffset.UtcNow.AddDays(-1):O}'");
@@ -230,7 +231,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
             null, null, null, false, null, null, null, null, null, null, null, null, null);
 
     private static async Task StageFileAsync(
-        WebApplicationFactory<Program> factory, string providerMessageId, string fileName, string mediaType, byte[] content)
+        WebApplicationFactory<Program> factory, string providerMessageId, string fileName, string mediaType, byte[] content, DateTimeOffset sentAt)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(content));
@@ -244,7 +245,7 @@ public sealed partial class AutomationWhatsAppWireFixtureTests
                 null,
                 [
                     new(
-                        providerMessageId, null, ContactChatJid, false, null, null, null, At.AddMinutes(5), "document", null, null, false,
+                        providerMessageId, null, ContactChatJid, false, null, null, null, sentAt, "document", null, null, false,
                         null, null, fileName, mediaType, content.Length, sha, true, null, null, null, null, null, null, null, null, null)
                 ],
                 null,
