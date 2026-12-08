@@ -487,9 +487,24 @@ others.
   never raise them. Actual bytes are counted, and the page checks the same
   limits before posting.
 - A video's extension, declared type and header must agree.
+- While files transfer from the browser, Upload shows byte progress
+  (`Uploading · …`), switches to `Saving upload…` once the bytes are sent
+  until the server confirms receipt, and navigates once to the destination
+  (preserving the Case receipt notice on declared uploads). On a validation
+  error or interrupted response, the chosen files, types and submission token
+  stay in place so pressing Upload again retries the same submission safely
+  without creating a duplicate.
 - An uploaded image shows its preview at once, while it processes. An upload
   is still processing while any file is still working; single-file and group
-  pages follow one rule.
+  pages follow one rule. On a multi-file or retrying upload, the file list
+  opens while processing and updates each file's state and the processed/retrying
+  count as polling advances.
+- When one file in a multi-file upload is retrying, the upload stays one
+  submission while showing which files are ready and which is retrying. Once
+  every file is terminal (`Complete` or `Failed`) and at least one completed,
+  **Add to an existing case** attaches the completed files and leaves any
+  failed original unlinked, shown as Not processed; **Discard upload** closes
+  the whole group including any failed file.
 
 ### Upload for a declared Case
 
@@ -508,8 +523,13 @@ the destination is the staff decision, made first.
   association in the uploader's name and files straight to the Case's Box
   folder, never through holding; no Unidentified item or Vehicle images
   record is made. An unreadable file's original still files.
-- The uploader returns to the Case's Files panel, where the files appear
-  within seconds, also while someone holds the Case's lease.
+- The uploader returns to the Case's Files panel, where the receipt notice is
+  shown, any still-processing files are reported under Files and refresh
+  automatically once settled (on both ordinary Cases and Triage Cases, while
+  deferring refresh during an active edit or open viewer), and any file
+  retained unlinked (such as a Case archived before filing) or failed
+  terminally is reported there. Files appear within seconds, also while
+  someone holds the Case's lease.
 - If the Case is gone or archived by processing time, the file stays
   unlinked; an image becomes Unidentified.
 - Create case's Files panel is this declared upload ([cases](cases.md)).
@@ -520,12 +540,15 @@ A manual upload never associates itself, never allocates a Case/PO and never
 treats a unique match as consent. Each file reaches one row:
 
 1. **Already associated**: reported with the Case and its reversal path.
-2. **Images**: a registration matching no Case registers an Image-initiated
-   Case at once. A registration matching one or more Cases registers nothing
-   and makes no folder while it waits; the matched Cases are offered. Leave,
-   or two hours undecided, registers it then. While it is Awaiting instruction, Add to an
-   existing case still merges it ([image-intake](image-intake.md)). Images
-   left in an Unidentified item are offered Register images on the review.
+2. **Images**: photographs that read one registration register an Image-initiated
+   Case straight away, even when an existing Case carries that registration;
+   there is no match wait. While the record is Awaiting instruction, **Add to an
+   existing case** on the upload (or reviewing the record from the matching
+   Case's page) links and merges it ([image-intake](image-intake.md)). An
+   undecided upload whose files are all already held on one non-archived Case
+   is closed automatically as discarded instead of registering a duplicate;
+   images left in an Unidentified item are offered Register images on the
+   review.
 3. **A non-image file that could become a Case**: confirm an existing Case
    or open the editable new-Case proposal. Reject or cancel changes nothing;
    accepting runs allocation.
@@ -547,13 +570,15 @@ reported, not counted as success.
 is a possible match and image-only. Pages, handlers and the Automation tool
 share that Core rule: a new Leave where it is not offered writes nothing and
 returns to Upload; a repeat of one already recorded is answered as done.
-**Discard upload** is offered once every file has completed and keeps the
-source and its processing record.
+**Discard upload** is offered once every file is terminal (`Complete` or
+`Failed`) and at least one completed; it closes the whole group including any
+failed file and keeps the source and its processing record.
 
 ## No Case Found
 
-An e-mail that no Case or Triage takes waits in the Inbox's No Case Found
-scope ([mailbox](mailbox.md)); it is not an Unidentified item.
+An e-mail that no Case, Triage or Vehicle images record takes waits in the
+Inbox's No Case Found scope ([mailbox](mailbox.md)); it is not an Unidentified
+item.
 
 - One Core rule decides what a received item offers, the same on its message
   and its Unidentified record: Create case while no Case has taken it and it
@@ -646,10 +671,10 @@ Windows device name.
 
 The **Intake log** (Administration › Logs, Administrators only; the page is
 [administration](administration.md)'s) lists one row per received file with
-its outcome: Case created, Triage, Vehicle images, Unidentified, No Case
-Found, Could not be read, Closed, Processing failed, Allocation failed or OCR
-failed. Failed files counts the last three. Three technical actions, each
-with a reason and offered only where it applies:
+its outcome: Case created, Added to Case, Triage, Vehicle images, Unidentified,
+No Case Found, Could not be read, Closed, Processing failed, Allocation failed
+or OCR failed. Failed files counts the last three. Three technical actions,
+each with a reason and offered only where it applies:
 
 - **Retry allocation** when the last allocation attempt failed and can be
   retried;

@@ -26,10 +26,12 @@ namespace Pegasus.Core.ImageIntake;
 /// Image intake (operator, 11 October 2026): the caller promotes the receipt's
 /// evidence to that Case.
 /// </param>
-/// <param name="AwaitingStaffDecision">
-/// True when a manual upload matched one or more existing Cases and waits for
-/// staff to choose a destination: nothing is registered, held or made
-/// Unidentified while it waits.
+/// <param name="Suppressed">
+/// True when a manual upload was settled without registering an Image intake —
+/// the upload is already discarded, staff have already linked or unlinked a
+/// member, or every image member's bytes are already held on one common Case.
+/// The caller finishes the pass without holding in Box or allocating a
+/// U-reference.
 /// </param>
 /// <param name="WaitsInNoCaseFound">
 /// True when an e-mail carries a vehicle-capture document whose printed
@@ -51,7 +53,7 @@ public sealed record ImageIntakeAutomationOutcome(
     bool GroupPending = false,
     RegisterUnidentifiedRequest? UnidentifiedGroup = null,
     bool AssociatedCase = false,
-    bool AwaitingStaffDecision = false,
+    bool Suppressed = false,
     ImageIntakeGroupReading? GroupReading = null,
     bool WaitsInNoCaseFound = false);
 
@@ -170,6 +172,14 @@ public sealed class ImageIntakeAutomation(
             }
         }
 
+        if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
+            && IsStaffTouched(receipt))
+        {
+            // Staff linked and reversed this single manual upload: keep their
+            // decision ahead of any registration or Unidentified routing.
+            return new(receipt, Suppressed: true);
+        }
+
         if (await PrintedRegistrationAsync(receipt, cancellationToken) is { } printed)
         {
             // A capture PDF prints the vehicle's registration; its photographs
@@ -188,6 +198,10 @@ public sealed class ImageIntakeAutomation(
                 VrmRecognitionOutcomeKind.TechnicalFailure
                 or VrmRecognitionOutcomeKind.Unavailable))
         {
+            if (await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken))
+            {
+                return new(receipt, Suppressed: true);
+            }
             // A single PDF can carry several photographs. A readable plate
             // on one does not make a failed recognition on another harmless:
             // the whole evidence set remains technically incomplete and is
@@ -198,6 +212,10 @@ public sealed class ImageIntakeAutomation(
         var confidentRegistrations = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(suggestions);
         if (confidentRegistrations.Length > VrmRecognitionProvisionalBar.RequiredDistinctRegistrations)
         {
+            if (await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken))
+            {
+                return new(receipt, Suppressed: true);
+            }
             // A standalone PDF is still a set of photographs. Conflicting
             // confident reads must be visible as an identification conflict,
             // not collapsed to the generic no-readable-identification route.
@@ -207,6 +225,10 @@ public sealed class ImageIntakeAutomation(
         if (confidentRegistrations.Length
             != VrmRecognitionProvisionalBar.RequiredDistinctRegistrations)
         {
+            if (await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken))
+            {
+                return new(receipt, Suppressed: true);
+            }
             return new(receipt);
         }
 
@@ -373,10 +395,11 @@ public sealed class ImageIntakeAutomation(
         }
         if (group?.Discard is not null)
         {
-            // The durable manual discard terminalizes the submission without
-            // deleting custody. It also shuts this route before a completed
-            // queue replay can register or associate its retained images.
-            return new(receipt);
+            // The durable manual or superseded discard terminalizes the
+            // submission without deleting custody. It shuts this route before
+            // a fresh delivery or replay can register, hold, or make
+            // Unidentified its retained images.
+            return new(receipt, Suppressed: true);
         }
         if (group is null
             || (!group.HasSiblingMembers
@@ -413,6 +436,12 @@ public sealed class ImageIntakeAutomation(
                 cancellationToken);
             if (memberReceipt is null)
             {
+                if (group.Channel == IntakeSourceChannel.ManualUpload
+                    && await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: true, cancellationToken))
+                {
+                    return new(receipt, Suppressed: true);
+                }
+
                 return new(receipt, GroupPending: true, GroupReading: new(group, receipts, members[(index + 1)..]));
             }
 
@@ -494,15 +523,36 @@ public sealed class ImageIntakeAutomation(
         if (routing.Decision is ImageIntakeGroupRoutingDecision.WaitingForMembers
             or ImageIntakeGroupRoutingDecision.WaitingForRecognition)
         {
+            if (group.Channel == IntakeSourceChannel.ManualUpload
+                && await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: true, cancellationToken))
+            {
+                return new(receipt, Suppressed: true);
+            }
+
             // Recognition has not finished for every member yet. Retriable,
             // not terminal.
             return new(receipt, GroupPending: true, GroupReading: new(group, receipts, []));
+        }
+
+        if (group.Channel == IntakeSourceChannel.ManualUpload
+            && receipts.Any(IsStaffTouched))
+        {
+            // Once staff have linked or unlinked any member of a manual group,
+            // the decision is theirs: never register an Image intake or route
+            // the remaining members to Unidentified.
+            return new(receipt, Suppressed: true);
         }
 
         if (routing.Decision is ImageIntakeGroupRoutingDecision.RouteToUnidentified
             or ImageIntakeGroupRoutingDecision.TechnicalFailure
             || routing.NormalizedRegistration is null)
         {
+            if (group.Channel == IntakeSourceChannel.ManualUpload
+                && await TrySettleManualUploadAsync(receipt, requireFullGroupCoverage: false, cancellationToken))
+            {
+                return new(receipt, Suppressed: true);
+            }
+
             // No accepted VRM is available for ImageIntake registration. This
             // is a legitimate, resolved group outcome (not retriable): keep
             // the intact group available for Unidentified, including the
@@ -514,52 +564,52 @@ public sealed class ImageIntakeAutomation(
                 GroupReading: new(group, receipts, []));
         }
 
-        if (group.Channel == IntakeSourceChannel.ManualUpload)
-        {
-            // The eligible Cases serve only this wait: a group never
-            // associates while it routes.
-            var registrationCandidates = VrmRecognitionProvisionalBar.DistinctAcceptedRegistrations(recognitions);
-            IReadOnlyList<ImageIntakeCaseCandidate> eligibleCases = registrationCandidates.Length == 1
-                ? CaseAssociationEligibility.FormalCases(await caseCandidates.FindEligibleByRegistrationAsync(
-                    registrationCandidates[0],
-                    cancellationToken))
-                : [];
-            if (eligibleCases.Count >= 1 && MatchWaitIsOpen(group))
-            {
-                // A usable registration that matches existing Cases registers
-                // nothing while staff decide
-                // (operator, 11 October 2026); once staff have linked a member the
-                // decision is theirs to finish, so it neither waits nor registers.
-                if (receipts.Any(HasStaffAssociation))
-                {
-                    return new(receipt);
-                }
-
-                return new(receipt, AwaitingStaffDecision: true);
-            }
-        }
-
         // The group is the registration unit: exactly one
         // ImageIntake exists per submission group, registered once under a
         // group-scoped operation key, with every image-only member's receipt
-        // moved to the registered decision against that one reference. A
-        // group whose registration attempt loses a transient concurrency
-        // race is not silently dropped — it is reported back as pending so
-        // the caller defers it via the durable-work retry convention instead
-        // of ever letting a member fall through to the instruction-fallback/
-        // Unidentified path while the group could still resolve.
-        var registered = await TryRegisterGroupAsync(
+        // moved to the registered decision against that one reference. A manual
+        // upload registers straight away (no 2-hour match wait); if its image
+        // bytes are already held on one common Case, the store settles it
+        // atomically under the group lock instead of registering a duplicate.
+        var (registered, suppressed) = await TryRegisterGroupAsync(
             group,
             imageReceipts[0],
             scans,
             routing,
             cancellationToken);
+        if (suppressed)
+        {
+            return new(receipt, Suppressed: true);
+        }
 
         var finalReceipt = await receiptQueries.GetAsync(receipt.Id, cancellationToken) ?? receipt;
         var pending = !registered && finalReceipt.Decision == IntakeDecision.NeedsSorting;
-        return new(finalReceipt, pending, GroupReading: pending ? new(group, receipts, []) : null);
+        // A group with a confident registration never supplies a GroupReading
+        // for the incomplete-group Unidentified escape: if registration did
+        // not complete, a later retry registers Vehicle images rather than
+        // escaping to Unidentified.
+        return new(finalReceipt, pending, GroupReading: null);
 
     }
+
+    /// <summary>
+    /// Runs the duplicate/discard/staff-decision settlement check for a manual
+    /// upload. Never swallows failures into "not covered": both transient and
+    /// persistent store errors propagate into the worker's existing retry and
+    /// technical-failure handling without holding in Box or allocating a
+    /// U-reference.
+    /// </summary>
+    private Task<bool> TrySettleManualUploadAsync(
+        IntakeReceipt receipt,
+        bool requireFullGroupCoverage,
+        CancellationToken cancellationToken) =>
+        receipt.SourceIdentity.Channel != IntakeSourceChannel.ManualUpload
+            ? Task.FromResult(false)
+            : imageIntakeStore.TrySettleManualUploadAsync(
+                receipt.SourceIdentity,
+                ActionActor.SystemWorker(ActorId),
+                requireFullGroupCoverage,
+                cancellationToken);
 
     /// <summary>
     /// Registers the whole submission group as one ImageIntake. The group's
@@ -576,13 +626,13 @@ public sealed class ImageIntakeAutomation(
     /// </summary>
     /// <remarks>
     /// No group associates a Case while it routes; it only registers its
-    /// read. A manual submission keeps staff confirmation over the
-    /// Case link, even where one photograph read a unique existing Case, so a
-    /// match waits for staff before it gets here. A photo link's batch was
-    /// matched at its settle with its Principal and typed date, which this
-    /// path does not see, so it registers and its record pairs by those.
+    /// read. A manual submission registers Vehicle images straight away (no
+    /// 2-hour match wait) unless duplicate settlement already covered it on a
+    /// Case. A photo link's batch was matched at its settle with its Principal
+    /// and typed date, which this path does not see, so it registers and its
+    /// record pairs by those.
     /// </remarks>
-    private async Task<bool> TryRegisterGroupAsync(
+    private async Task<(bool Registered, bool Suppressed)> TryRegisterGroupAsync(
         IntakeSubmissionGroup group,
         IntakeReceipt primary,
         IReadOnlyList<(IntakeReceipt Receipt, IReadOnlyList<ImageVrmSuggestion> Suggestions)> scans,
@@ -595,18 +645,23 @@ public sealed class ImageIntakeAutomation(
             var origin = await originResolver.ResolveOriginAsync(primary.Id, cancellationToken);
             if (origin is null)
             {
-                return false;
+                return (false, false);
             }
 
-            var record = await registerImageIntake.ExecuteAsync(
+            var outcome = await registerImageIntake.ExecuteOrSettleAsync(
                 new(
                     origin,
                     routing.NormalizedRegistration!,
                     actor,
                     $"image-intake-register:group:{group.Id:N}",
                     "Automatic registration of the whole submission group from a confident vehicle-registration read on its retained image evidence.",
-                    SubmissionGroupId: group.Id),
+                    SubmissionGroupId: group.Id,
+                    AllowManualDuplicateSettlement: group.Channel == IntakeSourceChannel.ManualUpload),
                 cancellationToken);
+            if (outcome.Suppressed || outcome.Record is not { } record)
+            {
+                return (false, true);
+            }
             foreach (var (memberReceipt, suggestions) in scans)
             {
                 await ConfirmUsedSuggestionsAsync(
@@ -622,11 +677,18 @@ public sealed class ImageIntakeAutomation(
                 }
             }
 
-            return true;
+            return (true, false);
+        }
+        catch (Exception exception) when (IntakeExceptionPolicy.IsTransientFailure(exception))
+        {
+            // Transient DB/lock timeouts propagate to the worker's bounded
+            // retry or sweep failure counter rather than leaving the group
+            // pending or eligible for an Unidentified escape.
+            throw;
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            return false;
+            return (false, false);
         }
     }
 
@@ -807,22 +869,19 @@ public sealed class ImageIntakeAutomation(
         && !registration.All(char.IsAsciiDigit);
 
     /// <summary>
-    /// Whether a manual upload's matched Cases are still waiting for staff:
-    /// not declined, and the group's escape window not yet closed.
+    /// Whether staff have already acted on this receipt's Case association
+    /// (current link or a reversed staff link).
     /// </summary>
-    private static bool MatchWaitIsOpen(IntakeSubmissionGroup group) =>
-        group.ImageMatchDeclined is null && !IntakeEscapeWindow.HasClosed(group);
-
-    private static bool HasStaffAssociation(IntakeReceipt receipt) =>
-        receipt.ManualAssociationActorKind == ActorKind.Staff;
+    private static bool IsStaffTouched(IntakeReceipt receipt) =>
+        receipt.CurrentCaseId is not null || receipt.ManualAssociationActorKind == ActorKind.Staff;
 
     /// <summary>
-    /// The legacy single-receipt registration path — a receipt that is not a
-    /// member of any submission group. Group members never come through
-    /// here: their whole group registers once via
-    /// <see cref="TryRegisterGroupAsync"/>. A mailbox image whose confident
+    /// The single-receipt registration path — a receipt that is not a
+    /// multi-member submission group. A mailbox image whose confident
     /// read has one unambiguous Case is filed on that Case without an Image
-    /// intake; a manual upload that matches Cases waits for staff.
+    /// intake; a manual upload registers straight away (or settles without
+    /// registering when already discarded, staff-touched, or its bytes are
+    /// already held on one common Case).
     /// </summary>
     private async Task<ImageIntakeAutomationOutcome?> TryRegisterAndAssociateAsync(
         IntakeReceipt receipt,
@@ -832,14 +891,19 @@ public sealed class ImageIntakeAutomation(
         bool isPrinted = false)
     {
         var actor = ActionActor.SystemWorker(ActorId);
+        var isManual = receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload;
+        if (isManual && IsStaffTouched(receipt))
+        {
+            return new(receipt, Suppressed: true);
+        }
+
         // Candidate selection before registration: the case's
         // instruction-supplied registration is the registered identity,
         // never the incomplete read (operator-directed 2026-08-03).
-        var candidates = receipt.CurrentCaseId is null
+        var candidates = !isManual && receipt.CurrentCaseId is null
             ? CaseAssociationEligibility.FormalCases(
                 await caseCandidates.FindEligibleByRegistrationAsync(read, cancellationToken))
             : [];
-        var isManual = receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload;
         var target = isManual
             ? null
             : SelectAssociationTarget(candidates, read, principalId: null, isPrinted);
@@ -874,15 +938,6 @@ public sealed class ImageIntakeAutomation(
                 AssociatedCase: true);
         }
 
-        if (isManual && candidates.Count >= 1 && groupStore is not null
-            && await groupStore.FindForMemberSourceAsync(receipt.SourceIdentity, cancellationToken)
-                is { } group
-            && MatchWaitIsOpen(group)
-            && !HasStaffAssociation(receipt))
-        {
-            return new(receipt, AwaitingStaffDecision: true);
-        }
-
         if (isPrinted && receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox)
         {
             // A vehicle-capture document on mail, or a staff forward of it, is
@@ -902,14 +957,19 @@ public sealed class ImageIntakeAutomation(
             return null;
         }
 
-        var record = await registerImageIntake.ExecuteAsync(
+        var outcome = await registerImageIntake.ExecuteOrSettleAsync(
             new(
                 origin,
                 read,
                 actor,
                 $"image-intake-register:{receipt.Id:N}",
-                "Automatic registration from a confident vehicle-registration read on the retained image evidence."),
+                "Automatic registration from a confident vehicle-registration read on the retained image evidence.",
+                AllowManualDuplicateSettlement: isManual),
             cancellationToken);
+        if (outcome.Suppressed || outcome.Record is not { } record)
+        {
+            return new(receipt, Suppressed: true);
+        }
         await ConfirmUsedSuggestionsAsync(
             suggestions,
             record.NormalizedVehicleRegistration,

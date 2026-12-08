@@ -27,10 +27,28 @@ public static class VehicleMileagePolicy
         }
         && (observation.Failure is null || observation.Failure.Code == VehicleLookupFailure.DvsaNotFound
             || observation.Failure.Code.StartsWith("dvla_", StringComparison.Ordinal))
-        && registration is not null
+        && IsFor(observation, registration);
+
+    /// <summary>
+    /// The lookup answered for the Case's current registration and made no
+    /// estimate because the newest usable MOT reading is more than 18 months
+    /// old: the package's own reason, stored with the estimate (operator, 7
+    /// December 2026: "No recent MOT", only for that case). Every other reason
+    /// the history gives no estimate is not this.
+    /// </summary>
+    public static bool HasNoRecentMot(VehicleLookupObservation? observation, string? registration) =>
+        observation is
+        {
+            Outcome: VehicleLookupOutcome.Current or VehicleLookupOutcome.Stale or VehicleLookupOutcome.Partial,
+            Mileage: null,
+            EstimateNoFillReason: CollisionEngineers.MotMileage.MotMileageNoFillReason.ReadingOlderThanLimit
+        }
+        && IsFor(observation, registration);
+
+    private static bool IsFor(VehicleLookupObservation observation, string? registration) =>
+        registration is not null
         && string.Equals(
             observation.Registration,
             new string(registration.ToUpperInvariant().Where(char.IsAsciiLetterOrDigit).ToArray()),
             StringComparison.Ordinal);
-
 }

@@ -173,6 +173,10 @@
                                 {
                                     <a class="mail-row-case" asp-page="/Cases/Details" asp-route-id="@caseId">@reference</a>
                                 }
+                                else if (item.ImageIntakeId is { } imageIntakeId && item.ImageIntakeReference is { Length: > 0 } imageReference)
+                                {
+                                    <a class="mail-row-case" asp-page="/ImageIntake/Details" asp-route-id="@imageIntakeId">@imageReference</a>
+                                }
                                 else
                                 {
                                     <span class="quiet">@OperatorLabels.Inbox.NoCase</span>
@@ -202,7 +206,7 @@
                                 }
                                 else
                                 {
-                                    <span class="status status--neutral">@MailClassificationSelection.NoCategoryLabel(item.CaseId is not null)</span>
+                                    <span class="status status--@MailClassificationSelection.NoCategoryTone(item.CaseId is not null, item.ImageIntakeState)">@MailClassificationSelection.NoCategoryLabel(item.CaseId is not null, item.ImageIntakeState)</span>
                                 }
                             </div>
                             <div class="inbox-cell-message">

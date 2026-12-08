@@ -417,6 +417,32 @@ public sealed class PchInstructionExtractionPolicyTests
             InstructionDocumentSignature.Validate(variant.Signature));
     }
 
+    [Fact]
+    public void AccidentCircumstancesAreExtractedWhenPresentAndNotMissingWhenAbsent()
+    {
+        var withCircumstances = Extract(AuditInstruction);
+
+        Assert.Equal(PchInstructionExtractionPolicy.Version, withCircumstances.PolicyVersion);
+        Assert.Equal(
+            "Our client has been stationary in traffic.",
+            Field(withCircumstances, "Accident circumstances").SuggestedValue);
+        Assert.Equal(
+            "Our client has been stationary in traffic.",
+            Assert.IsType<InstructionDraft>(withCircumstances.InstructionDraft).AccidentCircumstances);
+
+        var withoutCircumstances = Extract(AuditInstruction.Replace(
+            "Incident Circumstances:\tOur client has been stationary in traffic.\n",
+            string.Empty,
+            StringComparison.Ordinal));
+
+        Assert.Null(Assert.IsType<InstructionDraft>(withoutCircumstances.InstructionDraft).AccidentCircumstances);
+        Assert.DoesNotContain("Accident circumstances", withoutCircumstances.MissingFields);
+        Assert.DoesNotContain(
+            withoutCircumstances.Evidence,
+            item => item.Finding == IntakeEvidenceFinding.MissingField
+                && item.Signal == "Accident circumstances");
+    }
+
     private static InstructionExtractionResult Extract(string text) =>
         new PchInstructionExtractionPolicy().Extract(Readable(text), ProcessedAtUtc, PchContext);
 

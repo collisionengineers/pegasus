@@ -237,12 +237,17 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// has none (issue 2166, 27 November 2026): 31 + 1 = 32. The frame also
     /// reads the open task that takes over the Next action, one statement,
     /// which fitted within that ceiling. The Case's alerts and pinned notes
-    /// are one more statement: 32 + 1 = 33. It is a ceiling;
+    /// are one more statement: 32 + 1 = 33. The Vehicle section's Mileage
+    /// source list, drawn in an edit session, is one statement for a work with
+    /// no mileage ledger rows (this fixture's), which fits within that
+    /// ceiling (32 measured). Matching unassigned Vehicle images on the Case's
+    /// registration adds one indexed read on [ImageIntakes]: 33 + 1 = 34. It
+    /// is a ceiling;
     /// if a reference read still runs, the failure's
     /// <see cref="SqlStatementCounter.Describe"/> output in CI names it and
     /// corrects this figure.
     /// </summary>
-    private const int CasePageCommands = 33;
+    private const int CasePageCommands = 34;
 
     /// <summary>
     /// #1950: a read-only open of a Case sends no reference read once the first
@@ -287,15 +292,15 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
 
     /// <summary>
     /// A ceiling set by arithmetic, not measured: the edit-session figure
-    /// (<see cref="CasePageCommands"/>, 33), less the Claim Source and Repairer
-    /// lists the read-only page does not read (31), less the market research
+    /// (<see cref="CasePageCommands"/>, 34), less the Claim Source and Repairer
+    /// lists the read-only page does not read (32), less the market research
     /// submissions of the Valuation section it does not draw until it is
-    /// reached (30), plus one for the signature read the fixture's sign-off
-    /// Engineer adds to a cold page (31). The frame's read of the open task that
+    /// reached (31), plus one for the signature read the fixture's sign-off
+    /// Engineer adds to a cold page (32). The frame's read of the open task that
     /// takes over the Next action is one statement within it. The first CI run's
     /// <see cref="SqlStatementCounter.Describe"/> output corrects it.
     /// </summary>
-    private const int ReadOnlyCasePageCommands = 31;
+    private const int ReadOnlyCasePageCommands = 32;
 
     /// <summary>
     /// #1950: the Repairer list the edit-session page reads is one statement
@@ -707,10 +712,12 @@ public sealed class CaseVehicleSaveWebTests(ITestOutputHelper output)
     /// Case data the save projected, so the frame no longer reads the data row (-1), and the
     /// report snapshot's sign-off list is a kept one since #1950 (-1; this fixture resolves no
     /// sign-off Engineer, so no signature is read): 28 - 2 = 26. The frame's alerts and pinned notes
-    /// are one statement: 26 + 1 = 27. It is a ceiling; CI's
+    /// are one statement: 26 + 1 = 27. Matching unassigned Vehicle images on
+    /// the Case's registration adds one indexed read on [ImageIntakes]: 27 + 1 = 28.
+    /// It is a ceiling; CI's
     /// <see cref="SqlStatementCounter.Describe"/> output corrects it.
     /// </summary>
-    private const int CommitAnswerCommands = 27;
+    private const int CommitAnswerCommands = 28;
 
     /// <summary>
     /// A save keeps the session's lease and issues its next token, so the token

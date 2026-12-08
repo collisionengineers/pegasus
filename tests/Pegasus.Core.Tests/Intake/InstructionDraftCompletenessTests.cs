@@ -32,7 +32,6 @@ public sealed class InstructionDraftCompletenessTests
     [InlineData("Vehicle make")]
     [InlineData("Vehicle model")]
     [InlineData("Vehicle mileage")]
-    [InlineData("Accident circumstances")]
     [InlineData("Date of incident")]
     [InlineData("Inspection address")]
     public void EachRequiredFieldMissingInTurnNamesExactlyThatField(string fieldName)
@@ -59,7 +58,7 @@ public sealed class InstructionDraftCompletenessTests
         var missing = InstructionDraftCompleteness.MissingFieldNames(
             new(null, null, null, null, null, null, null, null, null, null));
 
-        Assert.Equal(9, missing.Count);
+        Assert.Equal(8, missing.Count);
     }
 
     [Fact]
@@ -114,7 +113,6 @@ public sealed class InstructionDraftCompletenessTests
     [InlineData("Vehicle make")]
     [InlineData("Vehicle model")]
     [InlineData("Vehicle mileage")]
-    [InlineData("Accident circumstances")]
     [InlineData("Date of incident")]
     [InlineData("Inspection address")]
     public void ThinOrdinaryDetailDoesNotStopAllocation(string fieldName)
@@ -177,6 +175,22 @@ public sealed class InstructionDraftCompletenessTests
 
         Assert.Empty(InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer: true));
         Assert.Equal(["Claim number"], InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer: false));
+    }
+
+    /// <summary>
+    /// Missing accident circumstances never hold a draft or Case incomplete,
+    /// whether for an ordinary Principal or a one-off private customer.
+    /// </summary>
+    [Fact]
+    public void MissingAccidentCircumstancesDoesNotMakeADraftOrCaseIncomplete()
+    {
+        var draft = Complete() with { AccidentCircumstances = null };
+        var data = CompleteCaseData() with { AccidentCircumstances = null };
+
+        Assert.Empty(InstructionDraftCompleteness.MissingFieldNames(draft));
+        Assert.True(InstructionDraftCompleteness.IsComplete(draft));
+        Assert.Empty(InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer: false));
+        Assert.Empty(InstructionDraftCompleteness.MissingCaseFieldNames(data, privateCustomer: true));
     }
 
     private static CaseEditableData CompleteCaseData() => new(

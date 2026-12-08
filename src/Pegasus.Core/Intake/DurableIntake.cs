@@ -179,6 +179,32 @@ public interface IQueuedIntakeStatusQueries
     Task<IntakeStagedReceipt?> GetStagedReceiptAsync(
         Guid stagedReceiptId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Recent manual uploads declared for <paramref name="caseId"/> since
+    /// <paramref name="sinceUtc"/> (plus any still-pending uploads regardless
+    /// of age): still processing, retained unlinked or failed terminally.
+    /// </summary>
+    Task<DeclaredCaseUploadStatus> GetDeclaredCaseUploadsAsync(
+        Guid caseId,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(DeclaredCaseUploadStatus.None);
+}
+
+/// <summary>
+/// Recent manual uploads declared for one Case (<see cref="IntakeStagedReceipt.DeclaredCaseId"/>):
+/// how many files are still processing, how many completed without reaching
+/// the Case (e.g. archived before filing), and how many failed terminally.
+/// </summary>
+public sealed record DeclaredCaseUploadStatus(
+    int PendingCount,
+    int RetainedUnlinkedCount,
+    int FailedCount)
+{
+    public static readonly DeclaredCaseUploadStatus None = new(0, 0, 0);
+
+    public bool HasNotice => PendingCount > 0 || RetainedUnlinkedCount > 0 || FailedCount > 0;
 }
 
 /// <summary>
@@ -833,7 +859,8 @@ public sealed class ProcessQueuedIntake(
     ICaseStaffNotifier? caseNotifier = null,
     PromoteAssociatedIntakeCaseEvidence? promoteAssociatedCaseEvidence = null,
     IIntakeMutationStore? mutationStore = null,
-    PhotoCapture.IPhotoCaptureStore? photoCaptures = null) : IProcessQueuedIntake
+    PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
+    Pegasus.Core.ImageIntake.IImageIntakeStore? imageIntakeStore = null) : IProcessQueuedIntake
 {
     private const string SystemActor = "system-worker:intake-processing";
 
@@ -946,10 +973,11 @@ public sealed class ProcessQueuedIntake(
                 replayPromotion = await PromoteAssociatedCaseEvidenceAsync(
                     replayImageOutcome.Receipt, cancellationToken);
             }
-            if (replayImageOutcome.AwaitingStaffDecision)
+            if (replayImageOutcome.Suppressed)
             {
-                // Waiting for staff: nothing is held or made Unidentified, and
-                // the sweep (not GroupPending) re-drives it at the window.
+                // Settled without registering (already discarded, staff-touched,
+                // or every image member's bytes already held on one common Case):
+                // nothing is held in Box or made Unidentified.
                 return new(QueuedIntakeProcessingOutcome.NoOp);
             }
             if (replayImageOutcome.GroupPending)
@@ -959,11 +987,9 @@ public sealed class ProcessQueuedIntake(
                 // from what this pass read, if the window closes first.
                 return new(QueuedIntakeProcessingOutcome.RetryScheduled, replayImageOutcome);
             }
-            completedReceipt = await RetainHoldingIfRequiredAsync(
-                replayImageOutcome.Receipt, replayPromotion, cancellationToken);
-
-            await SynchronizeUnidentifiedAsync(
-                completedReceipt,
+            completedReceipt = await HoldAndSynchronizeUnidentifiedAsync(
+                replayImageOutcome.Receipt,
+                replayPromotion,
                 replayTriage,
                 replayImageOutcome,
                 cancellationToken);
@@ -1078,17 +1104,14 @@ public sealed class ProcessQueuedIntake(
             {
                 promotion = await PromoteAssociatedCaseEvidenceAsync(imageOutcome.Receipt, cancellationToken);
             }
-            processed = imageOutcome.GroupPending || imageOutcome.AwaitingStaffDecision
+            processed = imageOutcome.GroupPending || imageOutcome.Suppressed
                 ? imageOutcome.Receipt
-                : await RetainHoldingIfRequiredAsync(imageOutcome.Receipt, promotion, cancellationToken);
-            if (!imageOutcome.GroupPending && !imageOutcome.AwaitingStaffDecision)
-            {
-                await SynchronizeUnidentifiedAsync(
-                    processed,
+                : await HoldAndSynchronizeUnidentifiedAsync(
+                    imageOutcome.Receipt,
+                    promotion,
                     triage,
                     imageOutcome,
                     cancellationToken);
-            }
 
             // A pending image group has its own durable group reconciliation owner.
             // All writes for this evaluation must succeed before acknowledging work.
@@ -1259,25 +1282,47 @@ public sealed class ProcessQueuedIntake(
     }
 
     /// <summary>
-    /// Persists the one holding outcome after destination automation, or resolves
-    /// an existing receipt holding item to its now-established destination.
+    /// Persists the one holding outcome after destination automation and
+    /// synchronizes Unidentified routing. For a manual upload entering an
+    /// Unidentified route, the guarded Unidentified write runs BEFORE any Box
+    /// holding call so a concurrent discard, staff association, or Case upload
+    /// cannot leave duplicate files in Box holding.
     /// </summary>
-    private async Task SynchronizeUnidentifiedAsync(
+    private async Task<IntakeReceipt> HoldAndSynchronizeUnidentifiedAsync(
         IntakeReceipt receipt,
+        AutomaticCaseEvidencePromotionOutcome promotion,
         TriageCreationOutcome triage,
         Pegasus.Core.ImageIntake.ImageIntakeAutomationOutcome imageOutcome,
         CancellationToken cancellationToken)
     {
         if (imageOutcome.UnidentifiedGroup is { } unidentifiedGroup && registerUnidentified is not null)
         {
+            if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload)
+            {
+                var members = (imageOutcome.GroupReading?.Receipts ?? [])
+                    .Where(member => member.Id != receipt.Id)
+                    .Prepend(receipt);
+                await new RegisterUnidentifiedSubmissionGroup(
+                        processIntake, registerUnidentified, imageIntakeStore)
+                    .ExecuteAsync(
+                        receipt.SourceIdentity.Channel,
+                        unidentifiedGroup,
+                        members,
+                        cancellationToken);
+                return receipt;
+            }
+
+            receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
             // The caller has already held this receipt; its siblings are held
             // from the receipts the automation pass read.
-            await new RegisterUnidentifiedSubmissionGroup(processIntake, registerUnidentified).ExecuteAsync(
-                receipt.SourceIdentity.Channel,
-                unidentifiedGroup,
-                (imageOutcome.GroupReading?.Receipts ?? []).Where(member => member.Id != receipt.Id),
-                cancellationToken);
-            return;
+            await new RegisterUnidentifiedSubmissionGroup(
+                    processIntake, registerUnidentified, imageIntakeStore)
+                .ExecuteAsync(
+                    receipt.SourceIdentity.Channel,
+                    unidentifiedGroup,
+                    (imageOutcome.GroupReading?.Receipts ?? []).Where(member => member.Id != receipt.Id),
+                    cancellationToken);
+            return receipt;
         }
 
         // A receipt that already has its Case — a declared destination the
@@ -1293,19 +1338,44 @@ public sealed class ProcessQueuedIntake(
             && !(ProcessIntake.IsTriageRequest(receipt)
                 && triage is not TriageCreationOutcome.NotQualifying))
         {
-            await registerUnidentified.ExecuteAsync(
+            if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
+                && imageIntakeStore is not null
+                && await imageIntakeStore.TrySettleManualUploadAsync(
+                    receipt.SourceIdentity,
+                    ActionActor.SystemWorker(Pegasus.Core.ImageIntake.ImageIntakeAutomation.ActorId),
+                    requireFullGroupCoverage: false,
+                    cancellationToken))
+            {
+                return receipt;
+            }
+
+            receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
+            await registerUnidentified.ExecuteIfEligibleAsync(
                 ProcessIntake.BuildUnidentifiedRegistrationRequest(receipt),
                 cancellationToken);
-
-            return;
+            return receipt;
         }
 
-        if (unidentifiedDestinations is null)
+        if (receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
+            && receipt.CurrentCaseId is null
+            && imageIntakeStore is not null
+            && ProcessIntake.RequiresHolding(receipt, promotion)
+            && await imageIntakeStore.TrySettleManualUploadAsync(
+                receipt.SourceIdentity,
+                ActionActor.SystemWorker(Pegasus.Core.ImageIntake.ImageIntakeAutomation.ActorId),
+                requireFullGroupCoverage: true,
+                cancellationToken))
         {
-            return;
+            return receipt;
         }
 
-        await unidentifiedDestinations.SynchronizeForReceiptAsync(receipt, cancellationToken);
+        receipt = await RetainHoldingIfRequiredAsync(receipt, promotion, cancellationToken);
+        if (unidentifiedDestinations is not null)
+        {
+            await unidentifiedDestinations.SynchronizeForReceiptAsync(receipt, cancellationToken);
+        }
+
+        return receipt;
     }
 
     /// <summary>

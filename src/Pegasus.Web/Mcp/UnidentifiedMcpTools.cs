@@ -325,17 +325,19 @@ internal sealed class UnidentifiedMcpTools(
         var group = await groupStore.GetAsync(item.Origin.Id, cancellationToken)
             ?? throw new McpException("The retained Unidentified submission group was not found.");
         var members = group.Members.OrderBy(member => member.Ordinal).ToList();
-        var receipts = (await getIntake.ExecuteManyAsync(
-                members.Select(member => member.StagedReceiptId).ToArray(), actor, cancellationToken))
+        // A member's retained receipt is the one its processing produced, as
+        // the record page reads it; the staged id names no receipt row.
+        var memberReceiptIds = members.Select(member => member.ProcessedReceiptId ?? member.StagedReceiptId).ToArray();
+        var receipts = (await getIntake.ExecuteManyAsync(memberReceiptIds, actor, cancellationToken))
             .ToDictionary(receipt => receipt.Id);
         var result = new List<UnidentifiedSourceToolItem>(members.Count);
-        foreach (var member in members)
+        for (var index = 0; index < members.Count; index++)
         {
             result.Add(MapSource(
-                receipts.TryGetValue(member.StagedReceiptId, out var receipt)
+                receipts.TryGetValue(memberReceiptIds[index], out var receipt)
                     ? receipt
                     : throw new McpException("A retained Unidentified group member was not found."),
-                member.Ordinal));
+                members[index].Ordinal));
         }
         return result;
     }

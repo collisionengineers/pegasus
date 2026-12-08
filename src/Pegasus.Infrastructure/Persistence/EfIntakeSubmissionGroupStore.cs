@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake.Unidentified;
@@ -23,6 +24,7 @@ public sealed class EfIntakeSubmissionGroupStore(
         var manualChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.ManualUpload);
         var photoCaptureChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.PhotoCapture);
         var whatsAppChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.WhatsApp);
+        var staffActorKind = nameof(ActorKind.Staff);
         var eligible = from submissionGroup in context.IntakeSubmissionGroups
                        join member in context.IntakeSubmissionGroupMembers on submissionGroup.Id equals member.GroupId
                        join work in context.IntakeWorkItems on member.StagedReceiptId equals work.StagedReceiptId
@@ -39,7 +41,20 @@ public sealed class EfIntakeSubmissionGroupStore(
                            && !context.UnidentifiedItems.Any(item => item.OriginKind == receiptOrigin && item.OriginId == receipt.Id)
                            && !context.IntakeManualAssociations.Any(association => association.IntakeReceiptId == receipt.Id && association.IsActive)
                            && !context.CaseIntakeLinks.Any(link => link.IntakeReceiptId == receipt.Id)
-                       select new { submissionGroup.Id, submissionGroup.ReceivedAtUtc, ReceiptId = receipt.Id, member.Ordinal };
+                           && (submissionGroup.SourceChannel != manualChannel
+                               || !context.IntakeSubmissionGroupMembers.Any(sibling =>
+                                   sibling.GroupId == submissionGroup.Id
+                                   && context.IntakeWorkItems.Any(siblingWork =>
+                                       siblingWork.StagedReceiptId == sibling.StagedReceiptId
+                                       && siblingWork.ProcessedReceiptId != null
+                                       && (context.IntakeManualAssociations.Any(association =>
+                                               association.IntakeReceiptId == siblingWork.ProcessedReceiptId.Value
+                                               && (association.IsActive || association.ActorKind == staffActorKind))
+                                           || (!context.IntakeManualAssociations.Any(association =>
+                                                   association.IntakeReceiptId == siblingWork.ProcessedReceiptId.Value)
+                                               && context.CaseIntakeLinks.Any(link =>
+                                                   link.IntakeReceiptId == siblingWork.ProcessedReceiptId.Value))))))
+                       select new { submissionGroup.Id, submissionGroup.ReceivedAtUtc, submissionGroup.SourceChannel, submissionGroup.ImageMatchDeclinedAtUtc, ReceiptId = receipt.Id, member.Ordinal };
         var candidates = await eligible.ToArrayAsync(cancellationToken);
         var receiptIds = candidates.Select(candidate => candidate.ReceiptId).Distinct().ToArray();
         var receipts = receiptIds.Length == 0
@@ -54,17 +69,66 @@ public sealed class EfIntakeSubmissionGroupStore(
                 .ToDictionary(receipt => receipt.Id);
         // Any member of a photo link's batch drives its group
         // (PhotoCaptureIntakeRules.RoutesWithItsGroup, which the sweep asks).
-        return candidates
+        var orderedGroups = candidates
             .Where(candidate => receipts.TryGetValue(candidate.ReceiptId, out var receipt)
                 && (receipt.SourceChannel == photoCaptureChannel
                     || ImageIntakeLifecycleRules.IsImageAutomationEligible(
                         EfIntakeReceiptStore.Map(receipt, isDuplicate: false))))
-            .GroupBy(item => new { item.Id, item.ReceivedAtUtc })
+            .GroupBy(item => new { item.Id, item.ReceivedAtUtc, item.SourceChannel, item.ImageMatchDeclinedAtUtc })
             .OrderBy(group => group.Key.ReceivedAtUtc)
             .ThenBy(group => group.Key.Id)
-            .Select(group => group.OrderBy(item => item.Ordinal).Select(item => item.ReceiptId).First())
-            .Take(maximumItems)
             .ToArray();
+
+        // A mixed manual group whose image members are all already on one
+        // common Case while a non-image sibling remains open for staff is not
+        // discarded; skip it here so it does not spin the minute sweep.
+        var results = new List<Guid>(Math.Min(maximumItems, orderedGroups.Length));
+        foreach (var group in orderedGroups)
+        {
+            if (results.Count >= maximumItems)
+            {
+                break;
+            }
+
+            if (group.Key.SourceChannel == manualChannel && group.Key.ImageMatchDeclinedAtUtc is null)
+            {
+                var groupMembers = await context.IntakeSubmissionGroupMembers.AsNoTracking()
+                    .Where(item => item.GroupId == group.Key.Id)
+                    .Select(item => new { item.StagedReceiptId, item.SourceHash })
+                    .ToArrayAsync(cancellationToken);
+                var stagedIds = groupMembers.Select(member => member.StagedReceiptId).ToArray();
+                var groupReceiptIds = await context.IntakeWorkItems.AsNoTracking()
+                    .Where(item => stagedIds.Contains(item.StagedReceiptId)
+                        && item.ProcessedReceiptId != null)
+                    .Select(item => item.ProcessedReceiptId!.Value)
+                    .ToArrayAsync(cancellationToken);
+                var imageHashes = group
+                    .Select(item => receipts[item.ReceiptId].SourceHash)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                var allHashes = groupMembers
+                    .Select(item => item.SourceHash)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                if (allHashes.Length > imageHashes.Length)
+                {
+                    var coverage = await EfImageIntakeStore.FindCommonCaseCoverageAsync(
+                        context,
+                        imageHashes,
+                        allHashes,
+                        groupReceiptIds,
+                        cancellationToken);
+                    if (coverage is { CoversAllMembers: false })
+                    {
+                        continue;
+                    }
+                }
+            }
+
+            results.Add(group.OrderBy(item => item.Ordinal).Select(item => item.ReceiptId).First());
+        }
+
+        return results;
     }
 
     public async Task<IntakeSubmissionGroup?> GetAsync(
@@ -383,13 +447,21 @@ public sealed class EfIntakeSubmissionGroupStore(
             .Where(item => stagedReceiptIds.Contains(item.StagedReceiptId))
             .ToArrayAsync(cancellationToken);
         if (workItems.Length != stagedReceiptIds.Length
-            || workItems.Any(item => item.State != "completed" || item.ProcessedReceiptId is null))
+            || workItems.Any(item => item.State is not ("completed" or "failed")
+                || (item.State == "completed" && item.ProcessedReceiptId is null)))
         {
             return DiscardIntakeSubmissionGroupResult.Conflict(
                 "This submission is still being processed. Wait for every file to finish.");
         }
 
-        var receiptIds = workItems.Select(item => item.ProcessedReceiptId!.Value).Order().ToArray();
+        var completedWorkItems = workItems.Where(item => item.State == "completed").ToArray();
+        if (completedWorkItems.Length == 0)
+        {
+            return DiscardIntakeSubmissionGroupResult.Conflict(
+                "This submission changed after it was reviewed. Refresh and try again.");
+        }
+
+        var receiptIds = completedWorkItems.Select(item => item.ProcessedReceiptId!.Value).Order().ToArray();
         if (receiptIds.Distinct().Count() != receiptIds.Length
             || request.ExpectedReceiptVersions.Count != receiptIds.Length)
         {
@@ -406,16 +478,18 @@ public sealed class EfIntakeSubmissionGroupStore(
             return DiscardIntakeSubmissionGroupResult.Conflict(
                 "A file in this submission changed after it was reviewed. Refresh and try again.");
         }
-        if (await context.IntakeManualAssociations.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
-                cancellationToken)
-            || await context.CaseIntakeLinks.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId), cancellationToken)
-            || await context.IntakeAllocationAttempts.AnyAsync(
-                item => receiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
-                cancellationToken)
+        // Check every extant processed receipt across the group (including a
+        // failed work item that already wrote a receipt before failing later in
+        // processing) so Discard never closes a group whose member already has
+        // an active association, Case link, allocation or Image registration.
+        var allProcessedReceiptIds = workItems
+            .Where(item => item.ProcessedReceiptId is not null)
+            .Select(item => item.ProcessedReceiptId!.Value)
+            .Distinct()
+            .ToArray();
+        if (await HasRecordedReceiptDestinationCoreAsync(context, group.Id, allProcessedReceiptIds, cancellationToken)
             || await context.ImageIntakes.AnyAsync(
-                item => item.SubmissionGroupId == group.Id || receiptIds.Contains(item.OriginReceiptId),
+                item => item.SubmissionGroupId == group.Id,
                 cancellationToken))
         {
             return DiscardIntakeSubmissionGroupResult.Conflict(
@@ -446,6 +520,74 @@ public sealed class EfIntakeSubmissionGroupStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(true, false, "This submission was discarded. Its retained source and processing record remain available.");
+    }
+
+    public async Task<bool> HasRecordedReceiptDestinationAsync(
+        Guid groupId,
+        IReadOnlyCollection<Guid> receiptIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(receiptIds);
+        var distinct = receiptIds.Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (distinct.Length == 0)
+        {
+            return false;
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await HasRecordedReceiptDestinationCoreAsync(context, groupId, distinct, cancellationToken);
+    }
+
+    private static async Task<bool> HasRecordedReceiptDestinationCoreAsync(
+        PegasusDbContext context,
+        Guid groupId,
+        Guid[] receiptIds,
+        CancellationToken cancellationToken)
+    {
+        if (receiptIds.Length == 0)
+        {
+            return false;
+        }
+
+        if (await context.IntakeManualAssociations.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId) && item.IsActive,
+                cancellationToken)
+            || await context.CaseIntakeLinks.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId),
+                cancellationToken)
+            || await context.IntakeAllocationAttempts.AnyAsync(
+                item => receiptIds.Contains(item.IntakeReceiptId) && item.Status == "succeeded",
+                cancellationToken)
+            || await context.ImageIntakes.AnyAsync(
+                item => receiptIds.Contains(item.OriginReceiptId),
+                cancellationToken))
+        {
+            return true;
+        }
+
+        // Check actual registered membership of any Image intake on this group
+        // (EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync): a non-origin
+        // photograph registered into the group's Image intake belongs to that
+        // record even if its work item fails on a later pass, whereas a sibling
+        // that never joined the record is absent from its registered receipts.
+        var groupRegistrations = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.SubmissionGroupId == groupId)
+            .Select(item => new { item.OriginReceiptId, item.SubmissionGroupId })
+            .ToArrayAsync(cancellationToken);
+        foreach (var registration in groupRegistrations)
+        {
+            var registeredIds = await EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync(
+                context,
+                registration.OriginReceiptId,
+                registration.SubmissionGroupId,
+                cancellationToken);
+            if (registeredIds.Any(id => receiptIds.Contains(id)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public async Task DeclineImageMatchAsync(

@@ -295,7 +295,9 @@ the first evaluation and reused on every replay.
 ### What each profile reads
 
 Only rules a Principal's own letters need are listed; the label grammar is
-in each policy.
+in each policy. Profiles that read accident circumstances (including QDOS and
+PCH) extract them when supplied and record no missing-field finding when they
+are absent.
 
 - **Abrahams Solicitors (ABRAHAMS).** The attached letter headed "URGENT
   VEHICLE INSPECTION REQUIRED" gives the firm's reference, the client and
@@ -433,7 +435,7 @@ evidence, not rules. Which figures count as a reading is
 | BC | Never in the instruction (0 of 27). | No mileage field. |
 | BLACK | Never in the instruction (0 of 35). | Instruction "Mileage:". |
 | DFD | Never in the instruction (0 of 27). | Instruction "Mileage" line or form field. |
-| FW | Never in the instruction (0 of 53). | Instruction "Insured mileage", "Milage" or "Mileage", with its printed unit. |
+| FW | Never in the instruction (0 of 53). | Instruction "Insured mileage", "Milage" or "Mileage", with its printed unit; a figure immediately followed by "estimated", "extrapolated", "researched" or "Not Viewed" is kept with the words that follow it up to the end of the line or the next column and fills nothing ([vehicle checks](vehicle-checks-and-valuations.md)). |
 | KBS | Never in the instruction (0 of 43). | Instruction "Mileage:". |
 | KERR | No reading in 5 Cases; one text asks the garage to obtain it, which is not a reading. | No mileage field. |
 | KMR | Not found in 3 Cases. | No mileage field. |
@@ -443,7 +445,7 @@ evidence, not rules. Which figures count as a reading is
 | PCH | Instruction form "Mileage:" (9 of 248 Cases). Recognised engineer reports: Connexus and Exclusive "Speedo: N Miles", also "Speedo N miles" without the colon in Exclusive label rows; Audaglass GtEstimate reports "Miles N" (6 Cases). Our own reports "Odometer N" (5 Cases), and "VIN Mileage Colour" in Authority Notes. | The form row; a recognised report's figure where it is a reading. Our own reports are not recognised and are not read. The Authority Note matches no report signature and is not read. |
 | PHOUSE | Not found in 3 Cases. | No mileage field. |
 | PRIVATE | No document text to read (5 Cases). | No profile reading established. |
-| QCL | Never in the instruction (0 of 48). | Instruction "Mileage", with its printed unit. |
+| QCL | Never in the instruction (0 of 48). | Instruction "Mileage", with its printed unit; a figure immediately followed by "estimated", "extrapolated", "researched" or "Not Viewed" is kept with the words that follow it up to the end of the line or the next column and fills nothing ([vehicle checks](vehicle-checks-and-valuations.md)). |
 | QDOS | Never in the instruction letter (0 of 527 letter Cases). Companion engineer and bodyshop reports: "Speedo: N Miles", "Odometer N Miles Viewed", "Odometer N Miles Provided by", "Odometer N", "Odometer: N miles", "Mileage : N Miles", "Current Mileage N" (after the claimant form's other column's "Yes" or "No"), "Actual Mileage: N". Not readings: a blank, a zero, any other words after the figure ("Extrapolated", "ESTIMATED", "Based On MOT"), an MOT-estimate sentence, "Average Mileage Of", the valuation text's assumed figure, and our own report (1 Case). | Those report rows where they are a reading, from every document sent with the instruction except our own report; a standalone Audit also reads its recognised original report. |
 | RJS | Never in the instruction (0 of 38). | Instruction "Mileage". |
 | SBL | Never in the instruction (0 of 33). | Instruction "Mileage". |
@@ -541,7 +543,8 @@ the same Case.
   one registration, the mileage carries that registration; a mileage carrying
   another registration than the Case's never fills ([mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)).
 - Accident circumstances are the paragraph after the letter's consistency
-  prompt, up to the next block; Audit letters carry none.
+  prompt, up to the next block; Audit letters carry none, and no missing-field
+  finding is recorded when they are absent.
 - Subject facts rank below every document: "Our Ref", "RTA on DD_MM_YYYY" or
   "PL on DD_MM_YYYY", the client name, the vehicle and the "Vehicle
   Registration" label in any of its recorded spacings, validated as a UK

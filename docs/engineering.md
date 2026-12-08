@@ -224,9 +224,13 @@ query would settle is run, not defended.
   annotated `v<version>` on the released SHA in the promotion push; there is
   no GitHub Release. The version heads the release's record in operations
   ("Release <version>"), its artifact folder and the titles of issues it
-  owes. No pull request bumps a version in source. There is no hotfix
-  branch: a fix ships as a PATCH of `dev`'s tip, vetted on the test instance
-  like any change.
+  owes. PATCH is for a release where every change is a bug fix. MINOR is for
+  any release that adds or changes behaviour or has a migration, destructive
+  or not; the migration class is in the release record. MAJOR is only when
+  the operator names a new generation of Pegasus, and the release script
+  never proposes it. No pull request bumps a version in source. There is no
+  hotfix branch: a fix ships as a PATCH of `dev`'s tip, vetted on the test
+  instance like any change.
 - Release as often as verifying a change needs, at any hour. Normal and
   Destructive releases require a 1–15 minute shutdown notice or an explicit
   skip; Promotion-only has neither. The [release skill](../.agents/skills/pegasus-release/SKILL.md)

@@ -7,7 +7,9 @@ using MimeKit;
 using Pegasus.Core.Actors;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Intake;
 using Pegasus.Infrastructure.Persistence;
@@ -1508,6 +1510,223 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal(caseId, Assert.Single(allIncoming, item => item.Subject == "Accepted link").CaseId);
         Assert.NotNull(Assert.Single(allIncoming, item => item.Subject == "Triage origin").CaseId);
         Assert.Null(Assert.Single(allIncoming, item => item.Subject == "No receipt").IntakeReceiptId);
+    }
+
+    [Fact]
+    public async Task ImageIntakeMailLeavesNoCaseFoundAcrossListCursorAndCountsAndFollowsCaseLinks()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var (caseId, _) = await SeedQueryCasesAsync(database);
+
+        var awaiting = Message("img-ncf-awaiting", subject: "Awaiting photos");
+        var closed = Message("img-ncf-closed", subject: "Closed photos");
+        var dismissed = Message("img-ncf-dismissed", subject: "Dismissed photos");
+        var linkedBeforeMerge = Message("img-ncf-linked", subject: "Linked photos");
+        var unidentifiedPhoto = Message("img-ncf-unidentified", subject: "Unidentified photos");
+        var imageFreeForward = Message("img-ncf-plain", subject: "Image-free forward");
+
+        RetainedMailboxMessage[] messages =
+        [
+            awaiting, closed, dismissed, linkedBeforeMerge, unidentifiedPhoto, imageFreeForward
+        ];
+        foreach (var message in messages)
+        {
+            await RetainAsync(database, message);
+            await StoreClassifiedReceiptAsync(
+                database,
+                message,
+                MailClassificationResult.Unclassified([], "fixture", "test", 1));
+        }
+
+        Guid awaitingIntakeId;
+        Guid closedIntakeId;
+        Guid linkedIntakeId;
+        await using (var context = await database.CreateContextAsync())
+        {
+            var receiptByToken = await context.IntakeReceipts
+                .ToDictionaryAsync(item => item.ExternalReceiptToken, StringComparer.Ordinal);
+            foreach (var message in messages)
+            {
+                var receiptId = receiptByToken[message.ExternalReceiptToken].Id;
+                context.IntakeSearchDocuments.Add(new()
+                {
+                    Id = Guid.NewGuid(),
+                    IntakeReceiptId = receiptId,
+                    Ordinal = 0,
+                    SourceLabel = "message body",
+                    Text = "Every message mentions horizon."
+                });
+                context.Set<IntakeMailRouteDecisionEntity>().Add(new()
+                {
+                    IntakeReceiptId = receiptId,
+                    Disposition = "Accepted",
+                    PrincipalCode = "QDOS",
+                    PredicatesJson = "[]",
+                    Reason = "Fixture route.",
+                    PolicyKey = "fixture",
+                    PolicyVersion = 1,
+                    TransportIdentitiesJson = "[]",
+                    OriginalIdentitiesJson = "[]"
+                });
+            }
+
+            static ImageIntakeEntity ImageIntakeRow(
+                IntakeReceiptEntity receipt,
+                string vrm,
+                string reference,
+                string lifecycleState,
+                string? closureReason = null) => new()
+            {
+                Id = Guid.NewGuid(),
+                OriginReceiptId = receipt.Id,
+                SourceChannel = receipt.SourceChannel,
+                ExternalReceiptToken = receipt.ExternalReceiptToken,
+                SourceHash = receipt.SourceHash,
+                EvaluationRevisionId = Guid.NewGuid(),
+                NormalizedVehicleRegistration = vrm,
+                ImageIntakeReference = reference,
+                CreatedAtUtc = ReceivedAtUtc,
+                CreatedByActorKind = nameof(ActorKind.SystemWorker),
+                CreatedByActorSubjectId = "image-intake-fixture",
+                Reason = "Registered in fixture.",
+                CreationOperationKey = $"img-ncf:{reference}",
+                RequestFingerprint = new string('A', 64),
+                LifecycleState = lifecycleState,
+                LifecycleVersion = 0,
+                ClosureReason = closureReason,
+                ClosedAtUtc = closureReason is null ? null : ReceivedAtUtc.AddMinutes(5)
+            };
+
+            var awaitingEntity = ImageIntakeRow(
+                receiptByToken[awaiting.ExternalReceiptToken],
+                "MX64RKN",
+                "MX64RKN-01",
+                EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction));
+            var closedEntity = ImageIntakeRow(
+                receiptByToken[closed.ExternalReceiptToken],
+                "P12GWB",
+                "P12GWB-01",
+                EfImageIntakeStore.ToCode(ImageInitiatedCaseState.StaffClosed),
+                "No Case needed.");
+            var dismissedEntity = ImageIntakeRow(
+                receiptByToken[dismissed.ExternalReceiptToken],
+                "BX21UJE",
+                "BX21UJE-01",
+                EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction));
+            var linkedEntity = ImageIntakeRow(
+                receiptByToken[linkedBeforeMerge.ExternalReceiptToken],
+                "LX67FWH",
+                "LX67FWH-01",
+                EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction));
+            awaitingIntakeId = awaitingEntity.Id;
+            closedIntakeId = closedEntity.Id;
+            linkedIntakeId = linkedEntity.Id;
+            context.ImageIntakes.AddRange(awaitingEntity, closedEntity, dismissedEntity, linkedEntity);
+
+            var dismissedMail = await context.RetainedMailboxMessages
+                .SingleAsync(item => item.ImmutableMessageId == dismissed.ImmutableMessageId);
+            dismissedMail.DismissedAtUtc = ReceivedAtUtc.AddMinutes(12);
+            dismissedMail.DismissedBySubjectId = "fixture-staff";
+
+            // Active link while merge waits on a lease.
+            AddAssociation(context, receiptByToken[linkedBeforeMerge.ExternalReceiptToken], caseId, true);
+
+            // Control: photo-only Unidentified mail with no Vehicle images record stays in No Case Found.
+            var unidentifiedReceipt = receiptByToken[unidentifiedPhoto.ExternalReceiptToken];
+            context.UnidentifiedItems.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                Sequence = 1,
+                Reference = "U1",
+                OriginKind = nameof(UnidentifiedOriginKind.Receipt),
+                OriginId = unidentifiedReceipt.Id,
+                ReasonCode = nameof(UnidentifiedReasonCode.NoUsableIdentification),
+                SafeDetail = "No registration read.",
+                State = nameof(UnidentifiedState.Open),
+                CreatedAtUtc = ReceivedAtUtc,
+                CreatedByActorKind = nameof(ActorKind.SystemWorker),
+                CreatedByActorSubjectId = "unidentified-fixture",
+                CreatedByActorRolesJson = "[]",
+                RegistrationOperationKey = "img-ncf-u1",
+                RegistrationFingerprint = new string('B', 64),
+                Version = 0
+            });
+
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        var foundQdos = await queries.FindSearchMatchesAsync("horizon", "QDOS", CancellationToken.None);
+
+        // No Case Found holds only the two controls: Unidentified photo-only mail and image-free forward.
+        var noCaseAll = await queries.ListAsync(new(null, MailFolderScope.Inbox, NoCaseFound: true), 1, 25, CancellationToken.None);
+        Assert.Equal(2, noCaseAll.TotalCount);
+        Assert.Contains(noCaseAll.Items, item => item.Subject == "Image-free forward");
+        Assert.Contains(noCaseAll.Items, item => item.Subject == "Unidentified photos");
+
+        var noCasePrincipalSearch = await queries.ListAsync(
+            new(null, MailFolderScope.Inbox, "horizon", "QDOS", NoCaseFound: true) { SearchMatches = foundQdos },
+            1, 25, CancellationToken.None);
+        Assert.Equal(2, noCasePrincipalSearch.TotalCount);
+
+        var cursorNoCase = await queries.ListByCursorAsync(
+            new(null, MailFolderScope.Inbox, PrincipalCode: "QDOS", NoCaseFound: true), null, null, 25, CancellationToken.None);
+        Assert.Equal(2, cursorNoCase.Items.Count);
+
+        // Rail counts [All, No Case Found, Dismissed] = [5, 2, 1] across unfiltered, Principal and Principal+search.
+        static MailWorkspaceScope[] Rail(string? search, string? principal, RetainedMailSearchMatches? matches = null) =>
+        [
+            new(null, MailFolderScope.Inbox, search, principal) { SearchMatches = matches },
+            new(null, MailFolderScope.Inbox, search, principal, NoCaseFound: true) { SearchMatches = matches },
+            new(null, MailFolderScope.Inbox, search, principal, DismissedOnly: true) { SearchMatches = matches }
+        ];
+        var unfilteredCounts = await queries.CountManyAsync(Rail(null, null), CancellationToken.None);
+        var principalCounts = await queries.CountManyAsync(Rail(null, "QDOS"), CancellationToken.None);
+        var searchCounts = await queries.CountManyAsync(Rail("horizon", "QDOS", foundQdos), CancellationToken.None);
+        Assert.Equal(5, unfilteredCounts[0]);
+        Assert.Equal(2, unfilteredCounts[1]);
+        Assert.Equal(1, unfilteredCounts[2]);
+        Assert.Equal(unfilteredCounts, principalCounts);
+        Assert.Equal(unfilteredCounts, searchCounts);
+
+        // Dismissed holds only the dismissed registered forward.
+        var dismissedList = await queries.ListAsync(new(null, MailFolderScope.Inbox, DismissedOnly: true), 1, 25, CancellationToken.None);
+        Assert.Equal("Dismissed photos", Assert.Single(dismissedList.Items).Subject);
+
+        // Summaries in All carry ImageIntake identity & state, and linked-before-merge carries CaseId.
+        var allItems = (await queries.ListAsync(new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items;
+        var awaitingSummary = Assert.Single(allItems, item => item.Subject == "Awaiting photos");
+        Assert.Null(awaitingSummary.CaseId);
+        Assert.Equal(awaitingIntakeId, awaitingSummary.ImageIntakeId);
+        Assert.Equal("MX64RKN-01", awaitingSummary.ImageIntakeReference);
+        Assert.Equal(ImageInitiatedCaseState.AwaitingInstruction, awaitingSummary.ImageIntakeState);
+
+        var closedSummary = Assert.Single(allItems, item => item.Subject == "Closed photos");
+        Assert.Null(closedSummary.CaseId);
+        Assert.Equal(closedIntakeId, closedSummary.ImageIntakeId);
+        Assert.Equal("P12GWB-01", closedSummary.ImageIntakeReference);
+        Assert.Equal(ImageInitiatedCaseState.StaffClosed, closedSummary.ImageIntakeState);
+
+        var linkedSummary = Assert.Single(allItems, item => item.Subject == "Linked photos");
+        Assert.Equal(caseId, linkedSummary.CaseId);
+        Assert.Equal(linkedIntakeId, linkedSummary.ImageIntakeId);
+
+        // Reversing the Case link clears CaseId while keeping the Vehicle images record and keeping it out of No Case Found.
+        await using (var context = await database.CreateContextAsync())
+        {
+            var association = await context.IntakeManualAssociations
+                .SingleAsync(item => item.IntakeReceipt.ExternalReceiptToken == linkedBeforeMerge.ExternalReceiptToken);
+            association.IsActive = false;
+            association.UnlinkedAtUtc = ReceivedAtUtc.AddMinutes(10);
+            await context.SaveChangesAsync();
+        }
+        var afterUnlinkAll = (await queries.ListAsync(new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items;
+        var unlinkedSummary = Assert.Single(afterUnlinkAll, item => item.Subject == "Linked photos");
+        Assert.Null(unlinkedSummary.CaseId);
+        Assert.Equal(linkedIntakeId, unlinkedSummary.ImageIntakeId);
+        Assert.Equal(2, (await queries.ListAsync(new(null, MailFolderScope.Inbox, NoCaseFound: true), 1, 25, CancellationToken.None)).TotalCount);
     }
 
     [Fact]

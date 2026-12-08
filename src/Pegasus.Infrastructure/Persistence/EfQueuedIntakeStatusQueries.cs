@@ -35,6 +35,78 @@ public sealed class EfQueuedIntakeStatusQueries(
         return entity is null ? null : EfIntakeWorkStore.Map(entity);
     }
 
+    public async Task<DeclaredCaseUploadStatus> GetDeclaredCaseUploadsAsync(
+        Guid caseId,
+        DateTimeOffset sinceUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var linkedToCase = CurrentIntakeAssociations.ReceiptIdsLinkedTo(context, caseId);
+        var rows = await context.IntakeStagedReceipts
+            .AsNoTracking()
+            .Where(item => item.DeclaredCaseId == caseId
+                && item.SourceChannel == "manual_upload"
+                && (item.ReceivedAtUtc >= sinceUtc
+                    || item.WorkItem == null
+                    || (item.WorkItem.State != "completed" && item.WorkItem.State != "failed")
+                    || (item.WorkItem.CompletedAtUtc != null && item.WorkItem.CompletedAtUtc >= sinceUtc)
+                    || item.WorkItem.DueAtUtc >= sinceUtc))
+            .Select(item => new
+            {
+                State = item.WorkItem == null ? null : item.WorkItem.State,
+                LinkedToCase = item.WorkItem != null
+                    && item.WorkItem.ProcessedReceiptId != null
+                    && linkedToCase.Contains(item.WorkItem.ProcessedReceiptId.Value),
+                HasAnyManualAssociation = item.WorkItem != null
+                    && item.WorkItem.ProcessedReceiptId != null
+                    && context.IntakeManualAssociations.Any(assoc =>
+                        assoc.IntakeReceiptId == item.WorkItem.ProcessedReceiptId.Value)
+            })
+            .ToArrayAsync(cancellationToken);
+        if (rows.Length == 0)
+        {
+            return DeclaredCaseUploadStatus.None;
+        }
+
+        var pending = 0;
+        var retainedUnlinked = 0;
+        var failed = 0;
+        foreach (var row in rows)
+        {
+            if (row.State is null)
+            {
+                pending++;
+                continue;
+            }
+
+            var status = QueuedIntakeStatusKinds.FromWorkState(EfIntakeWorkStore.ParseState(row.State));
+            if (status is QueuedIntakeStatusKind.Received or QueuedIntakeStatusKind.Processing)
+            {
+                pending++;
+            }
+            else if (row.LinkedToCase)
+            {
+                // Actual filing on this Case takes precedence over a later
+                // post-association processing failure: never ask staff to
+                // re-upload a file that is already on the Case.
+            }
+            else if (status == QueuedIntakeStatusKind.Failed)
+            {
+                failed++;
+            }
+            else if (!row.HasAnyManualAssociation)
+            {
+                // Completed work item whose receipt never reached this Case
+                // (e.g. Case archived between POST and worker drain). A
+                // deliberate staff unlink leaves an inactive manual association
+                // row and is not reported as an unfiled upload.
+                retainedUnlinked++;
+            }
+        }
+
+        return new(pending, retainedUnlinked, failed);
+    }
+
     private async Task<QueuedIntakeStatus?> FindAsync(
         Expression<Func<IntakeStagedReceiptEntity, bool>> predicate,
         CancellationToken cancellationToken)

@@ -30,11 +30,10 @@ internal static class WorkMileageCandidateCopier
 
         var decisions = sourceLedger.Decisions;
         var destinationLedger = new WorkMileageLedger(context, destinationWorkId, [], []);
-        var copiedIds = new Dictionary<Guid, Guid>();
+        var copiedIds = candidates.ToDictionary(item => item.Id, _ => Guid.NewGuid());
         foreach (var source in candidates)
         {
-            var id = Guid.NewGuid();
-            copiedIds.Add(source.Id, id);
+            var id = copiedIds[source.Id];
             destinationLedger.StageCandidate(new()
             {
                 Id = id,
@@ -53,6 +52,9 @@ internal static class WorkMileageCandidateCopier
                 Qualifier = source.Qualifier,
                 Registration = source.Registration,
                 ArrivedWithInstruction = source.ArrivedWithInstruction,
+                PickOnly = source.PickOnly,
+                PickedCandidateId = source.PickedCandidateId is { } pickedId && copiedIds.TryGetValue(pickedId, out var copiedPick)
+                    ? copiedPick : null,
                 PolicyKey = source.PolicyKey,
                 PolicyVersion = source.PolicyVersion
             });

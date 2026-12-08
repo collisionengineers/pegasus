@@ -148,7 +148,10 @@ public sealed partial class QclInstructionExtractionPolicy
         foreach (Match match in LocationRegex().Matches(instruction.Value.Text))
             yield return Labelled(fragment, "Inspection location", match.Groups["value"].Value);
         foreach (Match match in MileageRegex().Matches(instruction.Value.Text))
-            yield return Labelled(fragment, "Mileage", match.Groups["value"].Value);
+            yield return Labelled(
+                fragment,
+                "Mileage",
+                DocumentMileage.LineText(match.Groups["value"].Value, match.Groups["rest"].Value));
         foreach (Match match in CircumstancesRegex().Matches(instruction.Value.Text))
             yield return Labelled(fragment, "Accident circumstances", match.Groups["value"].Value);
         foreach (Match match in ExplicitInspectionDateRegex().Matches(instruction.Value.Text))
@@ -207,7 +210,7 @@ public sealed partial class QclInstructionExtractionPolicy
     [GeneratedRegex(@"(?im)^\s*Location\s*:?[ \t]*(?<value>.+?)(?=\s+Contact\s+no\s*:|$)", RegexOptions.CultureInvariant, 100)]
     private static partial Regex LocationRegex();
 
-    [GeneratedRegex(@"(?im)^\s*Mileage\s*:?[ \t]*(?<value>" + DocumentMileage.PrintedValuePattern + ")", RegexOptions.CultureInvariant, 100)]
+    [GeneratedRegex(@"(?im)^\s*Mileage\s*:?[ \t]*(?<value>" + DocumentMileage.PrintedValuePattern + @")(?<rest>[^\r\n]*)", RegexOptions.CultureInvariant, 100)]
     private static partial Regex MileageRegex();
 
     [GeneratedRegex(@"(?im)^\s*(?:Accident\s+)?Circumstances?\s*:\s*(?<value>[^\r\n]+)", RegexOptions.CultureInvariant, 100)]

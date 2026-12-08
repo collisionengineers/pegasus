@@ -163,7 +163,22 @@ internal sealed class EfIntakeMutationStore(
         }));
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var manualChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.ManualUpload);
+        var isManualUpload = await context.IntakeReceipts.AsNoTracking()
+            .Where(item => item.Id == request.ReceiptId)
+            .Select(item => item.SourceChannel == manualChannel)
+            .SingleOrDefaultAsync(cancellationToken);
+        // Only manual-upload declared Case uploads take the settlement lock;
+        // WhatsApp bursts and photo-link uploads never contend on it.
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (isManualUpload)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(
+                transaction,
+                EfImageIntakeStore.ManualSettlementLockResource,
+                "The manual image intake settlement could not be serialized.",
+                cancellationToken);
+        }
         await AcquireCaseQueryLockAsync(
             context, transaction, request.CaseId, request.ReceiptId, cancellationToken);
         await EfIntakeReceiptStore.LockAsync(context, request.ReceiptId, cancellationToken);
@@ -456,15 +471,32 @@ internal sealed class EfIntakeMutationStore(
             expectedCaseId: null,
             expectedCaseVersion: null,
             editLeaseToken: null,
-            (context, receipt, _, _, _) =>
+            async (context, receipt, _, _, token) =>
             {
                 var correctedDraft = request.CorrectedDraft
                     ?? throw new ArgumentException(
                         "A corrected draft is required for a draft correction.",
                         nameof(request));
                 var mileageWasBlank = receipt.InstructionDraft?.VehicleMileage is null;
+                // The Mileage source list's reading, judged against the receipt
+                // as it stands before this correction applies.
+                var pickedMileage = request.MileageReading is null ? null
+                    : PickedMileage(
+                        receipt,
+                        request.MileageReading.Value,
+                        correctedDraft,
+                        (await context.IntakeAssets.AsNoTracking()
+                            .Where(item => item.IntakeReceiptId == receipt.Id)
+                            .ToListAsync(token))
+                            .Select(EfIntakeReceiptStore.MapAsset)
+                            .ToList());
+                if (pickedMileage is not null)
+                {
+                    correctedDraft = correctedDraft with { VehicleMileage = pickedMileage.Value };
+                }
+
                 ApplyResolvedDraft(receipt, correctedDraft);
-                ApplyDraftToReviewFields(receipt, correctedDraft, mileageWasBlank);
+                ApplyDraftToReviewFields(receipt, correctedDraft, mileageWasBlank, pickedMileage);
                 // A missing registration leaves the material for a person to
                 // resolve; a missing claimant name or claim number and ordinary
                 // thin detail travel with an allocated Case as Not ready.
@@ -480,7 +512,6 @@ internal sealed class EfIntakeMutationStore(
                 receipt.FailureReason = canBecomeCase
                     ? null
                     : $"{string.Join(", ", missing)} remains unresolved.";
-                return Task.CompletedTask;
             },
             occurredAtUtc,
             cancellationToken);
@@ -982,7 +1013,20 @@ internal sealed class EfIntakeMutationStore(
         operationKey = operationKey.Trim();
         reason = reason?.Trim();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var isCoverageAssociationMutation = expectedCaseId.HasValue
+            && eventType is "intake_case_linked" or "intake_case_link_reversed";
+        // Staff Link and ReverseLink can change manual duplicate coverage:
+        // acquire the fixed settlement application lock FIRST, before the
+        // Case/receipt lock or any table lock.
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (isCoverageAssociationMutation)
+        {
+            await context.Database.AcquireExclusiveAppLockAsync(
+                transaction,
+                EfImageIntakeStore.ManualSettlementLockResource,
+                "The manual image intake settlement could not be serialized.",
+                cancellationToken);
+        }
         if (expectedCaseId is { } lockedCaseId)
         {
             await AcquireCaseQueryLockAsync(
@@ -1240,47 +1284,17 @@ internal sealed class EfIntakeMutationStore(
             .AsSplitQuery()
             .SingleOrDefaultAsync(item => item.Id == receiptId, cancellationToken);
 
-    internal static async Task AcquireCaseQueryLockAsync(
+    internal static Task AcquireCaseQueryLockAsync(
         PegasusDbContext context,
         IDbContextTransaction transaction,
         Guid caseId,
         Guid receiptId,
-        CancellationToken cancellationToken)
-    {
-        var connection = context.Database.GetDbConnection();
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction.GetDbTransaction();
-        command.CommandTimeout = context.Database.GetCommandTimeout() ?? command.CommandTimeout;
-        command.CommandText = """
-            DECLARE @result int;
-            EXEC @result = sp_getapplock
-                @Resource = @resource,
-                @LockMode = 'Exclusive',
-                @LockOwner = 'Transaction',
-                @LockTimeout = @lockTimeout;
-            SELECT @result;
-            """;
-        AddParameter(command, "@resource", $"case-query:{caseId:N}:{receiptId:N}");
-        AddParameter(command, "@lockTimeout", checked(command.CommandTimeout * 1000));
-        var result = Convert.ToInt32(
-            await command.ExecuteScalarAsync(cancellationToken),
-            CultureInfo.InvariantCulture);
-        if (result < 0)
-        {
-            throw new InvalidOperationException("The query association could not be serialized.");
-        }
-    }
-
-    private static void AddParameter(
-        System.Data.Common.DbCommand command,
-        string name,
-        object value)
-    {
-        var parameter = command.CreateParameter();
-        parameter.ParameterName = name;
-        parameter.Value = value;
-        command.Parameters.Add(parameter);
-    }
+        CancellationToken cancellationToken) =>
+        context.Database.AcquireExclusiveAppLockAsync(
+            transaction,
+            $"case-query:{caseId:N}:{receiptId:N}",
+            "The query association could not be serialized.",
+            cancellationToken);
 
     private static Task<Guid?> AcceptedCaseIdAsync(
         PegasusDbContext context,
@@ -1337,10 +1351,42 @@ internal sealed class EfIntakeMutationStore(
     /// an address fingerprint rendered on a screen does not move underneath the
     /// person looking at it.
     /// </remarks>
+    /// <summary>
+    /// The reading staff picked from Create Case's Mileage source list, or null
+    /// when the post is no pick. The position is a place in the receipt's
+    /// stored "Vehicle mileage" readings; a position the list does not offer
+    /// is refused as a changed item. The reading the receipt's own suggestion
+    /// stands on is no pick: the figure stays the document's. A box that holds
+    /// neither the figure the screen opened with nor the reading's is typed,
+    /// and the typed figure is staff's as before.
+    /// </summary>
+    private static IntakeMileageReading? PickedMileage(
+        IntakeReceiptEntity receipt,
+        int position,
+        InstructionDraft posted,
+        List<IntakeAssetRecord> assets)
+    {
+        var field = EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson)
+            .FirstOrDefault(item => string.Equals(item.Name, "Vehicle mileage", StringComparison.Ordinal))
+            ?? throw new IntakeVersionConflictException();
+        var offered = IntakeMileageReadings.Offered(field.Candidates, assets);
+        var line = offered.LineOf(position) ?? throw new IntakeVersionConflictException();
+        if (IntakeMileageReadings.SuggestedPosition(field) is { } suggested
+            && offered.LineOf(suggested)?.Position == line.Position)
+        {
+            return null;
+        }
+
+        return posted.VehicleMileage == receipt.InstructionDraft?.VehicleMileage || posted.VehicleMileage == line.Value
+            ? line
+            : null;
+    }
+
     private static void ApplyDraftToReviewFields(
         IntakeReceiptEntity receipt,
         InstructionDraft draft,
-        bool mileageWasBlank)
+        bool mileageWasBlank,
+        IntakeMileageReading? pickedMileage = null)
     {
         var drafted = InstructionDraftFields.All
             .Where(field => field.StaffKeyed)
@@ -1360,10 +1406,24 @@ internal sealed class EfIntakeMutationStore(
                 continue;
             }
 
-            var field = fields[index];
+            // Each correction decides the pick afresh: only a pick sets it.
+            var field = fields[index] with { PickedCandidate = null };
             if (string.IsNullOrWhiteSpace(value))
             {
                 fields[index] = field with { SuggestedValue = value };
+                continue;
+            }
+
+            if (name == "Vehicle mileage" && pickedMileage is not null)
+            {
+                // A pick: the suggestion is the picked reading, never a staff
+                // candidate, so the figure keeps the reading's provenance.
+                fields[index] = field with
+                {
+                    SuggestedValue = pickedMileage.Candidate.Value,
+                    HasConflict = false,
+                    PickedCandidate = pickedMileage.Position
+                };
                 continue;
             }
 
@@ -1828,18 +1888,33 @@ internal sealed class EfIntakeMutationStore(
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
+    // The Mileage source reading joins the hash only when one was posted, so a
+    // correction recorded before the list existed replays as the same request.
     private static string RequestHash(string eventType, ResolveIntakeRequest request) =>
-        Hash(JsonSerializer.Serialize(new
-        {
-            EventType = eventType,
-            request.ReceiptId,
-            request.ExpectedVersion,
-            request.Kind,
-            request.CorrectedDraft,
-            Actor = ActorMaterial(request.Actor),
-            request.OperationKey,
-            request.Reason
-        }));
+        Hash(request.MileageReading is null
+            ? JsonSerializer.Serialize(new
+            {
+                EventType = eventType,
+                request.ReceiptId,
+                request.ExpectedVersion,
+                request.Kind,
+                request.CorrectedDraft,
+                Actor = ActorMaterial(request.Actor),
+                request.OperationKey,
+                request.Reason
+            })
+            : JsonSerializer.Serialize(new
+            {
+                EventType = eventType,
+                request.ReceiptId,
+                request.ExpectedVersion,
+                request.Kind,
+                request.CorrectedDraft,
+                Actor = ActorMaterial(request.Actor),
+                request.OperationKey,
+                request.Reason,
+                request.MileageReading
+            }));
 
     private static string RequestHash(string eventType, ReevaluateIntakeRequest request) =>
         Hash(JsonSerializer.Serialize(new

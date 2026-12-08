@@ -487,6 +487,70 @@ public sealed class WorkMileagePolicyTests
         Assert.Equal(newer.Id, WorkMileagePolicy.Decide(new(older, false, false, "AA11AAA"), [newer], Agree).Standing?.Id);
     }
 
+    [Theory]
+    [InlineData("null-miles-reread", null, VehicleMileageUnit.Miles, true, true)]
+    [InlineData("miles-null-reread", VehicleMileageUnit.Miles, null, true, true)]
+    [InlineData("null-km-reread", null, VehicleMileageUnit.Kilometres, true, false)]
+    [InlineData("strict-null-miles", null, VehicleMileageUnit.Miles, false, false)]
+    public void UnitComparisonKeepsStrictAndUnitlessMilesRulesDistinct(
+        string scenario, VehicleMileageUnit? left, VehicleMileageUnit? right, bool unitlessIsMiles, bool expected)
+    {
+        _ = scenario;
+        Assert.Equal(expected, WorkMileagePolicy.SameUnit(left, right, unitlessIsMiles));
+    }
+
+    [Fact]
+    public void APickOnlyReadingNeverStands()
+    {
+        var kept = Candidate(MileageCandidateSource.Document, 48_000) with
+        {
+            Check = MileageCheckOutcome.Passed, PickOnly = true
+        };
+
+        var result = WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [kept], Agree);
+
+        Assert.Null(result.Standing);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APickOnlyStandingIsNeverAccepted(bool reportSent)
+    {
+        var kept = Candidate(MileageCandidateSource.Document, 48000) with { PickOnly = true };
+        var result = WorkMileagePolicy.Decide(new(kept, false, reportSent, "AA11AAA"), [kept], Agree);
+        Assert.Null(result.Standing);
+    }
+
+    [Fact]
+    public void APickOnlyReadingDoesNotOutrankTheEstimate()
+    {
+        var kept = Candidate(MileageCandidateSource.Document, 48_000) with
+        {
+            Check = MileageCheckOutcome.Passed, PickOnly = true
+        };
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 50_000) with { Check = MileageCheckOutcome.Passed };
+
+        var result = WorkMileagePolicy.Decide(new(null, false, false, "AA11AAA"), [kept, estimate], Agree);
+
+        Assert.Equal(estimate.Id, result.Standing?.Id);
+    }
+
+    [Fact]
+    public void AFailedPickOnlyReadingHoldsNothingBack()
+    {
+        var kept = Candidate(MileageCandidateSource.Document, 480_000) with
+        {
+            Check = MileageCheckOutcome.Failed, PickOnly = true
+        };
+        var estimate = Candidate(MileageCandidateSource.MotEstimate, 50_000) with { Check = MileageCheckOutcome.Passed };
+
+        var result = WorkMileagePolicy.Decide(new(estimate, false, false, "AA11AAA"), [kept, estimate], Agree);
+
+        Assert.Equal(estimate.Id, result.Standing?.Id);
+        Assert.NotEqual(MileageDecisionReason.ConflictingReadings, result.Reason);
+    }
+
     private static WorkMileageCandidate Candidate(MileageCandidateSource source, long value) =>
         new(Guid.NewGuid(), source, value, VehicleMileageUnit.Miles, First, "AA11AAA",
             MileageCandidateQualifier.Reading, MileageCheckOutcome.NotCheckedYet);

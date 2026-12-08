@@ -4,6 +4,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Tasks;
@@ -390,7 +391,8 @@ public sealed record GetCaseSectionQuery(
     CaseWorkSelector Work = CaseWorkSelector.Current,
     bool ColleagueIsEditing = false,
     int NotesPage = 1,
-    int HistoryPage = 1);
+    int HistoryPage = 1,
+    bool IncludeDeclaredUploads = false);
 
 /// <summary>
 /// The Case page's first-response frame. It keeps the identity, workflow,
@@ -428,6 +430,13 @@ public sealed record CasePageFrame(
 
     /// <summary>The Case's pinned notes, the latest pinned first.</summary>
     public IReadOnlyList<CasePinnedNote> PinnedNotes { get; init; } = [];
+
+    /// <summary>
+    /// Unassigned Vehicle images records (<see cref="ImageInitiatedCaseState.AwaitingInstruction"/>,
+    /// not yet associated with any Case) whose registration matches this Case's
+    /// registration, read only on a non-archived Case that holds a registration.
+    /// </summary>
+    public IReadOnlyList<ImageIntakeSummary> MatchingUnassignedImageIntakes { get; init; } = [];
 }
 
 /// <summary>
@@ -487,11 +496,16 @@ public static class CaseCancellationNotice
     }
 }
 
+/// <param name="MileageSources">
+/// The figures staff may pick for the mileage (<see cref="ICaseDataQueries.GetMileageSourcesAsync"/>);
+/// null reads as none.
+/// </param>
 public sealed record CaseVehicleSection(
     CaseSectionFrame Frame,
     CaseDataProjection Data,
     VehicleLookupObservation? LatestVehicleObservation,
-    CaseAssessmentProjection? Assessment);
+    CaseAssessmentProjection? Assessment,
+    IReadOnlyList<MileageSourceLine>? MileageSources = null);
 
 public sealed record CaseValuationSection(
     CaseSectionFrame Frame,
@@ -586,7 +600,14 @@ public sealed record CaseFilesSection(
     IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails,
     Guid? StandaloneAuditEvidenceId = null,
     CaseCustodyState? AuditCustodyState = null,
-    string? AuditCustodyFolderRemoteId = null);
+    string? AuditCustodyFolderRemoteId = null)
+{
+    /// <summary>
+    /// Recent manual uploads declared for this Case (<c>/Upload?caseId=...</c>),
+    /// read only when the Case Files panel asks for them.
+    /// </summary>
+    public DeclaredCaseUploadStatus DeclaredUploads { get; init; } = DeclaredCaseUploadStatus.None;
+}
 
 /// <summary>
 /// Persistence material used only to prove a fragment's render-only lease
@@ -896,7 +917,8 @@ public interface IValidateCaseRenderLease
 public sealed class GetCasePageFrame(
     ICaseQueryStore store,
     ICaseDataQueries caseDataQueries,
-    IStaffAccountQueries staffAccounts) : IGetCasePageFrame
+    IStaffAccountQueries staffAccounts,
+    IImageIntakeQueries? imageIntakeQueries = null) : IGetCasePageFrame
 {
     public async Task<CasePageFrame?> ExecuteAsync(GetCaseSectionQuery query, CancellationToken cancellationToken)
     {
@@ -940,15 +962,18 @@ public sealed class GetCasePageFrame(
         var data = read
             ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
         // The names are read only for a Case with an alert or a pinned note.
-        IReadOnlyDictionary<Guid, string> names = frame.Alerts.Count == 0 && frame.PinnedNotes.Count == 0
-            ? new Dictionary<Guid, string>()
-            : await ActorDisplayNames.ResolveStaffNamesAsync(
+        var namesTask = frame.Alerts.Count == 0 && frame.PinnedNotes.Count == 0
+            ? Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>())
+            : ActorDisplayNames.ResolveStaffNamesAsync(
                 staffAccounts,
                 frame.Alerts.Select(alert => alert.RaisedByStaffId)
                     .Concat(frame.PinnedNotes
                         .Where(note => note.ActorKind == nameof(ActorKind.Staff) && Guid.TryParse(note.Actor, out _))
                         .Select(note => Guid.Parse(note.Actor))),
                 cancellationToken);
+        var matchingImagesTask = ReadMatchingUnassignedImageIntakesAsync(frame.Frame, cancellationToken);
+        await Task.WhenAll(namesTask, matchingImagesTask);
+        var names = namesTask.Result;
         return new(
             frame.Frame,
             frame.Documents,
@@ -970,8 +995,31 @@ public sealed class GetCasePageFrame(
                     : ActorDisplayNames.UnknownStaff
             })],
             TakeoverTask = frame.TakeoverTask,
-            OldestOpenQuery = frame.OldestOpenQuery
+            OldestOpenQuery = frame.OldestOpenQuery,
+            MatchingUnassignedImageIntakes = matchingImagesTask.Result
         };
+    }
+
+    private async Task<ImageIntakeSummary[]> ReadMatchingUnassignedImageIntakesAsync(
+        CaseSectionFrame frame,
+        CancellationToken cancellationToken)
+    {
+        if (imageIntakeQueries is null || frame.Workflow.Archive is not null)
+        {
+            return [];
+        }
+
+        var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(frame.Summary.Registration);
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return [];
+        }
+
+        var matches = await imageIntakeQueries.SearchByRegistrationAsync(normalized, cancellationToken);
+        return matches
+            .Where(item => item.State == ImageInitiatedCaseState.AwaitingInstruction
+                && item.AssociatedCaseId is null)
+            .ToArray();
     }
 }
 
@@ -991,15 +1039,30 @@ public sealed class GetCaseVehicleSection(
             return null;
         }
 
-        var data = workspace?.Data ?? query.Data ?? await caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken)
-            ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
+        // The figures staff may pick are listed only in the edit session of
+        // the member of staff holding the Case's lease, so no other page reads
+        // them. They are read beside the data and evidence, and every read
+        // ends before this method does.
+        var sourcesRead = frame.ActiveEditLease is { } lease
+            && CaseEditAuthority.IsHolder(lease.HolderKind, lease.Holder, query.Actor)
+                ? caseDataQueries.GetMileageSourcesAsync(query.CaseId, query.Work, cancellationToken)
+                : Task.FromResult<IReadOnlyList<MileageSourceLine>>([]);
+        var dataRead = workspace?.Data is { } known ? Task.FromResult<CaseDataProjection?>(known)
+            : query.Data is { } supplied ? Task.FromResult<CaseDataProjection?>(supplied)
+            : caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
         // The workspace reads the Case's latest observation, so a workspace
         // without one means the Case has none; the evidence is not read again.
-        var evidence = workspace is not null
-            ? workspace.LatestVehicleObservation
-            : (await vehicleEvidenceQueries.GetAsync(query.CaseId, cancellationToken))?.LatestObservation;
-        return new(frame, data, evidence, workspace?.Assessment);
+        var evidenceRead = workspace is not null
+            ? Task.FromResult(workspace.LatestVehicleObservation)
+            : LatestObservationAsync(query.CaseId, cancellationToken);
+        await Task.WhenAll(sourcesRead, dataRead, evidenceRead);
+        var data = dataRead.Result
+            ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
+        return new(frame, data, evidenceRead.Result, workspace?.Assessment, sourcesRead.Result);
     }
+
+    private async Task<VehicleLookupObservation?> LatestObservationAsync(Guid caseId, CancellationToken cancellationToken) =>
+        (await vehicleEvidenceQueries.GetAsync(caseId, cancellationToken))?.LatestObservation;
 }
 
 public sealed class GetCaseValuationSection(
@@ -1148,16 +1211,27 @@ public sealed class GetCaseTasksSection(
     }
 }
 
-public sealed class GetCaseFilesSection(ICaseQueryStore store) : IGetCaseFilesSection
+public sealed class GetCaseFilesSection(
+    ICaseQueryStore store,
+    IQueuedIntakeStatusQueries? queuedIntakeStatuses = null,
+    TimeProvider? timeProvider = null) : IGetCaseFilesSection
 {
     public async Task<CaseFilesSection?> ExecuteAsync(GetCaseSectionQuery query, CancellationToken cancellationToken)
     {
         CaseSectionQueries.Validate(query);
-        var body = await store.GetFilesSectionAsync(
+        var bodyTask = store.GetFilesSectionAsync(
             query.CaseId,
             query.Documents is null,
             query.Frame,
             cancellationToken);
+        var declaredTask = query.IncludeDeclaredUploads && queuedIntakeStatuses is not null
+            ? queuedIntakeStatuses.GetDeclaredCaseUploadsAsync(
+                query.CaseId,
+                (timeProvider ?? TimeProvider.System).GetUtcNow().AddHours(-1),
+                cancellationToken)
+            : Task.FromResult(DeclaredCaseUploadStatus.None);
+        await Task.WhenAll(bodyTask, declaredTask);
+        var body = bodyTask.Result;
         if (body is null)
         {
             return null;
@@ -1166,7 +1240,10 @@ public sealed class GetCaseFilesSection(ICaseQueryStore store) : IGetCaseFilesSe
         return new(body.Frame, query.Documents ?? body.Documents, body.CustodyFolderRemoteId,
             body.CustodyState, body.CorrespondenceEmails,
             body.StandaloneAuditEvidenceId,
-            body.AuditCustodyState, body.AuditCustodyFolderRemoteId);
+            body.AuditCustodyState, body.AuditCustodyFolderRemoteId)
+        {
+            DeclaredUploads = declaredTask.Result
+        };
     }
 }
 

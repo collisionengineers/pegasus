@@ -38,12 +38,96 @@ namespace Pegasus.Web.Presentation;
 /// it separately, because the inspection address must be an explicit choice between the
 /// address that was found and one a person states.
 /// </param>
+/// <param name="OffersMileageReadings">
+/// Whether to offer the mileage readings found as a Mileage source list (the
+/// create screen, operator, 7 December 2026).
+/// </param>
+/// <param name="PickedMileageReading">The reading a refused post picked, or null for Custom.</param>
+/// <param name="MileageReadingPosted">Whether the page shows a refused post, whose pick stands.</param>
+/// <param name="Assets">The receipt's assets, which name each reading's document.</param>
 public sealed record InstructionDraftFieldsView(
     InstructionDraft? Draft,
     IReadOnlyList<InstructionReviewField> ExtractedFields,
     bool IncludePrincipalCode,
-    bool IncludeInspectionAddress)
+    bool IncludeInspectionAddress,
+    bool OffersMileageReadings = false,
+    int? PickedMileageReading = null,
+    bool MileageReadingPosted = false,
+    IReadOnlyList<IntakeAssetRecord>? Assets = null)
 {
+    private const string MileageFieldName = "Vehicle mileage";
+
+    /// <summary>
+    /// The mileage readings found in the e-mail and its attachments that staff
+    /// may pick, in the order they were found, one line per document and figure
+    /// (operator, 7 December 2026). A figure is offered when the report
+    /// mileage-line rule reads it as a reading (nothing, "Viewed" or "Provided
+    /// by" after it), or as one the document marks estimated, extrapolated or
+    /// researched, which carries that word. A reading staff typed, a zero and
+    /// any other words after a figure are not offered.
+    /// <see cref="MileageReading.Position"/> is the reading's place in the
+    /// receipt's stored readings, which the server reads the figure from.
+    /// </summary>
+    public IReadOnlyList<MileageReading> MileageReadings => Lines();
+
+    /// <summary>
+    /// The reading the list stands on: after a post, what was posted (Custom
+    /// stays Custom); on the first showing, the reading the mileage box opens
+    /// with.
+    /// </summary>
+    public int? SelectedMileageReading => MileageReadingPosted ? PickedMileageReading : OpenedMileageReading;
+
+    /// <summary>
+    /// The reading the mileage box opens with: the one the receipt's
+    /// suggestion stands on, as the draft correction finds it
+    /// (<c>EfIntakeMutationStore.ApplyDraftToReviewFields</c>), while the box
+    /// shows its figure. Null when the box opens blank or on another figure.
+    /// </summary>
+    public int? OpenedMileageReading
+    {
+        get
+        {
+            var mileage = MileageField;
+            if (mileage is null
+                || IntakeMileageReadings.SuggestedPosition(mileage) is not { } selected
+                || InstructionDraftFields.MileageValue(mileage.Candidates[selected]) is not { } figure
+                || Draft?.VehicleMileage != figure)
+            {
+                return null;
+            }
+
+            return ReadMileage().LineOf(selected)?.Position;
+        }
+    }
+
+    /// <summary>The readings offered (<see cref="IntakeMileageReadings.Offered"/>), as lines.</summary>
+    private IntakeMileageReadingList ReadMileage()
+    {
+        var mileage = MileageField;
+        return !OffersMileageReadings || mileage is null
+            ? new IntakeMileageReadingList([], new Dictionary<int, int>())
+            : IntakeMileageReadings.Offered(mileage.Candidates, Assets ?? []);
+    }
+
+    private List<MileageReading> Lines() => ReadMileage().Readings
+        .Select(reading =>
+        {
+            var word = reading.Candidate.Source == IntakeEvidenceSource.PrincipalDeclaration
+                ? OperatorLabels.SourceTagWord.PrincipalApi.Word
+                : OperatorLabels.SourceTagWord.Extracted.Word;
+            return new MileageReading(
+                reading.Position,
+                CaseWorkspaceLabels.Vehicle.MileageSourceLine(
+                    word, reading.Document?.FileName, reading.Value, reading.Unit, reading.Qualifier),
+                reading.Value,
+                CaseWorkspaceLabels.Vehicle.MileageUnitWord(reading.Unit),
+                reading.Qualifier);
+        })
+        .ToList();
+
+    private InstructionReviewField? MileageField =>
+        ExtractedFields.FirstOrDefault(item => string.Equals(item.Name, MileageFieldName, StringComparison.Ordinal));
+
     /// <summary>
     /// Whether extraction offered a value for a named field, in the operator's
     /// own field names: that value carries the Extracted tag, and anything
@@ -53,3 +137,12 @@ public sealed record InstructionDraftFieldsView(
         ExtractedFields.Any(field =>
             string.Equals(field.Name, fieldName, StringComparison.Ordinal) && field.Candidates.Count > 0);
 }
+
+/// <summary>One reading on the create screen's Mileage source list.</summary>
+/// <param name="Position">The reading's place in the receipt's stored readings.</param>
+/// <param name="Line">The line as the list shows it.</param>
+/// <param name="Value">The figure, put in the mileage box when it is picked.</param>
+/// <param name="Unit">Its unit word.</param>
+/// <param name="Qualifier">A reading, or the document's word for a figure it did not read.</param>
+public sealed record MileageReading(
+    int Position, string Line, long Value, string Unit, Pegasus.Core.Vehicle.MileageCandidateQualifier Qualifier);

@@ -19,8 +19,12 @@ through the same Core commands, take the decisions it leaves to people.
   Unidentified item.
 - A group of images (a multi-file upload, a photo link's batch) is judged as
   one: one outcome and one reference for the whole group.
-- A manual upload whose photographs match a Case waits for staff, even for a
-  single match.
+- A manual upload whose photographs read one registration registers an Image
+  intake record straight away, even when an eligible Case already carries that
+  registration; the upload still offers **Add to an existing case**, and the
+  matching Case's page shows the unassigned record. An undecided manual upload
+  whose files are already held on one non-archived Case is closed automatically
+  as discarded instead of registering a duplicate.
 - An Image intake record is never a Case/PO. It merges into one Case, or staff
   close it with a reason. Nothing is deleted or reused.
 
@@ -137,9 +141,9 @@ of digits alone does not count.
 | Any photograph's read failed technically or recognition was unavailable | One Unidentified item, Technical processing failure | Same |
 | Two or more distinct registrations | One Unidentified item, Conflicting identification | Same |
 | No usable registration | One Unidentified item, No usable identification | Same |
-| One registration that matches exactly one eligible formal Case | Filed on that Case as evidence, with no Image intake or Box folder | Waits for staff ([below](#manual-uploads-that-match-a-case)) |
+| One registration that matches exactly one eligible formal Case | Filed on that Case as evidence, with no Image intake or Box folder | Registers one Image intake ([below](#manual-uploads-that-match-a-case)) |
 | One registration that matches no eligible Case | Registers one Image intake | Registers one Image intake |
-| One registration that matches several eligible Cases | Registers one Image intake | Waits for staff; registers once the match is declined or the wait ends |
+| One registration that matches several eligible Cases | Registers one Image intake | Registers one Image intake ([below](#manual-uploads-that-match-a-case)) |
 
 - A Case matches when its confirmed registration equals the read exactly. A
   read one character longer than a standard registration whose fifth
@@ -207,21 +211,30 @@ association, a registration or an Unidentified outcome.
 Staff confirm every image destination on a manual upload; matching only
 supplies suggestions ([intake](intake.md) owns the upload pages).
 
-- A single image or a group whose one registration matches one or more
-  eligible Cases registers nothing while it waits: no Image intake and no Box
-  folder. The upload offers the matched Cases, even when exactly one matches.
-- **Add to an existing case** files the images on the chosen Case.
-- Declining the match (Leave or Cancel), or leaving it undecided until the
-  escape window closes, registers the group as one Image intake with its Box
-  folder at that point. The wait never escapes to Unidentified.
-- After a decline or an expired wait, the record carries the registration as
-  read, even when it is one character short of a matched Case's. Staff
-  correct the as-read registration on the record.
-- Once staff have linked or unlinked any member of the group, the group
-  keeps their per-member decisions and gains no automatic link. It merges
-  only once every member is linked.
-- A discarded upload registers and associates nothing, and a replay of its
-  work cannot change that.
+- A single image or a group whose photographs read one registration registers
+  an Image intake record straight away with its Box folder, even when one or
+  more eligible Cases already carry that registration; there is no match wait.
+  The record carries the registration as read, and staff correct a misread
+  registration on the record.
+- The upload still offers **Add to an existing case** with the matched Cases,
+  which links and merges the registered record. Every non-archived Case with
+  that registration also shows matching unassigned Vehicle images on its page
+  so staff can review and link them there.
+- An undecided manual upload whose image members' bytes are all already held by
+  currently-associated receipts on one non-archived Case (whose filed documents
+  have not been logically removed) never registers a duplicate Image intake.
+  When every file in the upload is already on that Case, Pegasus closes the
+  upload automatically as discarded — every retained file stays kept, it never
+  registers later even if the Case copy is unlinked, and its upload page shows
+  the discarded state. When a mixed upload also holds material not on that Case
+  (such as an estimate), no Vehicle images record registers and the upload
+  stays open for staff to handle the unmatched file.
+- Once staff have linked or unlinked any member of a manual group, the group
+  keeps their per-member decisions: it neither registers an Image intake nor
+  routes remaining members to Unidentified, and gains no automatic link. It
+  merges only once every member is linked.
+- A discarded upload registers, holds and associates nothing, and a replay of
+  its work cannot change that.
 
 ## Photo link batches
 
@@ -366,9 +379,10 @@ below find exactly one target. Otherwise staff decide.
   record's. A registered registration is never completed from a near miss. A
   multi-member group also needs the scoped candidate set to be exactly one
   Case.
-- **Manual uploads.** A Case that existed when the images registered stays
-  the staff decision the upload offered. Only a Case created afterwards pairs
-  by itself, and a Case that existed plus a later one is not a unique match.
+- **Manual uploads.** A Case that existed when the images registered stays a
+  staff decision, offered on the upload and on that Case's page. Only a Case
+  created afterwards pairs by itself, and a Case that existed plus a later one
+  is not a unique match.
 - **When it runs.** On registration, when a Case is accepted, on replay of
   either, and on the reconciliation timer, which retries the oldest records
   Awaiting instruction (linked-but-unmerged ones included). Both arrival
@@ -433,10 +447,17 @@ There is no separate "blocked" outcome.
 - One item covers one source occurrence or one submission group. Group
   membership is permanent; each member keeps its own file name, receipt,
   custody and chronology.
+- Mailbox photographs that register a Vehicle images record leave the Inbox's
+  No Case Found scope immediately (and stay out if staff later close the
+  record). Until the record merges into a Case, the Inbox shows its Image
+  reference linking to `/VehicleImages/{id}` and reads **Vehicle images** (or
+  **Closed** once staff close it) across the list, message dialog and Type
+  select; once linked or merged, the message follows the Case
+  ([mailbox](mailbox.md)).
 - Mailbox photographs that become Unidentified keep their message's
   classification; the message links to the same item. A photo-only e-mail
-  with no Case is listed both in No Case Found and as Unidentified until it
-  is linked.
+  with no Case and no Vehicle images record is listed both in No Case Found
+  and as Unidentified until it is linked.
 - **Reference.** `U` and a positive unpadded number from its own sequence,
   never reused. It is never accepted where a Case/PO, Audit reference, Image
   reference or Principal identifier is required. Work that can still be
