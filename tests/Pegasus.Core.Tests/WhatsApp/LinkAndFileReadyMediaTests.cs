@@ -215,6 +215,7 @@ public sealed class LinkAndFileReadyMediaTests
         var video = new Guid("00000000-0000-0000-0000-000000000205");
         var sticker = new Guid("00000000-0000-0000-0000-000000000206");
         var oversized = new Guid("00000000-0000-0000-0000-000000000207");
+        var parameterizedMime = new Guid("00000000-0000-0000-0000-000000000208");
 
         var h = new Harness(versionAfterFirstWrite: 8);
         h.Hold(waitingUpload, "image/jpeg", null, cachedOnOfficePc: true);
@@ -224,9 +225,10 @@ public sealed class LinkAndFileReadyMediaTests
         h.Hold(video, "video/mp4", null, messageType: "video", cachedOnOfficePc: false);
         h.Hold(sticker, "image/webp", null, messageType: "sticker", cachedOnOfficePc: true);
         h.Hold(oversized, "application/pdf", null, messageType: "document", fileSize: StageWhatsAppMedia.MaximumBytes + 1, cachedOnOfficePc: true);
+        h.Hold(parameterizedMime, "application/pdf; x=1", null, messageType: "document", cachedOnOfficePc: true);
 
         var result = await h.UseCase.ExecuteAsync(
-            new(Staff(), CaseId, [waitingUpload, notOnOfficePc, textOnly, revoked, video, sticker, oversized], null, "link-file-wait-1", 7, Token),
+            new(Staff(), CaseId, [waitingUpload, notOnOfficePc, textOnly, revoked, video, sticker, oversized, parameterizedMime], null, "link-file-wait-1", 7, Token),
             CancellationToken.None);
 
         Assert.Equal(WhatsAppFilingStop.None, result.Stop);
@@ -234,6 +236,7 @@ public sealed class LinkAndFileReadyMediaTests
             [
                 WhatsAppReadyFileState.WaitingForUpload,
                 WhatsAppReadyFileState.NotOnOfficePc,
+                WhatsAppReadyFileState.NoReadyFile,
                 WhatsAppReadyFileState.NoReadyFile,
                 WhatsAppReadyFileState.NoReadyFile,
                 WhatsAppReadyFileState.NoReadyFile,

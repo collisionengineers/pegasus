@@ -273,8 +273,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
             return WhatsAppReadyFileState.NoReadyFile;
         }
 
-        var mimeType = message.MimeType.Split(';')[0].Trim();
-        if (!StageWhatsAppMedia.AllowedTypes.Contains(mimeType, StringComparer.OrdinalIgnoreCase)
+        if (!StageWhatsAppMedia.AllowedTypes.Contains(message.MimeType, StringComparer.OrdinalIgnoreCase)
             || message.FileSize is > StageWhatsAppMedia.MaximumBytes)
         {
             return WhatsAppReadyFileState.NoReadyFile;
