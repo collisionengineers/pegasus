@@ -10,7 +10,6 @@ using Pegasus.Core.Intake.ThirdPartyReports;
 using Pegasus.Infrastructure.Intake;
 using Pegasus.IntegrationTests.DocumentExtraction;
 using SkiaSharp;
-using MimeKit;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
 
@@ -1398,23 +1397,23 @@ public sealed class StructuredIntakeSourceReaderTests
     [Fact]
     public void TheDisplayViewUsesARecordedLengthWithoutReadingThePartAgain()
     {
-        var message = new MimeMessage();
-        message.From.Add(MailboxAddress.Parse("sender@example.invalid"));
-        message.To.Add(MailboxAddress.Parse("intake@example.test"));
+        var message = new MimeKit.MimeMessage();
+        message.From.Add(MimeKit.MailboxAddress.Parse("sender@example.invalid"));
+        message.To.Add(MimeKit.MailboxAddress.Parse("intake@example.test"));
         message.Subject = "Oversized video";
         var content = new CountingStream();
-        var video = new MimePart("video", "mp4")
+        var video = new MimeKit.MimePart("video", "mp4")
         {
-            Content = new MimeContent(content),
-            ContentDisposition = new ContentDisposition(ContentDisposition.Attachment),
+            Content = new MimeKit.MimeContent(content),
+            ContentDisposition = new MimeKit.ContentDisposition(MimeKit.ContentDisposition.Attachment),
             FileName = "walkaround.mp4"
         };
         content.ResetReads();
-        message.Body = new Multipart("mixed") { new TextPart("plain") { Text = "Body" }, video };
+        message.Body = new MimeKit.Multipart("mixed") { new MimeKit.TextPart("plain") { Text = "Body" }, video };
 
         var display = LocalEmailDisplayReader.Read(
             message,
-            new Dictionary<MimeEntity, long> { [video] = 100_000_002 });
+            new Dictionary<MimeKit.MimeEntity, long> { [video] = 100_000_002 });
 
         var attachment = Assert.Single(display.Attachments!);
         Assert.Equal("walkaround.mp4", attachment.FileName);
