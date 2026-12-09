@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -418,6 +419,8 @@ public sealed class ContactDirectoryPersistenceTests
                 principalCaseB.CorrectedReceivedAtUtc = receivedAtUtc.AddDays(1);
                 var principalCaseA = Case(first, 2, "CASE-A", receivedAtUtc);
                 principalCaseA.CorrectedReceivedAtUtc = receivedAtUtc.AddDays(1);
+                var olderPrincipalCase = Case(first, 3, "CASE-000", receivedAtUtc);
+                olderPrincipalCase.CorrectedReceivedAtUtc = receivedAtUtc;
                 var repaired = Case(second, 1, "CASE-C", receivedAtUtc);
                 var claimSourceCase = Case(other, 1, "CASE-CLAIM", receivedAtUtc);
                 var directoryInspectionCase = Case(other, 2, "CASE-DIRECTORY", receivedAtUtc);
@@ -427,6 +430,7 @@ public sealed class ContactDirectoryPersistenceTests
                 context.Cases.AddRange(
                     principalCaseB,
                     principalCaseA,
+                    olderPrincipalCase,
                     repaired,
                     claimSourceCase,
                     directoryInspectionCase,
@@ -498,9 +502,8 @@ public sealed class ContactDirectoryPersistenceTests
             listedPrincipals.Select(item => item.OrganizationId));
         Assert.Equal([repairer.OrganizationId], listedRepairers.Select(item => item.OrganizationId));
         Assert.Equal(
-            [claimSource.OrganizationId, directoryInspection.OrganizationId, nonDirectoryInspection.OrganizationId]
-                .Order(),
-            listedClaimSources.Select(item => item.OrganizationId).Order());
+            [directoryInspection.OrganizationId, nonDirectoryInspection.OrganizationId, claimSource.OrganizationId],
+            listedClaimSources.Select(item => item.OrganizationId));
 
         var latest = Assert.Single(listedPrincipals, item => item.OrganizationId == firstPrincipal.OrganizationId);
         Assert.Equal(receivedAtUtc.AddDays(1), latest.LastCaseReceivedAtUtc);
@@ -511,10 +514,10 @@ public sealed class ContactDirectoryPersistenceTests
         Assert.Equal(receivedAtUtc, listedRepairer.LastCaseReceivedAtUtc);
         Assert.Equal("CASE-C", listedRepairer.LastCaseReference);
         Assert.Null(listedRepairer.PrincipalCode);
-        var noCaseClaimSource = Assert.Single(
+        var claimSourceRecord = Assert.Single(
             listedClaimSources, item => item.OrganizationId == claimSource.OrganizationId);
-        Assert.Null(noCaseClaimSource.LastCaseReceivedAtUtc);
-        Assert.Null(noCaseClaimSource.LastCaseReference);
+        Assert.Equal(receivedAtUtc.AddDays(1), claimSourceRecord.LastCaseReceivedAtUtc);
+        Assert.Equal("CASE-CLAIM", claimSourceRecord.LastCaseReference);
         var directoryCase = Assert.Single(
             listedClaimSources, item => item.OrganizationId == directoryInspection.OrganizationId);
         Assert.Equal(receivedAtUtc.AddDays(3), directoryCase.LastCaseReceivedAtUtc);
@@ -529,7 +532,6 @@ public sealed class ContactDirectoryPersistenceTests
         Assert.NotNull(detailedPrincipal);
         Assert.Equal((latest.LastCaseReceivedAtUtc, latest.LastCaseReference),
             (detailedPrincipal.LastCaseReceivedAtUtc, detailedPrincipal.LastCaseReference));
-
     }
 
     [Fact]
