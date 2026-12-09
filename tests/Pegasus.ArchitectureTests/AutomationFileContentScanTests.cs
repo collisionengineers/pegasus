@@ -232,6 +232,80 @@ public sealed class AutomationFileContentScanTests
         Assert.Contains("contentUrl:", Assert.IsType<TextContentBlock>(document.Blocks[0]).Text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task TextPdfChargesCompleteUtf8PagesAtExactFitAndOneByteShort()
+    {
+        var text = string.Concat(Enumerable.Repeat("£ café 🚗 ", 60));
+        var full = await DeliverAsync(new PageReader(new PdfPageText(1, text, NeedsOcr: false, Truncated: false)), 100_000);
+        Assert.True(full.ContentIncluded);
+        Assert.Null(full.Notice);
+        var exact = EncodedSize(full.Blocks);
+        var fits = await DeliverAsync(new PageReader(new PdfPageText(1, text, NeedsOcr: false, Truncated: false)), exact);
+        Assert.True(fits.ContentIncluded);
+        Assert.Equal(exact, EncodedSize(fits.Blocks));
+        Assert.Contains(fits.Blocks.OfType<TextContentBlock>(), block => block.Text.Contains(text, StringComparison.Ordinal));
+
+        var shortByOne = await DeliverAsync(new PageReader(new PdfPageText(1, text, NeedsOcr: false, Truncated: false)), exact - 1);
+        Assert.False(shortByOne.ContentIncluded);
+        Assert.Contains("contentUrl:", Assert.IsType<TextContentBlock>(Assert.Single(shortByOne.Blocks)).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AllTextPagesFitExactlyWithoutReservingAnUnusedNotice()
+    {
+        var first = new PdfPageText(1, new string('A', 80), NeedsOcr: false, Truncated: false);
+        var last = new PdfPageText(2, new string('B', 80), NeedsOcr: false, Truncated: false);
+        var unrestricted = await DeliverAsync(new PageReader(first, last), 100_000);
+        var exact = EncodedSize(unrestricted.Blocks);
+
+        var result = await DeliverAsync(new PageReader(first, last), exact);
+
+        Assert.True(result.ContentIncluded);
+        Assert.Null(result.Notice);
+        Assert.Equal(exact, EncodedSize(result.Blocks));
+        Assert.Collection(result.Blocks.OfType<TextContentBlock>(),
+            block => Assert.Contains("2 page(s)", block.Text, StringComparison.Ordinal),
+            block => Assert.Contains(first.Text, block.Text, StringComparison.Ordinal),
+            block => Assert.Contains(last.Text, block.Text, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TruncatedOnlyOrLastPageIsNeverPresentedAsComplete()
+    {
+        var only = await DeliverAsync(new PageReader(new PdfPageText(1, "partial", NeedsOcr: false, Truncated: true)), 100_000);
+        Assert.False(only.ContentIncluded);
+        Assert.DoesNotContain(only.Blocks.OfType<TextContentBlock>(), block => block.Text.Contains("partial", StringComparison.Ordinal));
+
+        var second = await DeliverAsync(new PageReader(
+            new PdfPageText(1, "first complete", NeedsOcr: false, Truncated: false),
+            new PdfPageText(2, "second partial", NeedsOcr: false, Truncated: true)), 100_000);
+        Assert.True(second.ContentIncluded);
+        Assert.Contains("fromPage=2", second.Notice, StringComparison.Ordinal);
+        Assert.DoesNotContain(second.Blocks.OfType<TextContentBlock>(), block => block.Text.Contains("second partial", StringComparison.Ordinal));
+        var resumed = await DeliverAsync(new PageReader(
+            new PdfPageText(1, "first complete", NeedsOcr: false, Truncated: false),
+            new PdfPageText(2, "second complete", NeedsOcr: false, Truncated: false)), 100_000, fromPage: 2);
+        Assert.Contains(resumed.Blocks.OfType<TextContentBlock>(), block => block.Text.Contains("second complete", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TextPageReservesTheOmittedScannedPagesNotice()
+    {
+        var first = new PdfPageText(1, new string('A', 400), NeedsOcr: false, Truncated: false);
+        var scan = new PdfPageText(2, string.Empty, NeedsOcr: true, Truncated: false);
+        var third = new PdfPageText(3, "third", NeedsOcr: false, Truncated: false);
+        var all = await DeliverAsync(new PageReader(first, scan, third), 100_000);
+        var header = Assert.IsType<TextContentBlock>(all.Blocks[0]).Text;
+        var page = Assert.IsType<TextContentBlock>(all.Blocks[1]).Text;
+        const string continuation = "Pages from 2 were not included; call again with fromPage=2. Fetch contentUrl with this bearer token.";
+        var limit = Encoding.UTF8.GetByteCount(header) + Encoding.UTF8.GetByteCount(page) + Encoding.UTF8.GetByteCount(continuation);
+        var bounded = await DeliverAsync(new PageReader(first, scan, third), limit);
+        Assert.True(bounded.ContentIncluded);
+        Assert.Equal(limit, EncodedSize(bounded.Blocks));
+        Assert.Contains("fromPage=2", bounded.Notice, StringComparison.Ordinal);
+        Assert.Empty(bounded.Blocks.OfType<ImageContentBlock>());
+    }
+
     private static Task<AutomationFileDelivery> DeliverAsync(
         PageReader reader,
         int inlineLimit,

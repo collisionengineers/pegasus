@@ -334,7 +334,7 @@ content is read. A download returns native MCP content:
 | File | Returned as |
 | --- | --- |
 | Image (not SVG) | One JPEG block, EXIF orientation applied, longest edge at most 1568 px, at the best quality that fits |
-| PDF (single `pegasus_document_download`) | Text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; text, headings, notices and the base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
+| PDF (single `pegasus_document_download`) | Complete text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; the summary, UTF-8 page text, headings, notices and base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
 | PDF (batch `pegasus_document_download_batch`) | Page text, one block per page, naming a page that needs OCR; the whole file fits or is withheld |
 | PDF (other single download tools) | Page text, one block per page, naming a page that needs OCR |
 | Word (.doc, .docx), single download only | Page text of the PDF rendering staff view; "call again" while it is being made |
@@ -344,10 +344,10 @@ content is read. A download returns native MCP content:
 - The budget, `maxInlineBytes`, is 100 KiB by default and 10 MiB at most,
   charged at the encoded size of what is sent.
 - `pegasus_document_download` takes optional `fromPage`, a 1-based page
-  number. Omit it to start at page 1. In scanned-page delivery, a later page
-  cut short by the budget is named in one line with the next page number to
-  pass and the `contentUrl` fallback; if no page from the requested range can
-  be included, the result is withheld with the `contentUrl` fallback.
+  number. Omit it to start at page 1. A page that cannot be returned complete within the budget is left out;
+  when earlier pages fit, the notice names the first omitted page to pass and
+  the `contentUrl` fallback. If no page from the requested range can be
+  included, the result is withheld with the `contentUrl` fallback.
   `fromPage` on a non-PDF, below 1, or beyond the PDF's page count is refused;
   the last refusal names that count. Batch downloads take no `fromPage` and
   keep their whole-file rule.
