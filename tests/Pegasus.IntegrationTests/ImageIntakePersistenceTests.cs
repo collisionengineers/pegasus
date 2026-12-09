@@ -1085,6 +1085,12 @@ public sealed class ImageIntakePersistenceTests
         }
         Assert.Equal(laterCase, Assert.Single(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(
             CancellationToken.None)).CaseId);
+        await using (var restoreContext = await contextFactory.CreateDbContextAsync())
+        {
+            await restoreContext.CaseWorkflows.Where(item => item.CaseId == laterCase)
+                .ExecuteUpdateAsync(update => update.SetProperty(
+                    item => item.State, nameof(CaseLifecycleState.Review)));
+        }
 
         // A note moves no version: the pairing still needs attention.
         await services.GetRequiredService<IAddCaseNote>().ExecuteAsync(
