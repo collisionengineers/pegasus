@@ -724,7 +724,11 @@ public sealed class EfIntakeWorkStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var changed = await context.IntakeWorkItems
             .Where(item => item.StagedReceiptId == stagedReceiptId
-                && item.State != "completed" && item.State != "failed")
+                && item.State != "completed"
+                && item.State != "failed"
+                && (item.State != "retry_scheduled"
+                    || item.FailureCode == null
+                    || item.FailureCode != "holding_folder_missing"))
             .ExecuteUpdateAsync(update => update
                 .SetProperty(item => item.State, ToCode(IntakeWorkState.Failed))
                 .SetProperty(item => item.DueAtUtc, failedAtUtc)

@@ -829,6 +829,67 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     [Theory]
+    [InlineData("processing", "intake_processing_failure", false)]
+    [InlineData("retry_scheduled", "intake_processing_failure", false)]
+    [InlineData("retry_scheduled", null, false)]
+    [InlineData("completed", null, true)]
+    public async Task PoisonSettlementPreservesTerminalAndSettlesOrdinaryWork(
+        string state, string? failureCode, bool completed)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var received = await ReceiveUnmatchedMailAsync(services);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var originalDue = now.AddHours(1);
+        var firstPoison = now.AddMinutes(2);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(item => item.State, state)
+                    .SetProperty(item => item.FailureCode, failureCode)
+                    .SetProperty(item => item.AttemptCount, 3)
+                    .SetProperty(item => item.DueAtUtc, originalDue)
+                    .SetProperty(item => item.LeaseToken, "fixture-lease")
+                    .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)now.AddHours(2)));
+        }
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var scoped = scope.ServiceProvider;
+            var store = scoped.GetRequiredService<IIntakeWorkStore>();
+            foreach (var time in new[] { firstPoison, firstPoison.AddHours(1) })
+            {
+                var clock = new FixedTestClock(time);
+                var poison = new UnifiedWorkPoisonFunction(
+                    new ReconcilePoisonedQueueWork(new ReconcilePoisonedIntakeWork(store, clock), null!), null!, clock);
+                await poison.RunAsync(UnifiedWorkQueueMessage.Format(UnifiedWorkQueueKind.Intake, received.StagedReceiptId), default);
+            }
+        }
+        await using var verify = await factory.Database.CreateContextAsync();
+        var work = await verify.IntakeWorkItems.AsNoTracking().SingleAsync(item => item.StagedReceiptId == received.StagedReceiptId);
+        Assert.Equal(completed ? "completed" : "failed", work.State);
+        Assert.Equal(completed ? failureCode : "queue_poisoned", work.FailureCode);
+        Assert.Equal(completed ? originalDue : firstPoison, work.DueAtUtc);
+        Assert.Equal(3, work.AttemptCount);
+        Assert.Equal(completed ? "fixture-lease" : null, work.LeaseToken);
+        Assert.Equal(completed ? now.AddHours(2) : null, work.LeaseExpiresAtUtc);
+    }
+
+    [Fact]
+    public async Task PoisonSettlementOfAnUnknownReceiptKeepsItsExistingFailure()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var clock = services.GetRequiredService<TimeProvider>();
+        var poison = new UnifiedWorkPoisonFunction(new ReconcilePoisonedQueueWork(
+            new ReconcilePoisonedIntakeWork(services.GetRequiredService<IIntakeWorkStore>(), clock), null!), null!, clock);
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() => poison.RunAsync(
+            UnifiedWorkQueueMessage.Format(UnifiedWorkQueueKind.Intake, Guid.NewGuid()), default));
+        Assert.Equal("The poisoned intake work message does not identify a staged receipt.", exception.Message);
+    }
+
+    [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
@@ -923,20 +984,40 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.Equal(callsBeforeLink + (connector ? 1 : 2), enqueuer.Calls);
 
         await using var poisonCheck = await factory.Database.CreateContextAsync();
+        var beforePoisonWork = await poisonCheck.IntakeWorkItems.AsNoTracking()
+            .Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+            .Select(item => new { item.State, item.FailureCode, item.DueAtUtc, item.AttemptCount,
+                item.LeaseToken, item.LeaseExpiresAtUtc, item.ProcessedReceiptId, item.CompletedAtUtc }).SingleAsync();
+        var beforePoisonEvaluations = await poisonCheck.IntakeEvaluations.AsNoTracking()
+            .Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId).OrderBy(item => item.Revision)
+            .Select(item => new { item.Id, item.ProcessedReceiptId, item.Revision, item.EvaluatedAtUtc }).ToArrayAsync();
         var beforePoisonHistory = await poisonCheck.IntakeMutationHistory.AsNoTracking()
             .Where(item => item.IntakeReceiptId == receiptId).OrderBy(item => item.OperationKey)
             .Select(item => new { item.OperationKey, item.EventType, item.Reason, item.AfterJson }).ToArrayAsync();
         await using (var scope = services.CreateAsyncScope())
         {
             var scoped = scope.ServiceProvider;
-            var clock = scoped.GetRequiredService<TimeProvider>();
-            var poison = new UnifiedWorkPoisonFunction(
-                new ReconcilePoisonedQueueWork(new ReconcilePoisonedIntakeWork(
-                    scoped.GetRequiredService<IIntakeWorkStore>(), clock), null!), null!, clock);
-            await poison.RunAsync(
-                UnifiedWorkQueueMessage.Format(UnifiedWorkQueueKind.Intake, mailbox.Received.StagedReceiptId), default);
+            var now = scoped.GetRequiredService<TimeProvider>().GetUtcNow();
+            for (var minute = 1; minute <= 2; minute++)
+            {
+                var clock = new FixedTestClock(now.AddMinutes(minute));
+                var poison = new UnifiedWorkPoisonFunction(
+                    new ReconcilePoisonedQueueWork(new ReconcilePoisonedIntakeWork(
+                        scoped.GetRequiredService<IIntakeWorkStore>(), clock), null!), null!, clock);
+                await poison.RunAsync(
+                    UnifiedWorkQueueMessage.Format(UnifiedWorkQueueKind.Intake, mailbox.Received.StagedReceiptId), default);
+            }
         }
         Assert.Equal(before, await WorkAsync(factory, mailbox.Received.StagedReceiptId));
+        var afterPoisonWork = await poisonCheck.IntakeWorkItems.AsNoTracking()
+            .Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+            .Select(item => new { item.State, item.FailureCode, item.DueAtUtc, item.AttemptCount,
+                item.LeaseToken, item.LeaseExpiresAtUtc, item.ProcessedReceiptId, item.CompletedAtUtc }).SingleAsync();
+        var afterPoisonEvaluations = await poisonCheck.IntakeEvaluations.AsNoTracking()
+            .Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId).OrderBy(item => item.Revision)
+            .Select(item => new { item.Id, item.ProcessedReceiptId, item.Revision, item.EvaluatedAtUtc }).ToArrayAsync();
+        Assert.Equal(beforePoisonWork, afterPoisonWork);
+        Assert.Equal(beforePoisonEvaluations, afterPoisonEvaluations);
         var afterPoisonHistory = await poisonCheck.IntakeMutationHistory.AsNoTracking()
             .Where(item => item.IntakeReceiptId == receiptId).OrderBy(item => item.OperationKey)
             .Select(item => new { item.OperationKey, item.EventType, item.Reason, item.AfterJson }).ToArrayAsync();
