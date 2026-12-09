@@ -1086,6 +1086,19 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile, command.preparation);", script, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ImageRedrawKeepsFocusOnlyFromTheReplacedGridAndDoesNotScrollForReportSelection()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var redraw = FunctionBody(script, "    function redrawImageTile(parsed, id, focusInReport) {", "    ");
+        Assert.Contains("var hadGridFocus = grid.contains(document.activeElement);", redraw, StringComparison.Ordinal);
+        Assert.Contains("if (target && hadGridFocus)", redraw, StringComparison.Ordinal);
+        Assert.Contains("if (focusInReport) { target.focus({ preventScroll: true }); }", redraw, StringComparison.Ordinal);
+        Assert.True(redraw.IndexOf("grid.contains(document.activeElement)", StringComparison.Ordinal)
+            < redraw.IndexOf("grid.replaceWith(nextGrid)", StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// Answered estimate line ids must be applied to the rows that were
     /// actually posted (not by current DOM index), and any row in the grid that

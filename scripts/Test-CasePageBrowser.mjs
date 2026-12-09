@@ -55,6 +55,10 @@ function fixture() {
     h2{margin:0;height:30px}.cell{height:40px}.cell--top{margin-top:30px}.cell--deep{margin-top:800px}
     [data-case-aside]{position:fixed;right:0;top:120px;width:180px;max-height:300px;overflow-y:auto}[hidden]{display:none}
     .report-not-ready>.panel-body{max-height:100px;overflow-y:auto}.tall{height:400px}
+    body.images-long #section-files{height:auto;min-height:1600px;overflow:visible}
+    body.images-long [data-image-grid]{display:grid;grid-template-columns:repeat(4,200px)}
+    body.images-long [data-image-tile]{height:160px;box-sizing:border-box;border:1px solid #999}
+    body.images-long [data-case-viewer]{position:fixed;inset:0;background:white;z-index:5}
     </style></head><body>
     <script>
     var params = new URLSearchParams(location.search);
@@ -80,12 +84,19 @@ function fixture() {
         lineSeq: 3, identities: '', prep: { version: 1, rotation: 0, inReport: params.get('images') === 'report', order: 1 }, others: [],
         // The Cazana card's figures and the calculation the Case records (selection.Opening).
         cazana: { retail: '', trade: '' }, opening: 'calc-1' };
+    var manyImages = params.get('images') === 'many';
+    if (manyImages) { document.body.classList.add('images-long'); state.prep.inReport = true; }
     // The Case's images by occurrence: occ1 is the one above (state.prep); ?images=report draws two more, so
     // the three stand in the report at places 1, 2 and 3, each at preparation version 1.
     state.images = { occ1: state.prep };
     if (params.get('images') === 'report') {
         state.images.occ2 = { version: 1, rotation: 0, inReport: true, order: 2 };
         state.images.occ3 = { version: 1, rotation: 0, inReport: true, order: 3 };
+    }
+    if (manyImages) {
+        for (var n = 2; n <= 24; n++) {
+            state.images['occ' + n] = { version: 1, rotation: 0, inReport: true, order: n };
+        }
     }
     // What Get valuation and the calculation's preview answer: Cazana cannot value the vehicle or gives
     // figures; the preview cannot be reached, or Core works the calculation out unless it cannot
@@ -141,7 +152,9 @@ function fixture() {
         if (key === 'settlement') { inside = '<a id="to-valuation" href="/case?section=valuation" data-section-jump="valuation">Valuation</a>'; }
         if (key === 'estimate' && editing) { inside = estimate(); }
         if (key === 'notes' && pinning) { inside = noteRows(); }
-        if (key === 'files' && editing) { inside = imageTile(); }
+        if (key === 'files' && editing) {
+            inside = (manyImages ? '<span data-image-report-count>' + Object.keys(state.images).filter(function (id) { return state.images[id].inReport; }).length + '</span>' : '') + imageTile();
+        }
         if (key === 'report' && editing) {
             var blocks = {
                 nature: function (slot) { return wordingRow(slot, 'nature', 'Nature of Incident', state.heading, 'Composed.', state.wording); },
@@ -294,11 +307,19 @@ function fixture() {
         var ids = Object.keys(state.images);
         var inReport = ids.filter(function (id) { return state.images[id].inReport; })
             .sort(function (x, y) { return state.images[x].order - state.images[y].order; });
-        return '<div data-image-grid>' + inReport.concat(ids.filter(function (id) { return inReport.indexOf(id) < 0; })).map(function (id) {
+        return '<div data-image-grid data-evidence-set>' + inReport.concat(ids.filter(function (id) { return inReport.indexOf(id) < 0; })).map(function (id) {
             var image = state.images[id];
             return '<div data-image-tile="' + id + '" data-preparation-card data-preparation-occurrence="' + id + '" data-preparation-version="' + image.version + '"'
                 + ' data-preparation-rotation="' + image.rotation + '" data-preparation-in-report="' + (image.inReport ? 'true' : 'false') + '"'
                 + (image.inReport ? ' data-preparation-order="' + image.order + '"' : '') + '>'
+                + (manyImages ? '<a href="data:image/png;base64,iVBORw0KGgo=" data-evidence-item data-evidence-preparation-occurrence="' + id
+                    + '" data-media-type="image/png" data-file-name="Image ' + id + '">View</a>' : '')
+                + (manyImages ? '<form method="post" action="/case?handler=SetImageInReport" data-image-in-report-form="' + id + '" data-document-action>'
+                + '<input type="hidden" name="__RequestVerificationToken" value="token"><input type="hidden" name="id" value="case">'
+                + '<input type="hidden" name="occurrenceId" value="' + id + '"><input type="hidden" name="inReport" value="' + !image.inReport + '">'
+                + '<input type="hidden" name="expectedVersion" value="' + state.version + '"><input type="hidden" name="operationKey" value="report-' + id + '-' + state.version + '">'
+                + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '"><input type="hidden" name="view" value="inspection">'
+                + '<button type="submit" id="report-' + id + '" data-image-in-report aria-pressed="' + image.inReport + '">In report</button></form>' : '')
                 + '<button type="button" data-preparation-rotate="90">Rotate</button>'
                 + '<input type="number" id="image-order-' + id + '" data-preparation-order value="' + (image.inReport ? image.order : '') + '">'
                 + '<form method="post" action="/case?handler=TagImage" data-document-action>'
@@ -311,6 +332,20 @@ function fixture() {
                     + '</div></details>')
                 + '</div>';
         }).join('') + '</div>';
+    }
+    // The viewer's real hooks: its checkbox reaches the tile's form through production JavaScript.
+    function viewerFixture() {
+        if (!manyImages) { return ''; }
+        return '<div data-case-viewer hidden tabindex="-1"><span data-viewer-name></span><span data-viewer-tag></span><span data-viewer-position></span>'
+            + '<div data-viewer-view-tools><button data-viewer-rotate>Rotate</button><button data-viewer-zoom><span data-viewer-zoom-label>Zoom</span></button>'
+            + '<button data-viewer-crop>Crop</button><a data-viewer-download><span data-viewer-download-label>Download</span></a>'
+            + '<label data-viewer-in-report-wrap><input id="viewer-report" type="checkbox" data-viewer-in-report>In report</label></div>'
+            + '<div data-viewer-crop-tools><span data-viewer-crop-status></span><select data-viewer-aspect><option value="free">Free</option></select>'
+            + '<button data-viewer-crop-rotate="90">Rotate</button><button data-viewer-crop-full>Full</button><button data-viewer-crop-reset>Reset</button>'
+            + '<button data-viewer-crop-save>Save</button><button data-viewer-crop-cancel>Cancel</button></div>'
+            + '<button data-viewer-close>Close</button><button data-viewer-prev>Previous</button><button data-viewer-next>Next</button>'
+            + '<div data-viewer-stage><img data-viewer-image><iframe data-viewer-document></iframe><video data-viewer-video></video></div>'
+            + '<div data-viewer-strip></div></div>';
     }
     function placeholder(key) {
         return '<section class="record-section panel section-placeholder"' + attributes(key) + ' data-lazy="' + key + '"></section>';
@@ -347,7 +382,7 @@ function fixture() {
                 return '<a href="/case?section=' + key + '" data-section-link="' + key + '" aria-current="' + (key === current ? 'true' : 'false') + '">' + key + '</a>';
             }).join(' ') + '</nav></div>'
             + '<div id="case-main">' + order.map(function (key) { return deferred(key) ? placeholder(key) : body(key); }).join('') + '</div>'
-            + aside() + '</article><div data-case-viewer-host></div><div data-case-dialogs>' + caseDialogs() + '</div><div class="toast-region" data-toast-region></div>';
+            + aside() + '</article><div data-case-viewer-host>' + viewerFixture() + '</div><div data-case-dialogs>' + caseDialogs() + '</div><div class="toast-region" data-toast-region></div>';
     }
     // What the server answers a commit with (_CaseCommitResult): the wrapper that confirms it,
     // the swap roots, the Save form and the Repair Spec's line identities the next commit carries
@@ -481,6 +516,18 @@ function fixture() {
                 text = answer(commit, null, rotation !== null, writtenEstimate);
             }
             answered = location.origin + '/case?handler=Save';
+        } else if (url.indexOf('handler=SetImageInReport') >= 0) {
+            key = 'in-report';
+            var occurrence = options.body.get('occurrenceId');
+            var selected = state.images[occurrence];
+            entry.report = { method: options.method, id: occurrence, inReport: options.body.get('inReport'),
+                lease: options.body.get('editLeaseToken'), version: options.body.get('expectedVersion'),
+                operationKey: options.body.get('operationKey'), view: options.body.get('view') };
+            selected.inReport = options.body.get('inReport') === 'true';
+            selected.order = selected.inReport ? Object.keys(state.images).length : null;
+            selected.version++;
+            state.version++; state.lease = 'lease-' + state.version;
+            text = page();
         } else if (url.indexOf('handler=TagImage') >= 0) {
             // An Overview or Close-up tag moves the Case's version and not the image's preparation version
             // (EfDocumentCustodyStore tags), and may change the places the grid prints (tagPlaces: id to
@@ -1091,6 +1138,66 @@ try {
         boxes: ['occ1', 'occ2', 'occ3'].map(function (id) { return document.getElementById('image-order-' + id).value; }).join(','),
         hidden: document.querySelectorAll('[data-preparation-hidden]').length })`;
     const moveImage = value => `(function () { var box = document.getElementById('image-order-occ1'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`;
+
+    await scenario('Removing three report images keeps the neighbouring tiles and reading position (2598)', async seen => {
+        await open('editing=1&section=files&images=many');
+        await evaluate("drag(document.querySelector('[data-image-grid]').getBoundingClientRect().top + window.scrollY - 125)");
+        await settled();
+        seen.before = await evaluate(`({ y: window.scrollY, neighbour: document.querySelector('[data-image-tile="occ8"]').getBoundingClientRect().top })`);
+        seen.removals = [];
+        for (const id of ['occ1', 'occ2', 'occ3']) {
+            await evaluate("holding.page = true; activate('#report-" + id + "')");
+            await waitFor("(held.page || []).length === 1");
+            const response = await evaluate(`({ y: window.scrollY, neighbour: document.querySelector('[data-image-tile="occ8"]').getBoundingClientRect().top,
+                focus: document.activeElement.id, first: document.querySelector('[data-image-grid] [data-image-tile]').getAttribute('data-image-tile'),
+                membership: document.querySelector('#report-${id}').getAttribute('aria-pressed'),
+                count: Number(document.querySelector('[data-image-report-count]').textContent),
+                posted: trace.filter(function (item) { return item.report; }).map(function (item) { return item.report; }) })`);
+            assert.equal(response.membership, 'false');
+            assert.equal(response.count, 23 - seen.removals.length);
+            assert.equal(response.focus, 'report-' + id, 'Focus remains on the acted-on tile without moving the viewport');
+            assert.equal(response.posted.length, seen.removals.length + 1);
+            assert.equal(response.posted.at(-1).method, 'POST');
+            assert.equal(response.posted.at(-1).id, id);
+            assert.equal(response.posted.at(-1).inReport, 'false');
+            assert.equal(response.posted.at(-1).lease, 'lease-' + (seen.removals.length + 1));
+            assert.equal(response.posted.at(-1).version, String(seen.removals.length + 1));
+            assert.ok(response.posted.at(-1).operationKey);
+            assert.equal(response.posted.at(-1).view, 'inspection');
+            assert.equal(response.first, 'occ' + (seen.removals.length + 2));
+            assert.ok(Math.abs(response.y - seen.before.y) <= 2, 'The response keeps the viewport position');
+            assert.ok(response.neighbour >= 96 && response.neighbour < 800, 'A neighbouring image remains visible');
+            await evaluate("release('page')");
+            await settled();
+            const after = await evaluate('window.scrollY');
+            assert.ok(Math.abs(after - seen.before.y) <= 2, 'Catch-up keeps the viewport position');
+            seen.removals.push({ response, after });
+        }
+        return seen;
+    });
+
+    await scenario('An image reply leaves the viewer or a control reached during the request in focus (2598)', async seen => {
+        await open('editing=1&section=files&images=many');
+        await evaluate("press('[data-image-tile=\"occ1\"] [data-evidence-item]'); activate('#viewer-report')");
+        await waitFor("trace.some(function (item) { return item.report && item.report.id === 'occ1'; })");
+        await waitFor("document.querySelector('#report-occ1').getAttribute('aria-pressed') === 'false'");
+        await settled();
+        seen.viewer = await evaluate("({ focus: document.activeElement.id, open: !document.querySelector('[data-case-viewer]').hidden, posted: trace.filter(function (item) { return item.report; }).length })");
+        assert.equal(seen.viewer.focus, 'viewer-report');
+        assert.equal(seen.viewer.open, true);
+        assert.equal(seen.viewer.posted, 1);
+
+        await open('editing=1&section=files&images=many');
+        await evaluate("drag(document.querySelector('[data-image-grid]').getBoundingClientRect().top + window.scrollY - 125); holding['in-report'] = true; activate('#report-occ1')");
+        await waitFor("(held['in-report'] || []).length === 1");
+        await evaluate("document.getElementById('reference').focus({ preventScroll: true }); drag(window.scrollY + 100); window.positionWhileWaiting = window.scrollY; release('in-report')");
+        await waitFor("document.querySelector('#report-occ1').getAttribute('aria-pressed') === 'false'");
+        await settled();
+        seen.moved = await evaluate("({ focus: document.activeElement.id, y: window.scrollY, expected: window.positionWhileWaiting })");
+        assert.equal(seen.moved.focus, 'reference', 'The reply does not take focus from another live control');
+        assert.ok(Math.abs(seen.moved.y - seen.moved.expected) <= 2, 'The reply keeps the position reached while waiting');
+        return seen;
+    });
 
     await scenario('A newer image order survives the answer to an earlier one, and each post carries the version returned (2543)', async seen => {
         await open('editing=1&section=files&images=report');
