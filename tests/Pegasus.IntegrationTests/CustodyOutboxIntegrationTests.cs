@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
@@ -234,7 +235,9 @@ public sealed class CustodyOutboxIntegrationTests
         var dispatch = Assert.IsType<IntakeWorkItem>(await workStore.ClaimDispatchAsync(
             received.StagedReceiptId, now, TimeSpan.FromMinutes(1), CancellationToken.None));
         await workStore.MarkDispatchedAsync(dispatch.Id, dispatch.LeaseToken!, now, CancellationToken.None);
-        var handover = new FailFirstHoldingHandover(services.GetRequiredService<ICaseArtifactCustody>());
+        var box = new CaseArtifactCustodyRecoveryTests.HoldingBox { LoseFirstUploadReply = true };
+        var handover = CaseArtifactCustodyRecoveryTests.HoldingCustody(
+            services, box, quarantineArtifactStore: services.GetRequiredService<IIntakeQuarantineArtifactStore>());
         var retention = new RetainIncomingArtifact(
             handover, services.GetRequiredService<IIncomingArtifactRetentionStore>());
         var processing = ActivatorUtilities.CreateInstance<ProcessIntake>(services, retention);
@@ -250,7 +253,11 @@ public sealed class CustodyOutboxIntegrationTests
         var original = Assert.IsType<IntakeReceipt>(await receipts.FindBySourceIdentityAsync(
             source.Source.SourceIdentity, CancellationToken.None));
         Assert.Contains(original.AssetRecords, asset => asset.CustodyState == IncomingArtifactCustodyState.Unknown);
-        var originalIds = original.AssetRecords.Select(asset => asset.Id).Order().ToArray();
+        var originalKeys = original.AssetRecords.Select(asset =>
+            (asset.Id, asset.StorageKey, asset.ContentHash, Operation: IncomingArtifactOperationKey.ForIntake(original.Id, asset.Id)))
+            .OrderBy(asset => asset.Id).ToArray();
+        var lostName = Assert.IsType<string>(box.LostUploadName);
+        Assert.Single(box.StoredNames, name => name == lostName);
 
         var retryAt = now.AddMinutes(1);
         dispatch = Assert.IsType<IntakeWorkItem>(await workStore.ClaimDispatchAsync(
@@ -260,7 +267,14 @@ public sealed class CustodyOutboxIntegrationTests
         Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
             await processor.ExecuteAsync(received.StagedReceiptId));
         var repaired = Assert.IsType<IntakeReceipt>(await receipts.GetAsync(original.Id, CancellationToken.None));
-        Assert.Equal(originalIds, repaired.AssetRecords.Select(asset => asset.Id).Order());
+        Assert.Equal(originalKeys, repaired.AssetRecords.Select(asset =>
+            (asset.Id, asset.StorageKey, asset.ContentHash, Operation: IncomingArtifactOperationKey.ForIntake(repaired.Id, asset.Id)))
+            .OrderBy(asset => asset.Id).ToArray());
+        Assert.Single(box.StoredNames, name => name == lostName);
+        Assert.Contains(box.Requests, request => request ==
+            $"GET /2.0/folders/{CaseArtifactCustodyRecoveryTests.HoldingBox.HoldingFolderId}/items");
+        Assert.Contains(box.Requests, request => request.StartsWith("GET /2.0/files/", StringComparison.Ordinal)
+            && request.EndsWith("/content", StringComparison.Ordinal));
         Assert.All(repaired.AssetRecords, asset => Assert.Equal(IncomingArtifactCustodyState.Confirmed, asset.CustodyState));
         Assert.Equal(1L, await (await factory.DatabaseAsync).ScalarAsync<long>("SELECT COUNT(*) FROM IntakeReceipts"));
         Assert.Equal(1L, await (await factory.DatabaseAsync).ScalarAsync<long>("SELECT COUNT(*) FROM IntakeEvaluations"));
@@ -289,10 +303,9 @@ public sealed class CustodyOutboxIntegrationTests
         var dispatch = Assert.IsType<IntakeWorkItem>(await workStore.ClaimDispatchAsync(
             received.StagedReceiptId, now, TimeSpan.FromMinutes(1), CancellationToken.None));
         await workStore.MarkDispatchedAsync(dispatch.Id, dispatch.LeaseToken!, now, CancellationToken.None);
-        var handover = new SwitchableHoldingFolderCustody(services.GetRequiredService<ICaseArtifactCustody>())
-        {
-            IsMissing = true
-        };
+        var box = new CaseArtifactCustodyRecoveryTests.HoldingBox { FolderMissing = true, BrokenMissingBody = true };
+        var handover = CaseArtifactCustodyRecoveryTests.HoldingCustody(
+            services, box, quarantineArtifactStore: services.GetRequiredService<IIntakeQuarantineArtifactStore>());
         var retention = new RetainIncomingArtifact(
             handover, services.GetRequiredService<IIncomingArtifactRetentionStore>());
         var artifactStore = new FailOneArtifactReadStore(services.GetRequiredService<IIntakeArtifactStore>());
@@ -325,13 +338,16 @@ public sealed class CustodyOutboxIntegrationTests
             .FindBySourceIdentityAsync(source.Source.SourceIdentity, CancellationToken.None));
         Assert.Contains(receipt.AssetRecords, asset => asset.CustodyState == IncomingArtifactCustodyState.Unknown);
         Assert.Equal(1, artifactStore.ReadFailures);
-        Assert.True(handover.HoldingCalls > 0);
+        Assert.Equal(1, box.Requests.Count(request => request ==
+            $"GET /2.0/folders/{CaseArtifactCustodyRecoveryTests.HoldingBox.HoldingFolderId}"));
+        Assert.Equal(0, box.UploadCount);
+        Assert.Equal(0, box.BrokenBodyReads);
 
         var originalKeys = receipt.AssetRecords
-            .Select(asset => (asset.Id, asset.StorageKey, asset.ContentHash))
+            .Select(asset => (asset.Id, asset.StorageKey, asset.ContentHash, Operation: IncomingArtifactOperationKey.ForIntake(receipt.Id, asset.Id)))
             .OrderBy(key => key.Id)
             .ToArray();
-        handover.IsMissing = false;
+        box.FolderMissing = false;
         var recoveryDispatch = new DispatchPendingIntakeWork(
             workStore,
             services.GetRequiredService<IIntakeWorkEnqueuer>(),
@@ -339,13 +355,14 @@ public sealed class CustodyOutboxIntegrationTests
             () => handover);
 
         Assert.Equal(1, await recoveryDispatch.ExecuteAsync(10, CancellationToken.None));
-        Assert.Equal(1, handover.ProofCalls);
+        Assert.Equal(2, box.Requests.Count(request => request ==
+            $"GET /2.0/folders/{CaseArtifactCustodyRecoveryTests.HoldingBox.HoldingFolderId}"));
         Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
             await processor.ExecuteAsync(received.StagedReceiptId));
         var recovered = Assert.IsType<IntakeReceipt>(await services.GetRequiredService<IIntakeReceiptQueries>()
             .GetAsync(receipt.Id, CancellationToken.None));
         Assert.Equal(originalKeys, recovered.AssetRecords
-            .Select(asset => (asset.Id, asset.StorageKey, asset.ContentHash))
+            .Select(asset => (asset.Id, asset.StorageKey, asset.ContentHash, Operation: IncomingArtifactOperationKey.ForIntake(receipt.Id, asset.Id)))
             .OrderBy(key => key.Id)
             .ToArray());
         Assert.All(recovered.AssetRecords, asset =>
@@ -355,7 +372,8 @@ public sealed class CustodyOutboxIntegrationTests
     [Fact]
     public async Task ReevaluatingAStillMissingHoldingFolderParksAgainWithoutChargingOrChangingKeys()
     {
-        using var factory = new IntakeWebApplicationFactory();
+        var gate = new WorkUpdateGate();
+        using var factory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: gate);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var source = CreatePreCaseReevaluationSource();
@@ -385,22 +403,39 @@ public sealed class CustodyOutboxIntegrationTests
             .OrderBy(key => key.Id)
             .ToArray();
 
-        await services.GetRequiredService<IReevaluateIntake>().ExecuteAsync(
-            new(
-                before.Id,
-                before.Version,
-                ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]),
-                $"reevaluate-while-holding-missing:{Guid.NewGuid():N}",
-                "Re-evaluate the retained source under the current policy."),
-            CancellationToken.None);
-
-        var reevaluationScheduled = Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(
-            services, received.StagedReceiptId));
+        gate.Arm();
+        var resume = workStore.ResumeHoldingFolderWaitsAsync(10, now.AddDays(1), CancellationToken.None);
+        IntakeWorkItem reevaluationScheduled;
+        try
+        {
+            await gate.BeforeUpdate.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await using var reevaluationScope = factory.Services.CreateAsyncScope();
+            await reevaluationScope.ServiceProvider.GetRequiredService<IReevaluateIntake>().ExecuteAsync(
+                new(
+                    before.Id,
+                    before.Version,
+                    ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]),
+                    $"reevaluate-while-holding-missing:{Guid.NewGuid():N}",
+                    "Re-evaluate the retained source under the current policy."),
+                CancellationToken.None);
+            reevaluationScheduled = Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(
+                reevaluationScope.ServiceProvider, received.StagedReceiptId));
+        }
+        finally
+        {
+            gate.Release.TrySetResult();
+        }
+        Assert.Equal(0, await resume);
         Assert.Equal(IntakeWorkState.Pending, reevaluationScheduled.State);
         Assert.Null(reevaluationScheduled.FailureCode);
+        var afterResume = Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(
+            services, received.StagedReceiptId));
+        Assert.Equal(reevaluationScheduled.State, afterResume.State);
+        Assert.Equal(reevaluationScheduled.FailureCode, afterResume.FailureCode);
+        Assert.Equal(reevaluationScheduled.DueAtUtc, afterResume.DueAtUtc);
+        Assert.Equal(reevaluationScheduled.AttemptCount, afterResume.AttemptCount);
+        Assert.Equal(reevaluationScheduled.ProcessedReceiptId, afterResume.ProcessedReceiptId);
         Assert.False(await workStore.HasHoldingFolderWaitsAsync(CancellationToken.None));
-        Assert.Equal(0, await workStore.ResumeHoldingFolderWaitsAsync(
-            10, services.GetRequiredService<TimeProvider>().GetUtcNow(), CancellationToken.None));
 
         now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         dispatch = Assert.IsType<IntakeWorkItem>(await workStore.ClaimDispatchAsync(
@@ -427,7 +462,8 @@ public sealed class CustodyOutboxIntegrationTests
     [Fact]
     public async Task PoisonDeliveryAndMissingFolderSettlementSerializeOnTheWorkRow()
     {
-        using var factory = new IntakeWebApplicationFactory();
+        var gate = new WorkUpdateGate();
+        using var factory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: gate);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var source = CreatePreCaseReevaluationSource();
@@ -438,43 +474,75 @@ public sealed class CustodyOutboxIntegrationTests
         var dispatch = Assert.IsType<IntakeWorkItem>(await store.ClaimDispatchAsync(
             received.StagedReceiptId, now, TimeSpan.FromMinutes(1), CancellationToken.None));
         await store.MarkDispatchedAsync(dispatch.Id, dispatch.LeaseToken!, now, CancellationToken.None);
+        var handover = new SwitchableHoldingFolderCustody(services.GetRequiredService<ICaseArtifactCustody>())
+        {
+            IsMissing = true
+        };
+        var retention = new RetainIncomingArtifact(handover, services.GetRequiredService<IIncomingArtifactRetentionStore>());
+        var intake = ActivatorUtilities.CreateInstance<ProcessIntake>(services, retention);
+        var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(services, intake);
+        Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled,
+            await processor.ExecuteAsync(received.StagedReceiptId));
+        var firstPark = Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(services, received.StagedReceiptId));
+        var receipt = Assert.IsType<IntakeReceipt>(await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(firstPark.ProcessedReceiptId!.Value, CancellationToken.None));
+        await services.GetRequiredService<IReevaluateIntake>().ExecuteAsync(
+            new(receipt.Id, receipt.Version, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]),
+                $"poison-race-reevaluation:{Guid.NewGuid():N}", "Re-evaluate the retained source under the current policy."),
+            CancellationToken.None);
+        dispatch = Assert.IsType<IntakeWorkItem>(await store.ClaimDispatchAsync(
+            received.StagedReceiptId, now, TimeSpan.FromMinutes(1), CancellationToken.None));
+        await store.MarkDispatchedAsync(dispatch.Id, dispatch.LeaseToken!, now, CancellationToken.None);
         var claimed = await store.ClaimProcessingAsync(
             received.StagedReceiptId, now, TimeSpan.FromMinutes(1), CancellationToken.None);
         Assert.True(claimed.HasValue);
         var processing = claimed.Value.WorkItem;
+        await using var verify = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var evaluations = await verify.IntakeEvaluations.AsNoTracking()
+            .Where(item => item.StagedReceiptId == received.StagedReceiptId).Select(item => item.Id).ToArrayAsync();
+        Assert.NotEmpty(evaluations);
 
-        var park = store.ParkProcessingAsync(
-            processing.Id,
-            processing.LeaseToken!,
-            processing.ObservedLinkStamp,
-            now,
-            CancellationToken.None);
-        var poison = store.MarkPoisonedAsync(received.StagedReceiptId, now, CancellationToken.None);
+        gate.Arm();
+        var poison = store.MarkPoisonedAsync(received.StagedReceiptId, now.AddDays(2), CancellationToken.None);
         try
         {
-            await Task.WhenAll(park, poison);
+            await gate.BeforeUpdate.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await using var parkScope = factory.Services.CreateAsyncScope();
+            await parkScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>().ParkProcessingAsync(
+                processing.Id, processing.LeaseToken!, processing.ObservedLinkStamp, now, CancellationToken.None);
         }
-        catch (InvalidOperationException)
+        finally
         {
-            // If poison owns the row first, it clears the lease and the later
-            // park correctly observes that its processing lease was lost.
+            gate.Release.TrySetResult();
         }
-
-        var final = Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(
-            services, received.StagedReceiptId));
-        Assert.Null(final.LeaseToken);
-        Assert.Null(final.LeaseExpiresAtUtc);
-        if (final.State == IntakeWorkState.RetryScheduled)
-        {
-            Assert.Equal(HoldingFolderNotFoundException.FailureCode, final.FailureCode);
-            Assert.Equal(0, final.AttemptCount);
-        }
-        else
-        {
-            Assert.Equal(IntakeWorkState.Failed, final.State);
-            Assert.Equal("queue_poisoned", final.FailureCode);
-            Assert.Equal(1, final.AttemptCount);
-        }
+        await poison;
+        var parked = Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(services, received.StagedReceiptId));
+        Assert.Equal(IntakeWorkState.RetryScheduled, parked.State);
+        Assert.Equal(HoldingFolderNotFoundException.FailureCode, parked.FailureCode);
+        Assert.Equal(processing.AttemptCount - 1, parked.AttemptCount);
+        Assert.Null(parked.LeaseToken);
+        Assert.Null(parked.LeaseExpiresAtUtc);
+        Assert.Equal(receipt.Id, parked.ProcessedReceiptId);
+        await store.MarkPoisonedAsync(received.StagedReceiptId, now.AddDays(3), CancellationToken.None);
+        var duplicate = Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(services, received.StagedReceiptId));
+        Assert.Equal(parked.State, duplicate.State);
+        Assert.Equal(parked.FailureCode, duplicate.FailureCode);
+        Assert.Equal(parked.DueAtUtc, duplicate.DueAtUtc);
+        Assert.Equal(parked.AttemptCount, duplicate.AttemptCount);
+        Assert.Null(duplicate.LeaseToken);
+        Assert.Null(duplicate.LeaseExpiresAtUtc);
+        Assert.Equal(parked.ProcessedReceiptId, duplicate.ProcessedReceiptId);
+        Assert.Equal(evaluations, await verify.IntakeEvaluations.AsNoTracking()
+            .Where(item => item.StagedReceiptId == received.StagedReceiptId).Select(item => item.Id).ToArrayAsync());
+        var dispatcher = new DispatchPendingIntakeWork(store, services.GetRequiredService<IIntakeWorkEnqueuer>(),
+            services.GetRequiredService<TimeProvider>(), () => handover);
+        Assert.Equal(0, await dispatcher.ExecuteAsync(10, CancellationToken.None));
+        handover.IsMissing = false;
+        Assert.Equal(1, await dispatcher.ExecuteAsync(10, CancellationToken.None));
+        Assert.Equal(QueuedIntakeProcessingOutcome.Completed, await processor.ExecuteAsync(received.StagedReceiptId));
+        var completed = Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(services, received.StagedReceiptId));
+        Assert.Equal(IntakeWorkState.Completed, completed.State);
+        Assert.Equal(receipt.Id, completed.ProcessedReceiptId);
     }
 
     [Fact]
@@ -506,6 +574,30 @@ public sealed class CustodyOutboxIntegrationTests
         Assert.Equal(IntakeWorkState.Failed, final.State);
         Assert.Equal("earlier_failure", final.FailureCode);
         Assert.Equal(3, final.AttemptCount);
+    }
+
+    private sealed class WorkUpdateGate : DbCommandInterceptor
+    {
+        private int armed;
+        private int paused;
+        public TaskCompletionSource BeforeUpdate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Arm() => Volatile.Write(ref armed, 1);
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Volatile.Read(ref armed) == 1
+                && command.CommandText.Contains("UPDATE ", StringComparison.Ordinal)
+                && command.CommandText.Contains("[IntakeWorkItems]", StringComparison.Ordinal)
+                && Interlocked.Exchange(ref paused, 1) == 0)
+            {
+                BeforeUpdate.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+            return result;
+        }
     }
 
     private sealed class MissingHoldingFolderHandover(ICaseArtifactCustody inner) : ICaseArtifactCustody
@@ -608,22 +700,6 @@ public sealed class CustodyOutboxIntegrationTests
         public Task<ReadOnlyMemory<byte>?> ReadByHashAsync(
             string contentHash,
             CancellationToken cancellationToken) => inner.ReadByHashAsync(contentHash, cancellationToken);
-    }
-
-    private sealed class FailFirstHoldingHandover(ICaseArtifactCustody inner) : ICaseArtifactCustody
-    {
-        private bool failed;
-
-        public Task<CaseArtifactCustodyResult> RetainAsync(
-            CaseArtifactCustodyRequest request, CancellationToken cancellationToken)
-        {
-            if (!failed)
-            {
-                failed = true;
-                throw new IOException("Synthetic holding handover interruption.");
-            }
-            return inner.RetainAsync(request, cancellationToken);
-        }
     }
 
     /// <summary>

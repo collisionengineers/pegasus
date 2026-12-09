@@ -3535,6 +3535,9 @@ public sealed class CaseArtifactCustodyRecoveryTests
         private readonly ConcurrentDictionary<string, (string Name, byte[] Bytes)> files = [];
         private int uploadCount;
         public int UploadCount => Volatile.Read(ref uploadCount);
+        public bool LoseFirstUploadReply { get; set; }
+        public string? LostUploadName { get; private set; }
+        public string[] StoredNames => files.Values.Select(file => file.Name).ToArray();
         public ConcurrentQueue<string> Requests { get; } = new();
 
         /// <summary>How many uploads Box answers 429 before it takes one.</summary>
@@ -3678,7 +3681,22 @@ public sealed class CaseArtifactCustodyRecoveryTests
                         Content = new StringContent("{}", Encoding.UTF8, "application/json")
                     };
                 }
-                files[id] = (attributesJson.RootElement.GetProperty("name").GetString()!, uploaded);
+                var name = attributesJson.RootElement.GetProperty("name").GetString()!;
+                if (LoseFirstUploadReply && files.Values.Any(item => item.Name == name))
+                {
+                    return new(HttpStatusCode.Conflict)
+                    {
+                        Content = new StringContent(
+                            JsonSerializer.Serialize(new { type = "error", status = 409, code = "item_name_in_use" }),
+                            Encoding.UTF8, "application/json")
+                    };
+                }
+                files[id] = (name, uploaded);
+                if (LoseFirstUploadReply && uploadNumber == 1)
+                {
+                    LostUploadName = name;
+                    throw new HttpRequestException("Synthetic lost upload response.");
+                }
                 if (NameAlreadyInUse)
                 {
                     return new(HttpStatusCode.Conflict)

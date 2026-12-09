@@ -1214,6 +1214,8 @@ public sealed class GroupedImageIntakeConcurrencyTests
             Assert.False(await db.ImageIntakes.AnyAsync(item => item.SubmissionGroupId == thirdGroup));
         }
         var beforeWork = await GroupWorkAsync(factory, [firstGroup, secondGroup]);
+        Assert.Contains(await GroupWorkAsync(factory, [firstGroup]), item => item.State == "completed");
+        Assert.Contains(await GroupWorkAsync(factory, [secondGroup]), item => item.State == "completed");
         var originalKeys = await GroupAssetKeysAsync(factory, [firstGroup, secondGroup]);
         var box = new CaseArtifactCustodyRecoveryTests.HoldingBox { FolderMissing = true };
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -1269,6 +1271,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             Assert.Equal(2, items.Count);
             var confirmed = await GroupConfirmedFilesAsync(factory, [firstGroup, secondGroup]);
             Assert.NotEmpty(confirmed);
+            Assert.Equal(confirmed.Length, confirmed.Select(item => item.BoxFileId).Distinct().Count());
             Assert.All(confirmed, item =>
             {
                 Assert.NotNull(item.BoxFileId);
