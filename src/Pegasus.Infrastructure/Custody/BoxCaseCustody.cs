@@ -2093,19 +2093,18 @@ internal sealed partial class BoxContentClient(
                 var uri = new Uri(options.BaseUri,
                     $"{type}/{Uri.EscapeDataString(current)}?fields=id,name,type,etag,file_version,size,content_type,parent,trashed_at");
                 using var response = await SendAsync(HttpMethod.Get, uri, null, cancellationToken);
-                JsonDocument document;
-                try
-                {
-                    document = await ReadSuccessJsonAsync(response, cancellationToken);
-                }
-                catch (HttpRequestException exception) when (
-                    classifyInitialFolderIdentity404
+                if (classifyInitialFolderIdentity404
                     && depth == 0
                     && !isFile
-                    && exception.StatusCode == HttpStatusCode.NotFound)
+                    && response.StatusCode == HttpStatusCode.NotFound)
                 {
-                    throw new BoxFolderIdentityNotFoundException(itemId, exception);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var failure = new HttpRequestException(
+                        "Box returned 404 for the configured holding folder.", null, response.StatusCode);
+                    RecordBoxRequestId(failure, response);
+                    throw new BoxFolderIdentityNotFoundException(itemId, failure);
                 }
+                var document = await ReadSuccessJsonAsync(response, cancellationToken);
                 using (document)
                 {
                     if (IsTrashed(document.RootElement))

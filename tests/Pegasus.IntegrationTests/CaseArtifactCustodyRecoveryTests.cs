@@ -447,6 +447,53 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     [Fact]
+    public async Task FailedHoldingUploadInvalidatesOnlyItsProofAndLaterSiblingsShareTheNegative()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var receiptId = Guid.NewGuid();
+        var assets = Enumerable.Range(0, 4)
+            .Select(i => (Id: Guid.NewGuid(), Bytes: Encoding.UTF8.GetBytes($"proof asset {i}")))
+            .ToArray();
+        await SeedHoldingReceiptAsync(database, receiptId, assets);
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox { MissingAfterFailedUpload = true };
+        var custody = HoldingCustody(scope.ServiceProvider, box);
+        await using var batch = custody.BeginDocumentBatch();
+
+        var uploadFailure = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
+            HoldingRequest(receiptId, assets[0].Id, assets[0].Bytes, "first.jpg"), CancellationToken.None));
+        Assert.Equal(HttpStatusCode.NotFound, uploadFailure.StatusCode);
+        foreach (var asset in assets.Skip(1))
+        {
+            await Assert.ThrowsAsync<HoldingFolderNotFoundException>(() => custody.RetainAsync(
+                HoldingRequest(receiptId, asset.Id, asset.Bytes, "sibling.jpg"), CancellationToken.None));
+        }
+        Assert.Equal(2, box.Requests.Count(request => request == $"GET /2.0/folders/{HoldingBox.HoldingFolderId}"));
+        Assert.Equal(1, box.UploadCount);
+    }
+
+    [Fact]
+    public async Task MissingFolderHeadersAreEnoughWhenTheResponseBodyIsBroken()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var receiptId = Guid.NewGuid();
+        var asset = (Id: Guid.NewGuid(), Bytes: "broken response body"u8.ToArray());
+        await SeedHoldingReceiptAsync(database, receiptId, asset);
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox { FolderMissing = true, BrokenMissingBody = true };
+        var logger = new DiagnosticLogCapture<EfCaseArtifactCustody>();
+        var custody = HoldingCustody(scope.ServiceProvider, box, logger: logger);
+        var thrown = await Assert.ThrowsAsync<HoldingFolderNotFoundException>(() => custody.RetainAsync(
+            HoldingRequest(receiptId, asset.Id, asset.Bytes, "photo.jpg"), CancellationToken.None));
+        var original = Assert.IsType<HttpRequestException>(thrown.InnerException);
+        Assert.Equal(HttpStatusCode.NotFound, original.StatusCode);
+        Assert.Equal("holding-request", original.Data["BoxRequestId"]);
+        Assert.Contains(HoldingBox.HoldingFolderId, Assert.Single(logger.Entries).Message, StringComparison.Ordinal);
+        Assert.Equal(HoldingFolderCheck.NotFound, await custody.CheckConfiguredHoldingFolderAsync(CancellationToken.None));
+        Assert.Equal(0, box.BrokenBodyReads);
+    }
+
+    [Fact]
     public async Task AMissingParentFolderIsNotClassifiedAsAMissingHoldingFolder()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -3464,6 +3511,21 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// replacement custody implementation. Every request is recorded, so a
     /// test can state exactly what custody asked Box for.
     /// </summary>
+    private sealed class BrokenBody(Action onRead) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            onRead();
+            throw new IOException("broken response body");
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     internal sealed class HoldingBox
     {
         public const string RootId = "405543781910";
@@ -3493,6 +3555,9 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         /// <summary>Box answers 404 to the holding folder's identity check.</summary>
         public bool FolderMissing { get; set; }
+        public bool MissingAfterFailedUpload { get; set; }
+        public bool BrokenMissingBody { get; set; }
+        public int BrokenBodyReads;
 
         /// <summary>A non-404 response to the holding folder's identity check.</summary>
         public HttpStatusCode? FolderIdentityFailureStatus { get; set; }
@@ -3511,10 +3576,14 @@ public sealed class CaseArtifactCustodyRecoveryTests
             {
                 if (FolderMissing || FolderIdentityFailureStatus is not null)
                 {
-                    return new HttpResponseMessage(FolderIdentityFailureStatus ?? HttpStatusCode.NotFound)
+                    var response = new HttpResponseMessage(FolderIdentityFailureStatus ?? HttpStatusCode.NotFound)
                     {
-                        Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                        Content = BrokenMissingBody
+                            ? new BrokenBody(() => Interlocked.Increment(ref BrokenBodyReads))
+                            : new StringContent("{}", Encoding.UTF8, "application/json")
                     };
+                    response.Headers.Add("box-request-id", "holding-request");
+                    return response;
                 }
 
                 return Json(new
@@ -3594,6 +3663,14 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 var uploadNumber = Interlocked.Increment(ref uploadCount);
                 var id = uploadNumber == 1 ? "holding-file" : $"holding-file-{uploadNumber}";
                 var uploaded = await file.ReadAsByteArrayAsync();
+                if (MissingAfterFailedUpload)
+                {
+                    FolderMissing = true;
+                    return new HttpResponseMessage(HttpStatusCode.NotFound)
+                    {
+                        Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                    };
+                }
                 if (UploadFailureStatus is { } failureStatus)
                 {
                     return new HttpResponseMessage(failureStatus)

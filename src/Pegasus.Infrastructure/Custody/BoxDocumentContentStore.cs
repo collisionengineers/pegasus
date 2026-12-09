@@ -121,8 +121,19 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
     /// Drops the batch's proof of a folder after a fence failure on a write
     /// into it, so the next write proves the folder again.
     /// </summary>
-    internal void DropProof(string folderId) =>
-        batchProofs.Value?.TryRemove(new(folderId, ConfiguredHoldingFolder: false), out _);
+    internal void DropProof(BoxContentClient.ProvedFolder folder, bool configuredHoldingFolder = false)
+    {
+        var proofs = batchProofs.Value;
+        var key = new FolderProofKey(folder.Id, configuredHoldingFolder);
+        if (proofs is not null
+            && proofs.TryGetValue(key, out var proof)
+            && proof.IsValueCreated
+            && proof.Value.IsCompletedSuccessfully
+            && ReferenceEquals(proof.Value.Result, folder))
+        {
+            proofs.TryRemove(KeyValuePair.Create(key, proof));
+        }
+    }
 
     /// <summary>
     /// The document's name in the flat case folder: its occurrence ordinal,
@@ -317,7 +328,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         }
         catch (Exception exception) when (BoxContentClient.IsFenceFailure(exception))
         {
-            DropProof(caseFolder);
+            DropProof(folder);
             throw;
         }
         var file = upload.File;

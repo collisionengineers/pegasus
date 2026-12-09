@@ -848,16 +848,10 @@ public sealed class DispatchPendingIntakeWork(
         if (custodyFactory is not null
             && await workStore.HasHoldingFolderWaitsAsync(cancellationToken))
         {
+            var check = HoldingFolderCheck.Inconclusive;
             try
             {
-                if (await custodyFactory().CheckConfiguredHoldingFolderAsync(cancellationToken)
-                    == HoldingFolderCheck.Present)
-                {
-                    await workStore.ResumeHoldingFolderWaitsAsync(
-                        maximumItems,
-                        timeProvider.GetUtcNow(),
-                        cancellationToken);
-                }
+                check = await custodyFactory().CheckConfiguredHoldingFolderAsync(cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -873,6 +867,13 @@ public sealed class DispatchPendingIntakeWork(
                 // This is an optional repair proof. A bad configuration or a
                 // provider timeout leaves the marked work parked and must not
                 // prevent ordinary work from reaching the dispatch scan.
+            }
+            if (check == HoldingFolderCheck.Present)
+            {
+                await workStore.ResumeHoldingFolderWaitsAsync(
+                    maximumItems,
+                    timeProvider.GetUtcNow(),
+                    cancellationToken);
             }
         }
 

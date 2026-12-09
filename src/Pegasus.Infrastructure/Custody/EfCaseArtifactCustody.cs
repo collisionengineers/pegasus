@@ -1502,7 +1502,7 @@ internal sealed partial class EfCaseArtifactCustody(
         }
         catch (Exception exception) when (BoxContentClient.IsFenceFailure(exception))
         {
-            store.DropProof(holdingFolderId);
+            store.DropProof(holdingFolder, configuredHoldingFolder: true);
             throw;
         }
         var file = upload.File;

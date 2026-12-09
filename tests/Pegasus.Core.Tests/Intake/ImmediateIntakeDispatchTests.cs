@@ -145,6 +145,26 @@ public sealed class ImmediateIntakeDispatchTests
     }
 
     [Fact]
+    public async Task ResumeFailureAfterPresentProofReachesTheRecoveryCaller()
+    {
+        var events = new List<string>();
+        var failure = new InvalidOperationException("SQL resume failed");
+        var store = new RecordingStore(Guid.NewGuid(), events, allowScan: true)
+        {
+            HasHoldingFolderWaits = true,
+            ResumeFailure = failure
+        };
+        var custody = DispatchProxy.Create<ICaseArtifactCustody, CustodyCheckProxy>();
+        ((CustodyCheckProxy)(object)custody).Check = _ => Task.FromResult(HoldingFolderCheck.Present);
+        var dispatcher = new DispatchPendingIntakeWork(
+            store, new RecordingQueue(events), TimeProvider.System, () => custody);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => dispatcher.ExecuteAsync(7));
+        Assert.Same(failure, thrown);
+        Assert.DoesNotContain("scan", events);
+    }
+
+    [Fact]
     public async Task CallerCancellationDuringRepairProofStillCancelsTheTick()
     {
         var events = new List<string>();
@@ -482,6 +502,7 @@ public sealed class ImmediateIntakeDispatchTests
         public List<Guid> ReceivedReceiptIds { get; } = [];
         public List<(Guid WorkItemId, string LeaseToken, DateTimeOffset DueAtUtc)> Released { get; } = [];
         public bool HasHoldingFolderWaits { get; init; }
+        public Exception? ResumeFailure { get; init; }
         public bool ReturnScannedWorkItem { get; init; }
         public Guid ReceiptId => receiptId;
         public int ResumeCalls { get; private set; }
@@ -531,7 +552,7 @@ public sealed class ImmediateIntakeDispatchTests
             events.Add("resume");
             ResumeCalls++;
             ResumedWith = (maximumItems, nowUtc);
-            return Task.FromResult(1);
+            return ResumeFailure is null ? Task.FromResult(1) : Task.FromException<int>(ResumeFailure);
         }
 
         public Task<IntakeWorkItem?> ClaimDispatchAsync(
