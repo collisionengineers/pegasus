@@ -523,7 +523,9 @@ Glass's, Brego, Cazana and CAP are connected. Super CAP is not. **Get
 valuation** in a connected card's head asks that source's provider for the
 Case's accepted registration and accepted mileage (in whole miles) for the
 card's month, and fills the card's boxes for the Save to record. A card that
-holds no month is asked in the month of the work's accepted accident date
+holds no month is asked in the month of the work's accepted accident date,
+which its month box shows before Get valuation is pressed and which a Save
+records only once staff choose or change it or Get valuation fills it
 (never a month after the current one); CAP is always asked in the current
 London month, because it values only as of today. A Case with no accepted
 accident date keeps the current London month (its behaviour before the accident

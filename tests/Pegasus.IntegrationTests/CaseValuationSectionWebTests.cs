@@ -1678,6 +1678,70 @@ public sealed partial class CaseValuationSectionWebTests
         Assert.Equal(new DateOnly(today.Year, today.Month, 1), asked.GuideMonth);
     }
 
+    /// <summary>
+    /// A dated Case offers its accident month on a guide card that holds none,
+    /// before Get valuation is pressed, in a box that carries no name until the
+    /// month is chosen; CAP shows the current month as before.
+    /// </summary>
+    [Fact]
+    public async Task ADatedCaseOffersItsAccidentMonthOnAnEmptyGuideCard()
+    {
+        var store = new RecordingCaseDetailsStore();
+        await GiveAccidentDateAsync(store, new DateOnly(2026, 2, 17));
+        var valuation = new RecordingValuationSection(store.CaseId);
+        using var workspace = await EnterEngineerEditModeAsync(store, valuation.Register);
+
+        var html = await GetHtmlAsync(workspace.Client, $"/Cases/{store.CaseId:D}?section=valuation");
+
+        var brego = Regex.Match(EntryCard(html, "brego"), "<input[^>]*data-valuation-month-field[^>]*>").Value;
+        Assert.Contains("value=\"2026-02\"", brego, StringComparison.Ordinal);
+        Assert.Contains("data-valuation-month-field=\"guideEntries[1].GuideMonth\"", brego, StringComparison.Ordinal);
+        Assert.DoesNotContain(" name=", brego, StringComparison.Ordinal);
+        var cap = InputTag(EntryCard(html, "cap"), "guideEntries[3].GuideMonth", "data-valuation-entry-month");
+        var currentMonth = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow)
+            .ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        Assert.Contains($"value=\"{currentMonth}\"", cap, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A Case save with the offered month left unposted records no card for
+    /// it, and a month entered alone is still a card of its own.
+    /// </summary>
+    [Fact]
+    public async Task AnUntouchedOfferedMonthRecordsNoCardAndAnEnteredOneStillDoes()
+    {
+        var store = new RecordingCaseDetailsStore { AcceptWorkspaceSaves = true };
+        await GiveAccidentDateAsync(store, new DateOnly(2026, 2, 17));
+        var valuation = new RecordingValuationSection(store.CaseId);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=Save",
+            workspace.MutationForm(
+                DetailsModelOperationKey,
+                "Typed a Brego figure",
+                ("guideEntries[0].Source", nameof(ValuationSource.Glasses)),
+                ("guideEntries[0].RetailValue", ""),
+                ("guideEntries[0].TradeValue", ""),
+                ("guideEntries[1].Source", nameof(ValuationSource.Brego)),
+                ("guideEntries[1].GuideMonth", "2026-02"),
+                ("guideEntries[1].RetailValue", ""),
+                ("guideEntries[1].TradeValue", ""),
+                ("guideEntries[2].Source", nameof(ValuationSource.SuperCap)),
+                ("guideEntries[2].RetailValue", "8000.00"),
+                ("guideEntries[2].TradeValue", "")));
+
+        AssertPrg(response, store.CaseId);
+        var cards = Assert.Single(store.Saves).Valuation!.GuideEntries!;
+        Assert.Equal(2, cards.Count);
+        Assert.DoesNotContain(cards, card => card.Source == ValuationSource.Glasses);
+        Assert.Equal(new DateOnly(2026, 2, 1), Assert.Single(cards, card => card.Source == ValuationSource.Brego).GuideMonth);
+    }
+
     /// <summary>The Case holds a confirmed accident date, as the fetch reads it.</summary>
     private static async Task GiveAccidentDateAsync(RecordingCaseDetailsStore store, DateOnly date)
     {

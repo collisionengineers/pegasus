@@ -74,6 +74,17 @@
         Url.Page("/Cases/Details", "GetValuation", new { id = caseId, source, view = Model.ViewRoute })!;
     string Figure(decimal? value) => value?.ToString("0.00", CultureInfo.InvariantCulture) ?? string.Empty;
     string Month(DateOnly? month) => month?.ToString("MMM yyyy", CultureInfo.InvariantCulture) ?? ValuationLabels.AbsentGuideMonth;
+    // The accident month a guide card offers when it holds no month: only on a
+    // Case with an accepted accident date, and as Get valuation asks it.
+    string? AccidentMonth(ValuationSource source)
+    {
+        var incident = section?.Data.Accident.IncidentDate;
+        return section is not null && (incident?.Confirmed ?? incident?.Fact) is not null
+            ? GuideValuationFetchPolicy.DefaultMonth(
+                source, section.Data, Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow))
+                .ToString("yyyy-MM", CultureInfo.InvariantCulture)
+            : null;
+    }
     // The month a card valued only as it stands today is recorded for.
     var currentMonth = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow).ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
@@ -155,6 +166,14 @@
                                 if (ValuationSources.IsValuedTodayOnly(source))
                                 {
                                     <input id="@(idPrefix)month" class="fi" type="month" name="@(field)GuideMonth" form="case-edit-form" value="@(recorded is null ? currentMonth : recorded.Details.GuideMonth?.ToString("yyyy-MM", CultureInfo.InvariantCulture))" readonly title="@ValuationLabels.TodayOnlyMonth(source)" data-valuation-entry-month data-valuation-month-today="@currentMonth" />
+                                }
+                                else if (recorded?.Details.GuideMonth is null && AccidentMonth(source) is { } accidentMonth)
+                                {
+                                    @* A dated Case offers its accident month, the month
+                                       Get valuation asks in. The box carries no name until
+                                       the month is chosen, changed or filled by Get
+                                       valuation, so an untouched card is not posted. *@
+                                    <input id="@(idPrefix)month" class="fi" type="month" form="case-edit-form" value="@accidentMonth" data-valuation-entry-month data-valuation-month-field="@(field)GuideMonth" />
                                 }
                                 else
                                 {
