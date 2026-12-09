@@ -493,8 +493,21 @@ public sealed class AllocateIntake(
         }
 
         var state = IntakeAllocationState.FromAttempt(current);
-        if (current.Id != request.ExpectedCurrentAttemptId
-            || !IntakeAllocationRetryRule.IsAvailable(state, receipt.AcceptedCaseId, receipt.CurrentCaseId))
+        if (current.Id != request.ExpectedCurrentAttemptId)
+        {
+            throw new IntakeAllocationConcurrencyException();
+        }
+        // A receipt tied to a Case is refused for what it is, not as a stale
+        // read: reloading will not make the retry available.
+        if (receipt.AcceptedCaseId is not null)
+        {
+            throw new IntakeReceiptBecameCaseException();
+        }
+        if (receipt.CurrentCaseId is not null)
+        {
+            throw new IntakeAssociationConflictException(IntakeAssociationMessages.ActiveManualAssociation);
+        }
+        if (!state.CanRetry)
         {
             throw new IntakeAllocationConcurrencyException();
         }
@@ -636,6 +649,14 @@ public sealed class AllocateIntake(
         }
         catch (OperationCanceledException)
         {
+            await allocationStore.CancelPendingAsync(begun.Attempt.Id, CancellationToken.None);
+            throw;
+        }
+        catch (Exception exception) when (exception is IntakeReceiptBecameCaseException
+            or IntakeAssociationConflictException)
+        {
+            // The receipt was tied to a Case after this retry began: nothing
+            // was attempted, so no failed attempt is recorded for it.
             await allocationStore.CancelPendingAsync(begun.Attempt.Id, CancellationToken.None);
             throw;
         }

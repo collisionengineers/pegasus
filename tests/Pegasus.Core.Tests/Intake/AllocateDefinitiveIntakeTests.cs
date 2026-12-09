@@ -569,7 +569,7 @@ public sealed class AllocateDefinitiveIntakeTests
         var sut = new AllocateIntake(
             new ReceiptQueries(WithCreationLink(receipt)), store, accept, TimeProvider.System);
 
-        await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(
+        await Assert.ThrowsAsync<IntakeReceiptBecameCaseException>(
             () => sut.RetryAsync(RetryOf(receipt, failed, "retry:linked")));
 
         Assert.Empty(accept.Requests);
@@ -584,10 +584,27 @@ public sealed class AllocateDefinitiveIntakeTests
         var sut = new AllocateIntake(
             new ReceiptQueries(WithManualLink(receipt, active: true)), store, accept, TimeProvider.System);
 
-        await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(
+        var refused = await Assert.ThrowsAsync<IntakeAssociationConflictException>(
             () => sut.RetryAsync(RetryOf(receipt, failed, "retry:manual")));
 
+        Assert.Equal(IntakeAssociationMessages.ActiveManualAssociation, refused.Message);
+
         Assert.Empty(accept.Requests);
+    }
+
+    [Fact]
+    public async Task AStaleVersionOnALinkedReceiptStaysAConcurrencyRefusal()
+    {
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
+        var (store, failed) = FailedAttemptOf(receipt);
+        var sut = new AllocateIntake(
+            new ReceiptQueries(WithManualLink(receipt, active: true) with { Version = receipt.Version + 1 }),
+            store,
+            new RecordingAcceptance(),
+            TimeProvider.System);
+
+        await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(
+            () => sut.RetryAsync(RetryOf(receipt, failed, "retry:stale")));
     }
 
     [Fact]

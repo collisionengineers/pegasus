@@ -158,11 +158,10 @@ public sealed class EfCaseAcceptanceStore(
         // lock, before any sequence is allocated: a link made since the failed
         // attempt (CaseIntakeLinks was checked above) refuses the retry.
         if (request.AllocationAttemptId is { } retryAttemptId
-            && await EfIntakeAllocationStore.IsStaffRetryAsync(context, retryAttemptId, cancellationToken)
-            && await EfIntakeAllocationStore.HasExplicitCaseAssociationAsync(
-                context, request.IntakeReceiptId, cancellationToken))
+            && await EfIntakeAllocationStore.IsStaffRetryAsync(context, retryAttemptId, cancellationToken))
         {
-            throw new IntakeAllocationConcurrencyException();
+            await EfIntakeAllocationStore.RequireNoExplicitCaseAssociationAsync(
+                context, request.IntakeReceiptId, cancellationToken);
         }
         CaseDataPolicy.ValidateCompleteness(request.Completeness);
 

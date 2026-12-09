@@ -106,10 +106,9 @@ internal sealed partial class EfIntakeAllocationStore(
             throw new IntakeAllocationConcurrencyException();
         }
 
-        if (request.Kind == IntakeAllocationAttemptKind.StaffRetry
-            && await HasExplicitCaseAssociationAsync(context, request.Command.ReceiptId, cancellationToken))
+        if (request.Kind == IntakeAllocationAttemptKind.StaffRetry)
         {
-            throw new IntakeAllocationConcurrencyException();
+            await RequireNoExplicitCaseAssociationAsync(context, request.Command.ReceiptId, cancellationToken);
         }
 
         var receiptVersion = await context.IntakeReceipts
@@ -134,14 +133,22 @@ internal sealed partial class EfIntakeAllocationStore(
     /// creation link or an active manual association. A reversed association
     /// and a Case made independently of the receipt are not ties.
     /// </summary>
-    internal static async Task<bool> HasExplicitCaseAssociationAsync(
+    internal static async Task RequireNoExplicitCaseAssociationAsync(
         PegasusDbContext context,
         Guid receiptId,
-        CancellationToken cancellationToken) =>
-        await context.CaseIntakeLinks.AsNoTracking()
-            .AnyAsync(item => item.IntakeReceiptId == receiptId, cancellationToken)
-        || await context.IntakeManualAssociations.AsNoTracking()
-            .AnyAsync(item => item.IntakeReceiptId == receiptId && item.IsActive, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        if (await context.CaseIntakeLinks.AsNoTracking()
+                .AnyAsync(item => item.IntakeReceiptId == receiptId, cancellationToken))
+        {
+            throw new IntakeReceiptBecameCaseException();
+        }
+        if (await context.IntakeManualAssociations.AsNoTracking()
+                .AnyAsync(item => item.IntakeReceiptId == receiptId && item.IsActive, cancellationToken))
+        {
+            throw new IntakeAssociationConflictException(IntakeAssociationMessages.ActiveManualAssociation);
+        }
+    }
 
     /// <summary>Whether the attempt is a staff retry, by its stored kind.</summary>
     internal static Task<bool> IsStaffRetryAsync(
