@@ -1669,7 +1669,8 @@ public sealed partial class CaseValuationSectionWebTests
             Substitute<ICaseDataQueries>(services, store);
             services.AddSingleton<IGuideValuationProvider>(provider);
         });
-        var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
+        // The host's clock is fixed, and the fetch reads it, not the real one.
+        var today = Pegasus.Core.LondonCalendar.DateAt(IntakeWebApplicationFactory.FixedUtcNow);
 
         using var response = await PostGetValuationAsync(workspace, ValuationSource.Cap, string.Empty, asJson: true);
 
