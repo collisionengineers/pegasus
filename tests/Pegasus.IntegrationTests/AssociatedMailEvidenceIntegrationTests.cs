@@ -743,6 +743,211 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             .SingleAsync());
     }
 
+    /// <summary>
+    /// A staff link makes the receipt's scheduled retry due now, so the first
+    /// dispatch pass claims it instead of waiting out the backoff; attempts,
+    /// failure code and evaluation stay as they were.
+    /// </summary>
+    [Fact]
+    public async Task ALinkBringsAScheduledRetryForwardWithoutChangingItsHistory()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, stagedReceiptId) = await LinkWithoutFilingAsync(services, caseId);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await UnlinkAsync(services, receipt.Id, caseId);
+        await SetWorkAsync(factory, stagedReceiptId, "retry_scheduled", now.AddHours(2), attempts: 3);
+
+        await LinkAsync(services, receipt.Id, caseId);
+
+        await using var db = await factory.Database.CreateContextAsync();
+        var work = await db.IntakeWorkItems.AsNoTracking().SingleAsync(value => value.StagedReceiptId == stagedReceiptId);
+        Assert.Equal("retry_scheduled", work.State);
+        Assert.Equal(now, work.DueAtUtc);
+        Assert.Equal(3, work.AttemptCount);
+        Assert.Equal("intake_processing_failure", work.FailureCode);
+        Assert.NotNull(work.ProcessedReceiptId);
+        Assert.NotNull(await services.GetRequiredService<IIntakeWorkStore>()
+            .ClaimDispatchAsync(stagedReceiptId, now, TimeSpan.FromMinutes(1), default));
+    }
+
+    /// <summary>
+    /// A receipt whose first attempt failed before any evaluation was
+    /// committed is still found through its exact source identity, and its
+    /// waiting work is brought forward by the link.
+    /// </summary>
+    [Fact]
+    public async Task ALinkFindsTheWorkOfAReceiptThatHasNoEvaluation()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, stagedReceiptId) = await LinkWithoutFilingAsync(services, caseId);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await UnlinkAsync(services, receipt.Id, caseId);
+        await SetWorkAsync(factory, stagedReceiptId, "retry_scheduled", now.AddHours(2), attempts: 1);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeEvaluations.Where(value => value.StagedReceiptId == stagedReceiptId).ExecuteDeleteAsync();
+            await db.IntakeWorkItems.Where(value => value.StagedReceiptId == stagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(value => value.ProcessedReceiptId, (Guid?)null));
+        }
+
+        Assert.Equal(stagedReceiptId, await services.GetRequiredService<IIntakeWorkStore>()
+            .FindStagedReceiptIdForReceiptAsync(receipt.Id, default));
+        await LinkAsync(services, receipt.Id, caseId);
+
+        await using var verify = await factory.Database.CreateContextAsync();
+        Assert.Equal(now, await verify.IntakeWorkItems
+            .Where(value => value.StagedReceiptId == stagedReceiptId)
+            .Select(value => value.DueAtUtc)
+            .SingleAsync());
+    }
+
+    /// <summary>
+    /// A link never takes work from a live processor and never revives failed
+    /// work: its state, due time and lease stand.
+    /// </summary>
+    [Theory]
+    [InlineData("processing")]
+    [InlineData("failed")]
+    public async Task ALinkLeavesActiveAndFailedWorkAlone(string state)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, stagedReceiptId) = await LinkWithoutFilingAsync(services, caseId);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await UnlinkAsync(services, receipt.Id, caseId);
+        await SetWorkAsync(factory, stagedReceiptId, state, now.AddHours(2), attempts: 2);
+        if (state == "processing")
+        {
+            await using var seed = await factory.Database.CreateContextAsync();
+            await seed.IntakeWorkItems.Where(value => value.StagedReceiptId == stagedReceiptId)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(value => value.LeaseToken, "held")
+                    .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)now.AddMinutes(5)));
+        }
+
+        await LinkAsync(services, receipt.Id, caseId);
+
+        await using var db = await factory.Database.CreateContextAsync();
+        var work = await db.IntakeWorkItems.AsNoTracking().SingleAsync(value => value.StagedReceiptId == stagedReceiptId);
+        Assert.Equal(state, work.State);
+        Assert.Equal(now.AddHours(2), work.DueAtUtc);
+        Assert.Equal(2, work.AttemptCount);
+        Assert.Equal(state == "processing" ? "held" : null, work.LeaseToken);
+    }
+
+    /// <summary>
+    /// A link that lands while an attempt is processing makes that attempt's
+    /// scheduled retry due once; a link the attempt already observed does not
+    /// shorten the next backoff.
+    /// </summary>
+    [Fact]
+    public async Task ALinkDuringAnAttemptMakesItsRetryDueOnceAtSettlement()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, stagedReceiptId) = await LinkWithoutFilingAsync(services, caseId);
+        var store = services.GetRequiredService<IIntakeWorkStore>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await UnlinkAsync(services, receipt.Id, caseId);
+        await SetWorkAsync(factory, stagedReceiptId, "dispatched", now.AddMinutes(-1), attempts: 0);
+        var claimed = await store.ClaimProcessingAsync(stagedReceiptId, now, TimeSpan.FromMinutes(5), default);
+        var attempt = Assert.IsType<IntakeWorkItem>(claimed?.WorkItem);
+        Assert.Equal(0, attempt.ObservedLinkStamp);
+
+        await LinkAsync(services, receipt.Id, caseId);
+        await store.RetryProcessingAsync(
+            attempt.Id, Assert.IsType<string>(attempt.LeaseToken), now.AddHours(2),
+            "intake_processing_failure", terminal: false, default);
+        await store.ExpediteLinkedRetryAsync(attempt.Id, attempt.ObservedLinkStamp, now, default);
+
+        Assert.Equal(now, await DueAsync(factory, stagedReceiptId));
+
+        // The next attempt observed the link, so its settlement keeps the backoff.
+        await SetWorkAsync(factory, stagedReceiptId, "dispatched", now.AddMinutes(-1), attempts: 1);
+        var next = Assert.IsType<IntakeWorkItem>(
+            (await store.ClaimProcessingAsync(stagedReceiptId, now, TimeSpan.FromMinutes(5), default))?.WorkItem);
+        Assert.NotEqual(0, next.ObservedLinkStamp);
+        await store.RetryProcessingAsync(
+            next.Id, Assert.IsType<string>(next.LeaseToken), now.AddHours(2),
+            "intake_processing_failure", terminal: false, default);
+        await store.ExpediteLinkedRetryAsync(next.Id, next.ObservedLinkStamp, now, default);
+
+        Assert.Equal(now.AddHours(2), await DueAsync(factory, stagedReceiptId));
+    }
+
+    private static async Task<DateTimeOffset> DueAsync(IntakeWebApplicationFactory factory, Guid stagedReceiptId)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        return await db.IntakeWorkItems
+            .Where(value => value.StagedReceiptId == stagedReceiptId)
+            .Select(value => value.DueAtUtc)
+            .SingleAsync();
+    }
+
+    private static async Task SetWorkAsync(
+        IntakeWebApplicationFactory factory, Guid stagedReceiptId, string state, DateTimeOffset due, int attempts)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        await db.IntakeWorkItems.Where(value => value.StagedReceiptId == stagedReceiptId)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(value => value.State, state)
+                .SetProperty(value => value.DueAtUtc, due)
+                .SetProperty(value => value.AttemptCount, attempts)
+                .SetProperty(value => value.FailureCode, "intake_processing_failure")
+                .SetProperty(value => value.LeaseToken, (string?)null)
+                .SetProperty(value => value.LeaseExpiresAtUtc, (DateTimeOffset?)null));
+    }
+
+    private static async Task UnlinkAsync(IServiceProvider services, Guid receiptId, Guid caseId)
+    {
+        var actor = ActionActor.Staff(
+            Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var lease = await services.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, await CaseVersionAsync(services, caseId), actor, $"lease:{Guid.NewGuid():N}"), default);
+        await services.GetRequiredService<IReverseIntakeLink>().ExecuteAsync(
+            new(
+                receiptId,
+                caseId,
+                Assert.IsType<IntakeReceipt>(await services.GetRequiredService<IIntakeReceiptQueries>()
+                    .GetAsync(receiptId, default)).Version,
+                lease.Version,
+                lease.Token,
+                actor,
+                $"unlink:{Guid.NewGuid():N}",
+                "Unlinked for the hand-off test."),
+            default);
+    }
+
+    private static async Task LinkAsync(IServiceProvider services, Guid receiptId, Guid caseId)
+    {
+        var actor = ActionActor.Staff(
+            Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var lease = await services.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, await CaseVersionAsync(services, caseId), actor, $"lease:{Guid.NewGuid():N}"), default);
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(
+                receiptId,
+                caseId,
+                Assert.IsType<IntakeReceipt>(await services.GetRequiredService<IIntakeReceiptQueries>()
+                    .GetAsync(receiptId, default)).Version,
+                lease.Version,
+                lease.Token,
+                actor,
+                $"link:{Guid.NewGuid():N}",
+                "Linked to the Case by staff."),
+            default);
+    }
+
     private static async Task<long> CaseVersionAsync(IServiceProvider services, Guid caseId) =>
         Assert.IsType<CaseWorkflowRecord>(await services.GetRequiredService<ICaseWorkflowQueries>()
             .GetAsync(caseId, default)).Version;
