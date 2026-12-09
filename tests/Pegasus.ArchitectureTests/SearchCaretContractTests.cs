@@ -1,0 +1,89 @@
+using System.Text.RegularExpressions;
+
+namespace Pegasus.ArchitectureTests;
+
+public sealed class SearchCaretContractTests
+{
+    private static readonly string[] MailResultKeys =
+        ["mail-scopes", "mail-toolbar-meta", "mail-bulk", "mail-ledger-head", "mail-list", "mail-pages"];
+
+    private static readonly string[] PhotoResultKeys =
+    [
+        "photo-tabs", "photo-direct-scopes", "photo-direct-clear", "photo-direct-list", "photo-direct-pages",
+        "photo-standing-directory", "photo-standing-total", "photo-standing-clear", "photo-standing-list", "photo-standing-pages"
+    ];
+
+    [Fact]
+    public void SharedSearchHandlerKeepsTheLiveFormAndUsesOnlyCurrentSameOriginResults()
+    {
+        var script = Source("src", "Pegasus.Web", "wwwroot", "js", "site.js");
+
+        Assert.Contains("form.hasAttribute('data-search-fetch')", script, StringComparison.Ordinal);
+        Assert.Contains("search.addEventListener('input', function () {", script, StringComparison.Ordinal);
+        Assert.Contains("window.fetch(requestUrl.toString(), options)", script, StringComparison.Ordinal);
+        Assert.Contains("revision !== state.revision", script, StringComparison.Ordinal);
+        Assert.Contains("landed.origin !== window.location.origin", script, StringComparison.Ordinal);
+        Assert.Contains("history.replaceState", script, StringComparison.Ordinal);
+        Assert.Contains("url.search = query.toString()", script, StringComparison.Ordinal);
+        Assert.Contains("window.HTMLFormElement.prototype.submit.call(state.form)", script, StringComparison.Ordinal);
+        Assert.Contains("form.hasAttribute('data-search-fetch-native-selects')", script, StringComparison.Ordinal);
+        Assert.Contains("window.addEventListener('pageshow', function (event)", script, StringComparison.Ordinal);
+        Assert.Contains("window.addEventListener('pagehide'", script, StringComparison.Ordinal);
+        Assert.Contains("if (!event.persisted) { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("requestKey(currentUrl) !== state.appliedKey", script, StringComparison.Ordinal);
+        Assert.Contains("state.appliedKey = requestKey(requestUrl)", script, StringComparison.Ordinal);
+        var installStart = script.IndexOf("function installResults(", StringComparison.Ordinal);
+        Assert.True(installStart >= 0);
+        var requestStart = script.IndexOf("function requestResults(", installStart, StringComparison.Ordinal);
+        Assert.True(requestStart > installStart);
+        Assert.DoesNotContain(".value =", script[installStart..requestStart], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FiveSearchFormsHaveStableServerRenderedResultsIncludingEmptyStates()
+    {
+        var contacts = Source("src", "Pegasus.Web", "Pages", "Administration", "Contacts", "Index.cshtml");
+        var cases = Source("src", "Pegasus.Web", "Pages", "Cases", "Index.cshtml");
+        var mail = Source("src", "Pegasus.Web", "Pages", "Mail", "Index.cshtml");
+        var photos = Source("src", "Pegasus.Web", "Pages", "PhotoCapture", "Index.cshtml");
+        var freshness = Source("src", "Pegasus.Web", "Pages", "Shared", "_FreshnessBanner.cshtml");
+
+        Assert.Contains("data-auto-submit-results=\"freshness-actions\"", freshness, StringComparison.Ordinal);
+
+        Assert.Equal(1, CountAttribute(contacts, "data-search-fetch"));
+        Assert.Contains("data-auto-submit-results=\"contacts-empty\"", contacts, StringComparison.Ordinal);
+        Assert.Contains("@if (Model.Contacts.Count == 0)", contacts, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"contacts-panels\"", contacts, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"contacts-create-links\"", contacts, StringComparison.Ordinal);
+
+        Assert.Equal(1, CountAttribute(cases, "data-search-fetch"));
+        Assert.Contains("data-search-fetch-native-selects", cases, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"cases-clear\"", cases, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"cases-table\"", cases, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"cases-pages\"", cases, StringComparison.Ordinal);
+        Assert.Contains("@if (Model.Rows.Count == 0)", cases, StringComparison.Ordinal);
+
+        Assert.Equal(1, CountAttribute(mail, "data-search-fetch"));
+        foreach (var key in MailResultKeys)
+        {
+            Assert.Contains($"data-auto-submit-results=\"{key}\"", mail, StringComparison.Ordinal);
+        }
+        Assert.Contains("Model.Results.Items.Count == 0", mail, StringComparison.Ordinal);
+
+        Assert.Equal(2, CountAttribute(photos, "data-search-fetch"));
+        foreach (var key in PhotoResultKeys)
+        {
+            Assert.Contains($"data-auto-submit-results=\"{key}\"", photos, StringComparison.Ordinal);
+        }
+        Assert.Equal(2, Count(photos, "@if (Model.Rows.Count == 0)"));
+    }
+
+    private static int Count(string source, string value) =>
+        (source.Length - source.Replace(value, string.Empty, StringComparison.Ordinal).Length) / value.Length;
+
+    private static int CountAttribute(string source, string attribute) =>
+        Regex.Count(source, $@"(?<![\w:-]){Regex.Escape(attribute)}(?=\s|>)", RegexOptions.CultureInvariant);
+
+    private static string Source(params string[] path) =>
+        File.ReadAllText(Path.Combine([RepositoryRoot.Find(), .. path]));
+}

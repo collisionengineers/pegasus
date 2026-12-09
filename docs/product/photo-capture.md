@@ -493,9 +493,11 @@ Facts with source **Photo link** ([intake](intake.md) owns provenance).
   instruction"), Photos and Received. Anyone may copy a link or show and
   download its QR code; Administrators also get **Defaults** and
   **Manage**. The tab counts the standing links.
-- Lists search on the server, page at 25 and keep finished links. Rows are
-  one line; narrow windows drop columns rather than scroll, but the
-  Principal under a Direct link's Case always stays.
+- Lists search on the server, page at 25 and keep finished links. Search
+  results update in place and keep the search field mounted, preserving its
+  current text and selection while staff type. Rows are one line; narrow
+  windows drop columns rather than scroll, but the Principal under a Direct
+  link's Case always stays.
 
 ### A link's page
 
