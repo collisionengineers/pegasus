@@ -629,7 +629,7 @@ internal sealed class EfIntakeMutationStore(
                 if (receipt.ManualAssociation is { IsActive: true })
                 {
                     throw new IntakeAssociationConflictException(
-                        "The intake receipt already has an active manual case association.");
+                        IntakeAssociationMessages.ActiveManualAssociation);
                 }
 
                 if (receipt.ManualAssociation is null)

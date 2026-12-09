@@ -1519,6 +1519,17 @@ public sealed class IntakeDependencyUnavailableException(string message, Excepti
 
 public sealed class IntakeAssociationConflictException(string message) : Exception(message);
 
+/// <summary>The sentences for a receipt that already has a Case or an association, one owner.</summary>
+public static class IntakeAssociationMessages
+{
+    /// <summary>A receipt tied to a Case by any active association, whoever made it.</summary>
+    public const string AlreadyHasCase = "This item already has a case.";
+
+    /// <summary>A manual link attempted on a receipt that already has an active manual association.</summary>
+    public const string ActiveManualAssociation =
+        "The intake receipt already has an active manual case association.";
+}
+
 // The store's refusals of a staff action on a received file, one type each so
 // a caller tells them apart without reading the message. Each message is the
 // sentence the Logs page shows for it, so logs and page agree. They are
