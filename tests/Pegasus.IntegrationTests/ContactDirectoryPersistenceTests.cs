@@ -1,6 +1,9 @@
+using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -382,6 +385,15 @@ public sealed class ContactDirectoryPersistenceTests
             Name = fixturePrefix + "Mike repairer",
             Role = ContactRole.Repairer
         });
+        var directoryInspection = await SaveAsync(database, NewContact(Guid.NewGuid(), 0) with
+        {
+            Name = fixturePrefix + "Charlie directory inspection source"
+        });
+        var nonDirectoryInspection = await SaveAsync(database, NewContact(Guid.NewGuid(), 0) with
+        {
+            Name = fixturePrefix + "Delta non-directory inspection source"
+        });
+        var otherPrincipal = await SaveAsync(database, NewPrincipal("External case owner", "LCD03"));
         var receivedAtUtc = new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero);
         await using (var scope = database.CreateAsyncScope())
         {
@@ -400,37 +412,79 @@ public sealed class ContactDirectoryPersistenceTests
                     .ToDictionaryAsync(item => item.Id);
                 var first = principals[firstPrincipal.OwnPrincipalIds!.Single()];
                 var second = principals[secondPrincipal.OwnPrincipalIds!.Single()];
+                var otherPrincipalId = otherPrincipal.OwnPrincipalIds!.Single();
+                var other = await context.Principals
+                    .SingleAsync(item => item.Id == otherPrincipalId);
+                var principalCaseB = Case(first, 1, "CASE-B", receivedAtUtc);
+                principalCaseB.CorrectedReceivedAtUtc = receivedAtUtc.AddDays(1);
+                var principalCaseA = Case(first, 2, "CASE-A", receivedAtUtc);
+                principalCaseA.CorrectedReceivedAtUtc = receivedAtUtc.AddDays(1);
+                var olderPrincipalCase = Case(first, 3, "CASE-000", receivedAtUtc);
+                olderPrincipalCase.CorrectedReceivedAtUtc = receivedAtUtc;
                 var repaired = Case(second, 1, "CASE-C", receivedAtUtc);
+                var claimSourceCase = Case(other, 1, "CASE-CLAIM", receivedAtUtc);
+                var directoryInspectionCase = Case(other, 2, "CASE-DIRECTORY", receivedAtUtc);
+                directoryInspectionCase.CorrectedReceivedAtUtc = receivedAtUtc.AddDays(3);
+                var nonDirectoryInspectionCase = Case(other, 3, "CASE-NON-DIRECTORY", receivedAtUtc);
+                nonDirectoryInspectionCase.CorrectedReceivedAtUtc = receivedAtUtc.AddDays(5);
                 context.Cases.AddRange(
-                    Case(first, 1, "CASE-B", receivedAtUtc),
-                    Case(first, 2, "CASE-A", receivedAtUtc),
-                    repaired);
+                    principalCaseB,
+                    principalCaseA,
+                    olderPrincipalCase,
+                    repaired,
+                    claimSourceCase,
+                    directoryInspectionCase,
+                    nonDirectoryInspectionCase);
                 await context.SaveChangesAsync();
-                // CASE-C names the Repairer, as a link on the Case records it.
-                context.CaseDataSnapshots.Add(new CaseDataSnapshotEntity
+
+                CaseDataFieldEntity Field(Guid workId, string fieldName, string value) => new()
                 {
-                    WorkId = repaired.Id,
-                    OriginReceivedAtUtc = receivedAtUtc,
+                    WorkId = workId,
+                    FieldName = fieldName,
+                    ValueKind = "fact",
+                    ValueType = "text",
+                    Value = value,
+                    SourceKind = "intake_evidence",
+                    SourceIdentity = "test",
+                    SourceLabel = "test",
+                    PolicyKey = "test",
+                    PolicyVersion = 1
+                };
+                CaseDataSnapshotEntity Snapshot(
+                    CaseEntity @case,
+                    DateTimeOffset? originReceivedAtUtc,
+                    params CaseDataFieldEntity[] fields) => new()
+                {
+                    WorkId = @case.Id,
+                    OriginReceivedAtUtc = originReceivedAtUtc,
                     CompletenessPolicyKey = "test",
                     CompletenessPolicyVersion = 1,
                     AcceptedAtUtc = receivedAtUtc,
-                    Fields =
-                    [
-                        new CaseDataFieldEntity
-                        {
-                            WorkId = repaired.Id,
-                            FieldName = CaseDataFieldNames.RepairerId,
-                            ValueKind = "fact",
-                            ValueType = "text",
-                            Value = repairer.OrganizationId.ToString("D"),
-                            SourceKind = "intake_evidence",
-                            SourceIdentity = "test",
-                            SourceLabel = "test",
-                            PolicyKey = "test",
-                            PolicyVersion = 1
-                        }
-                    ]
-                });
+                    Fields = [.. fields]
+                };
+                context.CaseDataSnapshots.AddRange(
+                    Snapshot(principalCaseB, receivedAtUtc.AddDays(2)),
+                    Snapshot(principalCaseA, receivedAtUtc.AddDays(2)),
+                    // No origin date: the Repairer's Case falls back to CreatedAtUtc.
+                    Snapshot(repaired, null, Field(
+                        repaired.Id, CaseDataFieldNames.RepairerId, repairer.OrganizationId.ToString("D"))),
+                    // No correction: the Claim Source's Case uses the snapshot's origin date.
+                    Snapshot(claimSourceCase, receivedAtUtc.AddDays(1), Field(
+                        claimSourceCase.Id, CaseDataFieldNames.ClaimSourceId, claimSource.OrganizationId.ToString("D"))),
+                    Snapshot(
+                        directoryInspectionCase,
+                        receivedAtUtc.AddDays(4),
+                        Field(directoryInspectionCase.Id, CaseDataFieldNames.InspectionLocationSourceId,
+                            directoryInspection.OrganizationId.ToString("D")),
+                        Field(directoryInspectionCase.Id, CaseDataFieldNames.InspectionLocationSourceKind,
+                            InspectionLocationSourceKind.Directory.ToString())),
+                    Snapshot(
+                        nonDirectoryInspectionCase,
+                        receivedAtUtc.AddDays(6),
+                        Field(nonDirectoryInspectionCase.Id, CaseDataFieldNames.InspectionLocationSourceId,
+                            nonDirectoryInspection.OrganizationId.ToString("D")),
+                        Field(nonDirectoryInspectionCase.Id, CaseDataFieldNames.InspectionLocationSourceKind,
+                            InspectionLocationSourceKind.Claimant.ToString())));
                 await context.SaveChangesAsync();
             }
         }
@@ -447,10 +501,12 @@ public sealed class ContactDirectoryPersistenceTests
             [firstPrincipal.OrganizationId, secondPrincipal.OrganizationId],
             listedPrincipals.Select(item => item.OrganizationId));
         Assert.Equal([repairer.OrganizationId], listedRepairers.Select(item => item.OrganizationId));
-        Assert.Equal([claimSource.OrganizationId], listedClaimSources.Select(item => item.OrganizationId));
+        Assert.Equal(
+            [directoryInspection.OrganizationId, nonDirectoryInspection.OrganizationId, claimSource.OrganizationId],
+            listedClaimSources.Select(item => item.OrganizationId));
 
         var latest = Assert.Single(listedPrincipals, item => item.OrganizationId == firstPrincipal.OrganizationId);
-        Assert.Equal(receivedAtUtc, latest.LastCaseReceivedAtUtc);
+        Assert.Equal(receivedAtUtc.AddDays(1), latest.LastCaseReceivedAtUtc);
         Assert.Equal("CASE-A", latest.LastCaseReference);
         Assert.Equal("LCD01", latest.PrincipalCode);
         // A Repairer's last Case is the latest Case that names it.
@@ -458,15 +514,110 @@ public sealed class ContactDirectoryPersistenceTests
         Assert.Equal(receivedAtUtc, listedRepairer.LastCaseReceivedAtUtc);
         Assert.Equal("CASE-C", listedRepairer.LastCaseReference);
         Assert.Null(listedRepairer.PrincipalCode);
-        Assert.All(
-            listedClaimSources,
-            item =>
-            {
-                Assert.Null(item.LastCaseReceivedAtUtc);
-                Assert.Null(item.LastCaseReference);
-                Assert.Null(item.PrincipalCode);
-            });
+        var claimSourceRecord = Assert.Single(
+            listedClaimSources, item => item.OrganizationId == claimSource.OrganizationId);
+        Assert.Equal(receivedAtUtc.AddDays(1), claimSourceRecord.LastCaseReceivedAtUtc);
+        Assert.Equal("CASE-CLAIM", claimSourceRecord.LastCaseReference);
+        var directoryCase = Assert.Single(
+            listedClaimSources, item => item.OrganizationId == directoryInspection.OrganizationId);
+        Assert.Equal(receivedAtUtc.AddDays(3), directoryCase.LastCaseReceivedAtUtc);
+        Assert.Equal("CASE-DIRECTORY", directoryCase.LastCaseReference);
+        var nonDirectoryCase = Assert.Single(
+            listedClaimSources, item => item.OrganizationId == nonDirectoryInspection.OrganizationId);
+        Assert.Null(nonDirectoryCase.LastCaseReceivedAtUtc);
+        Assert.Null(nonDirectoryCase.LastCaseReference);
 
+        var detailedPrincipal = await queries.GetAsync(
+            Administrator, firstPrincipal.OrganizationId, CancellationToken.None);
+        Assert.NotNull(detailedPrincipal);
+        Assert.Equal((latest.LastCaseReceivedAtUtc, latest.LastCaseReference),
+            (detailedPrincipal.LastCaseReceivedAtUtc, detailedPrincipal.LastCaseReference));
+    }
+
+    [Fact]
+    public async Task LatestCaseLookupReceivesOnlyTheVisiblePageIds()
+    {
+        var capture = new PageIdsParameterCapture();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(capture));
+        var principal = await SaveAsync(database, NewPrincipal("Page id owner", "PAG01"));
+        const string prefix = "Page id claim source ";
+        var organizationIds = Enumerable.Range(0, ContactDirectoryPolicy.PageSize + 1)
+            .Select(_ => Guid.NewGuid())
+            .ToArray();
+        var organizations = organizationIds.Select((id, index) => new OrganizationEntity
+        {
+            Id = id,
+            Name = $"{prefix}{index:D2}",
+            Role = "claim_source",
+            Active = true,
+            Version = 0
+        }).ToArray();
+        var offPageId = organizationIds[^1];
+        var receivedAtUtc = new DateTimeOffset(2030, 2, 3, 4, 5, 6, TimeSpan.Zero);
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Organizations.AddRange(organizations);
+            await context.SaveChangesAsync();
+            var ownerPrincipalId = principal.OwnPrincipalIds!.Single();
+            var owner = await context.Principals.SingleAsync(item => item.Id == ownerPrincipalId);
+            var offPageCase = Case(owner, 1, "CASE-OFF-PAGE", receivedAtUtc);
+            context.Cases.Add(offPageCase);
+            await context.SaveChangesAsync();
+            context.CaseDataSnapshots.Add(new CaseDataSnapshotEntity
+            {
+                WorkId = offPageCase.Id,
+                OriginReceivedAtUtc = receivedAtUtc,
+                CompletenessPolicyKey = "test",
+                CompletenessPolicyVersion = 1,
+                AcceptedAtUtc = receivedAtUtc,
+                Fields =
+                [
+                    new CaseDataFieldEntity
+                    {
+                        WorkId = offPageCase.Id,
+                        FieldName = CaseDataFieldNames.ClaimSourceId,
+                        ValueKind = "fact",
+                        ValueType = "text",
+                        Value = offPageId.ToString("D"),
+                        SourceKind = "intake_evidence",
+                        SourceIdentity = "test",
+                        SourceLabel = "test",
+                        PolicyKey = "test",
+                        PolicyVersion = 1
+                    }
+                ]
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IContactDirectoryQueries>();
+        var firstPage = await queries.ListAsync(
+            new(Administrator, ContactRole.ClaimSource, prefix), CancellationToken.None);
+
+        Assert.Equal(ContactDirectoryPolicy.PageSize, firstPage.Items.Count);
+        Assert.True(firstPage.HasNextPage);
+        Assert.DoesNotContain(firstPage.Items, item => item.OrganizationId == offPageId);
+        Assert.NotNull(capture.PageIdsJson);
+        var capturedIds = JsonSerializer.Deserialize<Guid[]>(capture.PageIdsJson!)!;
+        Assert.Equal(
+            firstPage.Items.Select(item => item.OrganizationId).Order(),
+            capturedIds.Order());
+        Assert.DoesNotContain(offPageId, capturedIds);
+
+        var secondPage = await queries.ListAsync(
+            new(Administrator, ContactRole.ClaimSource, prefix, 2), CancellationToken.None);
+        var offPageRecord = Assert.Single(secondPage.Items);
+        Assert.Equal(offPageId, offPageRecord.OrganizationId);
+        Assert.Equal(receivedAtUtc, offPageRecord.LastCaseReceivedAtUtc);
+        Assert.Equal("CASE-OFF-PAGE", offPageRecord.LastCaseReference);
+
+        var detail = await queries.GetAsync(Administrator, offPageId, CancellationToken.None);
+        Assert.NotNull(detail);
+        Assert.Equal((offPageRecord.LastCaseReceivedAtUtc, offPageRecord.LastCaseReference),
+            (detail.LastCaseReceivedAtUtc, detail.LastCaseReference));
     }
 
     /// <summary>
@@ -878,6 +1029,25 @@ public sealed class ContactDirectoryPersistenceTests
                 .Where(item => item.PrincipalId == principal)
                 .Select(item => item.OrganizationId)
                 .ToArrayAsync()));
+    }
+
+    private sealed class PageIdsParameterCapture : DbCommandInterceptor
+    {
+        public string? PageIdsJson { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("WITH [PageIds]", StringComparison.Ordinal))
+            {
+                PageIdsJson = command.Parameters.Cast<DbParameter>().Single().Value as string;
+            }
+
+            return ValueTask.FromResult(result);
+        }
     }
 
     private static SaveContactRequest NewPrincipal(string name, string code) => new(

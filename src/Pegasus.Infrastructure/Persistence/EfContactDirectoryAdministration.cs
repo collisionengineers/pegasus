@@ -48,10 +48,8 @@ public sealed class EfContactDirectoryAdministration(
             .Include(item => item.Principals)
             .SingleOrDefaultAsync(item => item.Id == organizationId, cancellationToken);
         if (entity is null) return null;
-        var latest = await LatestCaseRows(context)
-            .Where(item => item.OrganizationId == entity.Id)
-            .FirstOrDefaultAsync(cancellationToken);
-        return ToRecord(entity, latest);
+        var latestCases = await LatestCaseRowsAsync(context, [entity.Id], cancellationToken);
+        return ToRecord(entity, latestCases.GetValueOrDefault(entity.Id));
     }
 
     public async Task<ContactDirectoryPage> ListAsync(ContactDirectoryQuery query, CancellationToken cancellationToken)
@@ -81,9 +79,7 @@ public sealed class EfContactDirectoryAdministration(
         var pageIds = ids.Take(ContactDirectoryPolicy.PageSize).ToArray();
         var pageLatest = pageIds.Length == 0
             ? new Dictionary<Guid, LatestCaseRow>()
-            : await LatestCaseRows(context)
-                .Where(item => pageIds.Contains(item.OrganizationId))
-                .ToDictionaryAsync(item => item.OrganizationId, cancellationToken);
+            : await LatestCaseRowsAsync(context, pageIds, cancellationToken);
         var items = await LoadRecordsAsync(context, pageIds, pageLatest, cancellationToken);
         return new(items, pageNumber, ids.Length > ContactDirectoryPolicy.PageSize);
     }
@@ -399,61 +395,64 @@ public sealed class EfContactDirectoryAdministration(
             .ToArray();
     }
 
-    private static IQueryable<LatestCaseRow> LatestCaseRows(PegasusDbContext context)
+    private static async Task<Dictionary<Guid, LatestCaseRow>> LatestCaseRowsAsync(
+        PegasusDbContext context,
+        Guid[] organizationIds,
+        CancellationToken cancellationToken)
     {
-        var principalCases =
-            from @case in context.Cases.AsNoTracking()
-            join principal in context.Principals.AsNoTracking() on @case.PrincipalId equals principal.Id
-            join snapshot in context.CaseDataSnapshots.AsNoTracking() on @case.Id equals snapshot.WorkId into snapshots
-            from snapshot in snapshots.DefaultIfEmpty()
-            select new
-            {
-                OrganizationId = principal.OrganizationId,
-                ReceivedAtUtc = @case.CorrectedReceivedAtUtc ?? snapshot.OriginReceivedAtUtc ?? @case.CreatedAtUtc,
-                Reference = @case.Reference
-            };
+        if (organizationIds.Length == 0)
+        {
+            return [];
+        }
 
-        var snapshotCases =
-            from field in context.CaseDataFields.AsNoTracking()
-            join snapshot in context.CaseDataSnapshots.AsNoTracking() on field.WorkId equals snapshot.WorkId
-            join @case in context.Cases.AsNoTracking() on snapshot.WorkId equals @case.Id
-            join sourceKind in context.CaseDataFields.AsNoTracking()
-                on new { field.WorkId, FieldName = CaseDataFieldNames.InspectionLocationSourceKind }
-                equals new { sourceKind.WorkId, sourceKind.FieldName } into sourceKinds
-            from sourceKind in sourceKinds.DefaultIfEmpty()
-            join organization in context.Organizations.AsNoTracking() on field.Value equals organization.Id.ToString()
-            where field.FieldName == CaseDataFieldNames.ClaimSourceId
-                || field.FieldName == CaseDataFieldNames.RepairerId
-                || (field.FieldName == CaseDataFieldNames.InspectionLocationSourceId
-                    && sourceKind.Value == InspectionLocationSourceKind.Directory.ToString())
-            select new
-            {
-                OrganizationId = organization.Id,
-                ReceivedAtUtc = @case.CorrectedReceivedAtUtc ?? snapshot.OriginReceivedAtUtc ?? @case.CreatedAtUtc,
-                Reference = @case.Reference
-            };
+        // Bind page ids as one JSON parameter; OPENJSON types them without generating an IN list.
+        var pageIds = JsonSerializer.Serialize(organizationIds);
+        var rows = await context.Database.SqlQuery<LatestCaseRow>($"""
+            WITH [PageIds] AS (
+                SELECT [page].[OrganizationId]
+                FROM OPENJSON({pageIds}) WITH ([OrganizationId] uniqueidentifier '$') AS [page]
+            ),
+            [RankedCases] AS (
+                SELECT [candidates].[OrganizationId],
+                    [candidates].[ReceivedAtUtc],
+                    [candidates].[Reference],
+                    ROW_NUMBER() OVER (
+                        PARTITION BY [candidates].[OrganizationId]
+                        ORDER BY [candidates].[ReceivedAtUtc] DESC, [candidates].[Reference] ASC
+                    ) AS [RowNumber]
+                FROM (
+                    SELECT [p].[OrganizationId],
+                        COALESCE([c].[CorrectedReceivedAtUtc], [c0].[OriginReceivedAtUtc], [c].[CreatedAtUtc]) AS [ReceivedAtUtc],
+                        [c].[Reference]
+                    FROM [Cases] AS [c]
+                    INNER JOIN [Principals] AS [p] ON [c].[PrincipalId] = [p].[Id]
+                    LEFT JOIN [CaseDataSnapshots] AS [c0] ON [c].[Id] = [c0].[WorkId]
+                    WHERE [p].[OrganizationId] IN (SELECT [OrganizationId] FROM [PageIds])
+                    UNION ALL
+                    SELECT [o].[Id] AS [OrganizationId],
+                        COALESCE([c3].[CorrectedReceivedAtUtc], [c2].[OriginReceivedAtUtc], [c3].[CreatedAtUtc]) AS [ReceivedAtUtc],
+                        [c3].[Reference]
+                    FROM [CaseDataFields] AS [c1]
+                    INNER JOIN [CaseDataSnapshots] AS [c2] ON [c1].[WorkId] = [c2].[WorkId]
+                    INNER JOIN [Cases] AS [c3] ON [c2].[WorkId] = [c3].[Id]
+                    LEFT JOIN [CaseDataFields] AS [c4]
+                        ON [c1].[WorkId] = [c4].[WorkId]
+                        AND [c4].[FieldName] = N'inspection_location_source_kind'
+                    INNER JOIN [Organizations] AS [o]
+                        ON [c1].[Value] = CONVERT(varchar(36), [o].[Id])
+                    WHERE ([c1].[FieldName] IN (N'claim_source_id', N'repairer_id')
+                        OR ([c1].[FieldName] = N'inspection_location_source_id' AND [c4].[Value] = N'Directory'))
+                        AND [o].[Id] IN (SELECT [OrganizationId] FROM [PageIds])
+                ) AS [candidates]
+            )
+            SELECT [RankedCases].[OrganizationId],
+                [RankedCases].[ReceivedAtUtc],
+                [RankedCases].[Reference]
+            FROM [RankedCases]
+            WHERE [RankedCases].[RowNumber] = 1
+            """).ToListAsync(cancellationToken);
 
-        var candidates = principalCases.Concat(snapshotCases);
-        var latestDates = candidates
-            .GroupBy(item => item.OrganizationId)
-            .Select(group => new
-            {
-                OrganizationId = group.Key,
-                ReceivedAtUtc = group.Max(item => item.ReceivedAtUtc)
-            });
-
-        return
-            from candidate in candidates
-            join latestDate in latestDates
-                on new { candidate.OrganizationId, candidate.ReceivedAtUtc }
-                equals new { latestDate.OrganizationId, latestDate.ReceivedAtUtc }
-            group candidate by new { candidate.OrganizationId, candidate.ReceivedAtUtc } into grouped
-            select new LatestCaseRow
-            {
-                OrganizationId = grouped.Key.OrganizationId,
-                ReceivedAtUtc = grouped.Key.ReceivedAtUtc,
-                Reference = grouped.Min(item => item.Reference)!
-            };
+        return rows.ToDictionary(item => item.OrganizationId);
     }
 
     private static ContactDirectoryRecord ToRecord(
@@ -491,12 +490,7 @@ public sealed class EfContactDirectoryAdministration(
             entity.AuditReports);
     }
 
-    private sealed class LatestCaseRow
-    {
-        public Guid OrganizationId { get; init; }
-        public DateTimeOffset ReceivedAtUtc { get; init; }
-        public string Reference { get; init; } = string.Empty;
-    }
+    private sealed record LatestCaseRow(Guid OrganizationId, DateTimeOffset ReceivedAtUtc, string Reference);
 
     private static PrincipalAdministrationDetails ToPrincipalChoice(PrincipalEntity item) => new(item.Organization.Name, new(item.Id, item.OrganizationId, item.Code, item.SequenceLineageId, item.PredecessorId, item.SuccessorId, item.IsActive, item.Version, 0, PrincipalInspectionModePolicy.Parse(item.InspectionMode), EfOrganizationAdministration.ReadReportSending(item.ReportSendingRulesJson), SendFromMailbox: item.SendFromMailbox, ReportImages: item.ReportImages));
     private static string ToCode(ContactRole role) => role switch { ContactRole.Principal => "principal", ContactRole.ClaimSource => "claim_source", ContactRole.Repairer => "repairer", _ => throw new ArgumentOutOfRangeException(nameof(role)) };
