@@ -39,6 +39,9 @@ public sealed class ReconcileGroupedImageIntake(
     IProcessQueuedIntake processQueuedIntake,
     RegisterUnidentifiedSubmissionGroup unidentifiedGroups)
 {
+    private readonly RegisterUnidentifiedSubmissionGroup unidentifiedGroups =
+        unidentifiedGroups ?? throw new ArgumentNullException(nameof(unidentifiedGroups));
+
     public async Task<ReconcileGroupedImageIntakeResult> ExecuteAsync(
         int maximumItems,
         CancellationToken cancellationToken = default)

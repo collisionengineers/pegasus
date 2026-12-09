@@ -20,6 +20,9 @@ public sealed class RegisterUnidentifiedSubmissionGroup(
     IRegisterUnidentified registerUnidentified,
     IImageIntakeStore? imageIntakeStore = null)
 {
+    private readonly ProcessIntake processIntake = processIntake ?? throw new ArgumentNullException(nameof(processIntake));
+    private readonly IRegisterUnidentified registerUnidentified = registerUnidentified ?? throw new ArgumentNullException(nameof(registerUnidentified));
+
     internal IDisposable BeginHoldingFolderSweep() => processIntake.BeginGroupedHoldingFolderSweep();
 
     /// <summary>

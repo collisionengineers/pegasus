@@ -47,6 +47,14 @@ public sealed class AutomaticImageIntakeTests
     }
 
     [Fact]
+    public void GroupHoldingRequiresItsProcessingOwnerAtConstruction()
+    {
+        var exception = Assert.Throws<ArgumentNullException>(() =>
+            new RegisterUnidentifiedSubmissionGroup(null!, new CountingRegisterUnidentified()));
+        Assert.Equal("processIntake", exception.ParamName);
+    }
+
+    [Fact]
     public async Task ManualMatchRegistersImmediatelyWithoutWaiting()
     {
         var harness = new Harness(inGroup: true);
