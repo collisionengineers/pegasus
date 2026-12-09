@@ -1088,6 +1088,10 @@
         return url;
     }
 
+    function requestKey(url) {
+        return url.pathname + url.search;
+    }
+
     function resultRegions(root) {
         var regions = Array.prototype.slice.call(root.querySelectorAll('[data-auto-submit-results]'));
         if (root !== document && root.matches && root.matches('[data-auto-submit-results]')) {
@@ -1149,6 +1153,7 @@
 
         landed.hash = requestUrl.hash;
         window.history.replaceState(window.history.state, '', landed.toString());
+        state.appliedKey = requestKey(requestUrl);
         state.controller = null;
     }
 
@@ -1211,6 +1216,8 @@
             composing: false
         };
         if (form.hasAttribute('data-search-fetch')) {
+            var initialUrl = targetUrl(form);
+            state.appliedKey = initialUrl ? requestKey(initialUrl) : '';
             searchForms.push(state);
             form.addEventListener('submit', function () {
                 invalidate(state);
@@ -1218,6 +1225,10 @@
             form.addEventListener('change', function (event) {
                 if (event.target instanceof HTMLSelectElement) {
                     invalidate(state);
+                    if (form.hasAttribute('data-search-fetch-native-selects')) {
+                        form.submit();
+                        return;
+                    }
                     requestResults(state);
                 }
             });
@@ -1263,11 +1274,25 @@
     });
 
     window.addEventListener('popstate', function () {
-        searchForms.forEach(function (state) { invalidate(state); });
+        searchForms.forEach(function (state) {
+            invalidate(state);
+            reconcile(state);
+        });
     });
     window.addEventListener('pagehide', function () {
         searchForms.forEach(function (state) { invalidate(state); });
     });
+    window.addEventListener('pageshow', function (event) {
+        if (!event.persisted) { return; }
+        searchForms.forEach(reconcile);
+    });
+
+    function reconcile(state) {
+        var currentUrl = targetUrl(state.form);
+        if (currentUrl && requestKey(currentUrl) !== state.appliedKey) {
+            scheduleSearch(state);
+        }
+    }
 })();
 
 (function () {

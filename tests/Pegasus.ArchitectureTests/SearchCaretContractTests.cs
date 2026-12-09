@@ -13,10 +13,18 @@ public sealed class SearchCaretContractTests
         Assert.Contains("revision !== state.revision", script, StringComparison.Ordinal);
         Assert.Contains("landed.origin !== window.location.origin", script, StringComparison.Ordinal);
         Assert.Contains("history.replaceState", script, StringComparison.Ordinal);
+        Assert.Contains("url.search = query.toString()", script, StringComparison.Ordinal);
         Assert.Contains("window.HTMLFormElement.prototype.submit.call(state.form)", script, StringComparison.Ordinal);
+        Assert.Contains("form.hasAttribute('data-search-fetch-native-selects')", script, StringComparison.Ordinal);
+        Assert.Contains("window.addEventListener('pageshow', function (event)", script, StringComparison.Ordinal);
+        Assert.Contains("window.addEventListener('pagehide'", script, StringComparison.Ordinal);
+        Assert.Contains("if (!event.persisted) { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("requestKey(currentUrl) !== state.appliedKey", script, StringComparison.Ordinal);
+        Assert.Contains("state.appliedKey = requestKey(requestUrl)", script, StringComparison.Ordinal);
         var installStart = script.IndexOf("function installResults(", StringComparison.Ordinal);
+        Assert.True(installStart >= 0);
         var requestStart = script.IndexOf("function requestResults(", installStart, StringComparison.Ordinal);
-        Assert.True(installStart >= 0 && requestStart > installStart);
+        Assert.True(requestStart > installStart);
         Assert.DoesNotContain(".value =", script[installStart..requestStart], StringComparison.Ordinal);
     }
 
@@ -27,6 +35,9 @@ public sealed class SearchCaretContractTests
         var cases = Source("src", "Pegasus.Web", "Pages", "Cases", "Index.cshtml");
         var mail = Source("src", "Pegasus.Web", "Pages", "Mail", "Index.cshtml");
         var photos = Source("src", "Pegasus.Web", "Pages", "PhotoCapture", "Index.cshtml");
+        var freshness = Source("src", "Pegasus.Web", "Pages", "Shared", "_FreshnessBanner.cshtml");
+
+        Assert.Contains("data-auto-submit-results=\"freshness-actions\"", freshness, StringComparison.Ordinal);
 
         Assert.Equal(1, Count(contacts, "data-search-fetch"));
         Assert.Contains("data-auto-submit-results=\"contacts-empty\"", contacts, StringComparison.Ordinal);
@@ -35,13 +46,14 @@ public sealed class SearchCaretContractTests
         Assert.Contains("data-auto-submit-results=\"contacts-create-links\"", contacts, StringComparison.Ordinal);
 
         Assert.Equal(1, Count(cases, "data-search-fetch"));
+        Assert.Contains("data-search-fetch-native-selects", cases, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-clear\"", cases, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-table\"", cases, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-pages\"", cases, StringComparison.Ordinal);
         Assert.Contains("@if (Model.Rows.Count == 0)", cases, StringComparison.Ordinal);
 
         Assert.Equal(1, Count(mail, "data-search-fetch"));
-        foreach (var key in new[] { "mail-scopes", "mail-toolbar-meta", "mail-bulk", "mail-list", "mail-pages" })
+        foreach (var key in new[] { "mail-scopes", "mail-toolbar-meta", "mail-bulk", "mail-ledger-head", "mail-list", "mail-pages" })
         {
             Assert.Contains($"data-auto-submit-results=\"{key}\"", mail, StringComparison.Ordinal);
         }

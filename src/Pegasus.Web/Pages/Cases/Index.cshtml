@@ -99,7 +99,7 @@ else
                 @* The selects submit on change and Find after typing stops; the
                    button is the no-script path. cases-index.js names the control
                    in the address, so the keyboard returns to it. *@
-                <form method="get" action="/Cases" class="cases-filters" role="search" data-auto-submit data-search-fetch data-cases-filters>
+                <form method="get" action="/Cases" class="cases-filters" role="search" data-auto-submit data-search-fetch data-search-fetch-native-selects data-cases-filters>
                     <input type="hidden" name="tab" value="@Model.Queue" />
                     @if (Model.SortColumn is not null)
                     {

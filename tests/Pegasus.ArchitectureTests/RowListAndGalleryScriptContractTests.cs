@@ -25,10 +25,24 @@ public sealed class RowListAndGalleryScriptContractTests
 
     [Theory]
     [InlineData("src/Pegasus.Web/Pages/Cases/Index.cshtml", "class=\"scope-list\" data-row-list")]
-    [InlineData("src/Pegasus.Web/Pages/Cases/Index.cshtml", "<div class=\"cases-table\" data-row-list>")]
+    [InlineData("src/Pegasus.Web/Pages/Cases/Index.cshtml", "<div class=\"cases-table\" data-row-list data-auto-submit-results=\"cases-table\">")]
     [InlineData("src/Pegasus.Web/Pages/Mail/Index.cshtml", "<div class=\"inbox-ledger\" data-row-list>")]
     public void EveryRovingListOptsIn(string page, string markup) =>
         Assert.Contains(markup, Read(page), StringComparison.Ordinal);
+
+    [Fact]
+    public void MountedRovingListRootKeepsItsArrowKeyHandler()
+    {
+        var site = Read("src/Pegasus.Web/wwwroot/js/site.js");
+        var binderStart = site.IndexOf("function bindRowLists(root)", StringComparison.Ordinal);
+        Assert.True(binderStart >= 0);
+        var binderEnd = site.IndexOf("bindRowLists(document);", binderStart, StringComparison.Ordinal);
+        Assert.True(binderEnd > binderStart);
+        var binder = site[binderStart..binderEnd];
+        Assert.Contains("root.matches('[data-row-list]')", binder, StringComparison.Ordinal);
+        Assert.Contains("list.addEventListener('keydown'", binder, StringComparison.Ordinal);
+        Assert.Contains("event.key !== 'ArrowDown' && event.key !== 'ArrowUp'", binder, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void TheGalleryRetryBinderIsNotInsideTheEvidenceViewerBlock()
