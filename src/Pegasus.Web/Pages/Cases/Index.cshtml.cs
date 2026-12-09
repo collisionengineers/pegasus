@@ -196,6 +196,9 @@ public sealed class IndexModel(
     [BindProperty(SupportsGet = true, Name = "engineer")]
     public string? EngineerFilter { get; set; }
 
+    [BindProperty(SupportsGet = true, Name = "urgent")]
+    public bool UrgentOnly { get; set; }
+
     /// <summary>The sorted column of a Case queue; unset is newest received first.</summary>
     [BindProperty(SupportsGet = true, Name = "sort")]
     public string? SortColumn { get; set; }
@@ -299,7 +302,8 @@ public sealed class IndexModel(
         string? Chip = null,
         string? ChipTone = null,
         string? Notice = null,
-        string? NoticeTone = null);
+        string? NoticeTone = null,
+        bool IsUrgent = false);
 
     public IReadOnlyList<QueueRow> Rows { get; private set; } = [];
 
@@ -381,7 +385,7 @@ public sealed class IndexModel(
 
     /// <summary>Whether a filter is narrowing the open Case queue.</summary>
     public bool HasFilters =>
-        ListsCases(Queue) && (PrincipalFilter is not null || FindFilter is not null || EngineerFilter is not null);
+        ListsCases(Queue) && (PrincipalFilter is not null || FindFilter is not null || EngineerFilter is not null || UrgentOnly);
 
     /// <summary>
     /// The open row's quick detail. A Case carries its outstanding requirements;
@@ -442,6 +446,7 @@ public sealed class IndexModel(
             if (ListsCases(target))
             {
                 values["principal"] = PrincipalFilter;
+                values["urgent"] = UrgentOnly ? "true" : null;
                 if (target == Queue)
                 {
                     values["find"] = FindFilter;
@@ -506,6 +511,7 @@ public sealed class IndexModel(
         {
             SortDirection = null;
             FindFilter = null;
+            UrgentOnly = false;
         }
         if (Queue != "with_engineer")
         {
@@ -716,7 +722,8 @@ public sealed class IndexModel(
             HasOpenQuery: hasOpenQuery,
             Query: FindFilter,
             EngineerId: Guid.TryParse(EngineerFilter, out var engineerId) ? engineerId : null,
-            Unassigned: EngineerFilter == UnassignedEngineer);
+            Unassigned: EngineerFilter == UnassignedEngineer,
+            UrgentOnly: UrgentOnly);
 
     /// <summary>The query order of the open queue's sort.</summary>
     private CaseSearchOrder Order => (ActiveSort, SortsDescending) switch
@@ -1123,7 +1130,8 @@ public sealed class IndexModel(
             $"/Cases/{item.CaseId:D}",
             [],
             Chip: chip,
-            ChipTone: null);
+            ChipTone: null,
+            IsUrgent: item.IsUrgent);
     }
 
     private Cell NotReadyCell(CaseSearchItem item)

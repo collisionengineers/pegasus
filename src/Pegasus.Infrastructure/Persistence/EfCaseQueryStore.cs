@@ -348,6 +348,10 @@ public sealed class EfCaseQueryStore(
         {
             rows = rows.Where(item => item.HasOpenQuery == hasOpenQuery);
         }
+        if (filters.UrgentOnly)
+        {
+            rows = rows.Where(item => item.IsUrgent);
+        }
         if (filters.EngineerId is { } engineerId)
         {
             rows = filters.Unassigned
@@ -1500,6 +1504,7 @@ public sealed class EfCaseQueryStore(
             HeldAtUtc = workflow == null ? null : workflow.HeldAtUtc,
             StateEnteredAtUtc = workflow == null ? null : workflow.StateEnteredAtUtc,
             HasOpenQuery = workflow != null && workflow.HasOpenQuery,
+            IsUrgent = workflow != null && workflow.IsUrgent,
             EditLeaseHolder = workflow == null ? null : workflow.EditLeaseHolder,
             EditLeaseHolderKind = workflow == null ? null : workflow.EditLeaseHolderKind,
             EditLeaseExpiresAtUtc = workflow == null ? null : workflow.EditLeaseExpiresAtUtc,
@@ -1606,6 +1611,7 @@ public sealed class EfCaseQueryStore(
             HeldAtUtc = workflow.HeldAtUtc,
             StateEnteredAtUtc = workflow.StateEnteredAtUtc,
             HasOpenQuery = workflow.HasOpenQuery,
+            IsUrgent = workflow.IsUrgent,
             EditLeaseHolder = workflow.EditLeaseHolder,
             EditLeaseHolderKind = workflow.EditLeaseHolderKind,
             EditLeaseExpiresAtUtc = workflow.EditLeaseExpiresAtUtc,
@@ -1907,6 +1913,7 @@ public sealed class EfCaseQueryStore(
         HeldAtUtc = item.HeldAtUtc,
         StateEnteredAtUtc = item.StateEnteredAtUtc,
         HasOpenQuery = item.HasOpenQuery,
+        IsUrgent = item.IsUrgent,
         EditingStaffId = EditingStaffId(item, now),
         TriageState = item.CaseType == CaseTypeCodes.Triage
             ? (Pegasus.Core.Triage.TriageState?)EfTriageStore.ParseState(item.State)
@@ -1987,7 +1994,8 @@ public sealed class EfCaseQueryStore(
             HoldReviewOn = entity.HoldReviewOn,
             HoldReason = entity.HoldReason,
             HoldAwaitsRepairInvoice = entity.HoldAwaitsRepairInvoice,
-            HasOpenQuery = entity.HasOpenQuery
+            HasOpenQuery = entity.HasOpenQuery,
+            IsUrgent = entity.IsUrgent
         };
         if (entity.ArchivedAtUtc is null)
         {
@@ -2145,6 +2153,7 @@ public sealed class EfCaseQueryStore(
         public DateTimeOffset? HeldAtUtc { get; init; }
         public DateTimeOffset? StateEnteredAtUtc { get; init; }
         public bool HasOpenQuery { get; init; }
+        public bool IsUrgent { get; init; }
         public string? EditLeaseHolder { get; init; }
         public string? EditLeaseHolderKind { get; init; }
         public DateTimeOffset? EditLeaseExpiresAtUtc { get; init; }

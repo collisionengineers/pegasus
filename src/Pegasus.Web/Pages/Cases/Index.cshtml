@@ -13,6 +13,7 @@
         ["principal"] = Model.PrincipalFilter,
         ["find"] = Model.FindFilter,
         ["engineer"] = Model.EngineerFilter,
+        ["urgent"] = Model.UrgentOnly ? "true" : null,
         ["sort"] = Model.SortColumn,
         ["dir"] = Model.SortDirection,
         ["show"] = Model.ShowFilter,
@@ -68,6 +69,10 @@ else
             @if (Model.PrincipalFilter is not null)
             {
                 <input type="hidden" name="principal" value="@Model.PrincipalFilter" />
+            }
+            @if (Model.UrgentOnly)
+            {
+                <input type="hidden" name="urgent" value="true" />
             }
             @if (Model.SortColumn is not null)
             {
@@ -136,6 +141,11 @@ else
                             }
                         </select>
                     }
+                    <label class="sr-only" for="queue-urgent">Urgent</label>
+                    <select id="queue-urgent" name="urgent" class="@(Model.UrgentOnly ? "is-on" : null)">
+                        <option value="false" selected="@(!Model.UrgentOnly ? "selected" : null)">All</option>
+                        <option value="true" selected="@(Model.UrgentOnly ? "selected" : null)">Urgent</option>
+                    </select>
                     <noscript><button type="submit" class="btn">Apply</button></noscript>
                     @if (Model.HasFilters)
                     {
@@ -209,6 +219,10 @@ else
                                         case IndexModel.CellKind.Link:
                                             <td class="cases-ref">
                                                 <a class="table-row-link" href="@row.DetailHref">@cell.Text</a>
+                                                @if (row.IsUrgent)
+                                                {
+                                                    <span class="status status--amber">Urgent</span>
+                                                }
                                                 @if (cell.Note is not null)
                                                 {
                                                     <span class="cases-editing">@cell.Note</span>
