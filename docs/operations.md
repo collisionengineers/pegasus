@@ -51,6 +51,7 @@ earlier dated record is one row in [operations history](operations-history.md).
 | `405543781910` ("pegasus") | Production custody root. Case folders are created only beneath it, and both production hosts carry it |
 | `3220448509` | Old-system case folders: a folder-name search only, by production's Web and the test instance |
 | `392761581105` | The only eligible controlled integration-test boundary, confined to an approved disposable test subtree |
+| `445395263790` ("Holding") | Production holding folder, a child of the custody root, for intake whose destination is not settled automatically; `BOX_HOLDING_FOLDER_ID` in the azd environment (since Release 1.20.0; `415928884118` before it no longer exists) |
 | `425169015650` | Local-test custody root for a hosted `DevelopmentOffline` run with `Features:LiveBoxCustody`; its holding folder is a child the operator creates |
 
 The Box user `digital@collisionengineers.co.uk` owns the roots, with an
@@ -145,21 +146,20 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 In the week every page and handler above is over its budget. The reading's
 per-request statement counts and Query Store comparison are in its history row.
 
-## Release 1.19.0 - 8 December 2026 (deployment live)
+## Release 1.20.0 - 9 December 2026 (deployment live)
 
-Release 1.19.0 deployed `dev` at the merge of #2509: 205 commits since `v1.18.0` and fifteen pull requests on `dev`'s own line, among them image intake (#2493, #2494, #2496, #2498, #2499, #2505, #2506), the mileage source list and unit spelling (#2461, #2509), the shutdown countdown (#2464) and the 1.x version rule (#2508). Normal route after three additive migrations; the restart was the only outage. Approved by the operator: "if browser walk okay, and all other checks pass, proceed to release. approval is granted for the merge to main and the deployment". WhatsApp stays off in production, as the operator said.
+Release 1.20.0 deployed `dev` at the merge of #2576: 43 pull requests since `v1.19.0`, 26 of them on `dev`'s own line, among them WhatsApp intake, viewer, suggested links, classifier and reader health (#2522, #2527, #2529, #2530, #2531, #2545, #2562), Desktop Assessment as a report wording tick (#2561), a second Audit report's own name (#2569), the Audatex invoice-form print (#2566), the Glass's waiting state and reader fixes (#2563, #2568, #2570, #2571), the classifier's existing-job check (#2564) and the Automation MCP's filing and scanned pages (#2572, #2575). Normal route after five additive migrations, with provision; the restart was the only outage. Approved by the operator: "You have authority now for the deploy. I grant it once you okay the dev -> main PR and deem that it passes review"; the review and its sign-offs are on #2586. Production has no WhatsApp reader, token or rows; its Worker's WhatsApp ticks run and find nothing.
 
 | Observation | Value |
 | --- | --- |
-| Source | `2ebe88cca1eab5a048fbb98ca8fba6484db32558`, promoted from `050ec01f987ec446b779e8a62ba888ae633cf6c0` after the smoke; `main` and the annotated tag `v1.19.0` read it back |
-| Packages | manifest `47F2F68CBF61C0BF8EAEF1C46695C8C166715BD32BBDEE03F35CA06426AA22F5`; `web.zip` `80B88BD4CF1237FFAB420CF9ABEDEEEE3C2E6E53FF141A41CBA568FFBA8973E1`; `worker.zip` `0C0648F31FA9DAD8848764E1304BA8E33204F4FDB4FB5122E1AA6BE181816262`; `classifier.zip` `444082E434A4F9C2796049559C1D5B0F6B48724B357FCE4405ED522E65F763FF`; `efbundle` `A95A48358DE464DE08702771753AC548E61DDD9C67E332BC91DF72CB77668933` |
-| Candidate CI | dev push run 47971748825 green; the preflight listed fifteen pull requests, each green; nothing was waived. The preflight proposed 1.19.0 (MINOR: a migration); the test instance served the candidate and its verification walk passed 14 steps |
-| Shutdown notice | explicitly skipped: this release installed the countdown (#2464), which the old Web could not show |
-| Migration | head `20261207160000_PchSendingRuleIncludesApPrefix` to `20261207223000_AllowWorkerDiscardSupersededUploadGroups`, three additive migrations: `ShutdownSchedule` (a table, Web SELECT), `WorkMileageSourcePicks` (two columns), `AllowWorkerDiscardSupersededUploadGroups` (two Worker grants); restore point 2026-12-08T03:01:20Z before SQL (earliestRestoreDate 2026-12-01T03:01:20Z) |
-| Deployment | Web OneDeploy `d068d2a3-fdad-4420-a584-12bac13af07e`, package bytes equal to the approved `web.zip`; Worker `aa99b610-377d-4ae6-b596-c62bcd687e20`; classifier `dc5b3ec0-8104-40ee-b625-e9ccc7acd55f`, `Running`; provision not run |
-| Smoke | passed at 03:07:52Z; `/diagnostics/version` reads `1.19.0` at the SHA. Key Vault references resolved once each: Web 5, Worker 7, classifier 2; the Inbox polled at 03:00:00Z. No changed journey was walked on production |
-| Evidence | `artifacts/releases/release-1.19.0-2ebe88cc` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-before-1.19.0-20261208T0249Z.tsv` (24 hours to 02:49Z) |
-| Owed | the Query Store after window (#2511) |
+| Source | `f1f9e5a98764892aafd474aa5530f9a34367d546`, promoted from `2ebe88cca1eab5a048fbb98ca8fba6484db32558` after the smoke; `main` and the annotated tag `v1.20.0` read it back |
+| Packages | manifest `048B3C738033CD38A34ADD0567B80B4CDA11256CACF3AB692EE434723201E63B`; `web.zip` `E9C30DC647C926110ACB028D393103B29926790533CD25BDD3E7B0CB3CD35088`; `worker.zip` `80F5017E6483956A03D03967C0F17679DD1AE3B69EED3A7472CC91344B6B1FD8`; `classifier.zip` `53FE992383E9A782B2D4AEFD882E7EBEEE41FACED7924EB476ED1CA7F42FA0AD`; `efbundle` `E4CFEB106803DBF6256800AC51DEE26840555FB10F89A7A99E49BFCD38557A91` |
+| Candidate CI | dev push run 48194239784 green; the preflight listed 26 pull requests, each green; nothing was waived. The preflight proposed 1.20.0 (MINOR: a migration); the test instance served the candidate and its Smoke passed |
+| Migration | head `20261207223000_AllowWorkerDiscardSupersededUploadGroups` to `20261208140000_SecondAuditReportNames`, five additive migrations: `AddWhatsAppReaderObservations`, `WhatsAppBurstClaims`, `AddClassifierRunSource` (a required column, default `mail`), `WhatsAppReaderStoreEvidence` and `SecondAuditReportNames` (two nullable columns); restore point 2026-12-09T00:30:05Z before SQL (earliestRestoreDate 2026-12-02T00:30:05Z). Rollback boundary: a Glass's session stored in the new state `AwaitingGlass` cannot be read by the 1.19.0 Web package, so count such sessions before any rollback of Web, and settle them or roll forward |
+| Deployment | a 2 minute shutdown countdown completed, the first release to show it; `azd provision` succeeded in 116 s, moving `Box__HoldingFolderId` from `415928884118`, which Box answers 404 for, to `445395263790` on Web and Worker (the operator on #2539: "use 445395263790"), and both read it back; Web OneDeploy `fd128fe8-d23d-4a0f-97d7-ae79fe48feac`, package bytes equal to the approved `web.zip`; Worker `09bf86ba-0461-4355-8abe-db27ec30e57e`; classifier `debe81bf-5d12-4b3c-9885-3580d8b5980e`, `Running` |
+| Smoke | passed at 00:39:53Z; `/diagnostics/version` reads `1.20.0` at the SHA. Key Vault references resolved: Web 5, Worker 7, classifier 2; the Inbox polled at 00:35:00Z. By 00:34Z the Worker's grouped-image sweep had held five upload groups of 7 and 8 December (45 images) in the new holding folder, after failing on them at every pass before, and their custody reads confirmed. No changed journey was walked on production |
+| Evidence | `artifacts/releases/release-1.20.0-f1f9e5a9` on `cemattypc-1`; Query Store before window `artifacts/performance/query-store-before-1.20.0-20261209T0019Z.tsv` (24 hours to 00:19Z) |
+| Owed | the Query Store after window (#2588); the `desk@` Sent poll still fails as it did on 1.19.0 (#2481, fix in review); the receipts stranded while the holding folder was missing (#2539) |
 
 ## Retained evidence and recovery basis
 
@@ -180,7 +180,10 @@ checks actually performed.
 
 | Issue | What is owed |
 | --- | --- |
-| [#2417](https://github.com/collisionengineers/pegasus/issues/2417) | The cause of the rise in statement time that Release 1.15.0's Query Store after window shows |
+| [#2511](https://github.com/collisionengineers/pegasus/issues/2511) | Release 1.19.0's Query Store after window and its comparison |
+| [#2588](https://github.com/collisionengineers/pegasus/issues/2588) | Release 1.20.0's Query Store after window and its comparison |
+| [#2481](https://github.com/collisionengineers/pegasus/issues/2481) | The `desk@` Sent poll, failing since 5 December 2026 on a replayed evidence row: its fix released as a PATCH and both mailboxes' cursors seen to advance |
+| [#2539](https://github.com/collisionengineers/pegasus/issues/2539) | The intake stranded while the holding folder was missing: every receipt's files seen held or filed |
 | [#2382](https://github.com/collisionengineers/pegasus/issues/2382) | WhatsApp switched over to production, when the operator says |
 | [#1846](https://github.com/collisionengineers/pegasus/issues/1846) | A second alert recipient outside Exchange: `PEGASUS_ALERT_EMAIL_SECOND` is unset |
 | [#1732](https://github.com/collisionengineers/pegasus/issues/1732) | The production recovery drill, run once |

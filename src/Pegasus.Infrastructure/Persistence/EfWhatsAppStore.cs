@@ -892,7 +892,10 @@ internal sealed class EfWhatsAppStore(
                     && context.Set<WhatsAppBurstClaimEntity>().Any(claim =>
                         claim.FirstMessageId == member.FirstMessageId
                         && (claim.State != WhatsAppBurstClaimStates.Skipped
-                            || item.MediaBurstKey == member.MemberToken))));
+                            // MemberToken is a binary-collated column and MediaBurstKey is
+                            // not; SQL Server refuses to compare the two without one collation.
+                            || EF.Functions.Collate(item.MediaBurstKey, PegasusDbContext.BinaryCollation)
+                                == member.MemberToken))));
 
     private static System.Linq.Expressions.Expression<Func<RetainedWhatsAppMessageEntity, bool>>
         SnapshotPairsPredicate(IReadOnlyList<PurgeCandidate> candidates)
