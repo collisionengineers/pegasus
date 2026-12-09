@@ -536,6 +536,7 @@ public sealed class CustodyOutboxIntegrationTests
     {
         private int isMissing;
         private int proofCalls;
+        private int holdingCalls;
 
         public bool IsMissing
         {
@@ -544,6 +545,7 @@ public sealed class CustodyOutboxIntegrationTests
         }
 
         public int ProofCalls => Volatile.Read(ref proofCalls);
+        public int HoldingCalls => Volatile.Read(ref holdingCalls);
 
         public Task<HoldingFolderCheck> CheckConfiguredHoldingFolderAsync(CancellationToken cancellationToken)
         {
@@ -555,6 +557,10 @@ public sealed class CustodyOutboxIntegrationTests
             CaseArtifactCustodyRequest request,
             CancellationToken cancellationToken)
         {
+            if (request.CaseId is null)
+            {
+                Interlocked.Increment(ref holdingCalls);
+            }
             if (IsMissing && request.CaseId is null)
             {
                 return Task.FromException<CaseArtifactCustodyResult>(new HoldingFolderNotFoundException(
