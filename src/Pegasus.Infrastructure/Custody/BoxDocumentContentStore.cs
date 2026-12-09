@@ -14,6 +14,7 @@ namespace Pegasus.Infrastructure.Custody;
 /// </summary>
 internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocumentContentStore
 {
+    private readonly record struct FolderProofKey(string FolderId, bool ConfiguredHoldingFolder);
     /// <summary>
     /// How many Box downloads this store has in flight at once, from
     /// separate callers.
@@ -54,7 +55,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
     /// held as the one read that makes it, so writes running at the same time
     /// share that read rather than each making their own.
     /// </summary>
-    private readonly AsyncLocal<ConcurrentDictionary<string, Lazy<Task<BoxContentClient.ProvedFolder>>>?> batchProofs = new();
+    private readonly AsyncLocal<ConcurrentDictionary<FolderProofKey, Lazy<Task<BoxContentClient.ProvedFolder>>>?> batchProofs = new();
 
     /// <summary>
     /// Opens a batch of document writes: the first write into a folder proves
@@ -83,23 +84,27 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
     /// </summary>
     internal async Task<BoxContentClient.ProvedFolder> ProveFolderAsync(
         string folderId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool configuredHoldingFolder = false)
     {
         var proofs = batchProofs.Value;
         if (proofs is null)
         {
-            return await client.ProveFolderAsync(folderId, cancellationToken);
+            return await client.ProveFolderAsync(
+                folderId, cancellationToken, configuredHoldingFolder);
         }
+        var key = new FolderProofKey(folderId, configuredHoldingFolder);
         var proof = proofs.GetOrAdd(
-            folderId,
+            key,
             id => new Lazy<Task<BoxContentClient.ProvedFolder>>(
-                () => client.ProveFolderAsync(id, cancellationToken)));
+                () => client.ProveFolderAsync(id.FolderId, cancellationToken, id.ConfiguredHoldingFolder)));
         try
         {
             return await proof.Value;
         }
         catch (BoxContentClient.BoxFolderIdentityNotFoundException exception)
-            when (string.Equals(exception.FolderId, folderId, StringComparison.Ordinal))
+            when (configuredHoldingFolder
+                && string.Equals(exception.FolderId, folderId, StringComparison.Ordinal))
         {
             // A definite negative is stable for this write batch and prevents
             // every sibling retention from repeating the same folder GET.
@@ -107,7 +112,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         }
         catch
         {
-            proofs.TryRemove(KeyValuePair.Create(folderId, proof));
+            proofs.TryRemove(KeyValuePair.Create(key, proof));
             throw;
         }
     }
@@ -117,7 +122,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
     /// into it, so the next write proves the folder again.
     /// </summary>
     internal void DropProof(string folderId) =>
-        batchProofs.Value?.TryRemove(folderId, out _);
+        batchProofs.Value?.TryRemove(new(folderId, ConfiguredHoldingFolder: false), out _);
 
     /// <summary>
     /// The document's name in the flat case folder: its occurrence ordinal,

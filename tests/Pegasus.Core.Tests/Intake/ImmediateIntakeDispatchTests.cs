@@ -88,6 +88,90 @@ public sealed class ImmediateIntakeDispatchTests
     }
 
     [Fact]
+    public async Task DispatchScanRunsWithoutARecoveryProbeWhenNoCustodyFactoryIsComposed()
+    {
+        var events = new List<string>();
+        var store = new RecordingStore(Guid.NewGuid(), events, allowScan: true)
+        {
+            HasHoldingFolderWaits = true
+        };
+        var dispatcher = new DispatchPendingIntakeWork(
+            store,
+            new RecordingQueue(events),
+            new FixedTimeProvider(FixedUtcNow));
+
+        await dispatcher.ExecuteAsync(7);
+
+        Assert.Equal(new[] { "scan" }, events);
+        Assert.Equal(0, store.ResumeCalls);
+    }
+
+    [Theory]
+    [InlineData("construction")]
+    [InlineData("provider-timeout")]
+    public async Task AnInconclusiveRepairProbeDoesNotBlockUnrelatedDueDispatch(string failure)
+    {
+        var events = new List<string>();
+        var store = new RecordingStore(Guid.NewGuid(), events, allowScan: true)
+        {
+            HasHoldingFolderWaits = true,
+            ReturnScannedWorkItem = true
+        };
+        Func<ICaseArtifactCustody> custodyFactory;
+        if (failure == "construction")
+        {
+            custodyFactory = () => throw new InvalidOperationException("Invalid optional Box configuration.");
+        }
+        else
+        {
+            var custody = DispatchProxy.Create<ICaseArtifactCustody, CustodyCheckProxy>();
+            ((CustodyCheckProxy)(object)custody).Check = _ =>
+                Task.FromException<HoldingFolderCheck>(new TaskCanceledException("Box request timed out."));
+            custodyFactory = () => custody;
+        }
+
+        var queue = new RecordingQueue(events);
+        var dispatcher = new DispatchPendingIntakeWork(
+            store,
+            queue,
+            new FixedTimeProvider(FixedUtcNow),
+            custodyFactory);
+
+        Assert.Equal(1, await dispatcher.ExecuteAsync(1));
+
+        Assert.Equal(new[] { store.ReceiptId }, queue.EnqueuedReceiptIds);
+        Assert.Contains("scan", events);
+        Assert.Equal(0, store.ResumeCalls);
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringRepairProofStillCancelsTheTick()
+    {
+        var events = new List<string>();
+        var store = new RecordingStore(Guid.NewGuid(), events)
+        {
+            HasHoldingFolderWaits = true
+        };
+        using var cancellation = new CancellationTokenSource();
+        var custody = DispatchProxy.Create<ICaseArtifactCustody, CustodyCheckProxy>();
+        ((CustodyCheckProxy)(object)custody).Check = _ =>
+        {
+            cancellation.Cancel();
+            return Task.FromCanceled<HoldingFolderCheck>(cancellation.Token);
+        };
+        var dispatcher = new DispatchPendingIntakeWork(
+            store,
+            new RecordingQueue(events),
+            new FixedTimeProvider(FixedUtcNow),
+            () => custody);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            dispatcher.ExecuteAsync(1, cancellation.Token));
+
+        Assert.DoesNotContain("scan", events);
+    }
+
+    [Fact]
     public async Task ReceivingANewManualUploadPublishesItsCommittedReceiptIdentifier()
     {
         var store = new RecordingStore(Guid.NewGuid(), []);
@@ -391,12 +475,15 @@ public sealed class ImmediateIntakeDispatchTests
         bool allowScan = false) : IIntakeWorkStore
     {
         private readonly Dictionary<string, IntakeStagedReceipt> receiptsBySourceIdentity = [];
+        private bool scanWorkItemReturned;
         public Guid WorkItemId { get; } = Guid.NewGuid();
         public List<Guid> ClaimedReceiptIds { get; } = [];
         public List<Guid> MarkedWorkItemIds { get; } = [];
         public List<Guid> ReceivedReceiptIds { get; } = [];
         public List<(Guid WorkItemId, string LeaseToken, DateTimeOffset DueAtUtc)> Released { get; } = [];
         public bool HasHoldingFolderWaits { get; init; }
+        public bool ReturnScannedWorkItem { get; init; }
+        public Guid ReceiptId => receiptId;
         public int ResumeCalls { get; private set; }
         public (int MaximumItems, DateTimeOffset NowUtc)? ResumedWith { get; private set; }
 
@@ -406,9 +493,28 @@ public sealed class ImmediateIntakeDispatchTests
             CancellationToken cancellationToken)
         {
             events.Add("scan");
-            return allowScan
-                ? Task.FromResult<IntakeWorkItem?>(null)
-                : throw new InvalidOperationException("The committed path must not scan the outbox.");
+            if (!allowScan)
+            {
+                throw new InvalidOperationException("The committed path must not scan the outbox.");
+            }
+
+            if (ReturnScannedWorkItem && !scanWorkItemReturned)
+            {
+                scanWorkItemReturned = true;
+                return Task.FromResult<IntakeWorkItem?>(new(
+                    WorkItemId,
+                    receiptId,
+                    "operation",
+                    IntakeWorkState.Dispatching,
+                    0,
+                    nowUtc,
+                    "scan-lease",
+                    nowUtc.Add(leaseDuration),
+                    null,
+                    null));
+            }
+
+            return Task.FromResult<IntakeWorkItem?>(null);
         }
 
         public Task<bool> HasHoldingFolderWaitsAsync(CancellationToken cancellationToken)

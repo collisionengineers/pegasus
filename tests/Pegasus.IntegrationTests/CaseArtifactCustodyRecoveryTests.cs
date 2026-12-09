@@ -500,6 +500,103 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     [Fact]
+    public async Task Authorization404IsInconclusiveAndDoesNotIssueAFolderGet()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox();
+        var custody = HoldingCustody(
+            scope.ServiceProvider,
+            box,
+            authorizationHeaderProvider: new NotFoundAuthorizationHeaderProvider());
+
+        Assert.Equal(
+            HoldingFolderCheck.Inconclusive,
+            await custody.CheckConfiguredHoldingFolderAsync(CancellationToken.None));
+        Assert.Empty(box.Requests);
+    }
+
+    [Fact]
+    public async Task OrdinaryFolder404IsEvictedAndCanRecoverInTheSameBatch()
+    {
+        var box = new HoldingBox { CaseFolderMissing = true };
+        var store = new BoxDocumentContentStore(HoldingBoxClient(box));
+        using var batch = store.BeginFolderProofBatch();
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            store.ProveFolderAsync(HoldingBox.CaseFolderId, CancellationToken.None));
+        box.CaseFolderMissing = false;
+
+        await store.ProveFolderAsync(HoldingBox.CaseFolderId, CancellationToken.None);
+
+        Assert.Equal(2, box.Requests.Count(request =>
+            request == $"GET /2.0/folders/{HoldingBox.CaseFolderId}"));
+    }
+
+    [Fact]
+    public async Task ProviderTimeoutIsInconclusiveWhenTheCallerIsStillActive()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox();
+        var custody = HoldingCustody(
+            scope.ServiceProvider,
+            box,
+            authorizationHeaderProvider: new TimedOutAuthorizationHeaderProvider());
+
+        Assert.Equal(
+            HoldingFolderCheck.Inconclusive,
+            await custody.CheckConfiguredHoldingFolderAsync(CancellationToken.None));
+        Assert.Empty(box.Requests);
+    }
+
+    [Theory]
+    [InlineData(429)]
+    [InlineData(503)]
+    public async Task HoldingFolder429Or5xxIsInconclusiveRatherThanMissing(int statusCode)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox { FolderIdentityFailureStatus = (HttpStatusCode)statusCode };
+        var custody = HoldingCustody(scope.ServiceProvider, box);
+
+        Assert.Equal(
+            HoldingFolderCheck.Inconclusive,
+            await custody.CheckConfiguredHoldingFolderAsync(CancellationToken.None));
+        Assert.Equal(1, box.Requests.Count(request =>
+            request == $"GET /2.0/folders/{HoldingBox.HoldingFolderId}"));
+        Assert.Equal(0, box.UploadCount);
+    }
+
+    [Theory]
+    [InlineData("upload")]
+    [InlineData("file-identity")]
+    public async Task AFileOrUpload404IsNotClassifiedAsAMissingHoldingFolder(string failure)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var receiptId = Guid.NewGuid();
+        var asset = (Id: Guid.NewGuid(), Bytes: "file or upload 404"u8.ToArray());
+        await SeedHoldingReceiptAsync(database, receiptId, asset);
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox
+        {
+            NameAlreadyInUse = failure == "file-identity",
+            UploadFailureStatus = failure == "upload" ? HttpStatusCode.NotFound : null,
+            FileIdentityMissing = failure == "file-identity"
+        };
+        var custody = HoldingCustody(scope.ServiceProvider, box);
+
+        var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
+            HoldingRequest(receiptId, asset.Id, asset.Bytes, "page-1-image-1.jpg"), CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.NotFound, thrown.StatusCode);
+        Assert.Equal(1, box.Requests.Count(request =>
+            request.StartsWith("POST /api/2.0/files/content", StringComparison.Ordinal)));
+        Assert.Equal(1, box.Requests.Count(request =>
+            request == $"GET /2.0/folders/{HoldingBox.HoldingFolderId}"));
+    }
+
+    [Fact]
     public async Task AThrowingLoggerDoesNotReplaceTheHoldingFolderFailure()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -520,18 +617,10 @@ public sealed class CaseArtifactCustodyRecoveryTests
         IServiceProvider services,
         HoldingBox box,
         IDocumentContentCachePublisher? publisher = null,
-        ILogger<EfCaseArtifactCustody>? logger = null)
+        ILogger<EfCaseArtifactCustody>? logger = null,
+        IBoxAuthorizationHeaderProvider? authorizationHeaderProvider = null)
     {
-        var client = new BoxContentClient(
-            new(
-                new Uri("https://api.box.com/2.0/"),
-                new Uri("https://upload.box.com/api/2.0/"),
-                HoldingBox.RootId,
-                "test", "test", "test", "test", "test", "test", HoldingBox.HoldingFolderId),
-            new HttpClient(new HoldingBoxHandler(box)),
-            new StaticBoxAuthorizationHeaderProvider(),
-            TimeProvider.System,
-            new MemoryCache(new MemoryCacheOptions()));
+        var client = HoldingBoxClient(box, authorizationHeaderProvider);
         return new EfCaseArtifactCustody(
             services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
             new BoxDocumentContentStore(client),
@@ -542,6 +631,19 @@ public sealed class CaseArtifactCustodyRecoveryTests
             publisher,
             logger);
     }
+
+    private static BoxContentClient HoldingBoxClient(
+        HoldingBox box,
+        IBoxAuthorizationHeaderProvider? authorizationHeaderProvider = null) => new(
+            new(
+                new Uri("https://api.box.com/2.0/"),
+                new Uri("https://upload.box.com/api/2.0/"),
+                HoldingBox.RootId,
+                "test", "test", "test", "test", "test", "test", HoldingBox.HoldingFolderId),
+            new HttpClient(new HoldingBoxHandler(box)),
+            authorizationHeaderProvider ?? new StaticBoxAuthorizationHeaderProvider(),
+            TimeProvider.System,
+            new MemoryCache(new MemoryCacheOptions()));
 
     private static CaseArtifactCustodyRequest HoldingRequest(
         Guid receiptId, Guid assetId, byte[] bytes, string fileName) => new(
@@ -3229,6 +3331,23 @@ public sealed class CaseArtifactCustodyRecoveryTests
             Task.FromResult(false);
     }
 
+    private sealed class NotFoundAuthorizationHeaderProvider : IBoxAuthorizationHeaderProvider
+    {
+        public Task<string> GetAuthorizationHeaderAsync(CancellationToken cancellationToken) =>
+            Task.FromException<string>(new HttpRequestException(
+                "Synthetic authorization provider 404.", null, HttpStatusCode.NotFound));
+
+        public Task<bool> RenewIfDueAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+    }
+
+    private sealed class TimedOutAuthorizationHeaderProvider : IBoxAuthorizationHeaderProvider
+    {
+        public Task<string> GetAuthorizationHeaderAsync(CancellationToken cancellationToken) =>
+            Task.FromException<string>(new TaskCanceledException("Synthetic provider timeout."));
+
+        public Task<bool> RenewIfDueAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+    }
+
     /// <summary>
     /// A cache publisher that holds every publish until released, then reads
     /// the staged bytes it was handed, so a stream disposed too early fails it.
@@ -3280,12 +3399,17 @@ public sealed class CaseArtifactCustodyRecoveryTests
         public const string RootId = "405543781910";
         public const string HoldingFolderId = "holding-folder";
         public const string ParentFolderId = "holding-parent";
+        public const string CaseFolderId = "case-folder";
         private readonly Dictionary<string, (string Name, byte[] Bytes)> files = [];
         public int UploadCount { get; private set; }
         public List<string> Requests { get; } = [];
 
         /// <summary>How many uploads Box answers 429 before it takes one.</summary>
         public int ThrottledUploads { get; set; }
+
+        public HttpStatusCode? UploadFailureStatus { get; set; }
+
+        public bool FileIdentityMissing { get; set; }
 
         /// <summary>Every upload finds its name already holding these same bytes: Box's 409.</summary>
         public bool NameAlreadyInUse { get; set; }
@@ -3299,8 +3423,14 @@ public sealed class CaseArtifactCustodyRecoveryTests
         /// <summary>Box answers 404 to the holding folder's identity check.</summary>
         public bool FolderMissing { get; set; }
 
+        /// <summary>A non-404 response to the holding folder's identity check.</summary>
+        public HttpStatusCode? FolderIdentityFailureStatus { get; set; }
+
         /// <summary>Box answers 404 to the holding folder's parent identity check.</summary>
         public bool ParentFolderMissing { get; set; }
+
+        /// <summary>Box answers 404 to an ordinary Case folder proof.</summary>
+        public bool CaseFolderMissing { get; set; }
 
         public async Task<HttpResponseMessage> HandleAsync(HttpRequestMessage request)
         {
@@ -3308,9 +3438,9 @@ public sealed class CaseArtifactCustodyRecoveryTests
             Requests.Add($"{request.Method} {path}");
             if (request.Method == HttpMethod.Get && path == $"/2.0/folders/{HoldingFolderId}")
             {
-                if (FolderMissing)
+                if (FolderMissing || FolderIdentityFailureStatus is not null)
                 {
-                    return new HttpResponseMessage(HttpStatusCode.NotFound)
+                    return new HttpResponseMessage(FolderIdentityFailureStatus ?? HttpStatusCode.NotFound)
                     {
                         Content = new StringContent("{}", Encoding.UTF8, "application/json")
                     };
@@ -3342,6 +3472,22 @@ public sealed class CaseArtifactCustodyRecoveryTests
                     parent = new { id = RootId },
                     trashed_at = (string?)null
                 });
+            }
+
+            if (request.Method == HttpMethod.Get && path == $"/2.0/folders/{CaseFolderId}")
+            {
+                return CaseFolderMissing
+                    ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                    {
+                        Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                    }
+                    : Json(new
+                    {
+                        id = CaseFolderId,
+                        type = "folder",
+                        parent = new { id = RootId },
+                        trashed_at = (string?)null
+                    });
             }
 
             if (request.Method == HttpMethod.Get && path == $"/2.0/folders/{HoldingFolderId}/items")
@@ -3377,6 +3523,13 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 UploadCount++;
                 var id = UploadCount == 1 ? "holding-file" : $"holding-file-{UploadCount}";
                 var uploaded = await file.ReadAsByteArrayAsync();
+                if (UploadFailureStatus is { } failureStatus)
+                {
+                    return new HttpResponseMessage(failureStatus)
+                    {
+                        Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                    };
+                }
                 files[id] = (attributesJson.RootElement.GetProperty("name").GetString()!, uploaded);
                 if (NameAlreadyInUse)
                 {
@@ -3407,6 +3560,13 @@ public sealed class CaseArtifactCustodyRecoveryTests
             {
                 if (request.Method == HttpMethod.Get && path == $"/2.0/files/{id}")
                 {
+                    if (FileIdentityMissing)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.NotFound)
+                        {
+                            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                        };
+                    }
                     return Json(new
                     {
                         id,

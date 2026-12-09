@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -364,6 +365,41 @@ public sealed class RetainIncomingArtifactTests
         var stored = Assert.Single(store.Recorded);
         Assert.Equal(IncomingArtifactCustodyState.Unknown, stored.State);
         Assert.Null(stored.HoldingFolderNotFound);
+    }
+
+    [Fact]
+    public async Task ConcurrentConfirmedOutcomeWinsOverAMissingFolderObservation()
+    {
+        var cause = new HoldingFolderNotFoundException(
+            new HttpRequestException("synthetic Box 404", null, HttpStatusCode.NotFound));
+        var store = new RecordingStore();
+        var occurrence = StagedHolding(store);
+        var confirmed = new RetainedIncomingArtifact(
+            occurrence.OccurrenceId,
+            occurrence.OperationKey,
+            IncomingArtifactCustodyState.Confirmed,
+            occurrence.CaseId,
+            BoxFileId: "confirmed-box-file",
+            BoxVersionId: "confirmed-box-version",
+            Sha256: occurrence.Sha256,
+            ContentLength: occurrence.ContentLength);
+        store.BeforeRecord = recorded =>
+        {
+            if (recorded.State == IncomingArtifactCustodyState.Unknown)
+            {
+                store.ConfirmConcurrentWinner(confirmed);
+            }
+        };
+        var command = new RetainIncomingArtifact(new ThrowingCustody(cause), store);
+
+        var retained = await command.ExecuteAsync(StaffActor(), occurrence, new MemoryStream([1]));
+
+        Assert.Equal(IncomingArtifactCustodyState.Confirmed, retained.State);
+        Assert.Equal("confirmed-box-file", retained.BoxFileId);
+        Assert.Equal("confirmed-box-version", retained.BoxVersionId);
+        Assert.Null(retained.HoldingFolderNotFound);
+        Assert.Equal(IncomingArtifactCustodyState.Confirmed,
+            (await store.FindAsync(occurrence.OperationKey, CancellationToken.None))!.State);
     }
 
     [Fact]
@@ -1037,6 +1073,7 @@ public sealed class RetainIncomingArtifactTests
         /// was attempted.
         /// </summary>
         public List<RetainedIncomingArtifact> Recorded { get; } = [];
+        public Action<RetainedIncomingArtifact>? BeforeRecord { get; set; }
 
         /// <summary>
         /// Commits the pre-custody arrival a staging caller writes before it
@@ -1056,6 +1093,14 @@ public sealed class RetainIncomingArtifactTests
                     Sha256: occurrence.Sha256,
                     ContentLength: occurrence.ContentLength);
                 unclaimed.Add(occurrence.OccurrenceId);
+            }
+        }
+
+        public void ConfirmConcurrentWinner(RetainedIncomingArtifact artifact)
+        {
+            lock (sync)
+            {
+                byOperationKey[artifact.OperationKey] = artifact;
             }
         }
 
@@ -1097,6 +1142,7 @@ public sealed class RetainIncomingArtifactTests
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            BeforeRecord?.Invoke(artifact);
             lock (sync)
             {
                 Recorded.Add(artifact);

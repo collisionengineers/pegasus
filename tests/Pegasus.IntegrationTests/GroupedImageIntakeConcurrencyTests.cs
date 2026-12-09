@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -1066,13 +1067,44 @@ public sealed class GroupedImageIntakeConcurrencyTests
         _ = await DrainFirstMemberReceiptAsync(factory, groupId);
         await BackDateGroupPastTheWindowAsync(factory, groupId);
 
+        var secondForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
+        var secondUpload = await IntakeWebDriver.PostUploadManyAsync(
+            client, secondForm.AntiforgeryToken, secondForm.ExternalReceiptToken,
+            [("escape-box-3.png", "image/png", [.. TinyPngBytes, 97]), ("escape-box-4.png", "image/png", [.. TinyPngBytes, 98])]);
+        var secondGroupId = Guid.Parse(secondUpload.Location!.OriginalString.Split('/').Last());
+        _ = await DrainFirstMemberReceiptAsync(factory, secondGroupId);
+        await BackDateGroupPastTheWindowAsync(factory, secondGroupId);
+
+        // A completed photo-link group also reaches this sweep, but settles
+        // without holding and must keep progressing after the negative proof.
+        var standingLink = await StandingCaptureDriver.CreateContactLinkAsync(factory);
+        var capture = await StandingCaptureDriver.StartAsync(factory, client, standingLink, "ZZ99 QQQ");
+        var captureItem = await StandingCaptureDriver.SendItemAsync(
+            factory,
+            client,
+            capture,
+            "kind=overview&position=1&takenAt=2031-05-06T10%3A20%3A00.000Z&live=true&original=false",
+            TinyPngBytes,
+            "image/png");
+        await StandingCaptureDriver.DrainAsync(factory, captureItem);
+        await StandingCaptureDriver.CompleteAsync(client, capture.Token);
+        await using (var settleScope = factory.Services.CreateAsyncScope())
+        {
+            await IntakeWebDriver.SettlePhotoCapturesAsync(settleScope.ServiceProvider);
+        }
+        var captureGroupId = (await StandingCaptureDriver.CaptureAsync(factory, capture.Capture.Id)).SubmissionGroupId
+            ?? throw new InvalidOperationException("The settled capture has no group.");
+
         // Pass 1: Box confirms the folder is missing -> must NOT publish an Open U-item.
         await using (var pass1Scope = factory.Services.CreateAsyncScope())
         {
             var missingHolding = new MissingFolderCustody(
                 pass1Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
                 missing: true);
-            var processIntake = CreateProcessIntakeWithHolding(pass1Scope.ServiceProvider, missingHolding);
+            var failOneArtifactRead = new FailOneArtifactReadStore(
+                pass1Scope.ServiceProvider.GetRequiredService<IIntakeArtifactStore>());
+            var processIntake = CreateProcessIntakeWithHolding(
+                pass1Scope.ServiceProvider, missingHolding, failOneArtifactRead);
             var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(pass1Scope.ServiceProvider, processIntake);
             var registerGroup = new RegisterUnidentifiedSubmissionGroup(
                 processIntake,
@@ -1086,14 +1118,17 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 registerGroup);
             var pass1 = await sweep.ExecuteAsync(10);
             Assert.Equal(0, pass1.Escaped);
-            Assert.Equal(1, pass1.Failures);
-            Assert.True(missingHolding.HoldingCalls > 0);
+            Assert.True(pass1.Failures > 0);
+            Assert.True(pass1.Retried > 0);
+            Assert.Equal(1, missingHolding.HoldingCalls);
             Assert.Equal(0, missingHolding.ForwardedHoldingCalls);
+            Assert.Equal(1, failOneArtifactRead.ReadFailures);
         }
 
         await using (var midScope = factory.Services.CreateAsyncScope())
         {
             Assert.Empty(await midScope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+            Assert.NotNull(await StandingCaptureDriver.RecordForGroupAsync(factory, captureGroupId));
         }
 
         // Pass 2: ordinary next sweep with Box recovered -> confirms holding and publishes one U-item.
@@ -1115,9 +1150,9 @@ public sealed class GroupedImageIntakeConcurrencyTests
                 processor,
                 registerGroup);
             var pass2 = await sweep.ExecuteAsync(10);
-            Assert.Equal(1, pass2.Escaped);
+            Assert.Equal(2, pass2.Escaped);
             Assert.Equal(0, pass2.Failures);
-            Assert.Single(await pass2Scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync());
+            Assert.Equal(2, (await pass2Scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().ListAsync()).Count);
         }
 
         Assert.All(await MemberCustodyAsync(factory, groupId), status => Assert.Equal("confirmed", status));
@@ -1972,12 +2007,16 @@ public sealed class GroupedImageIntakeConcurrencyTests
 
     private static ProcessIntake CreateProcessIntakeWithHolding(
         IServiceProvider services,
-        ICaseArtifactCustody custody) =>
-        ActivatorUtilities.CreateInstance<ProcessIntake>(
-            services,
-            new RetainIncomingArtifact(
-                custody,
-                services.GetRequiredService<IIncomingArtifactRetentionStore>()));
+        ICaseArtifactCustody custody,
+        IIntakeArtifactStore? artifactStore = null)
+    {
+        var retention = new RetainIncomingArtifact(
+            custody,
+            services.GetRequiredService<IIncomingArtifactRetentionStore>());
+        return artifactStore is null
+            ? ActivatorUtilities.CreateInstance<ProcessIntake>(services, retention)
+            : ActivatorUtilities.CreateInstance<ProcessIntake>(services, artifactStore, retention);
+    }
 
     private static ProcessQueuedIntake CreateProcessorWithCustomStoreAndHolding(
         IServiceProvider services,
@@ -2009,6 +2048,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
         ICaseArtifactCustody inner,
         bool missing) : ICaseArtifactCustody
     {
+        private readonly ConcurrentDictionary<Guid, HoldingFolderNotFoundException> missingByReceipt = new();
         private int holdingCalls;
         private int forwardedHoldingCalls;
 
@@ -2021,13 +2061,25 @@ public sealed class GroupedImageIntakeConcurrencyTests
         {
             if (request.CaseId is null)
             {
-                Interlocked.Increment(ref holdingCalls);
                 if (missing)
                 {
-                    return Task.FromException<CaseArtifactCustodyResult>(new HoldingFolderNotFoundException(
-                        new HttpRequestException("Synthetic Box 404.", null, HttpStatusCode.NotFound)));
+                    var receiptId = request.IntakeReceiptId
+                        ?? throw new InvalidOperationException("A holding request has no receipt id.");
+                    var observed = new HoldingFolderNotFoundException(
+                        new HttpRequestException("Synthetic Box 404.", null, HttpStatusCode.NotFound));
+                    if (missingByReceipt.TryAdd(receiptId, observed))
+                    {
+                        Interlocked.Increment(ref holdingCalls);
+                    }
+                    else
+                    {
+                        observed = missingByReceipt[receiptId];
+                    }
+
+                    return Task.FromException<CaseArtifactCustodyResult>(observed);
                 }
 
+                Interlocked.Increment(ref holdingCalls);
                 Interlocked.Increment(ref forwardedHoldingCalls);
             }
 
@@ -2035,6 +2087,43 @@ public sealed class GroupedImageIntakeConcurrencyTests
         }
 
         public IAsyncDisposable BeginDocumentBatch() => inner.BeginDocumentBatch();
+    }
+
+    private sealed class FailOneArtifactReadStore(IIntakeArtifactStore inner) : IIntakeArtifactStore
+    {
+        private int readFailures;
+        public int ReadFailures => Volatile.Read(ref readFailures);
+
+        public Task<string> StoreAsync(
+            string contentHash,
+            ReadOnlyMemory<byte> content,
+            CancellationToken cancellationToken) => inner.StoreAsync(contentHash, content, cancellationToken);
+
+        public Task<StagedArtifactInventoryItem> StageAsync(
+            Guid stagedReceiptId,
+            string contentHash,
+            Stream content,
+            long contentLength,
+            DateTimeOffset firstSeenAtUtc,
+            CancellationToken cancellationToken) =>
+            inner.StageAsync(stagedReceiptId, contentHash, content, contentLength, firstSeenAtUtc, cancellationToken);
+
+        public Task<ReadOnlyMemory<byte>?> ReadAsync(
+            string storageKey,
+            CancellationToken cancellationToken)
+        {
+            if (Interlocked.Exchange(ref readFailures, 1) == 0)
+            {
+                return Task.FromException<ReadOnlyMemory<byte>?>(new FileNotFoundException(
+                    "Synthetic group sibling blob disappeared."));
+            }
+
+            return inner.ReadAsync(storageKey, cancellationToken);
+        }
+
+        public Task<ReadOnlyMemory<byte>?> ReadByHashAsync(
+            string contentHash,
+            CancellationToken cancellationToken) => inner.ReadByHashAsync(contentHash, cancellationToken);
     }
 
     private sealed class DeferFirstRegisterImageIntake(

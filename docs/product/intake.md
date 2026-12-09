@@ -62,6 +62,9 @@ stay separate evidence. Repeated e-mail is [mailbox](mailbox.md)'s.
   parks affected work without spending an attempt. The automatic recovery tick
   resumes it only after a read-only proof finds the folder present; Box
   outages keep their transient retry schedule ([documents](documents.md#retries)).
+- Leased work resumes on that positive proof. Completed grouped image work
+  remains completed; a missing-folder answer withholds holding only for that
+  sweep, and the next sweep tries again ([image-intake](image-intake.md)).
 - Staging is cleaned after completion; aged staging blobs follow
   [documents](documents.md).
 - Ordinary e-mail and upload work reaches its outcome within five seconds

@@ -845,15 +845,35 @@ public sealed class DispatchPendingIntakeWork(
     public async Task<int> ExecuteAsync(int maximumItems, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
-        if (await workStore.HasHoldingFolderWaitsAsync(cancellationToken)
-            && custodyFactory is not null
-            && await custodyFactory().CheckConfiguredHoldingFolderAsync(cancellationToken)
-                == HoldingFolderCheck.Present)
+        if (custodyFactory is not null
+            && await workStore.HasHoldingFolderWaitsAsync(cancellationToken))
         {
-            await workStore.ResumeHoldingFolderWaitsAsync(
-                maximumItems,
-                timeProvider.GetUtcNow(),
-                cancellationToken);
+            try
+            {
+                if (await custodyFactory().CheckConfiguredHoldingFolderAsync(cancellationToken)
+                    == HoldingFolderCheck.Present)
+                {
+                    await workStore.ResumeHoldingFolderWaitsAsync(
+                        maximumItems,
+                        timeProvider.GetUtcNow(),
+                        cancellationToken);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                // A provider timeout can surface as cancellation without the
+                // caller token being cancelled; it only makes this proof inconclusive.
+            }
+            catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+            {
+                // This is an optional repair proof. A bad configuration or a
+                // provider timeout leaves the marked work parked and must not
+                // prevent ordinary work from reaching the dispatch scan.
+            }
         }
 
         var dispatched = 0;

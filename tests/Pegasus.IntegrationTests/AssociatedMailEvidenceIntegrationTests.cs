@@ -539,14 +539,17 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     /// scheduled to retry under the ordinary failure code, and the version the
     /// write left Pending stays for reconciliation.
     /// </summary>
-    [Fact]
-    public async Task ABoxOutageDuringPromotionSchedulesARetryAndLeavesTheVersionPending()
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task ABoxHttpFailureDuringCasePromotionStillSchedulesARetryAndLeavesTheVersionPending(
+        HttpStatusCode statusCode)
     {
         using var factory = new IntakeWebApplicationFactory();
         var caseId = await SeedCaseAsync(factory);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var promotion = BoxPromotion(services, new CaseFolderBox(HttpStatusCode.ServiceUnavailable));
+        var promotion = BoxPromotion(services, new CaseFolderBox(statusCode));
         var received = await ReceiveAndDispatchFollowUpAsync(services, $"box-outage:{Guid.NewGuid():N}");
 
         Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled,
@@ -784,15 +787,15 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         {
             Assert.Null(await evidenceScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>()
                 .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
+            var parkedStatus = await evidenceScope.ServiceProvider.GetRequiredService<IQueuedIntakeStatusQueries>()
+                .GetAsync(received.StagedReceiptId, CancellationToken.None);
+            Assert.NotNull(parkedStatus);
+            Assert.Null(parkedStatus.RetryDueAtUtc);
         }
         var parked = await WorkAsync(factory, received.StagedReceiptId);
         Assert.Equal("retry_scheduled", parked.State);
         Assert.Equal(HoldingFolderNotFoundException.FailureCode, parked.FailureCode);
         Assert.Equal(0, parked.AttemptCount);
-        var parkedStatus = await services.GetRequiredService<IQueuedIntakeStatusQueries>()
-            .GetAsync(received.StagedReceiptId, CancellationToken.None);
-        Assert.NotNull(parkedStatus);
-        Assert.Null(parkedStatus.RetryDueAtUtc);
 
         var receiptId = await WorkReceiptAsync(factory, received.StagedReceiptId)
             ?? throw new InvalidOperationException("The failed-hold fixture did not retain its receipt.");

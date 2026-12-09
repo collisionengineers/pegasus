@@ -453,9 +453,21 @@ public sealed class RetainIncomingArtifact(
             {
             }
 
-            return exception is HoldingFolderNotFoundException missingFolder
-                ? uncertain with { HoldingFolderNotFound = missingFolder }
-                : uncertain;
+            if (exception is HoldingFolderNotFoundException missingFolder)
+            {
+                // Recording Unknown is forward-only: a sibling hand-over may
+                // have confirmed this operation while this call was in flight.
+                // Trust that persisted winner before telling the queue to wait.
+                var persisted = await store.FindAsync(occurrence.OperationKey, CancellationToken.None);
+                if (persisted?.State == IncomingArtifactCustodyState.Confirmed)
+                {
+                    return persisted;
+                }
+
+                return (persisted ?? uncertain) with { HoldingFolderNotFound = missingFolder };
+            }
+
+            return uncertain;
         }
 
         var retained = Project(occurrence, result);

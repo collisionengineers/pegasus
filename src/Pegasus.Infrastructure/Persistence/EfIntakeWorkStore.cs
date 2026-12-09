@@ -840,11 +840,10 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var item = await context.IntakeWorkItems.SingleOrDefaultAsync(
-            item => item.StagedReceiptId == stagedReceiptId,
-            cancellationToken)
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var item = await LockedForReceipt(context, stagedReceiptId).SingleOrDefaultAsync(cancellationToken)
             ?? throw new InvalidDataException("The poisoned intake work message does not identify a staged receipt.");
-        if (item.State == "completed")
+        if (item.State is "completed" or "failed")
         {
             return;
         }
@@ -861,6 +860,7 @@ public sealed class EfIntakeWorkStore(
         item.LeaseToken = null;
         item.LeaseExpiresAtUtc = null;
         await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<int> RecoverInterruptedWorkAsync(

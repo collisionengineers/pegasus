@@ -593,7 +593,10 @@ internal sealed partial class BoxContentClient(
     /// too. One read for a folder directly under the root; one more for each
     /// folder between it and the root.
     /// </summary>
-    public async Task<ProvedFolder> ProveFolderAsync(string folderId, CancellationToken cancellationToken)
+    public async Task<ProvedFolder> ProveFolderAsync(
+        string folderId,
+        CancellationToken cancellationToken,
+        bool classifyConfiguredHoldingFolderNotFound = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderId);
         await WalkToRootAsync(
@@ -602,7 +605,7 @@ internal sealed partial class BoxContentClient(
             captureItem: false,
             provedAncestor: null,
             cancellationToken: cancellationToken,
-            classifyInitialFolderIdentity404: true);
+            classifyInitialFolderIdentity404: classifyConfiguredHoldingFolderNotFound);
         return new ProvedFolder(folderId);
     }
 
@@ -2089,10 +2092,10 @@ internal sealed partial class BoxContentClient(
             {
                 var uri = new Uri(options.BaseUri,
                     $"{type}/{Uri.EscapeDataString(current)}?fields=id,name,type,etag,file_version,size,content_type,parent,trashed_at");
+                using var response = await SendAsync(HttpMethod.Get, uri, null, cancellationToken);
                 JsonDocument document;
                 try
                 {
-                    using var response = await SendAsync(HttpMethod.Get, uri, null, cancellationToken);
                     document = await ReadSuccessJsonAsync(response, cancellationToken);
                 }
                 catch (HttpRequestException exception) when (

@@ -71,7 +71,7 @@ internal sealed partial class EfCaseArtifactCustody(
 
         try
         {
-            await store.ProveFolderAsync(holdingFolderId, cancellationToken);
+            await store.ProveFolderAsync(holdingFolderId, cancellationToken, configuredHoldingFolder: true);
             return HoldingFolderCheck.Present;
         }
         catch (BoxContentClient.BoxFolderIdentityNotFoundException exception) when (
@@ -79,6 +79,11 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             LogHoldingFolderProofFailed(exception.InnerException ?? exception, holdingFolderId);
             return HoldingFolderCheck.NotFound;
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogHoldingFolderProofFailed(exception, holdingFolderId);
+            return HoldingFolderCheck.Inconclusive;
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
@@ -1235,7 +1240,8 @@ internal sealed partial class EfCaseArtifactCustody(
         BoxContentClient.ProvedFolder holdingFolder;
         try
         {
-            holdingFolder = await store.ProveFolderAsync(holdingFolderId, cancellationToken);
+            holdingFolder = await store.ProveFolderAsync(
+                holdingFolderId, cancellationToken, configuredHoldingFolder: true);
         }
         catch (BoxContentClient.BoxFolderIdentityNotFoundException exception) when (
             string.Equals(exception.FolderId, holdingFolderId, StringComparison.Ordinal))
