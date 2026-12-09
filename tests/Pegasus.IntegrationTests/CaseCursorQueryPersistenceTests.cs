@@ -6,6 +6,8 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Reports;
+using Pegasus.Core.Workflow;
 using Pegasus.Core.Tasks;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web;
@@ -347,6 +349,68 @@ public sealed class CaseCursorQueryPersistenceTests
             items.Select(item => item.Occurrence.Id).ToArray());
         Assert.All(items, item => Assert.Equal(documentId, item.Occurrence.DocumentId));
         Assert.All(items, item => Assert.Equal(item.Occurrence.VersionId, item.Version.Id));
+    }
+
+    [Fact]
+    public async Task LastStaffUpdateUsesOneBoundedReadAndIgnoresViewsAndOtherActors()
+    {
+        var counter = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(counter));
+        var (_, lineageId, principalId) = await SeedPrincipalAsync(database, "LAST");
+        var first = await SeedCaseAsync(database, principalId, lineageId, "LAST31001", 1, BaseUtcNow);
+        var empty = await SeedCaseAsync(database, principalId, lineageId, "LAST31002", 2, BaseUtcNow);
+        var outside = await SeedCaseAsync(database, principalId, lineageId, "LAST31003", 3, BaseUtcNow);
+        var low = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var high = Guid.Parse("00000000-0000-0000-0000-000000000002");
+        await using (var context = await database.CreateContextAsync())
+        {
+            var version = 0;
+            void Add(Guid id, Guid target, string kind, string type, int minutes, string reason, bool connector = false)
+            {
+                version++;
+                context.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+                {
+                    Id = id, CaseId = target, EventType = type, OperationKey = $"last:{id:N}",
+                    RequestHash = new string('0', 64), ActorKind = kind, ActorSubjectId = "fixture",
+                    ActorRolesJson = "[]", Reason = reason, OccurredAtUtc = BaseUtcNow.AddMinutes(minutes),
+                    BeforeVersion = version - 1, AfterVersion = version, ViaConnector = connector
+                });
+            }
+            Add(low, first, nameof(ActorKind.Staff), "operator_note", 2, "Earlier tie");
+            Add(high, first, nameof(ActorKind.Staff), "operator_note", 2, "Connector note", connector: true);
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), CaseReportPresentationEvents.ArtifactDownloaded, 3, "download");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), CaseReportPresentationEvents.DraftPreviewed, 4, "preview");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), CaseReportPresentationEvents.EstimateDocumentPreviewed, 5, "estimate preview");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), CaseEditAuthority.LeaseTakenOverEventType, 6, "take over");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.SystemWorker), "fixture_system", 7, "system");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Automation), "fixture_ai", 8, "ai");
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Principal), "fixture_principal", 9, "principal");
+            Add(Guid.NewGuid(), outside, nameof(ActorKind.Staff), "operator_note", 10, "outside");
+            await context.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<ICaseQueryStore>();
+
+        counter.Reset();
+        Assert.Empty(await store.GetLastStaffUpdatesAsync([], CancellationToken.None));
+        Assert.Equal(0, counter.Count);
+        counter.Reset();
+        var found = await store.GetLastStaffUpdatesAsync([first, empty, first], CancellationToken.None);
+        Assert.Equal(1, counter.Count);
+        var entry = Assert.Single(found);
+        Assert.Equal(first, entry.Key);
+        Assert.Equal("operator_note", entry.Value.EventType);
+        Assert.Equal("Connector note", entry.Value.Reason);
+        Assert.Equal(BaseUtcNow.AddMinutes(2), entry.Value.OccurredAtUtc);
+        Assert.False(found.ContainsKey(empty));
+        Assert.False(found.ContainsKey(outside));
+
+        var fullWindow = Enumerable.Range(0, 99).Select(_ => Guid.NewGuid()).Prepend(first).ToArray();
+        counter.Reset();
+        var full = await store.GetLastStaffUpdatesAsync(fullWindow, CancellationToken.None);
+        Assert.Equal(1, counter.Count);
+        Assert.Equal("Connector note", Assert.Single(full).Value.Reason);
     }
 
     [Fact]

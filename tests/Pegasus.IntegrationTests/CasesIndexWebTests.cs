@@ -22,6 +22,100 @@ namespace Pegasus.IntegrationTests;
 public sealed class CasesIndexWebTests
 {
     [Fact]
+    public async Task CaseQueuesShowTheLatestStaffNoteAndOtherQueuesKeepTheirColumns()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "AB12 CDE", "LAST-UPDATE-01");
+        var emptyId = await ImageIntakeTestData.SeedInstructionCaseAsync(
+            factory, client, "CD34 EFG", "LAST-UPDATE-02");
+        var note = "Review <claim> & " + new string('x', 300);
+        var at = IntakeWebApplicationFactory.FixedUtcNow.AddMinutes(2);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            await scope.ServiceProvider.GetRequiredService<ICaseNoteStore>().AddAsync(
+                new(caseId, actor, "last-update-note", note), at, CancellationToken.None);
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            await db.CaseWorkflowEvents.Where(item => item.CaseId == emptyId).ExecuteDeleteAsync();
+        }
+        (string Tab, string State, bool Query)[] tabs =
+        [
+            ("not_ready", "NotReady", false), ("review", "Review", false),
+            ("with_engineer", "ReportPreparation", false), ("query", "Review", true),
+            ("held", "Held", false)
+        ];
+        foreach (var (tab, state, query) in tabs)
+        {
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+                await db.CaseWorkflows.Where(item => item.CaseId == caseId || item.CaseId == emptyId)
+                    .ExecuteUpdateAsync(update => update
+                        .SetProperty(item => item.State, state)
+                        .SetProperty(item => item.HasOpenQuery, query));
+            }
+            var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
+            var row = Regex.Match(html, $"<tr data-cases-row=\"{caseId:D}\".*?</tr>", RegexOptions.Singleline).Value;
+            var emptyRow = Regex.Match(html, $"<tr data-cases-row=\"{emptyId:D}\".*?</tr>", RegexOptions.Singleline).Value;
+            Assert.Contains("Last Update", html, StringComparison.Ordinal);
+            Assert.Contains("Review &lt;claim&gt; &amp; ", row, StringComparison.Ordinal);
+            Assert.Contains(new string('x', 300), row, StringComparison.Ordinal);
+            Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.OfficeTime(at), row, StringComparison.Ordinal);
+            Assert.NotEmpty(emptyRow);
+            var cells = Regex.Matches(emptyRow, "<td(?:\\s[^>]*)?>(.*?)</td>", RegexOptions.Singleline);
+            Assert.True(cells.Count > 6);
+            Assert.Equal("—", WebUtility.HtmlDecode(cells[6].Groups[1].Value).Trim());
+            Assert.DoesNotContain("cases-update-text", cells[6].Value, StringComparison.Ordinal);
+        }
+        var filtered = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
+        Assert.Contains("data-auto-submit-results=\"cases-table\"", filtered, StringComparison.Ordinal);
+        Assert.Contains("Review &lt;claim&gt; &amp; ", filtered, StringComparison.Ordinal);
+        Assert.DoesNotContain(emptyId.ToString("D"), filtered, StringComparison.OrdinalIgnoreCase);
+        var savedFields = "Changed claim " + new string('f', 300);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            db.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+            {
+                Id = Guid.NewGuid(), CaseId = caseId, EventType = "case_workspace_saved",
+                OperationKey = "last-update-save", RequestHash = new string('0', 64),
+                ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "fixture", ActorRolesJson = "[]",
+                OccurredAtUtc = at.AddMinutes(1), Reason = savedFields, BeforeVersion = 40, AfterVersion = 41
+            });
+            await db.SaveChangesAsync();
+        }
+        var saved = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held"));
+        Assert.Contains("cases-update-text", saved, StringComparison.Ordinal);
+        Assert.Contains("Case data saved — " + savedFields, saved, StringComparison.Ordinal);
+        var savedFind = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE"));
+        Assert.Contains("data-auto-submit-results=\"cases-table\"", savedFind, StringComparison.Ordinal);
+        Assert.Contains("Case data saved — " + savedFields, savedFind, StringComparison.Ordinal);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            db.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+            {
+                Id = Guid.NewGuid(), CaseId = caseId, EventType = "estimate_read",
+                OperationKey = "last-update-estimate", RequestHash = new string('0', 64),
+                ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "fixture", ActorRolesJson = "[]",
+                OccurredAtUtc = at.AddMinutes(2), Reason = "Estimate read: garage.pdf", BeforeVersion = 41, AfterVersion = 42
+            });
+            await db.SaveChangesAsync();
+        }
+        var estimate = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held"));
+        Assert.Contains("Estimate read: garage.pdf", estimate, StringComparison.Ordinal);
+        Assert.DoesNotContain("Estimate read — Estimate read:", estimate, StringComparison.Ordinal);
+        foreach (var tab in new[] { "triage", "unassigned", "unassigned&show=unidentified", "unassigned&show=closed" })
+        {
+            var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
+            Assert.DoesNotContain("Last Update", html, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task AwaitingImageSelectionCarriesTheExactOriginReceiptIntoConfirmation()
     {
         using var factory = new IntakeWebApplicationFactory(

@@ -1,7 +1,7 @@
-using System.Linq.Expressions;
 using System.Data;
-using Microsoft.Data.SqlClient;
+using System.Linq.Expressions;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core;
 using Pegasus.Core.Actors;
@@ -29,23 +29,17 @@ public sealed class EfCaseQueryStore(
         ArgumentNullException.ThrowIfNull(caseIds);
         if (caseIds.Count == 0) { return new Dictionary<Guid, CaseLastUpdate>(); }
         var ids = JsonSerializer.Serialize(caseIds.Distinct());
-        var sql = $"""
-            SELECT page.CaseId, latest.EventType, latest.Reason, latest.OccurredAtUtc
-            FROM OPENJSON(@ids) WITH (CaseId uniqueidentifier '$') AS page
-            CROSS APPLY (
-                SELECT TOP (1) e.EventType, e.Reason, e.OccurredAtUtc
-                FROM dbo.CaseWorkflowEvents AS e
-                WHERE e.CaseId = page.CaseId
-                  AND e.ActorKind = N'Staff'
-                  AND e.EventType NOT IN (
-                      N'{CaseReportPresentationEvents.ArtifactDownloaded}',
-                      N'{CaseReportPresentationEvents.DraftPreviewed}',
-                      N'{CaseReportPresentationEvents.EstimateDocumentPreviewed}',
-                      N'{CaseEditAuthority.LeaseTakenOverEventType}'
-                  )
-                ORDER BY e.OccurredAtUtc DESC, e.Id DESC
-            ) AS latest
-            """;
+        const string sql =
+            "SELECT page.CaseId, latest.EventType, latest.Reason, latest.OccurredAtUtc "
+            + "FROM OPENJSON(@ids) WITH (CaseId uniqueidentifier '$') AS page "
+            + "CROSS APPLY (SELECT TOP (1) e.EventType, e.Reason, e.OccurredAtUtc "
+            + "FROM dbo.CaseWorkflowEvents AS e WHERE e.CaseId = page.CaseId "
+            + "AND e.ActorKind = N'Staff' AND e.EventType NOT IN (N'"
+            + CaseReportPresentationEvents.ArtifactDownloaded + "', N'"
+            + CaseReportPresentationEvents.DraftPreviewed + "', N'"
+            + CaseReportPresentationEvents.EstimateDocumentPreviewed + "', N'"
+            + CaseEditAuthority.LeaseTakenOverEventType + "') "
+            + "ORDER BY e.OccurredAtUtc DESC, e.Id DESC) AS latest";
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var idsParameter = new SqlParameter("@ids", SqlDbType.NVarChar, -1) { Value = ids };
         var rows = await context.Database.SqlQueryRaw<LastStaffUpdateRow>(sql, idsParameter)
