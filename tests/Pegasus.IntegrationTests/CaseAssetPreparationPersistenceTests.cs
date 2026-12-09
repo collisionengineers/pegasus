@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -94,6 +95,112 @@ public sealed class CaseAssetPreparationPersistenceTests
             harness.CaseId, otherCaseImage.OccurrenceId, CancellationToken.None));
         Assert.Null(await harness.Store.GetForOccurrenceAsync(
             otherCaseId, wanted.OccurrenceId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AuthorizedPreviewCarriesTheSavedImagePreparationInOneSqlCommand()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var image = await harness.SeedImageAsync(new string('a', 64));
+        var unpreparedImage = await harness.SeedImageAsync(new string('c', 64));
+        var crop = new CaseAssetCrop(0.1m, 0.2m, 0.7m, 0.6m);
+        var lease = await harness.AcquireLeaseAsync();
+        await harness.SavePreparationAsync(
+            lease,
+            "save-preview-preparation",
+            [new(image.OccurrenceId, 0, null, CaseAssetRotation.Clockwise90, crop)]);
+
+        string connectionString;
+        await using (var source = await harness.Factory.CreateDbContextAsync())
+        {
+            connectionString = source.Database.GetConnectionString()!;
+        }
+        var commands = new SqlStatementCounter();
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>()
+                .UseSqlServer(connectionString)
+                .AddInterceptors(commands)
+                .Options);
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var previews = new EfDocumentCustodyStore(
+            factory,
+            contentStore: null!,
+            TimeProvider.System,
+            memoryCache);
+
+        var preview = await ((IReadCaseDocumentPreview)previews).ExecuteAsync(
+            new(harness.CaseId, image.OccurrenceId, image.VersionId, harness.StaffActor),
+            CancellationToken.None);
+
+        Assert.NotNull(preview);
+        Assert.Equal(harness.CaseId, preview.CaseId);
+        Assert.Equal(image.OccurrenceId, preview.OccurrenceId);
+        Assert.Equal(image.VersionId, preview.VersionId);
+        Assert.Equal(DocumentSemanticRole.Image, preview.SemanticRole);
+        Assert.Equal(1, preview.PreparationVersion);
+        Assert.Equal(CaseAssetRotation.Clockwise90, preview.Rotation);
+        Assert.Equal(crop, preview.Crop);
+        Assert.Equal(1, commands.Count);
+
+        commands.Reset();
+        var unprepared = await ((IReadCaseDocumentPreview)previews).ExecuteAsync(
+            new(harness.CaseId, unpreparedImage.OccurrenceId, unpreparedImage.VersionId, harness.StaffActor),
+            CancellationToken.None);
+
+        Assert.NotNull(unprepared);
+        Assert.Equal(unpreparedImage.OccurrenceId, unprepared.OccurrenceId);
+        Assert.Equal(0, unprepared.PreparationVersion);
+        Assert.Equal(CaseAssetRotation.None, unprepared.Rotation);
+        Assert.Equal(CaseAssetCrop.Full, unprepared.Crop);
+        Assert.Equal(1, commands.Count);
+
+        commands.Reset();
+        Assert.Null(await ((IReadCaseDocumentPreview)previews).ExecuteAsync(
+            new(harness.CaseId, image.OccurrenceId, Guid.NewGuid(), harness.StaffActor),
+            CancellationToken.None));
+        Assert.Equal(1, commands.Count);
+
+        commands.Reset();
+        Assert.Null(await ((IReadCaseDocumentPreview)previews).ExecuteAsync(
+            new(Guid.NewGuid(), image.OccurrenceId, image.VersionId, harness.StaffActor),
+            CancellationToken.None));
+        Assert.Equal(1, commands.Count);
+    }
+
+    [Fact]
+    public async Task AuthorizedPreviewDoesNotUsePreparationColumnsForANonImageOccurrence()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var image = await harness.SeedImageAsync(new string('b', 64));
+        var crop = new CaseAssetCrop(0.1m, 0.2m, 0.7m, 0.6m);
+        var lease = await harness.AcquireLeaseAsync();
+        await harness.SavePreparationAsync(
+            lease,
+            "save-non-image-preparation",
+            [new(image.OccurrenceId, 0, null, CaseAssetRotation.Clockwise90, crop)]);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var occurrence = await context.Set<DocumentOccurrenceEntity>()
+                .SingleAsync(item => item.Id == image.OccurrenceId);
+            occurrence.SemanticRole = DocumentSemanticRole.Other;
+            await context.SaveChangesAsync();
+        }
+
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var previews = new EfDocumentCustodyStore(
+            harness.Factory,
+            contentStore: null!,
+            TimeProvider.System,
+            memoryCache);
+        var preview = await ((IReadCaseDocumentPreview)previews).ExecuteAsync(
+            new(harness.CaseId, image.OccurrenceId, image.VersionId, harness.StaffActor),
+            CancellationToken.None);
+
+        Assert.NotNull(preview);
+        Assert.Equal(DocumentSemanticRole.Other, preview.SemanticRole);
+        Assert.Equal(0, preview.PreparationVersion);
+        Assert.Equal(CaseAssetRotation.None, preview.Rotation);
+        Assert.Null(preview.Crop);
     }
 
     [Fact]

@@ -40,7 +40,6 @@ public sealed partial class DownloadModel(
     IReadLogicalDocumentVersion readLogicalDocumentVersion,
     IReadCaseDocumentThumbnail readCaseDocumentThumbnail,
     IRenderDocumentAsPdf renderDocumentAsPdf,
-    ICaseAssetPreparationQueries assetPreparations,
     ILogger<DownloadModel> logger) : StaffPageModel, Pegasus.Web.Presentation.IShellFreeGet
 {
     /// <summary>
@@ -238,17 +237,12 @@ public sealed partial class DownloadModel(
                 return InvalidThumbnailPreparation();
             }
 
-            CaseAssetPreparation? preparation;
-            using (DocumentReadTelemetry.Start("document.preparation.lookup"))
+            var isImage = preview.SemanticRole == DocumentSemanticRole.Image;
+            if (isImage)
             {
-                preparation = await assetPreparations.GetForOccurrenceAsync(
-                    caseId, occurrenceId, cancellationToken);
+                variant = new(preview.Rotation, preview.Crop);
             }
-            if (preparation is not null)
-            {
-                variant = new(preparation.Rotation, preparation.Crop);
-            }
-            var currentPreparationVersion = preparation?.PreparationVersion ?? 0;
+            var currentPreparationVersion = isImage ? preview.PreparationVersion : 0;
             // A thumbnail URL is cacheable only when it explicitly names the
             // snapshot and renderer it rendered. In particular, a hand-written
             // or retained old URL without prep= or the current renderer must
