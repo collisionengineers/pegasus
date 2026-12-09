@@ -961,6 +961,52 @@ public sealed class ImageIntakePersistenceTests
         Assert.Equal(pairedEvent.OccurredAtUtc, paired.PairedAtUtc);
         Assert.Equal(registered.RegisteredAtUtc, paired.ImagesRegisteredAtUtc);
 
+        var generationId = Guid.NewGuid();
+        var declarationId = Guid.NewGuid();
+        var markedAtUtc = DateTimeOffset.UtcNow;
+        await using (var markContext = await contextFactory.CreateDbContextAsync())
+        {
+            markContext.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
+            {
+                Id = generationId,
+                CaseId = laterCase,
+                WorkId = laterCase,
+                CaseVersion = 2,
+                SnapshotHash = string.Concat(generationId.ToString("N"), generationId.ToString("N")),
+                SnapshotJson = "{}",
+                TemplateVersion = "assessment-report/v1",
+                RendererVersion = "renderer/v1",
+                State = nameof(Pegasus.Core.Reports.CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = markedAtUtc,
+                Version = 1
+            });
+            markContext.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = declarationId,
+                WorkId = laterCase,
+                GenerationId = generationId,
+                Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+                MarkedAtUtc = markedAtUtc,
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                CreditedEngineerId = Guid.NewGuid()
+            });
+            await markContext.CaseWorkflows.Where(item => item.CaseId == laterCase)
+                .ExecuteUpdateAsync(update => update.SetProperty(
+                    item => item.State, nameof(CaseLifecycleState.ReportPreparation)));
+            await markContext.SaveChangesAsync();
+        }
+        Assert.Empty(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(CancellationToken.None));
+        await using (var undoContext = await contextFactory.CreateDbContextAsync())
+        {
+            await undoContext.CaseDeclaredReportSends.Where(item => item.Id == declarationId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.UndoneAtUtc, markedAtUtc.AddMinutes(1)));
+            await undoContext.CaseWorkflows.Where(item => item.CaseId == laterCase)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, nameof(CaseLifecycleState.Review)));
+        }
+        Assert.Equal(laterCase, Assert.Single(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(
+            CancellationToken.None)).CaseId);
+
         // A note moves no version: the pairing still needs attention.
         await services.GetRequiredService<IAddCaseNote>().ExecuteAsync(
             new(laterCase, StaffActor(), "note-after-pairing", "Images seen."), CancellationToken.None);
