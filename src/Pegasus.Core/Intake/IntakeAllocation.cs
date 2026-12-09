@@ -505,7 +505,7 @@ public sealed class AllocateIntake(
         }
         if (receipt.CurrentCaseId is not null)
         {
-            throw new IntakeAssociationConflictException(IntakeAssociationMessages.ActiveManualAssociation);
+            throw new IntakeAssociationConflictException(IntakeAssociationMessages.AlreadyHasCase);
         }
         if (!state.CanRetry)
         {

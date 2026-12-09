@@ -936,7 +936,7 @@ public sealed class QdosAllocationRecoveryTests
     /// A receipt whose first allocation failed for a missing Principal, then
     /// the Principal corrected and another receipt allocated its own Case.
     /// </summary>
-    private static async Task<(IntakeReceipt Failed, Guid FailedAttemptId, Guid OtherCaseId)> FailedBesideACaseAsync(
+    internal static async Task<(IntakeReceipt Failed, Guid FailedAttemptId, Guid OtherCaseId)> FailedBesideACaseAsync(
         IServiceProvider services,
         string principalCode)
     {
@@ -967,11 +967,12 @@ public sealed class QdosAllocationRecoveryTests
     /// A manual association written as a row, with no change to the receipt's
     /// version: the retry guard must not lean on the version check.
     /// </summary>
-    private static async Task AssociateAsync(
+    internal static async Task AssociateAsync(
         IServiceProvider services,
         Guid receiptId,
         Guid caseId,
-        bool isActive)
+        bool isActive,
+        ActorKind actorKind = ActorKind.Staff)
     {
         await using var scope = services.CreateAsyncScope();
         await using var context = await scope.ServiceProvider
@@ -986,7 +987,7 @@ public sealed class QdosAllocationRecoveryTests
             Version = isActive ? 0 : 1,
             LinkedAtUtc = at,
             UnlinkedAtUtc = isActive ? null : at,
-            ActorKind = nameof(ActorKind.Staff),
+            ActorKind = actorKind.ToString(),
             ActorSubjectId = "guard-staff",
             ActorRolesJson = "[]",
             Reason = "Linked by hand.",
@@ -1069,7 +1070,7 @@ public sealed class QdosAllocationRecoveryTests
                     GuardStaff(),
                     $"guard-retry:{Guid.NewGuid():N}",
                     "Retry after the link.")));
-            Assert.Equal(IntakeAssociationMessages.ActiveManualAssociation, linked.Message);
+            Assert.Equal(IntakeAssociationMessages.AlreadyHasCase, linked.Message);
             // A read from before the link is a genuine stale read.
             await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(() =>
                 allocate.RetryAsync(new(
@@ -1124,7 +1125,7 @@ public sealed class QdosAllocationRecoveryTests
             })))
         {
             var text = await AutomationMcpTestSupport.ReadErrorTextAsync(refused);
-            Assert.Contains(IntakeAssociationMessages.ActiveManualAssociation, text, StringComparison.Ordinal);
+            Assert.Contains(IntakeAssociationMessages.AlreadyHasCase, text, StringComparison.Ordinal);
             Assert.DoesNotContain("reload", text, StringComparison.OrdinalIgnoreCase);
         }
 

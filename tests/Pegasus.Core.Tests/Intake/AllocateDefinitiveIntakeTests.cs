@@ -587,7 +587,7 @@ public sealed class AllocateDefinitiveIntakeTests
         var refused = await Assert.ThrowsAsync<IntakeAssociationConflictException>(
             () => sut.RetryAsync(RetryOf(receipt, failed, "retry:manual")));
 
-        Assert.Equal(IntakeAssociationMessages.ActiveManualAssociation, refused.Message);
+        Assert.Equal(IntakeAssociationMessages.AlreadyHasCase, refused.Message);
 
         Assert.Empty(accept.Requests);
     }

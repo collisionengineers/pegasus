@@ -146,7 +146,7 @@ internal sealed partial class EfIntakeAllocationStore(
         if (await context.IntakeManualAssociations.AsNoTracking()
                 .AnyAsync(item => item.IntakeReceiptId == receiptId && item.IsActive, cancellationToken))
         {
-            throw new IntakeAssociationConflictException(IntakeAssociationMessages.ActiveManualAssociation);
+            throw new IntakeAssociationConflictException(IntakeAssociationMessages.AlreadyHasCase);
         }
     }
 

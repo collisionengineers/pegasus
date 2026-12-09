@@ -775,7 +775,7 @@ internal sealed class IntakeMcpTools(
         var receipt = await RequireReceiptAsync(receiptId, actor, cancellationToken);
         if ((receipt.AcceptedCaseId ?? receipt.CurrentCaseId) is not null)
         {
-            throw new McpException("This item already has a case.");
+            throw new McpException(IntakeAssociationMessages.AlreadyHasCase);
         }
         if (!IntakeCaseCreation.AcceptsByHand(receipt.Decision))
         {
@@ -880,7 +880,7 @@ internal sealed class IntakeMcpTools(
         var receipt = await RequireReceiptAsync(receiptId, actor, cancellationToken);
         if ((receipt.AcceptedCaseId ?? receipt.CurrentCaseId) is not null)
         {
-            throw new McpException("This item already has a case.");
+            throw new McpException(IntakeAssociationMessages.AlreadyHasCase);
         }
 
         // Settling the address writes the item's draft, which no act may do to

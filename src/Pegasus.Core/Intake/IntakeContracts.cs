@@ -1519,9 +1519,13 @@ public sealed class IntakeDependencyUnavailableException(string message, Excepti
 
 public sealed class IntakeAssociationConflictException(string message) : Exception(message);
 
-/// <summary>The one sentence for a receipt that already has an active manual association.</summary>
+/// <summary>The sentences for a receipt that already has a Case or an association, one owner.</summary>
 public static class IntakeAssociationMessages
 {
+    /// <summary>A receipt tied to a Case by any active association, whoever made it.</summary>
+    public const string AlreadyHasCase = "This item already has a case.";
+
+    /// <summary>A manual link attempted on a receipt that already has an active manual association.</summary>
     public const string ActiveManualAssociation =
         "The intake receipt already has an active manual case association.";
 }

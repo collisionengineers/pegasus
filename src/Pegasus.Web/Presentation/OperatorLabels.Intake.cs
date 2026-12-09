@@ -317,6 +317,9 @@ public static partial class OperatorLabels
         /// <summary>Re-evaluate on a file with no evaluation work.</summary>
         public const string NeverEvaluated = "This file was never evaluated, so there is nothing to re-evaluate.";
 
+        /// <summary>A retry on a file that an active association already ties to a Case.</summary>
+        public const string AlreadyHasCase = Pegasus.Core.Intake.IntakeAssociationMessages.AlreadyHasCase;
+
         /// <summary>An action on a file that has become a Case.</summary>
         public const string BecameCase = "This file has already become a Case and can no longer be changed here.";
 
