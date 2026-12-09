@@ -1,9 +1,16 @@
-using System.Text.RegularExpressions;
-
 namespace Pegasus.ArchitectureTests;
 
 public sealed class SearchCaretContractTests
 {
+    private static readonly string[] MailResultKeys =
+        ["mail-scopes", "mail-toolbar-meta", "mail-bulk", "mail-ledger-head", "mail-list", "mail-pages"];
+
+    private static readonly string[] PhotoResultKeys =
+    [
+        "photo-tabs", "photo-direct-scopes", "photo-direct-clear", "photo-direct-list", "photo-direct-pages",
+        "photo-standing-directory", "photo-standing-total", "photo-standing-clear", "photo-standing-list", "photo-standing-pages"
+    ];
+
     [Fact]
     public void SharedSearchHandlerKeepsTheLiveFormAndUsesOnlyCurrentSameOriginResults()
     {
@@ -55,18 +62,14 @@ public sealed class SearchCaretContractTests
         Assert.Contains("@if (Model.Rows.Count == 0)", cases, StringComparison.Ordinal);
 
         Assert.Equal(1, CountAttribute(mail, "data-search-fetch"));
-        foreach (var key in new[] { "mail-scopes", "mail-toolbar-meta", "mail-bulk", "mail-ledger-head", "mail-list", "mail-pages" })
+        foreach (var key in MailResultKeys)
         {
             Assert.Contains($"data-auto-submit-results=\"{key}\"", mail, StringComparison.Ordinal);
         }
         Assert.Contains("Model.Results.Items.Count == 0", mail, StringComparison.Ordinal);
 
         Assert.Equal(2, CountAttribute(photos, "data-search-fetch"));
-        foreach (var key in new[]
-        {
-            "photo-tabs", "photo-direct-scopes", "photo-direct-clear", "photo-direct-list", "photo-direct-pages",
-            "photo-standing-directory", "photo-standing-total", "photo-standing-clear", "photo-standing-list", "photo-standing-pages"
-        })
+        foreach (var key in PhotoResultKeys)
         {
             Assert.Contains($"data-auto-submit-results=\"{key}\"", photos, StringComparison.Ordinal);
         }
@@ -77,7 +80,7 @@ public sealed class SearchCaretContractTests
         (source.Length - source.Replace(value, string.Empty, StringComparison.Ordinal).Length) / value.Length;
 
     private static int CountAttribute(string source, string attribute) =>
-        Regex.Matches(source, $@"(?<![\w:-]){Regex.Escape(attribute)}(?=\s|>)", RegexOptions.CultureInvariant).Count;
+        Regex.Count(source, $@"(?<![\w:-]){Regex.Escape(attribute)}(?=\s|>)", RegexOptions.CultureInvariant);
 
     private static string Source(params string[] path) =>
         File.ReadAllText(Path.Combine([RepositoryRoot.Find(), .. path]));

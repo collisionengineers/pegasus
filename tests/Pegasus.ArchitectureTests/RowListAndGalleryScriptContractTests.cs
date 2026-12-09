@@ -10,14 +10,17 @@ namespace Pegasus.ArchitectureTests;
 /// </summary>
 public sealed class RowListAndGalleryScriptContractTests
 {
+    private static readonly string[] RowSelectorTokens =
+        [".row-button", ".scope-button", ".inbox-ledger-row", "tr[data-select-href]", "tr[data-cases-row]"];
+
     [Fact]
     public void TheRowSelectorCoversCasesRowsAndScopeButtons()
     {
         var site = Read("src/Pegasus.Web/wwwroot/js/site.js");
-        var selector = Regex.Match(site, @"var ROW = '([^']+)';");
+        var selector = Regex.Match(site, @"var ROW = '([^']+)';", RegexOptions.CultureInvariant);
 
         Assert.True(selector.Success, "site.js has no ROW selector.");
-        foreach (var token in new[] { ".row-button", ".scope-button", ".inbox-ledger-row", "tr[data-select-href]", "tr[data-cases-row]" })
+        foreach (var token in RowSelectorTokens)
         {
             Assert.Contains(token, selector.Groups[1].Value, StringComparison.Ordinal);
         }
