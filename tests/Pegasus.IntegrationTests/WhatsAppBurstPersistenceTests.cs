@@ -1349,9 +1349,10 @@ public sealed class WhatsAppBurstPersistenceTests
                 .Select(item => item.Id).SingleAsync();
             foreach (var message in recoveryMessages)
             {
-                var row = rows[message.ProviderMessageId];
+                var providerId = message.ProviderMessageId!;
+                var row = rows[providerId];
                 var firstMessageId = row.Id;
-                var key = WhatsAppMediaKeys.KeyOf(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(message.ProviderMessageId))));
+                var key = WhatsAppMediaKeys.KeyOf(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(providerId))));
                 var memberToken = WhatsAppBurstIntake.MemberToken(row.Id, 0);
                 row.MediaBurstKey = memberToken;
                 context.Add(new WhatsAppBurstClaimEntity
@@ -1373,9 +1374,9 @@ public sealed class WhatsAppBurstPersistenceTests
                     TimestampUtc = At,
                     StagedBlobKey = key,
                     MimeType = "image/jpeg",
-                    FileName = message.ProviderMessageId + ".jpg"
+                    FileName = providerId + ".jpg"
                 });
-                orderedRecovery.Add((message.ProviderMessageId, row.Id, key));
+                orderedRecovery.Add((providerId, row.Id, key));
             }
 
             var principal = await SeededPrincipals.QdosAsync(context);
@@ -1403,7 +1404,7 @@ public sealed class WhatsAppBurstPersistenceTests
             {
                 context.Add(new WhatsAppMessageCaseLinkEntity
                 {
-                    Id = Guid.NewGuid(), MessageId = linkedRows[linked.ProviderMessageId].Id, CaseId = caseId,
+                    Id = Guid.NewGuid(), MessageId = linkedRows[linked.ProviderMessageId!].Id, CaseId = caseId,
                     LinkedByActor = "test", LinkedAtUtc = At, LinkReason = "test", OperationKey = "cursor-link-" + linked.ProviderMessageId
                 });
             }
@@ -1518,8 +1519,9 @@ public sealed class WhatsAppBurstPersistenceTests
                 .Select(item => item.Id).SingleAsync();
             foreach (var message in messages)
             {
-                var row = rows[message.ProviderMessageId];
-                var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(message.ProviderMessageId)));
+                var providerId = message.ProviderMessageId!;
+                var row = rows[providerId];
+                var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(providerId)));
                 var key = WhatsAppMediaKeys.KeyOf(hash);
                 var token = WhatsAppBurstIntake.MemberToken(row.Id, 0);
                 row.MediaBurstKey = token;
@@ -1532,9 +1534,9 @@ public sealed class WhatsAppBurstPersistenceTests
                 context.Add(new WhatsAppBurstClaimMemberEntity
                 {
                     MessageId = row.Id, FirstMessageId = row.Id, Ordinal = 0, MemberToken = token,
-                    TimestampUtc = At, StagedBlobKey = key, MimeType = "image/jpeg", FileName = message.ProviderMessageId + ".jpg"
+                    TimestampUtc = At, StagedBlobKey = key, MimeType = "image/jpeg", FileName = providerId + ".jpg"
                 });
-                ids.Add((message.ProviderMessageId, row.Id, key));
+                ids.Add((providerId, row.Id, key));
             }
 
             await context.SaveChangesAsync();
