@@ -89,14 +89,29 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
         CancellationToken cancellationToken)
     {
         PreparedReportImages images;
-        using (DocumentReadTelemetry.Start("report.photos.prepare"))
+        using (var timing = DocumentReadTelemetry.StartReportPhase("report.photos.prepare")
+            ?? DocumentReadTelemetry.Start("report.photos.prepare"))
         {
-            images = await PrepareAsync(snapshot, kind, cancellationToken).ConfigureAwait(false);
+            var counts = timing is null ? null : new DocumentReadTelemetry.PhotoCounts();
+            timing?.SetCustomProperty("report.photo.counts", counts);
+            try
+            {
+                images = await PrepareAsync(snapshot, kind, cancellationToken, timing).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (counts is not null)
+                {
+                    timing!.SetTag("photo.cache_hits", counts.Hits);
+                    timing.SetTag("photo.cache_misses", counts.Misses);
+                }
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
         var document = AssessmentReportLayout.Compose(snapshot, kind, images, pageCount);
-        using var generating = DocumentReadTelemetry.Start("report.pdf.generate");
+        using var generating = DocumentReadTelemetry.StartReportPhase("report.pdf.generate")
+            ?? DocumentReadTelemetry.Start("report.pdf.generate");
         return document.GeneratePdf();
     }
 
@@ -114,18 +129,22 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
     /// prints every image.
     /// </summary>
     private async Task<PreparedReportImages> PrepareAsync(
-        AssessmentReportSnapshot snapshot, CaseReportArtifactKind kind, CancellationToken cancellationToken)
+        AssessmentReportSnapshot snapshot, CaseReportArtifactKind kind, CancellationToken cancellationToken,
+        System.Diagnostics.Activity? timing)
     {
         // The fee note and the Principal's own invoice print no photo and no signature.
         if (kind is CaseReportArtifactKind.FeeNote or CaseReportArtifactKind.PrincipalInvoice)
         {
+            timing?.SetTag("photo.count", 0);
             return new(null, [], [], ReportResources.Logo());
         }
         if (kind == CaseReportArtifactKind.AssessmentReport && !snapshot.IncludeVehicleImages)
         {
+            timing?.SetTag("photo.count", 0);
             return new(null, [], SignatureFor(snapshot.Signatory), ReportResources.Logo());
         }
         var ordered = snapshot.OrderedPhotos;
+        timing?.SetTag("photo.count", ordered.Count);
         var lead = kind == CaseReportArtifactKind.AssessmentReport
             ? ordered.FirstOrDefault(photo => photo.Role == CaseAssetReportRole.Overview)
             : null;

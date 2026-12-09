@@ -28,10 +28,12 @@ public sealed class DocumentReadTelemetryBridge : IDisposable
                     source.Name,
                     DocumentReadTelemetry.ActivitySourceName,
                     StringComparison.Ordinal),
-            // The bridge only needs the activity identity, parent and elapsed
-            // time. It deliberately does not request tags or recorded spans.
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) =>
-                ActivitySamplingResult.PropagationData,
+            // Only report timings carry allowlisted kind and count tags.
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
+                !this.telemetryClient.IsEnabled() ? ActivitySamplingResult.None
+                    : options.Name.StartsWith("report.", StringComparison.Ordinal)
+                        ? ActivitySamplingResult.AllData
+                        : ActivitySamplingResult.PropagationData,
             ActivityStopped = TrackDuration
         };
         ActivitySource.AddActivityListener(listener);
@@ -42,6 +44,12 @@ public sealed class DocumentReadTelemetryBridge : IDisposable
         if (!telemetryClient.IsEnabled()
             || !DocumentReadTelemetry.IsAllowedPhase(activity.DisplayName))
         {
+            return;
+        }
+
+        if (IsReportDependency(activity.DisplayName))
+        {
+            TrackReportDependency(activity);
             return;
         }
 
@@ -62,6 +70,42 @@ public sealed class DocumentReadTelemetryBridge : IDisposable
 
         telemetryClient.TrackEvent(telemetry);
     }
+
+    private static bool IsReportDependency(string name) => name is
+        "report.artifact" or "report.gate.wait" or "report.photos.prepare" or "report.pdf.generate"
+        or "report.estimate.render" or "report.custody.stage" or "report.custody.box";
+
+    private void TrackReportDependency(Activity activity)
+    {
+        var telemetry = new DependencyTelemetry
+        {
+            Name = activity.DisplayName,
+            Type = "Pegasus.Report",
+            Id = activity.Id,
+            Timestamp = activity.StartTimeUtc,
+            Duration = activity.Duration,
+        };
+        telemetry.Context.Operation.Id = activity.TraceId.ToHexString();
+        if (activity.ParentId is { } parentId)
+        {
+            telemetry.Context.Operation.ParentId = parentId;
+        }
+        if (activity.GetTagItem("artifact.kind") is string kind
+            && kind is "AssessmentReport" or "FeeNote" or "RepairSpecification" or "ImagePack" or "PrincipalInvoice")
+        {
+            telemetry.Properties["artifact.kind"] = kind;
+        }
+        foreach (var key in PhotoCountKeys)
+        {
+            if (activity.GetTagItem(key) is int count && count >= 0)
+            {
+                telemetry.Properties[key] = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+        telemetryClient.TrackDependency(telemetry);
+    }
+
+    private static readonly string[] PhotoCountKeys = ["photo.count", "photo.cache_hits", "photo.cache_misses"];
 
     public void Dispose() => listener.Dispose();
 }

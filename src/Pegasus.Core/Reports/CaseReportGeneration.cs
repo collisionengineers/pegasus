@@ -1104,6 +1104,7 @@ public sealed class GenerateCaseReport(
             ?? throw new InvalidOperationException("A frozen generation is required.");
         var artifact = generation.Artifacts.Single(item => item.Id == frozen.ArtifactId);
         var artifactKind = artifact.Kind;
+        using var artifactTiming = DocumentReadTelemetry.StartReportArtifact(artifactKind.ToString());
 
         // Restart-safe retry: ask custody what was filed under this artifact
         // before drawing anything. A drawn file carries its own creation

@@ -70,8 +70,6 @@ public sealed class ProductionCompositionTests
         "web.workcentre.systemactions",
         "web.workcentre.aijobs",
         "web.workcentre.activity",
-        "report.photos.prepare",
-        "report.pdf.generate",
         "db.connection.open"
     ];
 
@@ -663,6 +661,39 @@ public sealed class ProductionCompositionTests
             Assert.Equal(request.TraceId.ToHexString(), timing.Context.Operation.Id);
             Assert.Equal(request.Id, timing.Context.Operation.ParentId);
         }
+    }
+
+    [Fact]
+    public void ReportTimingsReachDependenciesWithOnlyAllowedCountsAndKind()
+    {
+        var channel = new RecordingTelemetryChannel();
+        using var configuration = TelemetryConfiguration.CreateDefault();
+        configuration.TelemetryChannel = channel;
+        using var bridge = new DocumentReadTelemetryBridge(new TelemetryClient(configuration));
+        using var request = new Activity("test.request").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
+        {
+            using var photos = DocumentReadTelemetry.StartReportPhase("report.photos.prepare");
+            Assert.NotNull(photos);
+            photos.SetTag("photo.count", 3);
+            photos.SetTag("photo.cache_hits", 2);
+            photos.SetTag("photo.cache_misses", 1);
+            photos.SetTag("unapproved", "not exported");
+        }
+
+        var dependencies = channel.Sent.OfType<DependencyTelemetry>()
+            .Where(item => item.Context.Operation.Id == request.TraceId.ToHexString()).ToArray();
+        var artifact = Assert.Single(dependencies, item => item.Name == "report.artifact");
+        var photo = Assert.Single(dependencies, item => item.Name == "report.photos.prepare");
+        Assert.Equal(request.Id, artifact.Context.Operation.ParentId);
+        Assert.Equal(artifact.Id, photo.Context.Operation.ParentId);
+        Assert.Equal("Pegasus.Report", photo.Type);
+        Assert.Equal("AssessmentReport", photo.Properties["artifact.kind"]);
+        Assert.Equal("3", photo.Properties["photo.count"]);
+        Assert.Equal("2", photo.Properties["photo.cache_hits"]);
+        Assert.Equal("1", photo.Properties["photo.cache_misses"]);
+        Assert.False(photo.Properties.ContainsKey("unapproved"));
+        Assert.IsAssignableFrom<ISupportSampling>(photo);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using Pegasus.Core.Reports;
+using Pegasus.Core.Documents;
 
 namespace Pegasus.Infrastructure.Reports;
 
@@ -47,7 +48,10 @@ internal sealed class ReportRenderGate : IDisposable
         var token = budget.Token;
         try
         {
-            await semaphore.WaitAsync(token).ConfigureAwait(false);
+            using (DocumentReadTelemetry.StartReportPhase("report.gate.wait"))
+            {
+                await semaphore.WaitAsync(token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

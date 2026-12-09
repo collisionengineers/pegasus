@@ -40,6 +40,11 @@ public static class DocumentReadTelemetry
         "web.auth.validation",
         "web.shell.notifications",
         "report.renderer.initialize",
+        "report.artifact",
+        "report.gate.wait",
+        "report.estimate.render",
+        "report.custody.stage",
+        "report.custody.box",
         "report.photos.prepare",
         "report.pdf.generate",
         "db.connection.open",
@@ -78,6 +83,55 @@ public static class DocumentReadTelemetry
         }
 
         return Source.StartActivity(phase, ActivityKind.Internal);
+    }
+
+    /// <summary>Starts one report artifact's bounded timing scope.</summary>
+    public static Activity? StartReportArtifact(string kind)
+    {
+        var activity = Start("report.artifact");
+        activity?.SetTag("artifact.kind", kind);
+        return activity;
+    }
+
+    /// <summary>Starts a phase only within a report artifact, carrying its kind.</summary>
+    public static Activity? StartReportPhase(string phase)
+    {
+        for (var parent = Activity.Current; parent is not null; parent = parent.Parent)
+        {
+            if (parent.DisplayName == "report.artifact" && parent.GetTagItem("artifact.kind") is string kind)
+            {
+                var activity = Start(phase);
+                activity?.SetTag("artifact.kind", kind);
+                return activity;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Counts cache outcomes for the current report photo preparation.</summary>
+    public sealed class PhotoCounts
+    {
+        private int hits;
+        private int misses;
+        public void Record(bool hit)
+        {
+            if (hit) Interlocked.Increment(ref hits);
+            else Interlocked.Increment(ref misses);
+        }
+        public int Hits => Volatile.Read(ref hits);
+        public int Misses => Volatile.Read(ref misses);
+    }
+
+    public static void RecordPhotoCache(bool hit)
+    {
+        for (var parent = Activity.Current; parent is not null; parent = parent.Parent)
+        {
+            if (parent.GetCustomProperty("report.photo.counts") is PhotoCounts counts)
+            {
+                counts.Record(hit);
+                return;
+            }
+        }
     }
 
     /// <summary>

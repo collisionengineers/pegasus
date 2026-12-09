@@ -98,6 +98,7 @@ internal sealed partial class EfCaseArtifactCustody(
     {
         Validate(request);
         RequireRetainAuthorization(request.Actor);
+        using var stageTiming = DocumentReadTelemetry.StartReportPhase("report.custody.stage");
         await using var staged = new StagedArtifact(
             await StageVerifiedAsync(request.Content, request.ContentLength, request.Sha256, cancellationToken));
         // The caller read these verified bytes from the intake store's own
@@ -118,6 +119,7 @@ internal sealed partial class EfCaseArtifactCustody(
             }
             await quarantineArtifactStore.VerifyAsync(retained, cancellationToken);
         }
+        stageTiming?.Stop();
         return request.CaseId is { } caseId
             ? await RetainCaseAsync(caseId, request, staged, retained.StorageKey, cancellationToken)
             : await RetainHoldingAsync(request, staged, cancellationToken);
@@ -427,6 +429,7 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             // The staged stream was verified against this hash when it was staged,
             // so the Box store takes it as is instead of copying and hashing again.
+            using var boxTiming = DocumentReadTelemetry.StartReportPhase("report.custody.box");
             write = documentContentStore is BoxDocumentContentStore boxStore
                 ? await boxStore.StoreVerifiedStreamAsync(
                     address, content, filing.ContentLength, version.Sha256, cancellationToken)
