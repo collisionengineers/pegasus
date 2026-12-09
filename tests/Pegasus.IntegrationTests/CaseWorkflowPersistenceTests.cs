@@ -1081,7 +1081,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             DiscoveredBy = ActionActor.SystemWorker(replayActor),
             DiscoveredAtUtc = request.DiscoveredAtUtc.AddMinutes(1)
         }, default);
-        Assert.Equal(retained, replay);
+        Assert.NotNull(replay);
+        Assert.Equal(retained, replay with { DiscoveredBy = retained.DiscoveredBy });
+        Assert.Equal(ActorKind.SystemWorker, replay.DiscoveredBy.Kind);
+        Assert.Equal(originalActor, replay.DiscoveredBy.SubjectId);
+        Assert.Empty(replay.DiscoveredBy.Roles);
         await Assert.ThrowsAsync<InvalidOperationException>(() => store.FindPollReplayAsync(request with
         {
             DiscoveredBy = ActionActor.SystemWorker(replayActor),
