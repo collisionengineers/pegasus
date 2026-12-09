@@ -537,6 +537,111 @@ public sealed class AllocateDefinitiveIntakeTests
         Assert.Equal(created, retried.State.AttemptedCaseType);
     }
 
+    private static IntakeReceipt WithCreationLink(IntakeReceipt receipt) =>
+        receipt with { AcceptedCaseId = Guid.NewGuid() };
+
+    private static IntakeReceipt WithManualLink(IntakeReceipt receipt, bool active) =>
+        receipt with
+        {
+            ManualAssociationVersion = active ? 1 : 2,
+            ManualLinkedCaseId = active ? Guid.NewGuid() : null
+        };
+
+    private static (RecordingAllocationStore Store, IntakeAllocationAttempt Failed) FailedAttemptOf(
+        IntakeReceipt receipt)
+    {
+        var store = new RecordingAllocationStore();
+        var failed = store.SeedFailed(
+            IntakeAllocationAttemptKind.Automatic, PlainInspection(receipt), Chooser(ActorKind.SystemWorker));
+        return (store, failed);
+    }
+
+    private static RetryIntakeAllocationRequest RetryOf(
+        IntakeReceipt receipt, IntakeAllocationAttempt failed, string key) =>
+        new(receipt.Id, receipt.Version, failed.Id, Chooser(ActorKind.Staff), key, "Retry.");
+
+    [Fact]
+    public async Task ARetryIsRefusedWhenTheReceiptHasACreationLink()
+    {
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
+        var (store, failed) = FailedAttemptOf(receipt);
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(
+            new ReceiptQueries(WithCreationLink(receipt)), store, accept, TimeProvider.System);
+
+        await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(
+            () => sut.RetryAsync(RetryOf(receipt, failed, "retry:linked")));
+
+        Assert.Empty(accept.Requests);
+    }
+
+    [Fact]
+    public async Task ARetryIsRefusedWhenTheReceiptHasAnActiveManualLink()
+    {
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
+        var (store, failed) = FailedAttemptOf(receipt);
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(
+            new ReceiptQueries(WithManualLink(receipt, active: true)), store, accept, TimeProvider.System);
+
+        await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(
+            () => sut.RetryAsync(RetryOf(receipt, failed, "retry:manual")));
+
+        Assert.Empty(accept.Requests);
+    }
+
+    [Fact]
+    public async Task AReversedManualLinkDoesNotRefuseARetry()
+    {
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
+        var (store, failed) = FailedAttemptOf(receipt);
+        var accept = new RecordingAcceptance();
+        var sut = new AllocateIntake(
+            new ReceiptQueries(WithManualLink(receipt, active: false)), store, accept, TimeProvider.System);
+
+        var retried = await sut.RetryAsync(RetryOf(receipt, failed, "retry:reversed"));
+
+        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
+        Assert.Single(accept.Requests);
+    }
+
+    [Fact]
+    public async Task ACompletedRetryStillReplaysAfterALinkIsMade()
+    {
+        var receipt = Receipt(CaseType.Inspection, "QDOS");
+        var (store, failed) = FailedAttemptOf(receipt);
+        var accept = new RecordingAcceptance();
+        var request = RetryOf(receipt, failed, "retry:replayed");
+        var first = await new AllocateIntake(
+            new ReceiptQueries(receipt), store, accept, TimeProvider.System).RetryAsync(request);
+
+        var replayed = await new AllocateIntake(
+            new ReceiptQueries(WithCreationLink(receipt)), store, accept, TimeProvider.System).RetryAsync(request);
+
+        Assert.True(replayed.IsReplay);
+        Assert.Equal(first.State.AttemptId, replayed.State.AttemptId);
+        Assert.Single(accept.Requests);
+    }
+
+    [Fact]
+    public void TheRetryRuleIsUnavailableOnceTheReceiptHasACaseTie()
+    {
+        var failed = new IntakeAllocationState(
+            Guid.NewGuid(),
+            IntakeAllocationProjectionStatus.FailedRecoverable,
+            CaseType.Inspection,
+            DateTimeOffset.UtcNow,
+            IntakeAllocationFailureKind.Unexpected,
+            IntakeAllocationRecoveryDisposition.ReloadThenRetry,
+            "The case could not be created. No reference was allocated.");
+        var caseId = Guid.NewGuid();
+
+        Assert.True(IntakeAllocationRetryRule.IsAvailable(failed, null, null));
+        Assert.False(IntakeAllocationRetryRule.IsAvailable(failed, caseId, null));
+        Assert.False(IntakeAllocationRetryRule.IsAvailable(failed, null, caseId));
+        Assert.False(IntakeAllocationRetryRule.IsAvailable(null, null, null));
+    }
+
     private static IntakeAllocationCommand PlainInspection(IntakeReceipt receipt) => new(
         receipt.Id,
         receipt.Version,

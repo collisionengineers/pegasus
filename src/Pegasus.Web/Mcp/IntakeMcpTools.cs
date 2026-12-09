@@ -354,7 +354,8 @@ internal sealed class IntakeMcpTools(
                             allocation.Status.ToString(),
                             allocation.AttemptedCaseType?.ToString(),
                             allocation.SafeReason,
-                            allocation.CanRetry,
+                            IntakeAllocationRetryRule.IsAvailable(
+                                allocation, receipt.AcceptedCaseId, receipt.CurrentCaseId),
                             allocation.CaseId,
                             allocation.CaseReference)
                         : null,

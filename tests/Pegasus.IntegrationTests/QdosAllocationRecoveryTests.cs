@@ -927,6 +927,249 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal(0, await AllocationTestData.CountAsync(factory.Services, "CaseSequences"));
     }
 
+    private static ActionActor GuardStaff() => ActionActor.Staff(
+        DevelopmentOfflineIdentity.AdministratorId,
+        [StaffRole.Administrator]);
+
+    /// <summary>
+    /// A receipt whose first allocation failed for a missing Principal, then
+    /// the Principal corrected and another receipt allocated its own Case.
+    /// </summary>
+    private static async Task<(IntakeReceipt Failed, Guid FailedAttemptId, Guid OtherCaseId)> FailedBesideACaseAsync(
+        IServiceProvider services,
+        string principalCode)
+    {
+        var failedReceipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            services, CaseType.Inspection, principalCode);
+        IntakeAllocationResult first;
+        await using (var scope = services.CreateAsyncScope())
+        {
+            first = (await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+                .AttemptAutomaticAsync(scope.ServiceProvider, failedReceipt.Id, Guid.NewGuid()))!;
+        }
+        Assert.Equal(IntakeAllocationProjectionStatus.FailedRecoverable, first.State.Status);
+
+        await AllocationTestData.SeedPrincipalAsync(services, principalCode);
+        var otherReceipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            services, CaseType.Inspection, principalCode);
+        IntakeAllocationResult other;
+        await using (var scope = services.CreateAsyncScope())
+        {
+            other = (await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+                .AttemptAutomaticAsync(scope.ServiceProvider, otherReceipt.Id, Guid.NewGuid()))!;
+        }
+        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, other.State.Status);
+        return (failedReceipt, first.State.AttemptId, Assert.IsType<Guid>(other.State.CaseId));
+    }
+
+    /// <summary>
+    /// A manual association written as a row, with no change to the receipt's
+    /// version: the retry guard must not lean on the version check.
+    /// </summary>
+    private static async Task AssociateAsync(
+        IServiceProvider services,
+        Guid receiptId,
+        Guid caseId,
+        bool isActive)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var at = scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow();
+        context.IntakeManualAssociations.Add(new IntakeManualAssociationEntity
+        {
+            IntakeReceiptId = receiptId,
+            CaseId = caseId,
+            IsActive = isActive,
+            Version = isActive ? 0 : 1,
+            LinkedAtUtc = at,
+            UnlinkedAtUtc = isActive ? null : at,
+            ActorKind = nameof(ActorKind.Staff),
+            ActorSubjectId = "guard-staff",
+            ActorRolesJson = "[]",
+            Reason = "Linked by hand.",
+            LastOperationKey = $"guard-link:{Guid.NewGuid():N}"
+        });
+        await context.SaveChangesAsync();
+    }
+
+    /// <summary>The Intake log drawer's retry action, which the server must agree with.</summary>
+    private static async Task<bool> CanRetryAllocationAsync(IServiceProvider services, Guid receiptId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var detail = await scope.ServiceProvider.GetRequiredService<IIntakeLogQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+        return Assert.IsType<IntakeLogDetail>(detail).Actions.CanRetryAllocation;
+    }
+
+    [Fact]
+    public async Task ARetryOfAReceiptWithAnActiveLinkIsRefusedAndCreatesNoSecondCase()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var (failed, failedAttemptId, otherCaseId) = await FailedBesideACaseAsync(factory.Services, "GUARDA");
+        Assert.True(await CanRetryAllocationAsync(factory.Services, failed.Id));
+        await AssociateAsync(factory.Services, failed.Id, otherCaseId, isActive: true);
+        Assert.False(await CanRetryAllocationAsync(factory.Services, failed.Id));
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(() =>
+                scope.ServiceProvider.GetRequiredService<IAllocateIntake>().RetryAsync(new(
+                    failed.Id,
+                    failed.Version,
+                    failedAttemptId,
+                    GuardStaff(),
+                    $"guard-retry:{Guid.NewGuid():N}",
+                    "Retry after the link.")));
+        }
+
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "IntakeAllocationAttempts"));
+    }
+
+    [Fact]
+    public async Task AReversedLinkDoesNotRefuseARetry()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var (failed, failedAttemptId, otherCaseId) = await FailedBesideACaseAsync(factory.Services, "GUARDB");
+        await AssociateAsync(factory.Services, failed.Id, otherCaseId, isActive: false);
+
+        IntakeAllocationResult retried;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            retried = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>().RetryAsync(new(
+                failed.Id,
+                failed.Version,
+                failedAttemptId,
+                GuardStaff(),
+                $"guard-retry:{Guid.NewGuid():N}",
+                "Retry after the link was reversed."));
+        }
+
+        Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
+        Assert.NotEqual(otherCaseId, retried.State.CaseId);
+        Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+    }
+
+    /// <summary>
+    /// The race the plan names: a retry begun before a link, committed after
+    /// it. The acceptance transaction re-reads the ties under the receipt
+    /// lock, before it allocates a sequence, and so creates nothing.
+    /// </summary>
+    [Fact]
+    public async Task AcceptanceOfAPendingRetryRefusesAReceiptLinkedAfterItBegan()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var (failed, failedAttemptId, otherCaseId) = await FailedBesideACaseAsync(factory.Services, "GUARDC");
+        var command = new IntakeAllocationCommand(
+            failed.Id, failed.Version, CaseType.Inspection, "GUARDC", new(true, false), null, null);
+        var actor = GuardStaff();
+        var retryKey = $"guard-retry:{Guid.NewGuid():N}";
+        const string reason = "Retry before the link.";
+        Guid pendingId;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var begun = await scope.ServiceProvider.GetRequiredService<IIntakeAllocationStore>().BeginAsync(
+                new(
+                    IntakeAllocationAttemptKind.StaffRetry,
+                    command,
+                    actor,
+                    retryKey,
+                    AllocationTestData.CommandHash(
+                        IntakeAllocationAttemptKind.StaffRetry, command, actor, retryKey, reason),
+                    reason,
+                    failedAttemptId,
+                    scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow()),
+                CancellationToken.None);
+            pendingId = begun.Attempt.Id;
+        }
+
+        await AssociateAsync(factory.Services, failed.Id, otherCaseId, isActive: true);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(() =>
+                scope.ServiceProvider.GetRequiredService<IAcceptIntake>().ExecuteAsync(new(
+                    failed.Id,
+                    failed.Version,
+                    actor,
+                    retryKey,
+                    CaseType.Inspection,
+                    "GUARDC",
+                    new(true, false),
+                    null,
+                    null,
+                    pendingId,
+                    scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow()),
+                    CancellationToken.None));
+        }
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+
+        // A new retry cannot begin either, once that attempt has failed.
+        await FailAttemptAsync(factory.Services, pendingId);
+        var nextKey = $"guard-retry:{Guid.NewGuid():N}";
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await Assert.ThrowsAsync<IntakeAllocationConcurrencyException>(() =>
+                scope.ServiceProvider.GetRequiredService<IIntakeAllocationStore>().BeginAsync(
+                    new(
+                        IntakeAllocationAttemptKind.StaffRetry,
+                        command,
+                        actor,
+                        nextKey,
+                        AllocationTestData.CommandHash(
+                            IntakeAllocationAttemptKind.StaffRetry, command, actor, nextKey, reason),
+                        reason,
+                        pendingId,
+                        scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow()),
+                    CancellationToken.None));
+        }
+        Assert.Equal(3, await AllocationTestData.CountAsync(factory.Services, "IntakeAllocationAttempts"));
+    }
+
+    [Fact]
+    public async Task TwoConcurrentRetriesOfOneFailedAttemptAllocateOneCase()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services, CaseType.Inspection, "GUARDD");
+        IntakeAllocationResult first;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            first = (await scope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+                .AttemptAutomaticAsync(scope.ServiceProvider, receipt.Id, Guid.NewGuid()))!;
+        }
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "GUARDD");
+
+        async Task<(IntakeAllocationResult? Result, Exception? Refused)> RetryAsync(string key)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            try
+            {
+                return (await scope.ServiceProvider.GetRequiredService<IAllocateIntake>().RetryAsync(new(
+                    receipt.Id, receipt.Version, first.State.AttemptId, GuardStaff(), key, "Concurrent retry.")),
+                    null);
+            }
+            catch (IntakeAllocationConcurrencyException refused)
+            {
+                return (null, refused);
+            }
+        }
+
+        var outcomes = await Task.WhenAll(
+            RetryAsync($"guard-retry:{Guid.NewGuid():N}"),
+            RetryAsync($"guard-retry:{Guid.NewGuid():N}"));
+
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "CaseIntakeLinks"));
+        Assert.Single(outcomes, outcome => outcome.Result is
+            { IsSuppressed: false, State.Status: IntakeAllocationProjectionStatus.Succeeded });
+        Assert.All(
+            outcomes.Where(outcome => outcome.Result is { IsSuppressed: true }),
+            outcome => Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, outcome.Result!.State.Status));
+    }
+
     [Fact]
     public async Task MissingPrincipalFailurePersistsAndReasonedStaffRetryAllocatesExactlyOnce()
     {

@@ -154,6 +154,16 @@ public sealed class EfCaseAcceptanceStore(
             }
             return duplicateOutcome;
         }
+        // A staff retry re-checks the receipt's explicit ties under the receipt
+        // lock, before any sequence is allocated: a link made since the failed
+        // attempt (CaseIntakeLinks was checked above) refuses the retry.
+        if (request.AllocationAttemptId is { } retryAttemptId
+            && await EfIntakeAllocationStore.IsStaffRetryAsync(context, retryAttemptId, cancellationToken)
+            && await EfIntakeAllocationStore.HasExplicitCaseAssociationAsync(
+                context, request.IntakeReceiptId, cancellationToken))
+        {
+            throw new IntakeAllocationConcurrencyException();
+        }
         CaseDataPolicy.ValidateCompleteness(request.Completeness);
 
         var principal = await context.Principals

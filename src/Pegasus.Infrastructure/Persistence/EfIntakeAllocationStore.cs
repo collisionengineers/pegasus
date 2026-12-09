@@ -106,6 +106,12 @@ internal sealed partial class EfIntakeAllocationStore(
             throw new IntakeAllocationConcurrencyException();
         }
 
+        if (request.Kind == IntakeAllocationAttemptKind.StaffRetry
+            && await HasExplicitCaseAssociationAsync(context, request.Command.ReceiptId, cancellationToken))
+        {
+            throw new IntakeAllocationConcurrencyException();
+        }
+
         var receiptVersion = await context.IntakeReceipts
             .Where(item => item.Id == request.Command.ReceiptId)
             .Select(item => (long?)item.Version)
@@ -121,6 +127,31 @@ internal sealed partial class EfIntakeAllocationStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(Map(entity), IsReplay: false, IsSuppressed: false);
+    }
+
+    /// <summary>
+    /// The authoritative explicit ties of a receipt to a Case: its permanent
+    /// creation link or an active manual association. A reversed association
+    /// and a Case made independently of the receipt are not ties.
+    /// </summary>
+    internal static async Task<bool> HasExplicitCaseAssociationAsync(
+        PegasusDbContext context,
+        Guid receiptId,
+        CancellationToken cancellationToken) =>
+        await context.CaseIntakeLinks.AsNoTracking()
+            .AnyAsync(item => item.IntakeReceiptId == receiptId, cancellationToken)
+        || await context.IntakeManualAssociations.AsNoTracking()
+            .AnyAsync(item => item.IntakeReceiptId == receiptId && item.IsActive, cancellationToken);
+
+    /// <summary>Whether the attempt is a staff retry, by its stored kind.</summary>
+    internal static Task<bool> IsStaffRetryAsync(
+        PegasusDbContext context,
+        Guid attemptId,
+        CancellationToken cancellationToken)
+    {
+        var retry = ToCode(IntakeAllocationAttemptKind.StaffRetry);
+        return context.IntakeAllocationAttempts.AsNoTracking()
+            .AnyAsync(item => item.Id == attemptId && item.Kind == retry, cancellationToken);
     }
 
     internal static async Task<IntakeAllocationAttempt> CompleteSuccessInTransactionAsync(

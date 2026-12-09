@@ -680,7 +680,10 @@ or OCR failed. Failed files counts the last three. Three technical actions,
 each with a reason and offered only where it applies:
 
 - **Retry allocation** when the last allocation attempt failed and can be
-  retried;
+  retried and the file is not tied to a Case, by its creation link or an
+  active staff link; the log, the Automation tools and the command agree, and
+  the check repeats under the receipt's lock before a reference is allocated.
+  A Case created independently of the file is never taken for its Case;
 - **Retry OCR** when the last OCR attempt definitely failed: the Worker runs
   it once more with a fresh attempt budget;
 - **Re-evaluate** a processed file under the current policy, while it has not
