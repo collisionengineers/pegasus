@@ -740,9 +740,10 @@ public sealed class EfCaseQueryStore(
                     && operation.MailboxId == mailbox.Id
                     && mailbox.AllowOutgoing
                     && (operation.ContextId == generationId || operation.SecondContextId == generationId)
-                orderby evidence.SentAtUtc, evidence.Id
                 select evidence)
             .Distinct()
+            .OrderBy(evidence => evidence.SentAtUtc)
+            .ThenBy(evidence => evidence.Id)
             .ToArrayAsync(cancellationToken);
         return rows.Select(MapRetainedEvidence).ToArray();
     }

@@ -255,7 +255,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var removalEvent = await context.CaseWorkflowEvents.SingleAsync(item => item.OperationKey == "remove-declared-send");
         Assert.Equal("report_sent_mark_removed", removalEvent.EventType);
         Assert.Equal("The mark was recorded in error.", removalEvent.Reason);
-        using var removalOutcome = JsonDocument.Parse(removalEvent.AfterJson!);
+        using var removalOutcome = JsonDocument.Parse(removalEvent.ResultJson!);
         Assert.Equal(marked.DeclarationId, removalOutcome.RootElement.GetProperty("DeclarationId").GetGuid());
         Assert.Equal(harness.CaseId, removalOutcome.RootElement.GetProperty("WorkId").GetGuid());
         Assert.Equal(CaseReportSendHistory.None,
@@ -598,7 +598,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             });
             await context.SaveChangesAsync();
         }
-        var auditGenerationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId, auditWorkId);
+        var auditGenerationId = await SeedConfirmedReportGenerationAsync(
+            harness, harness.CaseId, auditWorkId, documentOrdinal: 901);
         var sender = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         const string suffix = "paired-mark-evidence";
         const string immutableItemIdentity = "immutable-item-paired-mark-evidence";
@@ -764,7 +765,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             });
             await context.SaveChangesAsync();
         }
-        var auditGenerationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId, auditWorkId);
+        var auditGenerationId = await SeedConfirmedReportGenerationAsync(
+            harness, harness.CaseId, auditWorkId, documentOrdinal: 901);
         Guid mailboxId;
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
@@ -826,7 +828,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                     CaseWorkSelector.Primary),
                 default));
 
-        Assert.Equal("The retained approved-mailbox Sent evidence is already linked to this Case.", refused.Message);
+        Assert.Equal("The retained approved-mailbox Sent evidence is already linked to a case.", refused.Message);
         await using var after = await harness.Factory.CreateDbContextAsync();
         var retained = await after.CaseReportSentEvidence.AsNoTracking().SingleAsync(item => item.Id == evidence.EvidenceId);
         Assert.Equal(linkedAtUtc, retained.LinkedAtUtc);
@@ -925,6 +927,17 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         const string suffix = "after-mark-undo";
         var (generationId, sendOperationId) = await SeedReportSendAsync(
             harness, sender, $"immutable-item-{suffix}", AfterSendTasks);
+        harness.TimeProvider.Advance(TimeSpan.FromSeconds(1));
+        var otherGenerationId = await SeedConfirmedReportGenerationAsync(
+            harness, harness.CaseId, documentOrdinal: 902);
+        var otherMailboxId = await SeedAlternateReportMailboxAsync(harness);
+        await SeedReportSendAsync(
+            harness,
+            sender,
+            $"immutable-item-{suffix}",
+            ["Do not use the other mailbox dispatch."],
+            otherGenerationId,
+            otherMailboxId);
         var evidence = await RetainReportEvidenceAsync(
             harness, suffix, now.AddMinutes(-2), now.AddMinutes(-1));
         var markId = Guid.NewGuid();
@@ -983,6 +996,17 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         const string suffix = "staff-replacement-window";
         var (generationId, _) = await SeedReportSendAsync(
             harness, sender, $"immutable-item-{suffix}", AfterSendTasks);
+        harness.TimeProvider.Advance(TimeSpan.FromSeconds(1));
+        var otherGenerationId = await SeedConfirmedReportGenerationAsync(
+            harness, harness.CaseId, documentOrdinal: 902);
+        var otherMailboxId = await SeedAlternateReportMailboxAsync(harness);
+        await SeedReportSendAsync(
+            harness,
+            sender,
+            $"immutable-item-{suffix}",
+            ["Do not use the other mailbox dispatch."],
+            otherGenerationId,
+            otherMailboxId);
         var evidence = await RetainReportEvidenceAsync(
             harness, suffix, now.AddMinutes(-2), now.AddMinutes(-1.5));
         var firstMarkId = Guid.NewGuid();
@@ -1822,7 +1846,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 });
                 await context.SaveChangesAsync();
             }
-            pairedAuditGenerationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId, auditWorkId);
+            pairedAuditGenerationId = await SeedConfirmedReportGenerationAsync(
+                harness, harness.CaseId, auditWorkId, documentOrdinal: 901);
         }
         CaseWorkflowRecord? secondStarted = null;
         if (checkpoint == "relink")
@@ -6207,7 +6232,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         {
             Id = operationId,
             ActorSubjectId = sender.SubjectId,
-            MailboxId = mailboxId ?? Guid.NewGuid(),
+            MailboxId = mailboxId ?? await context.Set<ApprovedMailboxEntity>()
+                .Where(item => item.AllowOutgoing && item.Address == WorkflowHarness.ApprovedMailboxAddress)
+                .Select(item => item.Id)
+                .FirstAsync(),
             MailboxGeneration = 1,
             OperationKey = operationKey,
             PayloadHash = new string('d', 64),
@@ -6252,10 +6280,32 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         return (selectedGenerationId, operationId);
     }
 
+    private static async Task<Guid> SeedAlternateReportMailboxAsync(WorkflowHarness harness)
+    {
+        var mailboxId = Guid.NewGuid();
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        context.Set<ApprovedMailboxEntity>().Add(new()
+        {
+            Id = mailboxId,
+            Address = $"report-sender-{mailboxId:N}@example.invalid",
+            AllowIncoming = true,
+            AllowOutgoing = true,
+            MailboxGeneration = 1,
+            MailboxIdentity = $"report-sender-{mailboxId:N}",
+            InboxFolderIdentity = "inbox",
+            SentFolderIdentity = "sent",
+            ActivatedAtUtc = harness.TimeProvider.GetUtcNow().AddDays(-1),
+            Version = 1
+        });
+        await context.SaveChangesAsync();
+        return mailboxId;
+    }
+
     private static async Task<Guid> SeedConfirmedReportGenerationAsync(
         WorkflowHarness harness,
         Guid caseId,
-        Guid? workId = null)
+        Guid? workId = null,
+        int documentOrdinal = 900)
     {
         await using var context = await harness.Factory.CreateDbContextAsync();
         var now = harness.TimeProvider.GetUtcNow();
@@ -6267,7 +6317,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         {
             Id = documentId,
             CaseId = caseId,
-            Ordinal = 900,
+            Ordinal = documentOrdinal,
             SourceOccurrenceIdentity = $"mark-report-sent:{generationId:N}"
         });
         context.Add(new DocumentVersionEntity

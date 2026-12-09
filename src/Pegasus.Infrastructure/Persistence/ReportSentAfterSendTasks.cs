@@ -58,23 +58,26 @@ internal static class ReportSentAfterSendTasks
         Guid evidenceId,
         CancellationToken cancellationToken)
     {
-        var immutableItemIdentity = await context.CaseReportSentEvidence
+        var retainedIdentity = await context.CaseReportSentEvidence
             .AsNoTracking()
             .Where(item => item.Id == evidenceId)
-            .Select(item => item.ImmutableItemIdentity)
+            .Select(item => new { item.MailboxIdentity, item.ImmutableItemIdentity })
             .SingleOrDefaultAsync(cancellationToken);
-        if (immutableItemIdentity is null)
+        if (retainedIdentity is null)
         {
             return null;
         }
 
         return await (
                 from operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+                join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+                    on operation.MailboxId equals mailbox.Id
                 join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
                     on operation.ContextId equals generation.Id
                 where operation.Purpose == StaffMailPurpose.CaseReport
                     && operation.State == StaffMailState.Sent
-                    && operation.ObservedSentImmutableMessageId == immutableItemIdentity
+                    && mailbox.Address == retainedIdentity.MailboxIdentity
+                    && operation.ObservedSentImmutableMessageId == retainedIdentity.ImmutableItemIdentity
                     && generation.CaseId == caseId
                 select new ReportSendOfEvidence(
                     operation.Id, operation.ActorSubjectId, operation.ViaConnector, operation.ReportDispatchJson))

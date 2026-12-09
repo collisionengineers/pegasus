@@ -1353,7 +1353,7 @@ public sealed partial class EfCaseWorkflowStore(
             var workId = pastWork?.Id
                 ?? await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
             if (await EvidenceGenerationForWorkAsync(
-                    context, workflow.CaseId, workId, evaluation.Evidence.ImmutableItemIdentity, cancellationToken)
+                    context, workflow.CaseId, workId, evaluation.Evidence, cancellationToken)
                 is { } generationId)
             {
                 replacementBound = await BindReplacementDeclarationAsync(
@@ -2393,13 +2393,16 @@ public sealed partial class EfCaseWorkflowStore(
         PegasusDbContext context,
         Guid caseId,
         Guid workId,
-        string immutableItemIdentity,
+        CaseReportSentEvidenceEntity evidence,
         CancellationToken cancellationToken) =>
         (from operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+         join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+             on operation.MailboxId equals mailbox.Id
          from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
          where operation.Purpose == StaffMailPurpose.CaseReport
              && operation.State == StaffMailState.Sent
-             && operation.ObservedSentImmutableMessageId == immutableItemIdentity
+             && mailbox.Address == evidence.MailboxIdentity
+             && operation.ObservedSentImmutableMessageId == evidence.ImmutableItemIdentity
              && (generation.Id == operation.ContextId || generation.Id == operation.SecondContextId)
              && generation.CaseId == caseId
              && generation.WorkId == workId
@@ -2610,7 +2613,7 @@ public sealed partial class EfCaseWorkflowStore(
             return new(
                 null,
                 "evidence_already_linked",
-                "The retained approved-mailbox Sent evidence is already linked to this Case.");
+                "The retained approved-mailbox Sent evidence is already linked to a case.");
         }
         if (evidence.SentAtUtc > now || evidence.DiscoveredAtUtc > now)
         {

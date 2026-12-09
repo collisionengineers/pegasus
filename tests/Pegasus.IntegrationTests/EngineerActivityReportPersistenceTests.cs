@@ -351,6 +351,143 @@ public sealed class EngineerActivityReportPersistenceTests
         Assert.Null(caseAfterUndo.Primary.FirstSentAtUtc);
     }
 
+    [Fact]
+    public async Task CrossMidnightMarkAndEmailUseTheirOwnTimesBeforeAndAfterTheStaffSwap()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        var generationId = await estate.SeedReportAsync(41);
+        var sender = Guid.NewGuid();
+        var engineer = Guid.NewGuid();
+        var sendId = Guid.NewGuid();
+        var markId = Guid.NewGuid();
+        var evidenceId = Guid.NewGuid();
+        var emailAt = new DateTimeOffset(2026, 12, 8, 23, 55, 0, TimeSpan.Zero);
+        var markedAt = new DateTimeOffset(2026, 12, 9, 0, 0, 0, TimeSpan.Zero);
+        var discoveredAt = new DateTimeOffset(2026, 12, 9, 0, 5, 0, TimeSpan.Zero);
+        var periodStart = new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero);
+        var periodEnd = new DateTimeOffset(2026, 12, 10, 0, 0, 0, TimeSpan.Zero);
+        var dayStart = new DateTimeOffset(2026, 12, 9, 0, 0, 0, TimeSpan.Zero);
+        var weekStart = new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero);
+        Guid caseId;
+        await using (var context = await database.CreateContextAsync())
+        {
+            var generation = await context.Set<CaseReportGenerationEntity>()
+                .SingleAsync(item => item.Id == generationId);
+            caseId = generation.CaseId;
+            context.Set<StaffMailSendOperationEntity>().Add(SentOperation(sender, emailAt, generationId, operationId: sendId));
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = markId,
+                WorkId = generation.WorkId,
+                GenerationId = generationId,
+                Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+                MarkedAtUtc = markedAt,
+                MarkedByKind = "Staff",
+                MarkedBySubjectId = engineer.ToString("D"),
+                CreditedEngineerId = engineer
+            });
+            context.CaseReportSentEvidence.Add(new CaseReportSentEvidenceEntity
+            {
+                Id = evidenceId,
+                MailboxIdentity = "instructions@example.invalid",
+                SentFolderIdentity = "sent",
+                ImmutableItemIdentity = "cross-midnight-item",
+                InternetMessageIdentity = "cross-midnight-message",
+                ConversationIdentity = "cross-midnight-conversation",
+                ReplyChainIdentity = "cross-midnight-reply-chain",
+                SourceOccurrenceIdentity = "cross-midnight-occurrence",
+                SourceSha256 = new string('a', 64),
+                MimeSha256 = new string('b', 64),
+                SentAtUtc = emailAt,
+                DiscoveredAtUtc = discoveredAt,
+                DiscoveredByKind = "SystemWorker",
+                DiscoveredBySubjectId = "sent-evidence-poll",
+                RetentionOperationKey = "cross-midnight-retain",
+                RetentionRequestHash = new string('c', 64)
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var read = await database.CreateContextAsync();
+        var beforeSwap = await ReportSends.InPeriodAsync(read, periodStart, periodEnd, CancellationToken.None);
+        var emailBeforeSwap = Assert.Single(beforeSwap, item => item.SendId == sendId);
+        var markBeforeSwap = Assert.Single(beforeSwap, item => item.SendId == markId);
+        Assert.True(emailBeforeSwap.IsFirst);
+        Assert.Equal(emailAt, emailBeforeSwap.SentAtUtc);
+        Assert.False(markBeforeSwap.IsFirst);
+        Assert.Equal(markedAt, markBeforeSwap.SentAtUtc);
+        Assert.Null(await read.CaseReportSentEvidence.Where(item => item.Id == evidenceId)
+            .Select(item => item.CaseId).SingleAsync());
+
+        await using var scope = database.CreateAsyncScope();
+        var workCentre = scope.ServiceProvider.GetRequiredService<IWorkCentreActivityQueries>();
+        var engineers = scope.ServiceProvider.GetRequiredService<IEngineerActivityQueries>();
+        Assert.Equal(new WorkCentreActivityFigure(0, 1),
+            (await workCentre.GetAsync(dayStart, weekStart, CancellationToken.None)).ReportsSent);
+        var beforeRows = await engineers.GetAsync(periodStart, periodEnd, null, CancellationToken.None);
+        Assert.Equal(1, Assert.Single(beforeRows, row => row.EngineerId == sender).ReportsSent);
+        Assert.Equal(1, Assert.Single(beforeRows, row => row.EngineerId == engineer).Resends);
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            var declaration = await context.CaseDeclaredReportSends.SingleAsync(item => item.Id == markId);
+            declaration.UndoneAtUtc = markedAt.AddMinutes(1);
+            declaration.ReplacementEvidenceId = evidenceId;
+            var evidence = await context.CaseReportSentEvidence.SingleAsync(item => item.Id == evidenceId);
+            evidence.CaseId = caseId;
+            evidence.LinkedAtUtc = markedAt.AddMinutes(1);
+            evidence.LinkedByKind = "Staff";
+            evidence.LinkedBySubjectId = Guid.NewGuid().ToString("D");
+            evidence.LinkedByRolesJson = "[]";
+            await context.SaveChangesAsync();
+        }
+
+        var afterSwap = await ReportSends.InPeriodAsync(read, periodStart, periodEnd, CancellationToken.None);
+        var emailAfterSwap = Assert.Single(afterSwap, item => item.SendId == sendId);
+        Assert.True(emailAfterSwap.IsFirst);
+        Assert.Equal(emailAt, emailAfterSwap.SentAtUtc);
+        Assert.DoesNotContain(afterSwap, item => item.SendId == markId);
+        var replacement = await read.CaseDeclaredReportSends.AsNoTracking()
+            .SingleAsync(item => item.Id == markId);
+        Assert.Equal(evidenceId, replacement.ReplacementEvidenceId);
+        Assert.NotNull(await read.CaseReportSentEvidence.Where(item => item.Id == evidenceId)
+            .Select(item => item.CaseId).SingleAsync());
+        Assert.Equal(new WorkCentreActivityFigure(0, 1),
+            (await workCentre.GetAsync(dayStart, weekStart, CancellationToken.None)).ReportsSent);
+        var afterRows = await engineers.GetAsync(periodStart, periodEnd, null, CancellationToken.None);
+        Assert.Equal(1, Assert.Single(afterRows, row => row.EngineerId == sender).ReportsSent);
+        Assert.DoesNotContain(afterRows, row => row.EngineerId == engineer);
+
+        var laterEmailGenerationId = await estate.SeedReportAsync(42);
+        var laterEmailAt = markedAt.AddMinutes(10);
+        var laterMarkId = Guid.NewGuid();
+        var laterSendId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var generation = await context.Set<CaseReportGenerationEntity>()
+                .SingleAsync(item => item.Id == laterEmailGenerationId);
+            context.Set<StaffMailSendOperationEntity>().Add(
+                SentOperation(sender, laterEmailAt, laterEmailGenerationId, operationId: laterSendId));
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = laterMarkId,
+                WorkId = generation.WorkId,
+                GenerationId = laterEmailGenerationId,
+                Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+                MarkedAtUtc = markedAt,
+                MarkedByKind = "Staff",
+                MarkedBySubjectId = engineer.ToString("D"),
+                CreditedEngineerId = engineer
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var laterOrdering = await ReportSends.InPeriodAsync(read, periodStart, periodEnd, CancellationToken.None);
+        Assert.True(Assert.Single(laterOrdering, item => item.SendId == laterMarkId).IsFirst);
+        Assert.False(Assert.Single(laterOrdering, item => item.SendId == laterSendId).IsFirst);
+    }
+
     /// <summary>
     /// MI-01's queries, Audit uplift and the Engineer's own turnaround: an
     /// amendment request is a query; a

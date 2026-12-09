@@ -337,7 +337,10 @@ only reference and provenance differ ([cases](cases.md) owns references).
   report's repair cost, salvage value on a total loss and Engineer's Value
   with its frozen guide in brackets (an older generation shows its one
   guide, or no brackets).
-- Each report counts once, at its first send ([work-centre](work-centre.md),
+- Each report counts once, at its earliest send. An e-mail uses its Outlook
+  Sent time; a staff declaration uses MarkedAtUtc. The e-mail is credited to
+  its sender and a declaration to the Engineer frozen on the mark. Each later
+  send is a Re-send ([work-centre](work-centre.md),
   [administration](administration.md)).
 
 ## Report names
