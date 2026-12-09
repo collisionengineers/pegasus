@@ -673,6 +673,9 @@ internal sealed class EfIntakeMutationStore(
                 }
                 await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
                     receipt.Id, request.OperationKey.Trim(), occurredAtUtc, token);
+                // The link is committed with the receipt's waiting work due
+                // now; a replay of the same key returns before this point.
+                await EfIntakeWorkStore.BringForwardForLinkAsync(context, receipt.Id, occurredAtUtc, token);
             },
             occurredAtUtc,
             cancellationToken);

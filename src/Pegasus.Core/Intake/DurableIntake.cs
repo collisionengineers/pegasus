@@ -57,7 +57,8 @@ public sealed record IntakeWorkItem(
     Guid? ProcessedReceiptId,
     string? FailureCode,
     bool IsReevaluation = false,
-    bool HasPendingEvaluation = false);
+    bool HasPendingEvaluation = false,
+    long ObservedLinkStamp = 0);
 
 public enum StagedArtifactAuthorityState
 {
@@ -358,6 +359,20 @@ public interface IIntakeWorkStore
     Task<Guid?> FindStagedReceiptIdForReceiptAsync(
         Guid intakeReceiptId,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Called after an attempt has settled as a scheduled retry. When the
+    /// receipt gained a staff or agent link after the attempt claimed the work
+    /// (the claim recorded <see cref="IntakeWorkItem.ObservedLinkStamp"/>), the
+    /// item is made due once so the next dispatch pass files the linked
+    /// material. An unchanged link, an unlinked receipt and any other state
+    /// leave the retry schedule alone.
+    /// </summary>
+    Task ExpediteLinkedRetryAsync(
+        Guid workItemId,
+        long observedLinkStamp,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 public interface IIntakeWorkEnqueuer
@@ -1563,6 +1578,24 @@ public sealed class ProcessQueuedIntake(
             failureCode,
             terminal,
             cancellationToken);
+        if (terminal)
+        {
+            return;
+        }
+
+        try
+        {
+            await workStore.ExpediteLinkedRetryAsync(
+                workItem.Id,
+                workItem.ObservedLinkStamp,
+                nowUtc,
+                cancellationToken);
+        }
+        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+        {
+            // A hint only: the scheduled retry stands whatever happens here.
+            Activity.Current?.SetTag("intake.link_retry_expedite", "failed");
+        }
     }
 
     /// <summary>
