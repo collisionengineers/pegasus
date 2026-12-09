@@ -803,7 +803,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             Assert.Equal(caseId, result.GetProperty("summary").GetProperty("caseId").GetGuid());
         }
 
-        Assert.Equal(await services.GetRequiredService<TimeProvider>().GetUtcNow(),
+        Assert.Equal(services.GetRequiredService<TimeProvider>().GetUtcNow(),
             await DueAsync(factory, received.StagedReceiptId));
         Assert.Equal(1, await DispatchDueAsync(services));
         await using (var retryScope = services.CreateAsyncScope())
@@ -854,7 +854,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
 
                 holding.Release.TrySetResult();
                 Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, await processing);
-                Assert.Equal(await services.GetRequiredService<TimeProvider>().GetUtcNow(),
+                Assert.Equal(services.GetRequiredService<TimeProvider>().GetUtcNow(),
                     await DueAsync(factory, received.StagedReceiptId));
                 Assert.Equal(1, await DispatchDueAsync(services));
                 await using var retryScope = services.CreateAsyncScope();
@@ -971,7 +971,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
 
                 blockingPromotion.Release.TrySetResult();
                 Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, await processing);
-                Assert.Equal(await services.GetRequiredService<TimeProvider>().GetUtcNow(),
+                Assert.Equal(services.GetRequiredService<TimeProvider>().GetUtcNow(),
                     await DueAsync(factory, received.StagedReceiptId));
                 Assert.Equal(1, await DispatchDueAsync(services));
 
@@ -1170,7 +1170,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             await LinkAsync(linkScope.ServiceProvider, directReceipt.Id, caseId);
         }
 
-        Assert.Equal(await services.GetRequiredService<TimeProvider>().GetUtcNow(),
+        Assert.Equal(services.GetRequiredService<TimeProvider>().GetUtcNow(),
             await DueAsync(factory, received.StagedReceiptId));
         Assert.Equal(1, await DispatchDueAsync(services));
         await using (var retryScope = services.CreateAsyncScope())
