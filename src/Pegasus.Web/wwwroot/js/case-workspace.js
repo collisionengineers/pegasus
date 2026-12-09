@@ -700,6 +700,17 @@
     }
     document.addEventListener('input', forgetPricedAtOnEdit);
     document.addEventListener('change', forgetPricedAtOnEdit);
+    // A guide card's month offered as the accident month has no name, so an
+    // untouched card posts nothing; a choice, an edit or Get valuation's fill
+    // names it and it is posted with the card.
+    function nameOfferedMonth(event) {
+        var control = event.target;
+        if (control && control.matches && control.matches('[data-valuation-month-field]')) {
+            control.name = control.getAttribute('data-valuation-month-field');
+        }
+    }
+    document.addEventListener('input', nameOfferedMonth);
+    document.addEventListener('change', nameOfferedMonth);
     document.addEventListener('focusout', function (event) {
         if (commitTimer === null) { return; }
         var host = compositeOf(event.target);

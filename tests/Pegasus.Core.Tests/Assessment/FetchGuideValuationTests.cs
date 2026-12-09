@@ -1,3 +1,4 @@
+using System.Globalization;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -90,6 +91,56 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(new DateOnly(2026, 9, 1), scheduled.GuideMonth);
         Assert.Same(report, scheduled.Report);
         Assert.Same(Engineer, scheduled.Actor);
+    }
+
+    /// <summary>
+    /// A month left out is the month of the work's accepted accident date
+    /// (2555), asked of the provider and kept in the ledger; CAP, an undated
+    /// Case and an accident month after the current one are the current month
+    /// (the clock is May 2031).
+    /// </summary>
+    [Theory]
+    [InlineData(ValuationSource.Glasses, "2031-02-17", "2031-02-01")]
+    [InlineData(ValuationSource.Glasses, "2030-12-31", "2030-12-01")]
+    [InlineData(ValuationSource.Cap, "2031-02-17", "2031-05-01")]
+    [InlineData(ValuationSource.Glasses, null, "2031-05-01")]
+    [InlineData(ValuationSource.Glasses, "2031-09-03", "2031-05-01")]
+    public async Task AnOmittedMonthIsTheAccidentMonthOfTheSameProjection(
+        ValuationSource source, string? accident, string expected)
+    {
+        var schedule = new RecordingSchedule();
+        var ledger = new MemoryLedger();
+        var request = Request(source) with { GuideMonth = null };
+        var incident = accident is null ? (DateOnly?)null : DateOnly.Parse(accident, CultureInfo.InvariantCulture);
+        var fetch = Fetch(
+            [new AnsweringProvider(source, new StubReport("glass-stock:1"))],
+            new RecordingCaseData(Valued(request.CaseId, "KY12CAB", 69000, incident)),
+            schedule,
+            new RecordingVins(),
+            ledger);
+
+        var quote = await fetch.ExecuteAsync(request, default);
+
+        var month = DateOnly.Parse(expected, CultureInfo.InvariantCulture);
+        Assert.Equal(month, quote.GuideMonth);
+        Assert.Equal(month, Assert.Single(schedule.Requests).GuideMonth);
+        Assert.Equal(month, Assert.Single(ledger.Answered).GuideMonth);
+    }
+
+    /// <summary>A month entered is asked as entered, whatever the accident month.</summary>
+    [Fact]
+    public async Task AnEnteredMonthIsAskedInsteadOfTheAccidentMonth()
+    {
+        var request = Request(ValuationSource.Glasses) with { GuideMonth = new DateOnly(2031, 4, 9) };
+        var fetch = Fetch(
+            [new AnsweringProvider(ValuationSource.Glasses, report: null)],
+            new RecordingCaseData(Valued(request.CaseId, "KY12CAB", 69000, new DateOnly(2031, 2, 17))),
+            new RecordingSchedule(),
+            new RecordingVins());
+
+        var quote = await fetch.ExecuteAsync(request, default);
+
+        Assert.Equal(new DateOnly(2031, 4, 1), quote.GuideMonth);
     }
 
     [Fact]
@@ -1175,7 +1226,8 @@ public sealed class FetchGuideValuationTests
         source,
         new DateOnly(2026, 9, 14));
 
-    private static CaseDataProjection Valued(Guid caseId, string registration, long? mileage)
+    private static CaseDataProjection Valued(
+        Guid caseId, string registration, long? mileage, DateOnly? incident = null)
     {
         var text = new CaseField<string>(null, null, null);
         var date = new CaseField<DateOnly>(null, null, null);
@@ -1199,7 +1251,11 @@ public sealed class FetchGuideValuationTests
                     ? new(new(miles, CaseDataValueKind.Fact, source), null, null)
                     : new(null, null, null),
                 text),
-            new(date, text),
+            new(
+                incident is { } incidentDate
+                    ? new CaseField<DateOnly>(new(incidentDate, CaseDataValueKind.Fact, source), null, null)
+                    : date,
+                text),
             new(new DateOnly(1970, 1, 1), text),
             new(date, date, text, new(null, null, null)));
     }

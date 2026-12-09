@@ -522,8 +522,16 @@ the Manual side of its card is a source of its own, never fetched
 Glass's, Brego, Cazana and CAP are connected. Super CAP is not. **Get
 valuation** in a connected card's head asks that source's provider for the
 Case's accepted registration and accepted mileage (in whole miles) for the
-card's month (the current London month when the card holds none), and fills
-the card's boxes for the Save to record. It is pressed while editing the
+card's month, and fills the card's boxes for the Save to record. A card that
+holds no month is asked in the month of the work's accepted accident date,
+which its month box shows before Get valuation is pressed and which a Save
+records only once staff choose or change it or Get valuation fills it
+(never a month after the current one); CAP is always asked in the current
+London month, because it values only as of today. A Case with no accepted
+accident date keeps the current London month (its behaviour before the accident
+month default; whether that stays is not yet decided). A month entered on the
+card is asked as entered. The Automation Actor's omitted month follows the same
+rule. It is pressed while editing the
 Case and needs casework rights, an accepted registration and an accepted
 mileage. The Automation Actor has the same act, which records the card
 directly.
