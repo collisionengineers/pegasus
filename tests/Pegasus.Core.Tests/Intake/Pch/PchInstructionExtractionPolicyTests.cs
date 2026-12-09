@@ -454,10 +454,10 @@ public sealed class PchInstructionExtractionPolicyTests
         Assert.Null(Field(result, "Insurer claim number").SuggestedValue);
         Assert.Equal("POL-1001", Field(result, "Insurer policy number").SuggestedValue);
         Assert.Equal("Yes", Field(result, "Hire supplied").SuggestedValue);
-        Assert.DoesNotContain(result.Fields, field => field.Name.Contains("Excess", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Fields, field => field.Name.Contains("Excess", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(
             new PchInstructionExtractionPolicy().FieldRoles.Keys,
-            name => name.Contains("Excess", StringComparison.Ordinal));
+            name => name.Contains("Excess", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

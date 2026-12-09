@@ -369,7 +369,8 @@ are absent.
   INSTRUCTION (Connexus Audit Report)" or "URGENT NEW INSTRUCTION (Total
   Claims Solutions)". The Total Claims Solutions heading counts only on a line
   of its own. A body with neither a firm name nor one of those headings
-  matches no profile.
+  matches no profile. On the Total Claims form, a blank Insurer Claim No stays
+  blank when Excess waived follows it.
 - **Porter Wood Law (PW).** The attached letter, Word or PDF, is known by the
   firm's name with its "Our Client:", "Vehicle Details" and "Reg. No" rows. Its
   rows are read with or without their colon. It gives no inspection address.
