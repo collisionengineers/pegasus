@@ -756,6 +756,13 @@ public sealed class CaseDetailsWebTests
         return (html[notes..history], html[history..end]);
     }
 
+    private static string[] HistoryEntryWords(string html) =>
+        [.. Regex.Matches(html, "<div class=\"nb\">(?<text>.*?)</div>", RegexOptions.Singleline)
+            .Select(match => Regex.Replace(
+                WebUtility.HtmlDecode(Regex.Replace(match.Groups["text"].Value, "<[^>]+>", " ")),
+                @"\s+",
+                " ").Trim())];
+
     /// <summary>
     /// The Notes section is two tabs drawn with one row (v53): the Case note box above them, a note
     /// only on Notes and every other entry only on History, the date once as
@@ -842,14 +849,14 @@ public sealed class CaseDetailsWebTests
 
         var html = await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}?section=notes");
         var (_, history) = NotesPanels(html);
+        var entries = HistoryEntryWords(history);
 
-        Assert.Contains("alex — Assigned to Pat", history, StringComparison.Ordinal);
-        Assert.Contains("alex — Taken by Alex", history, StringComparison.Ordinal);
-        Assert.Contains("alex — Set to Unassigned", history, StringComparison.Ordinal);
-        Assert.DoesNotContain("State report preparation — Assigned to Pat", history, StringComparison.Ordinal);
-        Assert.DoesNotContain("State report preparation — Taken by Alex", history, StringComparison.Ordinal);
-        Assert.DoesNotContain("State report preparation — Set to Unassigned", history, StringComparison.Ordinal);
-        Assert.Contains("alex — State report preparation — Inspection work started", history, StringComparison.Ordinal);
+        Assert.Collection(
+            entries,
+            entry => Assert.Equal("alex — Assigned to Pat", entry),
+            entry => Assert.Equal("alex — Taken by Alex", entry),
+            entry => Assert.Equal("alex — Set to Unassigned", entry),
+            entry => Assert.Equal("alex — State report preparation — Inspection work started", entry));
     }
 
     /// <summary>

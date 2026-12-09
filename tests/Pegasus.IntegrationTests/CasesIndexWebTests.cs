@@ -119,7 +119,6 @@ public sealed class CasesIndexWebTests
         }
         var assignment = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
         AssertLastUpdate(assignment, caseId, "Assigned to Pat", assignmentAt);
-        Assert.DoesNotContain("State report preparation — Assigned to Pat", assignment, StringComparison.Ordinal);
         foreach (var tab in new[] { "triage", "unassigned", "unassigned&show=unidentified", "unassigned&show=closed" })
         {
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
