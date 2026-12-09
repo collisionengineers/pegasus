@@ -71,6 +71,7 @@ public sealed record EstimateDocumentSnapshot(
     {
         ArgumentNullException.ThrowIfNull(estimate);
         var lines = estimate.Lines
+            .Where(line => !IncludedOperations.IsIncluded(line))
             .OrderBy(line => line.Position)
             .Select(line => new EstimateDocumentLine(
                 line.Position,

@@ -385,6 +385,7 @@ public static class AssessmentReportProjection
         var operationSet = new HashSet<EstimateOperation>(operations.ToArray());
         return lines
             .Where(line => operationSet.Contains(EstimateOperations.FromLineType(line.Type))
+                && !IncludedOperations.IsIncluded(line)
                 && !string.IsNullOrWhiteSpace(line.Description))
             .OrderBy(line => line.Position)
             .Select(line => line.Description!)

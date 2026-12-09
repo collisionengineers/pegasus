@@ -302,7 +302,10 @@ Both routes land the same spec.
   Specialist line: priced by hours at the spec's rate, or a fixed sum when it
   has no hours.
 - An included operation is a no-charge Other line, with no hours or price,
-  noted as included in its row. It is never a new part.
+  noted as included in its row. It is never a new part. It stays in the
+  Repair Spec grid, indented with its note, and is left out of the Case
+  page's and report's Additional Operations lists, the figure breakdown and
+  Print Repair Spec.
 - A part's side prints after its description, `(L)` or `(R)`.
 - A guide time or price the engineer changed in Glass's, Glass's reason for
   it (XML only), and a row's annotations and selected criteria are the line's

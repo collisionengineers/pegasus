@@ -1735,6 +1735,60 @@ public sealed partial class AssessmentEstimateImportWebTests
         return await client.SendAsync(request);
     }
 
+    [Fact]
+    public async Task IncludedRowsRemainInTheGridButNotInTheWorkList()
+    {
+        var caseId = Guid.NewGuid();
+        var initial = DraftSpecification(caseId);
+        var original = initial.Lines.Single();
+        var included = original with
+        {
+            Id = Guid.NewGuid(), Position = 2, Type = "check_labour", Description = "Included trim",
+            WorkUnits = null, Price = null, Justification = "Included in Body row 1; no separate charge.",
+        };
+        var check = original with
+        {
+            Id = Guid.NewGuid(), Position = 3, Type = "check_labour", Description = "Road test",
+            WorkUnits = 1m, Price = null, Justification = included.Justification,
+        };
+        var price = original with
+        {
+            Id = Guid.NewGuid(), Position = 4, Type = "check_labour", Description = "Priced operation",
+            WorkUnits = null, Price = 5m, Justification = included.Justification,
+        };
+        var draft = initial with { Lines = [original, included, check, price] };
+        var store = new RecordingStores(caseId) { WorkingEstimate = draft };
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var factory = Compose(baseFactory, store);
+        using var client = CreateEngineerClient(factory);
+        var url = $"?section=estimate&estimate={draft.SpecificationId:D}";
+
+        var reading = await client.GetStringAsync($"/Cases/{caseId:D}{url}");
+        var editing = await EnterEditModeAsync(client, caseId, url);
+        AssertEstimateLists(reading);
+        AssertEstimateLists(editing);
+    }
+
+    private static void AssertEstimateLists(string html)
+    {
+        var gridStart = html.IndexOf("data-estimate-grid-body", StringComparison.Ordinal);
+        Assert.True(gridStart >= 0);
+        var gridEnd = html.IndexOf("</tbody>", gridStart, StringComparison.Ordinal);
+        Assert.True(gridEnd > gridStart);
+        var grid = html[gridStart..gridEnd];
+        Assert.Contains("Included trim", grid, StringComparison.Ordinal);
+        Assert.Contains("data-estimate-included=\"true\"", grid, StringComparison.Ordinal);
+        Assert.Contains("Included in Body row 1; no separate charge.", grid, StringComparison.Ordinal);
+        var listStart = html.IndexOf("data-estimate-worklists", StringComparison.Ordinal);
+        Assert.True(listStart >= 0);
+        var listEnd = html.IndexOf("data-estimate-rollup", listStart, StringComparison.Ordinal);
+        Assert.True(listEnd > listStart);
+        var lists = html[listStart..listEnd];
+        Assert.DoesNotContain("Included trim", lists, StringComparison.Ordinal);
+        Assert.Contains("Road test", lists, StringComparison.Ordinal);
+        Assert.Contains("Priced operation", lists, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// v28 P10: an unrecorded repairer VAT status stands on Registered and
     /// does not gate Use repair spec. The control is offered.
