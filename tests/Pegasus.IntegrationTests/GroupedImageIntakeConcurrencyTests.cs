@@ -1162,10 +1162,8 @@ public sealed class GroupedImageIntakeConcurrencyTests
     [Fact]
     public async Task OneMissingHoldingProofCoversTheGroupedSweepWhileAnUnrelatedGroupSettles()
     {
-        byte[] recognizedOne = [.. TinyPngBytes, 201];
-        byte[] recognizedTwo = [.. TinyPngBytes, 202];
         using var factory = new IntakeWebApplicationFactory("Development", true,
-            recognitionEngine: new SelectiveVrmEngine(recognizedOne, recognizedTwo));
+            recognitionEngine: new FakeVrmRecognitionEngine());
         using var client = IntakeWebDriver.CreateClient(factory);
         var photos = Enumerable.Range(0, 5)
             .Select(index => ($"photo-{index}.png", "image/png", SyntheticPhoto(index)))
@@ -1195,35 +1193,21 @@ public sealed class GroupedImageIntakeConcurrencyTests
         _ = await DrainFirstMemberReceiptAsync(factory, secondGroup);
         await BackDateGroupPastTheWindowAsync(factory, secondGroup);
 
-        var thirdForm = await IntakeWebDriver.GetUploadFormTokensAsync(client);
-        var thirdUpload = await IntakeWebDriver.PostUploadManyAsync(client,
-            thirdForm.AntiforgeryToken, thirdForm.ExternalReceiptToken,
-            [("registered-a.png", "image/png", recognizedOne), ("registered-b.png", "image/png", recognizedTwo)]);
-        var thirdGroup = Guid.Parse(thirdUpload.Location!.OriginalString.Split('/').Last());
-        Guid[] thirdStaged;
-        await using (var scope = factory.Services.CreateAsyncScope())
+        var standingLink = await StandingCaptureDriver.CreateContactLinkAsync(factory);
+        var capture = await StandingCaptureDriver.StartAsync(factory, client, standingLink, "ZZ99 QQQ");
+        var captureItem = await StandingCaptureDriver.SendItemAsync(factory, client, capture,
+            "kind=overview&position=1&takenAt=2031-05-06T10%3A20%3A00.000Z&live=true&original=false",
+            TinyPngBytes, "image/png");
+        await StandingCaptureDriver.DrainAsync(factory, captureItem);
+        await StandingCaptureDriver.CompleteAsync(client, capture.Token);
+        await using (var settleScope = factory.Services.CreateAsyncScope())
         {
-            var group = Assert.IsType<IntakeSubmissionGroup>(await scope.ServiceProvider
-                .GetRequiredService<IIntakeSubmissionGroupStore>().GetAsync(thirdGroup));
-            thirdStaged = group.Members.OrderBy(item => item.Ordinal).Select(item => item.StagedReceiptId).ToArray();
-            var dispatcher = new DispatchPendingIntakeWork(scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>(),
-                new IntakeWebDriver.NoOpIntakeWorkEnqueuer(), scope.ServiceProvider.GetRequiredService<TimeProvider>());
-            await dispatcher.ExecuteAsync(100);
+            await ActivatorUtilities.CreateInstance<Pegasus.Core.PhotoCapture.SettlePhotoCaptures>(
+                settleScope.ServiceProvider, (IProcessQueuedIntake)new DeferredQueuedIntake())
+                .ExecuteAsync(50, CancellationToken.None);
         }
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(scope.ServiceProvider).ExecuteAsync(thirdStaged[0]);
-        }
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            var deferred = new DeferFirstRegisterImageIntake(
-                scope.ServiceProvider.GetRequiredService<IRegisterImageIntake>(), new SharedCounter(),
-                new InvalidOperationException("Deferred initial registration."));
-            var automation = ActivatorUtilities.CreateInstance<ImageIntakeAutomation>(scope.ServiceProvider, (IRegisterImageIntake)deferred);
-            await ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(scope.ServiceProvider, (IImageIntakeAutomation)automation)
-                .ExecuteAsync(thirdStaged[1]);
-        }
-        await BackDateGroupPastTheWindowAsync(factory, thirdGroup);
+        var thirdGroup = (await StandingCaptureDriver.CaptureAsync(factory, capture.Capture.Id)).SubmissionGroupId
+            ?? throw new InvalidOperationException("The settled capture has no group.");
 
         await using (var db = await factory.Database.CreateContextAsync())
         {
@@ -1237,7 +1221,8 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var scoped = scope.ServiceProvider;
             var custody = CaseArtifactCustodyRecoveryTests.HoldingCustody(scoped, box,
                 quarantineArtifactStore: scoped.GetRequiredService<IIntakeQuarantineArtifactStore>());
-            var process = CreateProcessIntakeWithHolding(scoped, custody);
+            var readFault = new FailOneArtifactReadStore(scoped.GetRequiredService<IIntakeArtifactStore>());
+            var process = CreateProcessIntakeWithHolding(scoped, custody, readFault);
             var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(scoped, process);
             var registration = new RegisterUnidentifiedSubmissionGroup(process,
                 scoped.GetRequiredService<IRegisterUnidentified>(), scoped.GetRequiredService<IImageIntakeStore>());
@@ -1247,6 +1232,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var result = await sweep.ExecuteAsync(10);
             Assert.True(result.Failures > 0);
             Assert.Equal(0, result.Escaped);
+            Assert.Equal(1, readFault.ReadFailures);
         }
         Assert.Equal(1, box.Requests.Count(item => item == $"GET /2.0/folders/{CaseArtifactCustodyRecoveryTests.HoldingBox.HoldingFolderId}"));
         Assert.Equal(0, box.UploadCount);
@@ -1281,6 +1267,19 @@ public sealed class GroupedImageIntakeConcurrencyTests
             Assert.Single(items, item => item.Origin == UnidentifiedOrigin.SubmissionGroup(firstGroup));
             Assert.Single(items, item => item.Origin == UnidentifiedOrigin.SubmissionGroup(secondGroup));
             Assert.Equal(2, items.Count);
+            var confirmed = await GroupConfirmedFilesAsync(factory, [firstGroup, secondGroup]);
+            Assert.NotEmpty(confirmed);
+            Assert.All(confirmed, item =>
+            {
+                Assert.NotNull(item.BoxFileId);
+                Assert.NotNull(item.BoxVersionId);
+            });
+            await sweep.ExecuteAsync(10);
+            Assert.Equal(confirmed, await GroupConfirmedFilesAsync(factory, [firstGroup, secondGroup]));
+            var repeated = await scoped.GetRequiredService<IUnidentifiedStore>().ListAsync();
+            Assert.Single(repeated, item => item.Origin == UnidentifiedOrigin.SubmissionGroup(firstGroup));
+            Assert.Single(repeated, item => item.Origin == UnidentifiedOrigin.SubmissionGroup(secondGroup));
+            Assert.Equal(2, repeated.Count);
         }
         Assert.Equal(originalKeys, await GroupAssetKeysAsync(factory, [firstGroup, secondGroup]));
         Assert.All(await MemberCustodyAsync(factory, firstGroup), status => Assert.Equal("confirmed", status));
@@ -2182,17 +2181,10 @@ public sealed class GroupedImageIntakeConcurrencyTests
         return encoded.ToArray();
     }
 
-    private sealed class SelectiveVrmEngine(byte[] first, byte[] second) : IVrmRecognitionEngine
+    private sealed class DeferredQueuedIntake : IProcessQueuedIntake
     {
-        public Task<VrmRecognitionResult> RecognizeAsync(ReadOnlyMemory<byte> imageBytes, CancellationToken cancellationToken)
-        {
-            var recognized = imageBytes.Span.SequenceEqual(first) || imageBytes.Span.SequenceEqual(second);
-            return Task.FromResult(recognized
-                ? new VrmRecognitionResult(VrmRecognitionOutcomeKind.Suggested,
-                    [new("ZZ99QQQ", "ZZ99QQQ", 0.95, null)], "fake-engine", "1", "plate-detection=fake;plate-recognition=fake")
-                : new VrmRecognitionResult(VrmRecognitionOutcomeKind.NoReadableResult,
-                    [], "fake-engine", "1", "plate-detection=fake;plate-recognition=fake"));
-        }
+        public Task<QueuedIntakeProcessingResult> ProcessAsync(Guid stagedReceiptId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new QueuedIntakeProcessingResult(QueuedIntakeProcessingOutcome.NoOp));
     }
 
     private sealed class MissingFolderCustody(
@@ -2694,6 +2686,19 @@ public sealed class GroupedImageIntakeConcurrencyTests
                           orderby work.StagedReceiptId
                           select new { work.StagedReceiptId, work.State, work.AttemptCount, work.FailureCode }).ToArrayAsync();
         return rows.Select(item => (item.StagedReceiptId, item.State, item.AttemptCount, item.FailureCode)).ToArray();
+    }
+
+    private static async Task<(Guid AssetId, string? BoxFileId, string? BoxVersionId)[]> GroupConfirmedFilesAsync(
+        IntakeWebApplicationFactory factory, Guid[] groupIds)
+    {
+        await using var db = await factory.Database.CreateContextAsync();
+        var rows = await (from member in db.IntakeSubmissionGroupMembers.AsNoTracking()
+                          join work in db.IntakeWorkItems.AsNoTracking() on member.StagedReceiptId equals work.StagedReceiptId
+                          join asset in db.IntakeAssets.AsNoTracking() on work.ProcessedReceiptId equals (Guid?)asset.IntakeReceiptId
+                          where groupIds.Contains(member.GroupId)
+                          orderby asset.Id
+                          select new { asset.Id, asset.BoxFileId, asset.BoxVersionId }).ToArrayAsync();
+        return rows.Select(item => (item.Id, item.BoxFileId, item.BoxVersionId)).ToArray();
     }
 
     private static async Task<(Guid AssetId, string StorageKey, string ContentHash)[]> GroupAssetKeysAsync(
