@@ -167,6 +167,37 @@ public sealed class WorkCentreActivityPersistenceTests
         Assert.Equal(new WorkCentreActivityCounts(none, none, none, none), counts);
     }
 
+    [Fact]
+    public async Task ReportsSentUseFirstObservedSendAtInclusiveBoundaries()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var principal = await SeededPrincipals.QdosAsync(context);
+            var firstAtWeek = Case(Guid.NewGuid(), principal, 7, WeekStart);
+            var firstBeforeWeek = Case(Guid.NewGuid(), principal, 8, WeekStart.AddTicks(-1));
+            var firstAtDay = Case(Guid.NewGuid(), principal, 9, DayStart);
+            var weekGeneration = Generation(firstAtWeek.Id, firstAtWeek.Id, WeekStart);
+            var beforeWeekGeneration = Generation(firstBeforeWeek.Id, firstBeforeWeek.Id, WeekStart.AddTicks(-1));
+            var dayGeneration = Generation(firstAtDay.Id, firstAtDay.Id, DayStart);
+            context.AddRange(firstAtWeek, firstBeforeWeek, firstAtDay);
+            context.AddRange(weekGeneration, beforeWeekGeneration, dayGeneration);
+            context.AddRange(
+                Send(weekGeneration.Id, WeekStart),
+                Send(weekGeneration.Id, DayStart),
+                Send(beforeWeekGeneration.Id, WeekStart.AddTicks(-1)),
+                Send(beforeWeekGeneration.Id, DayStart),
+                Send(dayGeneration.Id, DayStart));
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var counts = await scope.ServiceProvider.GetRequiredService<IWorkCentreActivityQueries>()
+            .GetAsync(DayStart, WeekStart, CancellationToken.None);
+
+        Assert.Equal(new WorkCentreActivityFigure(Today: 1, ThisWeek: 2), counts.ReportsSent);
+    }
+
     private static CaseEntity Case(Guid id, SeededPrincipalTestData principal, int sequence, DateTimeOffset createdAtUtc) => new()
     {
         Id = id,

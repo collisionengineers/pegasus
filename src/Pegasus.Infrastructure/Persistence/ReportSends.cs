@@ -17,23 +17,51 @@ internal static class ReportSends
 {
     /// <summary>Every observed send of every report, as a query a reader composes.</summary>
     public static IQueryable<ReportSendRow> All(PegasusDbContext db) =>
-        from operation in db.Set<StaffMailSendOperationEntity>().AsNoTracking()
-        from generation in db.Set<CaseReportGenerationEntity>().AsNoTracking()
-        where (generation.Id == operation.ContextId || generation.Id == operation.SecondContextId)
-            && !generation.IsInitial
-            && operation.Purpose == StaffMailPurpose.CaseReport
-            && operation.State == StaffMailState.Sent
-            && operation.ObservedSentAtUtc != null
-        select new ReportSendRow
+        (from send in ObservedReportContexts(db)
+         join generation in db.Set<CaseReportGenerationEntity>().AsNoTracking()
+             on send.GenerationId equals generation.Id
+         where !generation.IsInitial
+         select new ReportSendRow
+         {
+             SendId = send.SendId,
+             CaseId = generation.CaseId,
+             WorkId = generation.WorkId,
+             GenerationId = generation.Id,
+             SentAtUtc = send.SentAtUtc,
+             ActorKind = send.ActorKind,
+             ActorSubjectId = send.ActorSubjectId
+         });
+
+    private static IQueryable<ObservedReportContext> ObservedReportContexts(PegasusDbContext db)
+    {
+        var operations = db.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            .Where(operation => operation.Purpose == StaffMailPurpose.CaseReport
+                && operation.State == StaffMailState.Sent
+                && operation.ObservedSentAtUtc != null);
+
+        var primary = operations.Select(operation => new ObservedReportContext
         {
             SendId = operation.Id,
-            CaseId = generation.CaseId,
-            WorkId = generation.WorkId,
-            GenerationId = generation.Id,
+            GenerationId = operation.ContextId,
             SentAtUtc = operation.ObservedSentAtUtc!.Value,
             ActorKind = operation.ActorKind,
             ActorSubjectId = operation.ActorSubjectId
-        };
+        });
+
+        var secondary = operations
+            .Where(operation => operation.SecondContextId != null
+                && operation.SecondContextId != operation.ContextId)
+            .Select(operation => new ObservedReportContext
+            {
+                SendId = operation.Id,
+                GenerationId = operation.SecondContextId!.Value,
+                SentAtUtc = operation.ObservedSentAtUtc!.Value,
+                ActorKind = operation.ActorKind,
+                ActorSubjectId = operation.ActorSubjectId
+            });
+
+        return primary.Concat(secondary);
+    }
 
     /// <summary>
     /// Every send in the half-open period <c>[from, to)</c>, each marked first
@@ -86,6 +114,20 @@ internal static class ReportSends
 
         return [.. rows.Where(row => row.SentAtUtc >= fromUtc)];
     }
+}
+
+/// <summary>A single generation named by one observed report send.</summary>
+internal sealed class ObservedReportContext
+{
+    public Guid SendId { get; init; }
+
+    public Guid GenerationId { get; init; }
+
+    public DateTimeOffset SentAtUtc { get; init; }
+
+    public ActorKind ActorKind { get; init; }
+
+    public string ActorSubjectId { get; init; } = string.Empty;
 }
 
 /// <summary>One report one observed e-mail carried.</summary>
