@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Pegasus.ArchitectureTests;
 
 public sealed class SearchCaretContractTests
