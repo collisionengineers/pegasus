@@ -3204,6 +3204,67 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
                 caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Current, CancellationToken.None));
     }
 
+    [Fact]
+    public async Task AnAutomaticRequestClaimCannotCompleteAnotherKindsRow()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-crossed-claim-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var bregoId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.ExternalWorkItems.Add(new ExternalWorkItemEntity
+            {
+                Id = bregoId,
+                CaseId = caseId,
+                Kind = EfAutomaticRequestStore.WorkKind(AutomaticRequestKind.BregoValuation),
+                OperationKey = EfAutomaticRequestStore.OperationKey(AutomaticRequestKind.BregoValuation, caseId),
+                State = "pending",
+                DueAtUtc = now
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var requests = await store.ListDueAutomaticAsync(now, 10, CancellationToken.None);
+        var glassesRequest = Assert.Single(requests.Where(item => item.Kind == AutomaticRequestKind.GlassesValuation));
+        var bregoRequest = Assert.Single(requests.Where(item => item.Kind == AutomaticRequestKind.BregoValuation));
+        var glassesClaim = await store.BeginAutomaticAsync(glassesRequest, now, CancellationToken.None);
+        var bregoClaim = await store.BeginAutomaticAsync(bregoRequest, now, CancellationToken.None);
+        Assert.NotNull(glassesClaim);
+        Assert.NotNull(bregoClaim);
+        Assert.Equal(glassesClaim!.WorkId, bregoClaim!.WorkId);
+        Assert.Equal(glassesClaim.DueAtUtc, bregoClaim.DueAtUtc);
+        Assert.Equal(glassesClaim.AttemptCount, bregoClaim.AttemptCount);
+        Assert.Equal(glassesClaim.FailureCode, bregoClaim.FailureCode);
+
+        Assert.False(await store.CompleteAutomaticAsync(
+            glassesRequest,
+            AutomaticRequestPhase.Processing,
+            bregoClaim,
+            AutomaticRequestOutcome.Recorded,
+            null,
+            now,
+            CancellationToken.None));
+        Assert.True(await store.CompleteAutomaticAsync(
+            glassesRequest,
+            AutomaticRequestPhase.Processing,
+            glassesClaim,
+            AutomaticRequestOutcome.Recorded,
+            null,
+            now,
+            CancellationToken.None));
+        Assert.True(await store.CompleteAutomaticAsync(
+            bregoRequest,
+            AutomaticRequestPhase.Processing,
+            bregoClaim,
+            AutomaticRequestOutcome.Recorded,
+            null,
+            now,
+            CancellationToken.None));
+    }
+
     /// <summary>
     /// An ask again is for the work its first ask began on: an Audit made
     /// current between the first failure and the ask again, even one already

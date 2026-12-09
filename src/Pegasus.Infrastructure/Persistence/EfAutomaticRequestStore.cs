@@ -343,7 +343,8 @@ internal sealed class EfAutomaticRequestStore(
                 && item.State == expectedState);
         if (claim is { } expectedClaim)
         {
-            request = request.Where(item => item.WorkId == expectedClaim.WorkId
+            request = request.Where(item => item.Id == expectedClaim.WorkItemId
+                && item.WorkId == expectedClaim.WorkId
                 && item.DueAtUtc == expectedClaim.DueAtUtc
                 && item.AttemptCount == expectedClaim.AttemptCount
                 && item.FailureCode == expectedClaim.FailureCode);
