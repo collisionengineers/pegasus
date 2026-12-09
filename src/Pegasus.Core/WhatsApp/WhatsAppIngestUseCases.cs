@@ -128,7 +128,7 @@ public sealed class StageWhatsAppMedia(
             return new(WhatsAppMediaOutcome.UnknownMessage);
         }
 
-        if (!target.ChatWantsMedia && !target.LinkedToCase)
+        if (!target.ChatWantsMedia && !target.LinkedToCase && target.FrozenFileHash is null)
         {
             return new(WhatsAppMediaOutcome.NotWanted);
         }
@@ -136,12 +136,13 @@ public sealed class StageWhatsAppMedia(
         var digest = SHA256.HashData(content.Span);
         var hex = Convert.ToHexString(digest);
         var expected = Convert.ToBase64String(digest);
+        var requiredFileHash = target.FrozenFileHash ?? target.FileHash;
         if (content.IsEmpty
             || !string.Equals(fileHash, expected, StringComparison.Ordinal)
             || (!string.IsNullOrEmpty(contentSha256)
                 && !string.Equals(contentSha256, hex, StringComparison.OrdinalIgnoreCase))
-            || (!string.IsNullOrEmpty(target.FileHash)
-                && !string.Equals(target.FileHash, expected, StringComparison.Ordinal)))
+            || (!string.IsNullOrEmpty(requiredFileHash)
+                && !string.Equals(requiredFileHash, expected, StringComparison.Ordinal)))
         {
             return new(WhatsAppMediaOutcome.HashMismatch);
         }

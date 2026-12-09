@@ -595,8 +595,10 @@ internal sealed class EfWhatsAppStore(
             .ToListAsync(cancellationToken);
         var links = context.Set<WhatsAppMessageCaseLinkEntity>();
         var types = StageWhatsAppMedia.AllowedTypes;
-        // The files of messages that stand linked to a Case.
-        var requested = await context.Set<RetainedWhatsAppMessageEntity>()
+        // Linked files not staged yet, plus frozen claim members whose bytes
+        // the settlement worker has found missing. The latter are requested
+        // by their claim's original hash, not mutable message metadata.
+        var linked = await context.Set<RetainedWhatsAppMessageEntity>()
             .AsNoTracking()
             .Where(item => item.StagedBlobKey == null
                 && item.FileHash != null
@@ -609,12 +611,45 @@ internal sealed class EfWhatsAppStore(
             .OrderBy(item => item.TimestampUtc)
             .ThenBy(item => item.Id)
             .Take(RequestedMediaPerAnswer)
-            .Select(item => new { item.ProviderMessageId, item.FileHash })
+            .Select(item => new { item.Id, item.ProviderMessageId, item.FileHash, item.TimestampUtc })
             .ToListAsync(cancellationToken);
+        var recovery = await (from member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
+                              join claim in context.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
+                                  on member.FirstMessageId equals claim.FirstMessageId
+                              join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+                                  on member.MessageId equals message.Id
+                              where claim.State == WhatsAppBurstClaimStates.Pending
+                                  && claim.LastAttemptedAtUtc != null
+                                  && message.IsMediaLocallyCachedOnHost
+                                  && member.MimeType != null
+                                  && types.Contains(member.MimeType)
+                              orderby message.TimestampUtc, message.Id
+                              select new
+                              {
+                                  message.Id,
+                                  message.ProviderMessageId,
+                                  member.StagedBlobKey,
+                                  message.TimestampUtc
+                              })
+            .Take(RequestedMediaPerAnswer)
+            .ToListAsync(cancellationToken);
+        var requested = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>();
+        requested.AddRange(linked.Select(item => (item.Id, item.ProviderMessageId, item.FileHash!, item.TimestampUtc)));
+        foreach (var item in recovery)
+        {
+            if (FileHashOf(item.StagedBlobKey) is { } frozenHash)
+            {
+                requested.Add((item.Id, item.ProviderMessageId, frozenHash, item.TimestampUtc));
+            }
+        }
         return new(
             configuration.WhatsAppRetentionDays,
             eligible,
-            [.. requested.Select(item => new WhatsAppRequestedMedia(item.ProviderMessageId, item.FileHash!))]);
+            [.. requested.OrderBy(item => item.TimestampUtc)
+                .ThenBy(item => item.Id)
+                .DistinctBy(item => item.ProviderMessageId, StringComparer.Ordinal)
+                .Take(RequestedMediaPerAnswer)
+                .Select(item => new WhatsAppRequestedMedia(item.ProviderMessageId, item.FileHash))]);
     }
 
     /// <summary>
@@ -654,7 +689,9 @@ internal sealed class EfWhatsAppStore(
             .Where(item => item.ProviderMessageId == providerMessageId)
             .Select(item => new
             {
+                item.Id,
                 item.ChatId,
+                item.StagedBlobKey,
                 Linked = item.RevokedAtUtc == null
                     && context.Set<WhatsAppMessageCaseLinkEntity>()
                         .Any(link => link.MessageId == item.Id && link.UnlinkedAtUtc == null),
@@ -669,8 +706,21 @@ internal sealed class EfWhatsAppStore(
         var configuration = await EfWorkflowConfigurationStore.ReadAsync(context, cancellationToken);
         var wanted = await EligibleChats(context, configuration.WhatsAppAutoIngestLinkedChatImages)
             .AnyAsync(item => item.Id == message.ChatId, cancellationToken);
-        return new(wanted, message.Linked, message.FileHash);
+        var frozenKey = await (from member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
+                               join claim in context.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
+                                   on member.FirstMessageId equals claim.FirstMessageId
+                               where member.MessageId == message.Id
+                                   && claim.State == WhatsAppBurstClaimStates.Pending
+                                   && claim.LastAttemptedAtUtc != null
+                               select member.StagedBlobKey)
+            .FirstOrDefaultAsync(cancellationToken);
+        return new(wanted, message.Linked, message.FileHash, FileHashOf(frozenKey));
     }
+
+    private static string? FileHashOf(string? storageKey) =>
+        WhatsAppMediaKeys.IsKey(storageKey)
+            ? Convert.ToBase64String(Convert.FromHexString(storageKey![WhatsAppMediaKeys.Prefix.Length..]))
+            : null;
 
     public async Task<bool> RecordStagedMediaAsync(
         string readerId,

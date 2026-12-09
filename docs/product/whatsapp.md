@@ -83,9 +83,10 @@ allows 120 calls a minute from one address.
   be updated first. A batch with a missing
   key, a key too long for its column or too many items is refused whole.
 - `PUT /api/whatsapp/media/{providerMessageId}` takes one JPEG, PNG, WebP or
-  PDF of up to 25 MiB for a message Pegasus holds, only from a chat whose
-  files are wanted or for a message that stands linked to a Case, and only
-  when its content matches the SHA-256 the reader names. It is kept once under
+  PDF of up to 25 MiB for a message Pegasus holds, from a chat whose files are
+  wanted or for a message that stands linked to a Case. A pending frozen claim
+  can also be restored when a reader supplies its exact staged hash. Each
+  upload must match the SHA-256 the reader names. It is kept once under
   its hash in the intake staging container. A concurrent expiry removes a
   staged file only when no retained message or pending burst member names it
   after the upload is recorded. If the message disappears after the PUT,
@@ -298,13 +299,15 @@ submission, so a retry after a crash or concurrent passes replay the original
 burst without filing a message twice, any earlier or later message arriving
 outside a claimed burst settles as a burst of its own, a pending claim whose
 staged file is temporarily unavailable waits without blocking unrelated bursts
-or unlinking already-published receipts, and claimed messages and their pending
-staged files are held back from retention purge until settled. A claim skipped
-after a member's staged or processed receipt was recorded keeps that member's
-token and message until the receipt can be linked; skipped members without a
-receipt remain eligible for retention. Documents from a chat are
-kept, and filed only by a member of staff. A video's or voice note's file is
-never taken: its message is kept without it.
+or unlinking already-published receipts; a cached reader is asked for a missing
+claimed file again by its frozen hash, and the matching upload restores the
+same staged key so that the original claim can resume. Claimed messages and
+their pending staged files are held back from retention purge until settled. A
+claim skipped after a member's staged or processed receipt was recorded keeps
+that member's token and message until the receipt can be linked; skipped
+members without a receipt remain eligible for retention. Documents from a chat
+are kept, and filed only by a member of staff. A video's or voice note's file
+is never taken: its message is kept without it.
 
 ## Reading
 

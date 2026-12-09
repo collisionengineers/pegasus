@@ -1,14 +1,15 @@
 namespace Pegasus.Core.WhatsApp;
 
 /// <summary>
-/// What Pegasus knows about the message a file is sent for: whether it holds
-/// the message, whether its chat's files are wanted, and whether the message
-/// stands linked to a Case and is not revoked.
+/// What Pegasus knows about the message a file is sent for: whether its
+/// chat's files are wanted, whether it stands linked to a Case and is not
+/// revoked, and whether a pending frozen claim needs its exact file restored.
 /// </summary>
 public sealed record WhatsAppMediaTarget(
     bool ChatWantsMedia,
     bool LinkedToCase,
-    string? FileHash);
+    string? FileHash,
+    string? FrozenFileHash = null);
 
 /// <summary>
 /// What an hourly purge removed: the messages deleted and the staged files

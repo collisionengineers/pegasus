@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -713,16 +714,24 @@ public sealed class WhatsAppBurstPersistenceTests
         {
             await using var database = await LocalDbTestDatabase.CreateAsync(
                 localArtifactRootFactory: _ => artifactRoot);
+            byte[] restoredBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 22];
+            var restoredHashHex = Convert.ToHexString(SHA256.HashData(restoredBytes));
+            var restoredFileHash = Convert.ToBase64String(Convert.FromHexString(restoredHashHex));
             await ApplyAtAsync(
                 database,
                 At.AddSeconds(20),
                 Image("gap-b", At.AddSeconds(10)),
-                Image("gap-c", At.AddSeconds(20)));
+                Image("gap-c", At.AddSeconds(20)) with
+                {
+                    FileHash = restoredFileHash,
+                    IsMediaLocallyCached = true
+                });
             await EnableChatMediaAsync(database);
 
             var staging = new InMemoryStaging();
             await StageAsync(database, staging, "reader-1", "gap-b", '1', 21, At.AddSeconds(10));
-            var keyC = await StageAsync(database, staging, "reader-1", "gap-c", '2', 22, At.AddSeconds(20));
+            var keyC = await StageContentAsync(
+                database, staging, "reader-1", "gap-c", restoredBytes, At.AddSeconds(20));
 
             var idB = await MessageIdAsync(database, "gap-b");
             var tokenB = WhatsAppBurstIntake.GroupToken(idB);
@@ -791,10 +800,40 @@ public sealed class WhatsAppBurstPersistenceTests
                 2,
                 await database.ScalarAsync<int>("SELECT COUNT(*) FROM IntakeStagedReceipts WHERE SourceChannel = N'whatsapp'"));
 
-            // Same-hash bytes return for gap-c; retry recovers the incomplete claim under original
-            // identities without creating any duplicate receipt for gap-b.
-            byte[] restoredBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 22];
-            await staging.StoreAsync(new string('2', 64), restoredBytes, "image/jpeg", CancellationToken.None);
+            // Instructions ask the cached reader for gap-c's frozen hash.
+            // Its same-hash PUT restores the object; the retry recovers the
+            // incomplete claim under original identities without duplicating
+            // the already-published receipt for gap-b.
+            var whatsAppStore = WhatsAppStoreOf(database);
+            await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 0");
+            await database.ExecuteAsync(
+                "UPDATE RetainedWhatsAppMessages SET FileHash = N'changed-reader-hash', StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'F', 64) WHERE ProviderMessageId = N'gap-c'");
+            var instructions = await whatsAppStore.GetInstructionsAsync(CancellationToken.None);
+            Assert.Empty(instructions.MediaEligibleChatJids);
+            var requested = Assert.Single(instructions.RequestedMedia);
+            Assert.Equal("gap-c", requested.ProviderMessageId);
+            Assert.Equal(restoredFileHash, requested.FileHash);
+            var stage = new StageWhatsAppMedia(whatsAppStore, staging, new FixedTimeProvider(At.AddMinutes(16)));
+            byte[] wrongBytes = [1, 2, 3];
+            var wrongHash = Convert.ToHexString(SHA256.HashData(wrongBytes));
+            var refused = await stage.ExecuteAsync(
+                "reader-2", "gap-c", "image/jpeg", restoredFileHash, wrongHash,
+                wrongBytes, CancellationToken.None);
+            Assert.Equal(WhatsAppMediaOutcome.HashMismatch, refused.Outcome);
+            var restored = await stage.ExecuteAsync(
+                "reader-2", "gap-c", "image/jpeg", restoredFileHash, restoredHashHex,
+                restoredBytes, CancellationToken.None);
+            Assert.Equal(WhatsAppMediaOutcome.Stored, restored.Outcome);
+            Assert.Equal(keyC, restored.StorageKey);
+            Assert.Equal(restoredBytes, (await staging.ReadAsync(keyC, CancellationToken.None))!.Value.ToArray());
+            Assert.Equal(
+                keyC,
+                await database.ScalarAsync<string>(
+                    $"SELECT StagedBlobKey FROM WhatsAppBurstClaimMembers WHERE FirstMessageId = '{idB:D}' AND Ordinal = 1"));
+            Assert.Equal(
+                keyC,
+                await database.ScalarAsync<string>(
+                    "SELECT StagedBlobKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'gap-c'"));
             await using (var scope = database.CreateAsyncScope())
             {
                 var settle = new SettleWhatsAppMediaBursts(
@@ -820,6 +859,7 @@ public sealed class WhatsAppBurstPersistenceTests
             Assert.Equal(
                 3,
                 await database.ScalarAsync<int>("SELECT COUNT(*) FROM IntakeStagedReceipts WHERE SourceChannel = N'whatsapp'"));
+            Assert.Empty((await whatsAppStore.GetInstructionsAsync(CancellationToken.None)).RequestedMedia);
             Assert.Equal(
                 2,
                 await database.ScalarAsync<int>(
@@ -1189,6 +1229,21 @@ public sealed class WhatsAppBurstPersistenceTests
             content.Length,
             nowUtc,
             CancellationToken.None));
+        return key;
+    }
+
+    private static async Task<string> StageContentAsync(
+        LocalDbTestDatabase database,
+        InMemoryStaging staging,
+        string readerId,
+        string providerMessageId,
+        byte[] content,
+        DateTimeOffset nowUtc)
+    {
+        var digest = Convert.ToHexString(SHA256.HashData(content));
+        var key = await staging.StoreAsync(digest, content, "image/jpeg", CancellationToken.None);
+        Assert.True(await WhatsAppStoreOf(database).RecordStagedMediaAsync(
+            readerId, providerMessageId, key, digest, content.Length, nowUtc, CancellationToken.None));
         return key;
     }
 
