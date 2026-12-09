@@ -534,6 +534,9 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
 
+        public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException();
+
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken) =>
             throw new InvalidOperationException();
     }
@@ -633,7 +636,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         public Task<bool> RecordStagedMediaAsync(
             string readerId,
             string providerMessageId, string storageKey, string sha256, long byteCount, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            CancellationToken cancellationToken, string? frozenStagedBlobKey = null) => throw new NotSupportedException();
 
         public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
@@ -655,6 +658,9 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken) =>

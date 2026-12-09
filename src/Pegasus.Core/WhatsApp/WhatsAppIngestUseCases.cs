@@ -128,14 +128,17 @@ public sealed class StageWhatsAppMedia(
             return new(WhatsAppMediaOutcome.UnknownMessage);
         }
 
+        var digest = SHA256.HashData(content.Span);
+        var hex = Convert.ToHexString(digest);
+        var expected = Convert.ToBase64String(digest);
+        var storageKey = WhatsAppMediaKeys.KeyOf(hex);
+        var isFrozenRecovery = target.FrozenStagedBlobKey is not null
+            && string.Equals(storageKey, target.FrozenStagedBlobKey, StringComparison.Ordinal);
         if (!target.ChatWantsMedia && !target.LinkedToCase && target.FrozenFileHash is null)
         {
             return new(WhatsAppMediaOutcome.NotWanted);
         }
 
-        var digest = SHA256.HashData(content.Span);
-        var hex = Convert.ToHexString(digest);
-        var expected = Convert.ToBase64String(digest);
         var requiredFileHash = target.FrozenFileHash ?? target.FileHash;
         if (content.IsEmpty
             || !string.Equals(fileHash, expected, StringComparison.Ordinal)
@@ -147,7 +150,6 @@ public sealed class StageWhatsAppMedia(
             return new(WhatsAppMediaOutcome.HashMismatch);
         }
 
-        var storageKey = WhatsAppMediaKeys.KeyOf(hex);
         await using var lease = await store.AcquireMediaLeaseAsync(storageKey, cancellationToken);
         var key = await staging.StoreAsync(hex, content, type, cancellationToken);
         var recorded = await store.RecordStagedMediaAsync(
@@ -157,7 +159,8 @@ public sealed class StageWhatsAppMedia(
             hex,
             content.Length,
             timeProvider.GetUtcNow(),
-            cancellationToken);
+            cancellationToken,
+            isFrozenRecovery ? target.FrozenStagedBlobKey : null);
         if (recorded)
         {
             return new(WhatsAppMediaOutcome.Stored, key);

@@ -1028,13 +1028,13 @@ public sealed class WhatsAppIngestPersistenceTests
         public Task<WhatsAppBridgeInstructions> GetInstructionsAsync(CancellationToken cancellationToken) => inner.GetInstructionsAsync(cancellationToken);
         public Task<WhatsAppMediaTarget?> FindMediaTargetAsync(string providerMessageId, CancellationToken cancellationToken) => inner.FindMediaTargetAsync(providerMessageId, cancellationToken);
         public async Task<bool> RecordStagedMediaAsync(string readerId, string providerMessageId, string storageKey, string sha256,
-            long byteCount, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+            long byteCount, DateTimeOffset nowUtc, CancellationToken cancellationToken, string? frozenStagedBlobKey = null)
         {
             if (beforeRecord is not null)
             {
                 await beforeRecord();
             }
-            return await inner.RecordStagedMediaAsync(readerId, providerMessageId, storageKey, sha256, byteCount, nowUtc, cancellationToken);
+            return await inner.RecordStagedMediaAsync(readerId, providerMessageId, storageKey, sha256, byteCount, nowUtc, cancellationToken, frozenStagedBlobKey);
         }
         public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) => inner.AcquireMediaLeaseAsync(storageKey, cancellationToken);
         public Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken) => inner.IsMediaReferencedAsync(storageKey, cancellationToken);

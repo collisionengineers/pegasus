@@ -2,6 +2,8 @@ using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
@@ -724,7 +726,7 @@ public sealed class WhatsAppBurstPersistenceTests
                 Image("gap-c", At.AddSeconds(20)) with
                 {
                     FileHash = restoredFileHash,
-                    IsMediaLocallyCached = true
+                    IsMediaLocallyCached = false
                 });
             await EnableChatMediaAsync(database);
 
@@ -734,6 +736,7 @@ public sealed class WhatsAppBurstPersistenceTests
                 database, staging, "reader-1", "gap-c", restoredBytes, At.AddSeconds(20));
 
             var idB = await MessageIdAsync(database, "gap-b");
+            var idC = await MessageIdAsync(database, "gap-c");
             var tokenB = WhatsAppBurstIntake.GroupToken(idB);
             var tokenC = WhatsAppBurstIntake.MemberToken(idB, 1);
 
@@ -804,16 +807,29 @@ public sealed class WhatsAppBurstPersistenceTests
             // Its same-hash PUT restores the object; the retry recovers the
             // incomplete claim under original identities without duplicating
             // the already-published receipt for gap-b.
-            var whatsAppStore = WhatsAppStoreOf(database);
-            await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 0");
+            var whatsAppStore = WhatsAppStoreOf(database, staging);
+            var staleRecoveryTarget = await whatsAppStore.FindMediaTargetAsync("gap-c", CancellationToken.None);
+            Assert.Equal(keyC, staleRecoveryTarget!.FrozenStagedBlobKey);
+
+            // A newer upload has become the message's current attachment after
+            // the recovery lookup. Recovery must restore A without replacing B.
+            byte[] currentBytes = [0xFF, 0xD8, 0xFF, 0xE1, 0x01, 0x02, 0x03];
+            var currentHashHex = Convert.ToHexString(SHA256.HashData(currentBytes));
+            var currentFileHash = Convert.ToBase64String(Convert.FromHexString(currentHashHex));
+            var currentKey = await staging.StoreAsync(currentHashHex, currentBytes, "image/jpeg", CancellationToken.None);
             await database.ExecuteAsync(
-                "UPDATE RetainedWhatsAppMessages SET FileHash = N'changed-reader-hash', StagedBlobKey = N'whatsapp-staging/' + REPLICATE(N'F', 64) WHERE ProviderMessageId = N'gap-c'");
+                $"UPDATE RetainedWhatsAppMessages SET FileHash = N'{currentFileHash}', StagedBlobKey = N'{currentKey}', StagedBlobSha256 = N'{currentHashHex}' WHERE ProviderMessageId = N'gap-c'");
             var instructions = await whatsAppStore.GetInstructionsAsync(CancellationToken.None);
-            Assert.Empty(instructions.MediaEligibleChatJids);
             var requested = Assert.Single(instructions.RequestedMedia);
             Assert.Equal("gap-c", requested.ProviderMessageId);
             Assert.Equal(restoredFileHash, requested.FileHash);
             var stage = new StageWhatsAppMedia(whatsAppStore, staging, new FixedTimeProvider(At.AddMinutes(16)));
+            var nonFrozen = await stage.ExecuteAsync(
+                "reader-2", "gap-c", "image/jpeg", currentFileHash, currentHashHex,
+                currentBytes, CancellationToken.None);
+            Assert.Equal(WhatsAppMediaOutcome.HashMismatch, nonFrozen.Outcome);
+
+            await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 0");
             byte[] wrongBytes = [1, 2, 3];
             var wrongHash = Convert.ToHexString(SHA256.HashData(wrongBytes));
             var refused = await stage.ExecuteAsync(
@@ -827,13 +843,27 @@ public sealed class WhatsAppBurstPersistenceTests
             Assert.Equal(keyC, restored.StorageKey);
             Assert.Equal(restoredBytes, (await staging.ReadAsync(keyC, CancellationToken.None))!.Value.ToArray());
             Assert.Equal(
+                currentKey,
+                await database.ScalarAsync<string>(
+                    "SELECT StagedBlobKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'gap-c'"));
+            Assert.Equal(
+                currentBytes,
+                (await staging.ReadAsync((await new EfWhatsAppReads(Factory(database)).FindMediaAsync(idC, CancellationToken.None))!.StorageKey, CancellationToken.None))!.Value.ToArray());
+            Assert.True(await whatsAppStore.RecordStagedMediaAsync(
+                "reader-2", "gap-c", keyC, restoredHashHex, restoredBytes.Length,
+                At.AddMinutes(16), CancellationToken.None, staleRecoveryTarget.FrozenStagedBlobKey));
+            Assert.Equal(
+                currentKey,
+                await database.ScalarAsync<string>(
+                    "SELECT StagedBlobKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'gap-c'"));
+            Assert.Equal(
                 keyC,
                 await database.ScalarAsync<string>(
                     $"SELECT StagedBlobKey FROM WhatsAppBurstClaimMembers WHERE FirstMessageId = '{idB:D}' AND Ordinal = 1"));
             Assert.Equal(
-                keyC,
+                tokenC,
                 await database.ScalarAsync<string>(
-                    "SELECT StagedBlobKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'gap-c'"));
+                    $"SELECT MemberToken FROM WhatsAppBurstClaimMembers WHERE FirstMessageId = '{idB:D}' AND Ordinal = 1"));
             await using (var scope = database.CreateAsyncScope())
             {
                 var settle = new SettleWhatsAppMediaBursts(
@@ -872,6 +902,140 @@ public sealed class WhatsAppBurstPersistenceTests
         {
             DeleteDirectoryIfExists(artifactRoot);
         }
+    }
+
+    [Fact]
+    public async Task RecoveryRequestsOneMissingMemberPerClaimAndLeavesRoomForALinkedFile()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var staging = new InMemoryStaging();
+        var messages = new List<WhatsAppMessageInput>();
+        var memberFiles = new List<(int Group, int Ordinal, string ProviderId, byte[] Content, string Hash)>();
+        for (var group = 0; group < 6; group++)
+        {
+            for (var ordinal = 0; ordinal < 20; ordinal++)
+            {
+                var providerId = $"recovery-{group:D2}-{ordinal:D2}";
+                byte[] content = [(byte)group, (byte)ordinal, 0xFF, 0xD8, 0xFF];
+                var hash = Convert.ToHexString(SHA256.HashData(content));
+                memberFiles.Add((group, ordinal, providerId, content, hash));
+                messages.Add(Image(providerId, At.AddSeconds(group * 100 + ordinal)) with
+                {
+                    FileHash = Convert.ToBase64String(Convert.FromHexString(hash)),
+                    IsMediaLocallyCached = true
+                });
+            }
+        }
+
+        var linkedHash = new string('A', 64);
+        messages.Add(Image("staff-linked-file", At.AddHours(2)) with
+        {
+            FileHash = Convert.ToBase64String(Convert.FromHexString(linkedHash)),
+            IsMediaLocallyCached = true
+        });
+        await ApplyAsync(database, [.. messages]);
+        await EnableChatMediaAsync(database);
+
+        var messageIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var providerIds = messages.Select(item => item.ProviderMessageId).ToArray();
+            var messageRows = await context.Set<RetainedWhatsAppMessageEntity>()
+                .Where(item => providerIds.Contains(item.ProviderMessageId))
+                .ToDictionaryAsync(item => item.ProviderMessageId, StringComparer.Ordinal);
+            messageIds = messageRows.ToDictionary(item => item.Key, item => item.Value.Id, StringComparer.Ordinal);
+            var chatId = await context.Set<WhatsAppChatEntity>().Where(item => item.ChatJid == ChatJid)
+                .Select(item => item.Id).SingleAsync();
+
+            foreach (var group in Enumerable.Range(0, 6))
+            {
+                var firstId = messageIds[$"recovery-{group:D2}-00"];
+                context.Set<WhatsAppBurstClaimEntity>().Add(new WhatsAppBurstClaimEntity
+                {
+                    FirstMessageId = firstId,
+                    ChatId = chatId,
+                    SubmissionToken = WhatsAppBurstIntake.GroupToken(firstId),
+                    FirstTimestampUtc = At.AddSeconds(group * 100),
+                    State = WhatsAppBurstClaimStates.Pending,
+                    ClaimedAtUtc = At,
+                    LastAttemptedAtUtc = At.AddMinutes(1)
+                });
+                foreach (var file in memberFiles.Where(item => item.Group == group))
+                {
+                    var messageId = messageIds[file.ProviderId];
+                    var memberToken = WhatsAppBurstIntake.MemberToken(messageId, file.Ordinal);
+                    var row = messageRows[file.ProviderId];
+                    var key = WhatsAppMediaKeys.KeyOf(file.Hash);
+                    row.StagedBlobKey = key;
+                    row.StagedBlobSha256 = file.Hash;
+                    row.MediaBurstKey = memberToken;
+                    context.Set<WhatsAppBurstClaimMemberEntity>().Add(new WhatsAppBurstClaimMemberEntity
+                    {
+                        MessageId = messageId,
+                        FirstMessageId = firstId,
+                        Ordinal = file.Ordinal,
+                        MemberToken = memberToken,
+                        TimestampUtc = At.AddSeconds(group * 100 + file.Ordinal),
+                        StagedBlobKey = key,
+                        MimeType = "image/jpeg",
+                        FileName = file.ProviderId + ".jpg"
+                    });
+                    await staging.StoreAsync(file.Hash, file.Content, "image/jpeg", CancellationToken.None);
+                }
+            }
+
+            var principal = await SeededPrincipals.QdosAsync(context);
+            var caseId = Guid.NewGuid();
+            context.Add(new CaseEntity
+            {
+                Id = caseId,
+                PrincipalId = principal.Id,
+                SequenceLineageId = principal.SequenceLineageId,
+                Year = 2031,
+                Sequence = 92,
+                Reference = "QDOS31092",
+                Type = "inspection",
+                InitialState = "NotReady",
+                CustodyState = "confirmed",
+                CreatedAtUtc = At,
+                ConcurrencyToken = Guid.NewGuid()
+            });
+            context.AddRange(
+                new CaseWorkflowEntity { CaseId = caseId, State = "NotReady", Version = 0, ConcurrencyToken = Guid.NewGuid() },
+                new CaseDataSnapshotEntity
+                {
+                    WorkId = caseId, CompletenessPolicyKey = "case_completeness", CompletenessPolicyVersion = 1,
+                    CompletenessPolicySatisfied = false, AcceptedAtUtc = At
+                },
+                new CaseMatchIndexEntity
+                {
+                    CaseId = caseId, PrincipalCode = "QDOS", MatchPolicyKey = "principal_case_match",
+                    MatchPolicyVersion = 1, UpdatedAtUtc = At
+                });
+            context.Add(new WhatsAppMessageCaseLinkEntity
+            {
+                Id = Guid.NewGuid(), MessageId = messageIds["staff-linked-file"], CaseId = caseId,
+                LinkedByActor = "test", LinkedAtUtc = At, LinkReason = "test", OperationKey = "recovery-linked-file"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // The first file in each old claim is missing; all 19 siblings remain
+        // staged. The final missing member is recoverable by explicit hash.
+        foreach (var group in Enumerable.Range(0, 6))
+        {
+            var missing = memberFiles.Single(item => item.Group == group && item.Ordinal == 0);
+            await staging.DeleteAsync(WhatsAppMediaKeys.KeyOf(missing.Hash), CancellationToken.None);
+        }
+
+        var store = WhatsAppStoreOf(database, staging);
+        var requested = (await store.GetInstructionsAsync(CancellationToken.None)).RequestedMedia;
+        Assert.Equal(7, requested.Count);
+        Assert.Equal(
+            Convert.ToBase64String(Convert.FromHexString(memberFiles.Single(item => item.Group == 5 && item.Ordinal == 0).Hash)),
+            Assert.Single(requested, item => item.ProviderMessageId == "recovery-05-00").FileHash);
+        Assert.Contains(requested, item => item.ProviderMessageId == "staff-linked-file");
+        Assert.DoesNotContain(requested, item => item.ProviderMessageId == "recovery-00-01");
     }
 
     [Fact]
@@ -1193,12 +1357,13 @@ public sealed class WhatsAppBurstPersistenceTests
     }
 
     private static EfWhatsAppBurstStore StoreOf(LocalDbTestDatabase database) =>
-        new(new PooledDbContextFactory<PegasusDbContext>(
-            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options));
+        new(Factory(database));
 
-    private static EfWhatsAppStore WhatsAppStoreOf(LocalDbTestDatabase database) =>
-        new(new PooledDbContextFactory<PegasusDbContext>(
-            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options));
+    private static PooledDbContextFactory<PegasusDbContext> Factory(LocalDbTestDatabase database) =>
+        new(new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+
+    private static EfWhatsAppStore WhatsAppStoreOf(LocalDbTestDatabase database, IWhatsAppMediaStaging? staging = null) =>
+        new(Factory(database), staging);
 
     private static Task<Guid> ChatIdAsync(LocalDbTestDatabase database) =>
         database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ChatJid}'");
@@ -1322,6 +1487,9 @@ public sealed class WhatsAppBurstPersistenceTests
 
         public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
             Task.FromResult(files.TryGetValue(storageKey, out var bytes) ? (ReadOnlyMemory<byte>?)bytes : null);
+
+        public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken) =>
+            Task.FromResult(files.ContainsKey(storageKey));
 
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken)
         {

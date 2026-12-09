@@ -381,6 +381,8 @@ public sealed class LinkAndFileReadyMediaTests
         public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
             Task.FromResult<ReadOnlyMemory<byte>?>(new ReadOnlyMemory<byte>(Content));
 
+        public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken) => Task.FromResult(true);
+
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 

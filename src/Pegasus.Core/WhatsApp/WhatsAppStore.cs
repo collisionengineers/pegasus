@@ -9,7 +9,8 @@ public sealed record WhatsAppMediaTarget(
     bool ChatWantsMedia,
     bool LinkedToCase,
     string? FileHash,
-    string? FrozenFileHash = null);
+    string? FrozenFileHash = null,
+    string? FrozenStagedBlobKey = null);
 
 /// <summary>
 /// What an hourly purge removed: the messages deleted and the staged files
@@ -50,7 +51,8 @@ public interface IWhatsAppStore
         string sha256,
         long byteCount,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? frozenStagedBlobKey = null);
 
     /// <summary>Serializes publication and deletion of the same content key across hosts.</summary>
     Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken);
@@ -86,6 +88,9 @@ public interface IWhatsAppMediaStaging
         CancellationToken cancellationToken);
 
     Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken);
+
+    /// <summary>Checks whether a staged object exists without downloading its bytes.</summary>
+    Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken);
 
     /// <summary>Deletes the staged file; one already gone is not an error.</summary>
     Task DeleteAsync(string storageKey, CancellationToken cancellationToken);

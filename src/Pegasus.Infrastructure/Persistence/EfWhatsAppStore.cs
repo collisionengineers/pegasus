@@ -11,11 +11,14 @@ namespace Pegasus.Infrastructure.Persistence;
 /// message settle by applying the batch again over the winner's rows.
 /// </summary>
 internal sealed class EfWhatsAppStore(
-    IDbContextFactory<PegasusDbContext> contextFactory) : IWhatsAppStore
+    IDbContextFactory<PegasusDbContext> contextFactory,
+    IWhatsAppMediaStaging? staging = null) : IWhatsAppStore
 {
     private const string ConfirmedLinkState = "Confirmed";
     internal const string UndecidedDisposition = "Undecided";
     private const int RequestedMediaPerAnswer = 100;
+    private const int RequestedLinkedMediaPerAnswer = RequestedMediaPerAnswer / 2;
+    private const int RequestedRecoveryMediaPerAnswer = RequestedMediaPerAnswer - RequestedLinkedMediaPerAnswer;
     private static readonly JsonSerializerOptions ReactionJson = new(JsonSerializerDefaults.Web);
 
     public async Task<WhatsAppApplyResult> ApplyBatchAsync(
@@ -610,38 +613,84 @@ internal sealed class EfWhatsAppStore(
                 && links.Any(link => link.MessageId == item.Id && link.UnlinkedAtUtc == null))
             .OrderBy(item => item.TimestampUtc)
             .ThenBy(item => item.Id)
-            .Take(RequestedMediaPerAnswer)
+            .Take(RequestedLinkedMediaPerAnswer)
             .Select(item => new { item.Id, item.ProviderMessageId, item.FileHash, item.TimestampUtc })
             .ToListAsync(cancellationToken);
-        var recovery = await (from member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
-                              join claim in context.Set<WhatsAppBurstClaimEntity>().AsNoTracking()
-                                  on member.FirstMessageId equals claim.FirstMessageId
-                              join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
-                                  on member.MessageId equals message.Id
-                              where claim.State == WhatsAppBurstClaimStates.Pending
-                                  && claim.LastAttemptedAtUtc != null
-                                  && message.IsMediaLocallyCachedOnHost
-                                  && member.MimeType != null
-                                  && types.Contains(member.MimeType)
-                              orderby message.TimestampUtc, message.Id
-                              select new
-                              {
-                                  message.Id,
-                                  message.ProviderMessageId,
-                                  member.StagedBlobKey,
-                                  message.TimestampUtc
-                              })
-            .Take(RequestedMediaPerAnswer)
-            .ToListAsync(cancellationToken);
+        var recovery = new List<(Guid MessageId, string ProviderMessageId, string StagedBlobKey, DateTimeOffset TimestampUtc)>();
+        if (staging is not null)
+        {
+            // Bound the claim scan and rotate advertised claims to the back.
+            // Each pass examines at most the first missing member in a claim;
+            // healthy siblings never consume reader request slots.
+            var claims = await context.Set<WhatsAppBurstClaimEntity>()
+                .AsNoTracking()
+                .Where(item => item.State == WhatsAppBurstClaimStates.Pending && item.LastAttemptedAtUtc != null)
+                .OrderBy(item => item.LastAttemptedAtUtc)
+                .ThenBy(item => item.ClaimedAtUtc)
+                .ThenBy(item => item.FirstMessageId)
+                .Take(100)
+                .Select(item => item.FirstMessageId)
+                .ToListAsync(cancellationToken);
+            var candidates = await (from member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
+                                    join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+                                        on member.MessageId equals message.Id
+                                    where claims.Contains(member.FirstMessageId)
+                                        && member.MimeType != null
+                                        && types.Contains(member.MimeType)
+                                    orderby member.FirstMessageId, member.Ordinal
+                                    select new
+                                    {
+                                        member.FirstMessageId,
+                                        member.MessageId,
+                                        message.ProviderMessageId,
+                                        member.StagedBlobKey,
+                                        member.Ordinal,
+                                        message.TimestampUtc
+                                    })
+                .ToListAsync(cancellationToken);
+            var claimOrder = claims.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index);
+            var scannedClaims = new List<Guid>();
+            foreach (var group in candidates
+                .OrderBy(item => claimOrder[item.FirstMessageId])
+                .ThenBy(item => item.Ordinal)
+                .GroupBy(item => item.FirstMessageId))
+            {
+                scannedClaims.Add(group.Key);
+                foreach (var item in group)
+                {
+                    if (await staging.ExistsAsync(item.StagedBlobKey, cancellationToken))
+                    {
+                        continue;
+                    }
+
+                    recovery.Add((item.MessageId, item.ProviderMessageId, item.StagedBlobKey, item.TimestampUtc));
+                    break;
+                }
+
+                if (recovery.Count == RequestedRecoveryMediaPerAnswer)
+                {
+                    break;
+                }
+            }
+
+            if (scannedClaims.Count != 0)
+            {
+                var advertisedAtUtc = DateTimeOffset.UtcNow;
+                await context.Set<WhatsAppBurstClaimEntity>()
+                    .Where(item => scannedClaims.Contains(item.FirstMessageId)
+                        && item.State == WhatsAppBurstClaimStates.Pending)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.LastAttemptedAtUtc, advertisedAtUtc), cancellationToken);
+            }
+        }
         var requested = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>();
-        requested.AddRange(linked.Select(item => (item.Id, item.ProviderMessageId, item.FileHash!, item.TimestampUtc)));
         foreach (var item in recovery)
         {
             if (FileHashOf(item.StagedBlobKey) is { } frozenHash)
             {
-                requested.Add((item.Id, item.ProviderMessageId, frozenHash, item.TimestampUtc));
+                requested.Add((item.MessageId, item.ProviderMessageId, frozenHash, item.TimestampUtc));
             }
         }
+        requested.AddRange(linked.Select(item => (item.Id, item.ProviderMessageId, item.FileHash!, item.TimestampUtc)));
         return new(
             configuration.WhatsAppRetentionDays,
             eligible,
@@ -714,7 +763,7 @@ internal sealed class EfWhatsAppStore(
                                    && claim.LastAttemptedAtUtc != null
                                select member.StagedBlobKey)
             .FirstOrDefaultAsync(cancellationToken);
-        return new(wanted, message.Linked, message.FileHash, FileHashOf(frozenKey));
+        return new(wanted, message.Linked, message.FileHash, FileHashOf(frozenKey), frozenKey);
     }
 
     private static string? FileHashOf(string? storageKey) =>
@@ -729,7 +778,8 @@ internal sealed class EfWhatsAppStore(
         string sha256,
         long byteCount,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? frozenStagedBlobKey = null)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -739,6 +789,22 @@ internal sealed class EfWhatsAppStore(
             if (message is null)
             {
                 return false;
+            }
+
+            if (frozenStagedBlobKey is not null)
+            {
+                var frozenClaimStillPending = await (from member in context.Set<WhatsAppBurstClaimMemberEntity>()
+                                                     join claim in context.Set<WhatsAppBurstClaimEntity>()
+                                                         on member.FirstMessageId equals claim.FirstMessageId
+                                                     where member.MessageId == message.Id
+                                                         && member.StagedBlobKey == frozenStagedBlobKey
+                                                         && claim.State == WhatsAppBurstClaimStates.Pending
+                                                     select member.MessageId)
+                    .AnyAsync(cancellationToken);
+                if (!frozenClaimStillPending || storageKey != frozenStagedBlobKey)
+                {
+                    return false;
+                }
             }
 
             var observation = await context.Set<WhatsAppMediaReaderObservationEntity>()
@@ -758,7 +824,7 @@ internal sealed class EfWhatsAppStore(
                 observation.PutBytes += byteCount;
                 observation.PutCount++;
             }
-            if (message.StagedBlobKey != storageKey || message.StagedBlobSha256 != sha256)
+            if (frozenStagedBlobKey is null && (message.StagedBlobKey != storageKey || message.StagedBlobSha256 != sha256))
             {
                 message.StagedBlobKey = storageKey;
                 message.StagedBlobSha256 = sha256;
