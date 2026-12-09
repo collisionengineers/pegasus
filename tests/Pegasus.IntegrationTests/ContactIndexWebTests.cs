@@ -475,7 +475,8 @@ public sealed partial class ContactIndexWebTests
         var beyond = await IntakeWebDriver.GetHtmlAsync(client, $"{typeView}&pageNumber=4");
         Assert.Empty(RowNumbers(beyond, RepairerPrefix));
         Assert.Empty(Pagers(beyond));
-        Assert.Contains("<div class=\"empty\">", beyond, StringComparison.Ordinal);
+        // The empty state stays mounted for the in-place results refresh; it shows only when no contact is listed.
+        Assert.Matches("<div class=\"empty\" data-auto-submit-results=\"contacts-empty\"\\s*>\\s*<p>", beyond);
     }
 
     /// <summary>
