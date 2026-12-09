@@ -811,6 +811,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     [InlineData("timer-link")]
     [InlineData("wake-retained")]
     [InlineData("timer-retained")]
+    [InlineData("wake-relink")]
+    [InlineData("timer-relink")]
     public async Task ApprovedSentPollRetainsAndAutoLinksOneAuthoritativeCaseIdempotently(
         string scenario)
     {
@@ -832,6 +834,15 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                     default)).Token),
             default);
         Assert.Equal(CaseLifecycleState.ReportPreparation, started.State);
+        CaseWorkflowRecord? secondStarted = null;
+        if (checkpoint == "relink")
+        {
+            var secondLease = await harness.Store.ClaimAsync(
+                new(harness.SecondCaseId, 0, staff, "claim-poll-relink-target"), default);
+            secondStarted = await new StartCaseWork(harness.Store).ExecuteAsync(
+                new(harness.SecondCaseId, 0, staff, "start-poll-relink-target",
+                    "Prepare the other Case", secondLease.Token), default);
+        }
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(3));
 
         const string mailboxId = WorkflowHarness.ApprovedMailboxIdentity;
@@ -918,11 +929,34 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             Assert.Equal(0, first.UnlinkedItems);
         }
         DateTimeOffset discoveredAt;
+        Guid retainedId;
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
-            discoveredAt = (await context.CaseReportSentEvidence.AsNoTracking().SingleAsync()).DiscoveredAtUtc;
+            var evidence = await context.CaseReportSentEvidence.AsNoTracking().SingleAsync();
+            discoveredAt = evidence.DiscoveredAtUtc;
+            retainedId = evidence.Id;
         }
-        if (checkpoint == "link")
+        if (checkpoint == "relink")
+        {
+            var closed = await ArrangeClosedFromReportSentAsync(harness, harness.CaseId);
+            var reopenLease = await harness.Store.ClaimAsync(
+                new(harness.CaseId, closed.Version, staff, "claim-poll-reopen"), default);
+            var reopened = await new ReopenCase(harness.Store).ExecuteAsync(
+                new(harness.CaseId, closed.Version, staff, "poll-reopen", "Correct the retained evidence",
+                    reopenLease.Token, CaseReopenDestination.ReportPreparation), default);
+            var unlinkLease = await harness.Store.ClaimAsync(
+                new(harness.CaseId, reopened.Version, staff, "claim-poll-unlink"), default);
+            await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
+                new(harness.CaseId, reopened.Version, staff, "poll-unlink", "Correct the retained evidence",
+                    unlinkLease.Token, retainedId), default);
+            var target = secondStarted ?? throw new InvalidOperationException("The relink target was not prepared.");
+            var targetLease = await harness.Store.ClaimAsync(
+                new(harness.SecondCaseId, target.Version, staff, "claim-poll-relink"), default);
+            await new LinkReportEvidence(harness.Store).ExecuteAsync(
+                new(harness.SecondCaseId, target.Version, staff, "poll-relink", "Associate the evidence",
+                    targetLease.Token, retainedId), default);
+        }
+        if (checkpoint is "link" or "relink")
         {
             // Model a crash after the link committed but before its terminal outcome.
             await using var context = await harness.Factory.CreateDbContextAsync();
@@ -937,13 +971,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(2, replay.ItemsHandled);
         var workflow = Assert.IsType<CaseWorkflowRecord>(
             await harness.Store.GetAsync(harness.CaseId, default));
-        var linked = Assert.IsType<ApprovedMailboxReportSentEvidence>(
-            workflow.ReportSentEvidence);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var evidence = await context.CaseReportSentEvidence
                 .AsNoTracking()
-                .SingleAsync(e => e.Id == linked.EvidenceId);
+                .SingleAsync(e => e.Id == retainedId);
             Assert.Equal(immutableItemId, evidence.ImmutableItemIdentity);
             Assert.Equal(firstActor, evidence.DiscoveredBySubjectId);
             Assert.Equal(discoveredAt, evidence.DiscoveredAtUtc);
@@ -951,16 +983,25 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 .SingleAsync(state => state.MailboxId == mailboxId)).Cursor);
             Assert.Equal(2, await context.ApprovedSentPollOutcomes.CountAsync());
         }
-        Assert.Equal(CaseLifecycleState.ReportSent, workflow.State);
+        Assert.Equal(checkpoint == "relink" ? CaseLifecycleState.ReportPreparation : CaseLifecycleState.ReportSent, workflow.State);
+        if (checkpoint == "relink")
+        {
+            Assert.Null(workflow.ReportSentEvidence);
+        }
+        else
+        {
+            Assert.Equal(retainedId, Assert.IsType<ApprovedMailboxReportSentEvidence>(workflow.ReportSentEvidence).EvidenceId);
+        }
         Assert.Equal(AfterSendTasks.Order(StringComparer.Ordinal),
             (await harness.TaskStore.ListAsync(harness.CaseId, default)).Select(task => task.Description).Order(StringComparer.Ordinal));
-        Assert.Equal(harness.CaseId, await harness.ReadReportEvidenceCaseIdAsync(linked.EvidenceId));
+        Assert.Equal(checkpoint == "relink" ? harness.SecondCaseId : harness.CaseId,
+            await harness.ReadReportEvidenceCaseIdAsync(retainedId));
         Assert.Equal(
             1L,
             await harness.PollOutcomeCountAsync(
                 immutableItemId,
                 nameof(SentEvidencePollOutcomeKind.ReportEvidenceAutoLinked),
-                linked.EvidenceId));
+                retainedId));
         Assert.Equal(
             1L,
             await harness.WorkflowEventTypeCountAsync(
@@ -970,7 +1011,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             1L,
             await harness.ActionHistoryAggregateCountAsync(
                 "report_sent_evidence",
-                linked.EvidenceId.ToString("D"),
+                retainedId.ToString("D"),
                 "report_sent_evidence_retained"));
     }
 
