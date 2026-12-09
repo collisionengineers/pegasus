@@ -515,7 +515,7 @@
         RenderBottom(
             editable
                 ? Model.EditorLines
-                    .Where(row => row.ExistingLineId is not { } id || !lineOrigins.TryGetValue(id, out var original) || !IncludedOperations.IsIncluded(original))
+                    .Where(row => row.ExistingLineId is not { } id || !lineOrigins.TryGetValue(id, out var original) || !Pegasus.Web.Pages.Cases.DetailsModel.IsIncludedInWorkList(row, original))
                     .Select(row => (row.Operation, row.Description ?? string.Empty)).ToArray()
                 : readLines.Where(line => !IncludedOperations.IsIncluded(line))
                     .Select(line => (OperationOf(line.Type), line.Description ?? string.Empty)).ToArray(),
