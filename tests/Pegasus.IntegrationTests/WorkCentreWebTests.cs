@@ -724,6 +724,41 @@ public sealed class WorkCentreWebTests
     }
 
     [Fact]
+    public async Task UrgencyUsesTheCaseSubjectAcrossAttentionAndRefreshedJobRows()
+    {
+        var caseId = Guid.NewGuid();
+        var query = QueryItem(Guid.NewGuid(), caseId, null) with { CaseId = caseId };
+        var nonCase = Item(NeedsAttentionKind.Unidentified, "U-123", NeedsAttentionPriority.Normal, Now.AddDays(1));
+        var caseJob = Job(AiJobKind.Estimate, AiJobState.Queued, "QDOS26010", caseId);
+        var otherJob = Job(AiJobKind.Estimate, AiJobState.Queued, "U-123", caseId) with
+        {
+            SubjectKind = AiJobSubjectKind.Unidentified
+        };
+        var marks = new FakeUrgencyStore([caseId]);
+        using var host = Host(new FakeSnapshot { Items = [query, nonCase], LaterCount = 2 },
+            jobs: new FakeAiJobs { Open = [caseJob, otherJob] },
+            configure: services =>
+            {
+                services.RemoveAll<ICaseUrgencyStore>();
+                services.AddSingleton<ICaseUrgencyStore>(marks);
+            });
+        using var client = Client(host);
+        var html = await GetOkAsync(client, "/?handler=Refresh&tab=ai-actions");
+        var queryRow = Regex.Match(html, $"<tr id=\"wc-row-{query.Id:D}\".*?</tr>", RegexOptions.Singleline).Value;
+        var otherRow = Regex.Match(html, $"<tr id=\"wc-row-{nonCase.Id:D}\".*?</tr>", RegexOptions.Singleline).Value;
+        var caseJobRow = Regex.Match(html, $"<tr id=\"wc-job-{caseJob.JobId:D}\".*?</tr>", RegexOptions.Singleline).Value;
+        var otherJobRow = Regex.Match(html, $"<tr id=\"wc-job-{otherJob.JobId:D}\".*?</tr>", RegexOptions.Singleline).Value;
+        Assert.Contains(">Urgent</span>", queryRow, StringComparison.Ordinal);
+        Assert.NotEmpty(otherRow);
+        Assert.DoesNotContain(">Urgent</span>", otherRow, StringComparison.Ordinal);
+        Assert.Contains(">Urgent</span>", caseJobRow, StringComparison.Ordinal);
+        Assert.NotEmpty(otherJobRow);
+        Assert.DoesNotContain(">Urgent</span>", otherJobRow, StringComparison.Ordinal);
+        Assert.Equal(1, marks.Calls);
+        Assert.Equal([caseId], marks.LastCaseIds);
+    }
+
+    [Fact]
     public async Task ADraftReadyQueuePassCompletesByHandAndShowsNoDraftLink()
     {
         var pass = Job(AiJobKind.UnidentifiedQueuePass, AiJobState.DraftReady, "Unidentified queue", Guid.NewGuid()) with
@@ -954,6 +989,8 @@ public sealed class WorkCentreWebTests
         new IntakeWebApplicationFactory().WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
+                services.RemoveAll<ICaseUrgencyStore>();
+                services.AddSingleton<ICaseUrgencyStore>(new FakeUrgencyStore([]));
                 services.RemoveAll<IGetOperationsSnapshot>();
                 services.AddSingleton<IGetOperationsSnapshot>(snapshot);
                 services.RemoveAll<IListRecentCases>();
@@ -1073,6 +1110,22 @@ public sealed class WorkCentreWebTests
                 Metrics = new WorkCentreMetrics(1, 2, 3, 4, 5)
             });
         }
+    }
+
+    private sealed class FakeUrgencyStore(IReadOnlyCollection<Guid> marked) : ICaseUrgencyStore
+    {
+        public int Calls { get; private set; }
+        public Guid[] LastCaseIds { get; private set; } = [];
+
+        public Task<IReadOnlySet<Guid>> FindUrgentAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
+        {
+            Calls++;
+            LastCaseIds = caseIds.ToArray();
+            return Task.FromResult<IReadOnlySet<Guid>>(marked.ToHashSet());
+        }
+
+        public Task SetAsync(SetCaseUrgencyRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FakeSystemActions : IListSystemActions

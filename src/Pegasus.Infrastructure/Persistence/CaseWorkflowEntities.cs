@@ -30,6 +30,7 @@ internal sealed class CaseWorkflowEntity : IApplicationManagedConcurrencyToken
     public string? ClosureOutcome { get; set; }
     // Whether a CaseQueries row is open; written only by CaseQueryLedger with the rows.
     public bool HasOpenQuery { get; set; }
+    public bool IsUrgent { get; set; }
     public Guid? ReplacementCaseId { get; set; }
     public CaseEntity? ReplacementCase { get; set; }
     public Guid? OriginalCaseId { get; set; }

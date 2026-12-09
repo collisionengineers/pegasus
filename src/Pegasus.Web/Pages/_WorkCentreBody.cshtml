@@ -349,6 +349,10 @@
                                             @NeedsAttentionPresentation.ReferenceLabel(item)
                                         }
                                     </span>
+                                    @if (item.CaseId is { } caseId && Model.UrgentCases.Contains(caseId))
+                                    {
+                                        <span class="status status--amber">Urgent</span>
+                                    }
                                     @if (subject is not null)
                                     {
                                         <small>@subject</small>
@@ -614,6 +618,10 @@
                             <tr id="wc-new-@index" data-wc-new-case-row data-wc-record="@row.CaseId">
                                 <td class="wc-col-ref">
                                     <a class="wc-task-link" asp-page="/Cases/Details" asp-route-id="@row.CaseId">@row.Reference</a>
+                                    @if (Model.UrgentCases.Contains(row.CaseId))
+                                    {
+                                        <span class="status status--amber">Urgent</span>
+                                    }
                                 </td>
                                 <td>@string.Join(" · ", subParts)</td>
                                 <td class="wc-col-arrival"><span class="status status--@Labels.ArrivalTone(row.Arrival)" data-wc-arrival>@Labels.Arrival(row.Arrival)</span></td>
@@ -697,6 +705,10 @@
                             <td><span class="status">@Labels.SystemActionKindLabel(row.Kind)</span></td>
                             <td>
                                 <a class="mono wc-task-link" asp-page="/Cases/Details" asp-route-id="@row.CaseId">@row.Reference</a>
+                                @if (Model.UrgentCases.Contains(row.CaseId))
+                                {
+                                    <span class="status status--amber">Urgent</span>
+                                }
                                 @if (vehicle.Length > 0)
                                 {
                                     <small>@vehicle</small>
@@ -818,6 +830,10 @@
                                         <span>@reference</span>
                                     }
                                 </span>
+                                @if (job.SubjectKind == AiJobSubjectKind.Case && job.SubjectId is { } jobCaseId && Model.UrgentCases.Contains(jobCaseId))
+                                {
+                                    <span class="status status--amber">Urgent</span>
+                                }
                             </td>
                             <td class="wc-col-state">
                                 <partial name="Shared/_StatusChip" model="@OperatorLabels.AiJobs.State(job.State)"

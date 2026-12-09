@@ -302,6 +302,9 @@ public sealed record CaseWorkflowRecord(
     /// are the Case's Queries section.
     /// </summary>
     public bool HasOpenQuery { get; init; }
+
+    /// <summary>Whether staff have marked this Case urgent.</summary>
+    public bool IsUrgent { get; init; }
 }
 
 public sealed record CaseEditLease(

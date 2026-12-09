@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -64,8 +65,72 @@ public sealed partial class CaseAlertsWebTests
         var beforePinHtml = await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}");
         Assert.DoesNotContain("id=\"aside-pinned-notes\"", beforePinHtml, StringComparison.Ordinal);
 
+        // The page's operation keys are 32 hexadecimal digits; anything else is refused.
+        const string markUrgentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a01";
+        const string missingIntentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a02";
+        const string malformedIntentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a03";
+        const string clearUrgentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a04";
         // Raiser raises an alert via POST.
         var raiserInitial = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
+        Assert.Contains("Mark as urgent", raiserInitial, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-urgent", raiserInitial, StringComparison.Ordinal);
+        using (var markRes = await raiserClient.PostAsync(
+            $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
+            Form(AntiforgeryValue(raiserInitial), ("operationKey", markUrgentKey),
+                ("isUrgent", "true"), ("expectedVersion", Regex.Match(raiserInitial, "data-case-version=\"([^\"]+)\"").Groups[1].Value),
+                ("section", "overview"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, markRes.StatusCode);
+        }
+        var urgentPage = await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}");
+        Assert.Contains("data-case-urgent", urgentPage, StringComparison.Ordinal);
+        Assert.Contains("Clear urgent mark", urgentPage, StringComparison.Ordinal);
+        var raiserMarked = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
+        var markedVersion = Regex.Match(raiserMarked, "data-case-version=\"([^\"]+)\"").Groups[1].Value;
+        using (var missing = await raiserClient.PostAsync(
+            $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
+            Form(AntiforgeryValue(raiserMarked), ("operationKey", missingIntentKey),
+                ("expectedVersion", markedVersion), ("section", "overview"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, missing.StatusCode);
+        }
+        using (var malformed = await raiserClient.PostAsync(
+            $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
+            Form(AntiforgeryValue(raiserMarked), ("operationKey", malformedIntentKey),
+                ("isUrgent", "invalid"), ("expectedVersion", markedVersion), ("section", "overview"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, malformed.StatusCode);
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            Assert.True((await db.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == openCaseId)).IsUrgent);
+            Assert.False(await db.CaseWorkflowEvents.AsNoTracking().AnyAsync(item => item.CaseId == openCaseId
+                && (item.OperationKey == missingIntentKey || item.OperationKey == malformedIntentKey)));
+        }
+        var urgentList = await GetHtmlAsync(readerClient, "/Cases?tab=not_ready&urgent=true");
+        Assert.Contains(openCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(closedCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
+        // This is the server-rendered response the in-place Find refresh swaps in.
+        var urgentFind = await GetHtmlAsync(readerClient, "/Cases?tab=not_ready&urgent=true&find=AB12CDE");
+        Assert.Contains(openCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(closedCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("data-auto-submit-results=\"cases-table\"", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("status status--amber\">Urgent", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("name=\"urgent\" value=\"true\" data-auto-submit-native", urgentFind, StringComparison.Ordinal);
+        var centre = await GetHtmlAsync(readerClient, "/?tab=new-cases");
+        Assert.Contains("status status--amber\">Urgent", centre, StringComparison.Ordinal);
+        var refreshedCentre = await GetHtmlAsync(readerClient, "/?handler=Refresh&tab=new-cases");
+        Assert.Contains("status status--amber\">Urgent", refreshedCentre, StringComparison.Ordinal);
+        using (var clearRes = await raiserClient.PostAsync(
+            $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
+            Form(AntiforgeryValue(await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}")), ("operationKey", clearUrgentKey),
+                ("isUrgent", "false"), ("expectedVersion", Regex.Match(urgentPage, "data-case-version=\"([^\"]+)\"").Groups[1].Value),
+                ("section", "overview"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, clearRes.StatusCode);
+        }
+        Assert.DoesNotContain("data-case-urgent", await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}"), StringComparison.Ordinal);
         using (var raiseRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=RaiseCaseAlert",
             Form(

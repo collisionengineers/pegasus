@@ -27,6 +27,12 @@ public sealed class SearchCaretContractTests
         Assert.Contains("url.search = query.toString()", script, StringComparison.Ordinal);
         Assert.Contains("window.HTMLFormElement.prototype.submit.call(state.form)", script, StringComparison.Ordinal);
         Assert.Contains("form.hasAttribute('data-search-fetch-native-selects')", script, StringComparison.Ordinal);
+        Assert.Contains("event.target.hasAttribute('data-auto-submit-native')", script, StringComparison.Ordinal);
+        var nativeControl = script.IndexOf("if (event.target instanceof HTMLSelectElement || event.target.hasAttribute('data-auto-submit-native'))", StringComparison.Ordinal);
+        var invalidate = script.IndexOf("invalidate(state);", nativeControl, StringComparison.Ordinal);
+        var nativeSubmit = script.IndexOf("form.submit();", invalidate, StringComparison.Ordinal);
+        var fetchResults = script.IndexOf("requestResults(state);", nativeSubmit, StringComparison.Ordinal);
+        Assert.True(nativeControl >= 0 && nativeControl < invalidate && invalidate < nativeSubmit && nativeSubmit < fetchResults);
         Assert.Contains("window.addEventListener('pageshow', function (event)", script, StringComparison.Ordinal);
         Assert.Contains("window.addEventListener('pagehide'", script, StringComparison.Ordinal);
         Assert.Contains("if (!event.persisted) { return; }", script, StringComparison.Ordinal);
@@ -60,6 +66,21 @@ public sealed class SearchCaretContractTests
         Assert.Contains("data-search-fetch-native-selects", cases, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-clear\"", cases, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-table\"", cases, StringComparison.Ordinal);
+        var filterForm = cases.IndexOf("data-search-fetch-native-selects", StringComparison.Ordinal);
+        var urgencyFilter = cases.IndexOf("id=\"queue-urgent\"", StringComparison.Ordinal);
+        var filterFormEnd = cases.IndexOf("</form>", filterForm, StringComparison.Ordinal);
+        Assert.True(filterForm < urgencyFilter && urgencyFilter < filterFormEnd);
+        Assert.Contains("name=\"urgent\" value=\"true\" data-auto-submit-native", cases, StringComparison.Ordinal);
+        var table = cases.IndexOf("data-auto-submit-results=\"cases-table\"", StringComparison.Ordinal);
+        var marker = cases.IndexOf("@if (row.IsUrgent)", table, StringComparison.Ordinal);
+        var pages = cases.IndexOf("data-auto-submit-results=\"cases-pages\"", table, StringComparison.Ordinal);
+        Assert.True(table >= 0 && marker > table && pages > marker);
+        Assert.Contains("<span class=\"status status--amber\">Urgent</span>", cases, StringComparison.Ordinal);
+        Assert.Contains("[\"urgent\"] = Model.UrgentOnly ? \"true\" : null", cases, StringComparison.Ordinal);
+        var casesScript = Source("src", "Pegasus.Web", "wwwroot", "js", "cases-index.js");
+        Assert.Contains("bindCasesIndex(document);", casesScript, StringComparison.Ordinal);
+        Assert.Contains(".push(bindCasesIndex);", casesScript, StringComparison.Ordinal);
+        Assert.Contains("form.addEventListener('change', nameControl, true);", casesScript, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-pages\"", cases, StringComparison.Ordinal);
         Assert.Contains("@if (Model.Rows.Count == 0)", cases, StringComparison.Ordinal);
 

@@ -218,6 +218,9 @@ public sealed record NeedsAttentionItem(
     int? Attempts,
     DateTimeOffset? Received = null)
 {
+    /// <summary>The Case subject, when the row belongs to a Case.</summary>
+    public Guid? CaseId { get; init; }
+
     /// <summary>The due instant the row ages against (Work Centre D3); null only when the kind has none yet.</summary>
     public DateTimeOffset? DueAtUtc => Due;
 

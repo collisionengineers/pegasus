@@ -40,7 +40,8 @@ public sealed record CaseSearchFilters(
     string? Query = null,
     bool IncludeTriage = false,
     bool? HasOpenQuery = null,
-    bool Unassigned = false);
+    bool Unassigned = false,
+    bool UrgentOnly = false);
 
 /// <summary>
 /// The sort a case list renders in. Newest received first is the default
@@ -149,6 +150,8 @@ public sealed record CaseSearchItem(
 
     /// <summary>Whether the Case holds an open query, which a list reads as the Query stage.</summary>
     public bool HasOpenQuery { get; init; }
+
+    public bool IsUrgent { get; init; }
 
     /// <summary>
     /// The Triage state of a Triage Case row (<see cref="CaseType"/> is

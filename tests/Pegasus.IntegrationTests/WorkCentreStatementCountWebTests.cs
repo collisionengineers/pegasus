@@ -149,6 +149,12 @@ public sealed class WorkCentreStatementCountWebTests
         var html = await IntakeWebDriver.GetHtmlAsync(client, "/");
         var withSixCases = counter.Count;
         var withSixDescription = counter.Describe();
+        var urgencyReads = counter.CountMatching(statement =>
+            statement.Contains("[CaseWorkflows]", StringComparison.Ordinal)
+            && statement.Contains("[IsUrgent]", StringComparison.Ordinal)
+            && statement.Contains("OPENJSON", StringComparison.Ordinal));
+        Assert.True(urgencyReads == 1,
+            $"Expected one bounded urgency lookup, found {urgencyReads}." + Environment.NewLine + withSixDescription);
 
         Assert.True(withThreeCases > 0, "The interceptor observed no commands at all.");
         Assert.All(references, reference => Assert.Contains(reference, html, StringComparison.Ordinal));

@@ -584,6 +584,7 @@ public sealed class GetOperationsSnapshot(
                 Source: null,
                 Attempts: null)
             {
+                CaseId = work.CaseId,
                 Route = StaffNotificationPolicy.CaseRoute(work.CaseId),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(work.CaseId),
                 // Each chase is its own occurrence; a due row always has its chase instant.
@@ -610,6 +611,7 @@ public sealed class GetOperationsSnapshot(
                 Received: held.ReceivedAtUtc)
             {
                 OwnerStaffId = held.EngineerId,
+                CaseId = held.CaseId,
                 Route = StaffNotificationPolicy.CaseRoute(held.CaseId),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(held.CaseId),
                 QualifiedAtUtc = held.HeldAtUtc ?? held.StateEnteredAtUtc ?? held.CreatedAtUtc
@@ -635,6 +637,7 @@ public sealed class GetOperationsSnapshot(
                 Received: review.ReceivedAtUtc)
             {
                 OwnerStaffId = review.EngineerId,
+                CaseId = review.CaseId,
                 Route = StaffNotificationPolicy.CaseRoute(review.CaseId, "review"),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(review.CaseId),
                 QualifiedAtUtc = review.StateEnteredAtUtc ?? review.CreatedAtUtc
@@ -659,6 +662,7 @@ public sealed class GetOperationsSnapshot(
                 Attempts: null,
                 Received: unassigned.ReceivedAtUtc)
             {
+                CaseId = unassigned.CaseId,
                 Route = StaffNotificationPolicy.CaseRoute(unassigned.CaseId, "assign"),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(unassigned.CaseId),
                 QualifiedAtUtc = unassigned.StateEnteredAtUtc ?? unassigned.CreatedAtUtc
@@ -685,6 +689,7 @@ public sealed class GetOperationsSnapshot(
                 Received: assigned.ReceivedAtUtc)
             {
                 OwnerStaffId = assigned.EngineerId,
+                CaseId = assigned.CaseId,
                 Route = StaffNotificationPolicy.CaseRoute(assigned.CaseId),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(assigned.CaseId),
                 QualifiedAtUtc = assigned.StateEnteredAtUtc ?? assigned.CreatedAtUtc
@@ -758,6 +763,7 @@ public sealed class GetOperationsSnapshot(
                 Attempts: null,
                 Received: draft.DraftWrittenAtUtc)
             {
+                CaseId = draft.Job.SubjectKind == AiJobSubjectKind.Case ? draft.Job.SubjectId : null,
                 OwnerStaffId = owner,
                 Route = draft.Route ?? string.Empty,
                 RecordRoute = draft.Job.SubjectId is { } subjectId
@@ -790,6 +796,7 @@ public sealed class GetOperationsSnapshot(
                 Received: paired.ImagesRegisteredAtUtc)
             {
                 OwnerStaffId = paired.EngineerId,
+                CaseId = paired.CaseId,
                 Route = StaffNotificationPolicy.CaseRoute(paired.CaseId),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(paired.CaseId),
                 QualifiedAtUtc = paired.PairedAtUtc
@@ -817,6 +824,7 @@ public sealed class GetOperationsSnapshot(
             {
                 OwnerStaffId = owner,
                 MoreCount = tasks.Length - 1,
+                CaseId = first.CaseId,
                 Route = StaffNotificationPolicy.CaseTasksRoute(first.CaseId),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(first.CaseId),
                 QualifiedAtUtc = tasks[^1].CreatedAtUtc
@@ -841,6 +849,7 @@ public sealed class GetOperationsSnapshot(
                 Received: query.RaisedAtUtc)
             {
                 OwnerStaffId = query.AssigneeStaffId,
+                CaseId = query.CaseId,
                 Route = StaffNotificationPolicy.CaseRoute(query.CaseId, "queries"),
                 RecordRoute = StaffNotificationPolicy.CaseRoute(query.CaseId),
                 QualifiedAtUtc = query.RaisedAtUtc

@@ -93,6 +93,31 @@ public interface ICaseAlertStore
     Task<CaseAlertList> ListAsync(Guid caseId, CancellationToken cancellationToken);
 }
 
+public sealed record SetCaseUrgencyRequest(Guid CaseId, ActionActor Actor, string OperationKey, bool IsUrgent, long ExpectedVersion);
+
+public interface ICaseUrgencyStore
+{
+    Task<IReadOnlySet<Guid>> FindUrgentAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken);
+
+    Task SetAsync(SetCaseUrgencyRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken);
+}
+
+public sealed class SetCaseUrgency(ICaseUrgencyStore store, TimeProvider timeProvider)
+{
+    public const string MarkedEventType = "case_urgency_marked";
+    public const string ClearedEventType = "case_urgency_cleared";
+    public const string MarkedHistory = "Case marked as urgent";
+    public const string ClearedHistory = "Urgent mark cleared";
+
+    public Task ExecuteAsync(SetCaseUrgencyRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CaseAlertRequests.RequireStaff(request.Actor, request.CaseId, request.OperationKey);
+        return store.SetAsync(request with { OperationKey = request.OperationKey.Trim() },
+            timeProvider.GetUtcNow(), cancellationToken);
+    }
+}
+
 public sealed class RaiseCaseAlert(ICaseAlertStore store, TimeProvider timeProvider)
 {
     public const string EventType = "case_alert_raised";

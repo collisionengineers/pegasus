@@ -157,6 +157,8 @@ public partial class IndexModel(
             .Select(tab => tab.Item1)
             .ToArray();
 
+    public IReadOnlySet<Guid> UrgentCases { get; private set; } = new HashSet<Guid>();
+
     public RecentCasesFeed? NewCases { get; private set; }
 
     /// <summary>Where the "since you last looked" line falls; a refresh keeps the line the page opened with.</summary>
@@ -728,6 +730,34 @@ public partial class IndexModel(
         {
             LogSectionFailed(logger, "activity", exception);
             ActivityUnavailable = true;
+        }
+
+        var caseIds = (Attention?.Items.Select(item => item.CaseId) ?? [])
+            .Concat(NewCases?.Page.Items.Select(item => (Guid?)item.CaseId) ?? [])
+            .Concat(SystemActions?.Items.Select(item => (Guid?)item.CaseId) ?? [])
+            .Concat(ShownAiJobs.Where(row => row.Job.SubjectKind == AiJobSubjectKind.Case)
+                .Select(row => row.Job.SubjectId))
+            .OfType<Guid>()
+            .Distinct()
+            .ToArray();
+        if (caseIds.Length > 0)
+        {
+            try
+            {
+                UrgentCases = await HttpContext.RequestServices.GetRequiredService<ICaseUrgencyStore>()
+                    .FindUrgentAsync(caseIds, cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A failed mark read cannot be rendered as though no Case were urgent.
+                // Preserve the independent Activity and sections without Case subjects.
+                LogSectionFailed(logger, "urgency", exception);
+                IsUnavailable |= Attention?.Items.Any(item => item.CaseId is not null) == true;
+                NewCasesUnavailable |= NewCases?.Page.Items.Count > 0 == true;
+                SystemActionsUnavailable |= SystemActions?.Items.Count > 0 == true;
+                AiJobsUnavailable |= ShownAiJobs.Any(row => row.Job.SubjectKind == AiJobSubjectKind.Case
+                    && row.Job.SubjectId is not null);
+            }
         }
 
         // A named tab whose section is omitted falls back to the first shown.

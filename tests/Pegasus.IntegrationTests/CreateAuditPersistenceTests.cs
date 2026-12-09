@@ -1292,6 +1292,8 @@ public sealed class CreateAuditPersistenceTests
         await harness.ExecuteSqlAsync(
             $"UPDATE CaseWorkflows SET ReportSentEvidenceId = NULL WHERE CaseId = '{harness.CaseId:D}'");
         await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("create-audit-unsent-inspection"), default);
+        await harness.ExecuteSqlAsync(
+            $"UPDATE CaseWorkflows SET IsUrgent = 1 WHERE CaseId = '{harness.CaseId:D}'");
         var retain = harness.Services.GetRequiredService<IRetainApprovedMailboxReportSentEvidence>();
         var now = DateTimeOffset.UtcNow;
         var evidence = await retain.ExecuteAsync(Evidence("inspection", now.AddHours(-2), now.AddHours(-1)), default);
@@ -1303,6 +1305,7 @@ public sealed class CreateAuditPersistenceTests
         var linked = linkedResult.Workflow;
 
         Assert.Equal(CaseLifecycleState.ReportPreparation, linked.State);
+        Assert.True(linked.IsUrgent);
         Assert.Null(linked.ReportSentEvidence);
         await using (var context = await harness.ContextAsync())
         {

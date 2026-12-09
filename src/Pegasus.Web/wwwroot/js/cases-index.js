@@ -1,8 +1,8 @@
 // Cases list (v59): a click, Enter or Space on a row (not on its reference
 // link or its button) opens or closes the quick detail beneath it. Sorting,
-// filtering and opening load the page again, so the address names the control
-// that did it and the keyboard returns there. Without script the row's button
-// and the headings are ordinary links.
+// filtering by search refreshes the results, while filter changes and opening
+// use the ordinary GET route. Without script the row's button and headings
+// are ordinary links.
 (function () {
     'use strict';
 

@@ -1223,9 +1223,10 @@
                 invalidate(state);
             });
             form.addEventListener('change', function (event) {
-                if (event.target instanceof HTMLSelectElement) {
+                if (event.target instanceof HTMLSelectElement || event.target.hasAttribute('data-auto-submit-native')) {
                     invalidate(state);
-                    if (form.hasAttribute('data-search-fetch-native-selects')) {
+                    if (form.hasAttribute('data-search-fetch-native-selects')
+                        || event.target.hasAttribute('data-auto-submit-native')) {
                         form.submit();
                         return;
                     }

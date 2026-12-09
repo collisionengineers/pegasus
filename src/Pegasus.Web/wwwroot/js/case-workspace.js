@@ -2171,6 +2171,25 @@
             var incoming = parsed.querySelector('[data-case-record]');
             if (!incoming) { throw new Error('The server did not return the Case.'); }
             carryAuthority(incoming, previousLease, previousVersion);
+            // Urgency takes no lease: redraw its own form from the response,
+            // including its intent, version and availability.
+            var currentUrgency = record.querySelector('#case-urgency-form');
+            var nextUrgency = incoming.querySelector('#case-urgency-form');
+            if (currentUrgency && nextUrgency) {
+                currentUrgency.replaceWith(nextUrgency);
+                bindMounted(nextUrgency);
+            } else if (currentUrgency) {
+                currentUrgency.remove();
+            } else if (nextUrgency) {
+                var alertAction = record.querySelector('[data-case-alerts-menu-item]');
+                var actionsMenu = record.querySelector('[data-case-actions] .menu-body');
+                if (alertAction) {
+                    alertAction.before(nextUrgency);
+                } else if (actionsMenu) {
+                    actionsMenu.appendChild(nextUrgency);
+                }
+                if (nextUrgency.isConnected) { bindMounted(nextUrgency); }
+            }
             ['[data-case-notices]', '[data-case-aside]'].forEach(function (selector) {
                 var current = document.querySelector(selector);
                 var next = parsed.querySelector(selector);
@@ -2684,12 +2703,14 @@
     // A note's pin form drawn again may now ask the opposite: another person
     // pinned or unpinned the note meanwhile, or the card's form is gone and the
     // Notes row stands in. A press never becomes its reverse: it counts only on
-    // a form still asking what was pressed.
+    // a form still asking what was pressed. An urgency action follows the same rule.
     function refind(form) {
         if (form.isConnected) { return form; }
         var next = drawnAgain(form);
         if (next && form.hasAttribute('data-pin-form')
             && next.elements.namedItem('pinned').value !== form.elements.namedItem('pinned').value) { return null; }
+        if (next && form.id === 'case-urgency-form'
+            && next.elements.namedItem('isUrgent').value !== form.elements.namedItem('isUrgent').value) { return null; }
         return next;
     }
     function drawnAgain(form) {

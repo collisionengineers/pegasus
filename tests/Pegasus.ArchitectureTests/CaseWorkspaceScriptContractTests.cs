@@ -136,6 +136,29 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// A queued Mark or Clear is found on the refreshed ribbon only if it still
+    /// asks the same urgency action; the fresh form carries the new version and key.
+    /// </summary>
+    [Fact]
+    public void AWaitingUrgencyActionNeverBecomesItsReverse()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        var refind = FunctionBody(script, "function refind(form) {", "    ");
+        Assert.Contains("form.id === 'case-urgency-form'", refind, StringComparison.Ordinal);
+        Assert.Contains(
+            "next.elements.namedItem('isUrgent').value !== form.elements.namedItem('isUrgent').value) { return null; }",
+            refind,
+            StringComparison.Ordinal);
+        Assert.Contains("return next;", refind, StringComparison.Ordinal);
+        var documentAction = FunctionBody(script, "function submitDocumentAction(form, submitter) {", "    ");
+        Assert.Contains("var nextUrgency = incoming.querySelector('#case-urgency-form');", documentAction, StringComparison.Ordinal);
+        Assert.Contains("currentUrgency.replaceWith(nextUrgency);", documentAction, StringComparison.Ordinal);
+        Assert.Contains("currentUrgency.remove();", documentAction, StringComparison.Ordinal);
+        Assert.Contains("alertAction.before(nextUrgency);", documentAction, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The viewer scrolls itself into view when it opens (operator, 30 September
     /// 2026). Every way in, a tile, a preview or a card's crop, shows the viewer
     /// through <c>show</c>, so that one place holds the scroll and nothing calls

@@ -13,6 +13,7 @@
         ["principal"] = Model.PrincipalFilter,
         ["find"] = Model.FindFilter,
         ["engineer"] = Model.EngineerFilter,
+        ["urgent"] = Model.UrgentOnly ? "true" : null,
         ["sort"] = Model.SortColumn,
         ["dir"] = Model.SortDirection,
         ["show"] = Model.ShowFilter,
@@ -68,6 +69,10 @@ else
             @if (Model.PrincipalFilter is not null)
             {
                 <input type="hidden" name="principal" value="@Model.PrincipalFilter" />
+            }
+            @if (Model.UrgentOnly)
+            {
+                <input type="hidden" name="urgent" value="true" />
             }
             @if (Model.SortColumn is not null)
             {
@@ -136,6 +141,7 @@ else
                             }
                         </select>
                     }
+                    <label class="choice"><input id="queue-urgent" type="checkbox" name="urgent" value="true" data-auto-submit-native checked="@(Model.UrgentOnly ? "checked" : null)" /> Urgent</label>
                     <noscript><button type="submit" class="btn">Apply</button></noscript>
                     <a class="btn" data-auto-submit-results="cases-clear"
                        href="@Model.Href(page: 1, keepFilters: false)"
@@ -208,6 +214,10 @@ else
                                         case IndexModel.CellKind.Link:
                                             <td class="cases-ref">
                                                 <a class="table-row-link" href="@row.DetailHref">@cell.Text</a>
+                                                @if (row.IsUrgent)
+                                                {
+                                                    <span class="status status--amber">Urgent</span>
+                                                }
                                                 @if (cell.Note is not null)
                                                 {
                                                     <span class="cases-editing">@cell.Note</span>

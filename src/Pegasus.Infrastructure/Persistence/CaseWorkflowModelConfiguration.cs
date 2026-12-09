@@ -68,6 +68,7 @@ internal static class CaseWorkflowModelConfiguration
             // The Work Centre reads every queue by workflow state.
             entity.HasIndex(item => item.State);
             entity.Property(item => item.HasOpenQuery).HasDefaultValue(false);
+            entity.Property(item => item.IsUrgent).HasDefaultValue(false);
             // The Query queue and its count read the few Cases with an open query.
             entity.HasIndex(item => item.HasOpenQuery).HasFilter("[HasOpenQuery] = 1");
             entity.HasOne(item => item.Case).WithOne().HasForeignKey<CaseWorkflowEntity>(item => item.CaseId).OnDelete(DeleteBehavior.Restrict);
