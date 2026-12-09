@@ -80,6 +80,13 @@ function fixture() {
         lineSeq: 3, identities: '', prep: { version: 1, rotation: 0, inReport: params.get('images') === 'report', order: 1 }, others: [],
         // The Cazana card's figures and the calculation the Case records (selection.Opening).
         cazana: { retail: '', trade: '' }, opening: 'calc-1' };
+    // The Case's images by occurrence: occ1 is the one above (state.prep); ?images=report draws two more, so
+    // the three stand in the report at places 1, 2 and 3, each at preparation version 1.
+    state.images = { occ1: state.prep };
+    if (params.get('images') === 'report') {
+        state.images.occ2 = { version: 1, rotation: 0, inReport: true, order: 2 };
+        state.images.occ3 = { version: 1, rotation: 0, inReport: true, order: 3 };
+    }
     // What Get valuation and the calculation's preview answer: Cazana cannot value the vehicle or gives
     // figures; the preview cannot be reached, or Core works the calculation out unless it cannot
     // (calculable false), when it refuses and the Save records no calculation.
@@ -284,19 +291,26 @@ function fixture() {
     // One image tile in Files as _CaseImages draws it: the preparation the Case holds, the rotate button
     // and the tag picker (_CaseImageTagPicker) with its New tag box.
     function imageTile() {
-        return '<div data-image-grid><div data-image-tile="occ1" data-preparation-card data-preparation-occurrence="occ1" data-preparation-version="' + state.prep.version + '"'
-            + ' data-preparation-rotation="' + state.prep.rotation + '" data-preparation-in-report="' + (state.prep.inReport ? 'true' : 'false') + '"'
-            + (state.prep.inReport ? ' data-preparation-order="' + state.prep.order + '"' : '') + '>'
-            + '<button type="button" data-preparation-rotate="90">Rotate</button>'
-            + '<input type="number" id="image-order" data-preparation-order value="' + (state.prep.inReport ? state.prep.order : '') + '">'
-            + '<form method="post" action="/case?handler=TagImage" data-document-action>'
-            + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '"><input type="hidden" name="occurrenceId" value="occ1">'
-            + '<button type="submit" id="tag-image">Tag</button></form>'
-            + '<details class="tag-picker" data-tag-picker data-menu><summary>Tag</summary><div class="tag-picker-body">'
-            + '<form method="post" class="tag-picker-new" action="/case?handler=CreateTag" data-document-action>'
-            + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '">'
-            + '<label for="tag-name-occ1">Name</label><input id="tag-name-occ1" name="name" placeholder="New tag"><button type="submit">Create</button></form>'
-            + '</div></details></div></div>';
+        var ids = Object.keys(state.images);
+        var inReport = ids.filter(function (id) { return state.images[id].inReport; })
+            .sort(function (x, y) { return state.images[x].order - state.images[y].order; });
+        return '<div data-image-grid>' + inReport.concat(ids.filter(function (id) { return inReport.indexOf(id) < 0; })).map(function (id) {
+            var image = state.images[id];
+            return '<div data-image-tile="' + id + '" data-preparation-card data-preparation-occurrence="' + id + '" data-preparation-version="' + image.version + '"'
+                + ' data-preparation-rotation="' + image.rotation + '" data-preparation-in-report="' + (image.inReport ? 'true' : 'false') + '"'
+                + (image.inReport ? ' data-preparation-order="' + image.order + '"' : '') + '>'
+                + '<button type="button" data-preparation-rotate="90">Rotate</button>'
+                + '<input type="number" id="image-order-' + id + '" data-preparation-order value="' + (image.inReport ? image.order : '') + '">'
+                + '<form method="post" action="/case?handler=TagImage" data-document-action>'
+                + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '"><input type="hidden" name="occurrenceId" value="' + id + '">'
+                + '<button type="submit" id="tag-image-' + id + '">Tag</button></form>'
+                + (id !== 'occ1' ? '' : '<details class="tag-picker" data-tag-picker data-menu><summary>Tag</summary><div class="tag-picker-body">'
+                    + '<form method="post" class="tag-picker-new" action="/case?handler=CreateTag" data-document-action>'
+                    + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '">'
+                    + '<label for="tag-name-occ1">Name</label><input id="tag-name-occ1" name="name" placeholder="New tag"><button type="submit">Create</button></form>'
+                    + '</div></details>')
+                + '</div>';
+        }).join('') + '</div>';
     }
     function placeholder(key) {
         return '<section class="record-section panel section-placeholder"' + attributes(key) + ' data-lazy="' + key + '"></section>';
@@ -393,12 +407,17 @@ function fixture() {
                 .filter(function (row) { return row.text.trim(); });
             var known = state.lines.map(function (line) { return line.id; });
             var rotation = posted.get('preparationEdits[0].Rotation');
-            if (rotation !== null) {
-                entry.rotation = Number(rotation);
-                // What the hidden fields posted for the image: its place and the version it expected.
-                entry.order = posted.get('preparationEdits[0].Order');
-                entry.expected = posted.get('preparationEdits[0].ExpectedPreparationVersion');
+            if (rotation !== null) { entry.rotation = Number(rotation); }
+            // Every image edit posted, read by its occurrence: place, the version it expected, a turn.
+            var imageEdits = [];
+            for (var at = 0; posted.has('preparationEdits[' + at + '].OccurrenceId'); at++) {
+                var field = 'preparationEdits[' + at + '].';
+                imageEdits.push({ id: posted.get(field + 'OccurrenceId'), order: posted.get(field + 'Order'),
+                    expected: Number(posted.get(field + 'ExpectedPreparationVersion')), rotation: Number(posted.get(field + 'Rotation')) });
             }
+            entry.edits = imageEdits.map(function (edit) {
+                return edit.id + ':' + edit.order + '@' + edit.expected + (edit.rotation ? 'r' + edit.rotation : '');
+            }).sort().join(',');
             var forcedRefusal = window.refuseNextSave ? (window.refuseNextSave = false, 'A field could not be saved.') : null;
             var refusal = forcedRefusal
                 || (entry.wording && !reportReady
@@ -406,7 +425,7 @@ function fixture() {
                     ? wordingRefusal
                     // Estimates.ApplyEditorEvidence: a line the save names that the Case no longer has.
                     : lineIds.some(function (id) { return id && known.indexOf(id) < 0; }) ? 'An estimate line changed before this edit was saved.'
-                    : rotation !== null && Number(posted.get('preparationEdits[0].ExpectedPreparationVersion')) !== state.prep.version ? 'The image changed before this edit was saved.'
+                    : imageEdits.some(function (edit) { return state.images[edit.id] && edit.expected !== state.images[edit.id].version; }) ? 'The image changed before this edit was saved.'
                     : null);
             entry.refused = !!refusal;
             if (entry.refused) {
@@ -440,10 +459,11 @@ function fixture() {
                     state.identities = identities.join(' ');
                     entry.writtenLines = state.lines.slice();
                 }
-                if (rotation !== null) {
-                    state.prep.rotation = Number(rotation); state.prep.version++;
-                    if (state.prep.inReport && entry.order) { state.prep.order = Number(entry.order); }
-                }
+                imageEdits.forEach(function (edit) {
+                    var image = state.images[edit.id];
+                    image.rotation = edit.rotation; image.version++;
+                    if (image.inReport && edit.order !== '') { image.order = Number(edit.order); }
+                });
                 // An Other row is recorded once it is ticked, named and above zero; a calculation
                 // that changed is recorded when Core can work it out.
                 if (posted.has('selection.AdditionLabel')) {
@@ -462,12 +482,17 @@ function fixture() {
             }
             answered = location.origin + '/case?handler=Save';
         } else if (url.indexOf('handler=TagImage') >= 0) {
-            // A tag: the Case holds the image at a newer preparation version, in the place and report
-            // membership the scenario sets (tagOrder, tagInReport), and the answer draws the whole grid.
+            // An Overview or Close-up tag moves the Case's version and not the image's preparation version
+            // (EfDocumentCustodyStore tags), and may change the places the grid prints (tagPlaces: id to
+            // place). A Third party or Reflection tag that takes an image out of the report (tagRemoves: id)
+            // advances that image's preparation version and clears its place (SetInReport). The Case version
+            // is not modelled here. The answer draws the whole grid.
             key = 'tag'; entry.tag = true;
-            state.prep.version++;
-            if (window.tagOrder !== undefined) { state.prep.order = window.tagOrder; }
-            if (window.tagInReport !== undefined) { state.prep.inReport = window.tagInReport; }
+            Object.keys(window.tagPlaces || {}).forEach(function (id) { state.images[id].order = tagPlaces[id]; });
+            if (window.tagRemoves) {
+                var removed = state.images[tagRemoves];
+                removed.inReport = false; removed.order = null; removed.version++;
+            }
             text = page();
         } else if (url.indexOf('handler=GetValuation') >= 0) {
             key = 'get';
@@ -1059,67 +1084,80 @@ try {
         return seen;
     });
 
+    // Three images stand in the report at places 1, 2 and 3 (occ1, occ2, occ3), each at preparation version 1.
+    // A move of occ1 renumbers the others as the page's grid does, so one move posts every tile it displaced.
+    const imageStanding = `({ posts: saved().map(function (entry) { return entry.edits; }),
+        server: ['occ1', 'occ2', 'occ3'].map(function (id) { var image = state.images[id]; return id + ':' + image.order + '@' + image.version + (image.rotation ? 'r' + image.rotation : ''); }).join(','),
+        boxes: ['occ1', 'occ2', 'occ3'].map(function (id) { return document.getElementById('image-order-' + id).value; }).join(','),
+        hidden: document.querySelectorAll('[data-preparation-hidden]').length })`;
+    const moveImage = value => `(function () { var box = document.getElementById('image-order-occ1'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`;
+
     await scenario('A newer image order survives the answer to an earlier one, and each post carries the version returned (2543)', async seen => {
-        const posts = "saved().map(function (entry) { return entry.order + '@' + entry.expected + (entry.refused ? ' refused' : ''); })";
-        const reorder = value => `(function () { var box = document.getElementById('image-order'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`;
-        const standing = `({ posts: ${posts}, order: state.prep.order, version: state.prep.version, box: document.getElementById('image-order').value,`
-            + " hidden: document.querySelectorAll('[data-preparation-hidden]').length, editing: document.querySelector('[data-case-record]').getAttribute('data-case-editing') })";
-        // A second move while the first save is in flight.
         await open('editing=1&section=files&images=report');
         await evaluate("holding.save = true");
-        await evaluate(reorder(2));
+        // Move 1: occ1 to place 2 puts occ2 at 1, so the first save posts occ1 2@1 and occ2 1@1.
+        await evaluate(moveImage(2));
         await waitFor('(held.save || []).length === 1');
-        await evaluate(reorder(3));
+        // Move 2, while that save is in flight: occ1 to place 3 puts occ3 at 2 (occ2 stays at 1).
+        await evaluate(moveImage(3));
         await evaluate("release('save')");
-        await delay(2500);
-        seen.whileInFlight = await evaluate(standing);
-        // A move after the save landed.
-        await evaluate(reorder(4));
-        await delay(2500);
-        seen.afterLanded = await evaluate(standing);
+        // The first answer returns occ1 and occ2 at version 2. occ1's place 3 is newer than the answer's 2, so it
+        // stays; occ2 is acknowledged; occ3 (never posted) is at version 1. Save 2 posts occ1 3@2 and occ3 2@1.
+        await waitFor('saved().length === 2');
+        await delay(1500);
+        seen.whileInFlight = await evaluate(imageStanding);
+        // Move 3, after both saves landed: occ1 (now at version 3) to place 1 shifts occ2 to 2 (version 2)
+        // and occ3 to 3 (version 2): occ1 1@3, occ2 2@2, occ3 3@2.
+        await evaluate(moveImage(1));
+        await waitFor('saved().length === 3');
+        await delay(1500);
+        seen.afterLanded = await evaluate(imageStanding);
 
-        assert.deepEqual(seen.whileInFlight.posts, ['2@1', '3@2'], 'The second move posts its own place on the version the first save returned, and nothing is posted again');
-        assert.equal(seen.whileInFlight.order, 3, 'The Case holds the latest chosen place');
-        assert.equal(seen.whileInFlight.box, '3', 'Adopting the first answer does not put the earlier place back on the page');
+        assert.deepEqual(seen.whileInFlight.posts, ['occ1:2@1,occ2:1@1', 'occ1:3@2,occ3:2@1'], 'The second move posts its own places on the versions the first save returned, and posts nothing already acknowledged');
+        assert.equal(seen.whileInFlight.boxes, '3,1,2', 'Adopting the first answer does not put the earlier place back on the page');
+        assert.equal(seen.whileInFlight.server, 'occ1:3@3,occ2:1@2,occ3:2@2');
         assert.equal(seen.whileInFlight.hidden, 0, 'Nothing is left staged once the last move has landed');
-        assert.deepEqual(seen.afterLanded.posts, ['2@1', '3@2', '4@3']);
-        assert.equal(seen.afterLanded.order, 4);
-        assert.equal(seen.afterLanded.box, '4');
+        assert.deepEqual(seen.afterLanded.posts, ['occ1:2@1,occ2:1@1', 'occ1:3@2,occ3:2@1', 'occ1:1@3,occ2:2@2,occ3:3@2']);
+        assert.equal(seen.afterLanded.boxes, '1,2,3');
+        assert.equal(seen.afterLanded.server, 'occ1:1@4,occ2:2@3,occ3:3@3');
         return seen;
     });
 
-    await scenario('A newer image order survives the answer to a tag, and a tag that takes the image out of the report clears its place (2543)', async seen => {
-        const posts = "saved().map(function (entry) { return entry.order + '@' + entry.expected + (entry.refused ? ' refused' : ''); })";
-        const reorder = value => `(function () { var box = document.getElementById('image-order'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`;
-        const standing = `({ posts: ${posts}, order: state.prep.order, version: state.prep.version, box: document.getElementById('image-order').value,`
-            + " disabled: document.getElementById('image-order').disabled, hidden: document.querySelectorAll('[data-preparation-hidden]').length })";
-        // A move made while the tag's answer is in flight; the answer holds the place the tag left.
+    await scenario('A tag answer leaves a neighbour its server place and a newer move its own, and a removal clears the place (2543)', async seen => {
+        // After move 1 lands (occ1 2@1, occ2 1@1 posted; both now version 2, occ3 version 1) an Overview tag on
+        // occ1 prints occ1 at 1 and occ2 at 2 with no preparation version moving. While that answer is held,
+        // occ2 is turned: its turn is staged with no place of its own, so the answer's place 2 is its place and
+        // the save posts occ2 2@2 with the turn (r90), occ1 and occ3 being unchanged.
         await open('editing=1&section=files&images=report');
-        await evaluate(reorder(2));
+        await evaluate(moveImage(2));
         await waitFor('saved().length === 1');
         await delay(1500);
-        await evaluate("tagOrder = 1; holding.tag = true; press('#tag-image')");
+        await evaluate("tagPlaces = { occ1: 1, occ2: 2, occ3: 3 }; holding.tag = true; press('#tag-image-occ1')");
         await waitFor('(held.tag || []).length === 1');
-        await evaluate(reorder(3));
+        await evaluate("press('[data-image-tile=\"occ2\"] [data-preparation-rotate]')");
         await evaluate("release('tag')");
-        await delay(2500);
-        seen.moved = await evaluate(standing);
-        // A tag that takes the image out of the report.
+        await waitFor('saved().length === 2');
+        await delay(1500);
+        seen.neighbour = await evaluate(imageStanding);
+        // A Third party tag on occ3 takes it out of the report: its version advances (1 to 2), it holds no
+        // place, and nothing more is posted.
         await open('editing=1&section=files&images=report');
-        await evaluate(reorder(2));
+        await evaluate(moveImage(2));
         await waitFor('saved().length === 1');
         await delay(1500);
-        await evaluate("tagInReport = false; press('#tag-image')");
-        await delay(2500);
-        seen.removed = await evaluate(standing);
+        await evaluate("tagRemoves = 'occ3'; press('#tag-image-occ3')");
+        await delay(2000);
+        seen.removed = await evaluate(imageStanding + ".boxes");
+        seen.removedImage = await evaluate("({ posts: saved().length, server: state.images.occ3.version + ':' + state.images.occ3.order, disabled: document.getElementById('image-order-occ3').disabled })");
 
-        assert.deepEqual(seen.moved.posts, ['2@1', '3@3'], 'The move after the tag posts on the version the tag answered, with the place chosen, and the tag answer asks for no extra save');
-        assert.equal(seen.moved.order, 3);
-        assert.equal(seen.moved.box, '3', 'The tag answer does not put its own place over a newer move');
-        assert.deepEqual(seen.removed.posts, ['2@1'], 'Taking the image out of the report posts nothing more');
-        assert.equal(seen.removed.box, '', 'An image out of the report holds no place');
-        assert.equal(seen.removed.disabled, true);
-        assert.equal(seen.removed.hidden, 0);
+        assert.deepEqual(seen.neighbour.posts, ['occ1:2@1,occ2:1@1', 'occ2:2@2r90'], 'The turned neighbour posts the place the tag answered, on the version it holds');
+        assert.equal(seen.neighbour.boxes, '1,2,3', 'The tag answer prints its places');
+        assert.equal(seen.neighbour.server, 'occ1:1@2,occ2:2@3r90,occ3:3@1');
+        assert.equal(seen.neighbour.hidden, 0);
+        assert.equal(seen.removed, '2,1,', 'An image out of the report holds no place');
+        assert.equal(seen.removedImage.posts, 1, 'Taking the image out of the report posts nothing more');
+        assert.equal(seen.removedImage.server, '2:null');
+        assert.equal(seen.removedImage.disabled, true);
         return seen;
     });
 
