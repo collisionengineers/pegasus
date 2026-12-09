@@ -225,6 +225,18 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
 
 internal sealed class EfCaseUrgencyStore(IDbContextFactory<PegasusDbContext> contextFactory) : ICaseUrgencyStore
 {
+    public async Task<IReadOnlySet<Guid>> FindUrgentAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
+    {
+        if (caseIds.Count == 0) { return new HashSet<Guid>(); }
+        var ids = caseIds.ToArray();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var urgent = await context.CaseWorkflows.AsNoTracking()
+            .Where(item => item.IsUrgent && ids.Contains(item.CaseId))
+            .Select(item => item.CaseId)
+            .ToArrayAsync(cancellationToken);
+        return urgent.ToHashSet();
+    }
+
     public Task SetAsync(SetCaseUrgencyRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
         CaseRecordEvents.ActAsync(
             contextFactory,
@@ -252,9 +264,8 @@ internal sealed record CaseRecordAct(
     bool AdvancesWorkflow = false);
 
 /// <summary>
-/// The history events of the acts that join a Case's record without changing
-/// the Case: the workflow version stands, and the operation key is the replay
-/// boundary.
+/// Records a Case act under the workflow lock. The operation key is the replay
+/// boundary; acts that change the workflow advance its version.
 /// </summary>
 internal static class CaseRecordEvents
 {

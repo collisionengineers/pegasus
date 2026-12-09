@@ -97,6 +97,8 @@ public sealed record SetCaseUrgencyRequest(Guid CaseId, ActionActor Actor, strin
 
 public interface ICaseUrgencyStore
 {
+    Task<IReadOnlySet<Guid>> FindUrgentAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken);
+
     Task SetAsync(SetCaseUrgencyRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken);
 }
 
