@@ -2229,6 +2229,7 @@
         var grid = story || (current ? current.closest('[data-image-grid]') : null);
         var nextGrid = parsed.querySelector(story ? '[data-image-story]' : '[data-image-grid]');
         if (!grid || !nextGrid || !nextGrid.querySelector('[data-image-tile="' + id + '"]')) { return; }
+        var hadGridFocus = grid.contains(document.activeElement);
         if (window.pegasusCasePreparation && window.pegasusCasePreparation.adopt) {
             Array.prototype.forEach.call(nextGrid.querySelectorAll('[data-preparation-card]'), function (tile) {
                 window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile);
@@ -2241,7 +2242,10 @@
         if (count && nextCount) { count.textContent = nextCount.textContent; }
         var next = nextGrid.querySelector('[data-image-tile="' + id + '"]');
         var target = next && next.querySelector(focusInReport ? '[data-image-in-report]' : 'details.tag-picker > summary');
-        if (target) { target.focus(); }
+        if (target && hadGridFocus) {
+            if (focusInReport) { target.focus({ preventScroll: true }); }
+            else { target.focus(); }
+        }
     }
     // A new tag joins the vocabulary every picker offers. The picker it was
     // made in stays open, so the tag is there to apply.
