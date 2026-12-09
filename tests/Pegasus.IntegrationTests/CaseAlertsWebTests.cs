@@ -66,6 +66,33 @@ public sealed partial class CaseAlertsWebTests
 
         // Raiser raises an alert via POST.
         var raiserInitial = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
+        Assert.Contains("Mark as urgent", raiserInitial, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-case-urgent", raiserInitial, StringComparison.Ordinal);
+        using (var markRes = await raiserClient.PostAsync(
+            $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
+            Form(AntiforgeryValue(raiserInitial), ("operationKey", "web-mark-urgent"),
+                ("isUrgent", "true"), ("section", "overview"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, markRes.StatusCode);
+        }
+        var urgentPage = await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}");
+        Assert.Contains("data-case-urgent", urgentPage, StringComparison.Ordinal);
+        Assert.Contains("Clear urgent mark", urgentPage, StringComparison.Ordinal);
+        var urgentList = await GetHtmlAsync(readerClient, "/Cases?tab=not_ready&urgent=true");
+        Assert.Contains(openCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(closedCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
+        var centre = await GetHtmlAsync(readerClient, "/?tab=new-cases");
+        Assert.Contains("status status--amber">Urgent", centre, StringComparison.Ordinal);
+        var refreshedCentre = await GetHtmlAsync(readerClient, "/?handler=Refresh&tab=new-cases");
+        Assert.Contains("status status--amber">Urgent", refreshedCentre, StringComparison.Ordinal);
+        using (var clearRes = await raiserClient.PostAsync(
+            $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
+            Form(AntiforgeryValue(await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}")), ("operationKey", "web-clear-urgent"),
+                ("isUrgent", "false"), ("section", "overview"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, clearRes.StatusCode);
+        }
+        Assert.DoesNotContain("data-case-urgent", await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}"), StringComparison.Ordinal);
         using (var raiseRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=RaiseCaseAlert",
             Form(

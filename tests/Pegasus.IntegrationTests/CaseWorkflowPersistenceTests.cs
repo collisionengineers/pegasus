@@ -72,6 +72,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(CaseLifecycleState.ReportPreparation, started.State);
         Assert.Equal(started, replay);
         Assert.Null(started.ReportApproval);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.CaseWorkflows.Where(item => item.CaseId == harness.CaseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.IsUrgent, true));
+        }
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(3));
 
         var evidenceId = Guid.NewGuid();
@@ -112,6 +117,14 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(CaseLifecycleState.ReportSent, sent.State);
         Assert.Null(sent.ReportApproval);
         Assert.Equal(evidenceId, sent.ReportSentEvidence?.EvidenceId);
+        Assert.False(sent.IsUrgent);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var sentEvent = await context.ActionHistory.AsNoTracking()
+                .SingleAsync(item => item.CorrelationId == "sent-1");
+            Assert.Contains("\"IsUrgent\":true", sentEvent.BeforeJson!, StringComparison.Ordinal);
+            Assert.Contains("\"IsUrgent\":false", sentEvent.AfterJson!, StringComparison.Ordinal);
+        }
 
         var closed = await ArrangeClosedFromReportSentAsync(harness, harness.CaseId);
         var reopenLease = await harness.Store.ClaimAsync(
@@ -130,6 +143,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
 
         Assert.Equal(CaseLifecycleState.ReportSent, reopened.State);
         Assert.Equal(evidenceId, reopened.ReportSentEvidence?.EvidenceId);
+        Assert.False(reopened.IsUrgent);
     }
 
     [Fact]
@@ -1260,6 +1274,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                     new(harness.CaseId, 0, staff, "claim-start-auto-link"),
                     default)).Token),
             default);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.CaseWorkflows.Where(item => item.CaseId == harness.CaseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.IsUrgent, true));
+        }
         _ = await harness.Store.ClaimAsync(
             new(harness.CaseId, started.Version, staff, "claim-before-auto-link"),
             default);
@@ -1287,6 +1306,14 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var linked = Assert.IsType<AutoLinkedReportEvidence>(first.Link);
         var replayed = Assert.IsType<AutoLinkedReportEvidence>(replay.Link);
         Assert.Equal(harness.CaseId, linked.CaseId);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            Assert.False((await context.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == harness.CaseId)).IsUrgent);
+            var sentEvent = await context.ActionHistory.AsNoTracking()
+                .SingleAsync(item => item.CorrelationId == request.OperationKey);
+            Assert.Contains("\"IsUrgent\":true", sentEvent.BeforeJson!, StringComparison.Ordinal);
+            Assert.Contains("\"IsUrgent\":false", sentEvent.AfterJson!, StringComparison.Ordinal);
+        }
         Assert.Equal(retained.EvidenceId, linked.EvidenceId);
         Assert.Equal(CaseLifecycleState.ReportSent, linked.State);
         Assert.Equal(started.Version + 1, linked.Version);
