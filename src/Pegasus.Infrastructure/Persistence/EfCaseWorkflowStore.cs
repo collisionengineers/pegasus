@@ -1075,7 +1075,7 @@ public sealed partial class EfCaseWorkflowStore(
                 if (await context.Set<CaseDeclaredReportSendEntity>().AnyAsync(
                         item => item.WorkId == workId && item.UndoneAtUtc == null,
                         cancellationToken)
-                    || (work?.ReportSentEvidenceId ?? workflow.ReportSentEvidenceId) is not null)
+                    || (work is null ? workflow.ReportSentEvidenceId : work.ReportSentEvidenceId) is not null)
                 {
                     throw new InvalidOperationException("This report is already marked sent.");
                 }
