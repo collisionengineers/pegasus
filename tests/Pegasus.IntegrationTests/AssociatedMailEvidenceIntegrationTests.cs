@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
@@ -766,7 +767,9 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                 services.AddSingleton<IIntakeWorkEnqueuer, FailFirstIntakeWorkEnqueuer>();
             }));
         var services = mcpFactory.Services;
-        var received = await ReceiveUnmatchedMailAsync(services);
+        var mailboxMessage = await ReceiveMailboxIntakeAsync(
+            services, $"failed-hold:{Guid.NewGuid():N}");
+        var received = mailboxMessage.Received;
         await DispatchAsync(services, received.StagedReceiptId);
         await using (var failedScope = services.CreateAsyncScope())
         {
@@ -784,7 +787,9 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         }
         Assert.Equal("retry_scheduled", (await WorkAsync(factory, received.StagedReceiptId)).State);
 
-        var (receiptId, retainedMessageId) = await LinkedMessageIdsAsync(factory, received.StagedReceiptId);
+        var receiptId = await WorkReceiptAsync(factory, received.StagedReceiptId)
+            ?? throw new InvalidOperationException("The failed-hold fixture did not retain its receipt.");
+        var retainedMessageId = mailboxMessage.RetainedMessageId;
         var caseId = await SeedCaseAsync(factory);
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
@@ -1051,11 +1056,17 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             "Development", true, commandInterceptor: gate);
         using var mcpFactory = throughAutomation ? WithAutomationMcp(factory) : null;
         var services = (mcpFactory ?? factory).Services;
-        const string sourceChannel = "manual_upload";
-        var identity = $"settlement-source:{Guid.NewGuid():N}";
-        var source = ManualUploadSource(FollowUp(), identity);
-        var received = await ReceiveIntakeAsync(services,
-            source, $"settlement-stage:{Guid.NewGuid():N}");
+        var immutableMessageId = $"settlement-source:{Guid.NewGuid():N}";
+        var identity = throughAutomation
+            ? MailboxExternalReceiptToken(immutableMessageId)
+            : $"settlement-source:{Guid.NewGuid():N}";
+        var sourceChannel = throughAutomation ? "mailbox" : "manual_upload";
+        var mailboxMessage = throughAutomation
+            ? await ReceiveMailboxIntakeAsync(services, immutableMessageId)
+            : null;
+        var source = mailboxMessage?.Source ?? ManualUploadSource(FollowUp(), identity);
+        var received = mailboxMessage?.Received ?? await ReceiveIntakeAsync(
+            services, source, $"settlement-stage:{Guid.NewGuid():N}");
         await DispatchAsync(services, received.StagedReceiptId);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var futureDue = now.AddHours(2);
@@ -1150,7 +1161,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         {
             using var client = mcpFactory!.CreateClient();
             var token = await RequestTokenAsync(client, AllScopes);
-            var messageId = await RetainedMessageIdAsync(factory, directReceipt.Id);
+            var messageId = mailboxMessage!.RetainedMessageId;
             using var response = await PostMcpAsync(client, token,
                 ToolCallPayload(1, "pegasus_mail_link_case", new
                 {
@@ -1407,6 +1418,102 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.Equal(futureDue, await DueAsync(factory, received.StagedReceiptId));
     }
 
+    private const string HandoffMailboxGraphId = "link-handoff-fixture";
+    private const string HandoffMailboxAddress = "link-handoff-fixture@example.invalid";
+
+    private sealed record MailboxIntakeFixture(
+        ReceivedIntake Received,
+        IntakeSource Source,
+        Guid RetainedMessageId);
+
+    private static string MailboxExternalReceiptToken(string immutableMessageId)
+    {
+        var internetMessageIdentity = MailboxInternetMessageIdentity(immutableMessageId);
+        var sourceMessageIdentity = $"rfc:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            MailboxMessageIdentity.CanonicalizeInternetMessageIdentity(internetMessageIdentity))))}";
+        return $"{HandoffMailboxGraphId.Length}:{HandoffMailboxGraphId}{sourceMessageIdentity}";
+    }
+
+    private static string MailboxInternetMessageIdentity(string immutableMessageId) =>
+        $"<{immutableMessageId}@example.invalid>";
+
+    private static async Task<MailboxIntakeFixture> ReceiveMailboxIntakeAsync(
+        IServiceProvider services,
+        string immutableMessageId)
+    {
+        var email = FollowUp();
+        var source = new IntakeSource(
+            email.FileName,
+            email.MediaType,
+            email.Content,
+            IntakeWebApplicationFactory.FixedUtcNow,
+            "system-worker:approved-inbox-poller",
+            new(IntakeSourceChannel.Mailbox, MailboxExternalReceiptToken(immutableMessageId)));
+        await using var scope = services.CreateAsyncScope();
+        var scoped = scope.ServiceProvider;
+        var contextFactory = scoped.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var mailboxId = TestMailboxId.From(HandoffMailboxGraphId);
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            var approvedMailboxId = await TestMailboxId.EnsureApprovedAsync(
+                context,
+                HandoffMailboxGraphId,
+                HandoffMailboxAddress,
+                IntakeWebApplicationFactory.FixedUtcNow.AddDays(-1));
+            if (!await context.ApprovedInboxPollStates.AnyAsync(
+                    item => item.ApprovedMailboxId == approvedMailboxId))
+            {
+                context.ApprovedInboxPollStates.Add(new()
+                {
+                    ApprovedMailboxId = approvedMailboxId,
+                    MailboxAddress = HandoffMailboxAddress,
+                    ScopeFingerprint = new string('A', 64),
+                    ActivatedAtUtc = IntakeWebApplicationFactory.FixedUtcNow.AddDays(-1),
+                    DueAtUtc = IntakeWebApplicationFactory.FixedUtcNow,
+                    LastCompletedAtUtc = IntakeWebApplicationFactory.FixedUtcNow.AddMinutes(-1)
+                });
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        await scoped.GetRequiredService<EfRetainedMailboxMessageStore>().RetainAsync(
+            new(
+                mailboxId,
+                HandoffMailboxAddress,
+                immutableMessageId,
+                source.SourceIdentity.ExternalReceiptToken,
+                source.ReceivedAtUtc,
+                source.Content.Length,
+                Convert.ToHexString(SHA256.HashData(source.Content.Span)),
+                new(
+                    "inbox",
+                    $"conversation:{immutableMessageId}",
+                    MailboxInternetMessageIdentity(immutableMessageId),
+                    [],
+                    "sender@example.invalid",
+                    "Fixture sender",
+                    ["intake@example.invalid"],
+                    [],
+                    [],
+                    "Engineer follow-up",
+                    "Please find the engineer's report attached.",
+                    [],
+                    IsRead: false),
+                IntakeWebApplicationFactory.FixedUtcNow),
+            CancellationToken.None);
+
+        var received = await scoped.GetRequiredService<ReceiveIntake>()
+            .ExecuteAsync(source, $"mailbox-handoff-stage:{Guid.NewGuid():N}");
+        await using var read = await contextFactory.CreateDbContextAsync();
+        var retainedMessageId = await read.RetainedMailboxMessages
+            .Where(item => item.MailboxId == mailboxId
+                && item.ImmutableMessageId == immutableMessageId)
+            .Select(item => item.Id)
+            .SingleAsync();
+        return new(received, source, retainedMessageId);
+    }
+
     private static IntakeSource ManualUploadSource(TestEmail email, string identity) => new(
         email.FileName,
         email.MediaType,
@@ -1445,31 +1552,6 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             custody, services.GetRequiredService<IIncomingArtifactRetentionStore>());
         var processing = ActivatorUtilities.CreateInstance<ProcessIntake>(services, retention);
         return ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(services, processing);
-    }
-
-    private static async Task<(Guid ReceiptId, Guid RetainedMessageId)> LinkedMessageIdsAsync(
-        IntakeWebApplicationFactory factory, Guid stagedReceiptId)
-    {
-        var receiptId = await WorkReceiptAsync(factory, stagedReceiptId)
-            ?? throw new InvalidOperationException("The failed-hold fixture did not retain its receipt.");
-        return (receiptId, await RetainedMessageIdAsync(factory, receiptId));
-    }
-
-    private static async Task<Guid> RetainedMessageIdAsync(
-        IntakeWebApplicationFactory factory, Guid receiptId)
-    {
-        await using var db = await factory.Database.CreateContextAsync();
-        var externalReceiptToken = await db.IntakeReceipts.AsNoTracking()
-            .Where(value => value.Id == receiptId)
-            .Select(value => value.ExternalReceiptToken)
-            .SingleAsync();
-        var messageId = await db.RetainedMailboxMessages.AsNoTracking()
-            .Where(value => value.MailboxId == null
-                && value.FolderScope == "upload"
-                && value.ExternalReceiptToken == externalReceiptToken)
-            .Select(value => value.Id)
-            .SingleAsync();
-        return messageId;
     }
 
     private static async Task<Guid?> WorkReceiptAsync(IntakeWebApplicationFactory factory, Guid stagedReceiptId)
