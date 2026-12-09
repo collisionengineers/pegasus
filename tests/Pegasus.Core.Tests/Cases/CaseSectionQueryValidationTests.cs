@@ -439,6 +439,11 @@ public sealed class CaseSectionQueryValidationTests
 
     private sealed class RecordingStore : ICaseQueryStore
     {
+
+        public Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
+            IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public int SectionFrameReads { get; private set; }
         public CaseSectionFrame? FilesFrame { get; private set; }
 

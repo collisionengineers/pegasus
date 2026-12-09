@@ -56,6 +56,11 @@ public sealed class CaseHeaderTests
 
     private sealed class RecordingStore : ICaseQueryStore
     {
+
+        public Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
+            IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public static readonly CaseHeader Header = new(
             new CaseSearchItem(
                 Guid.NewGuid(), "REF-1", null, CaseType.Inspection, "QDOS",

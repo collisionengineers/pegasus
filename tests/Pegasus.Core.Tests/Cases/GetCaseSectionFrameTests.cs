@@ -66,6 +66,11 @@ public sealed class GetCaseSectionFrameTests
 
     private sealed class RecordingStore : ICaseQueryStore
     {
+
+        public Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
+            IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public static readonly CaseSectionFrame Frame = new(
             new CaseSearchItem(
                 Guid.NewGuid(), "REF-1", null, CaseType.Inspection, "QDOS",

@@ -329,7 +329,7 @@ public sealed class EfEditScopeStore(
         {
             Id = Guid.NewGuid(),
             ImageIntakeId = image.Id,
-            EventType = "edit_lease_taken_over",
+            EventType = CaseEditAuthority.LeaseTakenOverEventType,
             ActorKind = request.Actor.Kind.ToString(),
             ActorSubjectId = request.Actor.SubjectId,
             ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),
@@ -758,7 +758,7 @@ public sealed class EfEditScopeStore(
             {
                 Id = Guid.NewGuid(),
                 TriageCaseId = triage.CaseId,
-                EventType = "edit_lease_taken_over",
+                EventType = CaseEditAuthority.LeaseTakenOverEventType,
                 Actor = request.Actor.SubjectId,
                 ActorKind = request.Actor.Kind.ToString(),
                 ViaConnector = request.Actor.ViaConnector,
@@ -781,7 +781,7 @@ public sealed class EfEditScopeStore(
             {
                 Id = Guid.NewGuid(),
                 ImageIntakeId = image.Id,
-                EventType = "edit_lease_taken_over",
+                EventType = CaseEditAuthority.LeaseTakenOverEventType,
                 ActorKind = request.Actor.Kind.ToString(),
                 ActorSubjectId = request.Actor.SubjectId,
                 ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),

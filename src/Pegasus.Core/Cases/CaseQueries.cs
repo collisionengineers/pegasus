@@ -634,8 +634,14 @@ public sealed record CaseHeader(
     int OpenTaskCount,
     CaseWorkSet? Works = null);
 
+public sealed record CaseLastUpdate(string EventType, string? Reason, DateTimeOffset OccurredAtUtc);
+
 public interface ICaseQueryStore
 {
+    /// <summary>The newest qualifying staff act for each supplied Case.</summary>
+    Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
+        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken);
+
     Task<SearchCasesResult> SearchAsync(
         SearchCasesQuery query,
         CancellationToken cancellationToken);

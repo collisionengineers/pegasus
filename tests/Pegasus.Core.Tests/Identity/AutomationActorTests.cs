@@ -105,6 +105,11 @@ public sealed class AutomationActorTests
 
     private sealed class RecordingStore : ICaseQueryStore
     {
+
+        public Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
+            IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public SearchCasesQuery? Query { get; private set; }
 
         public Task<SearchCasesResult> SearchAsync(
