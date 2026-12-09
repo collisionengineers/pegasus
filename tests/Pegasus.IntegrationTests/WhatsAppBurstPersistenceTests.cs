@@ -1102,6 +1102,27 @@ public sealed class WhatsAppBurstPersistenceTests
             .GetInstructionsAsync("reader-1", CancellationToken.None)).RequestedMedia;
         Assert.Contains(afterWorkerDeferrals, item => item.ProviderMessageId == "recovery-05-00");
         Assert.Contains(afterWorkerDeferrals, item => item.ProviderMessageId == "staff-linked-file");
+
+        staging.BlockExistsUntilCancelled = true;
+        staging.ResetExistsCalls();
+        var timedOut = (await WhatsAppStoreOf(database, staging, requestCursor)
+            .GetInstructionsAsync("reader-1", CancellationToken.None)).RequestedMedia;
+        Assert.Equal("staff-linked-file", Assert.Single(timedOut).ProviderMessageId);
+
+        staging.BlockExistsUntilCancelled = false;
+        staging.ResetExistsCalls();
+        var recoveredAfterTimeout = (await WhatsAppStoreOf(database, staging, requestCursor)
+            .GetInstructionsAsync("reader-1", CancellationToken.None)).RequestedMedia;
+        Assert.Contains(recoveredAfterTimeout, item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal));
+
+        staging.BlockExistsUntilCancelled = true;
+        staging.ResetExistsCalls();
+        using var callerCancellation = new CancellationTokenSource();
+        var canceledAnswer = WhatsAppStoreOf(database, staging, requestCursor)
+            .GetInstructionsAsync("reader-cancel", callerCancellation.Token);
+        await staging.ExistsStarted;
+        callerCancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceledAnswer);
     }
 
     [Fact]
@@ -1779,10 +1800,17 @@ public sealed class WhatsAppBurstPersistenceTests
     {
         private readonly Dictionary<string, byte[]> files = new(StringComparer.Ordinal);
         private int existsCalls;
+        private TaskCompletionSource existsStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public int? FailExistsOnCall { get; set; }
+        public bool BlockExistsUntilCancelled { get; set; }
+        public Task ExistsStarted => existsStarted.Task;
 
-        public void ResetExistsCalls() => existsCalls = 0;
+        public void ResetExistsCalls()
+        {
+            existsCalls = 0;
+            existsStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         public Task<string> StoreAsync(
             string sha256,
@@ -1798,14 +1826,20 @@ public sealed class WhatsAppBurstPersistenceTests
         public Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken) =>
             Task.FromResult(files.TryGetValue(storageKey, out var bytes) ? (ReadOnlyMemory<byte>?)bytes : null);
 
-        public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken)
+        public async Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken)
         {
             if (Interlocked.Increment(ref existsCalls) == FailExistsOnCall)
             {
                 throw new IOException("Synthetic staging probe failure.");
             }
 
-            return Task.FromResult(files.ContainsKey(storageKey));
+            if (BlockExistsUntilCancelled)
+            {
+                existsStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            return files.ContainsKey(storageKey);
         }
 
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken)
