@@ -251,6 +251,25 @@ public sealed class AutomationFileContentScanTests
     }
 
     [Fact]
+    public async Task AllTextPagesFitExactlyWithoutReservingAnUnusedNotice()
+    {
+        var first = new PdfPageText(1, new string('A', 80), NeedsOcr: false, Truncated: false);
+        var last = new PdfPageText(2, new string('B', 80), NeedsOcr: false, Truncated: false);
+        var unrestricted = await DeliverAsync(new PageReader(first, last), 100_000);
+        var exact = EncodedSize(unrestricted.Blocks);
+
+        var result = await DeliverAsync(new PageReader(first, last), exact);
+
+        Assert.True(result.ContentIncluded);
+        Assert.Null(result.Notice);
+        Assert.Equal(exact, EncodedSize(result.Blocks));
+        Assert.Collection(result.Blocks.OfType<TextContentBlock>(),
+            block => Assert.Contains("2 page(s)", block.Text, StringComparison.Ordinal),
+            block => Assert.Contains(first.Text, block.Text, StringComparison.Ordinal),
+            block => Assert.Contains(last.Text, block.Text, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task TruncatedOnlyOrLastPageIsNeverPresentedAsComplete()
     {
         var only = await DeliverAsync(new PageReader(new PdfPageText(1, "partial", NeedsOcr: false, Truncated: true)), 100_000);

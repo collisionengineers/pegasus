@@ -239,6 +239,13 @@ internal static class AutomationFileContent
         var charged = Encoding.UTF8.GetByteCount(header);
         var nextPage = (int?)null;
         var hasDeliveredPage = false;
+        // A complete all-text range needs no continuation line. Check it as a
+        // whole first so reserving a line cannot exclude pages that all fit.
+        var wholeTextRangeFits = extracted.Pages.Count == extracted.PageCount - fromPage + 1
+            && extracted.Pages.All(page => !page.NeedsOcr && !page.Truncated)
+            && (long)charged + extracted.Pages.Sum(page =>
+                (long)Encoding.UTF8.GetByteCount(PageHeading(page, extracted.PageCount))
+                + Encoding.UTF8.GetByteCount(page.Text)) <= inlineLimit;
 
         foreach (var page in extracted.Pages)
         {
@@ -253,7 +260,7 @@ internal static class AutomationFileContent
             var text = heading + page.Text;
             var textBytes = Encoding.UTF8.GetByteCount(text);
             var hasMorePages = page.Number < extracted.PageCount;
-            var followingPageNoticeBytes = hasMorePages
+            var followingPageNoticeBytes = hasMorePages && !wholeTextRangeFits
                 ? Encoding.UTF8.GetByteCount(ContinuationNotice(page.Number + 1))
                 : 0;
             var reservedNoticeBytes = followingPageNoticeBytes;
