@@ -68,6 +68,19 @@ public sealed partial class DetailsModel
         return NotesSection?.PinnedNoteIds.Contains(entry.EntryId) == true;
     }
 
+    public Task<IActionResult> OnPostSetCaseUrgencyAsync(
+        Guid id,
+        string operationKey,
+        bool isUrgent,
+        CancellationToken cancellationToken) =>
+        ExecuteRecordActAsync(
+            id,
+            "set_case_urgency",
+            actor => setCaseUrgency.ExecuteAsync(
+                new(id, actor, RequireOperationKey(operationKey), isUrgent), cancellationToken),
+            isUrgent ? SetCaseUrgency.MarkedHistory : SetCaseUrgency.ClearedHistory,
+            RedirectToDetails);
+
     public Task<IActionResult> OnPostRaiseCaseAlertAsync(
         Guid id,
         string operationKey,

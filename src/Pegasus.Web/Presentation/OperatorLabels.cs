@@ -912,6 +912,8 @@ public static partial class OperatorLabels
     public static string HistoryEvent(string? eventType) => eventType switch
     {
         "operator_note" => "Note",
+        Pegasus.Core.Cases.SetCaseUrgency.MarkedEventType => Pegasus.Core.Cases.SetCaseUrgency.MarkedHistory,
+        Pegasus.Core.Cases.SetCaseUrgency.ClearedEventType => Pegasus.Core.Cases.SetCaseUrgency.ClearedHistory,
         "case_workspace_saved" => "Case data saved",
         "case_accepted" => "Case created",
         "case_created_as_replacement" => "Created as a replacement case",

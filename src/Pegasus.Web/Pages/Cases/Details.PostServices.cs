@@ -28,6 +28,7 @@ public sealed partial class DetailsModel
     private ICreateCaseTask createCaseTask => field ??= PostService<ICreateCaseTask>();
     private IAssignCaseTask assignCaseTask => field ??= PostService<IAssignCaseTask>();
     private ICompleteCaseTask completeCaseTask => field ??= PostService<ICompleteCaseTask>();
+    private SetCaseUrgency setCaseUrgency => field ??= PostService<SetCaseUrgency>();
     private RaiseCaseAlert raiseCaseAlert => field ??= PostService<RaiseCaseAlert>();
     private AcknowledgeCaseAlert acknowledgeCaseAlert => field ??= PostService<AcknowledgeCaseAlert>();
     private CancelCaseAlert cancelCaseAlert => field ??= PostService<CancelCaseAlert>();

@@ -417,6 +417,15 @@
                 }
                 @if (Model.MayManageAlerts)
                 {
+                    <form method="post" asp-page="/Cases/Details" asp-page-handler="SetCaseUrgency" asp-route-id="@workflow.CaseId" id="case-urgency-form">
+                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
+                        <input type="hidden" name="view" value="@Model.ViewRoute" />
+                        <input type="hidden" name="section" value="@Model.Section" />
+                        <input type="hidden" name="isUrgent" value="@(workflow.IsUrgent ? "false" : "true")" />
+                        <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Working" data-case-urgency>
+                            @(workflow.IsUrgent ? "Clear urgent mark" : "Mark as urgent")
+                        </button>
+                    </form>
                     <button type="button" class="btn" data-dialog-open="case-alerts-dialog" data-case-alerts-menu-item>
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
                         <span>@CaseWorkspaceLabels.Alerts.MenuItem(Model.ActiveAlertCount)</span>
