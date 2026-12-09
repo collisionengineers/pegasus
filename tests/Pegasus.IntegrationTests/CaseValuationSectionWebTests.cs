@@ -1607,6 +1607,93 @@ public sealed partial class CaseValuationSectionWebTests
     }
 
     /// <summary>
+    /// Get valuation with a blank month asks in the month of the Case's accepted
+    /// accident date (2555), the same month the answer fills into the card.
+    /// </summary>
+    [Fact]
+    public async Task ABlankMonthIsAskedInTheAccidentMonth()
+    {
+        var store = new RecordingCaseDetailsStore();
+        await GiveAccidentDateAsync(store, new DateOnly(2026, 2, 17));
+        var valuation = new RecordingValuationSection(store.CaseId);
+        var provider = new FakeGuideValuationProvider(ValuationSource.Brego, 13_250m, 11_000m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ICaseDataQueries>(services, store);
+            services.AddSingleton<IGuideValuationProvider>(provider);
+        });
+
+        using var response = await PostGetValuationAsync(workspace, ValuationSource.Brego, string.Empty, asJson: true);
+
+        using var answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("ok", answer.RootElement.GetProperty("status").GetString());
+        Assert.Equal("2026-02", answer.RootElement.GetProperty("guideMonth").GetString());
+        var asked = Assert.Single(provider.Requests);
+        Assert.Equal(new DateOnly(2026, 2, 1), asked.GuideMonth);
+    }
+
+    /// <summary>A month entered on the card is asked as entered, whatever the accident month.</summary>
+    [Fact]
+    public async Task AnEnteredMonthIsAskedInsteadOfTheAccidentMonth()
+    {
+        var store = new RecordingCaseDetailsStore();
+        await GiveAccidentDateAsync(store, new DateOnly(2026, 2, 17));
+        var valuation = new RecordingValuationSection(store.CaseId);
+        var provider = new FakeGuideValuationProvider(ValuationSource.Brego, 13_250m, 11_000m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ICaseDataQueries>(services, store);
+            services.AddSingleton<IGuideValuationProvider>(provider);
+        });
+
+        using var response = await PostGetValuationAsync(workspace, ValuationSource.Brego, "2026-08", asJson: true);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var asked = Assert.Single(provider.Requests);
+        Assert.Equal(new DateOnly(2026, 8, 1), asked.GuideMonth);
+    }
+
+    /// <summary>CAP values only as of today, so a blank month is the current month even on a dated Case.</summary>
+    [Fact]
+    public async Task ABlankCapMonthIsTheCurrentMonthOnADatedCase()
+    {
+        var store = new RecordingCaseDetailsStore();
+        await GiveAccidentDateAsync(store, new DateOnly(2026, 2, 17));
+        var valuation = new RecordingValuationSection(store.CaseId);
+        var provider = new FakeGuideValuationProvider(ValuationSource.Cap, 9_000m, 7_500m);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            valuation.Register(services);
+            Substitute<ICaseDataQueries>(services, store);
+            services.AddSingleton<IGuideValuationProvider>(provider);
+        });
+        var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
+
+        using var response = await PostGetValuationAsync(workspace, ValuationSource.Cap, string.Empty, asJson: true);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var asked = Assert.Single(provider.Requests);
+        Assert.Equal(new DateOnly(today.Year, today.Month, 1), asked.GuideMonth);
+    }
+
+    /// <summary>The Case holds a confirmed accident date, as the fetch reads it.</summary>
+    private static async Task GiveAccidentDateAsync(RecordingCaseDetailsStore store, DateOnly date)
+    {
+        var data = (await store.GetAsync(store.CaseId, CaseWorkSelector.Current, CancellationToken.None))!;
+        var source = new CaseDataSource(CaseDataSourceKind.StaffCorrection, "test", "Test", "test", 1);
+        store.DataOverride = data with
+        {
+            Accident = data.Accident with
+            {
+                IncidentDate = new CaseField<DateOnly>(
+                    null, null, new CaseDataValue<DateOnly>(date, CaseDataValueKind.Confirmed, source, "staff", DateTimeOffset.UnixEpoch)),
+            },
+        };
+    }
+
+    /// <summary>
     /// A source that has answered for the Case is not asked again for the same
     /// month at the same registration and mileage: the button stays, and a second press is refused on the card with
     /// the operator's sentence, asking and recording nothing. Another month is
