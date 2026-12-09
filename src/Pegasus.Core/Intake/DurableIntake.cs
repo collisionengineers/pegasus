@@ -57,7 +57,8 @@ public sealed record IntakeWorkItem(
     Guid? ProcessedReceiptId,
     string? FailureCode,
     bool IsReevaluation = false,
-    bool HasPendingEvaluation = false);
+    bool HasPendingEvaluation = false,
+    long ObservedLinkStamp = 0);
 
 public enum StagedArtifactAuthorityState
 {
@@ -358,6 +359,35 @@ public interface IIntakeWorkStore
     Task<Guid?> FindStagedReceiptIdForReceiptAsync(
         Guid intakeReceiptId,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The link hand-off's lookup: the staged receipt behind a receipt, also
+    /// when no evaluation was committed, through the exact source identity and
+    /// a matching source hash. Only the link hand-off uses it; the default is
+    /// the evaluation-only lookup.
+    /// </summary>
+    Task<Guid?> FindStagedReceiptIdForLinkAsync(
+        Guid intakeReceiptId,
+        CancellationToken cancellationToken) =>
+        FindStagedReceiptIdForReceiptAsync(intakeReceiptId, cancellationToken);
+
+    /// <summary>
+    /// Settles a lease-owned attempt as a retry or terminal failure. Unlike
+    /// the overload without a stamp, a scheduled retry is made due at
+    /// <paramref name="nowUtc"/> in the same transaction when the receipt
+    /// gained a staff or agent link after the claim recorded
+    /// <paramref name="observedLinkStamp"/>. The default ignores the stamp.
+    /// </summary>
+    Task RetryProcessingAsync(
+        Guid workItemId,
+        string leaseToken,
+        DateTimeOffset dueAtUtc,
+        string failureCode,
+        bool terminal,
+        long observedLinkStamp,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) =>
+        RetryProcessingAsync(workItemId, leaseToken, dueAtUtc, failureCode, terminal, cancellationToken);
 }
 
 public interface IIntakeWorkEnqueuer
@@ -1601,6 +1631,8 @@ public sealed class ProcessQueuedIntake(
             dueAtUtc,
             failureCode,
             terminal,
+            workItem.ObservedLinkStamp,
+            nowUtc,
             cancellationToken);
     }
 
@@ -2067,7 +2099,7 @@ public sealed class LinkIntake(
 
         try
         {
-            var stagedReceiptId = await workStore.FindStagedReceiptIdForReceiptAsync(receiptId, cancellationToken);
+            var stagedReceiptId = await workStore.FindStagedReceiptIdForLinkAsync(receiptId, cancellationToken);
             if (stagedReceiptId is { } id)
             {
                 await workEnqueuer.EnqueueAsync(id, cancellationToken);
