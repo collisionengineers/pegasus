@@ -2688,7 +2688,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                           where groupIds.Contains(member.GroupId)
                           orderby work.StagedReceiptId
                           select new { work.StagedReceiptId, work.State, work.AttemptCount, work.FailureCode }).ToArrayAsync();
-        return rows.Select(item => (item.StagedReceiptId, item.State, item.AttemptCount, item.FailureCode)).ToArray();
+        return rows.Select(item => (item.StagedReceiptId, item.State, item.AttemptCount, (string?)item.FailureCode)).ToArray();
     }
 
     private static async Task<(Guid AssetId, string? BoxFileId, string? BoxVersionId)[]> GroupConfirmedFilesAsync(
@@ -2701,7 +2701,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
                           where groupIds.Contains(member.GroupId)
                           orderby asset.Id
                           select new { asset.Id, asset.BoxFileId, asset.BoxVersionId }).ToArrayAsync();
-        return rows.Select(item => (item.Id, item.BoxFileId, item.BoxVersionId)).ToArray();
+        return rows.Select(item => (item.Id, (string?)item.BoxFileId, (string?)item.BoxVersionId)).ToArray();
     }
 
     private static async Task<(Guid AssetId, string StorageKey, string ContentHash)[]> GroupAssetKeysAsync(
