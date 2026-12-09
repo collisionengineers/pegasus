@@ -1665,7 +1665,7 @@ public sealed partial class GlassRepairEstimateGateway(
     /// </summary>
     public async Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
         Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
-        bool force, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         var material = await RequireSessionAsync(sessionId, expectedVersion, cancellationToken);
         var session = material.Session;
@@ -1695,7 +1695,7 @@ public sealed partial class GlassRepairEstimateGateway(
                 session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
             return new(session, GlassRepairEstimateContinuation.None);
         }
-        if (actor is null || (!force && now < updatedAtUtc + GlassRepairEstimateSessionPolicy.GlassRetryInterval))
+        if (actor is null || now < updatedAtUtc + GlassRepairEstimateSessionPolicy.GlassRetryInterval)
         {
             return new(session, GlassRepairEstimateContinuation.None);
         }

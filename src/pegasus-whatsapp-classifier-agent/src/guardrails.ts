@@ -11,6 +11,7 @@
 // - Generate bounded, deterministic mcp: operation keys (<= 60 chars).
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type {
   WhatsAppCandidateCase,
   WhatsAppTriageDecision,
@@ -31,23 +32,9 @@ export const ExcludedAuditCategories: ReadonlySet<string> = new Set([
  * Non-content WhatsApp system message types and album containers excluded from
  * classifier eligibility (Lead Q3 ruling).
  */
-export const IneligibleMessageTypes: ReadonlySet<string> = new Set([
-  "album",
-  "call_log",
-  "ciphertext",
-  "e2e_notification",
-  "gp2",
-  "groups_v4_invite",
-  "interactive",
-  "message_history_notice",
-  "notification",
-  "notification_template",
-  "pinned_message",
-  "protocol",
-  "revoked",
-  "system",
-  "unknown",
-]);
+export const IneligibleMessageTypes: ReadonlySet<string> = new Set(
+  JSON.parse(readFileSync(new URL("./non-content-types.json", import.meta.url), "utf8")) as string[],
+);
 
 export type GuardrailRefusalCode =
   | "outside_batch"

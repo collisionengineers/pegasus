@@ -2,9 +2,7 @@
 // Pegasus.Core.Operations.ClassifierRuns, so replay records and future live
 // runs share one open/close schema (reusing pegasus_classifier_run_record).
 
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { agentVersion as commonAgentVersion } from "@pegasus/classifier-common";
 import type {
   RunAction,
   RunFacts,
@@ -310,30 +308,5 @@ export function buildRunFacts(input: {
 }
 
 export function agentVersion(): string {
-  let directory = fileURLToPath(new URL(".", import.meta.url));
-  for (;;) {
-    const version = versionIn(directory);
-    if (version !== undefined) {
-      return version;
-    }
-    const parent = dirname(directory);
-    if (parent === directory) {
-      return "unknown";
-    }
-    directory = parent;
-  }
-}
-
-function versionIn(directory: string): string | undefined {
-  try {
-    const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
-      name?: unknown;
-      version?: unknown;
-    };
-    return manifest.name === PackageName && typeof manifest.version === "string"
-      ? manifest.version
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  return commonAgentVersion(import.meta.url, PackageName);
 }

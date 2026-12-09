@@ -22,6 +22,7 @@
     "@azure/functions": "^4.16.5",
     "@azure/identity": "^4.13.3",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "@pegasus/classifier-common": "file:../pegasus-classifier-common",
     "zod": "^4.6.7"
   },
   "devDependencies": {
