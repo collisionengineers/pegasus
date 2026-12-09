@@ -1,3 +1,4 @@
+import { cachedToken } from "@pegasus/classifier-common";
 // Live Pegasus Automation MCP client for the WhatsApp classifier runtime (PR 06),
 // aligned byte-for-byte with Pegasus's C# MCP serializers (WhatsAppMcpTools.cs,
 // CaseMcpTools.cs, AutomationFileContent.cs, ClassifierRunMcpTools.cs) and
@@ -149,8 +150,9 @@ export class StreamableHttpMcpInvoker implements McpToolInvoker {
   }
 
   async accessToken(): Promise<string> {
-    if (this.token && this.token.expiresAt > Date.now() + 60_000) {
-      return this.token.value;
+    const cached = cachedToken(this.token, Date.now());
+    if (cached !== undefined) {
+      return cached;
     }
     const target = new URL(this.config.tokenUrl);
     if (target.origin.toLowerCase() !== this.allowedOrigin) {

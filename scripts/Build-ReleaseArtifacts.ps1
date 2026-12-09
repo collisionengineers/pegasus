@@ -113,6 +113,8 @@ try {
     $workerPublish = Join-Path $stagingRoot 'worker'
     $classifierSource = Join-Path $repositoryRoot 'src/pegasus-classifier-agent'
     $classifierPublish = Join-Path $stagingRoot 'classifier'
+    $classifierCommon = Join-Path $repositoryRoot 'src/pegasus-classifier-common'
+    $classifierCommonStage = Join-Path $stagingRoot 'pegasus-classifier-common'
 
     $buildProperties = @(
         "-p:Version=$Version",
@@ -174,7 +176,8 @@ try {
     }
     finally { Pop-Location }
     New-Item -ItemType Directory -Path $classifierPublish | Out-Null
-    foreach ($classifierFile in @('host.json', 'package.json', 'package-lock.json')) {
+    Copy-Item -LiteralPath $classifierCommon -Destination $classifierCommonStage -Recurse
+    foreach ($classifierFile in @('host.json', 'package.json', 'package-lock.json', '.npmrc')) {
         Copy-Item -LiteralPath (Join-Path $classifierSource $classifierFile) -Destination $classifierPublish
     }
     Copy-Item -LiteralPath (Join-Path $classifierSource 'dist') -Destination $classifierPublish -Recurse

@@ -256,6 +256,7 @@ jobs:
           cache-dependency-path: |
             src/pegasus-classifier-agent/package-lock.json
             src/pegasus-whatsapp-classifier-agent/package-lock.json
+            src/pegasus-classifier-common/package.json
       - name: Install (mail classifier)
         run: npm ci --no-audit --no-fund
       - name: Typecheck (mail classifier)
@@ -276,6 +277,26 @@ jobs:
       - name: Test (WhatsApp classifier)
         working-directory: src/pegasus-whatsapp-classifier-agent
         run: npm test
+      - name: Verify isolated mail classifier package
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          mkdir "$stage/classifier"
+          cp -R ../pegasus-classifier-common "$stage/pegasus-classifier-common"
+          cp -R dist package.json package-lock.json .npmrc host.json "$stage/classifier/"
+          (cd "$stage/classifier" && npm ci --omit=dev --os=linux --cpu=x64 --libc=glibc --ignore-scripts --no-audit --no-fund)
+          test ! -L "$stage/classifier/node_modules/@pegasus/classifier-common"
+          for file in index.js index.d.ts package.json; do
+            cmp "../pegasus-classifier-common/$file" "$stage/classifier/node_modules/@pegasus/classifier-common/$file"
+          done
+          (cd "$stage/classifier" && zip -qr "$stage/classifier.zip" .)
+          mkdir "$stage/extracted"
+          unzip -q "$stage/classifier.zip" -d "$stage/extracted"
+          rm -rf "$stage/classifier" "$stage/pegasus-classifier-common"
+          (cd "$stage/extracted" && node --input-type=module -e 'const m = await import("@pegasus/classifier-common"); if (typeof m.agentVersion !== "function") process.exit(1); const r = await import("./dist/runs.js"); if (r.agentVersion() !== "1.0.0") process.exit(1)')
+          if unzip -Z1 "$stage/classifier.zip" | grep -Ei 'whatsapp|non-content-types|credentials|prompts/'; then exit 1; fi
       - uses: ./.github/actions/lane-passed
         with:
           lane: classifier

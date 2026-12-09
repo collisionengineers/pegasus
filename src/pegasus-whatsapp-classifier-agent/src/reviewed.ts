@@ -4,8 +4,7 @@
 // local dry run can never suppress subsequent writes.
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readJson, replaceJson } from "@pegasus/classifier-common";
 import type { WhatsAppWindowMessage } from "./contract.js";
 
 export interface ScanCursor {
@@ -89,25 +88,12 @@ export class FileReviewedStore implements ReviewedStore {
   constructor(private readonly path: string) {}
 
   private async load(): Promise<ReviewedFile> {
-    try {
-      const parsed = JSON.parse(await readFile(this.path, "utf8")) as Partial<ReviewedFile>;
-      return {
-        whatsapp: parsed.whatsapp ?? {},
-        cursor: parseCursor(parsed.cursor),
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return { whatsapp: {}, cursor: null };
-      }
-      throw error;
-    }
+    const parsed = await readJson(this.path, () => ({ whatsapp: {}, cursor: null })) as Partial<ReviewedFile>;
+    return { whatsapp: parsed.whatsapp ?? {}, cursor: parseCursor(parsed.cursor) };
   }
 
   private async save(file: ReviewedFile): Promise<void> {
-    await mkdir(dirname(this.path), { recursive: true });
-    const temporary = `${this.path}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(file, null, 2)}\n`, "utf8");
-    await rename(temporary, this.path);
+    await replaceJson(this.path, file, { createDirectory: true, indent: 2, suffix: "\n" });
   }
 
   async get(messageId: string): Promise<ReviewedRecord | undefined> {

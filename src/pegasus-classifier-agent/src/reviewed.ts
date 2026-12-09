@@ -15,7 +15,7 @@
 // One more row, partition meta, row hidden-ticks: how many runs in a row
 // listed no candidate while Pegasus counted mail awaiting a decision (#1892).
 
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readJson, replaceJson } from "@pegasus/classifier-common";
 import { TableClient } from "@azure/data-tables";
 import { ManagedIdentityCredential } from "@azure/identity";
 
@@ -107,20 +107,11 @@ export class FileReviewedStore implements ReviewedStore {
   constructor(private readonly path: string) {}
 
   private async load(): Promise<ReviewedFile> {
-    try {
-      return JSON.parse(await readFile(this.path, "utf8")) as ReviewedFile;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return { mail: {}, hiddenTicks: 0 };
-      }
-      throw error;
-    }
+    return await readJson(this.path, () => ({ mail: {}, hiddenTicks: 0 })) as ReviewedFile;
   }
 
   private async save(file: ReviewedFile): Promise<void> {
-    const temporary = `${this.path}.tmp`;
-    await writeFile(temporary, JSON.stringify(file), "utf8");
-    await rename(temporary, this.path);
+    await replaceJson(this.path, file, { createDirectory: false, suffix: "" });
   }
 
   async get(messageId: string): Promise<ReviewedRecord | undefined> {
