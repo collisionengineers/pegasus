@@ -2281,6 +2281,18 @@ public sealed partial class EfCaseWorkflowStore(
         }
 
         var now = timeProvider.GetUtcNow();
+        var markBlockReason = await ReportMarkEvidenceBlockReasonAsync(
+            context,
+            workflow.CaseId,
+            request.EvidenceId,
+            request.GenerationId,
+            request.SecondGenerationId,
+            cancellationToken);
+        if (markBlockReason is not null)
+        {
+            return AutoLinkNotLinked(markBlockReason);
+        }
+
         // The works the evidence proves: the one the send's generation names,
         // the current work when the send was not Pegasus's own, and the other
         // work too when one send carried both reports (operator, 12 October
@@ -2299,17 +2311,6 @@ public sealed partial class EfCaseWorkflowStore(
                 targets.Add(secondWork);
             }
         }
-        if (await WasDiscoveredDuringRetiredMarkAsync(
-                context,
-                workflow.CaseId,
-                request.EvidenceId,
-                request.GenerationId,
-                request.SecondGenerationId,
-                cancellationToken))
-        {
-            return AutoLinkNotLinked("report_mark_replacement_requires_staff");
-        }
-
         var linkable = new List<(CaseWorkEntity? Work, CaseReportSentEvidenceEntity Evidence)>();
         string? notLinkedReason = null;
         foreach (var target in targets)
@@ -2444,7 +2445,7 @@ public sealed partial class EfCaseWorkflowStore(
         return true;
     }
 
-    private static Task<bool> WasDiscoveredDuringRetiredMarkAsync(
+    private static async Task<string?> ReportMarkEvidenceBlockReasonAsync(
         PegasusDbContext context,
         Guid caseId,
         Guid evidenceId,
@@ -2455,10 +2456,10 @@ public sealed partial class EfCaseWorkflowStore(
         var generationIds = new[] { firstGenerationId, secondGenerationId }.OfType<Guid>().Distinct().ToArray();
         if (generationIds.Length == 0)
         {
-            return Task.FromResult(false);
+            return null;
         }
 
-        return (
+        return await (
             from evidence in context.CaseReportSentEvidence.AsNoTracking()
             from declaration in context.CaseDeclaredReportSends.AsNoTracking()
             join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
@@ -2467,10 +2468,57 @@ public sealed partial class EfCaseWorkflowStore(
             where evidence.Id == evidenceId
                 && generation.CaseId == caseId
                 && generationIds.Contains(generation.Id)
-                && declaration.UndoneAtUtc != null
                 && declaration.MarkedAtUtc <= evidence.DiscoveredAtUtc
-                && evidence.DiscoveredAtUtc < declaration.UndoneAtUtc
-            select declaration.Id)
+                && (declaration.UndoneAtUtc == null || evidence.DiscoveredAtUtc < declaration.UndoneAtUtc)
+            select declaration.UndoneAtUtc == null
+                ? "report_mark_active"
+                : "report_mark_replacement_requires_staff")
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private static async Task<bool> IsPairedEvidenceForWorkReuseAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid targetWorkId,
+        CaseReportSentEvidenceEntity evidence,
+        CancellationToken cancellationToken)
+    {
+        var linkedWorkIds = await context.CaseWorks.AsNoTracking()
+            .Where(work => work.CaseId == workflow.CaseId && work.ReportSentEvidenceId == evidence.Id)
+            .Select(work => work.Id)
+            .ToListAsync(cancellationToken);
+        if (workflow.ReportSentEvidenceId == evidence.Id)
+        {
+            linkedWorkIds.Add(await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken));
+        }
+
+        var otherWorkIds = linkedWorkIds.Where(workId => workId != targetWorkId).Distinct().ToArray();
+        if (otherWorkIds.Length == 0)
+        {
+            return false;
+        }
+
+        return await (
+            from operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+                on operation.MailboxId equals mailbox.Id
+            join firstGeneration in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on operation.ContextId equals firstGeneration.Id
+            join secondGeneration in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on operation.SecondContextId equals (Guid?)secondGeneration.Id
+            where operation.Purpose == StaffMailPurpose.CaseReport
+                && operation.State == StaffMailState.Sent
+                && operation.ObservedSentImmutableMessageId == evidence.ImmutableItemIdentity
+                && mailbox.Address == evidence.MailboxIdentity
+                && ((firstGeneration.CaseId == workflow.CaseId
+                        && firstGeneration.WorkId == targetWorkId
+                        && secondGeneration.CaseId == workflow.CaseId
+                        && otherWorkIds.Contains(secondGeneration.WorkId))
+                    || (secondGeneration.CaseId == workflow.CaseId
+                        && secondGeneration.WorkId == targetWorkId
+                        && firstGeneration.CaseId == workflow.CaseId
+                        && otherWorkIds.Contains(firstGeneration.WorkId)))
+            select operation.Id)
             .AnyAsync(cancellationToken);
     }
 
@@ -2551,6 +2599,19 @@ public sealed partial class EfCaseWorkflowStore(
                 "evidence_already_linked",
                 "The retained approved-mailbox Sent evidence is already linked to a case.");
         }
+        if (evidence.CaseId == workflow.CaseId
+            && !await IsPairedEvidenceForWorkReuseAsync(
+                context,
+                workflow,
+                workId,
+                evidence,
+                cancellationToken))
+        {
+            return new(
+                null,
+                "evidence_already_linked",
+                "The retained approved-mailbox Sent evidence is already linked to this Case.");
+        }
         if (evidence.SentAtUtc > now || evidence.DiscoveredAtUtc > now)
         {
             return new(
@@ -2619,11 +2680,14 @@ public sealed partial class EfCaseWorkflowStore(
         ActionActor actor,
         DateTimeOffset linkedAtUtc)
     {
-        evidence.CaseId = workflow.CaseId;
-        evidence.LinkedAtUtc = linkedAtUtc;
-        evidence.LinkedByKind = actor.Kind.ToString();
-        evidence.LinkedBySubjectId = actor.SubjectId;
-        evidence.LinkedByRolesJson = RolesJson(actor);
+        if (evidence.CaseId is null)
+        {
+            evidence.CaseId = workflow.CaseId;
+            evidence.LinkedAtUtc = linkedAtUtc;
+            evidence.LinkedByKind = actor.Kind.ToString();
+            evidence.LinkedBySubjectId = actor.SubjectId;
+            evidence.LinkedByRolesJson = RolesJson(actor);
+        }
         if (pastWork is not null)
         {
             // The Inspection report's evidence, once the Audit drives the
