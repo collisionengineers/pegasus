@@ -301,6 +301,68 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
+    public async Task EmailMarkLinksTheExactDetectedMailForItsMailboxAndGeneration()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, actor, "start-email-evidence-mark", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-start-email-evidence-mark"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        Guid mailboxId;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            mailboxId = await context.Set<ApprovedMailboxEntity>()
+                .Where(item => item.MailboxIdentity == WorkflowHarness.ApprovedMailboxIdentity && item.AllowOutgoing)
+                .Select(item => item.Id)
+                .SingleAsync();
+        }
+
+        var now = harness.TimeProvider.GetUtcNow();
+        var sender = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        const string suffix = "email-evidence-mark";
+        await SeedReportSendAsync(
+            harness,
+            sender,
+            $"immutable-item-{suffix}",
+            [],
+            generationId,
+            mailboxId);
+        var evidence = await RetainReportEvidenceAsync(
+            harness,
+            suffix,
+            now.AddMinutes(-1),
+            now.AddSeconds(-30));
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, started.Version, actor, "claim-email-evidence-mark"), default);
+
+        var marked = await harness.Store.MarkReportSentAsync(
+            new MarkReportSentRequest(
+                harness.CaseId,
+                started.Version,
+                actor,
+                "mark-email-detected-evidence",
+                string.Empty,
+                lease.Token,
+                CaseWorkSelector.Current,
+                generationId,
+                ReportSendChannel.Email,
+                mailboxId),
+            default);
+
+        Assert.Equal(Guid.Empty, marked.DeclarationId);
+        Assert.Equal(evidence.EvidenceId, marked.Workflow.ReportSentEvidence?.EvidenceId);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.Empty(await after.CaseDeclaredReportSends.ToListAsync());
+        var history = await after.CaseWorkflowEvents.SingleAsync(
+            item => item.OperationKey == "mark-email-detected-evidence");
+        Assert.Equal("report_evidence_linked", history.EventType);
+    }
+
+    [Fact]
     public async Task WorkerLinkBindsOnlyTheRetiredMarkActiveAtOriginalDiscovery()
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
@@ -5416,37 +5478,42 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         WorkflowHarness harness,
         ActionActor sender,
         string immutableItemIdentity,
-        IReadOnlyList<string> afterSendTasks)
+        IReadOnlyList<string> afterSendTasks,
+        Guid? generationId = null,
+        Guid? mailboxId = null)
     {
         var now = harness.TimeProvider.GetUtcNow();
-        var generationId = Guid.NewGuid();
+        var selectedGenerationId = generationId ?? Guid.NewGuid();
         var operationId = Guid.NewGuid();
         var operationKey = $"send-report-{operationId:N}";
         await using var context = await harness.Factory.CreateDbContextAsync();
-        context.Set<CaseReportGenerationEntity>().Add(new()
+        if (generationId is null)
         {
-            Id = generationId,
-            CaseId = harness.CaseId,
-            WorkId = harness.CaseId,
-            CaseVersion = 1,
-            SnapshotHash = new string('b', 64),
-            SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, $"send-{generationId:N}"),
-            TemplateVersion = "test",
-            RendererVersion = "test",
-            State = "ready",
-            GeneratedAtUtc = now.AddMinutes(-10),
-            Version = 1
-        });
+            context.Set<CaseReportGenerationEntity>().Add(new()
+            {
+                Id = selectedGenerationId,
+                CaseId = harness.CaseId,
+                WorkId = harness.CaseId,
+                CaseVersion = 1,
+                SnapshotHash = new string('b', 64),
+                SnapshotJson = ReportGenerationSnapshotFixture.Json(harness.CaseId, $"send-{selectedGenerationId:N}"),
+                TemplateVersion = "test",
+                RendererVersion = "test",
+                State = "ready",
+                GeneratedAtUtc = now.AddMinutes(-10),
+                Version = 1
+            });
+        }
         context.Set<StaffMailSendOperationEntity>().Add(new()
         {
             Id = operationId,
             ActorSubjectId = sender.SubjectId,
-            MailboxId = Guid.NewGuid(),
+            MailboxId = mailboxId ?? Guid.NewGuid(),
             MailboxGeneration = 1,
             OperationKey = operationKey,
             PayloadHash = new string('d', 64),
             Purpose = Pegasus.Core.Operations.StaffMailPurpose.CaseReport,
-            ContextId = generationId,
+            ContextId = selectedGenerationId,
             ContextVersion = 1,
             ComposeMode = Pegasus.Core.Operations.StaffMailComposeMode.New,
             RecipientsJson = "[]",
@@ -5483,7 +5550,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             CorrelationId = operationKey
         });
         await context.SaveChangesAsync();
-        return (generationId, operationId);
+        return (selectedGenerationId, operationId);
     }
 
     private static async Task<Guid> SeedConfirmedReportGenerationAsync(WorkflowHarness harness, Guid caseId)

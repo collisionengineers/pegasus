@@ -79,7 +79,7 @@ internal static class CaseWorkScope
         var workIds = rows.Select(work => work.Id).ToArray();
         var declaredSends = await context.CaseDeclaredReportSends.AsNoTracking()
             .Where(send => workIds.Contains(send.WorkId) && send.UndoneAtUtc == null)
-            .ToDictionaryAsync(send => send.WorkId, MapDeclaredReportSend, cancellationToken);
+            .ToDictionaryAsync(send => send.WorkId, cancellationToken);
         var primary = rows.SingleOrDefault(work => work.Kind == CaseWorkKinds.Primary)
             ?? throw new InvalidDataException($"Case '{caseId}' has no primary work.");
         var audit = rows.SingleOrDefault(work => work.Kind == CaseWorkKinds.Audit);

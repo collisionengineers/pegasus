@@ -734,7 +734,7 @@ public sealed class EfCaseQueryStore(
                     && generation.WorkId == workId
                     && evidence.CaseId == null
                     && evidence.DiscoveredByKind == nameof(ActorKind.SystemWorker)
-                    && evidence.MailboxIdentity == mailbox.MailboxIdentity
+                    && evidence.MailboxIdentity == mailbox.Address
                     && operation.Purpose == StaffMailPurpose.CaseReport
                     && operation.State == StaffMailState.Sent
                     && operation.MailboxId == mailbox.Id

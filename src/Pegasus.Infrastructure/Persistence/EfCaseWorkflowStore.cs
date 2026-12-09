@@ -1147,35 +1147,6 @@ public sealed partial class EfCaseWorkflowStore(
             afterEvent: async (context, workflow, now) =>
             {
                 var operationKey = request.OperationKey.Trim();
-                var historyEvent = await context.CaseWorkflowEvents.SingleAsync(
-                    item => item.CaseId == request.CaseId && item.OperationKey == operationKey,
-                    cancellationToken);
-                var actionHistory = await context.ActionHistory.SingleAsync(
-                    item => item.AggregateType == "case"
-                        && item.AggregateId == request.CaseId.ToString("D")
-                        && item.CorrelationId == operationKey,
-                    cancellationToken);
-                if (!evidenceLinked)
-                {
-                    historyEvent.Reason = request.Channel == ReportSendChannel.WhatsApp
-                        ? "Report marked sent by WhatsApp."
-                        : $"Report marked sent from {markedMailboxAddress}.";
-                }
-                else
-                {
-                    historyEvent.EventType = "report_evidence_linked";
-                }
-                historyEvent.AfterJson = JsonSerializer.Serialize(new
-                {
-                    Workflow = JsonSerializer.Deserialize<JsonElement>(
-                        historyEvent.AfterJson ?? throw new InvalidDataException("The report-sent event has no state snapshot.")),
-                    WorkId = workId,
-                    DeclarationId = evidenceLinked ? (Guid?)null : declarationId,
-                    EvidenceId = linkedEvidenceId
-                });
-                actionHistory.EventKind = historyEvent.EventType;
-                actionHistory.Reason = historyEvent.Reason;
-                actionHistory.AfterJson = historyEvent.AfterJson;
                 if (evidenceLinked && !replacementBound)
                 {
                     var send = await ReportSentAfterSendTasks.SendOfSentEvidenceAsync(
@@ -1191,7 +1162,21 @@ public sealed partial class EfCaseWorkflowStore(
                         operationKey, request.Actor, now, cancellationToken);
                 }
             },
-            refuse: workflow => CaseMutationGuard.RequireNotArchived(workflow));
+            refuse: workflow => CaseMutationGuard.RequireNotArchived(workflow),
+            eventTypeSelector: _ => evidenceLinked ? "report_evidence_linked" : "report_sent_declared",
+            eventReasonSelector: _ => evidenceLinked
+                ? request.Reason.Trim()
+                : request.Channel == ReportSendChannel.WhatsApp
+                    ? "Report marked sent by WhatsApp."
+                    : $"Report marked sent from {markedMailboxAddress}.",
+            eventAfterJsonSelector: (_, afterJson) => JsonSerializer.Serialize(new
+            {
+                Workflow = JsonSerializer.Deserialize<JsonElement>(
+                    afterJson ?? throw new InvalidDataException("The report-sent event has no state snapshot.")),
+                WorkId = workId,
+                DeclarationId = evidenceLinked ? (Guid?)null : declarationId,
+                EvidenceId = linkedEvidenceId
+            }));
 
         if (workId == Guid.Empty)
         {
@@ -1254,7 +1239,7 @@ public sealed partial class EfCaseWorkflowStore(
          where generation.CaseId == caseId
              && generation.WorkId == workId
              && evidence.CaseId == null
-             && evidence.MailboxIdentity == mailbox.MailboxIdentity
+             && evidence.MailboxIdentity == mailbox.Address
              && operation.Purpose == StaffMailPurpose.CaseReport
              && operation.State == StaffMailState.Sent
              && operation.MailboxId == mailbox.Id
@@ -1996,12 +1981,16 @@ public sealed partial class EfCaseWorkflowStore(
         Action? onReplay = null,
         Action<CaseWorkflowEntity>? refuseReplay = null,
         Func<PegasusDbContext, CaseWorkflowEntity, CancellationToken, Task>? refuseReplayAsync = null,
-        Func<PegasusDbContext, CaseWorkflowEntity, DateTimeOffset, Task>? afterEvent = null) =>
+        Func<PegasusDbContext, CaseWorkflowEntity, DateTimeOffset, Task>? afterEvent = null,
+        Func<CaseWorkflowEntity, string>? eventTypeSelector = null,
+        Func<CaseWorkflowEntity, string>? eventReasonSelector = null,
+        Func<CaseWorkflowEntity, string?, string?>? eventAfterJsonSelector = null) =>
         StoreConcurrencyRetry.ExecuteAsync(
             token => MutateOnceAsync(
                 request, eventType, apply, token, discriminator, afterEvent: afterEvent,
                 refuse: refuse, refuseAsync: refuseAsync, onReplay: onReplay, refuseReplay: refuseReplay,
-                refuseReplayAsync: refuseReplayAsync),
+                refuseReplayAsync: refuseReplayAsync, eventTypeSelector: eventTypeSelector,
+                eventReasonSelector: eventReasonSelector, eventAfterJsonSelector: eventAfterJsonSelector),
             cancellationToken);
 
     private async Task<CaseWorkflowRecord> MutateOnceAsync(
@@ -2015,7 +2004,10 @@ public sealed partial class EfCaseWorkflowStore(
         Func<PegasusDbContext, CaseWorkflowEntity, CancellationToken, Task>? refuseAsync = null,
         Action? onReplay = null,
         Action<CaseWorkflowEntity>? refuseReplay = null,
-        Func<PegasusDbContext, CaseWorkflowEntity, CancellationToken, Task>? refuseReplayAsync = null)
+        Func<PegasusDbContext, CaseWorkflowEntity, CancellationToken, Task>? refuseReplayAsync = null,
+        Func<CaseWorkflowEntity, string>? eventTypeSelector = null,
+        Func<CaseWorkflowEntity, string>? eventReasonSelector = null,
+        Func<CaseWorkflowEntity, string?, string?>? eventAfterJsonSelector = null)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
@@ -2101,19 +2093,22 @@ public sealed partial class EfCaseWorkflowStore(
             CaseMutationGuard.EndWriteLease(workflow);
         }
         var afterJson = JsonSerializer.Serialize(HistoryValue(workflow));
+        var recordedEventType = eventTypeSelector?.Invoke(workflow) ?? eventType;
+        var recordedReason = eventReasonSelector?.Invoke(workflow) ?? request.Reason.Trim();
+        var recordedAfterJson = eventAfterJsonSelector?.Invoke(workflow, afterJson) ?? afterJson;
         AddEvent(
             context,
             workflow,
             request.Actor,
             operationKey,
-            request.Reason.Trim(),
+            recordedReason,
             hash,
-            eventType,
+            recordedEventType,
             beforeVersion,
             workflow.Version,
             now,
             beforeJson,
-            afterJson);
+            recordedAfterJson);
         if (afterEvent is not null)
         {
             await afterEvent(context, workflow, now);
@@ -2374,7 +2369,7 @@ public sealed partial class EfCaseWorkflowStore(
         var declaration = await context.CaseDeclaredReportSends.SingleOrDefaultAsync(
             item => item.WorkId == workId
                 && item.GenerationId == generationId
-                && item.UndoneAtUtc is not null
+                && item.UndoneAtUtc != null
                 && item.ReplacementEvidenceId == null
                 && item.MarkedAtUtc <= evidence.DiscoveredAtUtc
                 && evidence.DiscoveredAtUtc < item.UndoneAtUtc,

@@ -470,7 +470,7 @@
                             @foreach (var evidence in Model.ReportSentEvidenceMatches)
                             {
                                 var mailbox = Model.ReportSenders.Mailboxes.SingleOrDefault(item =>
-                                    string.Equals(item.MailboxIdentity, evidence.MailboxIdentity, StringComparison.OrdinalIgnoreCase));
+                                    string.Equals(item.Address, evidence.MailboxIdentity, StringComparison.OrdinalIgnoreCase));
                                 if (mailbox is not null)
                                 {
                                     <option value="@evidence.EvidenceId" data-report-mailbox="@mailbox.Id">@OperatorLabels.OfficeTime(evidence.SentAtUtc)</option>
