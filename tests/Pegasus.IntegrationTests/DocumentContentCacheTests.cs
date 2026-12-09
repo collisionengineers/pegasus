@@ -1133,9 +1133,20 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             await cache.WriteAsync(versionId, variant, rendering, CancellationToken.None);
             estate.Clock.Advance(TimeSpan.FromHours(5));
 
+            var commands = new SqlStatementCounter();
+            var countedCache = new DocumentThumbnailCache(
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
+                new CacheContainer(estate.Blob),
+                estate.Clock);
+
             Assert.Equal(
                 rendering,
-                await cache.TryReadAsync(estate.Request.Actor, versionId, variant, CancellationToken.None));
+                await countedCache.TryReadAsync(estate.Request.Actor, versionId, variant, CancellationToken.None));
+            Assert.True(commands.Count <= 2, commands.Describe());
             await using (var db = await estate.Database.CreateContextAsync())
             {
                 var entry = await db.Set<DocumentContentCacheEntryEntity>().SingleAsync();

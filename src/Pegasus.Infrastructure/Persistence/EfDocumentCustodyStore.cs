@@ -491,7 +491,7 @@ internal sealed class EfDocumentCustodyStore(
         ArgumentNullException.ThrowIfNull(query);
         ValidateActor(query.Actor);
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
-        return await (
+        var row = await (
             from occurrence in context.Set<DocumentOccurrenceEntity>().AsNoTracking()
             join version in context.Set<DocumentVersionEntity>().AsNoTracking()
                 on occurrence.DocumentId equals version.DocumentId
@@ -501,17 +501,55 @@ internal sealed class EfDocumentCustodyStore(
                 && occurrence.VersionId == version.Id
                 && version.DocumentId == occurrence.DocumentId
                 && !version.IsLogicallyRemoved
-            select new CaseDocumentPreview(
-                query.CaseId,
+            select new
+            {
                 occurrence.Id,
                 occurrence.DocumentId,
-                version.Id,
+                VersionId = version.Id,
                 version.FileName,
                 version.MediaType,
                 version.ContentLength,
                 version.Sha256,
-                version.CustodyStatus))
+                version.CustodyStatus,
+                occurrence.SemanticRole,
+                occurrence.PreparationVersion,
+                occurrence.RotationDegrees,
+                occurrence.CropLeft,
+                occurrence.CropTop,
+                occurrence.CropWidth,
+                occurrence.CropHeight
+            })
             .SingleOrDefaultAsync(cancellationToken);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var isImage = row.SemanticRole == DocumentSemanticRole.Image;
+        var crop = row.CropLeft is null
+            || row.CropTop is null
+            || row.CropWidth is null
+            || row.CropHeight is null
+                ? CaseAssetCrop.Full
+                : new CaseAssetCrop(
+                    row.CropLeft.Value,
+                    row.CropTop.Value,
+                    row.CropWidth.Value,
+                    row.CropHeight.Value);
+        return new CaseDocumentPreview(
+            query.CaseId,
+            row.Id,
+            row.DocumentId,
+            row.VersionId,
+            row.FileName,
+            row.MediaType,
+            row.ContentLength,
+            row.Sha256,
+            row.CustodyStatus,
+            row.SemanticRole,
+            isImage ? row.PreparationVersion : 0,
+            isImage ? (CaseAssetRotation)row.RotationDegrees : CaseAssetRotation.None,
+            isImage ? crop : null);
     }
 
     async Task<DocumentDownload?> IDownloadCaseDocument.ExecuteAsync(

@@ -55,7 +55,6 @@ public sealed partial class IdentityCookieDownloadWebTests
             {
                 Substitute<IReadCaseDocumentPreview>(services, ports);
                 Substitute<IReadCaseDocumentThumbnail>(services, ports);
-                Substitute<ICaseAssetPreparationQueries>(services, ports);
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(clock);
                 services.PostConfigure<CookieAuthenticationOptions>(
@@ -82,7 +81,6 @@ public sealed partial class IdentityCookieDownloadWebTests
         Assert.Equal(expectedETag, initial.Headers.ETag?.Tag);
         Assert.False(initial.Headers.TryGetValues("Set-Cookie", out _));
         Assert.Equal(1, ports.PreviewReads);
-        Assert.Equal(1, ports.PreparationReads);
         Assert.Equal(1, ports.ThumbnailReads);
 
         using var revalidationRequest = new HttpRequestMessage(HttpMethod.Get, route);
@@ -94,7 +92,6 @@ public sealed partial class IdentityCookieDownloadWebTests
         Assert.Equal(expectedETag, revalidated.Headers.ETag?.Tag);
         Assert.False(revalidated.Headers.TryGetValues("Set-Cookie", out _));
         Assert.Equal(2, ports.PreviewReads);
-        Assert.Equal(2, ports.PreparationReads);
         Assert.Equal(1, ports.ThumbnailReads);
 
         await RevokeWithAdministrationAsync(factory, userId, revocation);
@@ -104,7 +101,6 @@ public sealed partial class IdentityCookieDownloadWebTests
         Assert.Equal(HttpStatusCode.Redirect, revoked.StatusCode);
         Assert.True(revoked.Headers.CacheControl?.NoStore);
         Assert.Equal(2, ports.PreviewReads);
-        Assert.Equal(2, ports.PreparationReads);
         Assert.Equal(1, ports.ThumbnailReads);
     }
 
@@ -236,18 +232,14 @@ public sealed partial class IdentityCookieDownloadWebTests
 
     private sealed class ThumbnailPorts :
         IReadCaseDocumentPreview,
-        IReadCaseDocumentThumbnail,
-        ICaseAssetPreparationQueries
+        IReadCaseDocumentThumbnail
     {
         private int previewReads;
         private int thumbnailReads;
-        private int preparationReads;
 
         public int PreviewReads => Volatile.Read(ref previewReads);
 
         public int ThumbnailReads => Volatile.Read(ref thumbnailReads);
-
-        public int PreparationReads => Volatile.Read(ref preparationReads);
 
         Task<CaseDocumentPreview?> IReadCaseDocumentPreview.ExecuteAsync(
             CaseDocumentPreviewQuery query,
@@ -266,7 +258,8 @@ public sealed partial class IdentityCookieDownloadWebTests
                 MediaType,
                 Thumbnail.LongLength,
                 Sha256,
-                DocumentCustodyStatus.Confirmed));
+                DocumentCustodyStatus.Confirmed,
+                DocumentSemanticRole.Image));
         }
 
         Task<CaseDocumentThumbnail?> IReadCaseDocumentThumbnail.OpenAsync(
@@ -283,25 +276,6 @@ public sealed partial class IdentityCookieDownloadWebTests
                 CaseDocumentThumbnails.MediaType,
                 Thumbnail.LongLength,
                 Sha256));
-        }
-
-        Task<CaseAssetPreparation?> ICaseAssetPreparationQueries.GetForOccurrenceAsync(
-            Guid caseId,
-            Guid occurrenceId,
-            CancellationToken cancellationToken)
-        {
-            Interlocked.Increment(ref preparationReads);
-            Assert.Equal(CaseId, caseId);
-            Assert.Equal(OccurrenceId, occurrenceId);
-            return Task.FromResult<CaseAssetPreparation?>(null);
-        }
-
-        Task<IReadOnlyList<CaseAssetPreparation>> ICaseAssetPreparationQueries.ListForCaseAsync(
-            Guid caseId,
-            CancellationToken cancellationToken)
-        {
-            Assert.Equal(CaseId, caseId);
-            return Task.FromResult<IReadOnlyList<CaseAssetPreparation>>([]);
         }
     }
 

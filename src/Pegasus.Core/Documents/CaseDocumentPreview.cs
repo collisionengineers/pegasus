@@ -31,6 +31,8 @@ public sealed record CaseDocumentPreviewQuery(
 /// Case opened while custody is still in flight has to be told apart from one
 /// asking for a file that does not exist: the first is "not yet", answered
 /// with a retry, and the second is 404.
+/// The occurrence's semantic role and preparation snapshot travel in this
+/// authorized projection as well, so a thumbnail does not need another read.
 /// </remarks>
 public sealed record CaseDocumentPreview(
     Guid CaseId,
@@ -41,7 +43,11 @@ public sealed record CaseDocumentPreview(
     string MediaType,
     long ContentLength,
     string Sha256,
-    DocumentCustodyStatus CustodyStatus);
+    DocumentCustodyStatus CustodyStatus,
+    DocumentSemanticRole SemanticRole = DocumentSemanticRole.Other,
+    long PreparationVersion = 0,
+    CaseAssetRotation Rotation = CaseAssetRotation.None,
+    CaseAssetCrop? Crop = null);
 
 /// <summary>
 /// Resolves one Case occurrence to the logical content identity a preview

@@ -249,7 +249,6 @@ public sealed class CaseDocumentDownloadWebTests
         Assert.Equal(ThumbnailValidator, response.Headers.ETag!.Tag);
         Assert.True(response.Headers.CacheControl!.Private);
         Assert.Equal(TimeSpan.FromDays(7), response.Headers.CacheControl.MaxAge);
-        Assert.Equal(1, ports.PreparationReads);
         Assert.Equal(0, ports.ThumbnailReads);
         Assert.Equal(0, ports.LogicalReads);
     }
@@ -273,10 +272,31 @@ public sealed class CaseDocumentDownloadWebTests
             ThumbnailValidatorFor(CaseAssetRotation.Clockwise90, crop),
             response.Headers.ETag!.Tag);
         Assert.Equal(TimeSpan.FromDays(7), response.Headers.CacheControl!.MaxAge);
-        Assert.Equal(1, ports.PreparationReads);
         var request = Assert.Single(ports.ThumbnailRequests);
         Assert.Equal(CaseAssetRotation.Clockwise90, request.Rotation);
         Assert.Equal(crop, request.Crop);
+    }
+
+    [Fact]
+    public async Task AThumbnailForANonImageOccurrenceDoesNotUseItsImagePreparationColumns()
+    {
+        var ports = new DocumentPorts
+        {
+            SemanticRole = DocumentSemanticRole.Other,
+            Preparation = PreparationFor(7, CaseAssetRotation.Clockwise90,
+                new CaseAssetCrop(0.1m, 0.2m, 0.7m, 0.6m))
+        };
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var factory = CreateFactory(baseFactory, ports);
+        using var client = CreateClient(factory);
+
+        using var response = await client.GetAsync(PreviewRoute(thumbnail: true, prep: "7"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        var request = Assert.Single(ports.ThumbnailRequests);
+        Assert.Equal(CaseAssetRotation.None, request.Rotation);
+        Assert.Null(request.Crop);
     }
 
     [Fact]
@@ -341,7 +361,6 @@ public sealed class CaseDocumentDownloadWebTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl!.NoStore);
         Assert.Null(response.Headers.ETag);
-        Assert.Equal(1, ports.PreparationReads);
         Assert.Equal(1, ports.ThumbnailReads);
     }
 
@@ -364,7 +383,6 @@ public sealed class CaseDocumentDownloadWebTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl!.NoStore);
         Assert.Null(response.Headers.ETag);
-        Assert.Equal(1, ports.PreparationReads);
         Assert.Equal(1, ports.ThumbnailReads);
         Assert.Equal(0, ports.LogicalReads);
     }
@@ -385,7 +403,6 @@ public sealed class CaseDocumentDownloadWebTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.True(response.Headers.CacheControl!.NoStore);
         Assert.Null(response.Headers.ETag);
-        Assert.Equal(0, ports.PreparationReads);
         Assert.Equal(0, ports.ThumbnailReads);
         Assert.Equal(0, ports.LogicalReads);
     }
@@ -911,7 +928,6 @@ public sealed class CaseDocumentDownloadWebTests
                 Substitute<IReadCaseDocumentThumbnail>(services, ports);
                 Substitute<IRenderDocumentAsPdf>(services, ports);
                 Substitute<IDownloadCaseDocument>(services, ports);
-                Substitute<ICaseAssetPreparationQueries>(services, ports);
             }));
 
     private static HttpClient CreateClient(WebApplicationFactory<Program> factory) =>
@@ -937,13 +953,11 @@ public sealed class CaseDocumentDownloadWebTests
         IReadLogicalDocumentVersion,
         IReadCaseDocumentThumbnail,
         IRenderDocumentAsPdf,
-        IDownloadCaseDocument,
-        ICaseAssetPreparationQueries
+        IDownloadCaseDocument
     {
         private int logicalReads;
         private int thumbnailReads;
         private int auditedDownloads;
-        private int preparationReads;
         private int renderings;
         private readonly List<CaseDocumentThumbnailRequest> thumbnailRequests = [];
         private readonly List<CaseDocumentPreview> renderedPreviews = [];
@@ -958,6 +972,8 @@ public sealed class CaseDocumentDownloadWebTests
         public bool Preview { get; init; } = true;
 
         public CaseAssetPreparation? Preparation { get; init; }
+
+        public DocumentSemanticRole SemanticRole { get; init; } = DocumentSemanticRole.Image;
 
         public string PreviewMediaType { get; init; } = MediaType;
 
@@ -978,29 +994,7 @@ public sealed class CaseDocumentDownloadWebTests
 
         public int AuditedDownloads => Volatile.Read(ref auditedDownloads);
 
-        public int PreparationReads => Volatile.Read(ref preparationReads);
-
         public IReadOnlyList<CaseDocumentThumbnailRequest> ThumbnailRequests => thumbnailRequests;
-
-        Task<CaseAssetPreparation?> ICaseAssetPreparationQueries.GetForOccurrenceAsync(
-            Guid caseId,
-            Guid occurrenceId,
-            CancellationToken cancellationToken)
-        {
-            Interlocked.Increment(ref preparationReads);
-            Assert.Equal(CaseId, caseId);
-            Assert.Equal(OccurrenceId, occurrenceId);
-            return Task.FromResult(Preparation);
-        }
-
-        Task<IReadOnlyList<CaseAssetPreparation>> ICaseAssetPreparationQueries.ListForCaseAsync(
-            Guid caseId,
-            CancellationToken cancellationToken)
-        {
-            Assert.Equal(CaseId, caseId);
-            return Task.FromResult<IReadOnlyList<CaseAssetPreparation>>(
-                Preparation is null ? [] : [Preparation]);
-        }
 
         Task<CaseDocumentPreview?> IReadCaseDocumentPreview.ExecuteAsync(
             CaseDocumentPreviewQuery query,
@@ -1019,7 +1013,11 @@ public sealed class CaseDocumentDownloadWebTests
                     PreviewMediaType,
                     FullContent.LongLength,
                     Sha256,
-                    CustodyStatus)
+                    CustodyStatus,
+                    SemanticRole,
+                    Preparation?.PreparationVersion ?? 0,
+                    Preparation?.Rotation ?? CaseAssetRotation.None,
+                    Preparation?.Crop)
                 : null);
         }
 
