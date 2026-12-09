@@ -1161,6 +1161,17 @@ internal sealed class EfWhatsAppStore(
                 {
                     return false;
                 }
+                // A second reader may PUT a previously requested frozen file
+                // after the Worker has completed the claim, so the initial
+                // target no longer advertises it as a pending recovery. The
+                // immutable member still identifies that older file.
+                if (frozenStagedBlobKey is null && message.StagedBlobKey is not null
+                    && !string.Equals(message.StagedBlobKey, storageKey, StringComparison.Ordinal)
+                    && await context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
+                        .AnyAsync(item => item.MessageId == message.Id && item.StagedBlobKey == storageKey, cancellationToken))
+                {
+                    return false;
+                }
             }
             else if (frozenStagedBlobKey is not null)
             {
