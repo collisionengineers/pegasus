@@ -1075,6 +1075,28 @@ public sealed class WhatsAppBurstPersistenceTests
         Assert.Equal(3, partial.Count(item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal)));
         Assert.Contains(partial, item => item.ProviderMessageId == "staff-linked-file");
 
+        await using (var scope = database.CreateAsyncScope())
+        {
+            var bridgeStates = scope.ServiceProvider.GetRequiredService<IWhatsAppBridgeStates>();
+            var health = RecoveryTestHealth();
+            staging.FailExistsOnCall = 4;
+            staging.ResetExistsCalls();
+            var heartbeat = await new RecordWhatsAppHeartbeat(store, bridgeStates, new FixedTimeProvider(At))
+                .ExecuteAsync("reader-heartbeat", health, CancellationToken.None);
+            Assert.Contains(heartbeat.RequestedMedia, item => item.ProviderMessageId == "staff-linked-file");
+
+            staging.FailExistsOnCall = 1;
+            staging.ResetExistsCalls();
+            var ingestBatch = new WhatsAppIngestBatch(
+                Guid.NewGuid(), false, At, health, null, null, null,
+                [Image("recovery-failure-ingest", At.AddMinutes(3))], null, null, null);
+            var ingest = await new IngestWhatsAppBatch(
+                    store, bridgeStates, WhatsAppOwnNumbers.None, new FixedTimeProvider(At))
+                .ExecuteAsync("reader-ingest", ingestBatch, CancellationToken.None);
+            Assert.Equal(1, ingest.AcceptedMessages);
+            Assert.Contains(ingest.RequestedMedia, item => item.ProviderMessageId == "staff-linked-file");
+        }
+
         staging.FailExistsOnCall = null;
         staging.ResetExistsCalls();
         var requested = (await WhatsAppStoreOf(database, staging, requestCursor)
@@ -1315,6 +1337,9 @@ public sealed class WhatsAppBurstPersistenceTests
             IsMediaLocallyCached = true
         };
     }
+
+    private static WhatsAppHealthInput RecoveryTestHealth() =>
+        new("OFFICE-PC", true, 1, 1, 1, 0, 0, 0, null, false, At, 1);
 
     [Fact]
     public void MediaRequestCapacityIsLentWhenEitherSourceHasFewerThanFiftyFiles()
