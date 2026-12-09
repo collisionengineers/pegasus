@@ -623,6 +623,14 @@ public static class RepairSpecificationComparison
         {
             throw new ArgumentException("The supplementary reason is not one of the four.", nameof(reasonCode));
         }
+        // Compare keeps every row; the statement names only work that is not included.
+        diff = diff with
+        {
+            Added = diff.Added.Where(line => !IncludedOperations.IsIncluded(line)).ToArray(),
+            Removed = diff.Removed.Where(line => !IncludedOperations.IsIncluded(line)).ToArray(),
+            Changed = diff.Changed.Where(change => !IncludedOperations.IsIncluded(change.From)
+                && !IncludedOperations.IsIncluded(change.To)).ToArray(),
+        };
         var hours = diff.Changed
             .Where(change => change.ChangedFields.Contains("hours") || change.ChangedFields.Contains("paint hours"))
             .ToArray();

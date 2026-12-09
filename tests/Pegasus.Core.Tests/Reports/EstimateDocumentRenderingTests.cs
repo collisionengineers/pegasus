@@ -67,6 +67,20 @@ public sealed class EstimateDocumentRenderingTests
     }
 
     [Fact]
+    public void AnEstimateWithOnlyIncludedRowsHasTheExistingEmptyDocumentRefusal()
+    {
+        var included = Line("check_labour", 1, "Included trim") with
+        {
+            Justification = "Included in Body row 1; no separate charge.",
+        };
+        var snapshot = Snapshot(Estimate(Details(rate: 50m), included));
+
+        Assert.Empty(snapshot.Lines);
+        var error = Assert.Throws<ReportRenderRejectedException>(snapshot.Validate);
+        Assert.Equal("The estimate has no lines.", error.Message);
+    }
+
+    [Fact]
     public void ALinesPriceIsItsUnitAmountTimesItsQuantity()
     {
         var snapshot = Snapshot(Estimate(

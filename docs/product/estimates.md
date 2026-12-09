@@ -163,8 +163,8 @@ is marked.
 - A spec that an import changed supplements the version the last sent report
   used (else the grid it replaced), with the reason "Supplementary estimate
   received"; no statement is composed against a version with no lines. The
-  composed supplementary statement prints on the report only when the
-  Engineer says so; **Dismiss** clears what the spec supplements, recorded by
+  composed supplementary statement leaves included operations out of the rows
+  it names and prints on the report only when the Engineer says so; **Dismiss** clears what the spec supplements, recorded by
   the next Case Save.
 - Send to AI proposes only.
 
