@@ -1676,7 +1676,7 @@ function Test-PegasusOnTestInstanceHost {
 # The test instance's classifier timer runs the ignored dist/ in the primary
 # checkout (classifier-local-run.md), so a move of the checkout leaves it on
 # whatever was last built (#2206). A build is identified by the Git tree of the
-# classifier's folder, written beside the output once the build succeeds.
+# mail classifier and common-package trees, written beside the output once the build succeeds.
 $script:PegasusClassifierRelativePath = 'src/pegasus-classifier-agent'
 
 function Get-PegasusClassifierRoot {
@@ -1692,19 +1692,24 @@ function Get-PegasusClassifierBuildStampPath {
 function Get-PegasusClassifierSourceTree {
     <#
         .SYNOPSIS
-        The Git tree hash of the classifier's folder at HEAD: it changes exactly
-        when the classifier's source, tests, package files or tsconfigs change.
+        An identity for the mail classifier and its common package at HEAD.
+        Changes to either tree require a new install and build.
     #>
     param(
         [Parameter(Mandatory)][string]$Git,
         [Parameter(Mandatory)][string]$RepositoryRoot
     )
 
-    $output = @(& $Git -C $RepositoryRoot rev-parse --verify "HEAD:$($script:PegasusClassifierRelativePath)" 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or ([string]$output[0]).Trim() -notmatch '^[0-9a-f]{40}$') {
-        throw "The classifier folder's tree could not be read at HEAD ($($script:PegasusClassifierRelativePath))."
+    $paths = @($script:PegasusClassifierRelativePath, 'src/pegasus-classifier-common')
+    $trees = foreach ($path in $paths) {
+        $output = @(& $Git -C $RepositoryRoot rev-parse --verify "HEAD:$path" 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or ([string]$output[0]).Trim() -notmatch '^[0-9a-f]{40}$') {
+            throw "The classifier source tree could not be read at HEAD ($path)."
+        }
+        ([string]$output[0]).Trim()
     }
-    return ([string]$output[0]).Trim()
+    $bytes = [System.Text.Encoding]::ASCII.GetBytes(($trees -join "`n"))
+    return [Convert]::ToHexString([System.Security.Cryptography.SHA1]::HashData($bytes)).ToLowerInvariant()
 }
 
 function Get-PegasusClassifierBuildState {

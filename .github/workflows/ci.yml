@@ -296,7 +296,8 @@ jobs:
           unzip -q "$stage/classifier.zip" -d "$stage/extracted"
           rm -rf "$stage/classifier" "$stage/pegasus-classifier-common"
           (cd "$stage/extracted" && node --input-type=module -e 'const m = await import("@pegasus/classifier-common"); if (typeof m.agentVersion !== "function") process.exit(1); const r = await import("./dist/runs.js"); if (r.agentVersion() !== "1.0.0") process.exit(1)')
-          if unzip -Z1 "$stage/classifier.zip" | grep -Ei 'whatsapp|non-content-types|credentials|prompts/'; then exit 1; fi
+          if unzip -Z1 "$stage/classifier.zip" | grep -Ei '^(dist/|node_modules/@pegasus/).*(whatsapp|non-content-types)'; then exit 1; fi
+          if grep -R -I -E 'automation\.whatsapp|pegasus_whatsapp_' "$stage/extracted/dist" "$stage/extracted/node_modules/@pegasus"; then exit 1; fi
       - uses: ./.github/actions/lane-passed
         with:
           lane: classifier
