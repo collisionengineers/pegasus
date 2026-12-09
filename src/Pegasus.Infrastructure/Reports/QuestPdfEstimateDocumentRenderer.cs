@@ -26,7 +26,8 @@ internal sealed class QuestPdfEstimateDocumentRenderer(ReportRenderGate gate) : 
             _ =>
             {
                 using var timing = DocumentReadTelemetry.StartReportPhase("report.estimate.render");
-                return Task.FromResult(EstimateDocumentLayout.Compose(snapshot, pageCount).GeneratePdf());
+                try { return Task.FromResult(EstimateDocumentLayout.Compose(snapshot, pageCount).GeneratePdf()); }
+                catch { timing?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
             },
             cancellationToken).ConfigureAwait(false);
         if (pdf.Length > MaximumPdfBytes)

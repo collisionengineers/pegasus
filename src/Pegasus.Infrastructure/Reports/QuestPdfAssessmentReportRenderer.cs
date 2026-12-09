@@ -98,6 +98,11 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
             {
                 images = await PrepareAsync(snapshot, kind, cancellationToken, timing).ConfigureAwait(false);
             }
+            catch
+            {
+                timing?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
+                throw;
+            }
             finally
             {
                 if (counts is not null)
@@ -112,7 +117,8 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
         var document = AssessmentReportLayout.Compose(snapshot, kind, images, pageCount);
         using var generating = DocumentReadTelemetry.StartReportPhase("report.pdf.generate")
             ?? DocumentReadTelemetry.Start("report.pdf.generate");
-        return document.GeneratePdf();
+        try { return document.GeneratePdf(); }
+        catch { generating?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
     }
 
     /// <summary>

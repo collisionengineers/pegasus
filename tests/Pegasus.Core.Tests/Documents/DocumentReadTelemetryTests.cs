@@ -91,6 +91,38 @@ public sealed class DocumentReadTelemetryTests
     }
 
     [Fact]
+    public async Task OverlappingReportPhotoCountsStayIsolatedFromEachOtherAndUnrelatedReads()
+    {
+        var stopped = new List<Activity>();
+        using var scope = new Activity(nameof(OverlappingReportPhotoCountsStayIsolatedFromEachOtherAndUnrelatedReads))
+            .SetIdFormat(ActivityIdFormat.W3C).Start();
+        using var listener = Listen(scope, stopped);
+        var entered = 0;
+        var bothEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<(int Hits, int Misses)> PrepareAsync(int hits, int misses)
+        {
+            using var artifact = DocumentReadTelemetry.StartReportArtifact("AssessmentReport");
+            using var photos = DocumentReadTelemetry.StartReportPhase("report.photos.prepare");
+            Assert.NotNull(photos);
+            var counts = new DocumentReadTelemetry.PhotoCounts();
+            photos.SetCustomProperty("report.photo.counts", counts);
+            if (Interlocked.Increment(ref entered) == 2) bothEntered.SetResult();
+            await release.Task;
+            for (var index = 0; index < hits; index++) DocumentReadTelemetry.RecordPhotoCache(hit: true);
+            for (var index = 0; index < misses; index++) DocumentReadTelemetry.RecordPhotoCache(hit: false);
+            return (counts.Hits, counts.Misses);
+        }
+        var first = Task.Run(() => PrepareAsync(2, 1));
+        var second = Task.Run(() => PrepareAsync(1, 3));
+        await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        DocumentReadTelemetry.RecordPhotoCache(hit: true);
+        release.SetResult();
+        Assert.Equal((2, 1), await first);
+        Assert.Equal((1, 3), await second);
+    }
+
+    [Fact]
     public void AnUnknownPhaseIsRefusedByBothEntryPoints()
     {
         Assert.False(DocumentReadTelemetry.IsAllowedPhase("db.connection.closed"));
@@ -109,7 +141,7 @@ public sealed class DocumentReadTelemetryTests
             {
                 if (activity.TraceId == scope.TraceId)
                 {
-                    stopped.Add(activity);
+                    lock (stopped) { stopped.Add(activity); }
                 }
             }
         };

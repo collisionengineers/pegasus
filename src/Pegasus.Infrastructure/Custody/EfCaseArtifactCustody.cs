@@ -99,26 +99,37 @@ internal sealed partial class EfCaseArtifactCustody(
         Validate(request);
         RequireRetainAuthorization(request.Actor);
         using var stageTiming = DocumentReadTelemetry.StartReportPhase("report.custody.stage");
-        await using var staged = new StagedArtifact(
-            await StageVerifiedAsync(request.Content, request.ContentLength, request.Sha256, cancellationToken));
+        StagedArtifact stagedValue;
+        try
+        {
+            stagedValue = new StagedArtifact(
+                await StageVerifiedAsync(request.Content, request.ContentLength, request.Sha256, cancellationToken));
+        }
+        catch { stageTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+        await using var staged = stagedValue;
         // The caller read these verified bytes from the intake store's own
         // content-addressed copy, so that copy is the pending copy: storing
         // and reading it back again would only find the same blob.
-        var retained = request.RetainedStorageKey is { } retainedStorageKey
-            ? quarantineArtifactStore.TryAdopt(retainedStorageKey, request.Sha256, request.ContentLength)
-            : null;
-        if (retained is null)
+        IntakeQuarantineArtifact? retained;
+        try
         {
-            staged.Content.Position = 0;
-            retained = await quarantineArtifactStore.StoreStreamAsync(
-                staged.Content, request.ContentLength, cancellationToken);
-            if (retained.ContentLength != request.ContentLength
-                || !string.Equals(retained.ContentHash, NormalizeHash(request.Sha256), StringComparison.OrdinalIgnoreCase))
+            retained = request.RetainedStorageKey is { } retainedStorageKey
+                ? quarantineArtifactStore.TryAdopt(retainedStorageKey, request.Sha256, request.ContentLength)
+                : null;
+            if (retained is null)
             {
-                throw new InvalidDataException("The retained artifact does not match the verified content.");
+                staged.Content.Position = 0;
+                retained = await quarantineArtifactStore.StoreStreamAsync(
+                    staged.Content, request.ContentLength, cancellationToken);
+                if (retained.ContentLength != request.ContentLength
+                    || !string.Equals(retained.ContentHash, NormalizeHash(request.Sha256), StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException("The retained artifact does not match the verified content.");
+                }
+                await quarantineArtifactStore.VerifyAsync(retained, cancellationToken);
             }
-            await quarantineArtifactStore.VerifyAsync(retained, cancellationToken);
         }
+        catch { stageTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         stageTiming?.Stop();
         return request.CaseId is { } caseId
             ? await RetainCaseAsync(caseId, request, staged, retained.StorageKey, cancellationToken)
@@ -430,11 +441,15 @@ internal sealed partial class EfCaseArtifactCustody(
             // The staged stream was verified against this hash when it was staged,
             // so the Box store takes it as is instead of copying and hashing again.
             using var boxTiming = DocumentReadTelemetry.StartReportPhase("report.custody.box");
-            write = documentContentStore is BoxDocumentContentStore boxStore
-                ? await boxStore.StoreVerifiedStreamAsync(
-                    address, content, filing.ContentLength, version.Sha256, cancellationToken)
-                : await documentContentStore.StoreVersionAsync(
-                    address, content, filing.ContentLength, version.Sha256, cancellationToken);
+            try
+            {
+                write = documentContentStore is BoxDocumentContentStore boxStore
+                    ? await boxStore.StoreVerifiedStreamAsync(
+                        address, content, filing.ContentLength, version.Sha256, cancellationToken)
+                    : await documentContentStore.StoreVersionAsync(
+                        address, content, filing.ContentLength, version.Sha256, cancellationToken);
+            }
+            catch { boxTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
         catch (HttpRequestException exception) when (filing.IsAutomaticPromotion)
         {

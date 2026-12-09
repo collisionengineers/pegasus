@@ -81,14 +81,15 @@ public sealed class DocumentReadTelemetryBridge : IDisposable
         {
             Name = activity.DisplayName,
             Type = "Pegasus.Report",
-            Id = activity.Id,
+            Id = activity.SpanId.ToHexString(),
+            Success = activity.Status == ActivityStatusCode.Error ? false : null,
             Timestamp = activity.StartTimeUtc,
             Duration = activity.Duration,
         };
         telemetry.Context.Operation.Id = activity.TraceId.ToHexString();
-        if (activity.ParentId is { } parentId)
+        if (activity.ParentSpanId != default)
         {
-            telemetry.Context.Operation.ParentId = parentId;
+            telemetry.Context.Operation.ParentId = activity.ParentSpanId.ToHexString();
         }
         if (activity.GetTagItem("artifact.kind") is string kind
             && kind is "AssessmentReport" or "FeeNote" or "RepairSpecification" or "ImagePack" or "PrincipalInvoice")

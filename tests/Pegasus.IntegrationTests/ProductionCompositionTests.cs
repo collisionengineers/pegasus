@@ -669,8 +669,11 @@ public sealed class ProductionCompositionTests
         var channel = new RecordingTelemetryChannel();
         using var configuration = TelemetryConfiguration.CreateDefault();
         configuration.TelemetryChannel = channel;
-        using var bridge = new DocumentReadTelemetryBridge(new TelemetryClient(configuration));
+        var client = new TelemetryClient(configuration);
+        using var bridge = new DocumentReadTelemetryBridge(client);
         using var request = new Activity("test.request").SetIdFormat(ActivityIdFormat.W3C).Start();
+        request.ActivityTraceFlags = ActivityTraceFlags.Recorded;
+        using (DocumentReadTelemetry.Start("web.case.resource"))
         using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
         {
             using var photos = DocumentReadTelemetry.StartReportPhase("report.photos.prepare");
@@ -679,14 +682,29 @@ public sealed class ProductionCompositionTests
             photos.SetTag("photo.cache_hits", 2);
             photos.SetTag("photo.cache_misses", 1);
             photos.SetTag("unapproved", "not exported");
+            photos.SetStatus(ActivityStatusCode.Error);
+            using (DocumentReadTelemetry.Start("document.original.cache.read"))
+            using (var sdkChild = new Activity("sdk.child").Start())
+            {
+                var sdkDependency = new DependencyTelemetry
+                {
+                    Name = "sdk.child", Id = sdkChild.SpanId.ToHexString(),
+                };
+                sdkDependency.Context.Operation.Id = sdkChild.TraceId.ToHexString();
+                sdkDependency.Context.Operation.ParentId = sdkChild.ParentSpanId.ToHexString();
+                client.TrackDependency(sdkDependency);
+            }
         }
 
         var dependencies = channel.Sent.OfType<DependencyTelemetry>()
             .Where(item => item.Context.Operation.Id == request.TraceId.ToHexString()).ToArray();
         var artifact = Assert.Single(dependencies, item => item.Name == "report.artifact");
         var photo = Assert.Single(dependencies, item => item.Name == "report.photos.prepare");
-        Assert.Equal(request.Id, artifact.Context.Operation.ParentId);
+        var sdk = Assert.Single(dependencies, item => item.Name == "sdk.child");
+        Assert.Equal(request.SpanId.ToHexString(), artifact.Context.Operation.ParentId);
         Assert.Equal(artifact.Id, photo.Context.Operation.ParentId);
+        Assert.Equal(photo.Id, sdk.Context.Operation.ParentId);
+        Assert.False(photo.Success);
         Assert.Equal("Pegasus.Report", photo.Type);
         Assert.Equal("AssessmentReport", photo.Properties["artifact.kind"]);
         Assert.Equal("3", photo.Properties["photo.count"]);

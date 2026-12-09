@@ -48,9 +48,10 @@ internal sealed class ReportRenderGate : IDisposable
         var token = budget.Token;
         try
         {
-            using (DocumentReadTelemetry.StartReportPhase("report.gate.wait"))
+            using (var timing = DocumentReadTelemetry.StartReportPhase("report.gate.wait"))
             {
-                await semaphore.WaitAsync(token).ConfigureAwait(false);
+                try { await semaphore.WaitAsync(token).ConfigureAwait(false); }
+                catch { timing?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

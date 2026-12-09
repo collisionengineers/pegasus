@@ -1097,6 +1097,22 @@ public sealed partial class AssessmentReportRendererTests
             Assert.Equal(0, photos.GetTagItem("photo.cache_misses"));
             Assert.All(stopped.Where(activity => activity.DisplayName != "report.renderer.initialize"), activity =>
                 Assert.Equal("AssessmentReport", activity.GetTagItem("artifact.kind")));
+            stopped.Clear();
+        }
+
+        var brokenBytes = new byte[] { 1, 2, 3 };
+        var broken = new ReportImageEvidence(
+            "broken.jpg", "image/jpeg", ReportImageContent.Opened(_ => Task.FromResult(brokenBytes)),
+            Convert.ToHexStringLower(SHA256.HashData(brokenBytes)));
+        using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
+        {
+            await Assert.ThrowsAsync<ReportRenderRejectedException>(() => renderer.RenderAsync(
+                ReadySnapshot() with { Photos = [broken] }, CaseReportArtifactKind.AssessmentReport));
+        }
+        lock (stopped)
+        {
+            var failed = Assert.Single(stopped, activity => activity.DisplayName == "report.photos.prepare");
+            Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, failed.Status);
         }
     }
 

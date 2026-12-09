@@ -1075,6 +1075,26 @@ public sealed class GenerateCaseReport(
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Reason);
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
 
+        using var artifactTiming = DocumentReadTelemetry.StartReportArtifact(request.Kind.ToString());
+        try
+        {
+            var result = await ExecuteArtifactAsync(request, cancellationToken).ConfigureAwait(false);
+            if (result.Outcome == CaseReportGenerationOutcome.Failed)
+            {
+                if (artifactTiming is not null) System.Diagnostics.Activity.Current?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
+            }
+            return result;
+        }
+        catch
+        {
+            if (artifactTiming is not null) System.Diagnostics.Activity.Current?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
+            throw;
+        }
+    }
+
+    private async Task<CaseReportGenerationResult> ExecuteArtifactAsync(
+        GenerateCaseReportRequest request, CancellationToken cancellationToken)
+    {
         var frozen = await store.FreezeAsync(
             new FreezeCaseReportGenerationRequest(
                 request.Actor,
@@ -1104,7 +1124,6 @@ public sealed class GenerateCaseReport(
             ?? throw new InvalidOperationException("A frozen generation is required.");
         var artifact = generation.Artifacts.Single(item => item.Id == frozen.ArtifactId);
         var artifactKind = artifact.Kind;
-        using var artifactTiming = DocumentReadTelemetry.StartReportArtifact(artifactKind.ToString());
 
         // Restart-safe retry: ask custody what was filed under this artifact
         // before drawing anything. A drawn file carries its own creation

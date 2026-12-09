@@ -82,15 +82,55 @@ public static class DocumentReadTelemetry
             throw new ArgumentOutOfRangeException(nameof(phase), phase, "The telemetry phase is not allowlisted.");
         }
 
-        return Source.StartActivity(phase, ActivityKind.Internal);
+        var previous = Activity.Current;
+        var activity = Source.StartActivity(phase, ActivityKind.Internal);
+        // Event-only spans have no dependency id to join. Inside a report they
+        // must not become the parent of an SDK dependency.
+        if (!phase.StartsWith("report.", StringComparison.Ordinal) && FindReport(previous) is not null)
+        {
+            Activity.Current = previous;
+        }
+        return activity;
     }
 
-    /// <summary>Starts one report artifact's bounded timing scope.</summary>
-    public static Activity? StartReportArtifact(string kind)
+    /// <summary>Starts one report artifact under the nearest exported parent.</summary>
+    public static IDisposable? StartReportArtifact(string kind)
     {
+        if (!Source.HasListeners()) return null;
+        var previous = Activity.Current;
+        var parent = previous;
+        while (parent is not null && parent.Source.Name == ActivitySourceName
+            && !parent.DisplayName.StartsWith("report.", StringComparison.Ordinal))
+        {
+            parent = parent.Parent;
+        }
+        Activity.Current = parent;
         var activity = Start("report.artifact");
-        activity?.SetTag("artifact.kind", kind);
-        return activity;
+        if (activity is null)
+        {
+            Activity.Current = previous;
+            return null;
+        }
+        activity.SetTag("artifact.kind", kind);
+        return new ReportActivityScope(activity, previous);
+    }
+
+    private sealed class ReportActivityScope(Activity activity, Activity? previous) : IDisposable
+    {
+        public void Dispose()
+        {
+            activity.Dispose();
+            Activity.Current = previous;
+        }
+    }
+
+    private static Activity? FindReport(Activity? activity)
+    {
+        for (var parent = activity; parent is not null; parent = parent.Parent)
+        {
+            if (parent.Source.Name == ActivitySourceName && parent.DisplayName == "report.artifact") return parent;
+        }
+        return null;
     }
 
     /// <summary>Starts a phase only within a report artifact, carrying its kind.</summary>
