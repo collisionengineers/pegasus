@@ -108,6 +108,75 @@ public sealed class EngineerActivityReportPersistenceTests
         Assert.Empty(await queries.GetAsync(From, To, Guid.NewGuid(), CancellationToken.None));
     }
 
+    [Fact]
+    public async Task ReportSendsIncludePeriodStartExcludePeriodEndAndKeepTieOrder()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        var tiedReport = await estate.SeedReportAsync(12);
+        var resentReport = await estate.SeedReportAsync(13);
+        var endReport = await estate.SeedReportAsync(14);
+        var initialReport = await estate.SeedReportAsync(15, initial: true);
+        var generalReport = await estate.SeedReportAsync(16);
+        var unobservedReport = await estate.SeedReportAsync(17);
+        var firstTieSender = Guid.NewGuid();
+        var secondTieSender = Guid.NewGuid();
+        var prePeriodSender = Guid.NewGuid();
+        var periodResender = Guid.NewGuid();
+        var endSender = Guid.NewGuid();
+        var initialSender = Guid.NewGuid();
+        var generalSender = Guid.NewGuid();
+        var unobservedSender = Guid.NewGuid();
+
+        var generalSend = SentOperation(generalSender, From, generalReport);
+        generalSend.Purpose = Pegasus.Core.Operations.StaffMailPurpose.GeneralCorrespondence;
+        var unobservedSend = SentOperation(unobservedSender, From, unobservedReport);
+        unobservedSend.State = Pegasus.Core.Operations.StaffMailState.Submitted;
+        unobservedSend.ObservedSentAtUtc = null;
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Set<StaffMailSendOperationEntity>().AddRange(
+                SentOperation(
+                    firstTieSender,
+                    From,
+                    tiedReport,
+                    operationId: new Guid("00000000-0000-0000-0000-000000000001")),
+                SentOperation(
+                    secondTieSender,
+                    From,
+                    tiedReport,
+                    operationId: new Guid("00000000-0000-0000-0000-000000000002")),
+                SentOperation(prePeriodSender, From.AddTicks(-1), resentReport),
+                SentOperation(periodResender, From, resentReport),
+                SentOperation(endSender, To, endReport),
+                SentOperation(initialSender, From, initialReport),
+                generalSend,
+                unobservedSend);
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IEngineerActivityQueries>();
+        var rows = await queries.GetAsync(From, To, null, CancellationToken.None);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(
+            new EngineerActivityCounts(firstTieSender, 1, 0, AverageReceivedToSent: TimeSpan.Zero),
+            Assert.Single(rows, row => row.EngineerId == firstTieSender));
+        Assert.Equal(
+            new EngineerActivityCounts(secondTieSender, 0, 0, Resends: 1),
+            Assert.Single(rows, row => row.EngineerId == secondTieSender));
+        Assert.Equal(
+            new EngineerActivityCounts(periodResender, 0, 0, Resends: 1),
+            Assert.Single(rows, row => row.EngineerId == periodResender));
+        Assert.DoesNotContain(rows, row => row.EngineerId == prePeriodSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == endSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == initialSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == generalSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == unobservedSender);
+    }
+
     /// <summary>
     /// MI-01's queries, Audit uplift and the Engineer's own turnaround: an
     /// amendment request is a query; a
@@ -392,9 +461,10 @@ public sealed class EngineerActivityReportPersistenceTests
         DateTimeOffset sentAtUtc,
         Guid report,
         Guid? secondReport = null,
-        Pegasus.Core.Identity.ActorKind kind = Pegasus.Core.Identity.ActorKind.Staff)
+        Pegasus.Core.Identity.ActorKind kind = Pegasus.Core.Identity.ActorKind.Staff,
+        Guid? operationId = null)
     {
-        var id = Guid.NewGuid();
+        var id = operationId ?? Guid.NewGuid();
         return new()
         {
             Id = id,
