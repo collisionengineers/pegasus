@@ -58,12 +58,9 @@ public sealed class CasesIndexWebTests
                         .SetProperty(item => item.HasOpenQuery, query));
             }
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
-            var row = Regex.Match(html, $"<tr data-cases-row=\"{caseId:D}\".*?</tr>", RegexOptions.Singleline).Value;
             var emptyRow = Regex.Match(html, $"<tr data-cases-row=\"{emptyId:D}\".*?</tr>", RegexOptions.Singleline).Value;
             Assert.Contains("Last Update", html, StringComparison.Ordinal);
-            Assert.Contains("Review &lt;claim&gt; &amp; ", row, StringComparison.Ordinal);
-            Assert.Contains(new string('x', 300), row, StringComparison.Ordinal);
-            Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.OfficeTime(at), row, StringComparison.Ordinal);
+            AssertLastUpdate(html, caseId, note, at);
             Assert.NotEmpty(emptyRow);
             var cells = Regex.Matches(emptyRow, "<td(?:\\s[^>]*)?>(.*?)</td>", RegexOptions.Singleline);
             Assert.True(cells.Count > 6);
@@ -72,7 +69,7 @@ public sealed class CasesIndexWebTests
         }
         var filtered = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
         Assert.Contains("data-auto-submit-results=\"cases-table\"", filtered, StringComparison.Ordinal);
-        Assert.Contains("Review &lt;claim&gt; &amp; ", filtered, StringComparison.Ordinal);
+        AssertLastUpdate(filtered, caseId, note, at);
         Assert.DoesNotContain(emptyId.ToString("D"), filtered, StringComparison.OrdinalIgnoreCase);
         var savedFields = "Changed claim " + new string('f', 300);
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -87,12 +84,10 @@ public sealed class CasesIndexWebTests
             });
             await db.SaveChangesAsync();
         }
-        var saved = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held"));
-        Assert.Contains("cases-update-text", saved, StringComparison.Ordinal);
-        Assert.Contains("Case data saved — " + savedFields, saved, StringComparison.Ordinal);
-        var savedFind = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE"));
-        Assert.Contains("data-auto-submit-results=\"cases-table\"", savedFind, StringComparison.Ordinal);
-        Assert.Contains("Case data saved — " + savedFields, savedFind, StringComparison.Ordinal);
+        var saved = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
+        AssertLastUpdate(saved, caseId, "Case data saved — " + savedFields, at.AddMinutes(1));
+        var savedFind = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held&find=AB12CDE");
+        AssertLastUpdate(savedFind, caseId, "Case data saved — " + savedFields, at.AddMinutes(1));
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
@@ -113,6 +108,24 @@ public sealed class CasesIndexWebTests
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
             Assert.DoesNotContain("Last Update", html, StringComparison.Ordinal);
         }
+    }
+
+    private static void AssertLastUpdate(string html, Guid caseId, string expectedText, DateTimeOffset expectedTime)
+    {
+        var start = html.IndexOf("data-auto-submit-results=\"cases-table\"", StringComparison.Ordinal);
+        Assert.True(start >= 0);
+        var end = html.IndexOf("</table>", start, StringComparison.Ordinal);
+        Assert.True(end > start);
+        var table = html[start..end];
+        var row = Regex.Match(table, $"<tr data-cases-row=\"{caseId:D}\"[^>]*>(.*?)</tr>", RegexOptions.Singleline);
+        Assert.True(row.Success);
+        var cell = Regex.Match(row.Value,
+            "<span class=\"cases-update-text\"[^>]*>(?<text>.*?)</span>\\s*<span class=\"cases-update-time\">(?<time>.*?)</span>",
+            RegexOptions.Singleline);
+        Assert.True(cell.Success);
+        Assert.Equal(expectedText, WebUtility.HtmlDecode(cell.Groups["text"].Value));
+        Assert.Equal(Pegasus.Web.Presentation.OperatorLabels.OfficeTime(expectedTime),
+            WebUtility.HtmlDecode(cell.Groups["time"].Value));
     }
 
     [Fact]

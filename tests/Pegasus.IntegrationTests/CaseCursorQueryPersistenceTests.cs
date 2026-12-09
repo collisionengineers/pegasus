@@ -359,8 +359,9 @@ public sealed class CaseCursorQueryPersistenceTests
             configureDatabase: options => options.AddInterceptors(counter));
         var (_, lineageId, principalId) = await SeedPrincipalAsync(database, "LAST");
         var first = await SeedCaseAsync(database, principalId, lineageId, "LAST31001", 1, BaseUtcNow);
-        var empty = await SeedCaseAsync(database, principalId, lineageId, "LAST31002", 2, BaseUtcNow);
-        var outside = await SeedCaseAsync(database, principalId, lineageId, "LAST31003", 3, BaseUtcNow);
+        var second = await SeedCaseAsync(database, principalId, lineageId, "LAST31002", 2, BaseUtcNow);
+        var empty = await SeedCaseAsync(database, principalId, lineageId, "LAST31003", 3, BaseUtcNow);
+        var outside = await SeedCaseAsync(database, principalId, lineageId, "LAST31004", 4, BaseUtcNow);
         var low = Guid.Parse("00000000-0000-0000-0000-000000000001");
         var high = Guid.Parse("00000000-0000-0000-0000-000000000002");
         await using (var context = await database.CreateContextAsync())
@@ -377,6 +378,7 @@ public sealed class CaseCursorQueryPersistenceTests
                     BeforeVersion = version - 1, AfterVersion = version, ViaConnector = connector
                 });
             }
+            Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), "operator_note", 1, "Older action");
             Add(low, first, nameof(ActorKind.Staff), "operator_note", 2, "Earlier tie");
             Add(high, first, nameof(ActorKind.Staff), "operator_note", 2, "Connector note", connector: true);
             Add(Guid.NewGuid(), first, nameof(ActorKind.Staff), CaseReportPresentationEvents.ArtifactDownloaded, 3, "download");
@@ -386,6 +388,7 @@ public sealed class CaseCursorQueryPersistenceTests
             Add(Guid.NewGuid(), first, nameof(ActorKind.SystemWorker), "fixture_system", 7, "system");
             Add(Guid.NewGuid(), first, nameof(ActorKind.Automation), "fixture_ai", 8, "ai");
             Add(Guid.NewGuid(), first, nameof(ActorKind.Principal), "fixture_principal", 9, "principal");
+            Add(Guid.NewGuid(), second, nameof(ActorKind.Staff), "case_workspace_saved", 1, "Second Case save");
             Add(Guid.NewGuid(), outside, nameof(ActorKind.Staff), "operator_note", 10, "outside");
             await context.SaveChangesAsync();
         }
@@ -396,21 +399,28 @@ public sealed class CaseCursorQueryPersistenceTests
         Assert.Empty(await store.GetLastStaffUpdatesAsync([], CancellationToken.None));
         Assert.Equal(0, counter.Count);
         counter.Reset();
-        var found = await store.GetLastStaffUpdatesAsync([first, empty, first], CancellationToken.None);
+        var found = await store.GetLastStaffUpdatesAsync([first, second, empty, first], CancellationToken.None);
         Assert.Equal(1, counter.Count);
-        var entry = Assert.Single(found);
-        Assert.Equal(first, entry.Key);
-        Assert.Equal("operator_note", entry.Value.EventType);
-        Assert.Equal("Connector note", entry.Value.Reason);
-        Assert.Equal(BaseUtcNow.AddMinutes(2), entry.Value.OccurredAtUtc);
+        Assert.Equal(2, found.Count);
+        Assert.Equal("operator_note", found[first].EventType);
+        Assert.Equal("Connector note", found[first].Reason);
+        Assert.Equal(BaseUtcNow.AddMinutes(2), found[first].OccurredAtUtc);
+        Assert.Equal("case_workspace_saved", found[second].EventType);
+        Assert.Equal("Second Case save", found[second].Reason);
+        Assert.Equal(BaseUtcNow.AddMinutes(1), found[second].OccurredAtUtc);
         Assert.False(found.ContainsKey(empty));
         Assert.False(found.ContainsKey(outside));
 
-        var fullWindow = Enumerable.Range(0, 99).Select(_ => Guid.NewGuid()).Prepend(first).ToArray();
+        var fullWindow = Enumerable.Range(0, 97).Select(_ => Guid.NewGuid())
+            .Concat([first, second, empty]).ToArray();
         counter.Reset();
         var full = await store.GetLastStaffUpdatesAsync(fullWindow, CancellationToken.None);
         Assert.Equal(1, counter.Count);
-        Assert.Equal("Connector note", Assert.Single(full).Value.Reason);
+        Assert.Equal(2, full.Count);
+        Assert.Equal(found[first], full[first]);
+        Assert.Equal(found[second], full[second]);
+        Assert.False(full.ContainsKey(empty));
+        Assert.False(full.ContainsKey(outside));
     }
 
     [Fact]
