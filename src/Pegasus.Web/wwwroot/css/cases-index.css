@@ -61,14 +61,18 @@
 .cases-table col.c-open { width: 48px; }
 
 /* Case queues include the last staff action; other queues keep their widths. */
-.cases-queue--cases col.c-ref { width: 14%; }
-.cases-queue--cases col.c-reg { width: 10%; }
-.cases-queue--cases col.c-cl { width: 15%; }
+.cases-queue--cases col.c-ref { width: 12%; }
+.cases-queue--cases col.c-reg { width: 9%; }
+.cases-queue--cases col.c-cl { width: 12%; }
 .cases-queue--cases col.c-prin { width: 9%; }
-.cases-queue--cases col.c-date { width: 9%; }
-.cases-queue--cases col.c-update { width: 18%; }
-.cases-queue--cases col.c-last,
-.cases-queue--cases col.c-last-held { width: 16%; }
+.cases-queue--cases col.c-date { width: 10%; }
+.cases-queue--cases col.c-update { width: 22%; }
+.cases-queue--cases[data-cases-queue="not_ready"] col.c-last,
+.cases-queue--cases[data-cases-queue="query"] col.c-last,
+.cases-queue--cases[data-cases-queue="held"] col.c-last-held { width: 16%; }
+.cases-queue--cases[data-cases-queue="with_engineer"] col.c-last { width: 10%; }
+.cases-queue--cases[data-cases-queue="with_engineer"] col.c-update,
+.cases-queue--cases[data-cases-queue="review"] col.c-update { width: 28%; }
 .cases-update-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cases-update-time { display: block; color: var(--muted); white-space: nowrap; font-size: 11px; }
 
