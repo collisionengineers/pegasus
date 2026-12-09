@@ -314,6 +314,7 @@ public sealed class LogsModel(
         IntakeOcrRetryRefusedException => OperatorLabels.IntakeLog.OcrRetryNeedsFailure,
         IntakeNeverEvaluatedException => OperatorLabels.IntakeLog.NeverEvaluated,
         IntakeReceiptBecameCaseException => OperatorLabels.IntakeLog.BecameCase,
+        IntakeAssociationConflictException => OperatorLabels.IntakeLog.AlreadyHasCase,
         IntakeUnidentifiedClosedException => OperatorLabels.IntakeLog.UnidentifiedClosed,
         InvalidOperationException
             or InvalidDataException

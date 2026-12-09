@@ -468,6 +468,27 @@ public sealed class LogsWebTests
     }
 
     [Fact]
+    public async Task AStaleDrawerRetryOnASystemLinkedFileReturnsToTheDrawerWithTheNeutralSentence()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (failed, _, otherCaseId) = await QdosAllocationRecoveryTests.FailedBesideACaseAsync(
+            factory.Services, "LOGSTALE");
+        var drawerRoute = $"/Administration/Logs?tab=intake&Receipt={failed.Id:D}";
+        var drawer = await GetHtmlAsync(client, drawerRoute);
+        var retry = ActionForm(drawer, "retry-allocation");
+
+        // The drawer was read before the association; the system made it.
+        await QdosAllocationRecoveryTests.AssociateAsync(
+            factory.Services, failed.Id, otherCaseId, isActive: true, ActorKind.SystemWorker);
+        var page = await PostIntakeActionAsync(
+            client, drawer, "RetryIntakeAllocation", retry, "Retry from the old drawer.");
+
+        AssertDangerNotice(page, OperatorLabels.IntakeLog.AlreadyHasCase);
+        Assert.Equal(1, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+    }
+
+    [Fact]
     public async Task DirectUploadsLinkedMailMergedImagesAndClosedGroupsReadCorrectlyInTheIntakeLog()
     {
         using var factory = new IntakeWebApplicationFactory(

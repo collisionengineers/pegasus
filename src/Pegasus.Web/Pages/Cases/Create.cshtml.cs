@@ -306,7 +306,7 @@ public sealed partial class CreateModel(
         // try to make a second one.
         if ((Receipt.AcceptedCaseId ?? Receipt.CurrentCaseId) is { } existingCaseId)
         {
-            TempData["CaseDetailsStatus"] = "This item already has a case.";
+            TempData["CaseDetailsStatus"] = IntakeAssociationMessages.AlreadyHasCase;
             return RedirectToPage("/Cases/Details", new { id = existingCaseId });
         }
 

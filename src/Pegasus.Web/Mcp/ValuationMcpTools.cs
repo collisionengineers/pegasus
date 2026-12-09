@@ -208,7 +208,7 @@ internal sealed class ValuationMcpTools(
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("The guide source to value with: Glasses, Cazana, Brego, SuperCap or Cap.")] string source,
-        [Description("The guide month to value in, yyyy-MM; omit for the current month.")] string? guideMonth = null,
+        [Description("The guide month to value in, yyyy-MM; omit for the case's accident month (CAP, or a case with no accident date: the current month).")] string? guideMonth = null,
         [Description("Why the valuation is being recorded (case history reason).")] string? reason = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
@@ -221,8 +221,8 @@ internal sealed class ValuationMcpTools(
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var valuationSource = ParseSource(source);
-                var today = LondonCalendar.DateAt(timeProvider.GetUtcNow());
-                var month = ParseGuideMonth(guideMonth) ?? new DateOnly(today.Year, today.Month, 1);
+                // An omitted month is the fetch's own default: the accident month, else the current one.
+                var month = ParseGuideMonth(guideMonth);
                 var fetched = await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,

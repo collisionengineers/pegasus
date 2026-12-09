@@ -17,6 +17,7 @@ public sealed class WhatsAppBurstPersistenceTests
     private const string ChatJid = "447700900300@s.whatsapp.net";
     private const string Author = "447700900300@s.whatsapp.net";
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+    private static readonly byte[] ReceiptBytes = [1];
 
     [Fact]
     public async Task OneSendersQuietImagesAreOneBurstAndAGapStartsTheNextOne()
@@ -190,6 +191,97 @@ public sealed class WhatsAppBurstPersistenceTests
             await database.ScalarAsync<int>(
                 "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE MediaBurstKey = N'" + WhatsAppBurstIntake.SkippedKey + "' AND IntakeReceiptId IS NULL"));
         Assert.Empty(await store.ListSettledAsync(At.AddHours(2), 10, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SkippedMembersWithStagedOrProcessedReceiptsSurvivePurgeUntilLinking()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAtAsync(database, At.AddDays(-30),
+            Image("processed-member", At.AddDays(-30)),
+            Image("staged-member", At.AddDays(-30).AddSeconds(1)),
+            Image("no-receipt-member", At.AddDays(-30).AddSeconds(2)));
+        var ids = new[]
+        {
+            await MessageIdAsync(database, "processed-member"),
+            await MessageIdAsync(database, "staged-member"),
+            await MessageIdAsync(database, "no-receipt-member")
+        };
+        var chatId = await ChatIdAsync(database);
+        var tokens = ids.Select((id, index) => WhatsAppBurstIntake.MemberToken(ids[0], index)).ToArray();
+        var keys = new[]
+        {
+            WhatsAppMediaKeys.KeyOf(new string('A', 64)),
+            WhatsAppMediaKeys.KeyOf(new string('B', 64)),
+            WhatsAppMediaKeys.KeyOf(new string('C', 64))
+        };
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Add(new WhatsAppBurstClaimEntity
+            {
+                FirstMessageId = ids[0], ChatId = chatId, SubmissionToken = "skipped-group",
+                State = WhatsAppBurstClaimStates.Pending, ClaimedAtUtc = At, FirstTimestampUtc = At
+            });
+            for (var index = 0; index < ids.Length; index++)
+            {
+                context.Add(new WhatsAppBurstClaimMemberEntity
+                {
+                    MessageId = ids[index], FirstMessageId = ids[0], Ordinal = index,
+                    MemberToken = tokens[index], TimestampUtc = At.AddSeconds(index),
+                    StagedBlobKey = keys[index], MimeType = "image/jpeg", FileName = "image.jpg"
+                });
+            }
+            context.IntakeStagedReceipts.Add(new IntakeStagedReceiptEntity
+            {
+                Id = Guid.NewGuid(), SourceFileName = "staged.jpg", MediaType = "image/jpeg", SourceLength = 1,
+                SourceHash = new string('D', 64), SourceChannel = "whatsapp", ExternalReceiptToken = tokens[1],
+                ReceivedAtUtc = At, Actor = "reader", StorageKey = "staged/receipt", StagedAtUtc = At
+            });
+            await context.SaveChangesAsync();
+        }
+        await AddReceiptAsync(database, "whatsapp", tokens[0]);
+        var staging = new InMemoryStaging();
+        foreach (var key in keys)
+        {
+            await staging.StoreAsync(key[WhatsAppMediaKeys.Prefix.Length..], ReceiptBytes, "image/jpeg", CancellationToken.None);
+        }
+        await database.ExecuteAsync(
+            "UPDATE RetainedWhatsAppMessages SET MediaBurstKey = CASE ProviderMessageId " +
+            "WHEN N'processed-member' THEN N'" + tokens[0] + "' " +
+            "WHEN N'staged-member' THEN N'" + tokens[1] + "' " +
+            "ELSE N'" + tokens[2] + "' END, " +
+            "StagedBlobKey = CASE ProviderMessageId " +
+            "WHEN N'processed-member' THEN N'" + keys[0] + "' " +
+            "WHEN N'staged-member' THEN N'" + keys[1] + "' " +
+            "ELSE N'" + keys[2] + "' END");
+
+        var store = StoreOf(database);
+        await store.AbandonClaimAsSkippedAsync(ids[0], At, CancellationToken.None);
+        Assert.Equal(tokens[0], await database.ScalarAsync<string>(
+            "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'processed-member'"));
+        Assert.Equal(tokens[1], await database.ScalarAsync<string>(
+            "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'staged-member'"));
+        Assert.Equal(WhatsAppBurstIntake.SkippedKey, await database.ScalarAsync<string>(
+            "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'no-receipt-member'"));
+
+        var purger = new PurgeExpiredWhatsAppData(WhatsAppStoreOf(database), staging, new FixedTimeProvider(At));
+        var purged = await purger.ExecuteAsync(CancellationToken.None);
+        Assert.Equal(new WhatsAppPurgeSummary(1, 1), purged);
+        Assert.Equal(2, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId IN (N'processed-member', N'staged-member')"));
+        Assert.NotNull(await staging.ReadAsync(keys[0], CancellationToken.None));
+        Assert.NotNull(await staging.ReadAsync(keys[1], CancellationToken.None));
+        Assert.Null(await staging.ReadAsync(keys[2], CancellationToken.None));
+
+        // The processed receipt is linkable immediately, while the staged one
+        // remains protected until intake records its processed counterpart.
+        Assert.Equal(1, await store.LinkReceiptsAsync(10, CancellationToken.None));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'processed-member' AND IntakeReceiptId IS NOT NULL"));
+        await AddReceiptAsync(database, "whatsapp", tokens[1]);
+        Assert.Equal(1, await store.LinkReceiptsAsync(10, CancellationToken.None));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'staged-member' AND IntakeReceiptId IS NOT NULL"));
     }
 
     [Fact]

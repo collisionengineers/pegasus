@@ -249,6 +249,9 @@ public sealed class AutoLinkReportEvidenceTests
     {
         public List<AutoLinkReportEvidenceRequest> Requests { get; } = [];
 
+        public Task<bool> HasPollLinkAsync(AutoLinkReportEvidenceRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
         public Task<AutoLinkReportEvidenceResult> TryAutoLinkAsync(
             AutoLinkReportEvidenceRequest request,
             CancellationToken cancellationToken)

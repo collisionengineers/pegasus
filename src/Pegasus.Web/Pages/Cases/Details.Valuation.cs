@@ -919,8 +919,8 @@ public sealed partial class DetailsModel
         PreserveLeaseState(id, editLeaseToken);
         try
         {
-            var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
-            var month = ParseGuideMonth(guideMonth) ?? new DateOnly(today.Year, today.Month, 1);
+            // A month left blank is the fetch's own default: the accident month, else the current one.
+            var month = ParseGuideMonth(guideMonth);
             var quote = await fetchGuideValuation.ExecuteAsync(
                 new(id, expectedVersion, actor, operationKey, editLeaseToken!, source, month) { Work = WorkSelector },
                 cancellationToken);

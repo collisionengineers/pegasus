@@ -120,6 +120,10 @@ public static class DependencyInjection
         services.AddScoped<IActionHistoryWriter>(provider => provider.GetRequiredService<EfIdentityAuditStore>());
         services.AddScoped<EfIntakeWorkStore>();
         services.AddScoped<IIntakeWorkStore>(provider => provider.GetRequiredService<EfIntakeWorkStore>());
+        services.AddSingleton<IIntakeProcessingFailureLog>(provider => new IntakeProcessingFailureLog(
+            provider.GetService<ILogger<IntakeProcessingFailureLog>>() ?? NullLogger<IntakeProcessingFailureLog>.Instance));
+        services.AddSingleton<IIncomingArtifactHandOverLog>(provider => new IncomingArtifactHandOverLog(
+            provider.GetService<ILogger<IncomingArtifactHandOverLog>>() ?? NullLogger<IncomingArtifactHandOverLog>.Instance));
         services.AddScoped<IStagedArtifactAuthority>(provider => provider.GetRequiredService<EfIntakeWorkStore>());
         services.AddScoped<DispatchPendingIntakeWork>();
         services.AddScoped<ICommittedIntakeWorkPublisher>(provider => provider.GetRequiredService<DispatchPendingIntakeWork>());
@@ -1174,7 +1178,8 @@ public static class DependencyInjection
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<BoxContentClient>(),
             provider.GetRequiredService<BoxCustodyOptions>().HoldingFolderId,
-            provider.GetService<IDocumentContentCachePublisher>()));
+            provider.GetService<IDocumentContentCachePublisher>(),
+            provider.GetService<ILogger<EfCaseArtifactCustody>>()));
         services.AddScoped<ICaseArtifactCustody>(provider =>
             provider.GetRequiredService<EfCaseArtifactCustody>());
         services.AddScoped<ICaseArtifactCustodyStatus>(provider =>

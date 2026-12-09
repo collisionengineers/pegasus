@@ -284,6 +284,21 @@ public static class GuideValuationFetchPolicy
     }
 
     /// <summary>
+    /// The month Get valuation asks in when none is entered: the month of the
+    /// work's accepted accident date (confirmed, else the intake fact), or the
+    /// current month when it holds none. A source valued only as it stands today
+    /// (CAP) is always the current month, and an accident month later than the
+    /// current one is the current month (<see cref="LedgerMonth"/>).
+    /// </summary>
+    public static DateOnly DefaultMonth(ValuationSource source, CaseDataProjection data, DateOnly today)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        var incident = data.Accident.IncidentDate;
+        var accident = (incident.Confirmed ?? incident.Fact)?.Value ?? today;
+        return LedgerMonth(source, accident, today);
+    }
+
+    /// <summary>
     /// The key with its mileage in whole miles, the one definition of the same
     /// mileage that the ask and the card's pricing share
     /// (<see cref="CaseOdometer.TryWholeMiles"/>): an empty unit is miles, and
@@ -324,7 +339,7 @@ public sealed record FetchGuideValuationRequest(
     string OperationKey,
     string EditLeaseToken,
     ValuationSource Source,
-    DateOnly GuideMonth)
+    DateOnly? GuideMonth)
 {
     /// <summary>The work whose registration and mileage are valued (operator, 2 October 2026).</summary>
     public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
@@ -402,7 +417,6 @@ public sealed class FetchGuideValuation(
                 "The valuation source has no guide to fetch.");
         }
 
-        var guideMonth = new DateOnly(request.GuideMonth.Year, request.GuideMonth.Month, 1);
         var provider = _providers.FirstOrDefault(candidate => candidate.Source == request.Source)
             ?? throw new GuideValuationProviderUnavailableException(request.Source);
 
@@ -421,12 +435,18 @@ public sealed class FetchGuideValuation(
 
         var mileageUnit = Accepted(data.Vehicle.MileageUnit)?.Value;
 
+        // A month entered stands; an omitted one is the accident month of the
+        // same projection, else the current month.
+        var now = _timeProvider.GetUtcNow();
+        var today = LondonCalendar.DateAt(now);
+        var guideMonth = request.GuideMonth is { } entered
+            ? new DateOnly(entered.Year, entered.Month, 1)
+            : GuideValuationFetchPolicy.DefaultMonth(request.Source, data, today);
+
         // A paid ask is not repeated while a card holds its answer: the claim
         // is taken before the provider is asked, so two presses at once ask it once.
-        var now = _timeProvider.GetUtcNow();
         var key = GuideValuationFetchPolicy.Key(
-            request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit,
-            LondonCalendar.DateAt(now));
+            request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit, today);
         var claim = await _ledger.TryClaimAsync(
             key, request.Actor, now, now.Add(GuideValuationFetchPolicy.ClaimDuration), cancellationToken)
             ?? throw new GuideValuationAlreadyFetchedException(request.Source);

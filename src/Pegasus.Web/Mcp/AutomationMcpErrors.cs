@@ -161,7 +161,8 @@ internal static class AutomationMcpErrors
         {
             throw new McpException("The Principal is unavailable.");
         }
-        catch (IntakeAssociationConflictException exception)
+        catch (Exception exception) when (exception is IntakeAssociationConflictException
+            or IntakeReceiptBecameCaseException)
         {
             throw new McpException(exception.Message);
         }

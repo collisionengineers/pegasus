@@ -452,7 +452,7 @@ internal sealed class EfWhatsAppStore(
             || (message.RevokedAtUtc is null
                 && (message.LatestEditTimestampUtc is null
                     || (input.LatestEditTimestampUtc is { } incomingEdit
-                        && incomingEdit > message.LatestEditTimestampUtc)));
+                        && incomingEdit >= message.LatestEditTimestampUtc)));
         if (applyContent)
         {
             message.Body = input.RevokedAtUtc is null ? input.Body ?? message.Body : null;
@@ -828,38 +828,23 @@ internal sealed class EfWhatsAppStore(
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumMessages);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var candidates = await context.Set<RetainedWhatsAppMessageEntity>()
+        var candidates = await PurgeEligibleMessages(context, cutoffUtc)
             .AsNoTracking()
-            .Where(item => item.TimestampUtc < cutoffUtc
-                && item.IntakeReceiptId == null
-                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == item.Id)
-                && !context.Set<WhatsAppBurstClaimMemberEntity>().Any(member =>
-                    member.MessageId == item.Id
-                    && context.Set<WhatsAppBurstClaimEntity>().Any(claim =>
-                        claim.FirstMessageId == member.FirstMessageId
-                        && claim.State != WhatsAppBurstClaimStates.Skipped)))
             .OrderBy(item => item.TimestampUtc)
             .ThenBy(item => item.Id)
             .Take(maximumMessages)
-            .Select(item => new { item.Id, item.StagedBlobKey })
+            .Select(item => new PurgeCandidate(item.Id, item.StagedBlobKey))
             .ToListAsync(cancellationToken);
         if (candidates.Count == 0)
         {
             return new(0, []);
         }
 
-        // The conditions are asked again at the delete, so a message linked or
-        // claimed for burst submission since the read stays.
-        var ids = candidates.Select(item => item.Id).ToList();
-        var deleted = await context.Set<RetainedWhatsAppMessageEntity>()
-            .Where(item => ids.Contains(item.Id)
-                && item.IntakeReceiptId == null
-                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == item.Id)
-                && !context.Set<WhatsAppBurstClaimMemberEntity>().Any(member =>
-                    member.MessageId == item.Id
-                    && context.Set<WhatsAppBurstClaimEntity>().Any(claim =>
-                        claim.FirstMessageId == member.FirstMessageId
-                        && claim.State != WhatsAppBurstClaimStates.Skipped)))
+        // Keep the exact key snapshot beside each ID: publication that races
+        // the purge makes this row fail the compare, so it is swept later.
+        var pairPredicate = SnapshotPairsPredicate(candidates);
+        var deleted = await PurgeEligibleMessages(context, cutoffUtc)
+            .Where(pairPredicate)
             .ExecuteDeleteAsync(cancellationToken);
 
         var keys = candidates
@@ -894,6 +879,53 @@ internal sealed class EfWhatsAppStore(
         var referenced = stillNamed.Union(stillNamedByPendingClaims, StringComparer.Ordinal);
         return new(deleted, [.. keys.Except(referenced, StringComparer.Ordinal)]);
     }
+
+    private static IQueryable<RetainedWhatsAppMessageEntity> PurgeEligibleMessages(
+        PegasusDbContext context,
+        DateTimeOffset cutoffUtc) =>
+        context.Set<RetainedWhatsAppMessageEntity>()
+            .Where(item => item.TimestampUtc < cutoffUtc
+                && item.IntakeReceiptId == null
+                && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == item.Id)
+                && !context.Set<WhatsAppBurstClaimMemberEntity>().Any(member =>
+                    member.MessageId == item.Id
+                    && context.Set<WhatsAppBurstClaimEntity>().Any(claim =>
+                        claim.FirstMessageId == member.FirstMessageId
+                        && (claim.State != WhatsAppBurstClaimStates.Skipped
+                            // MemberToken is a binary-collated column and MediaBurstKey is
+                            // not; SQL Server refuses to compare the two without one collation.
+                            || EF.Functions.Collate(item.MediaBurstKey, PegasusDbContext.BinaryCollation)
+                                == member.MemberToken))));
+
+    private static System.Linq.Expressions.Expression<Func<RetainedWhatsAppMessageEntity, bool>>
+        SnapshotPairsPredicate(IReadOnlyList<PurgeCandidate> candidates)
+    {
+        var item = System.Linq.Expressions.Expression.Parameter(typeof(RetainedWhatsAppMessageEntity), "item");
+        System.Linq.Expressions.Expression? body = null;
+        foreach (var candidate in candidates)
+        {
+            System.Linq.Expressions.Expression<Func<RetainedWhatsAppMessageEntity, bool>> pairPredicate =
+                candidate.StagedBlobKey is null
+                    ? row => row.Id == candidate.Id && row.StagedBlobKey == null
+                    : row => row.Id == candidate.Id && row.StagedBlobKey == candidate.StagedBlobKey;
+            var pair = new ReplaceParameterVisitor(pairPredicate.Parameters[0], item)
+                .Visit(pairPredicate.Body)!;
+            body = body is null ? pair : System.Linq.Expressions.Expression.OrElse(body, pair);
+        }
+
+        return System.Linq.Expressions.Expression.Lambda<Func<RetainedWhatsAppMessageEntity, bool>>(
+            body ?? System.Linq.Expressions.Expression.Constant(false), item);
+    }
+
+    private sealed class ReplaceParameterVisitor(
+        System.Linq.Expressions.ParameterExpression from,
+        System.Linq.Expressions.ParameterExpression to) : System.Linq.Expressions.ExpressionVisitor
+    {
+        protected override System.Linq.Expressions.Expression VisitParameter(
+            System.Linq.Expressions.ParameterExpression node) => node == from ? to : base.VisitParameter(node);
+    }
+
+    private sealed record PurgeCandidate(Guid Id, string? StagedBlobKey);
 
     /// <summary>The batch's items by key, the last of two with one key winning.</summary>
     private static List<T> LastWins<T>(IReadOnlyList<T>? items, Func<T, string> key) =>

@@ -53,7 +53,7 @@ public sealed class PollSentEvidenceTests
             pollStore.OutcomeAttempts[0].OperationKey,
             responsePort.Attempts[0].PollOutcomeOperationKey);
         Assert.Equal(pollStore.OutcomeAttempts[0].Id, responsePort.Attempts[0].PollOutcomeId);
-        Assert.Equal(2, pollStore.OutcomeAttempts.Count);
+        Assert.Single(pollStore.OutcomeAttempts);
         Assert.Single(pollStore.UniqueOutcomes);
         Assert.All(
             pollStore.OutcomeAttempts,
@@ -754,7 +754,7 @@ public sealed class PollSentEvidenceTests
         await poll.ExecuteAsync(1, 10, ActionActor.SystemWorker("test"), CancellationToken.None);
 
         Assert.Equal(
-            2,
+            1,
             pollStore.OutcomeAttempts.Count(outcome => outcome.Item.SourceOccurrenceIdentity == "page-first"));
         Assert.Equal(2, pollStore.UniqueOutcomes.Count);
         Assert.Equal(
@@ -867,6 +867,45 @@ public sealed class PollSentEvidenceTests
         Assert.Equal(operationId, Assert.Single(holds.Holds));
     }
 
+    [Fact]
+    public async Task InitialReportHoldFailureAfterObservationRetriesBeforeRecordingOutcome()
+    {
+        var lease = Lease();
+        var operationId = Guid.NewGuid();
+        var generationId = Guid.NewGuid();
+        var hash = new string('A', 64);
+        var operation = new StaffMailOperation(
+            operationId, StaffMailState.Submitted, StaffMailAttemptStage.ObserveSent, 5,
+            NowUtc.AddMinutes(-5), NowUtc.AddMinutes(-2), null, null,
+            lease.ApprovedMailboxId, lease.Generation, new string('C', 64), null, null,
+            StaffMailPurpose.CaseReport, generationId, 1, null);
+        var staffStore = new ObservationStore(new StaffMailExecution(
+            Guid.NewGuid().ToString("D"), operation, "draft",
+            [new StaffMailAttachment(Guid.NewGuid(), Guid.NewGuid(), hash, 10, "report.pdf", "application/pdf")],
+            StaffMailPurpose.CaseReport, generationId, 1, Guid.NewGuid(), InitialReport: true));
+        var template = Item("initial-hold-retry", "sent-items", "cursor", [], []);
+        var item = template with { Provenance = template.Provenance! with
+        {
+            StaffMailOperationId = operationId,
+            AttachmentSha256 = [hash]
+        } };
+        var pollStore = new RecordingPollStore(lease, lease);
+        var holds = new HoldStore { FailingAttempts = 1 };
+        var poll = CreateUseCase(pollStore,
+            new SequencedSource(new ApprovedSentPage([item], "cursor", false),
+                new ApprovedSentPage([item], "cursor", false)),
+            new ResponsePort(), new ReportPort(), staffMailStore: staffStore, holds: holds);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => poll.ExecuteAsync(1, 10, WorkerActor));
+        Assert.Empty(pollStore.UniqueOutcomes);
+        Assert.Empty(pollStore.Completions);
+        await poll.ExecuteAsync(1, 10, WorkerActor);
+        Assert.Equal(2, staffStore.TransitionCount);
+        Assert.Equal(operationId, Assert.Single(holds.Holds));
+        Assert.Single(pollStore.UniqueOutcomes);
+        Assert.Equal("cursor", Assert.Single(pollStore.Completions).Cursor);
+    }
+
     /// <summary>
     /// The provider keeps the Message-ID Pegasus assigned where it drops the
     /// custom X- headers (5 October 2026: both live sends read as Unmatched).
@@ -962,7 +1001,8 @@ public sealed class PollSentEvidenceTests
         Assert.Equal(discovered.Provenance.SentAtUtc, row.ReceivedAtUtc);
         Assert.Equal(2048, row.SourceLength);
         Assert.Equal("Following up", row.Metadata.Subject);
-        Assert.Equal(2, retained.RetainCalls);
+        // Retention commits before a normal outcome, so completed replay need not write it again.
+        Assert.Equal(1, retained.RetainCalls);
     }
 
     [Fact]
@@ -1187,11 +1227,17 @@ public sealed class PollSentEvidenceTests
     private sealed class HoldStore : Pegasus.Core.Lifecycle.IGarageWaitStore
     {
         public List<Guid> Holds { get; } = [];
+        public int FailingAttempts { get; init; }
+        private int attempts;
 
         public Task<int> ReconcileAsync(int limit, CancellationToken cancellationToken) => Task.FromResult(0);
 
         public Task<bool> HoldForRepairInvoiceAsync(Guid sendOperationId, CancellationToken cancellationToken)
         {
+            if (++attempts <= FailingAttempts)
+            {
+                throw new InvalidOperationException("The hold failed.");
+            }
             Holds.Add(sendOperationId);
             return Task.FromResult(true);
         }
@@ -1366,6 +1412,22 @@ public sealed class PollSentEvidenceTests
             return Task.CompletedTask;
         }
 
+        public Task<SentEvidencePollReplay?> FindCompletedAsync(
+            string mailboxId,
+            string leaseToken,
+            Guid outcomeId,
+            string operationKey,
+            ApprovedSentItem item,
+            CancellationToken cancellationToken)
+        {
+            lock (_sync)
+            {
+                return Task.FromResult(UniqueOutcomes.TryGetValue(operationKey, out var outcome)
+                    ? new SentEvidencePollReplay(outcome.Kind, outcome.RelatedEvidenceId)
+                    : null);
+            }
+        }
+
         public Task CompleteAsync(
             string mailboxId,
             string leaseToken,
@@ -1488,6 +1550,10 @@ public sealed class PollSentEvidenceTests
         public List<RetainApprovedMailboxReportSentEvidenceRequest> Requests { get; } = [];
         public List<RetainedApprovedMailboxReportSentEvidence> Retained { get; } = [];
 
+        public Task<RetainedApprovedMailboxReportSentEvidence?> FindPollReplayAsync(
+            RetainApprovedMailboxReportSentEvidenceRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(Retained.Find(item => item.EvidenceId == request.EvidenceId));
+
         public Task<RetainedApprovedMailboxReportSentEvidence> ExecuteAsync(
             RetainApprovedMailboxReportSentEvidenceRequest request,
             CancellationToken cancellationToken)
@@ -1518,6 +1584,9 @@ public sealed class PollSentEvidenceTests
         : IAutoLinkReportEvidence
     {
         public List<AutoLinkReportEvidenceRequest> Requests { get; } = [];
+
+        public Task<bool> HasPollLinkAsync(AutoLinkReportEvidenceRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
 
         public static AutoLinkPort Linked() =>
             new(AutoLinkReportEvidenceDisposition.Linked, notLinkedReasonCode: null);
@@ -1577,6 +1646,7 @@ public sealed class PollSentEvidenceTests
                 throw new InvalidOperationException("The observation failed.");
             }
             ImmutableMessageId = immutableMessageId; ProviderSentAtUtc = providerSentAtUtc; ObservedAtUtc = observedAtUtc;
+            execution = execution with { Operation = execution.Operation with { State = StaffMailState.Sent } };
             return Task.CompletedTask;
         }
         public Task<StaffMailOperation> PrepareAsync(StaffMailSendCommand command, string payloadHash, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();

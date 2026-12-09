@@ -186,7 +186,8 @@ intake call and the retry outcome.
 - When Graph answers `410 Gone` for an expired delta cursor, the Inbox or
   Sent source restarts from the initial delta automatically and writes a
   warning log line each time. The start boundary and duplicate checks stop
-  old or repeated mail being taken in again.
+  old or repeated mail being taken in again. An identical observed item keeps
+  its original durable outcome and completes any interrupted work once.
 - A failed Graph call's exception, and the warning line that names it, carry
   Graph's error code and the `request-id` and `client-request-id` it
   answered with, so an outage can be told from a fault in one mailbox and the

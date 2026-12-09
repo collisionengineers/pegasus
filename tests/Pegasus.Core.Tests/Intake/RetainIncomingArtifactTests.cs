@@ -327,6 +327,65 @@ public sealed class RetainIncomingArtifactTests
         Assert.Equal(occurrence.OperationKey, Assert.Single(status.Lookups).OperationKey);
     }
 
+    [Fact]
+    public async Task AnUncertainHandOverLogsItsOriginalExceptionAndIdsAfterUnknownIsStored()
+    {
+        var thrown = new TimeoutException("synthetic custody timeout");
+        var store = new RecordingStore();
+        var log = new RecordingHandOverLog(store);
+        var command = new RetainIncomingArtifact(
+            new ThrowingCustody(thrown), store, handOverLog: log);
+        var occurrence = StagedHolding(store);
+
+        var uncertain = await command.ExecuteAsync(StaffActor(), occurrence, new MemoryStream([1]));
+
+        Assert.Equal(IncomingArtifactCustodyState.Unknown, uncertain.State);
+        var logged = Assert.Single(log.Entries);
+        Assert.Same(thrown, logged.Exception);
+        Assert.Equal(occurrence.OccurrenceId, logged.OccurrenceId);
+        Assert.Equal(occurrence.IntakeReceiptId, logged.IntakeReceiptId);
+        Assert.Equal(occurrence.OperationKey, logged.OperationKey);
+        Assert.Equal(1, log.RecordedWhenLogged);
+    }
+
+    [Fact]
+    public async Task AThrowingHandOverLogLeavesTheStoredUnknownResultIntact()
+    {
+        var store = new RecordingStore();
+        var log = new RecordingHandOverLog(store) { ExceptionToThrow = new InvalidOperationException("logger") };
+        var command = new RetainIncomingArtifact(
+            new ThrowingCustody(new TimeoutException("synthetic custody timeout")),
+            store,
+            handOverLog: log);
+        var occurrence = Staged(store);
+
+        var uncertain = await command.ExecuteAsync(StaffActor(), occurrence, new MemoryStream([1]));
+
+        Assert.Equal(IncomingArtifactCustodyState.Unknown, uncertain.State);
+        Assert.Equal(uncertain, Assert.Single(store.Recorded));
+    }
+
+    [Fact]
+    public async Task AConfirmedHandOverAndARefusalDoNotLogAnUncertainHandOver()
+    {
+        var store = new RecordingStore();
+        var log = new RecordingHandOverLog(store);
+        var confirmed = new RetainIncomingArtifact(new RecordingCustody(Confirmed()), store, handOverLog: log);
+        await confirmed.ExecuteAsync(StaffActor(), Staged(store), new MemoryStream([1]));
+
+        var refusedStore = new RecordingStore();
+        var refusedLog = new RecordingHandOverLog(refusedStore);
+        var refused = new RetainIncomingArtifact(
+            new ThrowingCustody(new StaffAuthorizationException(StaffAccessRight.PerformCasework)),
+            refusedStore,
+            handOverLog: refusedLog);
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => refused.ExecuteAsync(StaffActor(), Staged(refusedStore), new MemoryStream([1])));
+
+        Assert.Empty(log.Entries);
+        Assert.Empty(refusedLog.Entries);
+    }
+
     /// <summary>
     /// A refusal is not an uncertainty. Custody declining the authority is the
     /// one thing it states as a refusal of the acceptance it was attempting,
@@ -824,6 +883,38 @@ public sealed class RetainIncomingArtifactTests
             return Task.FromException<CaseArtifactCustodyResult>(exception);
         }
     }
+
+    private sealed class RecordingHandOverLog(RecordingStore store) : IIncomingArtifactHandOverLog
+    {
+        public List<LoggedHandOver> Entries { get; } = [];
+
+        public int RecordedWhenLogged { get; private set; }
+
+        public Exception? ExceptionToThrow { get; set; }
+
+        public void HandOverUncertain(
+            Guid occurrenceId,
+            Guid? intakeReceiptId,
+            Guid? caseId,
+            string operationKey,
+            Exception exception)
+        {
+            RecordedWhenLogged = store.Recorded.Count;
+            if (ExceptionToThrow is not null)
+            {
+                throw ExceptionToThrow;
+            }
+
+            Entries.Add(new(occurrenceId, intakeReceiptId, caseId, operationKey, exception));
+        }
+    }
+
+    private sealed record LoggedHandOver(
+        Guid OccurrenceId,
+        Guid? IntakeReceiptId,
+        Guid? CaseId,
+        string OperationKey,
+        Exception Exception);
 
     private sealed class RecordingCustodyStatus(CaseArtifactCustodyResult result)
         : ICaseArtifactCustodyStatus

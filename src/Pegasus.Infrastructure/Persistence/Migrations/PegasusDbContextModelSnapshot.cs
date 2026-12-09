@@ -3355,6 +3355,7 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasColumnType("int");
 
                     b.Property<DateTimeOffset?>("FinishedAtUtc")
+                        .IsConcurrencyToken()
                         .HasColumnType("datetimeoffset");
 
                     b.Property<int>("HiddenRuns")

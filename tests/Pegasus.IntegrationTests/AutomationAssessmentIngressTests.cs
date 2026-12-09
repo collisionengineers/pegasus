@@ -2195,6 +2195,77 @@ public sealed class AutomationAssessmentIngressTests
     }
 
     /// <summary>
+    /// An omitted guide month is the month of the Case's accepted accident date
+    /// (2555), for the card recorded and the month the provider is asked in; CAP,
+    /// valued only as of today, is the current month, and an explicit month is
+    /// asked as given.
+    /// </summary>
+    [Fact]
+    public async Task AnOmittedGuideMonthIsTheAccidentMonthExceptForCap()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        var glasses = new ScriptedGuideValuationProvider(ValuationSource.Glasses, 12_500m, 10_250m);
+        var cap = new ScriptedGuideValuationProvider(ValuationSource.Cap, 9_000m, 7_500m);
+        using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.AddSingleton<IGuideValuationProvider>(glasses);
+            services.AddSingleton<IGuideValuationProvider>(cap);
+        }));
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (version, leaseToken) = await BeginEditAsync(client, token, caseId, 0, 2);
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_update_details", new
+        {
+            caseId,
+            expectedVersion = version,
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:accident-month-details",
+            reason = "Automation recorded the vehicle and the accident date.",
+            vehicleRegistration = "AB12CDE",
+            vehicleMileage = 52_000,
+            vehicleMileageUnit = "miles",
+            incidentDate = "2026-02-17"
+        })))
+        {
+            version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_valuation_get", new
+        {
+            caseId,
+            expectedVersion = version,
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:accident-month-glasses",
+            source = "Glasses",
+            reason = "Automation fetched the Glass's valuation."
+        })))
+        {
+            var fetched = await ReadStructuredContentAsync(response);
+            Assert.Equal("Recorded", fetched.GetProperty("outcome").GetString());
+            Assert.Equal("2026-02", fetched.GetProperty("guideMonth").GetString());
+            version = fetched.GetProperty("caseVersion").GetInt64();
+        }
+        Assert.Equal(new DateOnly(2026, 2, 1), Assert.Single(glasses.Requests).GuideMonth);
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_valuation_get", new
+        {
+            caseId,
+            expectedVersion = version,
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:accident-month-cap",
+            source = "Cap",
+            reason = "Automation fetched the CAP valuation."
+        })))
+        {
+            Assert.Equal("Recorded", (await ReadStructuredContentAsync(response)).GetProperty("outcome").GetString());
+        }
+        var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
+        Assert.Equal(new DateOnly(today.Year, today.Month, 1), Assert.Single(cap.Requests).GuideMonth);
+    }
+
+    /// <summary>
     /// One pegasus_edit_begin token carries every write of the work until
     /// pegasus_edit_end (operator, 8 October 2026): the QDOS26082 run's
     /// details, assessment and valuation writes under one lease, then its

@@ -146,6 +146,59 @@ internal sealed class EfSentEvidencePollStore(
             state.StartBoundaryUtc);
     }
 
+    public async Task<SentEvidencePollReplay?> FindCompletedAsync(
+        string mailboxId,
+        string leaseToken,
+        Guid outcomeId,
+        string operationKey,
+        ApprovedSentItem item,
+        CancellationToken cancellationToken)
+    {
+        ValidateIdentity(mailboxId, leaseToken);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var state = await GetOwnedStateAsync(context, mailboxId, leaseToken, "reading an item outcome", cancellationToken);
+        var existing = await context.ApprovedSentPollOutcomes.AsNoTracking().SingleOrDefaultAsync(
+            row => row.Id == outcomeId || row.OperationKey == operationKey, cancellationToken);
+        if (existing is null)
+        {
+            return null;
+        }
+
+        if (!Enum.TryParse<SentEvidencePollOutcomeKind>(existing.OutcomeKind, out var kind) || !Enum.IsDefined(kind))
+        {
+            throw new InvalidDataException("The approved-Sent outcome kind is invalid.");
+        }
+        var outcome = new SentEvidencePollOutcome(outcomeId, kind, item, existing.RelatedEvidenceId,
+            existing.FailureCode, existing.RecordedAtUtc, operationKey);
+        ValidateOutcome(outcome);
+        if (item.Provenance is { } provenance
+            && (!string.Equals(provenance.MailboxId, state.MailboxId, StringComparison.Ordinal)
+                || !string.Equals(provenance.MailboxAddress, state.MailboxAddress, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(provenance.SentFolderIdentity, state.SentFolderIdentity, StringComparison.Ordinal)))
+        {
+            throw new InvalidDataException(
+                "The approved-Sent occurrence or operation key is already bound to another durable outcome.");
+        }
+        var expected = MapEntity(state, outcome);
+        if (kind == SentEvidencePollOutcomeKind.TriageResponseRecorded
+            && await context.EmailResponseEvidence.AsNoTracking().AnyAsync(
+                response => response.PollOutcomeId == outcomeId, cancellationToken))
+        {
+            // The atomic response writer trims these identities before recording
+            // its outcome; the general outcome writer keeps its input as given.
+            expected.SourceOccurrenceIdentity = expected.SourceOccurrenceIdentity.Trim();
+            expected.CurrentLocationIdentity = expected.CurrentLocationIdentity?.Trim();
+            expected.SentFolderIdentity = expected.SentFolderIdentity?.Trim();
+            expected.ImmutableItemIdentity = expected.ImmutableItemIdentity?.Trim();
+            expected.InternetMessageIdentity = expected.InternetMessageIdentity?.Trim();
+            expected.ConversationIdentity = expected.ConversationIdentity?.Trim();
+            expected.ReplyChainIdentity = expected.ReplyChainIdentity?.Trim();
+        }
+        VerifySourceReplay(existing, expected);
+        return new(kind, existing.RelatedEvidenceId);
+    }
+
     public async Task RecordOutcomeAsync(
         string mailboxId,
         string leaseToken,
@@ -357,6 +410,20 @@ internal sealed class EfSentEvidencePollStore(
         SentEvidencePollOutcome outcome)
     {
         var expected = MapEntity(state, outcome);
+        VerifySourceReplay(existing, expected);
+        if (!string.Equals(existing.OutcomeKind, expected.OutcomeKind, StringComparison.Ordinal)
+            || existing.RelatedEvidenceId != expected.RelatedEvidenceId
+            || !string.Equals(existing.FailureCode, expected.FailureCode, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                "The approved-Sent occurrence or operation key is already bound to another durable outcome.");
+        }
+    }
+
+    private static void VerifySourceReplay(
+        ApprovedSentPollOutcomeEntity existing,
+        ApprovedSentPollOutcomeEntity expected)
+    {
         if (existing.Id != expected.Id
             || !string.Equals(existing.MailboxId, expected.MailboxId, StringComparison.Ordinal)
             || !string.Equals(existing.MailboxAddress, expected.MailboxAddress, StringComparison.OrdinalIgnoreCase)
@@ -376,9 +443,6 @@ internal sealed class EfSentEvidencePollStore(
             || !string.Equals(existing.AuthoritativeCaseIdentitiesJson, expected.AuthoritativeCaseIdentitiesJson, StringComparison.Ordinal)
             || existing.SentAtUtc != expected.SentAtUtc
             || !string.Equals(existing.MimeSha256, expected.MimeSha256, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(existing.OutcomeKind, expected.OutcomeKind, StringComparison.Ordinal)
-            || existing.RelatedEvidenceId != expected.RelatedEvidenceId
-            || !string.Equals(existing.FailureCode, expected.FailureCode, StringComparison.Ordinal)
             || !string.Equals(existing.OperationKey, expected.OperationKey, StringComparison.Ordinal))
         {
             throw new InvalidDataException(

@@ -388,10 +388,59 @@ public sealed class CaseArtifactCustodyRecoveryTests
         await db.SaveChangesAsync();
     }
 
+    /// <summary>
+    /// A holding folder that Box says is not there is logged at the identity
+    /// check with its HTTP status, and the original exception still reaches
+    /// the caller, which turns it into an unconfirmed hand-over.
+    /// </summary>
+    [Fact]
+    public async Task AMissingHoldingFolderIsLoggedWithItsStatusAndTheOriginalExceptionStillPropagates()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var receiptId = Guid.NewGuid();
+        var asset = (Id: Guid.NewGuid(), Bytes: "holding bytes for a missing folder"u8.ToArray());
+        await SeedHoldingReceiptAsync(database, receiptId, asset);
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox { FolderMissing = true };
+        var logger = new DiagnosticLogCapture<EfCaseArtifactCustody>();
+        var custody = HoldingCustody(scope.ServiceProvider, box, logger: logger);
+
+        var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
+            HoldingRequest(receiptId, asset.Id, asset.Bytes, "page-1-image-1.jpg"), CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.NotFound, thrown.StatusCode);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Null(entry.Exception);
+        Assert.DoesNotContain(thrown.Message, entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(thrown.Message, entry.Fields, StringComparison.Ordinal);
+        Assert.Contains(HoldingBox.HoldingFolderId, entry.Message, StringComparison.Ordinal);
+        Assert.Contains("HTTP status 404", entry.Message, StringComparison.Ordinal);
+        Assert.Equal(0, box.UploadCount);
+    }
+
+    [Fact]
+    public async Task AThrowingLoggerDoesNotReplaceTheHoldingFolderFailure()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var receiptId = Guid.NewGuid();
+        var asset = (Id: Guid.NewGuid(), Bytes: "holding bytes for a failing logger"u8.ToArray());
+        await SeedHoldingReceiptAsync(database, receiptId, asset);
+        await using var scope = database.CreateAsyncScope();
+        var logger = new DiagnosticLogCapture<EfCaseArtifactCustody> { Throws = true };
+        var custody = HoldingCustody(scope.ServiceProvider, new HoldingBox { FolderMissing = true }, logger: logger);
+
+        var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
+            HoldingRequest(receiptId, asset.Id, asset.Bytes, "page-1-image-1.jpg"), CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.NotFound, thrown.StatusCode);
+    }
+
     private static EfCaseArtifactCustody HoldingCustody(
         IServiceProvider services,
         HoldingBox box,
-        IDocumentContentCachePublisher? publisher = null)
+        IDocumentContentCachePublisher? publisher = null,
+        ILogger<EfCaseArtifactCustody>? logger = null)
     {
         var client = new BoxContentClient(
             new(
@@ -410,7 +459,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
             TimeProvider.System,
             client,
             HoldingBox.HoldingFolderId,
-            publisher);
+            publisher,
+            logger);
     }
 
     private static CaseArtifactCustodyRequest HoldingRequest(
@@ -3165,12 +3215,23 @@ public sealed class CaseArtifactCustodyRecoveryTests
         /// <summary>Box answers a created upload without a SHA-1, whatever the upload asked for.</summary>
         public bool OmitsSha1 { get; set; }
 
+        /// <summary>Box answers 404 to the holding folder's identity check.</summary>
+        public bool FolderMissing { get; set; }
+
         public async Task<HttpResponseMessage> HandleAsync(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath;
             Requests.Add($"{request.Method} {path}");
             if (request.Method == HttpMethod.Get && path == $"/2.0/folders/{HoldingFolderId}")
             {
+                if (FolderMissing)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NotFound)
+                    {
+                        Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                    };
+                }
+
                 return Json(new
                 {
                     id = HoldingFolderId,

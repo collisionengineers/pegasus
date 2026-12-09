@@ -349,7 +349,7 @@ public sealed partial class UnifiedWorkFunction(
         ActionActor.SystemWorker("approved-inbox-notification");
 
     private static readonly ActionActor SentWakeActor =
-        ActionActor.SystemWorker("approved-sent-notification");
+        ActionActor.SystemWorker("sent-evidence-poll");
 
     [Function(nameof(UnifiedWorkFunction))]
     public async Task RunAsync(

@@ -241,7 +241,8 @@ internal sealed class EfIntakeLogQueries(
                 // while its Unidentified item is not closed: the store
                 // refuses both, so the drawer does not offer them.
                 CanReevaluate: receipt.AcceptedCaseId is null && !unidentifiedClosed,
-                CanRetryAllocation: attempts.LastOrDefault()?.CanRetry == true,
+                CanRetryAllocation: IntakeAllocationRetryRule.IsAvailable(
+                    attempts.LastOrDefault(), receipt.AcceptedCaseId, receipt.CurrentCaseId),
                 CanRetryOcr: IntakeOcrRetryPolicy.CanRetry(
                     lastOcr is { } ocr
                         ? EfIntakeOcrOperationStore.EffectiveState(ocr.Operation.State, ocr.WorkItem.State)
@@ -443,14 +444,17 @@ internal sealed class EfIntakeLogQueries(
             IsUnidentifiedClosed(candidate),
             candidate.ProcessingFailed,
             allocationFailed: candidate.LastAllocationStatus == "failed"
-                && new IntakeAllocationState(
-                    Guid.Empty,
-                    IntakeAllocationProjectionStatus.FailedRecoverable,
-                    null,
-                    candidate.ReceivedAtUtc,
-                    RecoveryDisposition: candidate.LastAllocationDisposition is { } disposition
-                        ? EfIntakeAllocationStore.ParseRecoveryDisposition(disposition)
-                        : null).CanRetry,
+                && IntakeAllocationRetryRule.IsAvailable(
+                    new IntakeAllocationState(
+                        Guid.Empty,
+                        IntakeAllocationProjectionStatus.FailedRecoverable,
+                        null,
+                        candidate.ReceivedAtUtc,
+                        RecoveryDisposition: candidate.LastAllocationDisposition is { } disposition
+                            ? EfIntakeAllocationStore.ParseRecoveryDisposition(disposition)
+                            : null),
+                    candidate.AcceptedCaseId,
+                    candidate.ManualCaseId),
             ocrFailed: IntakeOcrRetryPolicy.CanRetry(
                 candidate.LastOcrState is { } state ? Enum.Parse<IntakeOcrState>(state) : null),
             unidentifiedRegistered: candidate.Unidentified is not null,

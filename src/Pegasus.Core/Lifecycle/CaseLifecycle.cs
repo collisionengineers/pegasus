@@ -275,6 +275,13 @@ public sealed class AutoLinkReportEvidence(IAutoLinkReportEvidenceStore store)
     private readonly IAutoLinkReportEvidenceStore _store =
         store ?? throw new ArgumentNullException(nameof(store));
 
+    public Task<bool> HasPollLinkAsync(AutoLinkReportEvidenceRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        StaffAuthorization.Require(request.Actor, StaffAccessRight.ExecuteSystemWork);
+        return _store.HasPollLinkAsync(request, cancellationToken);
+    }
+
     public async Task<AutoLinkReportEvidenceResult> ExecuteAsync(
         AutoLinkReportEvidenceRequest request,
         CancellationToken cancellationToken)

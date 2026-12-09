@@ -76,6 +76,21 @@ public sealed record IncomingArtifactOccurrence(
     long ContentLength,
     string Sha256);
 
+/// <summary>
+/// Records the original exception of a hand-over that neither confirmed nor
+/// refused, for engineers. It never changes what the retention stores or
+/// returns.
+/// </summary>
+public interface IIncomingArtifactHandOverLog
+{
+    void HandOverUncertain(
+        Guid occurrenceId,
+        Guid? intakeReceiptId,
+        Guid? caseId,
+        string operationKey,
+        Exception exception);
+}
+
 public static class IncomingArtifactOperationKey
 {
     public static string ForIntake(Guid receiptId, Guid assetId) =>
@@ -278,7 +293,8 @@ public sealed class HandOverContentMismatchException()
 public sealed class RetainIncomingArtifact(
     ICaseArtifactCustody custody,
     IIncomingArtifactRetentionStore store,
-    ICaseArtifactCustodyStatus? custodyStatus = null)
+    ICaseArtifactCustodyStatus? custodyStatus = null,
+    IIncomingArtifactHandOverLog? handOverLog = null)
 {
     private readonly ICaseArtifactCustody custody =
         custody ?? throw new ArgumentNullException(nameof(custody));
@@ -414,6 +430,23 @@ public sealed class RetainIncomingArtifact(
             // written down, and the cancelled token it arrived on would refuse
             // the write and leave the arrival re-offerable.
             await store.RecordAsync(uncertain, CancellationToken.None);
+
+            // Said only after Unknown is stored, because the caller that
+            // raises its own exception for the unconfirmed state loses this
+            // one's type and status. A logger that fails changes nothing.
+            try
+            {
+                handOverLog?.HandOverUncertain(
+                    occurrence.OccurrenceId,
+                    occurrence.IntakeReceiptId,
+                    occurrence.CaseId,
+                    occurrence.OperationKey,
+                    exception);
+            }
+            catch (Exception)
+            {
+            }
+
             return uncertain;
         }
 
