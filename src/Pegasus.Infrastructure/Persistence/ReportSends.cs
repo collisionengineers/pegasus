@@ -17,6 +17,7 @@ internal static class ReportSends
 {
     /// <summary>Every observed send of every report, as a query a reader composes.</summary>
     public static IQueryable<ReportSendRow> All(PegasusDbContext db) =>
+        // Keep send eligibility aligned with the window in InPeriodAsync.
         from operation in db.Set<StaffMailSendOperationEntity>().AsNoTracking()
         from generation in db.Set<CaseReportGenerationEntity>().AsNoTracking()
         where (generation.Id == operation.ContextId || generation.Id == operation.SecondContextId)
@@ -48,6 +49,7 @@ internal static class ReportSends
         DateTimeOffset toUtc,
         CancellationToken cancellationToken)
     {
+        // Keep the window's send eligibility aligned with All.
         var rows = await db.Database.SqlQuery<ReportSendWindowRow>($"""
             SELECT [h].[SendId],
                 [h].[CaseId],
