@@ -58,6 +58,13 @@ stay separate evidence. Repeated e-mail is [mailbox](mailbox.md)'s.
   finished. A transient failure stays retryable under the same evaluation,
   from 30 seconds out to two hours, and never allocates a second Case. A
   recorded unique Case match withholds a new allocation.
+- A confirmed 404 on the configured holding folder's own identity check
+  parks affected work without spending an attempt. The automatic recovery tick
+  resumes it only after a read-only proof finds the folder present; Box
+  outages keep their transient retry schedule ([documents](documents.md#retries)).
+- Leased work resumes on that positive proof. Completed grouped image work
+  remains completed; a missing-folder answer withholds holding only for that
+  sweep, and the next sweep tries again ([image-intake](image-intake.md)).
 - Staging is cleaned after completion; aged staging blobs follow
   [documents](documents.md).
 - Ordinary e-mail and upload work reaches its outcome within five seconds
@@ -277,6 +284,9 @@ Ambiguous, or the target is a Case the case match eliminated.
 
 - A member of staff's association (a link or a declared upload) files on any
   Case or Triage Case in any state; an archived Case never files.
+- When a received e-mail's intake work is Failed: “An explicit link files the
+  verified originals onto that Case, keeps the failure history and creates no
+  new Case.”
 - The pipeline's own association files only while the Case is `Not ready`,
   `Held`, `Review` or `Report preparation` with no report sent, and never on a
   Triage Case except paperwork following a photo link's merged record
@@ -284,8 +294,8 @@ Ambiguous, or the target is a Case the case match eliminated.
   ([documents](documents.md)).
 - A failed filing is replayed up to five times, from 30 seconds out to two
   hours; a non-transient fault stops at once. Then `replay_exhausted` is
-  recorded and the work item stays completed, so a later replay, a staff
-  link's included, still runs.
+  recorded and the work item stays completed, or Failed when its intake work
+  failed, so a later replay, a staff link's included, still runs.
 - A pipeline association is replayed only within two hours of being made; a
   staff one has no window. An e-mail whose Case becomes eligible later stays
   No Case Found for a person.
