@@ -366,7 +366,11 @@ public sealed class CaseNotePersistenceTests
         {
             Assert.True((await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).IsUrgent);
             await read.CaseWorkflows.Where(item => item.CaseId == caseId).ExecuteUpdateAsync(update => update
-                .SetProperty(item => item.ArchivedAtUtc, FixedUtcNow));
+                .SetProperty(item => item.ArchivedAtUtc, FixedUtcNow)
+                .SetProperty(item => item.ArchivedByKind, nameof(ActorKind.Staff))
+                .SetProperty(item => item.ArchivedBySubjectId, actor.SubjectId)
+                .SetProperty(item => item.ArchivedByRolesJson, "[]")
+                .SetProperty(item => item.ArchiveReason, "Archived for the fixture"));
         }
         await Assert.ThrowsAsync<CaseArchivedException>(() => set.ExecuteAsync(
             new(caseId, actor, "archive-clear", false), CancellationToken.None));
