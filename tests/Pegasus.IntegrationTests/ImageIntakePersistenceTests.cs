@@ -777,6 +777,11 @@ public sealed class ImageIntakePersistenceTests
         await using var scope = database.CreateAsyncScope();
         var candidates = scope.ServiceProvider.GetRequiredService<IImageIntakeCaseCandidates>();
         Assert.Empty(await candidates.FindEligibleByRegistrationAsync("AB12CDE", CancellationToken.None));
+        await using (var markedContext = await database.CreateContextAsync())
+        {
+            var guard = await CaseMutationGuard.LoadAsync(markedContext, caseId, CancellationToken.None);
+            Assert.False(guard!.IsEligibleForAutomaticAssociation());
+        }
 
         await using (var context = await database.CreateContextAsync())
         {
@@ -785,6 +790,11 @@ public sealed class ImageIntakePersistenceTests
         }
         Assert.Equal(caseId, Assert.Single(await candidates.FindEligibleByRegistrationAsync(
             "AB12CDE", CancellationToken.None)).CaseId);
+        await using (var undoneContext = await database.CreateContextAsync())
+        {
+            var guard = await CaseMutationGuard.LoadAsync(undoneContext, caseId, CancellationToken.None);
+            Assert.True(guard!.IsEligibleForAutomaticAssociation());
+        }
     }
 
     [Fact]
@@ -803,6 +813,9 @@ public sealed class ImageIntakePersistenceTests
         var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
         await using (var context = await contextFactory.CreateDbContextAsync())
         {
+            await context.Cases.Where(item => item.Id == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(
+                    item => item.Type, CaseTypeCodes.InspectionAndAudit));
             context.CaseWorks.Add(new CaseWorkEntity
             {
                 Id = Guid.NewGuid(),

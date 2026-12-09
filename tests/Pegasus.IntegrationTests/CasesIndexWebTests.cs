@@ -1257,9 +1257,10 @@ public sealed class CasesIndexWebTests
         Assert.DoesNotContain(
             counter.Statements,
             text => Regex.IsMatch(text, @"SELECT TOP\(2\) \[\w+\]\.\[Version\]\s+FROM \[CaseWorkflows\]"));
-        var frame = await factory.Services.GetRequiredService<ICaseQueryStore>()
+        await using var scope = factory.Services.CreateAsyncScope();
+        var frame = await scope.ServiceProvider.GetRequiredService<ICaseQueryStore>()
             .GetPageFrameAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
-        Assert.Contains(taskId, frame!.OpenTasks.Select(item => item.Id));
+        Assert.Contains(frame?.OpenTasks ?? [], item => item.Id == taskId);
     }
 
     private static async Task<Guid> SeedReportSentCaseWithOpenTaskAsync(
