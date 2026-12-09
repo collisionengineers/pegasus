@@ -1168,6 +1168,44 @@ public sealed partial class EfCaseWorkflowStore(
             .Include(work => work.ReportSentEvidence)
             .SingleAsync(work => work.Id == workId, cancellationToken);
 
+    public async Task<bool> HasPollLinkAsync(
+        AutoLinkReportEvidenceRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        StaffAuthorization.Require(request.Actor, StaffAccessRight.ExecuteSystemWork);
+        if (request.Actor.Kind != ActorKind.SystemWorker
+            || request.Actor.SubjectId is not ("sent-evidence-poll" or "approved-sent-notification")
+            || !request.OperationKey.StartsWith("report-auto-link:", StringComparison.Ordinal))
+        {
+            throw new UnauthorizedAccessException("Report link recovery requires the Sent poll actor and operation.");
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
+        var replay = await context.CaseWorkflowEvents.AsNoTracking().SingleOrDefaultAsync(
+            item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey,
+            cancellationToken);
+        if (replay is null)
+        {
+            return false;
+        }
+        if (replay.EventType != "report_evidence_auto_linked"
+            || replay.ActorKind != nameof(ActorKind.SystemWorker)
+            || replay.ActorSubjectId is not ("sent-evidence-poll" or "approved-sent-notification"))
+        {
+            throw new CaseOperationConflictException(request.CaseId, request.OperationKey);
+        }
+        var original = request with { Actor = ActionActor.SystemWorker(replay.ActorSubjectId) };
+        var hash = Hash($"{original.GetType().FullName}|{JsonSerializer.Serialize(original, original.GetType())}");
+        if (!string.Equals(replay.RequestHash, hash, StringComparison.Ordinal))
+        {
+            throw new CaseOperationConflictException(request.CaseId, request.OperationKey);
+        }
+        return true;
+    }
+
     public async Task<AutoLinkReportEvidenceResult> TryAutoLinkAsync(
         AutoLinkReportEvidenceRequest request,
         CancellationToken cancellationToken)

@@ -8,6 +8,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
@@ -803,9 +804,20 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(workflow.Version, unchanged.Version);
     }
 
-    [Fact]
-    public async Task ApprovedSentPollRetainsAndAutoLinksOneAuthoritativeCaseIdempotently()
+    [Theory]
+    [InlineData("wake-completed")]
+    [InlineData("timer-completed")]
+    [InlineData("wake-link")]
+    [InlineData("timer-link")]
+    [InlineData("wake-retained")]
+    [InlineData("timer-retained")]
+    public async Task ApprovedSentPollRetainsAndAutoLinksOneAuthoritativeCaseIdempotently(
+        string scenario)
     {
+        var wakeFirst = scenario.StartsWith("wake-", StringComparison.Ordinal);
+        var firstActor = wakeFirst ? "approved-sent-notification" : "sent-evidence-poll";
+        var replayActor = wakeFirst ? "sent-evidence-poll" : "approved-sent-notification";
+        var checkpoint = scenario[(scenario.IndexOf('-') + 1)..];
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
         var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
         var started = await new StartCaseWork(harness.Store).ExecuteAsync(
@@ -845,6 +857,18 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 new string('b', 64)),
             MalformedReasonCode: null,
             "report-auto-link-cursor");
+        var send = await SeedReportSendAsync(harness,
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), immutableItemId, AfterSendTasks);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var mailbox = await context.ApprovedMailboxes.SingleAsync(value => value.MailboxIdentity == mailboxId);
+            var operation = await context.Set<StaffMailSendOperationEntity>().SingleAsync(value => value.Id == send.OperationId);
+            operation.MailboxId = mailbox.Id;
+            operation.MailboxGeneration = mailbox.MailboxGeneration;
+            operation.ProviderSentAtUtc = item.Provenance!.SentAtUtc;
+            await context.SaveChangesAsync();
+        }
+        item = item with { Provenance = item.Provenance! with { StaffMailOperationId = send.OperationId, AttachmentSha256 = [] } };
         var options = new LocalApprovedSentOptions(
             LocalApprovedSentOptions.RequiredRuntimeProfile,
             mailboxId,
@@ -857,22 +881,60 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             (_, builder) => builder.UseSqlServer(harness.ConnectionString));
         services.AddSingleton<TimeProvider>(harness.TimeProvider);
         services.AddLocalApprovedSent(_ => options);
-        services.AddSingleton<IApprovedSentSource>(new OneItemApprovedSentSource(item));
+        services.AddScoped<IStaffMailSendStore, EfStaffMailSendStore>();
+        if (checkpoint == "retained")
+        {
+            services.AddScoped<IRetainApprovedMailboxReportSentEvidence>(provider =>
+                new FailAfterReportRetention(new RetainApprovedMailboxReportSentEvidence(
+                    provider.GetRequiredService<IApprovedMailboxReportSentEvidenceStore>())));
+        }
+        var later = item with
+        {
+            SourceOccurrenceIdentity = "later-occurrence",
+            SourceSha256 = new string('c', 64),
+            NextCursor = "later-cursor",
+            Provenance = item.Provenance! with
+            {
+                ImmutableItemIdentity = "later-item",
+                InternetMessageIdentity = "<later@example.test>",
+                AuthoritativeCaseIdentities = [],
+                MimeSha256 = new string('d', 64),
+                StaffMailOperationId = null
+            }
+        };
+        services.AddSingleton<IApprovedSentSource>(new ReplayAndNewApprovedSentSource(item, later));
         using var provider = services.BuildServiceProvider(validateScopes: true);
         using var scope = provider.CreateScope();
         var poll = scope.ServiceProvider.GetRequiredService<PollSentEvidence>();
-        var worker = ActionActor.SystemWorker("sent-evidence-poll");
-
-        var first = await poll.ExecuteAsync(1, 10, worker, default);
+        if (checkpoint == "retained")
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                poll.ExecuteAsync(1, 10, ActionActor.SystemWorker(firstActor), default));
+        }
+        else
+        {
+            var first = await poll.ExecuteAsync(1, 10, ActionActor.SystemWorker(firstActor), default);
+            Assert.Equal(1, first.ReportEvidenceRetained);
+            Assert.Equal(0, first.UnlinkedItems);
+        }
+        DateTimeOffset discoveredAt;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            discoveredAt = (await context.CaseReportSentEvidence.AsNoTracking().SingleAsync()).DiscoveredAtUtc;
+        }
+        if (checkpoint == "link")
+        {
+            // Model a crash after the link committed but before its terminal outcome.
+            await using var context = await harness.Factory.CreateDbContextAsync();
+            await context.ApprovedSentPollOutcomes.ExecuteDeleteAsync();
+        }
         // The completing poll schedules the next claim a minute out; the
         // replay below must be a real due claim, so the fixture clock moves
         // past that delay first.
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(2));
-        var replay = await poll.ExecuteAsync(1, 10, worker, default);
+        var replay = await poll.ExecuteAsync(1, 10, ActionActor.SystemWorker(replayActor), default);
 
-        Assert.Equal(first, replay);
-        Assert.Equal(1, first.ReportEvidenceRetained);
-        Assert.Equal(0, first.UnlinkedItems);
+        Assert.Equal(2, replay.ItemsHandled);
         var workflow = Assert.IsType<CaseWorkflowRecord>(
             await harness.Store.GetAsync(harness.CaseId, default));
         var linked = Assert.IsType<ApprovedMailboxReportSentEvidence>(
@@ -883,8 +945,15 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 .AsNoTracking()
                 .SingleAsync(e => e.Id == linked.EvidenceId);
             Assert.Equal(immutableItemId, evidence.ImmutableItemIdentity);
+            Assert.Equal(firstActor, evidence.DiscoveredBySubjectId);
+            Assert.Equal(discoveredAt, evidence.DiscoveredAtUtc);
+            Assert.Equal("later-cursor", (await context.ApprovedSentPollStates.AsNoTracking()
+                .SingleAsync(state => state.MailboxId == mailboxId)).Cursor);
+            Assert.Equal(2, await context.ApprovedSentPollOutcomes.CountAsync());
         }
         Assert.Equal(CaseLifecycleState.ReportSent, workflow.State);
+        Assert.Equal(AfterSendTasks.Order(StringComparer.Ordinal),
+            (await harness.TaskStore.ListAsync(harness.CaseId, default)).Select(task => task.Description).Order(StringComparer.Ordinal));
         Assert.Equal(harness.CaseId, await harness.ReadReportEvidenceCaseIdAsync(linked.EvidenceId));
         Assert.Equal(
             1L,
@@ -949,6 +1018,41 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         discoveredAtUtc,
         ActionActor.SystemWorker("approved-mailbox-evidence-ingestion"),
         operationKey);
+
+    [Theory]
+    [InlineData("wake-first")]
+    [InlineData("timer-first")]
+    public async Task AReportRetainedBeforeItsOutcomeRecoversItsOriginalActorAndRejectsDifferentEvidence(
+        string scenario)
+    {
+        var wakeFirst = scenario == "wake-first";
+        var originalActor = wakeFirst ? "approved-sent-notification" : "sent-evidence-poll";
+        var replayActor = wakeFirst ? "sent-evidence-poll" : "approved-sent-notification";
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var store = new RetainApprovedMailboxReportSentEvidence(harness.ReportSentEvidenceStore);
+        var request = SentEvidenceRequest("partial-report", "sent-report:partial", harness.TimeProvider.GetUtcNow()) with
+        {
+            DiscoveredBy = ActionActor.SystemWorker(originalActor)
+        };
+        var retained = await store.ExecuteAsync(request, default);
+        var replay = await store.FindPollReplayAsync(request with
+        {
+            DiscoveredBy = ActionActor.SystemWorker(replayActor),
+            DiscoveredAtUtc = request.DiscoveredAtUtc.AddMinutes(1)
+        }, default);
+        Assert.Equal(retained, replay);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.FindPollReplayAsync(request with
+        {
+            DiscoveredBy = ActionActor.SystemWorker(replayActor),
+            SourceSha256 = new string('C', 64)
+        }, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.FindPollReplayAsync(request with
+        {
+            DiscoveredBy = ActionActor.SystemWorker("unrelated-worker")
+        }, default));
+        Assert.Equal(1L, await harness.ActionHistoryAggregateCountAsync(
+            "report_sent_evidence", retained.EvidenceId.ToString("D"), "report_sent_evidence_retained"));
+    }
 
     [Fact]
     public async Task ReportApprovalIsServerStampedAndSentEvidenceFollowsPreparationAndApproval()
@@ -1267,8 +1371,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var autoRequest = new AutoLinkReportEvidenceRequest(
             harness.CaseId,
             retained.EvidenceId,
-            ActionActor.SystemWorker("approved-mailbox-sent-poll"),
-            "auto-link-before-staff-relink",
+            ActionActor.SystemWorker("approved-sent-notification"),
+            "report-auto-link:before-staff-relink",
             "Exact-one approved-mailbox Case match");
         var autoLink = new AutoLinkReportEvidence(harness.Store);
         var autoLinked = await autoLink.ExecuteAsync(autoRequest, default);
@@ -1329,6 +1433,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var staffLinked = staffLinkedResult.Workflow;
 
         var staleReplay = await autoLink.ExecuteAsync(autoRequest, default);
+
+        Assert.True(await autoLink.HasPollLinkAsync(
+            autoRequest with { Actor = ActionActor.SystemWorker("sent-evidence-poll") }, default));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => autoLink.HasPollLinkAsync(
+            autoRequest with { Actor = ActionActor.SystemWorker("sent-evidence-poll"), EvidenceId = Guid.NewGuid() }, default));
 
         Assert.Equal(AutoLinkReportEvidenceDisposition.NotLinked, staleReplay.Disposition);
         Assert.Equal("concurrency_conflict", staleReplay.NotLinkedReasonCode);
@@ -5458,15 +5567,40 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         }
     }
 
-    private sealed class OneItemApprovedSentSource(ApprovedSentItem item) : IApprovedSentSource
+    private sealed class FailAfterReportRetention(IRetainApprovedMailboxReportSentEvidence inner)
+        : IRetainApprovedMailboxReportSentEvidence
     {
+        private bool failed;
+
+        public Task<RetainedApprovedMailboxReportSentEvidence?> FindPollReplayAsync(
+            RetainApprovedMailboxReportSentEvidenceRequest request, CancellationToken cancellationToken) =>
+            inner.FindPollReplayAsync(request, cancellationToken);
+
+        public async Task<RetainedApprovedMailboxReportSentEvidence> ExecuteAsync(
+            RetainApprovedMailboxReportSentEvidenceRequest request, CancellationToken cancellationToken)
+        {
+            var result = await inner.ExecuteAsync(request, cancellationToken);
+            if (!failed)
+            {
+                failed = true;
+                throw new InvalidOperationException("Interrupted after report retention.");
+            }
+            return result;
+        }
+    }
+
+    private sealed class ReplayAndNewApprovedSentSource(ApprovedSentItem first, ApprovedSentItem later) : IApprovedSentSource
+    {
+        private int calls;
+
         public Task<ApprovedSentPage> ReadAsync(
-            ApprovedSentPollLease lease,
-            int maximumItems,
-            CancellationToken cancellationToken)
+            ApprovedSentPollLease lease, int maximumItems, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(new ApprovedSentPage([item], item.NextCursor, HasMore: false));
+            calls++;
+            return Task.FromResult(calls == 1
+                ? new ApprovedSentPage([first], first.NextCursor, false)
+                : new ApprovedSentPage([first, later], later.NextCursor, false));
         }
     }
 

@@ -68,6 +68,10 @@ public sealed class ApprovedMailboxReportSentEvidenceTests
     {
         public List<RetainApprovedMailboxReportSentEvidenceRequest> Requests { get; } = [];
 
+        public Task<RetainedApprovedMailboxReportSentEvidence?> FindPollReplayAsync(
+            RetainApprovedMailboxReportSentEvidenceRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult<RetainedApprovedMailboxReportSentEvidence?>(null);
+
         public Task<RetainedApprovedMailboxReportSentEvidence> RetainAsync(
             RetainApprovedMailboxReportSentEvidenceRequest request,
             CancellationToken cancellationToken)

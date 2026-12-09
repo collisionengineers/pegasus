@@ -93,6 +93,8 @@ public sealed record SentEvidencePollOutcome(
     DateTimeOffset RecordedAtUtc,
     string OperationKey);
 
+public sealed record SentEvidencePollReplay(SentEvidencePollOutcomeKind Kind, Guid? RelatedEvidenceId);
+
 public sealed record PollSentEvidenceResult(
     int PagesRead,
     int ItemsHandled,
@@ -142,6 +144,14 @@ public interface IApprovedSentSource
 
 public interface ISentEvidencePollStore
 {
+    Task<SentEvidencePollReplay?> FindCompletedAsync(
+        string mailboxId,
+        string leaseToken,
+        Guid outcomeId,
+        string operationKey,
+        ApprovedSentItem item,
+        CancellationToken cancellationToken);
+
     Task<ApprovedSentPollLease?> ClaimAsync(
         DateTimeOffset nowUtc,
         TimeSpan leaseDuration,
@@ -557,6 +567,17 @@ public sealed class PollSentEvidence(
             return new(SentEvidencePollOutcomeKind.MalformedQuarantined, ReportEvidenceRetained: false);
         }
 
+        var completed = await pollStore.FindCompletedAsync(
+            lease.MailboxId, lease.LeaseToken, outcomeId, operationKey, item, cancellationToken);
+        if (completed is not null
+            && (completed.Kind != SentEvidencePollOutcomeKind.TriageResponseRecorded
+                || provenance.StaffMailOperationId is null))
+        {
+            return new(completed.Kind, completed.Kind is SentEvidencePollOutcomeKind.ReportEvidenceRetainedUnlinked
+                or SentEvidencePollOutcomeKind.ReportEvidenceAutoLinked
+                || completed.Kind == SentEvidencePollOutcomeKind.Ambiguous && completed.RelatedEvidenceId is not null);
+        }
+
         if (item.ObservationKind is ApprovedSentItemObservationKind.Moved
             or ApprovedSentItemObservationKind.Deleted)
         {
@@ -581,55 +602,59 @@ public sealed class PollSentEvidence(
         // no outcome and the item is read again. Retention is a no-op for the
         // same Sent item already held; one whose identities contradict the
         // held row is quarantined rather than holding the poll.
-        try
+        if (completed is null)
         {
-            await retainedMessages.RetainAsync(
-                new RetainedMailboxMessage(
-                    lease.ApprovedMailboxId,
-                    lease.MailboxAddress,
-                    provenance.ImmutableItemIdentity,
-                    item.SourceOccurrenceIdentity,
-                    provenance.SentAtUtc,
-                    item.SourceLength,
-                    item.SourceSha256,
-                    item.RetainedMetadata ?? new RetainedMailboxMessageMetadata(
-                        provenance.SentFolderIdentity,
-                        provenance.ConversationIdentity,
-                        provenance.InternetMessageIdentity,
-                        provenance.InReplyToIdentities
-                            .Select(MailboxMessageIdentity.CanonicalizeInternetMessageIdentity)
-                            .Distinct(StringComparer.Ordinal)
-                            .ToArray(),
-                        SenderAddress: lease.MailboxAddress,
-                        SenderDisplayName: null,
-                        ToAddresses: [],
-                        CcAddresses: [],
-                        ReplyToAddresses: [],
-                        Subject: null,
-                        BodyPlainText: null,
-                        Attachments: [],
-                        IsRead: true),
+            try
+            {
+                await retainedMessages.RetainAsync(
+                    new RetainedMailboxMessage(
+                        lease.ApprovedMailboxId,
+                        lease.MailboxAddress,
+                        provenance.ImmutableItemIdentity,
+                        item.SourceOccurrenceIdentity,
+                        provenance.SentAtUtc,
+                        item.SourceLength,
+                        item.SourceSha256,
+                        item.RetainedMetadata ?? new RetainedMailboxMessageMetadata(
+                            provenance.SentFolderIdentity,
+                            provenance.ConversationIdentity,
+                            provenance.InternetMessageIdentity,
+                            provenance.InReplyToIdentities
+                                .Select(MailboxMessageIdentity.CanonicalizeInternetMessageIdentity)
+                                .Distinct(StringComparer.Ordinal)
+                                .ToArray(),
+                            SenderAddress: lease.MailboxAddress,
+                            SenderDisplayName: null,
+                            ToAddresses: [],
+                            CcAddresses: [],
+                            ReplyToAddresses: [],
+                            Subject: null,
+                            BodyPlainText: null,
+                            Attachments: [],
+                            IsRead: true),
+                        nowUtc,
+                        MailFolderScope.Sent),
+                    cancellationToken);
+            }
+            catch (InvalidDataException exception)
+            {
+                await RecordOutcomeAsync(
+                    lease,
+                    item,
+                    outcomeId,
+                    SentEvidencePollOutcomeKind.MalformedQuarantined,
+                    relatedEvidenceId: null,
+                    FailureCode(exception),
                     nowUtc,
-                    MailFolderScope.Sent),
-                cancellationToken);
-        }
-        catch (InvalidDataException exception)
-        {
-            await RecordOutcomeAsync(
-                lease,
-                item,
-                outcomeId,
-                SentEvidencePollOutcomeKind.MalformedQuarantined,
-                relatedEvidenceId: null,
-                FailureCode(exception),
-                nowUtc,
-                operationKey,
-                cancellationToken);
-            return new(SentEvidencePollOutcomeKind.MalformedQuarantined, ReportEvidenceRetained: false);
+                    operationKey,
+                    cancellationToken);
+                return new(SentEvidencePollOutcomeKind.MalformedQuarantined, ReportEvidenceRetained: false);
+            }
+
         }
 
         IReadOnlyList<ExactEmailResponseEvidenceCandidate> candidates =
-            provenance.InReplyToIdentities.Count == 0
+            completed is not null || provenance.InReplyToIdentities.Count == 0
                 ? Array.Empty<ExactEmailResponseEvidenceCandidate>()
                 : await responseEvidenceQueries.FindExactCandidatesAsync(
                     provenance.InReplyToIdentities,
@@ -684,6 +709,29 @@ public sealed class PollSentEvidence(
             }
         }
 
+        if (completed is not null)
+        {
+            // The triage outcome is atomic with its link, but staff-send observation
+            // follows it and may have failed. Verify even an already-Sent operation.
+            await staffMailSendStore!.TransitionObservedSentAsync(
+                actor, staffExecution!.Operation.Id, staffExecution.Operation.Version,
+                provenance.ImmutableItemIdentity, provenance.SentAtUtc, nowUtc, cancellationToken);
+            return new(completed.Kind, ReportEvidenceRetained: false);
+        }
+
+        var reportRequest = new RetainApprovedMailboxReportSentEvidenceRequest(
+            CreateStableId($"report-evidence:{provenance.MailboxId}:{provenance.ImmutableItemIdentity}"),
+            provenance.MailboxAddress, provenance.SentFolderIdentity, provenance.ImmutableItemIdentity,
+            provenance.InternetMessageIdentity, provenance.ConversationIdentity, provenance.ReplyChainIdentity,
+            item.SourceOccurrenceIdentity, item.SourceSha256, provenance.MimeSha256,
+            provenance.SentAtUtc, nowUtc, actor, CreateReportOperationKey(provenance));
+        var recoveredReport = await retainReportEvidence.FindPollReplayAsync(reportRequest, cancellationToken);
+        if (recoveredReport is not null
+            && (caseIdentities.Length == 0 || staffExecution is { InitialReport: true }))
+        {
+            throw new InvalidDataException("The retained Sent report has no authoritative Case identity for recovery.");
+        }
+
         Guid? relatedEvidenceId = null;
         SentEvidencePollOutcomeKind outcomeKind;
         string? failureCode = null;
@@ -695,7 +743,7 @@ public sealed class PollSentEvidence(
             // stays where it is. The send is still observed Sent below.
             outcomeKind = SentEvidencePollOutcomeKind.Unmatched;
         }
-        else if (exactCandidates.Length == 1
+        else if (recoveredReport is null && exactCandidates.Length == 1
             && caseIdentities.Length == 0
             && (exactCandidates[0].RecordedResponseMessageIdentity is null
                 || string.Equals(
@@ -748,31 +796,14 @@ public sealed class PollSentEvidence(
                 }
             }
         }
-        else if (exactCandidates.Length == 0 && caseIdentities.Length > 0)
+        else if (recoveredReport is not null || (exactCandidates.Length == 0 && caseIdentities.Length > 0))
         {
-            var retained = await retainReportEvidence.ExecuteAsync(
-                new(
-                    CreateStableId($"report-evidence:{provenance.MailboxId}:{provenance.ImmutableItemIdentity}"),
-                    provenance.MailboxAddress,
-                    provenance.SentFolderIdentity,
-                    provenance.ImmutableItemIdentity,
-                    provenance.InternetMessageIdentity,
-                    provenance.ConversationIdentity,
-                    provenance.ReplyChainIdentity,
-                    item.SourceOccurrenceIdentity,
-                    item.SourceSha256,
-                    provenance.MimeSha256,
-                    provenance.SentAtUtc,
-                    nowUtc,
-                    actor,
-                    CreateReportOperationKey(provenance)),
-                cancellationToken);
+            var retained = recoveredReport ?? await retainReportEvidence.ExecuteAsync(reportRequest, cancellationToken);
             reportEvidenceRetained = true;
             relatedEvidenceId = retained.EvidenceId;
             if (caseIdentities.Length == 1)
             {
-                var autoLink = await autoLinkReportEvidence.ExecuteAsync(
-                    new(
+                var linkRequest = new AutoLinkReportEvidenceRequest(
                         caseIdentities[0],
                         retained.EvidenceId,
                         actor,
@@ -783,16 +814,18 @@ public sealed class PollSentEvidence(
                         // whose after-send list becomes the Case's tasks.
                         staffExecution is { Purpose: StaffMailPurpose.CaseReport } ? staffExecution.ContextId : null,
                         staffExecution is { Purpose: StaffMailPurpose.CaseReport } ? staffExecution.SecondContextId : null,
-                        staffExecution is { Purpose: StaffMailPurpose.CaseReport } ? staffExecution.Operation.Id : null),
-                    cancellationToken);
-                if (autoLink.Disposition == AutoLinkReportEvidenceDisposition.Linked)
+                        staffExecution is { Purpose: StaffMailPurpose.CaseReport } ? staffExecution.Operation.Id : null);
+                var wasLinked = recoveredReport is not null
+                    && await autoLinkReportEvidence.HasPollLinkAsync(linkRequest, cancellationToken);
+                var autoLink = wasLinked ? null : await autoLinkReportEvidence.ExecuteAsync(linkRequest, cancellationToken);
+                if (wasLinked || autoLink!.Disposition == AutoLinkReportEvidenceDisposition.Linked)
                 {
                     outcomeKind = SentEvidencePollOutcomeKind.ReportEvidenceAutoLinked;
                 }
                 else
                 {
                     outcomeKind = SentEvidencePollOutcomeKind.ReportEvidenceRetainedUnlinked;
-                    failureCode = autoLink.NotLinkedReasonCode;
+                    failureCode = autoLink!.NotLinkedReasonCode;
                 }
             }
             else
@@ -810,7 +843,7 @@ public sealed class PollSentEvidence(
         // The send is observed before the outcome records the item, so an
         // observation that fails is retried with the item rather than lost;
         // the retention and link above replay by operation key.
-        if (staffExecution is not null && staffExecution.Operation.State is not StaffMailState.Sent)
+        if (staffExecution is not null)
         {
             await staffMailSendStore!.TransitionObservedSentAsync(
                 actor,

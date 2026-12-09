@@ -11,6 +11,42 @@ public sealed class EfCaseReportSentEvidenceStore(
     IApprovedMailboxPolicy approvedMailboxPolicy)
     : IApprovedMailboxReportSentEvidenceStore
 {
+    public async Task<RetainedApprovedMailboxReportSentEvidence?> FindPollReplayAsync(
+        RetainApprovedMailboxReportSentEvidenceRequest request,
+        CancellationToken cancellationToken)
+    {
+        var normalized = Normalize(request);
+        if (!normalized.OperationKey.StartsWith("sent-report:", StringComparison.Ordinal))
+        {
+            throw new UnauthorizedAccessException("Sent evidence recovery requires the Sent poll actor and operation.");
+        }
+        if (!await approvedMailboxPolicy.IsApprovedAsync(
+                normalized.MailboxIdentity, ApprovedMailboxRouteScope.Outgoing, cancellationToken))
+        {
+            throw new UnauthorizedAccessException("The retained Sent item does not belong to a mailbox approved for Sent evidence.");
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var entity = await context.CaseReportSentEvidence.AsNoTracking().SingleOrDefaultAsync(
+            item => item.Id == normalized.EvidenceId || item.RetentionOperationKey == normalized.OperationKey,
+            cancellationToken);
+        if (entity is null)
+        {
+            return null;
+        }
+        var originalActor = ParseDiscoveryActor(entity.DiscoveredByKind, entity.DiscoveredBySubjectId);
+        if (!IsPollActor(normalized.DiscoveredBy) || !IsPollActor(originalActor))
+        {
+            throw new InvalidOperationException("The retained Sent-evidence actor is not a Sent poll actor.");
+        }
+        EnsureExactReplay(entity, normalized, Hash(normalized with { DiscoveredBy = originalActor }));
+        return MapRetained(entity);
+    }
+
+    private static bool IsPollActor(ActionActor actor) =>
+        actor.Kind == ActorKind.SystemWorker
+        && (actor.SubjectId is "sent-evidence-poll" or "approved-sent-notification");
+
     public async Task<RetainedApprovedMailboxReportSentEvidence> RetainAsync(
         RetainApprovedMailboxReportSentEvidenceRequest request,
         CancellationToken cancellationToken)

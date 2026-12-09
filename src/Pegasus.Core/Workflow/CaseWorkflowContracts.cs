@@ -877,6 +877,8 @@ public interface ICaseWorkflowStore : ICaseWorkflowQueries, ILeaseCaseForEdit
 /// </summary>
 public interface IAutoLinkReportEvidenceStore
 {
+    Task<bool> HasPollLinkAsync(AutoLinkReportEvidenceRequest request, CancellationToken cancellationToken);
+
     Task<AutoLinkReportEvidenceResult> TryAutoLinkAsync(
         AutoLinkReportEvidenceRequest request,
         CancellationToken cancellationToken);
@@ -909,6 +911,8 @@ public interface ILinkReportEvidence
 
 public interface IAutoLinkReportEvidence
 {
+    Task<bool> HasPollLinkAsync(AutoLinkReportEvidenceRequest request, CancellationToken cancellationToken);
+
     Task<AutoLinkReportEvidenceResult> ExecuteAsync(
         AutoLinkReportEvidenceRequest request,
         CancellationToken cancellationToken);
