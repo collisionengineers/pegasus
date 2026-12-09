@@ -166,6 +166,12 @@ try {
         for (const id of ['portrait', 'landscape']) {
             await navigate('/case'); await click('#' + id);
             await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && !document.querySelector('[data-case-viewer]').hidden");
+            for (let turn = 0; turn < 4; turn++) {
+                await paint();
+                const fitted = await boxes('[data-viewer-stage]', '[data-viewer-image]');
+                inside(fitted.stage, fitted.image, `Case ${id}, ${width}x${height}, Fit turn ${turn}`);
+                await click('[data-viewer-rotate]');
+            }
             await paint();
             const initialFit = await boxes('[data-viewer-stage]', '[data-viewer-image]');
             inside(initialFit.stage, initialFit.image, `Case ${id} initial Fit`);
@@ -219,6 +225,14 @@ try {
         await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && document.querySelector('[data-viewer-image]').style.clipPath !== ''");
         await paint();
         const originalClip = (await clippedCase()).inset;
+        for (let turn = 0; turn < 4; turn++) {
+            await paint();
+            const fittedCrop = await clippedCase();
+            fittedCrop.inset.forEach((value, i) => assert.ok(Math.abs(value - originalClip[i]) < .0001, 'Fit keeps the same crop pixels'));
+            inside(fittedCrop.stage, fittedCrop.painted, `Case crop, ${width}x${height}, Fit turn ${turn}`);
+            await click('[data-viewer-rotate]');
+        }
+        await paint();
         await click('[data-viewer-zoom]'); await paint();
         for (let turn = 0; turn < 4; turn++) {
             const measured = await clippedCase();
