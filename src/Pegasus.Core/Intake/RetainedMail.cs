@@ -612,6 +612,15 @@ public interface IRetainedMailQueries
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Resolves a bounded mailbox-search page to already retained Pegasus
+    /// message ids by the exact immutable Graph ids in that same mailbox.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, Guid>> FindMailboxSearchMatchesAsync(
+        Guid mailboxId,
+        IReadOnlyList<string> immutableMessageIds,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// One retained message in full. With <paramref name="withConversation"/> the
     /// detail also carries the whole conversation the dialogue stacks; without it
     /// the conversation is not read.

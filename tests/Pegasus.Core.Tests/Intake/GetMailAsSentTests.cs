@@ -172,6 +172,12 @@ public sealed class GetMailAsSentTests
     {
         public int Reads { get; private set; }
 
+        public Task<IReadOnlyDictionary<string, Guid>> FindMailboxSearchMatchesAsync(
+            Guid mailboxId,
+            IReadOnlyList<string> immutableMessageIds,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<string, Guid>>(new Dictionary<string, Guid>(StringComparer.Ordinal));
+
         public Task<RetainedMailOriginal?> GetOriginalAsync(Guid id, CancellationToken cancellationToken)
         {
             Reads++;
