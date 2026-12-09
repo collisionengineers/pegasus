@@ -973,11 +973,6 @@ public sealed class MarkReportSent(
         CancellationToken cancellationToken)
     {
         ValidateRequest(request, requireGeneration: true);
-        if (request.EvidenceId == Guid.Empty)
-        {
-            throw new ArgumentException("A detected e-mail identity must be stable.", nameof(request));
-        }
-
         var replay = await _store.FindMarkReportSentReplayAsync(request, cancellationToken)
             .ConfigureAwait(false);
         if (replay is not null)
@@ -1003,14 +998,6 @@ public sealed class MarkReportSent(
             ? request with { EditLeaseToken = new string('0', CaseEditAuthority.LeaseTokenLength) }
             : request;
         ValidateRequest(validationRequest, requireGeneration: false);
-        if (request.GenerationId == Guid.Empty)
-        {
-            return _store.FindMarkReportSentReplayAsync(request, cancellationToken);
-        }
-        if (request.EvidenceId == Guid.Empty)
-        {
-            throw new ArgumentException("A detected e-mail identity must be stable.", nameof(request));
-        }
         return _store.FindMarkReportSentReplayAsync(request, cancellationToken);
     }
 
@@ -1024,6 +1011,11 @@ public sealed class MarkReportSent(
         if (!Enum.IsDefined(request.Channel))
         {
             throw new ArgumentException("Choose E-mail or WhatsApp.", nameof(request));
+        }
+        if (request.Channel == Pegasus.Core.Cases.ReportSendChannel.Email
+            && request.EvidenceId == Guid.Empty)
+        {
+            throw new ArgumentException("A detected e-mail identity must be stable.", nameof(request));
         }
         if (request.Channel == Pegasus.Core.Cases.ReportSendChannel.Email
             && (request.MailboxId is not { } mailboxId || mailboxId == Guid.Empty))

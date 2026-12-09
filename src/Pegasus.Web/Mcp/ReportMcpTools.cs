@@ -473,6 +473,7 @@ internal sealed class ReportMcpTools(
         ReportApprovalSubmission? submission = null;
         CaseReportGenerationRecord? approved = null;
         CaseReportGenerationRecord? markedGeneration = null;
+        var markedGenerationId = Guid.Empty;
         Guid evidence = Guid.Empty;
         Pegasus.Core.Cases.ReportSendChannel? markChannel = null;
         switch (verb)
@@ -505,12 +506,6 @@ internal sealed class ReportMcpTools(
                     "WhatsApp" => Pegasus.Core.Cases.ReportSendChannel.WhatsApp,
                     _ => throw new McpException("Choose E-mail or WhatsApp.")
                 };
-                if (generationId is { } selectedGenerationId)
-                {
-                    markedGeneration = await reportGenerations.GetAsync(
-                        actor, caseId, selectedGenerationId, cancellationToken)
-                        ?? throw new McpException("Generate and confirm the report before marking it sent.");
-                }
                 break;
             default:
                 if (declarationId is { } declaration)
@@ -552,15 +547,19 @@ internal sealed class ReportMcpTools(
                 cancellationToken);
             if (replay is not null)
             {
+                markedGenerationId = replay.GenerationId;
                 markedGeneration = await reportGenerations.GetAsync(
-                    actor, caseId, replay.GenerationId, cancellationToken)
+                    actor, caseId, markedGenerationId, cancellationToken)
                     ?? throw new McpException("Generate and confirm the report before marking it sent.");
                 return new ActOutcome("Recorded", markedGeneration, [], null, null);
             }
 
-            markedGeneration ??= await reportGenerations.GetCurrentAsync(
-                actor, caseId, selector, cancellationToken)
-                ?? throw new McpException("Generate and confirm the report before marking it sent.");
+            markedGeneration = generationId is { } selectedGenerationId
+                ? await reportGenerations.GetAsync(actor, caseId, selectedGenerationId, cancellationToken)
+                    ?? throw new McpException("Generate and confirm the report before marking it sent.")
+                : await reportGenerations.GetCurrentAsync(actor, caseId, selector, cancellationToken)
+                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
+            markedGenerationId = markedGeneration.Id;
         }
 
         await leases.RunCaseAsync(
@@ -595,7 +594,7 @@ internal sealed class ReportMcpTools(
                     string.Empty,
                     token,
                     selector,
-                    markedGeneration.Id,
+                    markedGenerationId,
                     markChannel!.Value,
                     fromMailboxId,
                     evidenceId),

@@ -620,6 +620,28 @@ public sealed class AutomationCaseLifecycleIngressTests
             Assert.False(await db.CaseEditLeaseOperations.AnyAsync(item =>
                 item.CaseId == caseId && item.OperationKey == "mcp:mark-report-missing-mailbox:lease"));
         }
+        using (var emptyEvidence = await PostMcpAsync(client, token, ToolCallPayload(71, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = version,
+            operationKey = "mcp:mark-report-empty-evidence",
+            action = "mark_report_sent",
+            work = "current",
+            generationId,
+            channel = "E-mail",
+            fromMailboxId = Guid.NewGuid(),
+            evidenceId = Guid.Empty
+        })))
+        {
+            Assert.Contains("A detected e-mail identity must be stable.", await ReadErrorTextAsync(emptyEvidence), StringComparison.Ordinal);
+        }
+        await using (var refusalScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await refusalScope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            Assert.False(await db.CaseEditLeaseOperations.AnyAsync(item =>
+                item.CaseId == caseId && item.OperationKey == "mcp:mark-report-empty-evidence:lease"));
+        }
 
         using var marked = await PostMcpAsync(client, token, ToolCallPayload(72, "pegasus_report_action", new
         {
@@ -677,6 +699,19 @@ public sealed class AutomationCaseLifecycleIngressTests
         })))
         {
             Assert.Contains("already applied to case", await ReadErrorTextAsync(changedGeneration), StringComparison.Ordinal);
+        }
+        using (var unknownGeneration = await PostMcpAsync(client, token, ToolCallPayload(76, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = version,
+            operationKey = "mcp:mark-report-no-generation",
+            action = "mark_report_sent",
+            work = "current",
+            generationId = Guid.NewGuid(),
+            channel = "WhatsApp"
+        })))
+        {
+            Assert.Contains("already applied to case", await ReadErrorTextAsync(unknownGeneration), StringComparison.Ordinal);
         }
 
         const string crossVerbKey = "mcp:mark-report-cross-verb";
