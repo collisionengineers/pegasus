@@ -1182,6 +1182,175 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     /// <summary>
+    /// The link owns the association write while settlement attempts its
+    /// association read. Settlement must observe the committed link and its
+    /// retry must remain due through the first Worker filing pass.
+    /// </summary>
+    [Fact]
+    public async Task ExistingReceiptLinkFirstSettlementObservesLinkAndFilesOnce()
+    {
+        var gate = new ExistingReceiptHandoffGate(linkFirst: true);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, commandInterceptor: gate);
+        var services = factory.Services;
+        var source = ManualUploadSource(FollowUp(), $"existing-link-first:{Guid.NewGuid():N}");
+        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+            source, $"existing-link-first-stage:{Guid.NewGuid():N}");
+        await DispatchAsync(services, received.StagedReceiptId);
+        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(source);
+        var caseId = await SeedCaseAsync(factory);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var futureDue = now.AddHours(2);
+        await using var workerScope = services.CreateAsyncScope();
+        var workStore = workerScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>();
+        var attempt = Assert.IsType<IntakeWorkItem>(
+            (await workStore.ClaimProcessingAsync(
+                received.StagedReceiptId, now, TimeSpan.FromMinutes(5), default))?.WorkItem);
+        Assert.Null(attempt.ProcessedReceiptId);
+        Assert.Equal(0, attempt.ObservedLinkStamp);
+
+        gate.Arm();
+        var link = LinkAsync(services, receipt.Id, caseId);
+        Task settlement = Task.CompletedTask;
+        try
+        {
+            // The association has been written in the link transaction, which
+            // is held immediately before its work-row update.
+            await gate.BeforeLinkWorkUpdate.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            settlement = workStore.RetryProcessingAsync(
+                attempt.Id,
+                Assert.IsType<string>(attempt.LeaseToken),
+                futureDue,
+                "intake_processing_failure",
+                false,
+                attempt.ObservedLinkStamp,
+                now,
+                default);
+            await gate.BeforeSettlementAssociationRead.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await AssertAssociationKeyIsLockedAsync(factory, receipt.Id);
+        }
+        finally
+        {
+            gate.ReleaseSettlementAssociationRead.TrySetResult(true);
+            gate.ReleaseLinkWorkUpdate.TrySetResult(true);
+            await Task.WhenAll(link, settlement);
+        }
+
+        Assert.Equal(now, await DueAsync(factory, received.StagedReceiptId));
+        await AssertFirstEligibleFilingAsync(services, factory, received.StagedReceiptId, caseId);
+    }
+
+    /// <summary>
+    /// Settlement owns the empty association key range for an existing
+    /// receipt while the actual link attempts to insert the association. The
+    /// link then brings the committed retry due and the Worker files once.
+    /// </summary>
+    [Fact]
+    public async Task ExistingReceiptSettlementFirstLinkBringsRetryDueAndFilesOnce()
+    {
+        var gate = new ExistingReceiptHandoffGate(linkFirst: false);
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, commandInterceptor: gate);
+        var services = factory.Services;
+        var source = ManualUploadSource(FollowUp(), $"existing-settlement-first:{Guid.NewGuid():N}");
+        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+            source, $"existing-settlement-first-stage:{Guid.NewGuid():N}");
+        await DispatchAsync(services, received.StagedReceiptId);
+        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(source);
+        var caseId = await SeedCaseAsync(factory);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var futureDue = now.AddHours(2);
+        await using var workerScope = services.CreateAsyncScope();
+        var workStore = workerScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>();
+        var attempt = Assert.IsType<IntakeWorkItem>(
+            (await workStore.ClaimProcessingAsync(
+                received.StagedReceiptId, now, TimeSpan.FromMinutes(5), default))?.WorkItem);
+        Assert.Null(attempt.ProcessedReceiptId);
+        Assert.Equal(0, attempt.ObservedLinkStamp);
+
+        gate.Arm();
+        var settlement = workStore.RetryProcessingAsync(
+            attempt.Id,
+            Assert.IsType<string>(attempt.LeaseToken),
+            futureDue,
+            "intake_processing_failure",
+            false,
+            attempt.ObservedLinkStamp,
+            now,
+            default);
+        Task link = Task.CompletedTask;
+        try
+        {
+            // ReaderExecuted means settlement has acquired the absent
+            // association key-range lock, before it proceeds to the work row.
+            await gate.AfterSettlementAssociationRead.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            link = LinkAsync(services, receipt.Id, caseId);
+            await gate.BeforeLinkAssociationInsert.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await AssertAssociationKeyIsLockedAsync(factory, receipt.Id);
+        }
+        finally
+        {
+            gate.ReleaseSettlementAssociationRead.TrySetResult(true);
+            gate.ReleaseLinkAssociationInsert.TrySetResult(true);
+            await Task.WhenAll(settlement, link);
+        }
+
+        Assert.Equal(now, await DueAsync(factory, received.StagedReceiptId));
+        await AssertFirstEligibleFilingAsync(services, factory, received.StagedReceiptId, caseId);
+    }
+
+    private static async Task AssertFirstEligibleFilingAsync(
+        IServiceProvider services,
+        IntakeWebApplicationFactory factory,
+        Guid stagedReceiptId,
+        Guid caseId)
+    {
+        Assert.Equal(1, await DispatchDueAsync(services));
+        await using var retryScope = services.CreateAsyncScope();
+        var processor = IntakeWebDriver.CreateProcessor(retryScope.ServiceProvider);
+        Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
+            await processor.ExecuteAsync(stagedReceiptId));
+        Assert.Equal(QueuedIntakeProcessingOutcome.NoOp,
+            await processor.ExecuteAsync(stagedReceiptId));
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+        await AssertSingleOccurrenceSetAsync(factory, caseId);
+    }
+
+    private static async Task AssertAssociationKeyIsLockedAsync(
+        IntakeWebApplicationFactory factory,
+        Guid receiptId)
+    {
+        await using var contender = await factory.Database.CreateContextAsync();
+        await contender.Database.OpenConnectionAsync();
+        try
+        {
+            await contender.Database.ExecuteSqlRawAsync("SET LOCK_TIMEOUT 0");
+            await using var transaction = await contender.Database.BeginTransactionAsync();
+            try
+            {
+                var blocked = await Assert.ThrowsAsync<SqlException>(async () =>
+                    await contender.Database.SqlQuery<Guid>(
+                            $"""
+                            SELECT [IntakeReceiptId] AS [Value]
+                            FROM [IntakeManualAssociations] WITH (UPDLOCK, HOLDLOCK)
+                            WHERE [IntakeReceiptId] = {receiptId}
+                            """)
+                        .ToListAsync());
+                Assert.Equal(1222, blocked.Number);
+            }
+            finally
+            {
+                await transaction.RollbackAsync();
+            }
+        }
+        finally
+        {
+            await contender.Database.ExecuteSqlRawAsync("SET LOCK_TIMEOUT -1");
+            await contender.Database.CloseConnectionAsync();
+        }
+    }
+
+    /// <summary>
     /// A real staged delivery and a direct receipt that reuse its source token
     /// with different bytes cannot make a link on the receipt accelerate the
     /// currently leased attempt for the staged bytes.
@@ -1449,6 +1618,109 @@ public sealed class AssociatedMailEvidenceIntegrationTests
 
             return result;
         }
+    }
+
+    private sealed class ExistingReceiptHandoffGate(bool linkFirst) : DbCommandInterceptor
+    {
+        private int armed;
+        private int linkWorkUpdatePaused;
+        private int settlementAssociationPaused;
+        private int linkAssociationInsertPaused;
+
+        public TaskCompletionSource<bool> BeforeLinkWorkUpdate { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> BeforeSettlementAssociationRead { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> AfterSettlementAssociationRead { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> BeforeLinkAssociationInsert { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> ReleaseLinkWorkUpdate { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> ReleaseSettlementAssociationRead { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> ReleaseLinkAssociationInsert { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Arm() => Volatile.Write(ref armed, 1);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            await PauseBeforeExecutionAsync(command, cancellationToken);
+            return result;
+        }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            await PauseBeforeExecutionAsync(command, cancellationToken);
+            return result;
+        }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command,
+            CommandExecutedEventData eventData,
+            DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!linkFirst && IsAssociationLockRead(command)
+                && Volatile.Read(ref armed) == 1
+                && Interlocked.Exchange(ref settlementAssociationPaused, 1) == 0)
+            {
+                AfterSettlementAssociationRead.TrySetResult(true);
+                await ReleaseSettlementAssociationRead.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
+        }
+
+        private async Task PauseBeforeExecutionAsync(DbCommand command, CancellationToken cancellationToken)
+        {
+            if (Volatile.Read(ref armed) != 1)
+            {
+                return;
+            }
+
+            if (linkFirst && IsAssociationLockRead(command)
+                && Interlocked.Exchange(ref settlementAssociationPaused, 1) == 0)
+            {
+                BeforeSettlementAssociationRead.TrySetResult(true);
+                await ReleaseSettlementAssociationRead.Task.WaitAsync(cancellationToken);
+            }
+            else if (!linkFirst && IsAssociationInsert(command)
+                && Interlocked.Exchange(ref linkAssociationInsertPaused, 1) == 0)
+            {
+                BeforeLinkAssociationInsert.TrySetResult(true);
+                await ReleaseLinkAssociationInsert.Task.WaitAsync(cancellationToken);
+            }
+            else if (linkFirst && IsLinkWorkUpdate(command)
+                && Interlocked.Exchange(ref linkWorkUpdatePaused, 1) == 0)
+            {
+                BeforeLinkWorkUpdate.TrySetResult(true);
+                await ReleaseLinkWorkUpdate.Task.WaitAsync(cancellationToken);
+            }
+        }
+
+        private static bool IsAssociationLockRead(DbCommand command) =>
+            command.CommandText.Contains(
+                "FROM [IntakeManualAssociations] WITH (UPDLOCK, HOLDLOCK)", StringComparison.Ordinal);
+
+        private static bool IsAssociationInsert(DbCommand command) =>
+            command.CommandText.Contains("[IntakeManualAssociations]", StringComparison.Ordinal)
+            && (command.CommandText.Contains("INSERT", StringComparison.OrdinalIgnoreCase)
+                || command.CommandText.Contains("MERGE", StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsLinkWorkUpdate(DbCommand command) =>
+            command.CommandText.Contains("[IntakeWorkItems]", StringComparison.Ordinal)
+            && command.CommandText.Contains("[DueAtUtc]", StringComparison.Ordinal)
+            && command.CommandText.Contains("UPDATE", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<long> CaseVersionAsync(IServiceProvider services, Guid caseId) =>
