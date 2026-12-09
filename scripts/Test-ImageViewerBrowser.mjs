@@ -38,9 +38,9 @@ const evidenceViewer = `<div class="dialog-backdrop evidence-viewer" data-eviden
  <div class="dialog-head"><h2 data-evidence-name></h2><span data-evidence-position></span><a data-evidence-download>Download</a>
  <button data-rotate>Rotate</button><button data-evidence-close>Close</button></div>
  <div class="dialog-body"><div class="viewer-stage" data-evidence-stage data-rotate-target><img data-evidence-image hidden><iframe data-evidence-document hidden></iframe><video data-evidence-video hidden></video></div></div>
- <div class="evidence-precase" data-precase-tools hidden><span data-precase-view><button data-precase-crop-start>Crop</button><span data-precase-crop-state></span></span>
- <span data-precase-cropping hidden><button data-precase-crop-apply>Apply</button><button data-precase-crop-clear>Clear</button><button data-precase-crop-cancel>Cancel</button></span>
- <select data-precase-tag-select><option value="">Tag</option></select><span data-precase-tag-list></span></div>
+ <div class="evidence-precase" data-precase-tools hidden><span class="evidence-precase-set" data-precase-view><button data-precase-crop-start>Crop</button><span data-precase-crop-state></span></span>
+ <span class="evidence-precase-set" data-precase-cropping hidden><span class="muted">Drag across the image to frame it</span><button data-precase-crop-apply>Apply</button><button data-precase-crop-clear>Clear</button><button data-precase-crop-cancel>Cancel</button></span>
+ <span class="evidence-precase-set"><select data-precase-tag-select><option value="">Add tag</option></select><span data-precase-tag-list></span></span></div>
  <form data-precase-crop-form hidden><input name="intakeAssetId"><input name="expectedVersion"><input name="rotation"><input name="clear"><input name="cropLeft"><input name="cropTop"><input name="cropWidth"><input name="cropHeight"></form>
  <div class="dialog-foot"><button data-evidence-previous>Previous</button><button data-evidence-next>Next</button></div></section></div>`;
 function page(kind, standalone) {
@@ -166,19 +166,42 @@ try {
         for (const id of ['portrait', 'landscape']) {
             await navigate('/case'); await click('#' + id);
             await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && !document.querySelector('[data-case-viewer]').hidden");
+            await paint();
+            const initialFit = await boxes('[data-viewer-stage]', '[data-viewer-image]');
+            inside(initialFit.stage, initialFit.image, `Case ${id} initial Fit`);
+            await click('[data-viewer-zoom]'); await paint();
+            const magnified = await clippedCase();
+            assert.ok(magnified.painted.right - magnified.painted.left > initialFit.image.right - initialFit.image.left,
+                'Zoom magnifies the displayed photograph');
             for (let turn = 0; turn < 4; turn++) {
-                await paint(); const measured = await boxes('[data-viewer-stage]', '[data-viewer-image]');
-                inside(measured.stage, measured.image, `Case ${id}, ${width}x${height}, turn ${turn}`);
-                await click('[data-viewer-zoom]'); await paint();
-                const magnified = await clippedCase();
-                assert.ok(magnified.painted.right - magnified.painted.left > measured.image.right - measured.image.left,
-                    'Zoom magnifies the displayed photograph');
+                await paint();
                 await zoomCorners(`Case ${id}, ${width}x${height}, turn ${turn}`);
-                await click('[data-viewer-zoom]'); await paint();
-                const fitAgain = await boxes('[data-viewer-stage]', '[data-viewer-image]');
-                inside(fitAgain.stage, fitAgain.image, 'Fit again after Zoom');
+                if (turn === 1) {
+                    await dimensions(900, 600);
+                    await zoomCorners(`Case ${id}, resized while zoomed`);
+                    await dimensions(width, height);
+                }
                 await click('[data-viewer-rotate]');
             }
+            await paint();
+            if (id === 'portrait') {
+                const clicked = await evaluate(`(function () {
+                    var stage = document.querySelector('[data-viewer-stage]');
+                    var frame = stage.querySelector('.case-viewer-zoom-frame'), r = stage.getBoundingClientRect();
+                    for (var y = r.top + 10; y < r.bottom - 10; y += 20) {
+                        for (var x = r.left + 10; x < r.right - 10; x += 20) {
+                            if (document.elementFromPoint(x, y) === frame) { frame.click(); return true; }
+                        }
+                    }
+                    return false;
+                })()`);
+                assert.ok(clicked, 'The zoom frame exposes a letterbox area to click');
+            } else { await click('[data-viewer-zoom]'); }
+            await paint();
+            assert.equal(await evaluate("document.querySelector('[data-viewer-stage]').classList.contains('is-zoomed')"), false,
+                'Clicking the zoomed letterbox returns to Fit');
+            const fitAgain = await boxes('[data-viewer-stage]', '[data-viewer-image]');
+            inside(fitAgain.stage, fitAgain.image, 'Fit again after Zoom');
         }
         await navigate('/case?standalone=1');
         await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && !document.querySelector('[data-case-viewer]').hidden");
@@ -196,18 +219,21 @@ try {
         await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && document.querySelector('[data-viewer-image]').style.clipPath !== ''");
         await paint();
         const originalClip = (await clippedCase()).inset;
+        await click('[data-viewer-zoom]'); await paint();
         for (let turn = 0; turn < 4; turn++) {
-            await paint();
             const measured = await clippedCase();
-            measured.inset.forEach((value, i) => assert.ok(Math.abs(value - originalClip[i]) < .0001, 'A view turn keeps the same source pixels'));
-            inside(measured.stage, measured.painted, `Case cropped source, turn ${turn}`);
-            await click('[data-viewer-zoom]'); await paint();
-            const zoomCrop = await clippedCase();
-            zoomCrop.inset.forEach((value, i) => assert.ok(Math.abs(value - originalClip[i]) < .0001, 'Zoom keeps the same crop pixels'));
+            measured.inset.forEach((value, i) => assert.ok(Math.abs(value - originalClip[i]) < .0001, 'Zoom keeps the same crop pixels'));
             await zoomCorners(`Case crop, ${width}x${height}, turn ${turn}`);
-            await click('[data-viewer-zoom]'); await paint();
-            await click('[data-viewer-rotate]');
+            if (turn === 1) {
+                await dimensions(900, 600);
+                await zoomCorners('Case crop resized while zoomed');
+                await dimensions(width, height);
+            }
+            await click('[data-viewer-rotate]'); await paint();
         }
+        await click('[data-viewer-zoom]'); await paint();
+        const restoredCrop = await clippedCase();
+        inside(restoredCrop.stage, restoredCrop.painted, 'Cropped Fit after Zoom');
         await dimensions(900, 600);
         const resized = await clippedCase();
         inside(resized.stage, resized.painted, 'Case crop after resize');
@@ -245,6 +271,29 @@ try {
         assert.equal(await evaluate("document.querySelector('[data-evidence-document]').hidden"), false, 'PDF uses the document frame');
         await click('[data-evidence-close]'); await click('#video');
         assert.equal(await evaluate("document.querySelector('[data-evidence-video]').hidden"), false, 'Video uses the video control');
+    }
+    // At a narrow width the real crop toolbar wraps, changing the stage while
+    // the browser window stays the same size. Both layer states must follow it.
+    await dimensions(420, 520);
+    await navigate('/evidence'); await click('#portrait');
+    await wait("document.querySelector('[data-evidence-image]').naturalWidth > 0 && document.querySelector('[data-precase-crop-view]')");
+    await paint();
+    const beforeCrop = await boxes('[data-evidence-stage]', '[data-evidence-image]');
+    await click('[data-precase-crop-start]'); await paint();
+    const cropLayer = await boxes('[data-evidence-stage]', '[data-precase-crop-layer]');
+    const cropPhoto = await boxes('[data-evidence-stage]', '[data-evidence-image]');
+    assert.notEqual(cropPhoto.stage.bottom - cropPhoto.stage.top, beforeCrop.stage.bottom - beforeCrop.stage.top,
+        'The real crop toolbar changes the stage height by wrapping');
+    inside(cropPhoto.stage, cropPhoto.image, 'Narrow crop photo remains inside its resized stage');
+    for (const edge of ['left', 'top', 'right', 'bottom']) {
+        assert.ok(Math.abs(cropLayer.image[edge] - cropPhoto.image[edge]) <= 1, 'Editable frame follows toolbar reflow');
+    }
+    await click('[data-precase-crop-cancel]'); await paint();
+    const viewLayer = await boxes('[data-evidence-stage]', '[data-precase-crop-view]');
+    const viewPhoto = await boxes('[data-evidence-stage]', '[data-evidence-image]');
+    inside(viewPhoto.stage, viewPhoto.image, 'Cancelled crop photo fits the restored stage');
+    for (const edge of ['left', 'top', 'right', 'bottom']) {
+        assert.ok(Math.abs(viewLayer.image[edge] - viewPhoto.image[edge]) <= 1, 'Recorded crop follows Cancel reflow');
     }
     assert.deepEqual(errors, [], 'Viewer scripts raised no errors');
     console.log('PASS Case and Evidence viewer geometry');

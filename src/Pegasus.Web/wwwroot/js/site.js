@@ -1510,6 +1510,7 @@
                 preCaseTools.querySelector('[data-precase-cropping]').hidden = true;
             }
             drawPreCaseView(preCaseItem());
+            window.requestAnimationFrame(fitEvidenceImage);
         }
 
         // The recorded crop, drawn over the image as it is shown (after the
@@ -1684,6 +1685,7 @@
             layer.addEventListener('pointerup', function () { start = null; });
             preCaseTools.querySelector('[data-precase-view]').hidden = true;
             preCaseTools.querySelector('[data-precase-cropping]').hidden = false;
+            window.requestAnimationFrame(fitEvidenceImage);
         }
 
         function drawPreCaseFrame(frame) {
@@ -1763,6 +1765,10 @@
             });
         }
         window.addEventListener('resize', fitEvidenceImage);
+        // Toolbar wrapping changes the stage without changing the viewport.
+        if (typeof ResizeObserver !== 'undefined') {
+            new ResizeObserver(fitEvidenceImage).observe(stage);
+        }
 
         var release = null;
 

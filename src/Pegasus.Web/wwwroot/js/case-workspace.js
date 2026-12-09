@@ -7102,7 +7102,7 @@
             video.addEventListener(eventName, syncSnapshotButton);
         });
         stage.addEventListener('click', function (event) {
-            if (event.target === stage || event.target === image) { if (!state.crop) { zoom(); } }
+            if (event.target === stage || event.target === image || event.target === zoomFrame) { if (!state.crop) { zoom(); } }
         });
         inReport.addEventListener('change', function () {
             var item = current();
