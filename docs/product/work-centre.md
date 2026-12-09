@@ -413,7 +413,8 @@ Held) filter by **Find** (`find=`), which takes the
 [Case or reference](#search) match and applies after typing stops;
 **Principal** (`principal=`); and in With Engineer **Engineer** (`engineer=`),
 whose choices are Search's and Unassigned. A filter in use is highlighted, and
-**Clear** removes all of them.
+**Clear** removes all of them. Results update in place and keep the Find field
+mounted, preserving its current text and selection while staff type.
 
 **Order.** Every list starts newest received first. In the Case queues each
 heading sorts its column (`sort=`, `dir=`), both ways; only the sorted heading

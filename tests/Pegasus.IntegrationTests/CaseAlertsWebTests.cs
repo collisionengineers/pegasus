@@ -106,6 +106,13 @@ public sealed partial class CaseAlertsWebTests
         var urgentList = await GetHtmlAsync(readerClient, "/Cases?tab=not_ready&urgent=true");
         Assert.Contains(openCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(closedCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
+        // This is the server-rendered response the in-place Find refresh swaps in.
+        var urgentFind = await GetHtmlAsync(readerClient, "/Cases?tab=not_ready&urgent=true&find=AB12CDE");
+        Assert.Contains(openCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(closedCaseId.ToString("D"), urgentFind, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("data-auto-submit-results=\"cases-table\"", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("status status--amber\">Urgent", urgentFind, StringComparison.Ordinal);
+        Assert.Contains("name=\"urgent\" value=\"true\" data-auto-submit-native", urgentFind, StringComparison.Ordinal);
         var centre = await GetHtmlAsync(readerClient, "/?tab=new-cases");
         Assert.Contains("status status--amber\">Urgent", centre, StringComparison.Ordinal);
         var refreshedCentre = await GetHtmlAsync(readerClient, "/?handler=Refresh&tab=new-cases");

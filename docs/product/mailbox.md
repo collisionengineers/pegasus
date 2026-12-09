@@ -328,7 +328,9 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 
 - The Automation Actor's inbox list follows the same scopes.
 - The list filters by search, Principal and mailbox, and orders by received
-  time. There is no category filter and no Unread tab.
+  time. Search and filter results update in place, keeping the search field
+  mounted and preserving its current text and selection while staff type.
+  There is no category filter and no Unread tab.
 - Each row shows its Case (or its Vehicle images reference linking to
   `/VehicleImages/{id}`, or none), Type, subject, sender with the Principal,
   and received time. A New instruction shows its work type beneath its Type. A

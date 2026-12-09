@@ -98,7 +98,9 @@ their effects are in [principals](principals.md).
 - **Name** searches the list (what it matches is in
   [contacts-and-access](contacts-and-access.md)) and **Type** narrows it to
   one panel. A search applies 300 ms after the last keystroke and a Type
-  choice at once; Apply does the same without script.
+  choice at once. The results update in place while the search field stays
+  mounted, preserving its current text and selection; Apply does the same
+  without script.
 - **Add contact** asks for the type first (Principal, Claim Source or
   Repairer), then the details: a Principal also takes its code and
   Inspection mode, the other types their linked Principals. **Check

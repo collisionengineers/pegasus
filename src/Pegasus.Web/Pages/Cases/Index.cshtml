@@ -104,7 +104,7 @@ else
                 @* The selects submit on change and Find after typing stops; the
                    button is the no-script path. cases-index.js names the control
                    in the address, so the keyboard returns to it. *@
-                <form method="get" action="/Cases" class="cases-filters" role="search" data-auto-submit data-cases-filters>
+                <form method="get" action="/Cases" class="cases-filters" role="search" data-auto-submit data-search-fetch data-search-fetch-native-selects data-cases-filters>
                     <input type="hidden" name="tab" value="@Model.Queue" />
                     @if (Model.SortColumn is not null)
                     {
@@ -141,12 +141,11 @@ else
                             }
                         </select>
                     }
-                    <label class="choice"><input id="queue-urgent" type="checkbox" name="urgent" value="true" checked="@(Model.UrgentOnly ? "checked" : null)" /> Urgent</label>
+                    <label class="choice"><input id="queue-urgent" type="checkbox" name="urgent" value="true" data-auto-submit-native checked="@(Model.UrgentOnly ? "checked" : null)" /> Urgent</label>
                     <noscript><button type="submit" class="btn">Apply</button></noscript>
-                    @if (Model.HasFilters)
-                    {
-                        <a class="btn" href="@Model.Href(page: 1, keepFilters: false)">Clear</a>
-                    }
+                    <a class="btn" data-auto-submit-results="cases-clear"
+                       href="@Model.Href(page: 1, keepFilters: false)"
+                       hidden="@(Model.HasFilters ? null : "hidden")">Clear</a>
                 </form>
             }
             else if (Model.Queue == "unassigned")
@@ -163,7 +162,7 @@ else
                 </form>
             }
         </div>
-        <div class="cases-table" data-row-list>
+        <div class="cases-table" data-row-list data-auto-submit-results="cases-table">
             @if (Model.Rows.Count == 0)
             {
                 <div class="cases-empty">@emptyText</div>
@@ -356,22 +355,24 @@ else
                 </table>
             }
         </div>
-        @if (Model.HasPreviousPage || Model.HasNextPage)
-        {
-            <nav class="pagination" aria-label="Pages">
-                <span>@OperatorLabels.CaseQueueFooter.PageNumber(Model.CurrentPage)</span>
-                <div class="button-row">
-                    @if (Model.HasPreviousPage)
-                    {
-                        <a class="btn btn--small" href="@Model.Href(page: Model.CurrentPage - 1)">Previous</a>
-                    }
-                    @if (Model.HasNextPage)
-                    {
-                        <a class="btn btn--small" href="@Model.Href(page: Model.CurrentPage + 1)">Next</a>
-                    }
-                </div>
-            </nav>
-        }
+        <div data-auto-submit-results="cases-pages">
+            @if (Model.HasPreviousPage || Model.HasNextPage)
+            {
+                <nav class="pagination" aria-label="Pages">
+                    <span>@OperatorLabels.CaseQueueFooter.PageNumber(Model.CurrentPage)</span>
+                    <div class="button-row">
+                        @if (Model.HasPreviousPage)
+                        {
+                            <a class="btn btn--small" href="@Model.Href(page: Model.CurrentPage - 1)">Previous</a>
+                        }
+                        @if (Model.HasNextPage)
+                        {
+                            <a class="btn btn--small" href="@Model.Href(page: Model.CurrentPage + 1)">Next</a>
+                        }
+                    </div>
+                </nav>
+            }
+        </div>
     </div>
 </section>
 }
