@@ -1,3 +1,5 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
@@ -230,6 +232,70 @@ public sealed class ClassifierRunIngressTests
         var refused = Assert.Single(across, result => result.Error is not null);
         Assert.Contains("cannot use its identifier", refused.Error!.Message, StringComparison.Ordinal);
         Assert.Equal(1, await database.ScalarAsync<int>($"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{acrossId}' AND FinishedAtUtc IS NOT NULL"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenRunClosesRaceWithoutOverwritingTheWinner(bool withItems)
+    {
+        var gate = new CloseUpdateGate();
+        using var factory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: gate);
+        using var host = WithAutomationMcp(factory);
+        await using var scope = host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IClassifierRunStore>();
+        var database = await factory.DatabaseAsync;
+        var at = DateTimeOffset.UtcNow;
+        var runId = Guid.NewGuid();
+        var first = Closing(runId, ClassifierRunSource.Mail, at.AddMinutes(1));
+        var second = Closing(runId, ClassifierRunSource.Mail, at.AddMinutes(2));
+        if (!withItems)
+        {
+            first = first with { Result = first.Result with { Items = [] } };
+            second = second with { Result = second.Result with { Items = [] } };
+        }
+
+        await store.OpenAsync(new(runId, first.Facts, first.RecordedBy, at), CancellationToken.None);
+        var closes = await Task.WhenAll(
+            store.CloseAsync(first, CancellationToken.None),
+            store.CloseAsync(second, CancellationToken.None));
+
+        Assert.Equal(1, closes.Count(close => !close.IsReplay));
+        Assert.Equal(1, closes.Count(close => close.IsReplay));
+        var winner = Assert.Single(closes, close => !close.IsReplay);
+        var loser = Assert.Single(closes, close => close.IsReplay);
+        Assert.Equal(winner.FinishedAtUtc, loser.FinishedAtUtc);
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{runId}' AND FinishedAtUtc = '{winner.FinishedAtUtc:O}'"));
+        Assert.Equal(withItems ? 1 : 0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{runId}'"));
+        if (withItems)
+        {
+            var expected = winner.FinishedAtUtc == first.AtUtc ? first.Result.Items[0].MessageId : second.Result.Items[0].MessageId;
+            Assert.Equal(1, await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{runId}' AND MessageId = '{expected}'"));
+        }
+    }
+
+    private sealed class CloseUpdateGate : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int arrivals;
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("UPDATE [ClassifierRuns]", StringComparison.Ordinal))
+            {
+                if (Interlocked.Increment(ref arrivals) == 2)
+                {
+                    ready.TrySetResult();
+                }
+                await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+            return result;
+        }
     }
 
     private static ClassifierRunClosing Closing(Guid runId, ClassifierRunSource source, DateTimeOffset at) =>
