@@ -26,6 +26,18 @@ public sealed partial class CaseAlertsWebTests
     [GeneratedRegex("""name="__RequestVerificationToken"[^>]*value="([^"]+)""", RegexOptions.CultureInvariant)]
     private static partial Regex AntiforgeryPattern();
 
+    private static void AssertMenuButtonIcon(string html, string hook, string icon, string label)
+    {
+        var button = Regex.Match(html,
+            "<button\\b(?=[^>]*" + Regex.Escape(hook) + ")[^>]*>(.*?)</button>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(button.Success, $"Button {hook} was not found.");
+        Assert.Contains("<svg class=\"icon\" aria-hidden=\"true\">", button.Value, StringComparison.Ordinal);
+        Assert.Contains("#" + icon + "\"", button.Value, StringComparison.Ordinal);
+        Assert.Contains(label, button.Value, StringComparison.Ordinal);
+        Assert.Contains("<span>", button.Value, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AlertPopupDialogAndPinnedNotesMarkupFollowsC1Rules()
     {
@@ -72,7 +84,10 @@ public sealed partial class CaseAlertsWebTests
         const string clearUrgentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a04";
         // Raiser raises an alert via POST.
         var raiserInitial = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
-        Assert.Contains("Mark as urgent", raiserInitial, StringComparison.Ordinal);
+        AssertMenuButtonIcon(raiserInitial, "data-case-urgency", "icon-zap", "Mark as urgent");
+        AssertMenuButtonIcon(raiserInitial, "data-case-alerts-menu-item", "icon-alert-triangle", "Case alerts");
+        AssertMenuButtonIcon(raiserInitial, "data-dialog-open=\"case-correct-principal-dialog\"", "icon-arrow-left-right", "Correct principal");
+        AssertMenuButtonIcon(raiserInitial, "data-dialog-open=\"case-close-dialog\"", "icon-circle-x", "Close case");
         Assert.DoesNotContain("data-case-urgent", raiserInitial, StringComparison.Ordinal);
         using (var markRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
@@ -83,8 +98,10 @@ public sealed partial class CaseAlertsWebTests
             Assert.Equal(HttpStatusCode.Redirect, markRes.StatusCode);
         }
         var urgentPage = await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}");
-        Assert.Contains("data-case-urgent", urgentPage, StringComparison.Ordinal);
-        Assert.Contains("Clear urgent mark", urgentPage, StringComparison.Ordinal);
+        var urgentBanner = Regex.Match(urgentPage, "<div[^>]*data-case-urgent[^>]*>.*?</div>", RegexOptions.Singleline);
+        Assert.True(urgentBanner.Success);
+        Assert.Contains("#icon-zap\"", urgentBanner.Value, StringComparison.Ordinal);
+        AssertMenuButtonIcon(urgentPage, "data-case-urgency", "icon-zap", "Clear urgent mark");
         var raiserMarked = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
         var markedVersion = Regex.Match(raiserMarked, "data-case-version=\"([^\"]+)\"").Groups[1].Value;
         using (var missing = await raiserClient.PostAsync(
@@ -130,7 +147,9 @@ public sealed partial class CaseAlertsWebTests
         {
             Assert.Equal(HttpStatusCode.Redirect, clearRes.StatusCode);
         }
-        Assert.DoesNotContain("data-case-urgent", await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}"), StringComparison.Ordinal);
+        var afterClear = await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}");
+        Assert.DoesNotContain("data-case-urgent", afterClear, StringComparison.Ordinal);
+        AssertMenuButtonIcon(afterClear, "data-case-urgency", "icon-zap", "Mark as urgent");
         using (var raiseRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=RaiseCaseAlert",
             Form(
