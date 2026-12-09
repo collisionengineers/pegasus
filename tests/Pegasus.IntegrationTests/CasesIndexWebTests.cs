@@ -1215,7 +1215,6 @@ public sealed class CasesIndexWebTests
     /// task is open with one EXISTS over its tasks, not the ordered task list
     /// and the Case-version read the list made.
     /// </summary>
-    [Fact]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1233,7 +1232,7 @@ public sealed class CasesIndexWebTests
         using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
         var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
             baseFactory, seedClient, "QD21 RSN", "QUICK-DETAIL-05");
-        await SeedReportSentCaseWithOpenTaskAsync(baseFactory, caseId, declaredSend);
+        var taskId = await SeedReportSentCaseWithOpenTaskAsync(baseFactory, caseId, declaredSend);
         using var client = IntakeWebDriver.CreateClient(factory);
 
         counter.Reset();
@@ -1258,9 +1257,12 @@ public sealed class CasesIndexWebTests
         Assert.DoesNotContain(
             counter.Statements,
             text => Regex.IsMatch(text, @"SELECT TOP\(2\) \[\w+\]\.\[Version\]\s+FROM \[CaseWorkflows\]"));
+        var frame = await factory.Services.GetRequiredService<ICaseQueryStore>()
+            .GetPageFrameAsync(caseId, CaseWorkSelector.Current, CancellationToken.None);
+        Assert.Contains(taskId, frame!.OpenTasks.Select(item => item.Id));
     }
 
-    private static async Task SeedReportSentCaseWithOpenTaskAsync(
+    private static async Task<Guid> SeedReportSentCaseWithOpenTaskAsync(
         IntakeWebApplicationFactory factory,
         Guid caseId,
         bool declaredSend = false)
@@ -1269,6 +1271,7 @@ public sealed class CasesIndexWebTests
         var generationId = Guid.NewGuid();
         var documentId = Guid.NewGuid();
         var versionId = Guid.NewGuid();
+        var taskId = Guid.NewGuid();
         var sha256 = new string('a', 64);
         await using var context = await factory.Database.CreateContextAsync();
         var workflow = await context.CaseWorkflows
@@ -1330,7 +1333,7 @@ public sealed class CasesIndexWebTests
             },
             new CaseTaskEntity
             {
-                Id = Guid.NewGuid(), CaseId = caseId, Description = "Chase the Principal", State = "Open",
+                Id = taskId, CaseId = caseId, Description = "Chase the Principal", State = "Open",
                 Version = 0, ConcurrencyToken = Guid.NewGuid(), CreatedAtUtc = now
             });
         if (declaredSend)
@@ -1348,6 +1351,7 @@ public sealed class CasesIndexWebTests
             });
         }
         await context.SaveChangesAsync();
+        return taskId;
     }
 
     /// <summary>A report snapshot source with nothing to read, so no readiness blocker stands in the Next action.</summary>

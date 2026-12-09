@@ -66,6 +66,9 @@ public sealed class TriageFromIntakeIntegrationTests
         var generationId = Guid.NewGuid();
         var declarationId = Guid.NewGuid();
         var markedAt = DateTimeOffset.UtcNow;
+        await context.CaseWorkflows.Where(item => item.CaseId == caseId)
+            .ExecuteUpdateAsync(update => update.SetProperty(
+                item => item.State, nameof(Pegasus.Core.Workflow.CaseLifecycleState.ReportPreparation)));
         context.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
         {
             Id = generationId,
@@ -91,9 +94,6 @@ public sealed class TriageFromIntakeIntegrationTests
             MarkedBySubjectId = Guid.NewGuid().ToString("D"),
             CreditedEngineerId = Guid.NewGuid()
         });
-        await context.CaseWorkflows.Where(item => item.CaseId == caseId)
-            .ExecuteUpdateAsync(update => update.SetProperty(
-                item => item.State, nameof(Pegasus.Core.Workflow.CaseLifecycleState.ReportPreparation)));
         await context.SaveChangesAsync();
 
         var pairing = services.GetRequiredService<ITriageCasePairing>();
@@ -102,8 +102,6 @@ public sealed class TriageFromIntakeIntegrationTests
             eligible, ActionActor.SystemWorker(TriageCasePairing.ActorId), CancellationToken.None));
         await context.CaseDeclaredReportSends.Where(item => item.Id == declarationId)
             .ExecuteUpdateAsync(update => update.SetProperty(item => item.UndoneAtUtc, markedAt.AddMinutes(1)));
-        await context.CaseWorkflows.Where(item => item.CaseId == caseId)
-            .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, nameof(Pegasus.Core.Workflow.CaseLifecycleState.Review)));
         Assert.Equal(new TriageCasePairingResult(1, 1, 0), await pairing.ReconcileAsync(1, CancellationToken.None));
         Assert.Equal(new TriageCasePairingResult(0, 0, 0), await pairing.ReconcileAsync(1, CancellationToken.None));
         await context.InstructionDrafts.Where(item => item.IntakeReceiptId == firstReceiptId)

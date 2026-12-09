@@ -740,6 +740,9 @@ public sealed class ImageIntakePersistenceTests
             await SeedEligibleCaseAsync(context, "MARK", "AB12CDE");
             caseId = await context.Cases.Where(item => item.Reference == "MARK")
                 .Select(item => item.Id).SingleAsync();
+            await context.CaseWorkflows.Where(item => item.CaseId == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(
+                    item => item.State, nameof(CaseLifecycleState.ReportPreparation)));
             context.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
             {
                 Id = generationId,
@@ -779,11 +782,92 @@ public sealed class ImageIntakePersistenceTests
         {
             await context.CaseDeclaredReportSends.Where(item => item.Id == declarationId)
                 .ExecuteUpdateAsync(update => update.SetProperty(item => item.UndoneAtUtc, markedAt.AddMinutes(1)));
-            await context.CaseWorkflows.Where(item => item.CaseId == caseId)
-                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, nameof(CaseLifecycleState.Review)));
         }
         Assert.Equal(caseId, Assert.Single(await candidates.FindEligibleByRegistrationAsync(
             "AB12CDE", CancellationToken.None)).CaseId);
+    }
+
+    [Fact]
+    public async Task PrimaryOnlyMarkLeavesAnUnsentAuditEligibleForAutomaticImageAssociation()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var imageReceiptId = await UploadImageAsync(factory, client);
+        var origin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-01");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await RegisterAsync(services, imageReceiptId, "AB12CDE", "primary-mark-unsent-audit");
+        var caseId = await SeedCaseAsync(services, origin, "IMG26132",
+            nameof(CaseLifecycleState.ReportPreparation), "AB12CDE", CreatedAfterRegistration);
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var context = await contextFactory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = Guid.NewGuid(),
+                CaseId = caseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = DateTimeOffset.UtcNow
+            });
+            await context.SaveChangesAsync();
+        }
+        await AddActivePrimaryDeclarationAsync(contextFactory, caseId);
+        await using var read = await contextFactory.CreateDbContextAsync();
+        var caseVersion = await read.CaseWorkflows.Where(item => item.CaseId == caseId)
+            .Select(item => item.Version).SingleAsync();
+        var request = new AutomaticIntakeLinkRequest(
+            imageReceiptId, caseId, caseVersion,
+            ActionActor.SystemWorker(ImageIntakeAutomation.ActorId), "primary-mark-unsent-audit-link",
+            "Automatic association: unambiguous registration match.");
+
+        await services.GetRequiredService<IIntakeMutationStore>().AutoLinkAsync(
+            request, DateTimeOffset.UtcNow, CancellationToken.None);
+
+        var linked = await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(imageReceiptId, CancellationToken.None);
+        Assert.Equal(caseId, linked!.CurrentCaseId);
+        Assert.Equal(1, await read.CaseDeclaredReportSends.CountAsync(item => item.WorkId == caseId && item.UndoneAtUtc == null));
+        var auditWorkId = await read.CaseWorks.Where(item => item.CaseId == caseId && item.Kind == CaseWorkKinds.Audit)
+            .Select(item => item.Id).SingleAsync();
+        Assert.False(await read.CaseDeclaredReportSends.AnyAsync(item => item.WorkId == auditWorkId && item.UndoneAtUtc == null));
+        Assert.Null(await read.CaseWorks.Where(item => item.Id == auditWorkId)
+            .Select(item => item.ReportSentEvidenceId).SingleAsync());
+    }
+
+    private static async Task AddActivePrimaryDeclarationAsync(
+        IDbContextFactory<PegasusDbContext> contextFactory,
+        Guid caseId)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var generationId = Guid.NewGuid();
+        var markedAtUtc = DateTimeOffset.UtcNow;
+        context.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
+        {
+            Id = generationId,
+            CaseId = caseId,
+            WorkId = caseId,
+            CaseVersion = 1,
+            SnapshotHash = string.Concat(generationId.ToString("N"), generationId.ToString("N")),
+            SnapshotJson = "{}",
+            TemplateVersion = "assessment-report/v1",
+            RendererVersion = "renderer/v1",
+            State = nameof(Pegasus.Core.Reports.CaseReportGenerationState.Confirmed),
+            GeneratedAtUtc = markedAtUtc,
+            Version = 1
+        });
+        context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+        {
+            Id = Guid.NewGuid(),
+            WorkId = caseId,
+            GenerationId = generationId,
+            Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+            MarkedAtUtc = markedAtUtc,
+            MarkedByKind = nameof(ActorKind.Staff),
+            MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+            CreditedEngineerId = Guid.NewGuid()
+        });
+        await context.SaveChangesAsync();
     }
 
     private static int CaseReadRows(SqlStatementCounter statements) =>
@@ -929,7 +1013,7 @@ public sealed class ImageIntakePersistenceTests
             DateTimeOffset.UtcNow, CancellationToken.None));
 
         var laterCase = await SeedCaseAsync(services, laterOrigin, "IMG26022",
-            nameof(CaseLifecycleState.Review), "AB12CDE", CreatedAfterRegistration);
+            nameof(CaseLifecycleState.ReportPreparation), "AB12CDE", CreatedAfterRegistration);
         Assert.Empty(await store.ListPendingPairingAsync(50, null, CancellationToken.None));
 
         await using var context = await contextFactory.CreateDbContextAsync();
@@ -991,9 +1075,6 @@ public sealed class ImageIntakePersistenceTests
                 MarkedBySubjectId = Guid.NewGuid().ToString("D"),
                 CreditedEngineerId = Guid.NewGuid()
             });
-            await markContext.CaseWorkflows.Where(item => item.CaseId == laterCase)
-                .ExecuteUpdateAsync(update => update.SetProperty(
-                    item => item.State, nameof(CaseLifecycleState.ReportPreparation)));
             await markContext.SaveChangesAsync();
         }
         Assert.Empty(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(CancellationToken.None));
@@ -1001,8 +1082,6 @@ public sealed class ImageIntakePersistenceTests
         {
             await undoContext.CaseDeclaredReportSends.Where(item => item.Id == declarationId)
                 .ExecuteUpdateAsync(update => update.SetProperty(item => item.UndoneAtUtc, markedAtUtc.AddMinutes(1)));
-            await undoContext.CaseWorkflows.Where(item => item.CaseId == laterCase)
-                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, nameof(CaseLifecycleState.Review)));
         }
         Assert.Equal(laterCase, Assert.Single(await dashboard.ListPairedVehicleImagesAwaitingStaffAsync(
             CancellationToken.None)).CaseId);

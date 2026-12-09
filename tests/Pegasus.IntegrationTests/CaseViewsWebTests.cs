@@ -904,16 +904,22 @@ public sealed class CaseViewsWebTests
     /// action, oldest first, each a jump to Tasks (operator, 6 October 2026);
     /// no line is drawn above them.
     /// </summary>
-    [Fact]
-    public async Task OpenTasksAreListedInTheNextActionOnceTheReportIsSent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenTasksAreListedInTheNextActionOnceTheReportIsSent(bool declaredSend)
     {
         var store = new RecordingCaseDetailsStore
         {
             State = CaseLifecycleState.ReportSent,
             SummaryCaseType = CaseType.Inspection,
-            AssignedEngineerId = Guid.NewGuid()
+            AssignedEngineerId = Guid.NewGuid(),
+            ReportSentEvidence = declaredSend ? null : SentEvidence(InspectionSentAtUtc)
         };
-        store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
+        if (declaredSend)
+        {
+            store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
+        }
         Pegasus.Core.Tasks.CaseOpenTask[] openTasks =
         [
             new(Guid.NewGuid(), "Send the invoice to the Principal"),
@@ -931,8 +937,9 @@ public sealed class CaseViewsWebTests
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
         var next = NextAction(html);
-        Assert.Contains("WhatsApp", html, StringComparison.Ordinal);
-        Assert.Contains(OperatorLabels.OfficeTime(InspectionSentAtUtc), html, StringComparison.Ordinal);
+        var reportSentCell = ReportSentOverviewCell(html);
+        Assert.Contains(declaredSend ? "WhatsApp" : "reports@collision.example", reportSentCell, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.OfficeTime(InspectionSentAtUtc), reportSentCell, StringComparison.Ordinal);
         var listStart = next.IndexOf("data-open-tasks>", StringComparison.Ordinal);
         Assert.True(listStart >= 0, "The Next action must list the open tasks.");
         var list = next[listStart..];
@@ -959,14 +966,20 @@ public sealed class CaseViewsWebTests
     /// A closed Case that still has an open task lists Archive greyed with the
     /// same sentence (operator, 6 October 2026).
     /// </summary>
-    [Fact]
-    public async Task OpenTasksGreyArchive()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenTasksGreyArchive(bool declaredSend)
     {
         var store = new RecordingCaseDetailsStore
         {
-            State = CaseLifecycleState.PrincipalCancelled
+            State = CaseLifecycleState.PrincipalCancelled,
+            ReportSentEvidence = declaredSend ? null : SentEvidence(InspectionSentAtUtc)
         };
-        store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
+        if (declaredSend)
+        {
+            store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
+        }
         var condition = Pegasus.Core.Tasks.CaseTaskRules.OpenTasksBlockTerminal;
         using var host = new ReadingHost(store, services =>
             Substitute<IGetCasePageFrame>(
@@ -1612,6 +1625,16 @@ public sealed class CaseViewsWebTests
         Assert.True(start >= 0, "The report card's status is not rendered.");
         var end = report.IndexOf("</div>", start, StringComparison.Ordinal);
         return report[start..end];
+    }
+
+    private static string ReportSentOverviewCell(string html)
+    {
+        var match = Regex.Match(
+            html,
+            $"<div class=\\\"fc ro\\\"><span class=\\\"lbl\\\">{Regex.Escape(Frame.ReportSent)}</span><div class=\\\"fv\\\">.*?</div></div>",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
+        Assert.True(match.Success, "The overview's Report sent cell is not rendered.");
+        return match.Value;
     }
 
     /// <summary>The store's page frame with the open tasks the frame reads once Report sent is recorded.</summary>

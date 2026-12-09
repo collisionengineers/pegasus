@@ -41,6 +41,7 @@ public sealed class CaseFilingReplayListingTests
             (await IntakePromotionTarget.EvaluateAsync(db, caseId, mergedRecord.ReceiptId, default)).Disposition);
         var replayCandidates = await harness.ListAsync(20);
         Assert.DoesNotContain(replayCandidates, item => item.ReceiptId == automatic.ReceiptId);
+        Assert.Contains(replayCandidates, item => item.ReceiptId == staff.ReceiptId);
         Assert.Contains(replayCandidates, item => item.ReceiptId == mergedRecord.ReceiptId);
     }
 
