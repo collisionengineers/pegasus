@@ -768,16 +768,20 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var services = mcpFactory.Services;
         var received = await ReceiveUnmatchedMailAsync(services);
         await DispatchAsync(services, received.StagedReceiptId);
-        var failed = new FailFirstHoldingHandover(services.GetRequiredService<ICaseArtifactCustody>());
         await using (var failedScope = services.CreateAsyncScope())
         {
+            var failed = new FailFirstHoldingHandover(
+                failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
             var processor = CreateProcessorWithCustody(failedScope.ServiceProvider, failed);
             Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled,
                 await processor.ExecuteAsync(received.StagedReceiptId));
         }
 
-        Assert.Null(await services.GetRequiredService<IIntakeWorkStore>()
-            .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
+        await using (var evidenceScope = services.CreateAsyncScope())
+        {
+            Assert.Null(await evidenceScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>()
+                .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
+        }
         Assert.Equal("retry_scheduled", (await WorkAsync(factory, received.StagedReceiptId)).State);
 
         var (receiptId, retainedMessageId) = await LinkedMessageIdsAsync(factory, received.StagedReceiptId);
@@ -828,11 +832,12 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var services = factory.Services;
         var received = await ReceiveUnmatchedMailAsync(services);
         await DispatchAsync(services, received.StagedReceiptId);
-        var holding = new BlockingFailedHoldingHandover(services.GetRequiredService<ICaseArtifactCustody>());
         Guid receiptId;
         Task<QueuedIntakeProcessingOutcome> processing;
         await using (var workerScope = services.CreateAsyncScope())
         {
+            var holding = new BlockingFailedHoldingHandover(
+                workerScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
             var worker = CreateProcessorWithCustody(workerScope.ServiceProvider, holding);
             processing = worker.ExecuteAsync(received.StagedReceiptId);
             await holding.HoldEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
@@ -882,9 +887,10 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var services = factory.Services;
         var received = await ReceiveUnmatchedMailAsync(services);
         await DispatchAsync(services, received.StagedReceiptId);
-        var failed = new FailFirstHoldingHandover(services.GetRequiredService<ICaseArtifactCustody>());
         await using (var failedScope = services.CreateAsyncScope())
         {
+            var failed = new FailFirstHoldingHandover(
+                failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
             Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled,
                 await CreateProcessorWithCustody(failedScope.ServiceProvider, failed)
                     .ExecuteAsync(received.StagedReceiptId));
@@ -925,9 +931,10 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var services = factory.Services;
         var received = await ReceiveUnmatchedMailAsync(services);
         await DispatchAsync(services, received.StagedReceiptId);
-        var failedHold = new FailFirstHoldingHandover(services.GetRequiredService<ICaseArtifactCustody>());
         await using (var failedScope = services.CreateAsyncScope())
         {
+            var failedHold = new FailFirstHoldingHandover(
+                failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
             Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled,
                 await CreateProcessorWithCustody(failedScope.ServiceProvider, failedHold)
                     .ExecuteAsync(received.StagedReceiptId));
@@ -1001,7 +1008,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var services = factory.Services;
         var caseId = await SeedCaseAsync(factory);
         var source = FollowUp(includePhotos: false);
-        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+        var received = await ReceiveIntakeAsync(services,
             new(source.FileName, source.MediaType, source.Content,
                 services.GetRequiredService<TimeProvider>().GetUtcNow(),
                 $"staff:{Guid.NewGuid():D}",
@@ -1047,7 +1054,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         const string sourceChannel = "manual_upload";
         var identity = $"settlement-source:{Guid.NewGuid():N}";
         var source = ManualUploadSource(FollowUp(), identity);
-        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+        var received = await ReceiveIntakeAsync(services,
             source, $"settlement-stage:{Guid.NewGuid():N}");
         await DispatchAsync(services, received.StagedReceiptId);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
@@ -1175,8 +1182,11 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                 await IntakeWebDriver.CreateProcessor(retryScope.ServiceProvider)
                     .ExecuteAsync(received.StagedReceiptId));
         }
-        Assert.NotNull(await services.GetRequiredService<IIntakeWorkStore>()
-            .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
+        await using (var completedScope = services.CreateAsyncScope())
+        {
+            Assert.NotNull(await completedScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>()
+                .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
+        }
         await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
         await AssertSingleOccurrenceSetAsync(factory, caseId);
     }
@@ -1194,10 +1204,10 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             "Development", true, commandInterceptor: gate);
         var services = factory.Services;
         var source = ManualUploadSource(FollowUp(), $"existing-link-first:{Guid.NewGuid():N}");
-        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+        var received = await ReceiveIntakeAsync(services,
             source, $"existing-link-first-stage:{Guid.NewGuid():N}");
         await DispatchAsync(services, received.StagedReceiptId);
-        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(source);
+        var receipt = await ProcessIntakeAsync(services, source);
         var caseId = await SeedCaseAsync(factory);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var futureDue = now.AddHours(2);
@@ -1253,10 +1263,10 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             "Development", true, commandInterceptor: gate);
         var services = factory.Services;
         var source = ManualUploadSource(FollowUp(), $"existing-settlement-first:{Guid.NewGuid():N}");
-        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+        var received = await ReceiveIntakeAsync(services,
             source, $"existing-settlement-first-stage:{Guid.NewGuid():N}");
         await DispatchAsync(services, received.StagedReceiptId);
-        var receipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(source);
+        var receipt = await ProcessIntakeAsync(services, source);
         var caseId = await SeedCaseAsync(factory);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var futureDue = now.AddHours(2);
@@ -1362,7 +1372,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var services = factory.Services;
         var token = $"shared-source:{Guid.NewGuid():N}";
         var stagedSource = ManualUploadSource(FollowUp(includePhotos: false), token);
-        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+        var received = await ReceiveIntakeAsync(services,
             stagedSource, $"staged-source:{Guid.NewGuid():N}");
         await DispatchAsync(services, received.StagedReceiptId);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
@@ -1374,7 +1384,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.Equal(0, attempt.ObservedLinkStamp);
 
         var different = IntakeTestEvidence.CreateEmail("follow-up.eml", "Different retained bytes.");
-        var conflictingReceipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(
+        var conflictingReceipt = await ProcessIntakeAsync(services,
             ManualUploadSource(different, token));
         Assert.Null(await workStore.FindStagedReceiptIdForLinkAsync(conflictingReceipt.Id, default));
         var caseId = await SeedCaseAsync(factory);
@@ -1408,8 +1418,24 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     private static async Task<ReceivedIntake> ReceiveUnmatchedMailAsync(IServiceProvider services)
     {
         var source = ManualUploadSource(FollowUp(), $"handoff:{Guid.NewGuid():N}");
-        return await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+        return await ReceiveIntakeAsync(services,
             source, $"handoff-submit:{Guid.NewGuid():N}");
+    }
+
+    private static async Task<ReceivedIntake> ReceiveIntakeAsync(
+        IServiceProvider services,
+        IntakeSource source,
+        string operationKey)
+    {
+        await using var scope = services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<ReceiveIntake>()
+            .ExecuteAsync(source, operationKey);
+    }
+
+    private static async Task<IntakeReceipt> ProcessIntakeAsync(IServiceProvider services, IntakeSource source)
+    {
+        await using var scope = services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<ProcessIntake>().ExecuteAsync(source);
     }
 
     private static ProcessQueuedIntake CreateProcessorWithCustody(
@@ -1490,28 +1516,33 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     private static async Task<long> ReceiptVersionAsync(IServiceProvider services, Guid receiptId) =>
-        Assert.IsType<IntakeReceipt>(await services.GetRequiredService<IIntakeReceiptQueries>()
-            .GetAsync(receiptId, default)).Version;
+        await WithScopeAsync(services, async scoped =>
+            Assert.IsType<IntakeReceipt>(await scoped.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(receiptId, default)).Version);
 
     private static async Task LinkAsync(IServiceProvider services, Guid receiptId, Guid caseId)
     {
+        await using var scope = services.CreateAsyncScope();
+        var scoped = scope.ServiceProvider;
         var actor = ActionActor.Staff(
             Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
-        var lease = await services.GetRequiredService<CaseEditLeases>().ClaimAsync(
-            new(caseId, await CaseVersionAsync(services, caseId), actor, $"lease:{Guid.NewGuid():N}"), default);
-        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(
-            new(receiptId, caseId, await ReceiptVersionAsync(services, receiptId), lease.Version,
+        var lease = await scoped.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, await CaseVersionAsync(scoped, caseId), actor, $"lease:{Guid.NewGuid():N}"), default);
+        await scoped.GetRequiredService<ILinkIntake>().ExecuteAsync(
+            new(receiptId, caseId, await ReceiptVersionAsync(scoped, receiptId), lease.Version,
                 lease.Token, actor, $"link:{Guid.NewGuid():N}", "Linked in the integration fixture."), default);
     }
 
     private static async Task UnlinkAsync(IServiceProvider services, Guid receiptId, Guid caseId)
     {
+        await using var scope = services.CreateAsyncScope();
+        var scoped = scope.ServiceProvider;
         var actor = ActionActor.Staff(
             Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
-        var lease = await services.GetRequiredService<CaseEditLeases>().ClaimAsync(
-            new(caseId, await CaseVersionAsync(services, caseId), actor, $"unlink-lease:{Guid.NewGuid():N}"), default);
-        await services.GetRequiredService<IReverseIntakeLink>().ExecuteAsync(
-            new(receiptId, caseId, await ReceiptVersionAsync(services, receiptId), lease.Version,
+        var lease = await scoped.GetRequiredService<CaseEditLeases>().ClaimAsync(
+            new(caseId, await CaseVersionAsync(scoped, caseId), actor, $"unlink-lease:{Guid.NewGuid():N}"), default);
+        await scoped.GetRequiredService<IReverseIntakeLink>().ExecuteAsync(
+            new(receiptId, caseId, await ReceiptVersionAsync(scoped, receiptId), lease.Version,
                 lease.Token, actor, $"unlink:{Guid.NewGuid():N}", "Unlinked in the integration fixture."), default);
     }
 
@@ -1724,8 +1755,17 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     private static async Task<long> CaseVersionAsync(IServiceProvider services, Guid caseId) =>
-        Assert.IsType<CaseWorkflowRecord>(await services.GetRequiredService<ICaseWorkflowQueries>()
-            .GetAsync(caseId, default)).Version;
+        await WithScopeAsync(services, async scoped =>
+            Assert.IsType<CaseWorkflowRecord>(await scoped.GetRequiredService<ICaseWorkflowQueries>()
+                .GetAsync(caseId, default)).Version);
+
+    private static async Task<T> WithScopeAsync<T>(
+        IServiceProvider services,
+        Func<IServiceProvider, Task<T>> action)
+    {
+        await using var scope = services.CreateAsyncScope();
+        return await action(scope.ServiceProvider);
+    }
 
     /// <summary>
     /// The Connexus report the fixtures attach: its title is printed as a
@@ -1793,23 +1833,25 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     private static async Task<(IntakeReceipt Receipt, Guid StagedReceiptId)> LinkWithoutFilingAsync(
         IServiceProvider services, Guid caseId)
     {
+        await using var scope = services.CreateAsyncScope();
+        var scoped = scope.ServiceProvider;
         var email = FollowUp();
-        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
-        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+        var now = scoped.GetRequiredService<TimeProvider>().GetUtcNow();
+        var received = await scoped.GetRequiredService<ReceiveIntake>().ExecuteAsync(
             new(email.FileName, email.MediaType, email.Content, now,
                 "system-worker:approved-inbox-poller",
                 new(IntakeSourceChannel.Mailbox, Guid.NewGuid().ToString("N"))),
             $"existing-link:{Guid.NewGuid():N}", default);
         var oldRoute = new PromoteAssociatedIntakeCaseEvidence(
-            services.GetRequiredService<IIntakeArtifactStore>(),
-            services.GetRequiredService<ICaseArtifactCustody>(), new AssociationOnlyPromotionStore());
-        var oldProcessor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(services, oldRoute);
-        await DispatchAsync(services, received.StagedReceiptId);
+            scoped.GetRequiredService<IIntakeArtifactStore>(),
+            scoped.GetRequiredService<ICaseArtifactCustody>(), new AssociationOnlyPromotionStore());
+        var oldProcessor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(scoped, oldRoute);
+        await DispatchAsync(scoped, received.StagedReceiptId);
         Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
             await oldProcessor.ExecuteAsync(received.StagedReceiptId, default));
-        var evaluation = Assert.IsType<IntakeEvaluationRevision>(await services.GetRequiredService<IIntakeWorkStore>()
+        var evaluation = Assert.IsType<IntakeEvaluationRevision>(await scoped.GetRequiredService<IIntakeWorkStore>()
             .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
-        var receipt = Assert.IsType<IntakeReceipt>(await services.GetRequiredService<IIntakeReceiptQueries>()
+        var receipt = Assert.IsType<IntakeReceipt>(await scoped.GetRequiredService<IIntakeReceiptQueries>()
             .GetAsync(evaluation.ProcessedReceiptId, default));
         Assert.Equal(caseId, receipt.CurrentCaseId);
         return (receipt, received.StagedReceiptId);
@@ -1845,19 +1887,20 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         IServiceProvider services, string operationKey)
     {
         var email = FollowUp(includePhotos: false);
-        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+        var received = await ReceiveIntakeAsync(services,
             new(email.FileName, email.MediaType, email.Content,
                 services.GetRequiredService<TimeProvider>().GetUtcNow(),
                 "system-worker:approved-inbox-poller",
                 new(IntakeSourceChannel.Mailbox, Guid.NewGuid().ToString("N"))),
-            operationKey, default);
+            operationKey);
         await DispatchAsync(services, received.StagedReceiptId);
         return received;
     }
 
     private static async Task DispatchAsync(IServiceProvider services, Guid stagedId)
     {
-        var store = services.GetRequiredService<IIntakeWorkStore>();
+        await using var scope = services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var dispatch = Assert.IsType<IntakeWorkItem>(await store.ClaimDispatchAsync(stagedId, now, TimeSpan.FromMinutes(1), default));
         await store.MarkDispatchedAsync(dispatch.Id, Assert.IsType<string>(dispatch.LeaseToken), now, default);
