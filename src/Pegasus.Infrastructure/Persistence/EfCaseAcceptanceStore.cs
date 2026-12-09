@@ -190,6 +190,7 @@ public sealed class EfCaseAcceptanceStore(
             .Include(item => item.MailRouteDecision)
             .Include(item => item.MailClassificationDecision)
             .Include(item => item.CaseMatchDecision)
+            .Include(item => item.ManualAssociation)
             .SingleOrDefaultAsync(item => item.Id == request.IntakeReceiptId, cancellationToken)
             ?? throw new InvalidOperationException("The intake receipt does not exist.");
         if (receipt.Version != request.ExpectedIntakeVersion)
@@ -465,21 +466,47 @@ public sealed class EfCaseAcceptanceStore(
         await EfAutomaticRequestStore.EnqueueForCaseAsync(
             context, caseId, caseEntity, acceptedAtUtc, cancellationToken);
 
-        receipt.ManualAssociation = new()
+        if (receipt.ManualAssociation is { IsActive: true })
         {
-            IntakeReceiptId = receipt.Id,
-            IntakeReceipt = receipt,
-            CaseId = caseId,
-            Case = caseEntity,
-            IsActive = true,
-            Version = 0,
-            LinkedAtUtc = acceptedAtUtc,
-            ActorKind = request.Actor.Kind.ToString(),
-            ActorSubjectId = request.Actor.SubjectId,
-            ActorRolesJson = RolesJson(request.Actor),
-            Reason = CreationReason,
-            LastOperationKey = request.OperationKey
-        };
+            throw new IntakeAssociationConflictException(IntakeAssociationMessages.AlreadyHasCase);
+        }
+        if (receipt.ManualAssociation is null)
+        {
+            receipt.ManualAssociation = new()
+            {
+                IntakeReceiptId = receipt.Id,
+                IntakeReceipt = receipt,
+                CaseId = caseId,
+                Case = caseEntity,
+                IsActive = true,
+                Version = 0,
+                LinkedAtUtc = acceptedAtUtc,
+                ActorKind = request.Actor.Kind.ToString(),
+                ActorSubjectId = request.Actor.SubjectId,
+                ActorRolesJson = RolesJson(request.Actor),
+                Reason = CreationReason,
+                LastOperationKey = request.OperationKey
+            };
+        }
+        else
+        {
+            // A reversed association retains the receipt's unique row. Reuse
+            // it for the accepted Case while its earlier decisions remain in history.
+            var association = receipt.ManualAssociation;
+            association.CaseId = caseId;
+            association.Case = caseEntity;
+            association.IsActive = true;
+            association.Version++;
+            association.LinkedAtUtc = acceptedAtUtc;
+            association.UnlinkedAtUtc = null;
+            association.ActorKind = request.Actor.Kind.ToString();
+            association.ActorSubjectId = request.Actor.SubjectId;
+            association.ActorRolesJson = RolesJson(request.Actor);
+            association.Reason = CreationReason;
+            association.LastOperationKey = request.OperationKey;
+            association.MatchPolicyKey = null;
+            association.MatchPolicyVersion = null;
+        }
         context.CaseHistory.Add(new()
         {
             Id = Guid.NewGuid(),
