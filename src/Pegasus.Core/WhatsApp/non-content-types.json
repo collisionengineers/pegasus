@@ -1,0 +1,17 @@
+[
+  "album",
+  "call_log",
+  "ciphertext",
+  "e2e_notification",
+  "gp2",
+  "groups_v4_invite",
+  "interactive",
+  "message_history_notice",
+  "notification",
+  "notification_template",
+  "pinned_message",
+  "protocol",
+  "revoked",
+  "system",
+  "unknown"
+]

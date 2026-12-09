@@ -71,7 +71,7 @@ public sealed partial class GlassReturnRetryService(
                     : null;
                 var gateway = services.GetRequiredService<IGlassRepairEstimateGateway>();
                 var step = await gateway.PrepareGlassRetryAsync(candidate.Session.Id, candidate.Session.Version,
-                    candidate.UpdatedAtUtc, actor, force: false, cancellationToken);
+                    candidate.UpdatedAtUtc, actor, cancellationToken);
                 if (step.Continuation == GlassRepairEstimateContinuation.Import && actor is not null)
                 {
                     var work = GlassSessionWork.For(actor, step);
