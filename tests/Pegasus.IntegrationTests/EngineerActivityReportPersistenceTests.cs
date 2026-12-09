@@ -242,6 +242,63 @@ public sealed class EngineerActivityReportPersistenceTests
         Assert.DoesNotContain(rows, row => row.EngineerId == nullObservationSender);
     }
 
+    [Fact]
+    public async Task DeclaredMarksJoinAllAndPeriodSendReadersUntilUndo()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        var activeGenerationId = await estate.SeedReportAsync(31);
+        var undoneGenerationId = await estate.SeedReportAsync(32);
+        var creditedEngineerId = Guid.NewGuid();
+        var activeMarkId = Guid.NewGuid();
+        var undoneMarkId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            var generation = await context.Set<CaseReportGenerationEntity>()
+                .SingleAsync(item => item.Id == activeGenerationId);
+            var undoneGeneration = await context.Set<CaseReportGenerationEntity>()
+                .SingleAsync(item => item.Id == undoneGenerationId);
+            context.CaseDeclaredReportSends.AddRange(
+                new CaseDeclaredReportSendEntity
+                {
+                    Id = activeMarkId,
+                    WorkId = generation.WorkId,
+                    GenerationId = generation.Id,
+                    Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+                    MarkedAtUtc = From.AddDays(5),
+                    MarkedByKind = "Staff",
+                    MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                    CreditedEngineerId = creditedEngineerId
+                },
+                new CaseDeclaredReportSendEntity
+                {
+                    Id = undoneMarkId,
+                    WorkId = undoneGeneration.WorkId,
+                    GenerationId = undoneGeneration.Id,
+                    Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+                    MarkedAtUtc = From.AddDays(6),
+                    MarkedByKind = "Staff",
+                    MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                    CreditedEngineerId = creditedEngineerId,
+                    UndoneAtUtc = From.AddDays(7)
+                });
+            await context.SaveChangesAsync();
+        }
+
+        await using var read = await database.CreateContextAsync();
+        var all = await ReportSends.All(read).Where(item => item.SentAtUtc < To).ToArrayAsync();
+        var allDeclaration = Assert.Single(all, item => item.SendId == activeMarkId);
+        Assert.Equal(activeGenerationId, allDeclaration.GenerationId);
+        Assert.Equal(creditedEngineerId.ToString(), allDeclaration.ActorSubjectId);
+        Assert.DoesNotContain(all, item => item.SendId == undoneMarkId);
+
+        var period = await ReportSends.InPeriodAsync(read, From, To, CancellationToken.None);
+        var periodDeclaration = Assert.Single(period, item => item.SendId == activeMarkId);
+        Assert.True(periodDeclaration.IsFirst);
+        Assert.Equal(From.AddDays(5), periodDeclaration.SentAtUtc);
+        Assert.DoesNotContain(period, item => item.SendId == undoneMarkId);
+    }
+
     /// <summary>
     /// MI-01's queries, Audit uplift and the Engineer's own turnaround: an
     /// amendment request is a query; a
