@@ -63,7 +63,47 @@ public sealed class TriageFromIntakeIntegrationTests
         var eligible = Assert.Single(await store.ListAutomaticLinkCandidatesAsync(null, null, 1, CancellationToken.None));
         Assert.Equal(copies[1].CaseId, eligible.CaseId);
         Assert.Equal(caseId, eligible.InstructionCaseId);
+        var generationId = Guid.NewGuid();
+        var declarationId = Guid.NewGuid();
+        var markedAt = DateTimeOffset.UtcNow;
+        context.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
+        {
+            Id = generationId,
+            CaseId = caseId,
+            WorkId = caseId,
+            CaseVersion = 1,
+            SnapshotHash = string.Concat(generationId.ToString("N"), generationId.ToString("N")),
+            SnapshotJson = "{}",
+            TemplateVersion = "assessment-report/v1",
+            RendererVersion = "renderer/v1",
+            State = nameof(Pegasus.Core.Reports.CaseReportGenerationState.Confirmed),
+            GeneratedAtUtc = markedAt,
+            Version = 1
+        });
+        context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+        {
+            Id = declarationId,
+            WorkId = caseId,
+            GenerationId = generationId,
+            Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+            MarkedAtUtc = markedAt,
+            MarkedByKind = nameof(ActorKind.Staff),
+            MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+            CreditedEngineerId = Guid.NewGuid()
+        });
+        await context.CaseWorkflows.Where(item => item.CaseId == caseId)
+            .ExecuteUpdateAsync(update => update.SetProperty(
+                item => item.State, nameof(Pegasus.Core.Workflow.CaseLifecycleState.ReportPreparation)));
+        await context.SaveChangesAsync();
+
         var pairing = services.GetRequiredService<ITriageCasePairing>();
+        Assert.Empty(await store.ListAutomaticLinkCandidatesAsync(null, null, 1, CancellationToken.None));
+        Assert.False(await store.LinkAutomaticallyAsync(
+            eligible, ActionActor.SystemWorker(TriageCasePairing.ActorId), CancellationToken.None));
+        await context.CaseDeclaredReportSends.Where(item => item.Id == declarationId)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.UndoneAtUtc, markedAt.AddMinutes(1)));
+        await context.CaseWorkflows.Where(item => item.CaseId == caseId)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, nameof(Pegasus.Core.Workflow.CaseLifecycleState.Review)));
         Assert.Equal(new TriageCasePairingResult(1, 1, 0), await pairing.ReconcileAsync(1, CancellationToken.None));
         Assert.Equal(new TriageCasePairingResult(0, 0, 0), await pairing.ReconcileAsync(1, CancellationToken.None));
         await context.InstructionDrafts.Where(item => item.IntakeReceiptId == firstReceiptId)

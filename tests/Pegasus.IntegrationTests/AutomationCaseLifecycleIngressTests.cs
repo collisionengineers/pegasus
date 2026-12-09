@@ -655,20 +655,28 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal("mark_report_sent", mark.GetProperty("action").GetString());
         Assert.Equal(generationId, mark.GetProperty("generationId").GetGuid());
         Guid declarationIdAfterMark;
+        DateTimeOffset markedAtUtc;
         Guid[] tasksAfterMark;
         await using (var taskScope = mcpFactory.Services.CreateAsyncScope())
         {
             await using var db = await taskScope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
-            declarationIdAfterMark = await db.CaseDeclaredReportSends.AsNoTracking()
-                .Where(item => item.WorkId == caseId)
-                .Select(item => item.Id)
-                .SingleAsync();
+            var markedDeclaration = await db.CaseDeclaredReportSends.AsNoTracking()
+                .SingleAsync(item => item.WorkId == caseId);
+            declarationIdAfterMark = markedDeclaration.Id;
+            markedAtUtc = markedDeclaration.MarkedAtUtc;
             tasksAfterMark = await db.CaseTasks.AsNoTracking()
                 .Where(item => item.CaseId == caseId)
                 .Select(item => item.Id)
                 .ToArrayAsync();
             tasksAfterMark = tasksAfterMark.Order().ToArray();
+        }
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(78, "pegasus_report_list", new { caseId })))
+        {
+            var list = await ReadStructuredContentAsync(listed);
+            var declaredSend = list.GetProperty("declaredSend");
+            Assert.Equal(nameof(ReportSendChannel.WhatsApp), declaredSend.GetProperty("channel").GetString());
+            Assert.Equal(markedAtUtc, declaredSend.GetProperty("markedAtUtc").GetDateTimeOffset());
         }
 
         var laterGenerationId = await SeedConfirmedAssessmentReportAsync(mcpFactory, caseId, documentOrdinal: 2);

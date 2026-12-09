@@ -1216,7 +1216,10 @@ public sealed class CasesIndexWebTests
     /// and the Case-version read the list made.
     /// </summary>
     [Fact]
-    public async Task TheQuickDetailOfAReportSentCaseAsksForAnOpenTaskWithOneExistsRead()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheQuickDetailOfAReportSentCaseAsksForAnOpenTaskWithOneExistsRead(bool declaredSend)
     {
         var counter = new SqlStatementCounter();
         using var baseFactory = new IntakeWebApplicationFactory(
@@ -1230,7 +1233,7 @@ public sealed class CasesIndexWebTests
         using var seedClient = IntakeWebDriver.CreateClient(baseFactory);
         var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(
             baseFactory, seedClient, "QD21 RSN", "QUICK-DETAIL-05");
-        await SeedReportSentCaseWithOpenTaskAsync(baseFactory, caseId);
+        await SeedReportSentCaseWithOpenTaskAsync(baseFactory, caseId, declaredSend);
         using var client = IntakeWebDriver.CreateClient(factory);
 
         counter.Reset();
@@ -1257,7 +1260,10 @@ public sealed class CasesIndexWebTests
             text => Regex.IsMatch(text, @"SELECT TOP\(2\) \[\w+\]\.\[Version\]\s+FROM \[CaseWorkflows\]"));
     }
 
-    private static async Task SeedReportSentCaseWithOpenTaskAsync(IntakeWebApplicationFactory factory, Guid caseId)
+    private static async Task SeedReportSentCaseWithOpenTaskAsync(
+        IntakeWebApplicationFactory factory,
+        Guid caseId,
+        bool declaredSend = false)
     {
         var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
         var generationId = Guid.NewGuid();
@@ -1273,20 +1279,23 @@ public sealed class CasesIndexWebTests
         workflow.Case.Type = CaseTypeCodes.Inspection;
         workflow.State = nameof(CaseLifecycleState.ReportPreparation);
         workflow.AssignedEngineerId = Guid.NewGuid();
-        workflow.ReportSentEvidence = new CaseReportSentEvidenceEntity
+        if (!declaredSend)
         {
-            Id = Guid.NewGuid(), CaseId = caseId, MailboxIdentity = "test-mailbox",
-            SentFolderIdentity = "sent", ImmutableItemIdentity = "sent-item",
-            InternetMessageIdentity = "sent@test.invalid", ConversationIdentity = "conversation",
-            ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "sent-source",
-            SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64),
-            SentAtUtc = now, DiscoveredAtUtc = now,
-            DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
-            RetentionOperationKey = "retained-sent-test", RetentionRequestHash = new string('C', 64),
-            LinkedAtUtc = now, LinkedByKind = nameof(ActorKind.SystemWorker), LinkedBySubjectId = "test",
-            LinkedByRolesJson = "[]"
-        };
-        context.Add(workflow.ReportSentEvidence);
+            workflow.ReportSentEvidence = new CaseReportSentEvidenceEntity
+            {
+                Id = Guid.NewGuid(), CaseId = caseId, MailboxIdentity = "test-mailbox",
+                SentFolderIdentity = "sent", ImmutableItemIdentity = "sent-item",
+                InternetMessageIdentity = "sent@test.invalid", ConversationIdentity = "conversation",
+                ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "sent-source",
+                SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64),
+                SentAtUtc = now, DiscoveredAtUtc = now,
+                DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
+                RetentionOperationKey = "retained-sent-test", RetentionRequestHash = new string('C', 64),
+                LinkedAtUtc = now, LinkedByKind = nameof(ActorKind.SystemWorker), LinkedBySubjectId = "test",
+                LinkedByRolesJson = "[]"
+            };
+            context.Add(workflow.ReportSentEvidence);
+        }
         context.AddRange(
             new CaseReportGenerationEntity
             {
@@ -1324,6 +1333,20 @@ public sealed class CasesIndexWebTests
                 Id = Guid.NewGuid(), CaseId = caseId, Description = "Chase the Principal", State = "Open",
                 Version = 0, ConcurrencyToken = Guid.NewGuid(), CreatedAtUtc = now
             });
+        if (declaredSend)
+        {
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = caseId,
+                GenerationId = generationId,
+                Channel = nameof(ReportSendChannel.WhatsApp),
+                MarkedAtUtc = now,
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                CreditedEngineerId = workflow.AssignedEngineerId!.Value
+            });
+        }
         await context.SaveChangesAsync();
     }
 

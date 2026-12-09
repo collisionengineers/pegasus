@@ -55,6 +55,17 @@ public sealed class CaseViewsWebTests
         ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
     };
 
+    private static CaseWorkSet DeclaredSendWork(Guid caseId, DateTimeOffset markedAtUtc) => new(
+        new CaseWork(
+            caseId,
+            caseId,
+            CaseWorkKind.Primary,
+            markedAtUtc,
+            DeclaredReportSent: new DeclaredReportSend(
+                Guid.NewGuid(), caseId, ReportSendChannel.WhatsApp, null, null, markedAtUtc,
+                nameof(ActorKind.Staff), Guid.NewGuid().ToString("D"), false, Guid.NewGuid(), Guid.NewGuid())),
+        null);
+
     [Fact]
     public async Task ACaseWithoutAnAuditHasNoViewsCardAndIgnoresTheView()
     {
@@ -900,9 +911,9 @@ public sealed class CaseViewsWebTests
         {
             State = CaseLifecycleState.ReportSent,
             SummaryCaseType = CaseType.Inspection,
-            AssignedEngineerId = Guid.NewGuid(),
-            ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
+            AssignedEngineerId = Guid.NewGuid()
         };
+        store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
         Pegasus.Core.Tasks.CaseOpenTask[] openTasks =
         [
             new(Guid.NewGuid(), "Send the invoice to the Principal"),
@@ -920,6 +931,8 @@ public sealed class CaseViewsWebTests
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
 
         var next = NextAction(html);
+        Assert.Contains("WhatsApp", html, StringComparison.Ordinal);
+        Assert.Contains(OperatorLabels.OfficeTime(InspectionSentAtUtc), html, StringComparison.Ordinal);
         var listStart = next.IndexOf("data-open-tasks>", StringComparison.Ordinal);
         Assert.True(listStart >= 0, "The Next action must list the open tasks.");
         var list = next[listStart..];
@@ -951,9 +964,9 @@ public sealed class CaseViewsWebTests
     {
         var store = new RecordingCaseDetailsStore
         {
-            State = CaseLifecycleState.PrincipalCancelled,
-            ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
+            State = CaseLifecycleState.PrincipalCancelled
         };
+        store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
         var condition = Pegasus.Core.Tasks.CaseTaskRules.OpenTasksBlockTerminal;
         using var host = new ReadingHost(store, services =>
             Substitute<IGetCasePageFrame>(

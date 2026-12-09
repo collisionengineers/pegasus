@@ -202,6 +202,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             default);
 
         Assert.Equal(CaseLifecycleState.ReportSent, marked.Workflow.State);
+        await using (var boundaryContext = await harness.Factory.CreateDbContextAsync())
+        {
+            Assert.True(await WorkMileageSentBoundary.HasSentReportAsync(
+                boundaryContext, harness.CaseId, harness.CaseId, default));
+        }
         Assert.Equal(ReportSendChannel.WhatsApp,
             Assert.IsType<DeclaredReportSend>(
                 (await harness.QueryStore.GetHeaderAsync(new(harness.CaseId, actor), default))
@@ -239,6 +244,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var returned = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
             new(harness.CaseId, reopened.Version, actor, "return-declared-send",
                 "The repair needs more work.", returnLease.Token), default);
+        await using (var boundaryContext = await harness.Factory.CreateDbContextAsync())
+        {
+            Assert.True(await WorkMileageSentBoundary.HasSentReportAsync(
+                boundaryContext, harness.CaseId, harness.CaseId, default));
+        }
         var removeLease = await harness.Store.ClaimAsync(
             new(harness.CaseId, returned.Version, actor, "claim-remove-declared-send"), default);
         var removed = await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
@@ -252,6 +262,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.NotNull(declaration.UndoneAtUtc);
         Assert.Null(declaration.ReplacementEvidenceId);
         Assert.Equal(1, await context.CaseTasks.CountAsync(item => item.CaseId == harness.CaseId));
+        Assert.False(await WorkMileageSentBoundary.HasSentReportAsync(
+            context, harness.CaseId, harness.CaseId, default));
+        Assert.False(await context.Set<StaffMailSendOperationEntity>().AnyAsync(item =>
+            item.ContextId == generationId));
+        Assert.False(await context.CaseReportSentEvidence.AnyAsync(item => item.CaseId == harness.CaseId));
         var removalEvent = await context.CaseWorkflowEvents.SingleAsync(item => item.OperationKey == "remove-declared-send");
         Assert.Equal("report_sent_mark_removed", removalEvent.EventType);
         Assert.Equal("The mark was recorded in error.", removalEvent.Reason);

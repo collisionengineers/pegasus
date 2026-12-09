@@ -727,6 +727,65 @@ public sealed class ImageIntakePersistenceTests
             found.Select(candidate => candidate.CaseId).Order());
     }
 
+    [Fact]
+    public async Task AnActiveCurrentWorkMarkExcludesAReturnedCaseFromImageCandidatesUntilUndo()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        Guid caseId;
+        var generationId = Guid.NewGuid();
+        var declarationId = Guid.NewGuid();
+        var markedAt = new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+        await using (var context = await database.CreateContextAsync())
+        {
+            await SeedEligibleCaseAsync(context, "MARK", "AB12CDE");
+            caseId = await context.Cases.Where(item => item.Reference == "MARK")
+                .Select(item => item.Id).SingleAsync();
+            context.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
+            {
+                Id = generationId,
+                CaseId = caseId,
+                WorkId = caseId,
+                CaseVersion = 1,
+                SnapshotHash = string.Concat(generationId.ToString("N"), generationId.ToString("N")),
+                SnapshotJson = "{}",
+                TemplateVersion = "assessment-report/v1",
+                RendererVersion = "renderer/v1",
+                State = nameof(Pegasus.Core.Reports.CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = markedAt,
+                Version = 1
+            });
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = declarationId,
+                WorkId = caseId,
+                GenerationId = generationId,
+                Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+                MarkedAtUtc = markedAt,
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                CreditedEngineerId = Guid.NewGuid()
+            });
+            await context.CaseWorkflows.Where(item => item.CaseId == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(
+                    item => item.State, nameof(CaseLifecycleState.ReportPreparation)));
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var candidates = scope.ServiceProvider.GetRequiredService<IImageIntakeCaseCandidates>();
+        Assert.Empty(await candidates.FindEligibleByRegistrationAsync("AB12CDE", CancellationToken.None));
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            await context.CaseDeclaredReportSends.Where(item => item.Id == declarationId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.UndoneAtUtc, markedAt.AddMinutes(1)));
+            await context.CaseWorkflows.Where(item => item.CaseId == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, nameof(CaseLifecycleState.Review)));
+        }
+        Assert.Equal(caseId, Assert.Single(await candidates.FindEligibleByRegistrationAsync(
+            "AB12CDE", CancellationToken.None)).CaseId);
+    }
+
     private static int CaseReadRows(SqlStatementCounter statements) =>
         Assert.Single(statements.Reads, read =>
             read.CommandText.Contains("[CaseMatchIndex]", StringComparison.Ordinal)

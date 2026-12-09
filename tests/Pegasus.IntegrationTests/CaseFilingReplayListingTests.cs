@@ -20,6 +20,31 @@ namespace Pegasus.IntegrationTests;
 public sealed class CaseFilingReplayListingTests
 {
     [Fact]
+    public async Task ActiveCurrentWorkMarkBlocksAutomaticFilingButAllowsStaffAndMergeFiling()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = await harness.AddCaseAsync(CaseLifecycleState.ReportPreparation);
+        await harness.AddActiveDeclaredSendAsync(caseId);
+        var linkedAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var automatic = await harness.AddReceiptAsync(caseId, ActorKind.SystemWorker, linkedAt);
+        var staff = await harness.AddReceiptAsync(caseId, ActorKind.Staff, linkedAt);
+        var mergedRecord = await harness.AddReceiptAsync(caseId, ActorKind.SystemWorker, linkedAt);
+        await harness.SetAssociationActorSubjectAsync(
+            mergedRecord.ReceiptId, Pegasus.Core.PhotoCapture.PhotoCaptureIntakeRules.ReachActorId);
+
+        await using var db = await harness.Database.CreateContextAsync();
+        Assert.Equal(CaseFilingTargetDisposition.NotApplicable,
+            (await IntakePromotionTarget.EvaluateAsync(db, caseId, automatic.ReceiptId, default)).Disposition);
+        Assert.Equal(CaseFilingTargetDisposition.Current,
+            (await IntakePromotionTarget.EvaluateAsync(db, caseId, staff.ReceiptId, default)).Disposition);
+        Assert.Equal(CaseFilingTargetDisposition.Current,
+            (await IntakePromotionTarget.EvaluateAsync(db, caseId, mergedRecord.ReceiptId, default)).Disposition);
+        var replayCandidates = await harness.ListAsync(20);
+        Assert.DoesNotContain(replayCandidates, item => item.ReceiptId == automatic.ReceiptId);
+        Assert.Contains(replayCandidates, item => item.ReceiptId == mergedRecord.ReceiptId);
+    }
+
+    [Fact]
     public async Task TheGroupListingReturnsGroupMembersOnly()
     {
         await using var harness = await Harness.CreateAsync();
@@ -518,6 +543,46 @@ public sealed class CaseFilingReplayListingTests
             });
             await context.SaveChangesAsync();
             return caseId;
+        }
+
+        public async Task AddActiveDeclaredSendAsync(Guid caseId)
+        {
+            await using var context = await Database.CreateContextAsync();
+            var generationId = Guid.NewGuid();
+            var now = DateTimeOffset.UtcNow;
+            context.Set<CaseReportGenerationEntity>().Add(new CaseReportGenerationEntity
+            {
+                Id = generationId,
+                CaseId = caseId,
+                WorkId = caseId,
+                CaseVersion = 1,
+                SnapshotHash = string.Concat(generationId.ToString("N"), generationId.ToString("N")),
+                SnapshotJson = "{}",
+                TemplateVersion = "assessment-report/v1",
+                RendererVersion = "renderer/v1",
+                State = nameof(Pegasus.Core.Reports.CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = now,
+                Version = 1
+            });
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = caseId,
+                GenerationId = generationId,
+                Channel = nameof(Pegasus.Core.Cases.ReportSendChannel.WhatsApp),
+                MarkedAtUtc = now,
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = Guid.NewGuid().ToString("D"),
+                CreditedEngineerId = Guid.NewGuid()
+            });
+            await context.SaveChangesAsync();
+        }
+
+        public async Task SetAssociationActorSubjectAsync(Guid receiptId, string actorSubjectId)
+        {
+            await using var context = await Database.CreateContextAsync();
+            await context.IntakeManualAssociations.Where(item => item.IntakeReceiptId == receiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.ActorSubjectId, actorSubjectId));
         }
 
         public async Task<Guid> AddTriageCaseAsync(bool hasTriage = true)
