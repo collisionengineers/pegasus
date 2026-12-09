@@ -1219,8 +1219,6 @@ public sealed partial class EfCaseWorkflowStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var operationKey = request.OperationKey.Trim();
-        var expectedHash = Hash(
-            $"{request.GetType().FullName}|{JsonSerializer.Serialize(request, request.GetType())}|");
         if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
                 item => item.CaseId == request.CaseId && item.OperationKey == operationKey,
                 cancellationToken))
@@ -1235,14 +1233,20 @@ public sealed partial class EfCaseWorkflowStore(
         {
             return null;
         }
+        if (!IsReportMarkEvent(replay))
+        {
+            throw new CaseOperationConflictException(request.CaseId, operationKey);
+        }
+
         var outcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
             replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
             ?? throw new InvalidDataException("The report-sent event has no outcome.");
-        if (!HashesMatch(replay.RequestHash, expectedHash)
-            && (request.GenerationId == Guid.Empty
-                || !HashesMatch(
-                    replay.RequestHash,
-                    Hash($"{request.GetType().FullName}|{JsonSerializer.Serialize(request with { GenerationId = outcome.GenerationId }, request.GetType())}|"))))
+        var replayRequest = request.GenerationId == Guid.Empty
+            ? request with { GenerationId = outcome.GenerationId }
+            : request;
+        var replayHash = Hash(
+            $"{replayRequest.GetType().FullName}|{JsonSerializer.Serialize(replayRequest, replayRequest.GetType())}|");
+        if (!HashesMatch(replay.RequestHash, replayHash))
         {
             throw new CaseOperationConflictException(request.CaseId, operationKey);
         }
@@ -1258,6 +1262,32 @@ public sealed partial class EfCaseWorkflowStore(
         {
             GenerationId = outcome.GenerationId
         };
+    }
+
+    private static bool IsReportMarkEvent(CaseWorkflowEventEntity replay)
+    {
+        if (string.Equals(replay.EventType, "report_sent_declared", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (!string.Equals(replay.EventType, "report_evidence_linked", StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(replay.ResultJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var result = JsonDocument.Parse(replay.ResultJson);
+            return result.RootElement.ValueKind == JsonValueKind.Object
+                && result.RootElement.TryGetProperty(nameof(ReportMarkHistoryOutcome.WorkId), out _)
+                && result.RootElement.TryGetProperty(nameof(ReportMarkHistoryOutcome.GenerationId), out _)
+                && result.RootElement.TryGetProperty(nameof(ReportMarkHistoryOutcome.Channel), out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private sealed record ReportMarkHistoryOutcome(

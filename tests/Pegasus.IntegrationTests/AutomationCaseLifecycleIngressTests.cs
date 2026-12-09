@@ -628,6 +628,17 @@ public sealed class AutomationCaseLifecycleIngressTests
         var mark = await ReadStructuredContentAsync(marked);
         Assert.Equal("mark_report_sent", mark.GetProperty("action").GetString());
         Assert.Equal(generationId, mark.GetProperty("generationId").GetGuid());
+        Guid[] tasksAfterMark;
+        await using (var taskScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await taskScope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            tasksAfterMark = await db.CaseTasks.AsNoTracking()
+                .Where(item => item.CaseId == caseId)
+                .Select(item => item.Id)
+                .ToArrayAsync();
+            tasksAfterMark = tasksAfterMark.Order().ToArray();
+        }
 
         var laterGenerationId = await SeedConfirmedAssessmentReportAsync(mcpFactory, caseId, documentOrdinal: 2);
         Assert.NotEqual(generationId, laterGenerationId);
@@ -644,6 +655,48 @@ public sealed class AutomationCaseLifecycleIngressTests
         var replayed = await ReadStructuredContentAsync(replay);
         Assert.Equal(generationId, replayed.GetProperty("generationId").GetGuid());
 
+        using (var changedGeneration = await PostMcpAsync(client, token, ToolCallPayload(74, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = edit.CaseVersion,
+            editLeaseToken = edit.LeaseToken,
+            operationKey = "mcp:mark-report-no-generation",
+            action = "mark_report_sent",
+            work = "current",
+            generationId = laterGenerationId,
+            channel = "WhatsApp"
+        })))
+        {
+            Assert.Contains("already applied to case", await ReadErrorTextAsync(changedGeneration), StringComparison.Ordinal);
+        }
+
+        const string crossVerbKey = "mcp:mark-report-cross-verb";
+        await using (var collisionScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await collisionScope.ServiceProvider.GetRequiredService<ICaseWorkflowStore>().OpenQueryAsync(
+                new(caseId, editor, crossVerbKey, null, CaseQueryChannel.Phone, "A cross-verb replay check."),
+                CancellationToken.None);
+            await using var db = await collisionScope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            var queryEvent = await db.CaseWorkflowEvents.SingleAsync(item => item.OperationKey == crossVerbKey);
+            queryEvent.ResultJson = "not json";
+            await db.SaveChangesAsync();
+        }
+        using (var crossVerb = await PostMcpAsync(client, token, ToolCallPayload(75, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = edit.CaseVersion,
+            editLeaseToken = edit.LeaseToken,
+            operationKey = crossVerbKey,
+            action = "mark_report_sent",
+            work = "current",
+            generationId,
+            channel = "WhatsApp"
+        })))
+        {
+            Assert.Contains("already applied to case", await ReadErrorTextAsync(crossVerb), StringComparison.Ordinal);
+        }
+
         await using var verifyScope = mcpFactory.Services.CreateAsyncScope();
         await using var verify = await verifyScope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
@@ -651,6 +704,11 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(generationId, declaration.GenerationId);
         Assert.Equal(nameof(ActorKind.Automation), declaration.MarkedByKind);
         Assert.Equal(ClientId, declaration.MarkedBySubjectId);
+        var tasksAfterReplays = await verify.CaseTasks.AsNoTracking()
+            .Where(item => item.CaseId == caseId)
+            .Select(item => item.Id)
+            .ToArrayAsync();
+        Assert.Equal(tasksAfterMark, tasksAfterReplays.Order().ToArray());
     }
 
     [Fact]
