@@ -1585,7 +1585,7 @@ public sealed class ProcessQueuedIntake(
         CancellationToken cancellationToken) =>
         promoteAssociatedCaseEvidence is null
             ? Task.FromResult(AutomaticCaseEvidencePromotionOutcome.NotApplicable)
-            : promoteAssociatedCaseEvidence.ExecuteAsync(receipt, cancellationToken);
+            : promoteAssociatedCaseEvidence.ExecuteAsync(receipt, cancellationToken: cancellationToken);
 
     /// <summary>
     /// Holds the receipt's files once its destination is known, and only when
