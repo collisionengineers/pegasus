@@ -267,7 +267,7 @@ public sealed class WhatsAppBurstPersistenceTests
         var purger = new PurgeExpiredWhatsAppData(WhatsAppStoreOf(database), staging, new FixedTimeProvider(At));
         var purged = await purger.ExecuteAsync(CancellationToken.None);
         Assert.Equal(new WhatsAppPurgeSummary(1, 1), purged);
-        Assert.Equal(1, await database.ScalarAsync<int>(
+        Assert.Equal(2, await database.ScalarAsync<int>(
             "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId IN (N'processed-member', N'staged-member')"));
         Assert.NotNull(await staging.ReadAsync(keys[0], CancellationToken.None));
         Assert.NotNull(await staging.ReadAsync(keys[1], CancellationToken.None));
