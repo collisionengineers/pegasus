@@ -70,8 +70,10 @@ allows 120 calls a minute from one address.
   delivery state or a revocation changes the stored message, and a revocation
   or an edit time is never cleared by a later batch. A timestamped edit takes
   precedence over an unversioned one, and a later edit time takes precedence
-  over an earlier one. A reader's missing value leaves a known value in place;
-  a later non-null value replaces it, and a revocation removes message content.
+  over an earlier one. At the same edit time, each supplied non-null value
+  replaces that field while omitted fields stay as stored; an older or
+  unversioned snapshot cannot replace content after a timestamped edit. A
+  revocation removes message content.
   Reactions and
   registrations a batch leaves out stay as stored, and a list sent empty
   clears them; a small JPEG, a place, a poll's or an event's name or a
@@ -85,10 +87,15 @@ allows 120 calls a minute from one address.
   files are wanted or for a message that stands linked to a Case, and only
   when its content matches the SHA-256 the reader names. It is kept once under
   its hash in the intake staging container. A concurrent expiry removes a
-  staged file only when no retained message names it after the upload is
-  recorded. Pegasus records each successful reader upload, including repeated
-  PUTs, and the number of bytes received. If a local staging file is
-  incomplete, a later upload whose bytes match its hash replaces that file.
+  staged file only when no retained message or pending burst member names it
+  after the upload is recorded. If the message disappears after the PUT,
+  Pegasus checks those same references under the hash lease before removing the
+  unreferenced upload. Retention keeps a skipped burst member while its own
+  durable staged or processed receipt still names the member token; a skipped
+  member without such a receipt can expire. Pegasus records each successful
+  reader upload, including repeated PUTs, and the number of bytes received. If
+  a local staging file is incomplete, a later upload whose bytes match its
+  hash replaces that file.
 
 A chat's files are wanted when a contact link to it is confirmed and the
 setting that receives photos from linked chats is on, or when staff switched
@@ -292,7 +299,10 @@ burst without filing a message twice, any earlier or later message arriving
 outside a claimed burst settles as a burst of its own, a pending claim whose
 staged file is temporarily unavailable waits without blocking unrelated bursts
 or unlinking already-published receipts, and claimed messages and their pending
-staged files are held back from retention purge until settled. Documents from a chat are
+staged files are held back from retention purge until settled. A claim skipped
+after a member's staged or processed receipt was recorded keeps that member's
+token and message until the receipt can be linked; skipped members without a
+receipt remain eligible for retention. Documents from a chat are
 kept, and filed only by a member of staff. A video's or voice note's file is
 never taken: its message is kept without it.
 

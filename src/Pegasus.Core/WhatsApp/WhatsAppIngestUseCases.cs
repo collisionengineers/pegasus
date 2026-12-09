@@ -149,16 +149,28 @@ public sealed class StageWhatsAppMedia(
         var storageKey = WhatsAppMediaKeys.KeyOf(hex);
         await using var lease = await store.AcquireMediaLeaseAsync(storageKey, cancellationToken);
         var key = await staging.StoreAsync(hex, content, type, cancellationToken);
-        return await store.RecordStagedMediaAsync(
+        var recorded = await store.RecordStagedMediaAsync(
             normalizedReaderId,
             providerMessageId,
             key,
             hex,
             content.Length,
             timeProvider.GetUtcNow(),
-            cancellationToken)
-            ? new(WhatsAppMediaOutcome.Stored, key)
-            : new(WhatsAppMediaOutcome.UnknownMessage);
+            cancellationToken);
+        if (recorded)
+        {
+            return new(WhatsAppMediaOutcome.Stored, key);
+        }
+
+        // The PUT lost its target after lookup. The lease still covers both
+        // the reference check and deletion, so a concurrent publisher cannot
+        // have this shared object removed underneath it.
+        if (!await store.IsMediaReferencedAsync(key, cancellationToken))
+        {
+            await staging.DeleteAsync(key, cancellationToken);
+        }
+
+        return new(WhatsAppMediaOutcome.UnknownMessage);
     }
 
     /// <summary>The media type without its parameters, lower case.</summary>
