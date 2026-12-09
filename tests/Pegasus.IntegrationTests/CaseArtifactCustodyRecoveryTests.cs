@@ -461,12 +461,13 @@ public sealed class CaseArtifactCustodyRecoveryTests
         await using var batch = custody.BeginDocumentBatch();
 
         var uploadFailure = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
-            HoldingRequest(receiptId, assets[0].Id, assets[0].Bytes, "first.jpg"), CancellationToken.None));
+            HoldingRequest(receiptId, assets[0].Id, assets[0].Bytes, "page-1-image-1.jpg"), CancellationToken.None));
         Assert.Equal(HttpStatusCode.NotFound, uploadFailure.StatusCode);
-        foreach (var asset in assets.Skip(1))
+        for (var index = 1; index < assets.Length; index++)
         {
+            var asset = assets[index];
             await Assert.ThrowsAsync<HoldingFolderNotFoundException>(() => custody.RetainAsync(
-                HoldingRequest(receiptId, asset.Id, asset.Bytes, "sibling.jpg"), CancellationToken.None));
+                HoldingRequest(receiptId, asset.Id, asset.Bytes, $"page-1-image-{index + 1}.jpg"), CancellationToken.None));
         }
         Assert.Equal(2, box.Requests.Count(request => request == $"GET /2.0/folders/{HoldingBox.HoldingFolderId}"));
         Assert.Equal(1, box.UploadCount);
@@ -484,7 +485,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
         var logger = new DiagnosticLogCapture<EfCaseArtifactCustody>();
         var custody = HoldingCustody(scope.ServiceProvider, box, logger: logger);
         var thrown = await Assert.ThrowsAsync<HoldingFolderNotFoundException>(() => custody.RetainAsync(
-            HoldingRequest(receiptId, asset.Id, asset.Bytes, "photo.jpg"), CancellationToken.None));
+            HoldingRequest(receiptId, asset.Id, asset.Bytes, "page-1-image-1.jpg"), CancellationToken.None));
         var original = Assert.IsType<HttpRequestException>(thrown.InnerException);
         Assert.Equal(HttpStatusCode.NotFound, original.StatusCode);
         Assert.Equal("holding-request", original.Data["BoxRequestId"]);
