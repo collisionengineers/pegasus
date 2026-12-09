@@ -20,6 +20,8 @@ public sealed class RegisterUnidentifiedSubmissionGroup(
     IRegisterUnidentified registerUnidentified,
     IImageIntakeStore? imageIntakeStore = null)
 {
+    internal IDisposable BeginHoldingFolderSweep() => processIntake.BeginGroupedHoldingFolderSweep();
+
     /// <summary>
     /// For a manual upload, checks the settled/superseded state under the
     /// settlement lock before any Box holding call; then holds each of

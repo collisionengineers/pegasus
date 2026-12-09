@@ -59,6 +59,34 @@ internal sealed partial class EfCaseArtifactCustody(
         string rootExceptionType,
         string httpStatus);
 
+    public async Task<HoldingFolderCheck> CheckConfiguredHoldingFolderAsync(
+        CancellationToken cancellationToken)
+    {
+        if (box is null
+            || documentContentStore is not BoxDocumentContentStore store
+            || string.IsNullOrWhiteSpace(holdingFolderId))
+        {
+            return HoldingFolderCheck.Inconclusive;
+        }
+
+        try
+        {
+            await store.ProveFolderAsync(holdingFolderId, cancellationToken);
+            return HoldingFolderCheck.Present;
+        }
+        catch (BoxContentClient.BoxFolderIdentityNotFoundException exception) when (
+            string.Equals(exception.FolderId, holdingFolderId, StringComparison.Ordinal))
+        {
+            LogHoldingFolderProofFailed(exception.InnerException ?? exception, holdingFolderId);
+            return HoldingFolderCheck.NotFound;
+        }
+        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+        {
+            LogHoldingFolderProofFailed(exception, holdingFolderId);
+            return HoldingFolderCheck.Inconclusive;
+        }
+    }
+
     public async Task<CaseArtifactCustodyResult> RetainAsync(
         CaseArtifactCustodyRequest request,
         CancellationToken cancellationToken)
@@ -1208,6 +1236,13 @@ internal sealed partial class EfCaseArtifactCustody(
         try
         {
             holdingFolder = await store.ProveFolderAsync(holdingFolderId, cancellationToken);
+        }
+        catch (BoxContentClient.BoxFolderIdentityNotFoundException exception) when (
+            string.Equals(exception.FolderId, holdingFolderId, StringComparison.Ordinal))
+        {
+            var original = exception.InnerException ?? exception;
+            LogHoldingFolderProofFailed(original, holdingFolderId);
+            throw new HoldingFolderNotFoundException(original);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

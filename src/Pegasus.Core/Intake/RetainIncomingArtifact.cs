@@ -127,6 +127,12 @@ public sealed record RetainedIncomingArtifact(
     long? ContentLength = null)
 {
     /// <summary>
+    /// A definite missing-holding-folder answer observed by this hand-over.
+    /// This is call metadata only; it is never written to the custody record.
+    /// </summary>
+    public HoldingFolderNotFoundException? HoldingFolderNotFound { get; init; }
+
+    /// <summary>
     /// The one place "did this succeed" is decided. Nothing renders success,
     /// counts a submission as complete or confirms it on anything but a
     /// confirmed retention.
@@ -447,7 +453,9 @@ public sealed class RetainIncomingArtifact(
             {
             }
 
-            return uncertain;
+            return exception is HoldingFolderNotFoundException missingFolder
+                ? uncertain with { HoldingFolderNotFound = missingFolder }
+                : uncertain;
         }
 
         var retained = Project(occurrence, result);

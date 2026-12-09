@@ -1,10 +1,10 @@
 using System.Data.Common;
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
@@ -394,7 +394,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// the caller, which turns it into an unconfirmed hand-over.
     /// </summary>
     [Fact]
-    public async Task AMissingHoldingFolderIsLoggedWithItsStatusAndTheOriginalExceptionStillPropagates()
+    public async Task AMissingHoldingFolderIsLoggedAndClassifiedWithItsOriginalBoxAnswer()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var receiptId = Guid.NewGuid();
@@ -405,18 +405,98 @@ public sealed class CaseArtifactCustodyRecoveryTests
         var logger = new DiagnosticLogCapture<EfCaseArtifactCustody>();
         var custody = HoldingCustody(scope.ServiceProvider, box, logger: logger);
 
+        var thrown = await Assert.ThrowsAsync<HoldingFolderNotFoundException>(() => custody.RetainAsync(
+            HoldingRequest(receiptId, asset.Id, asset.Bytes, "page-1-image-1.jpg"), CancellationToken.None));
+
+        var original = Assert.IsType<HttpRequestException>(thrown.InnerException);
+        Assert.Equal(HttpStatusCode.NotFound, original.StatusCode);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Null(entry.Exception);
+        Assert.DoesNotContain(original.Message, entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(original.Message, entry.Fields, StringComparison.Ordinal);
+        Assert.Contains(HoldingBox.HoldingFolderId, entry.Message, StringComparison.Ordinal);
+        Assert.Contains("HTTP status 404", entry.Message, StringComparison.Ordinal);
+        Assert.Equal(0, box.UploadCount);
+    }
+
+    [Fact]
+    public async Task OneMissingFolderProofIsSharedAcrossMoreThanFourSiblingRetentions()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var receiptId = Guid.NewGuid();
+        var assets = Enumerable.Range(0, 6)
+            .Select(index => (Id: Guid.NewGuid(), Bytes: System.Text.Encoding.UTF8.GetBytes($"missing folder asset {index}")))
+            .ToArray();
+        await SeedHoldingReceiptAsync(database, receiptId, assets);
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox { FolderMissing = true };
+        var custody = HoldingCustody(scope.ServiceProvider, box);
+        await using var batch = custody.BeginDocumentBatch();
+
+        var results = await Task.WhenAll(assets.Select(async (asset, index) =>
+            await Assert.ThrowsAsync<HoldingFolderNotFoundException>(() => custody.RetainAsync(
+                HoldingRequest(receiptId, asset.Id, asset.Bytes, $"page-1-image-{index + 1}.jpg"),
+                CancellationToken.None))));
+
+        Assert.Equal(assets.Length, results.Length);
+        Assert.Equal(1, box.Requests.Count(request =>
+            request == $"GET /2.0/folders/{HoldingBox.HoldingFolderId}"));
+        Assert.Equal(0, box.UploadCount);
+    }
+
+    [Fact]
+    public async Task AMissingParentFolderIsNotClassifiedAsAMissingHoldingFolder()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var receiptId = Guid.NewGuid();
+        var asset = (Id: Guid.NewGuid(), Bytes: "holding bytes with a missing parent"u8.ToArray());
+        await SeedHoldingReceiptAsync(database, receiptId, asset);
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox { ParentFolderMissing = true };
+        var custody = HoldingCustody(scope.ServiceProvider, box);
+
         var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
             HoldingRequest(receiptId, asset.Id, asset.Bytes, "page-1-image-1.jpg"), CancellationToken.None));
 
         Assert.Equal(HttpStatusCode.NotFound, thrown.StatusCode);
-        var entry = Assert.Single(logger.Entries);
-        Assert.Equal(LogLevel.Error, entry.Level);
-        Assert.Null(entry.Exception);
-        Assert.DoesNotContain(thrown.Message, entry.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(thrown.Message, entry.Fields, StringComparison.Ordinal);
-        Assert.Contains(HoldingBox.HoldingFolderId, entry.Message, StringComparison.Ordinal);
-        Assert.Contains("HTTP status 404", entry.Message, StringComparison.Ordinal);
+        Assert.Contains($"GET /2.0/folders/{HoldingBox.ParentFolderId}", box.Requests);
         Assert.Equal(0, box.UploadCount);
+    }
+
+    [Theory]
+    [InlineData(false, HoldingFolderCheck.Present)]
+    [InlineData(true, HoldingFolderCheck.NotFound)]
+    public async Task ConfiguredHoldingFolderCheckIsReadOnlyAndReportsOnlyItsOwn404(
+        bool missing,
+        HoldingFolderCheck expected)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox { FolderMissing = missing };
+        var custody = HoldingCustody(scope.ServiceProvider, box);
+
+        var result = await custody.CheckConfiguredHoldingFolderAsync(CancellationToken.None);
+
+        Assert.Equal(expected, result);
+        Assert.Contains($"GET /2.0/folders/{HoldingBox.HoldingFolderId}", box.Requests);
+        Assert.DoesNotContain(box.Requests, request => request.StartsWith("POST ", StringComparison.Ordinal));
+        Assert.Equal(0, box.UploadCount);
+    }
+
+    [Fact]
+    public async Task ConfiguredHoldingFolderCheckTreatsAMissingParentAsInconclusive()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await using var scope = database.CreateAsyncScope();
+        var box = new HoldingBox { ParentFolderMissing = true };
+        var custody = HoldingCustody(scope.ServiceProvider, box);
+
+        Assert.Equal(
+            HoldingFolderCheck.Inconclusive,
+            await custody.CheckConfiguredHoldingFolderAsync(CancellationToken.None));
+        Assert.Contains($"GET /2.0/folders/{HoldingBox.ParentFolderId}", box.Requests);
+        Assert.DoesNotContain(box.Requests, request => request.StartsWith("POST ", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -430,10 +510,10 @@ public sealed class CaseArtifactCustodyRecoveryTests
         var logger = new DiagnosticLogCapture<EfCaseArtifactCustody> { Throws = true };
         var custody = HoldingCustody(scope.ServiceProvider, new HoldingBox { FolderMissing = true }, logger: logger);
 
-        var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
+        var thrown = await Assert.ThrowsAsync<HoldingFolderNotFoundException>(() => custody.RetainAsync(
             HoldingRequest(receiptId, asset.Id, asset.Bytes, "page-1-image-1.jpg"), CancellationToken.None));
 
-        Assert.Equal(HttpStatusCode.NotFound, thrown.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, Assert.IsType<HttpRequestException>(thrown.InnerException).StatusCode);
     }
 
     private static EfCaseArtifactCustody HoldingCustody(
@@ -3199,6 +3279,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
     {
         public const string RootId = "405543781910";
         public const string HoldingFolderId = "holding-folder";
+        public const string ParentFolderId = "holding-parent";
         private readonly Dictionary<string, (string Name, byte[] Bytes)> files = [];
         public int UploadCount { get; private set; }
         public List<string> Requests { get; } = [];
@@ -3218,6 +3299,9 @@ public sealed class CaseArtifactCustodyRecoveryTests
         /// <summary>Box answers 404 to the holding folder's identity check.</summary>
         public bool FolderMissing { get; set; }
 
+        /// <summary>Box answers 404 to the holding folder's parent identity check.</summary>
+        public bool ParentFolderMissing { get; set; }
+
         public async Task<HttpResponseMessage> HandleAsync(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -3235,6 +3319,25 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 return Json(new
                 {
                     id = HoldingFolderId,
+                    type = "folder",
+                    parent = new { id = ParentFolderMissing ? ParentFolderId : RootId },
+                    trashed_at = (string?)null
+                });
+            }
+
+            if (request.Method == HttpMethod.Get && path == $"/2.0/folders/{ParentFolderId}")
+            {
+                if (ParentFolderMissing)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NotFound)
+                    {
+                        Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                    };
+                }
+
+                return Json(new
+                {
+                    id = ParentFolderId,
                     type = "folder",
                     parent = new { id = RootId },
                     trashed_at = (string?)null

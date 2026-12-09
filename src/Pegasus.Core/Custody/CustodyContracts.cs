@@ -745,10 +745,36 @@ public sealed record CaseArtifactVersionRequest(
     ActionActor Actor, Guid CaseId, Guid OccurrenceId, string FileName, string MediaType,
     long ContentLength, string Sha256, Stream Content);
 
+/// <summary>
+/// Box definitively said that the configured holding folder does not exist.
+/// The hand-over remains uncertain and its durable custody state stays
+/// Unknown; this cause only lets intake stop spending retries on the same
+/// confirmed configuration fault.
+/// </summary>
+public sealed class HoldingFolderNotFoundException(Exception cause)
+    : Exception("Box confirmed that the configured holding folder does not exist.", cause)
+{
+    public const string FailureCode = "holding_folder_missing";
+}
+
+public enum HoldingFolderCheck
+{
+    Inconclusive = 0,
+    Present = 1,
+    NotFound = 2
+}
+
 public interface ICaseArtifactCustody
 {
     Task<CaseArtifactCustodyResult> RetainAsync(
         CaseArtifactCustodyRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Checks the currently configured holding folder without writing to it.
+    /// </summary>
+    Task<HoldingFolderCheck> CheckConfiguredHoldingFolderAsync(
+        CancellationToken cancellationToken) =>
+        Task.FromResult(HoldingFolderCheck.Inconclusive);
 
     /// <summary>
     /// Files <see cref="CaseArtifactVersionRequest.Content"/> as the next

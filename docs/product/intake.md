@@ -58,6 +58,10 @@ stay separate evidence. Repeated e-mail is [mailbox](mailbox.md)'s.
   finished. A transient failure stays retryable under the same evaluation,
   from 30 seconds out to two hours, and never allocates a second Case. A
   recorded unique Case match withholds a new allocation.
+- A confirmed 404 on the configured holding folder's own identity check
+  parks affected work without spending an attempt. The automatic recovery tick
+  resumes it only after a read-only proof finds the folder present; Box
+  outages keep their transient retry schedule ([documents](documents.md#retries)).
 - Staging is cleaned after completion; aged staging blobs follow
   [documents](documents.md).
 - Ordinary e-mail and upload work reaches its outcome within five seconds

@@ -98,6 +98,13 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         {
             return await proof.Value;
         }
+        catch (BoxContentClient.BoxFolderIdentityNotFoundException exception)
+            when (string.Equals(exception.FolderId, folderId, StringComparison.Ordinal))
+        {
+            // A definite negative is stable for this write batch and prevents
+            // every sibling retention from repeating the same folder GET.
+            throw;
+        }
         catch
         {
             proofs.TryRemove(KeyValuePair.Create(folderId, proof));

@@ -28,6 +28,27 @@ public sealed class ProcessIntake(
     IRetainedMailboxMessageStore? retainedMessages = null,
     PhotoCapture.IPhotoCaptureStore? photoCaptures = null)
 {
+    private readonly AsyncLocal<GroupedHoldingFolderSweep?> groupedHoldingFolderSweep = new();
+
+    internal IDisposable BeginGroupedHoldingFolderSweep()
+    {
+        var previous = groupedHoldingFolderSweep.Value;
+        groupedHoldingFolderSweep.Value = new();
+        return new GroupedHoldingFolderSweepScope(groupedHoldingFolderSweep, previous);
+    }
+
+    private sealed class GroupedHoldingFolderSweep
+    {
+        public HoldingFolderNotFoundException? MissingFolder { get; set; }
+    }
+
+    private sealed class GroupedHoldingFolderSweepScope(
+        AsyncLocal<GroupedHoldingFolderSweep?> sweep,
+        GroupedHoldingFolderSweep? previous) : IDisposable
+    {
+        public void Dispose() => sweep.Value = previous;
+    }
+
     public async Task<IntakeReceipt> ExecuteAsync(
         IntakeSource source,
         CancellationToken cancellationToken = default)
@@ -362,6 +383,12 @@ public sealed class ProcessIntake(
             .Where(asset => IsHoldingRetentionCandidate(asset, selectedPhotographIds))
             .ToArray();
 
+        if (candidates.Length != 0
+            && groupedHoldingFolderSweep.Value?.MissingFolder is { } knownMissingFolder)
+        {
+            throw knownMissingFolder;
+        }
+
         // One receipt's holding retention is one batch sharing one folder
         // proof, and up to four files are retained at once.
         RetainedIncomingArtifact[] retained;
@@ -380,6 +407,16 @@ public sealed class ProcessIntake(
             .ToHashSet();
         if (unconfirmedStates.Count != 0)
         {
+            if (retained.Select(item => item.HoldingFolderNotFound).FirstOrDefault(item => item is not null)
+                is { } missingFolder)
+            {
+                if (groupedHoldingFolderSweep.Value is { } sweep)
+                {
+                    sweep.MissingFolder = missingFolder;
+                }
+                throw missingFolder;
+            }
+
             // RetainIncomingArtifact has recorded the honest custody state.
             // Do not allow the queue to acknowledge this receipt as complete
             // while its durable files remain unavailable; its existing bounded

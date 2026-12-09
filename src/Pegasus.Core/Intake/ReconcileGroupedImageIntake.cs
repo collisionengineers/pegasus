@@ -45,6 +45,8 @@ public sealed class ReconcileGroupedImageIntake(
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
 
+        using var holdingFolderSweep = unidentifiedGroups.BeginHoldingFolderSweep();
+
         var receiptIds = await groupStore.ListPendingImageGroupReceiptsAsync(
             maximumItems,
             cancellationToken);

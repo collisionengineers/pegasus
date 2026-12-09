@@ -596,7 +596,13 @@ internal sealed partial class BoxContentClient(
     public async Task<ProvedFolder> ProveFolderAsync(string folderId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderId);
-        await EnsureDescendantAsync(folderId, cancellationToken);
+        await WalkToRootAsync(
+            folderId,
+            isFile: false,
+            captureItem: false,
+            provedAncestor: null,
+            cancellationToken: cancellationToken,
+            classifyInitialFolderIdentity404: true);
         return new ProvedFolder(folderId);
     }
 
@@ -2061,7 +2067,8 @@ internal sealed partial class BoxContentClient(
         bool isFile,
         bool captureItem,
         ProvedFolder? provedAncestor,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool classifyInitialFolderIdentity404 = false)
     {
         if (itemId.Equals(options.RootFolderId, StringComparison.Ordinal))
         {
@@ -2082,31 +2089,46 @@ internal sealed partial class BoxContentClient(
             {
                 var uri = new Uri(options.BaseUri,
                     $"{type}/{Uri.EscapeDataString(current)}?fields=id,name,type,etag,file_version,size,content_type,parent,trashed_at");
-                using var response = await SendAsync(HttpMethod.Get, uri, null, cancellationToken);
-                using var document = await ReadSuccessJsonAsync(response, cancellationToken);
-                if (IsTrashed(document.RootElement))
+                JsonDocument document;
+                try
                 {
-                    throw new UnauthorizedAccessException("A Box custody object is in trash.");
+                    using var response = await SendAsync(HttpMethod.Get, uri, null, cancellationToken);
+                    document = await ReadSuccessJsonAsync(response, cancellationToken);
                 }
-                if (depth == 0 && captureItem)
+                catch (HttpRequestException exception) when (
+                    classifyInitialFolderIdentity404
+                    && depth == 0
+                    && !isFile
+                    && exception.StatusCode == HttpStatusCode.NotFound)
                 {
-                    first = ParseItem(document.RootElement);
+                    throw new BoxFolderIdentityNotFoundException(itemId, exception);
                 }
-                if (!document.RootElement.TryGetProperty("parent", out var parent)
-                    || parent.ValueKind == JsonValueKind.Null)
+                using (document)
                 {
-                    break;
+                    if (IsTrashed(document.RootElement))
+                    {
+                        throw new UnauthorizedAccessException("A Box custody object is in trash.");
+                    }
+                    if (depth == 0 && captureItem)
+                    {
+                        first = ParseItem(document.RootElement);
+                    }
+                    if (!document.RootElement.TryGetProperty("parent", out var parent)
+                        || parent.ValueKind == JsonValueKind.Null)
+                    {
+                        break;
+                    }
+                    current = ReadString(parent, "id")
+                        ?? throw new InvalidDataException("Box omitted a parent identity.");
+                    if (current.Equals(options.RootFolderId, StringComparison.Ordinal)
+                        || (provedAncestor is not null
+                            && current.Equals(provedAncestor.Id, StringComparison.Ordinal)))
+                    {
+                        return first;
+                    }
+                    walked.Add(current);
+                    type = "folders";
                 }
-                current = ReadString(parent, "id")
-                    ?? throw new InvalidDataException("Box omitted a parent identity.");
-                if (current.Equals(options.RootFolderId, StringComparison.Ordinal)
-                    || (provedAncestor is not null
-                        && current.Equals(provedAncestor.Id, StringComparison.Ordinal)))
-                {
-                    return first;
-                }
-                walked.Add(current);
-                type = "folders";
             }
             throw new UnauthorizedAccessException("The Box object is outside the approved custody root.");
         }
@@ -2193,6 +2215,14 @@ internal sealed partial class BoxContentClient(
         }
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+    }
+
+    internal sealed class BoxFolderIdentityNotFoundException(
+        string folderId,
+        HttpRequestException cause)
+        : HttpRequestException(cause.Message, cause, cause.StatusCode)
+    {
+        public string FolderId { get; } = folderId;
     }
 
     private static async Task<string?> ReadBoxErrorCodeAsync(

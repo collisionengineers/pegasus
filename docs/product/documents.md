@@ -376,6 +376,12 @@ allocation, and material a member of staff links later.
 - Each intake asset records the folder its confirmed copy is in (holding, the
   Case folder or the Vehicle images folder), and reads expect that folder.
   Unknown or pending holding custody is unfinished work, not success.
+- “Once Box confirms the folder does not exist, the affected uploads stop and
+  wait for someone to repair the setting, instead of retrying until they
+  fail.” A confirmed 404 on the configured holding folder's own identity
+  check parks queued work without spending an attempt. Automatic work resumes
+  after a read-only proof confirms the configured folder is present; an
+  inconclusive proof leaves it parked. The check does not write to Box.
 - An orphaned or unmatched staging blob is deleted 24 hours after it was
   first seen, unless it is the only copy of a completed item's source.
 - Re-evaluation reads retained bytes after checking their hash and length.
@@ -494,6 +500,7 @@ is the answer at once.
 | Any later Case filing (uploads, generated documents, follow-up and Glass's or valuation files) | No resend within the call. The version stays pending and reconciliation offers it again after 1, 2, 4 and 8 minutes, then every 10 minutes, after a failed filing and after finding its Case with no Box folder yet alike (one history row for each attempt). A newly recorded version is left to its own request for two minutes first. |
 | A series upload Box answers 412 (another version arrived) | The file is read again and the upload retried once; a second 412 leaves the version pending ([Regenerated documents](#regenerated-documents)). |
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
+| Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
 | Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. |
 | A failed initial custody or Audit folder | Never automatic; only the Automation Actor's `retry_custody`. |
 

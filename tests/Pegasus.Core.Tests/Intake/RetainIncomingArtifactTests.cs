@@ -349,6 +349,24 @@ public sealed class RetainIncomingArtifactTests
     }
 
     [Fact]
+    public async Task AConfirmedMissingHoldingFolderIsCallMetadataAlongsideDurableUnknown()
+    {
+        var original = new HttpRequestException("synthetic Box 404", null, HttpStatusCode.NotFound);
+        var cause = new HoldingFolderNotFoundException(original);
+        var store = new RecordingStore();
+        var occurrence = StagedHolding(store);
+        var command = new RetainIncomingArtifact(new ThrowingCustody(cause), store);
+
+        var retained = await command.ExecuteAsync(StaffActor(), occurrence, new MemoryStream([1]));
+
+        Assert.Equal(IncomingArtifactCustodyState.Unknown, retained.State);
+        Assert.Same(cause, retained.HoldingFolderNotFound);
+        var stored = Assert.Single(store.Recorded);
+        Assert.Equal(IncomingArtifactCustodyState.Unknown, stored.State);
+        Assert.Null(stored.HoldingFolderNotFound);
+    }
+
+    [Fact]
     public async Task AThrowingHandOverLogLeavesTheStoredUnknownResultIntact()
     {
         var store = new RecordingStore();

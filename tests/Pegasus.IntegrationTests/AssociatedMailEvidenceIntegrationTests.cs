@@ -752,12 +752,12 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     /// <summary>
-    /// An actual failed holding hand-over leaves the receipt's retry and
-    /// staged bytes intact. The retained-mail MCP link commits while its
-    /// queue wake fails; the durable dispatcher then files the material once.
+    /// A confirmed missing holding folder parks the receipt and keeps its
+    /// staged bytes intact. The retained-mail MCP link un-parks it even when
+    /// its queue wake fails; the durable dispatcher then files the material once.
     /// </summary>
     [Fact]
-    public async Task MailLinkAfterFailedHoldIsDispatchedAndFilesTheCaseOnce()
+    public async Task MailLinkAfterMissingHoldingFolderPauseIsDispatchedAndFilesTheCaseOnce()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
@@ -773,7 +773,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         await DispatchAsync(services, received.StagedReceiptId);
         await using (var failedScope = services.CreateAsyncScope())
         {
-            var failed = new FailFirstHoldingHandover(
+            var failed = new MissingHoldingFolderHandover(
                 failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
             var processor = CreateProcessorWithCustody(failedScope.ServiceProvider, failed);
             Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled,
@@ -785,7 +785,14 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             Assert.Null(await evidenceScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>()
                 .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
         }
-        Assert.Equal("retry_scheduled", (await WorkAsync(factory, received.StagedReceiptId)).State);
+        var parked = await WorkAsync(factory, received.StagedReceiptId);
+        Assert.Equal("retry_scheduled", parked.State);
+        Assert.Equal(HoldingFolderNotFoundException.FailureCode, parked.FailureCode);
+        Assert.Equal(0, parked.AttemptCount);
+        var parkedStatus = await services.GetRequiredService<IQueuedIntakeStatusQueries>()
+            .GetAsync(received.StagedReceiptId, CancellationToken.None);
+        Assert.NotNull(parkedStatus);
+        Assert.Null(parkedStatus.RetryDueAtUtc);
 
         var receiptId = await WorkReceiptAsync(factory, received.StagedReceiptId)
             ?? throw new InvalidOperationException("The failed-hold fixture did not retain its receipt.");
@@ -825,13 +832,58 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         await AssertSingleOccurrenceSetAsync(factory, caseId);
     }
 
+    [Fact]
+    public async Task ReevaluationOfParkedWorkWithANewCaseDestinationFilesTheCase()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var caseId = await SeedCaseAsync(factory);
+        var source = ManualUploadSource(FollowUp(), $"reevaluate-parked-case:{Guid.NewGuid():N}");
+        var received = await ReceiveIntakeAsync(services, source, $"reevaluate-parked-case:{Guid.NewGuid():N}");
+        await DispatchAsync(services, received.StagedReceiptId);
+        await using (var firstScope = services.CreateAsyncScope())
+        {
+            var missing = new MissingHoldingFolderHandover(
+                firstScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
+            Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled,
+                await CreateProcessorWithCustody(firstScope.ServiceProvider, missing)
+                    .ExecuteAsync(received.StagedReceiptId));
+        }
+
+        var receiptId = await WorkReceiptAsync(factory, received.StagedReceiptId)
+            ?? throw new InvalidOperationException("The parked work did not retain its receipt.");
+        await LinkAsync(services, receiptId, caseId);
+        var receiptVersion = await ReceiptVersionAsync(services, receiptId);
+        await using (var reevaluationRequestScope = services.CreateAsyncScope())
+        {
+            await reevaluationRequestScope.ServiceProvider.GetRequiredService<IReevaluateIntake>().ExecuteAsync(new(
+                receiptId,
+                receiptVersion,
+                ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]),
+                $"reevaluate-parked-case:{Guid.NewGuid():N}",
+                "Re-evaluate the linked source under the current policy."),
+                CancellationToken.None);
+        }
+
+        await DispatchAsync(services, received.StagedReceiptId);
+        await using (var reevaluationScope = services.CreateAsyncScope())
+        {
+            Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
+                await IntakeWebDriver.CreateProcessor(reevaluationScope.ServiceProvider)
+                    .ExecuteAsync(received.StagedReceiptId));
+        }
+
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+        Assert.Equal("completed", (await WorkAsync(factory, received.StagedReceiptId)).State);
+    }
+
     /// <summary>
-    /// The worker holds the SQL work lease while paused inside a real failed
-    /// holding hand-over. A separate request scope links the receipt before
-    /// settlement; settlement observes that link and commits the prompt retry.
+    /// The Worker holds the SQL work lease during a missing-folder hand-over.
+    /// A separate request scope links the receipt before settlement; settlement
+    /// observes the link and makes the Case-filing work due instead of parking it.
     /// </summary>
     [Fact]
-    public async Task LinkCommittedDuringFailedHoldIsDurablyDueAtSettlement()
+    public async Task LinkCommittedDuringMissingFolderHoldIsDurablyDueAtSettlement()
     {
         using var factory = new IntakeWebApplicationFactory();
         var services = factory.Services;
@@ -841,7 +893,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Task<QueuedIntakeProcessingOutcome> processing;
         await using (var workerScope = services.CreateAsyncScope())
         {
-            var holding = new BlockingFailedHoldingHandover(
+            var holding = new BlockingMissingHoldingFolderHandover(
                 workerScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
             var worker = CreateProcessorWithCustody(workerScope.ServiceProvider, holding);
             processing = worker.ExecuteAsync(received.StagedReceiptId);
@@ -861,6 +913,9 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                 Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, await processing);
                 Assert.Equal(services.GetRequiredService<TimeProvider>().GetUtcNow(),
                     await DueAsync(factory, received.StagedReceiptId));
+                var linkedWork = await WorkAsync(factory, received.StagedReceiptId);
+                Assert.Null(linkedWork.FailureCode);
+                Assert.Equal(0, linkedWork.AttemptCount);
                 Assert.Equal(1, await DispatchDueAsync(services));
                 await using var retryScope = services.CreateAsyncScope();
                 Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
@@ -1662,6 +1717,18 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         public IAsyncDisposable BeginDocumentBatch() => inner.BeginDocumentBatch();
     }
 
+    private sealed class MissingHoldingFolderHandover(ICaseArtifactCustody inner) : ICaseArtifactCustody
+    {
+        public Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request,
+            CancellationToken cancellationToken) =>
+            request.CaseId is null
+                ? Task.FromException<CaseArtifactCustodyResult>(MissingHoldingFolderException())
+                : inner.RetainAsync(request, cancellationToken);
+
+        public IAsyncDisposable BeginDocumentBatch() => inner.BeginDocumentBatch();
+    }
+
     private sealed class BlockingFailedHoldingHandover(ICaseArtifactCustody inner) : ICaseArtifactCustody
     {
         private int entered;
@@ -1682,6 +1749,31 @@ public sealed class AssociatedMailEvidenceIntegrationTests
 
         public IAsyncDisposable BeginDocumentBatch() => inner.BeginDocumentBatch();
     }
+
+    private sealed class BlockingMissingHoldingFolderHandover(ICaseArtifactCustody inner) : ICaseArtifactCustody
+    {
+        private int entered;
+        public TaskCompletionSource HoldEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request,
+            CancellationToken cancellationToken)
+        {
+            if (request.CaseId is null && Interlocked.Exchange(ref entered, 1) == 0)
+            {
+                HoldEntered.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+                throw MissingHoldingFolderException();
+            }
+            return await inner.RetainAsync(request, cancellationToken);
+        }
+
+        public IAsyncDisposable BeginDocumentBatch() => inner.BeginDocumentBatch();
+    }
+
+    private static HoldingFolderNotFoundException MissingHoldingFolderException() => new(
+        new HttpRequestException("Synthetic Box 404.", null, HttpStatusCode.NotFound));
 
     private sealed class BlockingFailurePromotionStore(Guid blockedCaseId) : IAutomaticCaseEvidencePromotionStore
     {

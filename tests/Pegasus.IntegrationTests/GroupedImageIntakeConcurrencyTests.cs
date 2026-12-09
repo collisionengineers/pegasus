@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -1065,14 +1066,13 @@ public sealed class GroupedImageIntakeConcurrencyTests
         _ = await DrainFirstMemberReceiptAsync(factory, groupId);
         await BackDateGroupPastTheWindowAsync(factory, groupId);
 
-        // Pass 1: Box holding fails on the first file -> must NOT publish an Open U-item.
-        var boxFailureGate = new SharedCounter();
+        // Pass 1: Box confirms the folder is missing -> must NOT publish an Open U-item.
         await using (var pass1Scope = factory.Services.CreateAsyncScope())
         {
-            var failOnceHolding = new FailFirstHoldingCustody(
+            var missingHolding = new MissingFolderCustody(
                 pass1Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
-                boxFailureGate);
-            var processIntake = CreateProcessIntakeWithHolding(pass1Scope.ServiceProvider, failOnceHolding);
+                missing: true);
+            var processIntake = CreateProcessIntakeWithHolding(pass1Scope.ServiceProvider, missingHolding);
             var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(pass1Scope.ServiceProvider, processIntake);
             var registerGroup = new RegisterUnidentifiedSubmissionGroup(
                 processIntake,
@@ -1087,6 +1087,8 @@ public sealed class GroupedImageIntakeConcurrencyTests
             var pass1 = await sweep.ExecuteAsync(10);
             Assert.Equal(0, pass1.Escaped);
             Assert.Equal(1, pass1.Failures);
+            Assert.True(missingHolding.HoldingCalls > 0);
+            Assert.Equal(0, missingHolding.ForwardedHoldingCalls);
         }
 
         await using (var midScope = factory.Services.CreateAsyncScope())
@@ -1097,9 +1099,9 @@ public sealed class GroupedImageIntakeConcurrencyTests
         // Pass 2: ordinary next sweep with Box recovered -> confirms holding and publishes one U-item.
         await using (var pass2Scope = factory.Services.CreateAsyncScope())
         {
-            var recoveredHolding = new FailFirstHoldingCustody(
+            var recoveredHolding = new MissingFolderCustody(
                 pass2Scope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>(),
-                boxFailureGate);
+                missing: false);
             var processIntake = CreateProcessIntakeWithHolding(pass2Scope.ServiceProvider, recoveredHolding);
             var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(pass2Scope.ServiceProvider, processIntake);
             var registerGroup = new RegisterUnidentifiedSubmissionGroup(
@@ -2003,21 +2005,36 @@ public sealed class GroupedImageIntakeConcurrencyTests
         public bool TryTakeFirst() => Interlocked.Exchange(ref count, 1) == 0;
     }
 
-    private sealed class FailFirstHoldingCustody(
+    private sealed class MissingFolderCustody(
         ICaseArtifactCustody inner,
-        SharedCounter gate) : ICaseArtifactCustody
+        bool missing) : ICaseArtifactCustody
     {
+        private int holdingCalls;
+        private int forwardedHoldingCalls;
+
+        public int HoldingCalls => Volatile.Read(ref holdingCalls);
+        public int ForwardedHoldingCalls => Volatile.Read(ref forwardedHoldingCalls);
+
         public Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request,
             CancellationToken cancellationToken)
         {
-            if (request.CaseId is null && gate.TryTakeFirst())
+            if (request.CaseId is null)
             {
-                throw new IOException("Synthetic Box holding interruption.");
+                Interlocked.Increment(ref holdingCalls);
+                if (missing)
+                {
+                    return Task.FromException<CaseArtifactCustodyResult>(new HoldingFolderNotFoundException(
+                        new HttpRequestException("Synthetic Box 404.", null, HttpStatusCode.NotFound)));
+                }
+
+                Interlocked.Increment(ref forwardedHoldingCalls);
             }
 
             return inner.RetainAsync(request, cancellationToken);
         }
+
+        public IAsyncDisposable BeginDocumentBatch() => inner.BeginDocumentBatch();
     }
 
     private sealed class DeferFirstRegisterImageIntake(

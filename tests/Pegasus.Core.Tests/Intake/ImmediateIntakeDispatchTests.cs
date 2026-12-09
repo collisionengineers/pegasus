@@ -1,3 +1,5 @@
+using System.Reflection;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Intake;
 
 namespace Pegasus.Core.Tests.Intake;
@@ -26,6 +28,63 @@ public sealed class ImmediateIntakeDispatchTests
         Assert.Equal([store.WorkItemId], store.MarkedWorkItemIds);
         Assert.Equal(["claim", "enqueue", "mark"], events);
         Assert.Empty(store.Released);
+    }
+
+    [Theory]
+    [InlineData(HoldingFolderCheck.Present, 1)]
+    [InlineData(HoldingFolderCheck.NotFound, 0)]
+    [InlineData(HoldingFolderCheck.Inconclusive, 0)]
+    public async Task RecoveryProvesOnlyWhenWaitsExistAndResumesOnlyWhenPresent(
+        HoldingFolderCheck proof,
+        int expectedResumes)
+    {
+        var events = new List<string>();
+        var store = new RecordingStore(Guid.NewGuid(), events, allowScan: true)
+        {
+            HasHoldingFolderWaits = true
+        };
+        var custody = DispatchProxy.Create<ICaseArtifactCustody, CustodyCheckProxy>();
+        var check = (CustodyCheckProxy)(object)custody;
+        check.Check = cancellationToken =>
+        {
+            events.Add("proof");
+            return Task.FromResult(proof);
+        };
+        var dispatcher = new DispatchPendingIntakeWork(
+            store,
+            new RecordingQueue(events),
+            new FixedTimeProvider(FixedUtcNow),
+            () => custody);
+
+        await dispatcher.ExecuteAsync(7);
+
+        Assert.Equal(expectedResumes, store.ResumeCalls);
+        Assert.Equal(
+            proof == HoldingFolderCheck.Present
+                ? new[] { "has-waits", "proof", "resume", "scan" }
+                : new[] { "has-waits", "proof", "scan" },
+            events);
+        if (expectedResumes != 0)
+        {
+            Assert.Equal((7, FixedUtcNow), store.ResumedWith);
+        }
+    }
+
+    [Fact]
+    public async Task RecoveryDoesNotResolveCustodyWhenThereAreNoMarkedRows()
+    {
+        var events = new List<string>();
+        var store = new RecordingStore(Guid.NewGuid(), events, allowScan: true);
+        var dispatcher = new DispatchPendingIntakeWork(
+            store,
+            new RecordingQueue(events),
+            new FixedTimeProvider(FixedUtcNow),
+            () => throw new InvalidOperationException("Custody should remain lazy."));
+
+        await dispatcher.ExecuteAsync(7);
+
+        Assert.Equal(new[] { "has-waits", "scan" }, events);
+        Assert.Equal(0, store.ResumeCalls);
     }
 
     [Fact]
@@ -328,7 +387,8 @@ public sealed class ImmediateIntakeDispatchTests
         Guid receiptId,
         List<string> events,
         Exception? releaseFailure = null,
-        Exception? receiveFailure = null) : IIntakeWorkStore
+        Exception? receiveFailure = null,
+        bool allowScan = false) : IIntakeWorkStore
     {
         private readonly Dictionary<string, IntakeStagedReceipt> receiptsBySourceIdentity = [];
         public Guid WorkItemId { get; } = Guid.NewGuid();
@@ -336,12 +396,37 @@ public sealed class ImmediateIntakeDispatchTests
         public List<Guid> MarkedWorkItemIds { get; } = [];
         public List<Guid> ReceivedReceiptIds { get; } = [];
         public List<(Guid WorkItemId, string LeaseToken, DateTimeOffset DueAtUtc)> Released { get; } = [];
+        public bool HasHoldingFolderWaits { get; init; }
+        public int ResumeCalls { get; private set; }
+        public (int MaximumItems, DateTimeOffset NowUtc)? ResumedWith { get; private set; }
 
         public Task<IntakeWorkItem?> ClaimDispatchAsync(
             DateTimeOffset nowUtc,
             TimeSpan leaseDuration,
-            CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("The committed path must not scan the outbox.");
+            CancellationToken cancellationToken)
+        {
+            events.Add("scan");
+            return allowScan
+                ? Task.FromResult<IntakeWorkItem?>(null)
+                : throw new InvalidOperationException("The committed path must not scan the outbox.");
+        }
+
+        public Task<bool> HasHoldingFolderWaitsAsync(CancellationToken cancellationToken)
+        {
+            events.Add("has-waits");
+            return Task.FromResult(HasHoldingFolderWaits);
+        }
+
+        public Task<int> ResumeHoldingFolderWaitsAsync(
+            int maximumItems,
+            DateTimeOffset nowUtc,
+            CancellationToken cancellationToken)
+        {
+            events.Add("resume");
+            ResumeCalls++;
+            ResumedWith = (maximumItems, nowUtc);
+            return Task.FromResult(1);
+        }
 
         public Task<IntakeWorkItem?> ClaimDispatchAsync(
             Guid stagedReceiptId,
@@ -413,6 +498,22 @@ public sealed class ImmediateIntakeDispatchTests
         public Task MarkPoisonedAsync(Guid stagedReceiptId, DateTimeOffset failedAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<int> RecoverInterruptedWorkAsync(DateTimeOffset nowUtc, DateTimeOffset staleDispatchedBeforeUtc, int maximumItems, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<Guid?> FindStagedReceiptIdForReceiptAsync(Guid intakeReceiptId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    public class CustodyCheckProxy : DispatchProxy
+    {
+        public Func<CancellationToken, Task<HoldingFolderCheck>> Check { get; set; } =
+            _ => Task.FromResult(HoldingFolderCheck.Inconclusive);
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(ICaseArtifactCustody.CheckConfiguredHoldingFolderAsync))
+            {
+                return Check((CancellationToken)args![0]!);
+            }
+
+            throw new NotSupportedException(targetMethod?.Name);
+        }
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
