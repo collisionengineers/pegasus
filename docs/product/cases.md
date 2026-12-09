@@ -367,12 +367,6 @@ issuing Engineer is not automatically the signatory
 
 ## Urgent Cases
 
-> “Any signed-in member of staff marks a Case urgent or clears it, the same
-> as Case alerts today. Each act goes into the Case's history with who and when.”
->
-> “The mark stays until staff clear it or the Case's report is sent, whichever
-> comes first. A later re-opening does not bring it back.”
-
 Any signed-in member of staff can mark a Case urgent or clear the mark, as
 with Case alerts. Each change is recorded in Case history with who and when.
 The mark stays until staff clear it or the current work's report is sent,

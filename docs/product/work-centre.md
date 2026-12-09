@@ -261,14 +261,6 @@ owner, before paging, and travels with every address on the page. **Clear
 filters** appears when a chip or term is on. A filter that matches nothing
 keeps the toolbar and says "No work matches these filters."
 
-> “Urgent Cases show a clear marker on the Case list, the Work Centre rows and
-> the Case page, and the Case list gets an 'Urgent' filter. Nothing is
-> re-ordered, so due dates still decide the order.”
->
-> “Built with the existing marker and banner styles (no new visual language)
-> and put on the test instance; I send you screenshots and you ask for changes
-> there. The production release is held anyway.”
-
 **The ledger** has the columns Next action (with the kind beneath),
 Record / detail (the reference links to the Case or the Unidentified item;
 an AI draft on the Unidentified queue has none), Owner, Due, Received, the
