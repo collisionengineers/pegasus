@@ -1217,6 +1217,8 @@ public sealed partial class EfCaseWorkflowStore(
         MarkReportSentRequest request,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var operationKey = request.OperationKey.Trim();
         if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
@@ -1241,9 +1243,9 @@ public sealed partial class EfCaseWorkflowStore(
         var outcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
             replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
             ?? throw new InvalidDataException("The report-sent event has no outcome.");
-        var replayRequest = request.GenerationId == Guid.Empty
+        var replayRequest = (request.GenerationId == Guid.Empty
             ? request with { GenerationId = outcome.GenerationId }
-            : request;
+            : request) with { EditLeaseToken = string.Empty };
         var replayHash = Hash(
             $"{replayRequest.GetType().FullName}|{JsonSerializer.Serialize(replayRequest, replayRequest.GetType())}|");
         if (!HashesMatch(replay.RequestHash, replayHash))
@@ -2139,7 +2141,11 @@ public sealed partial class EfCaseWorkflowStore(
             request.CaseId,
             cancellationToken);
         var operationKey = request.OperationKey.Trim();
-        var hash = Hash($"{request.GetType().FullName}|{JsonSerializer.Serialize(request, request.GetType())}|{discriminator}");
+        var hashRequest = request is MarkReportSentRequest markRequest
+            ? markRequest with { EditLeaseToken = string.Empty }
+            : request;
+        var hash = Hash(
+            $"{hashRequest.GetType().FullName}|{JsonSerializer.Serialize(hashRequest, hashRequest.GetType())}|{discriminator}");
         if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
                 item => item.CaseId == request.CaseId
                     && item.OperationKey == operationKey,

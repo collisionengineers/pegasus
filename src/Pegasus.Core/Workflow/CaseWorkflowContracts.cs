@@ -998,7 +998,11 @@ public sealed class MarkReportSent(
         MarkReportSentRequest request,
         CancellationToken cancellationToken)
     {
-        ValidateRequest(request, requireGeneration: false);
+        ArgumentNullException.ThrowIfNull(request);
+        var validationRequest = string.IsNullOrWhiteSpace(request.EditLeaseToken)
+            ? request with { EditLeaseToken = new string('0', CaseEditAuthority.LeaseTokenLength) }
+            : request;
+        ValidateRequest(validationRequest, requireGeneration: false);
         if (request.GenerationId == Guid.Empty)
         {
             return _store.FindMarkReportSentReplayAsync(request, cancellationToken);

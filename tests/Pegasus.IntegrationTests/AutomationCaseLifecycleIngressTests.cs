@@ -613,13 +613,18 @@ public sealed class AutomationCaseLifecycleIngressTests
             Assert.Contains("A From mailbox is required.", await ReadErrorTextAsync(missingMailbox), StringComparison.Ordinal);
         }
         Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+        await using (var refusalScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await refusalScope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            Assert.False(await db.CaseEditLeaseOperations.AnyAsync(item =>
+                item.CaseId == caseId && item.OperationKey == "mcp:mark-report-missing-mailbox:lease"));
+        }
 
-        var edit = await BeginEditAsync(client, token, caseId, version, rpcId: 71);
         using var marked = await PostMcpAsync(client, token, ToolCallPayload(72, "pegasus_report_action", new
         {
             caseId,
-            expectedVersion = edit.CaseVersion,
-            editLeaseToken = edit.LeaseToken,
+            expectedVersion = version,
             operationKey = "mcp:mark-report-no-generation",
             action = "mark_report_sent",
             work = "current",
@@ -641,12 +646,12 @@ public sealed class AutomationCaseLifecycleIngressTests
         }
 
         var laterGenerationId = await SeedConfirmedAssessmentReportAsync(mcpFactory, caseId, documentOrdinal: 2);
+        await SupersedeReportGenerationAsync(mcpFactory, generationId, laterGenerationId);
         Assert.NotEqual(generationId, laterGenerationId);
         using var replay = await PostMcpAsync(client, token, ToolCallPayload(73, "pegasus_report_action", new
         {
             caseId,
-            expectedVersion = edit.CaseVersion,
-            editLeaseToken = edit.LeaseToken,
+            expectedVersion = version,
             operationKey = "mcp:mark-report-no-generation",
             action = "mark_report_sent",
             work = "current",
@@ -658,8 +663,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         using (var changedGeneration = await PostMcpAsync(client, token, ToolCallPayload(74, "pegasus_report_action", new
         {
             caseId,
-            expectedVersion = edit.CaseVersion,
-            editLeaseToken = edit.LeaseToken,
+            expectedVersion = version,
             operationKey = "mcp:mark-report-no-generation",
             action = "mark_report_sent",
             work = "current",
@@ -685,8 +689,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         using (var crossVerb = await PostMcpAsync(client, token, ToolCallPayload(75, "pegasus_report_action", new
         {
             caseId,
-            expectedVersion = edit.CaseVersion,
-            editLeaseToken = edit.LeaseToken,
+            expectedVersion = version,
             operationKey = crossVerbKey,
             action = "mark_report_sent",
             work = "current",
@@ -1872,6 +1875,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         var versionId = Guid.NewGuid();
         var generationId = Guid.NewGuid();
         var sha256 = new string('a', 64);
+        var snapshotIdentity = $"mcp-mark-report:{generationId:N}";
         db.AddRange(
             new CaseDocumentEntity
             {
@@ -1902,8 +1906,8 @@ public sealed class AutomationCaseLifecycleIngressTests
                 CaseId = caseId,
                 WorkId = caseId,
                 CaseVersion = 1,
-                SnapshotHash = new string('b', 64),
-                SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, $"mcp-mark-report:{generationId:N}"),
+                SnapshotHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(snapshotIdentity))),
+                SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, snapshotIdentity),
                 TemplateVersion = "assessment-report/v1",
                 RendererVersion = "renderer/v1",
                 State = nameof(Pegasus.Core.Reports.CaseReportGenerationState.Confirmed),
@@ -1922,6 +1926,19 @@ public sealed class AutomationCaseLifecycleIngressTests
             });
         await db.SaveChangesAsync();
         return generationId;
+    }
+
+    private static async Task SupersedeReportGenerationAsync(
+        WebApplicationFactory<Program> factory,
+        Guid generationId,
+        Guid successorId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var previous = await db.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId);
+        previous.SupersededById = successorId;
+        await db.SaveChangesAsync();
     }
 
     /// <summary>A staff send of the generation, in <paramref name="state"/>.</summary>

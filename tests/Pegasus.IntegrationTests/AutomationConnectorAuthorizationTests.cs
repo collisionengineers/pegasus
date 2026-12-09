@@ -76,7 +76,7 @@ public sealed class AutomationConnectorAuthorizationTests
         {
             caseId,
             expectedVersion = version,
-            operationKey = "connector:mark-report-sent",
+            operationKey = "mcp:connector-mark-report-sent",
             action = "mark_report_sent",
             work = "current",
             generationId,
@@ -211,6 +211,7 @@ public sealed class AutomationConnectorAuthorizationTests
         var versionId = Guid.NewGuid();
         var generationId = Guid.NewGuid();
         var sha256 = new string('a', 64);
+        var snapshotIdentity = $"connector-mark-report:{generationId:N}";
         db.AddRange(
             new CaseDocumentEntity
             {
@@ -241,8 +242,8 @@ public sealed class AutomationConnectorAuthorizationTests
                 CaseId = caseId,
                 WorkId = caseId,
                 CaseVersion = 1,
-                SnapshotHash = new string('b', 64),
-                SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, $"connector-mark-report:{generationId:N}"),
+                SnapshotHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(snapshotIdentity))),
+                SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, snapshotIdentity),
                 TemplateVersion = "assessment-report/v1",
                 RendererVersion = "renderer/v1",
                 State = nameof(CaseReportGenerationState.Confirmed),

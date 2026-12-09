@@ -534,6 +534,35 @@ internal sealed class ReportMcpTools(
         async Task<CaseWorkflowRecord> LinkAsync(LinkReportEvidenceRequest request) =>
             (await linkEvidence.ExecuteAsync(request, cancellationToken)).Workflow;
 
+        if (verb == "mark_report_sent")
+        {
+            var replay = await markReportSent.FindReplayAsync(
+                new MarkReportSentRequest(
+                    caseId,
+                    expectedVersion,
+                    actor,
+                    key,
+                    string.Empty,
+                    editLeaseToken ?? string.Empty,
+                    selector,
+                    generationId ?? Guid.Empty,
+                    markChannel!.Value,
+                    fromMailboxId,
+                    evidenceId),
+                cancellationToken);
+            if (replay is not null)
+            {
+                markedGeneration = await reportGenerations.GetAsync(
+                    actor, caseId, replay.GenerationId, cancellationToken)
+                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
+                return new ActOutcome("Recorded", markedGeneration, [], null, null);
+            }
+
+            markedGeneration ??= await reportGenerations.GetCurrentAsync(
+                actor, caseId, selector, cancellationToken)
+                ?? throw new McpException("Generate and confirm the report before marking it sent.");
+        }
+
         await leases.RunCaseAsync(
             caseId,
             expectedVersion,
@@ -557,35 +586,6 @@ internal sealed class ReportMcpTools(
 
         async Task<CaseWorkflowRecord> MarkAsync(string token)
         {
-            if (markedGeneration is null)
-            {
-                var replay = await markReportSent.FindReplayAsync(
-                    new MarkReportSentRequest(
-                        caseId,
-                        expectedVersion,
-                        actor,
-                        key,
-                        string.Empty,
-                        token,
-                        selector,
-                        Guid.Empty,
-                        markChannel!.Value,
-                        fromMailboxId,
-                        evidenceId),
-                    cancellationToken);
-                if (replay is not null)
-                {
-                    markedGeneration = await reportGenerations.GetAsync(
-                        actor, caseId, replay.GenerationId, cancellationToken)
-                        ?? throw new McpException("Generate and confirm the report before marking it sent.");
-                    return replay.Workflow;
-                }
-
-                markedGeneration = await reportGenerations.GetCurrentAsync(
-                    actor, caseId, selector, cancellationToken)
-                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
-            }
-
             return (await markReportSent.ExecuteAsync(
                 new MarkReportSentRequest(
                     caseId,

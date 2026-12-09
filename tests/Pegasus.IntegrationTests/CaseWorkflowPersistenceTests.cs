@@ -912,6 +912,64 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
+    public async Task WorkerLinksEvidenceFirstDiscoveredAtUndoAsAnOrdinarySend()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, staff, "start-after-mark-undo", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, staff, "claim-after-mark-undo"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var now = harness.TimeProvider.GetUtcNow();
+        var sender = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        const string suffix = "after-mark-undo";
+        var (generationId, sendOperationId) = await SeedReportSendAsync(
+            harness, sender, $"immutable-item-{suffix}", AfterSendTasks);
+        var evidence = await RetainReportEvidenceAsync(
+            harness, suffix, now.AddMinutes(-2), now.AddMinutes(-1));
+        var markId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var engineerId = await context.CaseWorkflows.Where(item => item.CaseId == harness.CaseId)
+                .Select(item => item.AssignedEngineerId).SingleAsync();
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = markId,
+                WorkId = harness.CaseId,
+                GenerationId = generationId,
+                Channel = nameof(ReportSendChannel.WhatsApp),
+                MarkedAtUtc = now.AddMinutes(-2),
+                UndoneAtUtc = now.AddMinutes(-1),
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = staff.SubjectId,
+                CreditedEngineerId = engineerId!.Value
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var linked = await new AutoLinkReportEvidence(harness.Store).ExecuteAsync(
+            new AutoLinkReportEvidenceRequest(
+                harness.CaseId,
+                evidence.EvidenceId,
+                ActionActor.SystemWorker("approved-sent-notification"),
+                "report-auto-link:after-mark-undo",
+                "Exact-one approved-mailbox Case match",
+                generationId,
+                SendOperationId: sendOperationId),
+            default);
+
+        Assert.Equal(AutoLinkReportEvidenceDisposition.Linked, linked.Disposition);
+        Assert.Equal(AfterSendTasks, linked.TasksCreated.Select(task => task.Description).ToArray());
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.Null(await after.CaseDeclaredReportSends.Where(item => item.Id == markId)
+            .Select(item => item.ReplacementEvidenceId).SingleAsync());
+        Assert.Equal(harness.CaseId, await after.CaseReportSentEvidence.Where(item => item.Id == evidence.EvidenceId)
+            .Select(item => item.CaseId).SingleAsync());
+    }
+
+    [Fact]
     public async Task StaffLinkUsesTheExactMailboxSendForAfterSendTasksWhenItemIdsRepeat()
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
