@@ -2,6 +2,7 @@
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 
@@ -1140,10 +1141,13 @@ public static class CaseWorkspaceLabels
         /// The words on a History entry or note, without its actor and time.
         /// </summary>
         public static string? EntryWords(string eventType, string? reason) =>
-            eventType is Pegasus.Core.Cases.AddCaseNote.EventType or "original_report_recorded" or "estimate_read"
-                or Pegasus.Core.Intake.PassedOverAttachments.HistoryEventType
+            eventType == $"state_{CaseLifecycleState.ReportPreparation}"
+                && CaseEngineerAssignmentHistory.IsAssignmentReason(reason)
                 ? reason
-                : Words(OperatorLabels.HistoryEvent(eventType), reason);
+                : eventType is Pegasus.Core.Cases.AddCaseNote.EventType or "original_report_recorded" or "estimate_read"
+                    or Pegasus.Core.Intake.PassedOverAttachments.HistoryEventType
+                    ? reason
+                    : Words(OperatorLabels.HistoryEvent(eventType), reason);
 
         public static string Words(string label, string? reason) =>
             string.IsNullOrWhiteSpace(reason)

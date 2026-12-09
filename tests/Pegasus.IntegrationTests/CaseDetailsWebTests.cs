@@ -817,6 +817,41 @@ public sealed class CaseDetailsWebTests
         Assert.DoesNotContain("data-notes-empty", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AssignmentHistoryShowsItsReasonAloneAndKeepsOtherStateReasonsLabelled()
+    {
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        var eventType = $"state_{CaseLifecycleState.ReportPreparation}";
+        var occurredAtUtc = new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero);
+        var store = new RecordingCaseDetailsStore
+        {
+            HistoryEntries =
+            [
+                TimelineEntry(eventType, ActorKind.Staff, "alex", occurredAtUtc, "Assigned to Pat"),
+                TimelineEntry(eventType, ActorKind.Staff, "alex", occurredAtUtc.AddMinutes(-1), "Taken by Alex"),
+                TimelineEntry(eventType, ActorKind.Staff, "alex", occurredAtUtc.AddMinutes(-2), "Set to Unassigned"),
+                TimelineEntry(eventType, ActorKind.Staff, "alex", occurredAtUtc.AddMinutes(-3), "Inspection work started")
+            ]
+        };
+        using var factory = NotesFactory(baseFactory, store);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        var html = await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}?section=notes");
+        var (_, history) = NotesPanels(html);
+
+        Assert.Contains("alex — Assigned to Pat", history, StringComparison.Ordinal);
+        Assert.Contains("alex — Taken by Alex", history, StringComparison.Ordinal);
+        Assert.Contains("alex — Set to Unassigned", history, StringComparison.Ordinal);
+        Assert.DoesNotContain("State report preparation — Assigned to Pat", history, StringComparison.Ordinal);
+        Assert.DoesNotContain("State report preparation — Taken by Alex", history, StringComparison.Ordinal);
+        Assert.DoesNotContain("State report preparation — Set to Unassigned", history, StringComparison.Ordinal);
+        Assert.Contains("alex — State report preparation — Inspection work started", history, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// Each tab shows 50 entries at a time with no ceiling: Newer and
     /// Older are addresses that keep the section and name the tab, the

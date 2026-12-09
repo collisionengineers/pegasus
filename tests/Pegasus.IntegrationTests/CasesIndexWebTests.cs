@@ -103,6 +103,23 @@ public sealed class CasesIndexWebTests
         var estimate = WebUtility.HtmlDecode(await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held"));
         Assert.Contains("Estimate read: garage.pdf", estimate, StringComparison.Ordinal);
         Assert.DoesNotContain("Estimate read — Estimate read:", estimate, StringComparison.Ordinal);
+        var assignmentAt = at.AddMinutes(3);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            db.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+            {
+                Id = Guid.NewGuid(), CaseId = caseId,
+                EventType = $"state_{CaseLifecycleState.ReportPreparation}",
+                OperationKey = "last-update-assignment", RequestHash = new string('0', 64),
+                ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "fixture", ActorRolesJson = "[]",
+                OccurredAtUtc = assignmentAt, Reason = "Assigned to Pat", BeforeVersion = 42, AfterVersion = 43
+            });
+            await db.SaveChangesAsync();
+        }
+        var assignment = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=held");
+        AssertLastUpdate(assignment, caseId, "Assigned to Pat", assignmentAt);
+        Assert.DoesNotContain("State report preparation — Assigned to Pat", assignment, StringComparison.Ordinal);
         foreach (var tab in new[] { "triage", "unassigned", "unassigned&show=unidentified", "unassigned&show=closed" })
         {
             var html = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab={tab}");
