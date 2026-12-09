@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
@@ -1160,8 +1161,14 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var receiptId = await WorkReceiptAsync(factory, stagedReceiptId)
             ?? throw new InvalidOperationException("The failed-hold fixture did not retain its receipt.");
         await using var db = await factory.Database.CreateContextAsync();
+        var externalReceiptToken = await db.IntakeReceipts.AsNoTracking()
+            .Where(value => value.Id == receiptId)
+            .Select(value => value.ExternalReceiptToken)
+            .SingleAsync();
         var messageId = await db.RetainedMailboxMessages.AsNoTracking()
-            .Where(value => value.IntakeReceiptId == receiptId)
+            .Where(value => value.MailboxId == null
+                && value.FolderScope == "upload"
+                && value.ExternalReceiptToken == externalReceiptToken)
             .Select(value => value.Id)
             .SingleAsync();
         return (receiptId, messageId);
