@@ -3151,6 +3151,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly?>("HoldReviewOn")
                         .HasColumnType("date");
 
+                    b.Property<bool>("IsUrgent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<Guid?>("OriginalCaseId")
                         .HasColumnType("uniqueidentifier");
 
