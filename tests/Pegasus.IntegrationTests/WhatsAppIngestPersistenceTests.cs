@@ -1021,7 +1021,7 @@ public sealed class WhatsAppIngestPersistenceTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    private sealed class PausingPurgeStore(IWhatsAppStore inner, Func<Task>? beforeRecord = null) : IWhatsAppStore
+    internal sealed class PausingPurgeStore(IWhatsAppStore inner, Func<Task>? beforeRecord = null) : IWhatsAppStore
     {
         public TaskCompletionSource Selected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
