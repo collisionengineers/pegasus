@@ -756,6 +756,13 @@ public sealed class CaseDetailsWebTests
         return (html[notes..history], html[history..end]);
     }
 
+    private static string[] HistoryEntryWords(string html) =>
+        [.. Regex.Matches(html, "<div class=\"nb\">(?<text>.*?)</div>", RegexOptions.Singleline)
+            .Select(match => Regex.Replace(
+                WebUtility.HtmlDecode(Regex.Replace(match.Groups["text"].Value, "<[^>]+>", " ")),
+                @"\s+",
+                " ").Trim())];
+
     /// <summary>
     /// The Notes section is two tabs drawn with one row (v53): the Case note box above them, a note
     /// only on Notes and every other entry only on History, the date once as
@@ -815,6 +822,73 @@ public sealed class CaseDetailsWebTests
 
         Assert.DoesNotContain("data-notes-pager", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-notes-empty", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AssignmentHistoryShowsItsReasonAloneAndKeepsOtherStateReasonsLabelled()
+    {
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        var eventType = $"state_{CaseLifecycleState.ReportPreparation}";
+        var occurredAtUtc = new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero);
+        var store = new RecordingCaseDetailsStore
+        {
+            HistoryEntries =
+            [
+                TimelineEntry(eventType, ActorKind.Staff, "alex", occurredAtUtc, "Assigned to Pat"),
+                TimelineEntry(eventType, ActorKind.Staff, "alex", occurredAtUtc.AddMinutes(-1), "Taken by Alex"),
+                TimelineEntry(eventType, ActorKind.Staff, "alex", occurredAtUtc.AddMinutes(-2), "Set to Unassigned"),
+                TimelineEntry(eventType, ActorKind.Staff, "alex", occurredAtUtc.AddMinutes(-3), "Inspection work started")
+            ]
+        };
+        using var factory = NotesFactory(baseFactory, store);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        var html = await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}?section=notes");
+        var (_, history) = NotesPanels(html);
+        var entries = HistoryEntryWords(history);
+
+        Assert.Collection(
+            entries,
+            entry => Assert.Equal("alex — Assigned to Pat", entry),
+            entry => Assert.Equal("alex — Taken by Alex", entry),
+            entry => Assert.Equal("alex — Set to Unassigned", entry),
+            entry => Assert.Equal("alex — State report preparation — Inspection work started", entry));
+    }
+
+    [Fact]
+    public async Task ReportMarkHistoryUsesTheApprovedActWordsInHistory()
+    {
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        var occurredAtUtc = new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero);
+        var store = new RecordingCaseDetailsStore
+        {
+            HistoryEntries =
+            [
+                TimelineEntry("report_sent_declared", ActorKind.Staff, "alex", occurredAtUtc,
+                    "Report marked sent from instructions@example.invalid."),
+                TimelineEntry("report_sent_mark_removed", ActorKind.Staff, "alex", occurredAtUtc.AddMinutes(-1),
+                    "The mark was recorded in error.")
+            ]
+        };
+        using var factory = NotesFactory(baseFactory, store);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        var html = await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}?section=notes");
+        var (_, history) = NotesPanels(html);
+        var entries = HistoryEntryWords(history);
+
+        Assert.Collection(
+            entries,
+            entry => Assert.Equal("alex — Report marked sent from instructions@example.invalid.", entry),
+            entry => Assert.Equal("alex — Report sent mark removed.", entry));
     }
 
     /// <summary>

@@ -156,6 +156,11 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("currentUrgency.replaceWith(nextUrgency);", documentAction, StringComparison.Ordinal);
         Assert.Contains("currentUrgency.remove();", documentAction, StringComparison.Ordinal);
         Assert.Contains("alertAction.before(nextUrgency);", documentAction, StringComparison.Ordinal);
+        Assert.Contains("'[data-case-ribbon-actions]'", script, StringComparison.Ordinal);
+        Assert.Contains("'[data-case-notices]'", script, StringComparison.Ordinal);
+        var swap = FunctionBody(script, "function swap(html, command, preferred, options) {", "    ");
+        Assert.Contains("swapRoots.forEach(function (selector) {", swap, StringComparison.Ordinal);
+        Assert.Contains("current.replaceWith(next);", swap, StringComparison.Ordinal);
     }
 
     /// <summary>

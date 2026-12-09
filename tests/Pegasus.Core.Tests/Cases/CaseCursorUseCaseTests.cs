@@ -155,6 +155,11 @@ public sealed class CaseCursorUseCaseTests
     /// </summary>
     private sealed class FakeCaseQueryStore : ICaseQueryStore
     {
+
+        public Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
+            IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<SearchCasesResult> SearchAsync(SearchCasesQuery query, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

@@ -44,6 +44,7 @@ namespace Pegasus.Web.Pages.Cases;
 public sealed class IndexModel(
     IListTriage listTriage,
     ISearchCases searchCases,
+    ICaseQueryStore caseQueryStore,
     IGetCaseSectionFrame getCaseSectionFrame,
     ICaseDocumentQueries caseDocuments,
     INotReadyCaseQueries notReadyCases,
@@ -99,6 +100,8 @@ public sealed class IndexModel(
         listTriage ?? throw new ArgumentNullException(nameof(listTriage));
     private readonly ISearchCases _searchCases =
         searchCases ?? throw new ArgumentNullException(nameof(searchCases));
+    private readonly ICaseQueryStore _caseQueryStore =
+        caseQueryStore ?? throw new ArgumentNullException(nameof(caseQueryStore));
     private readonly IGetCaseSectionFrame _getCaseSectionFrame =
         getCaseSectionFrame ?? throw new ArgumentNullException(nameof(getCaseSectionFrame));
     private readonly ICaseDocumentQueries _caseDocuments =
@@ -271,14 +274,15 @@ public sealed class IndexModel(
         Date,
         Received,
         Lack,
-        Quiet
+        Quiet,
+        LastUpdate
     }
 
     /// <summary>
     /// One table cell: its text, how it renders, for a chip or a Missing dot its
     /// tone, and a line beneath the reference naming who is editing.
     /// </summary>
-    public sealed record Cell(string Text, CellKind Kind = CellKind.Text, string? Tone = null, string? Note = null)
+    public sealed record Cell(string Text, CellKind Kind = CellKind.Text, string? Tone = null, string? Note = null, string? Detail = null)
     {
         public static Cell Empty => new("—");
 
@@ -317,7 +321,8 @@ public sealed class IndexModel(
         new("Claimant", "c-cl", ClaimantSort),
         new("Principal", "c-prin", PrincipalSort),
         new("Received", "c-date", ReceivedSort),
-        new("Due", "c-date", DueSort)
+        new("Due", "c-date", DueSort),
+        new("Last Update", "c-update")
     ];
 
     /// <summary>The open scope's columns. Review has no State column: every row there is in Review.</summary>
@@ -582,6 +587,20 @@ public sealed class IndexModel(
                 .OrderByDescending(row => row.ReceivedAtUtc)
                 .ThenBy(row => row.Title, StringComparer.Ordinal)
                 .ToArray();
+
+        if (ListsCases(Queue) && Rows.Count > 0)
+        {
+            var ids = Rows.Select(row => row.Id).Distinct().ToArray();
+            var updates = await _caseQueryStore.GetLastStaffUpdatesAsync(ids, cancellationToken);
+            Rows = Rows.Select(row =>
+            {
+                var cell = updates.TryGetValue(row.Id, out var update)
+                    ? new Cell(CaseWorkspaceLabels.Notes.EntryWords(update.EventType, update.Reason) ?? string.Empty,
+                        CellKind.LastUpdate, Detail: OperatorLabels.OfficeTime(update.OccurredAtUtc))
+                    : Cell.Empty;
+                return row with { Cells = [.. row.Cells.Take(6), cell, .. row.Cells.Skip(6)] };
+            }).ToArray();
+        }
 
         var selectedRow = SelectedId is { } selectedId
             ? Rows.FirstOrDefault(row => row.Id == selectedId)

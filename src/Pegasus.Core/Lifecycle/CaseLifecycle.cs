@@ -102,7 +102,16 @@ public sealed class AssignCaseEngineer(
 /// </summary>
 public static class CaseEngineerAssignmentHistory
 {
+    private const string TakenByPrefix = "Taken by ";
+    private const string AssignedToPrefix = "Assigned to ";
+
     public const string SetToUnassigned = "Set to Unassigned";
+
+    /// <summary>Whether a history reason is one of this assignment's own sentences.</summary>
+    public static bool IsAssignmentReason(string? reason) =>
+        reason == SetToUnassigned
+        || reason?.StartsWith(TakenByPrefix, StringComparison.Ordinal) == true
+        || reason?.StartsWith(AssignedToPrefix, StringComparison.Ordinal) == true;
 
     public static string Reason(Guid? engineerId, ActionActor actor, string engineerName)
     {
@@ -110,8 +119,8 @@ public static class CaseEngineerAssignmentHistory
         return engineerId is not { } id
             ? SetToUnassigned
             : id == StaffNotificationPolicy.StaffId(actor)
-                ? $"Taken by {engineerName}"
-                : $"Assigned to {engineerName}";
+                ? $"{TakenByPrefix}{engineerName}"
+                : $"{AssignedToPrefix}{engineerName}";
     }
 
     /// <summary>The reason, with the Engineer's name resolved as every history reader names staff.</summary>

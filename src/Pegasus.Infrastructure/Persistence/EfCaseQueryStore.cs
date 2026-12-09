@@ -1,5 +1,7 @@
+using System.Data;
 using System.Linq.Expressions;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core;
 using Pegasus.Core.Actors;
@@ -11,6 +13,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
 
@@ -20,6 +23,39 @@ public sealed class EfCaseQueryStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider) : ICaseQueryStore, ICaseKindQueries, ICaseCircumstancesQueries, ICaseDocumentQueries, INotReadyCaseQueries, IAvailableReportSentEvidenceQueries
 {
+    public async Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
+        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caseIds);
+        if (caseIds.Count == 0) { return new Dictionary<Guid, CaseLastUpdate>(); }
+        var ids = JsonSerializer.Serialize(caseIds.Distinct());
+        const string sql =
+            "SELECT page.CaseId, latest.EventType, latest.Reason, latest.OccurredAtUtc "
+            + "FROM OPENJSON(@ids) WITH (CaseId uniqueidentifier '$') AS page "
+            + "CROSS APPLY (SELECT TOP (1) e.EventType, e.Reason, e.OccurredAtUtc "
+            + "FROM dbo.CaseWorkflowEvents AS e WHERE e.CaseId = page.CaseId "
+            + "AND e.ActorKind = N'Staff' AND e.EventType NOT IN (N'"
+            + CaseReportPresentationEvents.ArtifactDownloaded + "', N'"
+            + CaseReportPresentationEvents.DraftPreviewed + "', N'"
+            + CaseReportPresentationEvents.EstimateDocumentPreviewed + "', N'"
+            + CaseEditAuthority.LeaseTakenOverEventType + "') "
+            + "ORDER BY e.OccurredAtUtc DESC, e.Id DESC) AS latest";
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var idsParameter = new SqlParameter("@ids", SqlDbType.NVarChar, -1) { Value = ids };
+        var rows = await context.Database.SqlQueryRaw<LastStaffUpdateRow>(sql, idsParameter)
+            .ToArrayAsync(cancellationToken);
+        return rows.ToDictionary(row => row.CaseId,
+            row => new CaseLastUpdate(row.EventType, row.Reason, row.OccurredAtUtc));
+    }
+
+    private sealed class LastStaffUpdateRow
+    {
+        public Guid CaseId { get; set; }
+        public string EventType { get; set; } = string.Empty;
+        public string? Reason { get; set; }
+        public DateTimeOffset OccurredAtUtc { get; set; }
+    }
+
     /// <inheritdoc />
     async Task<IReadOnlyList<CaseDocument>> ICaseDocumentQueries.ListAsync(Guid caseId, CancellationToken cancellationToken)
     {

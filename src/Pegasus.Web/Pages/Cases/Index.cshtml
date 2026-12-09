@@ -59,7 +59,7 @@
 }
 else
 {
-<section class="pane-layout pane-layout--2 queue-layout cases-queue" data-cases-queue="@Model.Queue">
+<section class="pane-layout pane-layout--2 queue-layout cases-queue @(isCaseScope ? "cases-queue--cases" : null)" data-cases-queue="@Model.Queue">
     <aside class="pane">
         @* The rail: one continuous list with no headings or dividers (issue
            1046), buttons carrying tab=X in one GET form, so a scope opens
@@ -238,6 +238,12 @@ else
                                             break;
                                         case IndexModel.CellKind.Lack:
                                             <td><span class="cases-lack @(cell.Tone == "neutral" ? "is-neutral" : null)">@cell.Text</span></td>
+                                            break;
+                                        case IndexModel.CellKind.LastUpdate:
+                                            <td class="cases-update">
+                                                <span class="cases-update-text" title="@cell.Text">@cell.Text</span>
+                                                <span class="cases-update-time">@cell.Detail</span>
+                                            </td>
                                             break;
                                         case IndexModel.CellKind.Quiet:
                                             <td><span class="cases-quiet">@cell.Text</span></td>

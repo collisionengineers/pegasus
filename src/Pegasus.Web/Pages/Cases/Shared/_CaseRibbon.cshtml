@@ -428,7 +428,8 @@
                         <input type="hidden" name="isUrgent" value="@(workflow.IsUrgent ? "false" : "true")" />
                         <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                         <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Working" data-case-urgency>
-                            @(workflow.IsUrgent ? "Clear urgent mark" : "Mark as urgent")
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-zap")" /></svg>
+                            <span>@(workflow.IsUrgent ? "Clear urgent mark" : "Mark as urgent")</span>
                         </button>
                     </form>
                     <button type="button" class="btn" data-dialog-open="case-alerts-dialog" data-case-alerts-menu-item>
@@ -460,7 +461,7 @@
                         @if (Pegasus.Core.Cases.CorrectPrincipalPolicy.IsOffered(details.Data?.Origin.Channel))
                         {
                             <button type="button" class="btn" data-dialog-open="case-correct-principal-dialog">
-                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-arrow-left-right")" /></svg>
                                 <span>@Frame.CorrectPrincipal</span>
                             </button>
                         }
@@ -496,7 +497,7 @@
                        red. It closes the Case; it never deletes one. *@
                     <div class="menu-sep"></div>
                     <button type="button" class="btn btn--danger" data-dialog-open="case-close-dialog">
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-circle-x")" /></svg>
                         <span>@OperatorLabels.CaseWorkspace.CloseCase</span>
                     </button>
                 }

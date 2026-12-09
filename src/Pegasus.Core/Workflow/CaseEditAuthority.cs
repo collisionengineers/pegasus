@@ -15,6 +15,8 @@ namespace Pegasus.Core.Workflow;
 /// </summary>
 public static class CaseEditAuthority
 {
+    public const string LeaseTakenOverEventType = "edit_lease_taken_over";
+
     /// <summary>
     /// Edit lease tokens are issued as 64 hexadecimal characters and retained in a column of that
     /// exact width, so a longer presented value can never round-trip and is refused as invalid.
