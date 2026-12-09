@@ -533,7 +533,7 @@ else uses it: no report prints it and no workflow depends on it.
 
 ### Urgent mark
 
-> “Buttons: "Mark as urgent" and "Clear urgent mark". Case history: "Case
+> “Approve as drafted (Recommended)”. Option text: “Buttons: "Mark as urgent" and "Clear urgent mark". Case history: "Case
 > marked as urgent" and "Urgent mark cleared". When the report is sent the
 > mark clears with the existing sent entry, with no extra line.” “Urgent”
 > labels the marker, the banner and the Case list filter.
