@@ -120,7 +120,7 @@ public sealed class CasesIndexWebTests
         var row = Regex.Match(table, $"<tr data-cases-row=\"{caseId:D}\"[^>]*>(.*?)</tr>", RegexOptions.Singleline);
         Assert.True(row.Success);
         var cell = Regex.Match(row.Value,
-            "<span class=\"cases-update-text\"[^>]*>(?<text>.*?)</span>\\s*<span class=\"cases-update-time\">(?<time>.*?)</span>",
+            "<span class=\"cases-update-text\"[^>]*>(?<text>[^<]*)</span>\\s*<span class=\"cases-update-time\">(?<time>.*?)</span>",
             RegexOptions.Singleline);
         Assert.True(cell.Success);
         Assert.Equal(expectedText, WebUtility.HtmlDecode(cell.Groups["text"].Value));
