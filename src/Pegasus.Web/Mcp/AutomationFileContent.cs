@@ -136,9 +136,9 @@ internal static class AutomationFileContent
                 throw new McpException(
                     $"fromPage {firstPage} exceeds this PDF's {extracted.PageCount} pages.");
             }
-            if (renderScannedPages && extracted.Pages.Any(page => page.NeedsOcr))
+            if (renderScannedPages)
             {
-                return await DeliverScannedPdfPagesAsync(
+                return await DeliverPdfPagesAsync(
                     images,
                     pdfText,
                     content,
@@ -221,7 +221,7 @@ internal static class AutomationFileContent
         return new AutomationFileDelivery(true, notice, blocks);
     }
 
-    private static async Task<AutomationFileDelivery> DeliverScannedPdfPagesAsync(
+    private static async Task<AutomationFileDelivery> DeliverPdfPagesAsync(
         IRenderImageForDelivery images,
         IExtractPdfPageText pdfText,
         ReadOnlyMemory<byte> content,
@@ -233,20 +233,34 @@ internal static class AutomationFileContent
         string contentUrl,
         CancellationToken cancellationToken)
     {
-        var headerTail = PdfHeaderTail(extracted.PageCount, hasScannedPages: true);
+        var headerTail = PdfHeaderTail(extracted.PageCount, hasScannedPages: extracted.Pages.Any(page => page.NeedsOcr));
         var header = summary + headerTail;
         var blocks = new List<ContentBlock> { new TextContentBlock { Text = header } };
         var charged = Encoding.UTF8.GetByteCount(header);
         var nextPage = (int?)null;
         var hasDeliveredPage = false;
+        // A complete all-text range needs no continuation line. Check it as a
+        // whole first so reserving a line cannot exclude pages that all fit.
+        var wholeTextRangeFits = extracted.Pages.Count == extracted.PageCount - fromPage + 1
+            && extracted.Pages.All(page => !page.NeedsOcr && !page.Truncated)
+            && (long)charged + extracted.Pages.Sum(page =>
+                (long)Encoding.UTF8.GetByteCount(PageHeading(page, extracted.PageCount))
+                + Encoding.UTF8.GetByteCount(page.Text)) <= inlineLimit;
 
         foreach (var page in extracted.Pages)
         {
+            // The extractor's limit is characters; a cut page is not a page
+            // the client can resume after. Leave the entire page for a retry.
+            if (page.Truncated)
+            {
+                nextPage = page.Number;
+                break;
+            }
             var heading = PageHeading(page, extracted.PageCount);
             var text = heading + page.Text;
             var textBytes = Encoding.UTF8.GetByteCount(text);
             var hasMorePages = page.Number < extracted.PageCount;
-            var followingPageNoticeBytes = hasMorePages
+            var followingPageNoticeBytes = hasMorePages && !wholeTextRangeFits
                 ? Encoding.UTF8.GetByteCount(ContinuationNotice(page.Number + 1))
                 : 0;
             var reservedNoticeBytes = followingPageNoticeBytes;

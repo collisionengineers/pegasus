@@ -580,6 +580,43 @@ public sealed class AutomationDocumentIngressTests
     }
 
     [Fact]
+    public async Task DocumentTextPdfKeepsWholePagesWithinTheByteLimitAndResumes()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = AutomationMcpTestSupport.WithAutomationMcp(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(host);
+        using var client = host.CreateClient();
+        var token = await AutomationMcpTestSupport.RequestTokenAsync(client, AutomationMcpTestSupport.AllScopes);
+        var firstText = "First page " + new string('A', 650);
+        var secondText = "Second page " + new string('B', 650);
+        var pdf = IntakeTestEvidence.CreateMultiPagePdf(firstText, secondText);
+        var (occurrenceId, versionId) = await AddWithoutLeaseAsync(
+            client, token, caseId, 0, "budget.pdf", "application/pdf", pdf, "Other", "mcp:budget-pdf");
+
+        using (var first = await AutomationMcpTestSupport.PostMcpAsync(client, token,
+            AutomationMcpTestSupport.ToolCallPayload(1, "pegasus_document_download",
+                new { caseId, occurrenceId, versionId, maxInlineBytes = 1024 })))
+        {
+            var (blocks, result) = await AutomationMcpTestSupport.ReadToolResultAsync(first);
+            Assert.True(result.GetProperty("contentIncluded").GetBoolean());
+            var content = blocks.EnumerateArray().ToArray();
+            Assert.True(InlineContentBytes(content) <= 1024);
+            Assert.Contains(content, block => block.GetProperty("text").GetString()!.Contains("First page", StringComparison.Ordinal));
+            Assert.DoesNotContain(content, block => block.GetProperty("text").GetString()!.Contains("Second page", StringComparison.Ordinal));
+            Assert.Contains("fromPage=2", result.GetProperty("notice").GetString(), StringComparison.Ordinal);
+        }
+
+        using var second = await AutomationMcpTestSupport.PostMcpAsync(client, token,
+            AutomationMcpTestSupport.ToolCallPayload(2, "pegasus_document_download",
+                new { caseId, occurrenceId, versionId, maxInlineBytes = 1024, fromPage = 2 }));
+        var (secondBlocks, secondResult) = await AutomationMcpTestSupport.ReadToolResultAsync(second);
+        Assert.True(secondResult.GetProperty("contentIncluded").GetBoolean());
+        Assert.True(InlineContentBytes(secondBlocks.EnumerateArray()) <= 1024);
+        Assert.Contains(secondBlocks.EnumerateArray(), block =>
+            block.GetProperty("text").GetString()!.Contains("Second page", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task DocumentPdfDownloadStartsAtFromPageAndRefusesOutOfRangePages()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);

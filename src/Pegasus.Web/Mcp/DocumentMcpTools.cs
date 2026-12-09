@@ -233,7 +233,7 @@ internal sealed class DocumentMcpTools(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description("The case-scoped document occurrence identifier.")] Guid occurrenceId,
         [Description("The exact immutable document-version identifier.")] Guid versionId,
-        [Description("Byte budget for inline content; 0 selects 100 KiB, at most 10 MiB. An image is re-encoded to fit it; PDF and Word text is cut at this many characters; a text file must already fit it.")] int maxInlineBytes = 0,
+        [Description("Byte budget for inline content; 0 selects 100 KiB, at most 10 MiB. An image is re-encoded to fit it; a PDF returns complete pages within the byte budget; Word text is cut at this many characters; a text file must already fit it.")] int maxInlineBytes = 0,
         [Description("For a PDF only, the first page to return (1-based); omit to start at page 1.")] int? fromPage = null,
         CancellationToken cancellationToken = default)
     {

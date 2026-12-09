@@ -1034,6 +1034,12 @@ public sealed class StartupWarmupTests
             Guid id, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public Task<IReadOnlyDictionary<string, Guid>> FindMailboxSearchMatchesAsync(
+            Guid mailboxId,
+            IReadOnlyList<string> immutableMessageIds,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<string, Guid>>(new Dictionary<string, Guid>(StringComparer.Ordinal));
+
         public Task<RetainedMailSearchMatches> FindSearchMatchesAsync(string searchTerm, string? principalCode, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
