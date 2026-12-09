@@ -366,7 +366,7 @@ public sealed class FetchGuideValuationTests
         var provider = new CountingProvider();
         var request = Request(ValuationSource.Glasses);
         var key = GuideValuationFetchPolicy.Key(
-            request.CaseId, request.Source, request.GuideMonth, "KY12CAB", 69000, null,
+            request.CaseId, request.Source, request.GuideMonth!.Value, "KY12CAB", 69000, null,
             DateOnly.FromDateTime(Now.UtcDateTime));
         Assert.NotNull(await ledger.TryClaimAsync(key, Engineer, Now, Now.AddMinutes(10), default));
 
