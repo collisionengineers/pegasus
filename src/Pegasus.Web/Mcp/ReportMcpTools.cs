@@ -505,12 +505,12 @@ internal sealed class ReportMcpTools(
                     "WhatsApp" => Pegasus.Core.Cases.ReportSendChannel.WhatsApp,
                     _ => throw new McpException("Choose E-mail or WhatsApp.")
                 };
-                var selectedGenerationId = generationId
-                    ?? (await reportGenerations.GetCurrentAsync(actor, caseId, selector, cancellationToken))?.Id
-                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
-                markedGeneration = await reportGenerations.GetAsync(
-                    actor, caseId, selectedGenerationId, cancellationToken)
-                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
+                if (generationId is { } selectedGenerationId)
+                {
+                    markedGeneration = await reportGenerations.GetAsync(
+                        actor, caseId, selectedGenerationId, cancellationToken)
+                        ?? throw new McpException("Generate and confirm the report before marking it sent.");
+                }
                 break;
             default:
                 if (declarationId is { } declaration)
@@ -545,10 +545,7 @@ internal sealed class ReportMcpTools(
                 "record_approval" => recordApproval.ExecuteAsync(
                     new(caseId, expectedVersion, actor, key, reason, token, submission!, selector),
                     cancellationToken),
-                "mark_report_sent" => MarkAsync(
-                    new(caseId, expectedVersion, actor, key, string.Empty, token, selector,
-                        markedGeneration!.Id, markChannel!.Value, fromMailboxId, evidenceId),
-                    cancellationToken),
+                "mark_report_sent" => MarkAsync(token),
                 "link_sent_evidence" => LinkAsync(
                     new(caseId, expectedVersion, actor, key, reason, token, evidence, selector)),
                 _ => unlinkEvidence.ExecuteAsync(
@@ -558,8 +555,52 @@ internal sealed class ReportMcpTools(
             cancellationToken);
         return new ActOutcome("Recorded", approved ?? markedGeneration, [], null, null);
 
-        async Task<CaseWorkflowRecord> MarkAsync(MarkReportSentRequest request, CancellationToken token) =>
-            (await markReportSent.ExecuteAsync(request, token)).Workflow;
+        async Task<CaseWorkflowRecord> MarkAsync(string token)
+        {
+            if (markedGeneration is null)
+            {
+                var replay = await markReportSent.FindReplayAsync(
+                    new MarkReportSentRequest(
+                        caseId,
+                        expectedVersion,
+                        actor,
+                        key,
+                        string.Empty,
+                        token,
+                        selector,
+                        Guid.Empty,
+                        markChannel!.Value,
+                        fromMailboxId,
+                        evidenceId),
+                    cancellationToken);
+                if (replay is not null)
+                {
+                    markedGeneration = await reportGenerations.GetAsync(
+                        actor, caseId, replay.GenerationId, cancellationToken)
+                        ?? throw new McpException("Generate and confirm the report before marking it sent.");
+                    return replay.Workflow;
+                }
+
+                markedGeneration = await reportGenerations.GetCurrentAsync(
+                    actor, caseId, selector, cancellationToken)
+                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
+            }
+
+            return (await markReportSent.ExecuteAsync(
+                new MarkReportSentRequest(
+                    caseId,
+                    expectedVersion,
+                    actor,
+                    key,
+                    string.Empty,
+                    token,
+                    selector,
+                    markedGeneration.Id,
+                    markChannel!.Value,
+                    fromMailboxId,
+                    evidenceId),
+                cancellationToken)).Workflow;
+        }
     }
 
     private static string RequireReason(string verb, string? reason) =>

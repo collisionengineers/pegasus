@@ -536,6 +536,185 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(sha256, approval.GetProperty("artifactSha256").GetString());
     }
 
+    [Fact]
+    public async Task ReportMarkActionRequiresEmailMailboxAndReplaysItsOriginalGenerationForTheAutomationActor()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var engineerId = await SeedEngineerAsync(mcpFactory, "mark-report-engineer");
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {engineerId} WHERE CaseId = {caseId}");
+        }
+
+        var generationId = await SeedConfirmedAssessmentReportAsync(mcpFactory, caseId);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        using (var stale = await PostMcpAsync(client, token, ToolCallPayload(69, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = version + 1,
+            operationKey = "mcp:mark-report-stale-version",
+            action = "mark_report_sent",
+            work = "current",
+            generationId,
+            channel = "WhatsApp"
+        })))
+        {
+            _ = await ReadErrorTextAsync(stale);
+        }
+        Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+
+        var editor = ActionActor.Staff(engineerId, [StaffRole.Engineer]);
+        CaseEditLease heldLease;
+        await using (var leaseScope = mcpFactory.Services.CreateAsyncScope())
+        {
+            heldLease = await leaseScope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>().ClaimAsync(
+                new(caseId, version, editor, "test:hold-mark-report"), CancellationToken.None);
+        }
+        try
+        {
+            using var held = await PostMcpAsync(client, token, ToolCallPayload(68, "pegasus_report_action", new
+            {
+                caseId,
+                expectedVersion = version,
+                operationKey = "mcp:mark-report-held-lease",
+                action = "mark_report_sent",
+                work = "current",
+                generationId,
+                channel = "WhatsApp"
+            }));
+            _ = await ReadErrorTextAsync(held);
+            Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+        }
+        finally
+        {
+            await using var leaseScope = mcpFactory.Services.CreateAsyncScope();
+            await leaseScope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>().ReleaseAsync(
+                new(caseId, editor, "test:release-mark-report", heldLease.Token), CancellationToken.None);
+        }
+
+        using (var missingMailbox = await PostMcpAsync(client, token, ToolCallPayload(70, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = version,
+            operationKey = "mcp:mark-report-missing-mailbox",
+            action = "mark_report_sent",
+            work = "current",
+            generationId,
+            channel = "E-mail"
+        })))
+        {
+            Assert.Contains("A From mailbox is required.", await ReadErrorTextAsync(missingMailbox), StringComparison.Ordinal);
+        }
+        Assert.Equal(version, await GetWorkflowVersionAsync(mcpFactory, caseId));
+
+        var edit = await BeginEditAsync(client, token, caseId, version, rpcId: 71);
+        using var marked = await PostMcpAsync(client, token, ToolCallPayload(72, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = edit.CaseVersion,
+            editLeaseToken = edit.LeaseToken,
+            operationKey = "mcp:mark-report-no-generation",
+            action = "mark_report_sent",
+            work = "current",
+            channel = "WhatsApp"
+        }));
+        var mark = await ReadStructuredContentAsync(marked);
+        Assert.Equal("mark_report_sent", mark.GetProperty("action").GetString());
+        Assert.Equal(generationId, mark.GetProperty("generationId").GetGuid());
+
+        var laterGenerationId = await SeedConfirmedAssessmentReportAsync(mcpFactory, caseId, documentOrdinal: 2);
+        Assert.NotEqual(generationId, laterGenerationId);
+        using var replay = await PostMcpAsync(client, token, ToolCallPayload(73, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = edit.CaseVersion,
+            editLeaseToken = edit.LeaseToken,
+            operationKey = "mcp:mark-report-no-generation",
+            action = "mark_report_sent",
+            work = "current",
+            channel = "WhatsApp"
+        }));
+        var replayed = await ReadStructuredContentAsync(replay);
+        Assert.Equal(generationId, replayed.GetProperty("generationId").GetGuid());
+
+        await using var verifyScope = mcpFactory.Services.CreateAsyncScope();
+        await using var verify = await verifyScope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var declaration = await verify.CaseDeclaredReportSends.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal(generationId, declaration.GenerationId);
+        Assert.Equal(nameof(ActorKind.Automation), declaration.MarkedByKind);
+        Assert.Equal(ClientId, declaration.MarkedBySubjectId);
+    }
+
+    [Fact]
+    public async Task MarkReportSentPagePostRefusesEmailWithoutFromMailbox()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        var caseId = await SeedAcceptedCaseAsync(factory);
+        var engineerId = await SeedEngineerAsync(factory, "mark-report-page-engineer");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await using var db = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportPreparation)}, AssignedEngineerId = {engineerId} WHERE CaseId = {caseId}");
+        }
+        var generationId = await SeedConfirmedAssessmentReportAsync(factory, caseId);
+
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true,
+            BaseAddress = new Uri("https://localhost")
+        });
+        var html = await CaseWebTestSupport.GetHtmlAsync(client, $"/Cases/{caseId:D}");
+        var version = await GetWorkflowVersionAsync(factory, caseId);
+        using var posted = await client.PostAsync(
+            $"/Cases/{caseId:D}/Tasks?handler=MarkReportSent",
+            CaseWebTestSupport.Form(
+                CaseWebTestSupport.AntiforgeryValue(html),
+                ("id", caseId.ToString("D")),
+                ("generationId", generationId.ToString("D")),
+                ("channel", "E-mail"),
+                ("expectedVersion", version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                ("operationKey", "page:mark-report-missing-mailbox"),
+                ("view", "inspection")));
+
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, posted.StatusCode);
+        Assert.Equal($"/Cases/{caseId:D}?section=report&view=inspection", posted.Headers.Location?.OriginalString);
+        var redirected = await CaseWebTestSupport.GetHtmlAsync(client, posted.Headers.Location!.OriginalString!);
+        Assert.Contains("A From mailbox is required.", redirected, StringComparison.Ordinal);
+
+        using var marked = await client.PostAsync(
+            $"/Cases/{caseId:D}/Tasks?handler=MarkReportSent",
+            CaseWebTestSupport.Form(
+                CaseWebTestSupport.AntiforgeryValue(redirected),
+                ("id", caseId.ToString("D")),
+                ("generationId", generationId.ToString("D")),
+                ("channel", "WhatsApp"),
+                ("expectedVersion", version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                ("operationKey", "page:mark-report-whatsapp"),
+                ("view", "inspection")));
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, marked.StatusCode);
+        var markedPage = await CaseWebTestSupport.GetHtmlAsync(client, marked.Headers.Location!.OriginalString!);
+        Assert.Contains("Report marked sent by WhatsApp.", markedPage, StringComparison.Ordinal);
+
+        await using var verifyScope = factory.Services.CreateAsyncScope();
+        await using var verify = await verifyScope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var declaration = await verify.CaseDeclaredReportSends.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal(generationId, declaration.GenerationId);
+        Assert.Equal(nameof(ReportSendChannel.WhatsApp), declaration.Channel);
+        Assert.Equal(CaseLifecycleState.ReportSent, await StateAsync(factory, caseId));
+    }
+
     /// <summary>
     /// A Case with its Audit has two reports, and the first is named by its Case
     /// type's own key. That name reads the first report's Sent evidence and
@@ -1620,6 +1799,71 @@ public sealed class AutomationCaseLifecycleIngressTests
         });
         await db.SaveChangesAsync();
         return id;
+    }
+
+    private static async Task<Guid> SeedConfirmedAssessmentReportAsync(
+        WebApplicationFactory<Program> factory,
+        Guid caseId,
+        int documentOrdinal = 1)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var now = DateTimeOffset.UtcNow;
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var generationId = Guid.NewGuid();
+        var sha256 = new string('a', 64);
+        db.AddRange(
+            new CaseDocumentEntity
+            {
+                Id = documentId,
+                CaseId = caseId,
+                Ordinal = documentOrdinal,
+                SourceOccurrenceIdentity = $"mcp-mark-report:{generationId:N}"
+            },
+            new DocumentVersionEntity
+            {
+                Id = versionId,
+                DocumentId = documentId,
+                Version = 1,
+                FileName = "assessment-report.pdf",
+                MediaType = "application/pdf",
+                ContentLength = 10,
+                Sha256 = sha256,
+                BoxFileId = $"file-{versionId:N}",
+                BoxVersionId = $"version-{versionId:N}",
+                CustodyStatus = DocumentCustodyStatus.Confirmed,
+                CreatedAtUtc = now,
+                CreatedBy = ClientId,
+                IsCurrent = true
+            },
+            new CaseReportGenerationEntity
+            {
+                Id = generationId,
+                CaseId = caseId,
+                WorkId = caseId,
+                CaseVersion = 1,
+                SnapshotHash = new string('b', 64),
+                SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, $"mcp-mark-report:{generationId:N}"),
+                TemplateVersion = "assessment-report/v1",
+                RendererVersion = "renderer/v1",
+                State = nameof(Pegasus.Core.Reports.CaseReportGenerationState.Confirmed),
+                GeneratedAtUtc = now,
+                Version = 1
+            },
+            new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(),
+                GenerationId = generationId,
+                VersionId = versionId,
+                Kind = nameof(CaseReportArtifactKind.AssessmentReport),
+                Sha256 = sha256,
+                State = nameof(CaseReportArtifactStatus.Confirmed),
+                OperationKey = $"mcp-mark-report-artifact:{generationId:N}"
+            });
+        await db.SaveChangesAsync();
+        return generationId;
     }
 
     /// <summary>A staff send of the generation, in <paramref name="state"/>.</summary>

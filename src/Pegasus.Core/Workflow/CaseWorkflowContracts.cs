@@ -567,7 +567,10 @@ public sealed record MarkReportSentResult(
     Guid DeclarationId,
     IReadOnlyList<CaseTaskRecord> TasksCreated,
     ReportSendChannel Channel,
-    string? MailboxAddress);
+    string? MailboxAddress)
+{
+    public Guid GenerationId { get; init; }
+}
 
 /// <summary>
 /// System-worker request to associate retained exact approved-mailbox Sent evidence when
@@ -969,25 +972,7 @@ public sealed class MarkReportSent(
         MarkReportSentRequest request,
         CancellationToken cancellationToken)
     {
-        CaseLifecycleRules.ValidateMutation(request, requireReason: false);
-        if (!Enum.IsDefined(request.Work))
-        {
-            throw new ArgumentOutOfRangeException(nameof(request), "The report work is invalid.");
-        }
-        if (!Enum.IsDefined(request.Channel))
-        {
-            throw new ArgumentException("Choose E-mail or WhatsApp.", nameof(request));
-        }
-        if (request.GenerationId == Guid.Empty)
-        {
-            throw new ArgumentException("Generate and confirm the report before marking it sent.", nameof(request));
-        }
-        if (request.Channel == Pegasus.Core.Cases.ReportSendChannel.Email
-            ? request.MailboxId is not { } mailboxId || mailboxId == Guid.Empty
-            : request.MailboxId is not null || request.EvidenceId is not null)
-        {
-            throw new ArgumentException("Choose E-mail or WhatsApp.", nameof(request));
-        }
+        ValidateRequest(request, requireGeneration: true);
         if (request.EvidenceId == Guid.Empty)
         {
             throw new ArgumentException("A detected e-mail identity must be stable.", nameof(request));
@@ -1007,6 +992,49 @@ public sealed class MarkReportSent(
             ?? throw new InvalidDataException("The report-sent store returned no result.");
         ReportSentTasks.RequireCreatedFor(request.CaseId, result.TasksCreated);
         return result;
+    }
+
+    public Task<MarkReportSentResult?> FindReplayAsync(
+        MarkReportSentRequest request,
+        CancellationToken cancellationToken)
+    {
+        ValidateRequest(request, requireGeneration: false);
+        if (request.GenerationId == Guid.Empty)
+        {
+            return _store.FindMarkReportSentReplayAsync(request, cancellationToken);
+        }
+        if (request.EvidenceId == Guid.Empty)
+        {
+            throw new ArgumentException("A detected e-mail identity must be stable.", nameof(request));
+        }
+        return _store.FindMarkReportSentReplayAsync(request, cancellationToken);
+    }
+
+    private static void ValidateRequest(MarkReportSentRequest request, bool requireGeneration)
+    {
+        CaseLifecycleRules.ValidateMutation(request, requireReason: false);
+        if (!Enum.IsDefined(request.Work))
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), "The report work is invalid.");
+        }
+        if (!Enum.IsDefined(request.Channel))
+        {
+            throw new ArgumentException("Choose E-mail or WhatsApp.", nameof(request));
+        }
+        if (request.Channel == Pegasus.Core.Cases.ReportSendChannel.Email
+            && (request.MailboxId is not { } mailboxId || mailboxId == Guid.Empty))
+        {
+            throw new ArgumentException("A From mailbox is required.", nameof(request));
+        }
+        if (request.Channel != Pegasus.Core.Cases.ReportSendChannel.Email
+            && (request.MailboxId is not null || request.EvidenceId is not null))
+        {
+            throw new ArgumentException("Choose E-mail or WhatsApp.", nameof(request));
+        }
+        if (requireGeneration && request.GenerationId == Guid.Empty)
+        {
+            throw new ArgumentException("Generate and confirm the report before marking it sent.", nameof(request));
+        }
     }
 }
 

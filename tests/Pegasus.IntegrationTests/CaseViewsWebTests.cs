@@ -1149,11 +1149,11 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// Mark report sent from the Inspection view marks the Inspection's own
-    /// work and lands back on that view's Report section.
+    /// Linking report evidence from the Inspection view lands back on that
+    /// view's Report section.
     /// </summary>
     [Fact]
-    public async Task MarkReportSentFromTheInspectionViewReturnsToItsReport()
+    public async Task LinkReportEvidenceFromTheInspectionViewReturnsToItsReport()
     {
         var store = new RecordingCaseDetailsStore
         {

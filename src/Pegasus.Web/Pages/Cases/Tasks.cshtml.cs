@@ -220,6 +220,11 @@ public sealed class TasksModel(
     private static string MarkReportSentFailure(Exception exception)
     {
         var message = exception.Message.Split(Environment.NewLine, StringSplitOptions.None)[0];
+        var parameterSuffix = message.IndexOf(" (Parameter '", StringComparison.Ordinal);
+        if (parameterSuffix >= 0)
+        {
+            message = message[..parameterSuffix];
+        }
         return message switch
         {
             "Mark report sent is available only With Engineer."

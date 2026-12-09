@@ -32,7 +32,7 @@ internal static class ReportSends
                 CaseId = generation.CaseId,
                 WorkId = generation.WorkId,
                 GenerationId = generation.Id,
-                SentAtUtc = operation.ObservedSentAtUtc!.Value,
+                SentAtUtc = operation.ProviderSentAtUtc ?? operation.ObservedSentAtUtc!.Value,
                 ActorKind = operation.ActorKind,
                 ActorSubjectId = operation.ActorSubjectId
             };
@@ -93,7 +93,7 @@ internal static class ReportSends
                         [c].[CaseId],
                         [c].[WorkId],
                         [c].[Id] AS [GenerationId],
-                        [s].[ObservedSentAtUtc] AS [SentAtUtc],
+                        COALESCE([s].[ProviderSentAtUtc], [s].[ObservedSentAtUtc]) AS [SentAtUtc],
                         [s].[ActorKind],
                         [s].[ActorSubjectId]
                     FROM [StaffMailSendOperations] AS [s]
@@ -103,7 +103,7 @@ internal static class ReportSends
                         AND [s].[Purpose] = N'CaseReport'
                         AND [s].[State] = N'Sent'
                         AND [s].[ObservedSentAtUtc] IS NOT NULL
-                        AND [s].[ObservedSentAtUtc] < {toUtc}
+                        AND COALESCE([s].[ProviderSentAtUtc], [s].[ObservedSentAtUtc]) < {toUtc}
                     UNION ALL
                     SELECT [d].[Id] AS [SendId], [dg].[CaseId], [dg].[WorkId], [dg].[Id] AS [GenerationId],
                         [d].[MarkedAtUtc] AS [SentAtUtc], N'Staff' AS [ActorKind],

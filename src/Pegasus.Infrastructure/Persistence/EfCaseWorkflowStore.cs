@@ -1183,7 +1183,8 @@ public sealed partial class EfCaseWorkflowStore(
                 DeclarationId = evidenceLinked ? (Guid?)null : declarationId,
                 EvidenceId = linkedEvidenceId,
                 Channel = request.Channel,
-                MailboxAddress = markedMailboxAddress
+                MailboxAddress = markedMailboxAddress,
+                GenerationId = request.GenerationId
             }));
 
         if (workId == Guid.Empty)
@@ -1206,7 +1207,10 @@ public sealed partial class EfCaseWorkflowStore(
             evidenceLinked || request.EvidenceId is not null ? Guid.Empty : declarationId,
             tasksCreated,
             request.Channel,
-            markedMailboxAddress);
+            markedMailboxAddress)
+        {
+            GenerationId = request.GenerationId
+        };
     }
 
     public async Task<MarkReportSentResult?> FindMarkReportSentReplayAsync(
@@ -1231,14 +1235,18 @@ public sealed partial class EfCaseWorkflowStore(
         {
             return null;
         }
-        if (!HashesMatch(replay.RequestHash, expectedHash))
+        var outcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
+            replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
+            ?? throw new InvalidDataException("The report-sent event has no outcome.");
+        if (!HashesMatch(replay.RequestHash, expectedHash)
+            && (request.GenerationId == Guid.Empty
+                || !HashesMatch(
+                    replay.RequestHash,
+                    Hash($"{request.GetType().FullName}|{JsonSerializer.Serialize(request with { GenerationId = outcome.GenerationId }, request.GetType())}|"))))
         {
             throw new CaseOperationConflictException(request.CaseId, operationKey);
         }
 
-        var outcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
-            replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
-            ?? throw new InvalidDataException("The report-sent event has no outcome.");
         var workflow = await WorkflowQuery(context, tracking: false)
             .SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
         return new(
@@ -1246,7 +1254,10 @@ public sealed partial class EfCaseWorkflowStore(
             outcome.DeclarationId ?? Guid.Empty,
             [],
             outcome.Channel ?? request.Channel,
-            outcome.MailboxAddress);
+            outcome.MailboxAddress)
+        {
+            GenerationId = outcome.GenerationId
+        };
     }
 
     private sealed record ReportMarkHistoryOutcome(
@@ -1255,7 +1266,8 @@ public sealed partial class EfCaseWorkflowStore(
         Guid? DeclarationId,
         Guid? EvidenceId,
         ReportSendChannel? Channel,
-        string? MailboxAddress);
+        string? MailboxAddress,
+        Guid GenerationId);
 
     private static async Task RequireMarkGenerationAsync(
         PegasusDbContext context,

@@ -529,11 +529,12 @@ the same way ([work-centre](work-centre.md)).
 - A report is one work's report: an Inspection report, or an Audit report
   (one on an unpaired standalone Audit, two on a paired standalone Audit or
   an Inspection + Audit Case).
-- A report counts once in Reports sent, at its earliest send. An e-mail is
-  timed by its Outlook Sent time; a staff declaration is timed by
-  MarkedAtUtc. One e-mail carrying both works is a send of each. Credit the
-  e-mail to its sender and a declaration to the Engineer frozen on the mark;
-  each later send is a Re-send. Generating again changes nothing.
+- A report counts once in Reports sent, at its earliest send. An e-mail uses
+  its Outlook Sent time, falling back to when Pegasus first observed it if
+  that time is absent; a staff declaration uses MarkedAtUtc. One e-mail
+  carrying both works is a send of each. Credit the e-mail to its sender and
+  a declaration to the Engineer frozen on the mark; each later send is a
+  Re-send. Generating again changes nothing.
 - An [initial report](reports-and-sending.md#the-initial-report)'s send is
   counted nowhere: not in Reports sent, Re-sends, fees, outcomes, sender
   credit or turnaround. The real report after it counts as a first send.
