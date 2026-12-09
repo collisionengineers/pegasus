@@ -527,6 +527,26 @@ public sealed class WhatsAppPagesWebTests
 
         // Set per-chat file collection override to false (chat version starts at 1 after ApplyBatchAsync).
         var collectToken = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var invalidCollect = await client.PostAsync(
+            "/WhatsApp?handler=SetFileCollection",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", collectToken),
+                new KeyValuePair<string, string>("chatId", chatId.ToString("D")),
+                new KeyValuePair<string, string>("collect", "unexpected"),
+                new KeyValuePair<string, string>("expectedVersion", "1"),
+                new KeyValuePair<string, string>("operationKey", "wa-invalid-collect")
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCollect.StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.Id == chatId);
+            Assert.Null(chat.AutoIngestImagesOverride);
+            Assert.Equal(1, chat.Version);
+        }
+
         using var collectRes = await client.PostAsync(
             "/WhatsApp?handler=SetFileCollection",
             new FormUrlEncodedContent(
@@ -543,6 +563,58 @@ public sealed class WhatsAppPagesWebTests
         afterCollect.EnsureSuccessStatusCode();
         var afterCollectHtml = await afterCollect.Content.ReadAsStringAsync();
         Assert.Contains("File collection updated.", afterCollectHtml, StringComparison.Ordinal);
+
+        using var missingCollect = await client.PostAsync(
+            "/WhatsApp?handler=SetFileCollection",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", collectToken),
+                new KeyValuePair<string, string>("chatId", chatId.ToString("D")),
+                new KeyValuePair<string, string>("expectedVersion", "2"),
+                new KeyValuePair<string, string>("operationKey", "wa-missing-collect")
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, missingCollect.StatusCode);
+
+        using var duplicateCollect = await client.PostAsync(
+            "/WhatsApp?handler=SetFileCollection",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", collectToken),
+                new KeyValuePair<string, string>("chatId", chatId.ToString("D")),
+                new KeyValuePair<string, string>("collect", ""),
+                new KeyValuePair<string, string>("collect", "false"),
+                new KeyValuePair<string, string>("expectedVersion", "2"),
+                new KeyValuePair<string, string>("operationKey", "wa-duplicate-collect")
+            ]));
+        Assert.Equal(HttpStatusCode.BadRequest, duplicateCollect.StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.Id == chatId);
+            Assert.False(chat.AutoIngestImagesOverride);
+            Assert.Equal(2, chat.Version);
+        }
+
+        using var resetCollect = await client.PostAsync(
+            "/WhatsApp?handler=SetFileCollection",
+            new FormUrlEncodedContent(
+            [
+                new KeyValuePair<string, string>("__RequestVerificationToken", collectToken),
+                new KeyValuePair<string, string>("chatId", chatId.ToString("D")),
+                new KeyValuePair<string, string>("collect", ""),
+                new KeyValuePair<string, string>("expectedVersion", "2"),
+                new KeyValuePair<string, string>("operationKey", "wa-reset-collect")
+            ]));
+        Assert.Equal(HttpStatusCode.Redirect, resetCollect.StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var chat = await context.Set<WhatsAppChatEntity>().SingleAsync(item => item.Id == chatId);
+            Assert.Null(chat.AutoIngestImagesOverride);
+            Assert.Equal(3, chat.Version);
+        }
 
         // Unlink confirmed contact (version is now 3 -> becomes 4 dismissed).
         var unlinkToken = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);

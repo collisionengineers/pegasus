@@ -440,10 +440,11 @@ never send. EVA submission is not part of it.
 
 ## WhatsApp
 
-Ten tools under `automation.whatsapp` read and work the WhatsApp messages
-Pegasus keeps ([whatsapp](whatsapp.md)). Each is the Core use case the
-WhatsApp page and the Case page use, so the same rules, refusals and history
-apply; the Automation Actor, a connector and a member of staff signed in from
+Eleven tools under `automation.whatsapp` read and work the WhatsApp messages
+Pegasus keeps ([whatsapp](whatsapp.md)). Where a tool shares a command or read
+with the WhatsApp or Case page, the same rules, refusals and history apply.
+Reader comparison is available through the Automation MCP. The Automation
+Actor, a connector and a member of staff signed in from
 Pegasus Desktop may call them. No tool sends a WhatsApp message, and a grant that
 holds casework holds no WhatsApp tool until WhatsApp is ticked at consent. The
 classifier's run record, `pegasus_classifier_run_record`, is reached from this
@@ -464,6 +465,7 @@ registration; never automatic registration without confirmation).
 | Tool | What it does |
 | --- | --- |
 | `pegasus_whatsapp_status` | Read-only: overall WhatsApp state (current while any configured reader is current), every configured reader's own state, reason, last report, last batch and last WAL write time (including readers that have never reported), any fault reported, the days an unlinked message is kept, and how many chats are unread or hold a message that needs a Case. |
+| `pegasus_whatsapp_reader_comparison` | Read-only: compares one to three distinct `readerIds` over the `fromUtc` inclusive to `untilUtc` exclusive window. For each reader it returns message and media counts seen only by that reader or shared, mean first-receipt lag for each, and retained media PUT count and bytes including retries. |
 | `pegasus_whatsapp_chat_list` | Read-only: chats by `scope` (All, Groups, Direct, SuggestedLinks, NeedsCase, Unread), `query`, `contact` and `category`, newest activity first, with `skip` and `take` and the total. Chats the audit marked Private or CE internal are left out unless `category` asks for them. |
 | `pegasus_whatsapp_chat_get` | Read-only: one chat's header (description, members, audit category, linked contacts) and a page of its messages, newest first, with receipts for those the office PC sent. |
 | `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). Each of those three lists can also be narrowed by `direction` (`inbound` or `outbound`), `unreadOnly` (the reader's message-level unread flag), `hasMedia` (true for a message carrying a file, false for one without, independent of whether it is kept), and `untilUtc` (sent before that time, exclusive); outbound includes messages from the office account or a configured own number. A filter outside its supported scope is refused with an invalid-parameters error naming the filter. Or, with `undecidedOnly` alone, the undecided messages of every chat the chat list shows by default that nothing is still settling for (of a type a Case can be about, retained longer than a burst's file wait and the rule's look-back, a photograph only once its burst was set aside or its intake is finished), newest first; a write with `eligibleOnly` asks the automatic association again. Each message says its `decision` and its `version`. A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
@@ -1025,8 +1027,9 @@ classifiers send are `success`, `nothing eligible`, `nothing eligible:
 candidates hidden`, `error_max_turns`, `error_max_budget_usd` and
 `failed: …`; any other reads as a failure. The act `marked` is a WhatsApp message marked as needing no Case,
 with the decision as its category. A close with no open opens the run, a
-repeated stage changes nothing, and a failed record is logged while the
-sweep goes on. Only the Automation Actor writes runs, which change no mail,
+repeated stage changes nothing. The mail classifier logs a failed run record
+and carries on. The WhatsApp classifier stops its sweep if the open fails;
+if the close fails, it reports that failure after its decisions. Only the Automation Actor writes runs, which change no mail,
 WhatsApp message, Case or classification. Production also keeps runs in the
 agent's own storage. Administration › Mail classifier shows the runs of both
 classifiers ([administration](administration.md)).

@@ -1017,7 +1017,6 @@ public sealed class IndexModel(
 
     public async Task<IActionResult> OnPostSetFileCollectionAsync(
         Guid chatId,
-        string? collect,
         long expectedVersion,
         string? operationKey,
         CancellationToken cancellationToken)
@@ -1032,11 +1031,25 @@ public sealed class IndexModel(
             return Forbid();
         }
 
-        bool? parsed = collect?.Trim().ToLowerInvariant() switch
+        if (!Request.HasFormContentType
+            || !Request.Form.TryGetValue("collect", out var values)
+            || values.Count != 1
+            || values[0] is null)
+        {
+            return BadRequest();
+        }
+
+        var normalized = values[0]!.Trim().ToLowerInvariant();
+        if (normalized is not ("" or "default" or "true" or "false"))
+        {
+            return BadRequest();
+        }
+
+        bool? parsed = normalized switch
         {
             "true" => true,
             "false" => false,
-            null or "" or "default" => null,
+            "" or "default" => null,
             _ => null
         };
 
