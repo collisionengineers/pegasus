@@ -89,20 +89,14 @@
                             </!form>
                         }
                     </div>
-                    <div class="note-text" id="note-text-@entry.EntryId">@entry.Reason</div>
+                    <div class="note-text" id="note-text-@entry.EntryId">@NotesLabels.EntryWords(entry.EventType, entry.Reason)</div>
                 </div>
             </div>
             return;
         }
         if (entry.EventType != "case_guidance_applied")
         {
-            // An Original report entry is its reason alone, as is a
-            // filed estimate's reading, "Estimate read: <file>", and the line
-            // that names a file the reader passed over.
-            var words = entry.EventType is "original_report_recorded" or "estimate_read"
-                or Pegasus.Core.Intake.PassedOverAttachments.HistoryEventType
-                ? entry.Reason
-                : NotesLabels.Words(OperatorLabels.HistoryEvent(entry.EventType), entry.Reason);
+            var words = NotesLabels.EntryWords(entry.EventType, entry.Reason);
             <div class="note sys" data-history-event="@entry.EventType">
                 <span class="nw">@clock</span>
                 <div class="nb">@{ Who(entry); } — @words</div>

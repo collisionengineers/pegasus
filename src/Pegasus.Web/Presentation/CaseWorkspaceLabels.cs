@@ -1137,9 +1137,14 @@ public static class CaseWorkspaceLabels
         }
 
         /// <summary>
-        /// An entry's words after its actor: its label, then its reason unless
-        /// the reason only repeats the label.
+        /// The words on a History entry or note, without its actor and time.
         /// </summary>
+        public static string? EntryWords(string eventType, string? reason) =>
+            eventType is Pegasus.Core.Cases.AddCaseNote.EventType or "original_report_recorded" or "estimate_read"
+                or Pegasus.Core.Intake.PassedOverAttachments.HistoryEventType
+                ? reason
+                : Words(OperatorLabels.HistoryEvent(eventType), reason);
+
         public static string Words(string label, string? reason) =>
             string.IsNullOrWhiteSpace(reason)
             || string.Equals(reason.Trim(), label, StringComparison.OrdinalIgnoreCase)

@@ -255,7 +255,7 @@ public sealed partial class EfCaseWorkflowStore(
             AddEvent(
                 context, workflow, request.Actor, operationKey,
                 takeOverReason, requestHash,
-                "edit_lease_taken_over", workflow.Version, workflow.Version,
+                CaseEditAuthority.LeaseTakenOverEventType, workflow.Version, workflow.Version,
                 now, null, null);
         }
         await context.SaveChangesAsync(cancellationToken);
@@ -556,7 +556,7 @@ public sealed partial class EfCaseWorkflowStore(
         AddEvent(
             context, workflow, request.Actor, requestOperationKey,
             requester.HandOverHistoryReason, requestHash,
-            "edit_lease_taken_over", workflow.Version, workflow.Version,
+            CaseEditAuthority.LeaseTakenOverEventType, workflow.Version, workflow.Version,
             now, null, null);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

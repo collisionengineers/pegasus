@@ -365,6 +365,16 @@ issuing Engineer is not automatically the signatory
   [repair invoice hold](#garage-authorisation--invoice-audits) of a garage
   Audit whose initial report was sent. Only it is released by a file.
 
+## Last Update
+
+The Cases list shows the latest staff action on each Case in **Last Update**,
+with History's words and the office date and time. A Case note shows the
+beginning of its text. Staff actions through a connector count; System and AI
+actions do not. Report downloads, report and estimate previews, and edit-lease
+take-overs or hand-overs do not count. Ordinary document downloads and Case
+exports leave it unchanged. The column appears on every Case queue, is not
+sortable, and is absent from Triage and Unassigned Images.
+
 ## Urgent Cases
 
 Any signed-in member of staff can mark a Case urgent or clear the mark, as

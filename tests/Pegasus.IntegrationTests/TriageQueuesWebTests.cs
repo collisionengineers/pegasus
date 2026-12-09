@@ -224,6 +224,9 @@ public sealed class TriageQueuesWebTests
         Assert.Equal(HttpStatusCode.OK, awaiting.StatusCode);
         Assert.DoesNotContain(instructionCaseReference, awaitingHtml, StringComparison.Ordinal);
         Assert.Contains(imageIntake.ImageIntakeReference, awaitingHtml, StringComparison.Ordinal);
+        Assert.Contains("Image reference", awaitingHtml, StringComparison.Ordinal);
+        Assert.Contains("<th", awaitingHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Last Update", awaitingHtml, StringComparison.Ordinal);
         Assert.Equal(1, Regex.Count(awaitingHtml, "data-cases-row=\""));
         // Unassigned Images counts the identified image records awaiting an
         // instruction and the open Unidentified items behind its Show filter
@@ -401,6 +404,9 @@ public sealed class TriageQueuesWebTests
         var queueHtml = await queueResponse.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, queueResponse.StatusCode);
         Assert.Contains(open.Reference, queueHtml, StringComparison.Ordinal);
+        Assert.Contains("data-cases-row=\"", queueHtml, StringComparison.Ordinal);
+        Assert.Contains("<th", queueHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Last Update", queueHtml, StringComparison.Ordinal);
         Assert.DoesNotContain(completed.Reference, queueHtml, StringComparison.Ordinal);
         Assert.DoesNotContain(cancelled.Reference, queueHtml, StringComparison.Ordinal);
         Assert.Equal(1, QueueCount(queueHtml, "Triage"));
@@ -471,6 +477,9 @@ public sealed class TriageQueuesWebTests
         // Match the row's detail link, not the bare reference: a short reference
         // such as "U1" can occur inside an antiforgery token.
         Assert.Contains($"href=\"/Unidentified/{open.Item.Id:D}\"", openHtml, StringComparison.Ordinal);
+        Assert.Contains("data-cases-row=\"", openHtml, StringComparison.Ordinal);
+        Assert.Contains("<th", openHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Last Update", openHtml, StringComparison.Ordinal);
         Assert.DoesNotContain($"href=\"/Unidentified/{closed.Item.Id:D}\"", openHtml, StringComparison.Ordinal);
         Assert.Equal(1, QueueCount(openHtml, "Unassigned Images"));
 
@@ -478,6 +487,9 @@ public sealed class TriageQueuesWebTests
         var closedHtml = await closedResponse.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, closedResponse.StatusCode);
         Assert.Contains($"href=\"/Unidentified/{closed.Item.Id:D}\"", closedHtml, StringComparison.Ordinal);
+        Assert.Contains("data-cases-row=\"", closedHtml, StringComparison.Ordinal);
+        Assert.Contains("<th", closedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Last Update", closedHtml, StringComparison.Ordinal);
         Assert.DoesNotContain($"href=\"/Unidentified/{open.Item.Id:D}\"", closedHtml, StringComparison.Ordinal);
         // The outcome is read from the closed row itself.
         Assert.Contains("Closed &#xB7; No further action is required.", closedHtml, StringComparison.Ordinal);
