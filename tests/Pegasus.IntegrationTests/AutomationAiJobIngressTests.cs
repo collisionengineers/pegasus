@@ -571,7 +571,7 @@ public sealed class AutomationAiJobIngressTests
         var expected = scenario switch
         {
             "state" => "With Engineer",
-            "value" => "Engineer",
+            "value" => "Value on the case.",
             "target-low" or "target-high" => "between 0 and 80",
             "empty-id" => "non-empty case identifier",
             "missing-id" => "The case was not found.",
