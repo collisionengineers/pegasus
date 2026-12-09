@@ -59,11 +59,10 @@ public sealed class ImmediateIntakeDispatchTests
         await dispatcher.ExecuteAsync(7);
 
         Assert.Equal(expectedResumes, store.ResumeCalls);
-        Assert.Equal(
-            proof == HoldingFolderCheck.Present
-                ? new[] { "has-waits", "proof", "resume", "scan" }
-                : new[] { "has-waits", "proof", "scan" },
-            events);
+        string[] expectedEvents = proof == HoldingFolderCheck.Present
+            ? ["has-waits", "proof", "resume", "scan"]
+            : ["has-waits", "proof", "scan"];
+        Assert.Equal(expectedEvents, events);
         if (expectedResumes != 0)
         {
             Assert.Equal((7, FixedUtcNow), store.ResumedWith);
@@ -83,7 +82,7 @@ public sealed class ImmediateIntakeDispatchTests
 
         await dispatcher.ExecuteAsync(7);
 
-        Assert.Equal(new[] { "has-waits", "scan" }, events);
+        Assert.Equal(["has-waits", "scan"], events);
         Assert.Equal(0, store.ResumeCalls);
     }
 
@@ -102,7 +101,7 @@ public sealed class ImmediateIntakeDispatchTests
 
         await dispatcher.ExecuteAsync(7);
 
-        Assert.Equal(new[] { "scan" }, events);
+        Assert.Equal(["scan"], events);
         Assert.Equal(0, store.ResumeCalls);
     }
 
