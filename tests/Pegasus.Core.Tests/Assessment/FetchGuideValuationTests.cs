@@ -810,13 +810,15 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(1, provider.Calls);
         Assert.Equal(["begin", "complete:Unavailable"], store.Steps);
         Assert.False(AutomaticRequestPolicy.AsksAgain(
-            AutomaticRequestKind.CapValuation, AutomaticRequestOutcome.Unavailable, Open()));
+            AutomaticRequestKind.CapValuation, AutomaticRequestOutcome.Unavailable,
+            new AutomaticRequestClaim(WorkItem, Guid.NewGuid(), false)));
         Assert.False(AutomaticRequestPolicy.AsksAgain(
-            AutomaticRequestKind.GlassesValuation, AutomaticRequestOutcome.NotValued, Open()));
+            AutomaticRequestKind.GlassesValuation, AutomaticRequestOutcome.NotValued,
+            new AutomaticRequestClaim(WorkItem, Guid.NewGuid(), false)));
         Assert.False(AutomaticRequestPolicy.AsksAgain(
             AutomaticRequestKind.GlassesValuation,
             AutomaticRequestOutcome.Unavailable,
-            Open() with { AskedBeforeOn = Guid.NewGuid() }));
+            new AutomaticRequestClaim(WorkItem, Guid.NewGuid(), true)));
     }
 
     /// <summary>
@@ -1142,6 +1144,131 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(["begin"], store.Steps);
     }
 
+    [Fact]
+    public async Task AnUnexpectedReadFailureBeforeProviderAccessIsNotAskedAgain()
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new CountingProvider();
+        var store = new RecordingAutomaticStore(Open());
+        var failure = new InvalidOperationException("Case data read failed.");
+        var caseData = new RecordingCaseData(
+            Valued(caseId, "KY12CAB", 69000),
+            afterTheFirstRead: Valued(caseId, "KY12CAB", 69000),
+            failOnRead: 3,
+            readFailure: failure);
+        var runner = Automatic(provider, caseData, store);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(0, provider.Calls);
+        Assert.Equal(["begin"], store.Steps);
+        Assert.Equal(
+            AutomaticRequestOutcome.NotRecorded,
+            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Equal(0, provider.Calls);
+    }
+
+    [Fact]
+    public async Task AQuoteWithoutACommittedAnswerIsNotAskedAgainAutomatically()
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new CountingProvider();
+        var store = new RecordingAutomaticStore(Open());
+        var ledger = new MemoryLedger { MarkAnsweredFailure = new InvalidOperationException("Answer write failed.") };
+        var runner = Automatic(
+            provider,
+            new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
+            store,
+            ledger: ledger);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+
+        Assert.Equal(1, provider.Calls);
+        Assert.Empty(ledger.Answered);
+        Assert.Equal(
+            AutomaticRequestOutcome.NotRecorded,
+            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
+    public async Task ProviderCancellationIsRethrownAndDoesNotMakeTheAskRetryable()
+    {
+        var caseId = Guid.NewGuid();
+        var cancellation = new OperationCanceledException("Provider cancellation.");
+        var provider = new CountingProvider(cancellation);
+        var store = new RecordingAutomaticStore(Open());
+        var runner = Automatic(
+            provider,
+            new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
+            store);
+
+        var thrown = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+
+        Assert.Same(cancellation, thrown);
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal(
+            AutomaticRequestOutcome.NotRecorded,
+            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
+    public async Task ACommittedAnswerWithFailedFollowUpIsNotAskedAgainAutomatically()
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new AnsweringProvider(ValuationSource.Glasses, new StubReport("automatic-report"));
+        var store = new RecordingAutomaticStore(Open());
+        var ledger = new MemoryLedger();
+        var runner = Automatic(
+            provider,
+            new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
+            store,
+            schedule: new ThrowingSchedule(),
+            ledger: ledger);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+
+        Assert.Equal(1, provider.Calls);
+        Assert.Single(ledger.Answered);
+        Assert.Empty(store.Recorded);
+        Assert.Equal(
+            AutomaticRequestOutcome.NotRecorded,
+            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
+    public async Task ARecordedCardWithFailedSettlementIsNotAskedAgainAutomatically()
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new CountingProvider();
+        var store = new RecordingAutomaticStore(Open())
+        {
+            CompleteFailure = new InvalidOperationException("Completion write failed.")
+        };
+        var runner = Automatic(
+            provider,
+            new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
+            store);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+
+        Assert.Equal(1, provider.Calls);
+        Assert.Single(store.Recorded);
+        Assert.Equal(
+            AutomaticRequestOutcome.NotRecorded,
+            await runner.ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.GlassesValuation), default));
+        Assert.Equal(1, provider.Calls);
+        Assert.Single(store.Recorded);
+    }
+
     /// <summary>
     /// A card tied to the ask that priced it is flagged only once the work's
     /// mileage is no longer the one it was asked at; a card staff typed, tied to
@@ -1200,7 +1327,7 @@ public sealed class FetchGuideValuationTests
         RecordingCaseData caseData,
         RecordingAutomaticStore store,
         bool enabled = true,
-        RecordingSchedule? schedule = null,
+        IScheduleGuideValuationReport? schedule = null,
         MemoryLedger? ledger = null) =>
         AutomaticRequestDoubles.Runner(
             Fetch([provider], caseData, schedule ?? new RecordingSchedule(), new RecordingVins(), ledger),
@@ -1271,14 +1398,19 @@ public sealed class FetchGuideValuationTests
     private sealed class AnsweringProvider(
         ValuationSource source, IGuideValuationReport? report, string? vin = null) : IGuideValuationProvider
     {
+        public int Calls { get; private set; }
+
         public ValuationSource Source => source;
 
-        public Task<GuideValuationQuote> GetAsync(GuideValuationRequest request, CancellationToken cancellationToken) =>
-            Task.FromResult(new GuideValuationQuote(17717m, 15600m, request.GuideMonth, request.Mileage)
+        public Task<GuideValuationQuote> GetAsync(GuideValuationRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new GuideValuationQuote(17717m, 15600m, request.GuideMonth, request.Mileage)
             {
                 Report = report,
                 Vin = vin,
             });
+        }
     }
 
     /// <summary>A provider whose figures follow the mileage, so two asks never give a card the same figures.</summary>
@@ -1326,6 +1458,8 @@ public sealed class FetchGuideValuationTests
 
         public IReadOnlyCollection<GuideValuationFetchKey> Answered =>
             [.. _rows.Where(row => row.Answered).Select(row => row.Key)];
+
+        public Exception? MarkAnsweredFailure { get; init; }
 
         /// <summary>A card of the Case holding figures: tied to the answer of <paramref name="tiedTo"/>, or to none.</summary>
         public Guid SaveCard(
@@ -1384,6 +1518,11 @@ public sealed class FetchGuideValuationTests
             DateTimeOffset nowUtc,
             CancellationToken cancellationToken)
         {
+            if (MarkAnsweredFailure is { } failure)
+            {
+                return Task.FromException<Guid?>(failure);
+            }
+
             var index = _rows.FindIndex(row => Same(row.Key, key) && row.Token == claimToken);
             if (index >= 0)
             {
@@ -1502,7 +1641,9 @@ public sealed class FetchGuideValuationTests
     private sealed class RecordingCaseData(
         CaseDataProjection? data = null,
         CaseDataProjection? afterTheFirstRead = null,
-        CaseDataProjection? afterTheSecondRead = null) : ICaseDataQueries
+        CaseDataProjection? afterTheSecondRead = null,
+        int? failOnRead = null,
+        Exception? readFailure = null) : ICaseDataQueries
     {
         public int Reads { get; private set; }
 
@@ -1512,6 +1653,11 @@ public sealed class FetchGuideValuationTests
         {
             Reads++;
             Selectors.Add(work);
+            if (Reads == failOnRead && readFailure is not null)
+            {
+                return Task.FromException<CaseDataProjection?>(readFailure);
+            }
+
             return Task.FromResult(
                 Reads > 2 && afterTheSecondRead is not null ? afterTheSecondRead
                 : Reads > 1 && afterTheFirstRead is not null ? afterTheFirstRead
