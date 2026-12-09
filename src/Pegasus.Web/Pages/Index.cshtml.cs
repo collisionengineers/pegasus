@@ -742,8 +742,22 @@ public partial class IndexModel(
             .ToArray();
         if (caseIds.Length > 0)
         {
-            UrgentCases = await HttpContext.RequestServices.GetRequiredService<ICaseUrgencyStore>()
-                .FindUrgentAsync(caseIds, cancellationToken);
+            try
+            {
+                UrgentCases = await HttpContext.RequestServices.GetRequiredService<ICaseUrgencyStore>()
+                    .FindUrgentAsync(caseIds, cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A failed mark read cannot be rendered as though no Case were urgent.
+                // Preserve the independent Activity and sections without Case subjects.
+                LogSectionFailed(logger, "urgency", exception);
+                IsUnavailable |= Attention?.Items.Any(item => item.CaseId is not null) == true;
+                NewCasesUnavailable |= NewCases?.Page.Items.Count > 0;
+                SystemActionsUnavailable |= SystemActions?.Items.Count > 0;
+                AiJobsUnavailable |= ShownAiJobs.Any(row => row.Job.SubjectKind == AiJobSubjectKind.Case
+                    && row.Job.SubjectId is not null);
+            }
         }
 
         // A named tab whose section is omitted falls back to the first shown.

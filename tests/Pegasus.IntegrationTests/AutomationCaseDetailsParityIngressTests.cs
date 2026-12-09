@@ -26,6 +26,31 @@ namespace Pegasus.IntegrationTests;
 public sealed class AutomationCaseDetailsParityIngressTests
 {
     [Fact]
+    public async Task CaseGetIncludesUrgencyActsInItsOrdinaryHistory()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var set = scope.ServiceProvider.GetRequiredService<SetCaseUrgency>();
+            await set.ExecuteAsync(new(caseId, actor, "mcp-history-mark", true), CancellationToken.None);
+            await set.ExecuteAsync(new(caseId, actor, "mcp-history-clear", false), CancellationToken.None);
+        }
+
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1,
+            "pegasus_case_get", new { caseId, limit = 20 }));
+        var structured = await ReadStructuredContentAsync(response);
+        var history = structured.GetProperty("recentHistory").EnumerateArray().ToArray();
+        Assert.Contains(history, item => item.GetProperty("eventType").GetString() == SetCaseUrgency.MarkedEventType);
+        Assert.Contains(history, item => item.GetProperty("eventType").GetString() == SetCaseUrgency.ClearedEventType);
+        Assert.False(structured.GetProperty("summary").TryGetProperty("isUrgent", out _));
+    }
+
+    [Fact]
     public async Task ALinkedRepairerIsListedFirstAndTheLinkTheCaseHoldsIsKeptAsHeld()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
