@@ -707,7 +707,20 @@ internal sealed class EfWhatsAppStore(
             linkedPositionToCommit = new(item.TimestampUtc, item.Id);
         }
 
-        var requested = SelectRequestedMedia(linkedSelected, recoverySelected);
+        var requested = new List<WhatsAppRequestedMedia>(linkedSelected.Count + recoverySelected.Count);
+        for (var index = 0; index < Math.Max(linkedSelected.Count, recoverySelected.Count); index++)
+        {
+            if (index < linkedSelected.Count)
+            {
+                var item = linkedSelected[index];
+                requested.Add(new(item.ProviderMessageId, item.FileHash));
+            }
+            if (index < recoverySelected.Count)
+            {
+                var item = recoverySelected[index];
+                requested.Add(new(item.ProviderMessageId, item.FileHash));
+            }
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         if (cursorLease is not null)
@@ -720,69 +733,6 @@ internal sealed class EfWhatsAppStore(
             configuration.WhatsAppRetentionDays,
             eligible,
             requested);
-    }
-
-    internal static List<WhatsAppRequestedMedia> SelectRequestedMedia(
-        List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)> linked,
-        List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)> recovery)
-    {
-        var linkedSelected = new List<WhatsAppRequestedMedia>();
-        var recoverySelected = new List<WhatsAppRequestedMedia>();
-        var selectedPairs = new HashSet<(string ProviderMessageId, string FileHash)>();
-        foreach (var item in linked)
-        {
-            if (linkedSelected.Count == RequestedLinkedMediaPerAnswer)
-            {
-                break;
-            }
-
-            if (selectedPairs.Add((item.ProviderMessageId, item.FileHash)))
-            {
-                linkedSelected.Add(new(item.ProviderMessageId, item.FileHash));
-            }
-        }
-
-        foreach (var item in recovery)
-        {
-            if (linkedSelected.Count + recoverySelected.Count == RequestedMediaPerAnswer)
-            {
-                break;
-            }
-
-            if (selectedPairs.Add((item.ProviderMessageId, item.FileHash)))
-            {
-                recoverySelected.Add(new(item.ProviderMessageId, item.FileHash));
-            }
-        }
-
-        foreach (var item in linked)
-        {
-            if (linkedSelected.Count + recoverySelected.Count == RequestedMediaPerAnswer)
-            {
-                break;
-            }
-
-            if (selectedPairs.Add((item.ProviderMessageId, item.FileHash)))
-            {
-                linkedSelected.Add(new(item.ProviderMessageId, item.FileHash));
-            }
-        }
-
-        var requested = new List<WhatsAppRequestedMedia>(linkedSelected.Count + recoverySelected.Count);
-        for (var index = 0; index < Math.Max(linkedSelected.Count, recoverySelected.Count); index++)
-        {
-            if (index < linkedSelected.Count)
-            {
-                requested.Add(linkedSelected[index]);
-            }
-
-            if (index < recoverySelected.Count)
-            {
-                requested.Add(recoverySelected[index]);
-            }
-        }
-
-        return requested;
     }
 
     private static async Task<List<Guid>> ListPendingClaimIdsAsync(
@@ -812,7 +762,7 @@ internal sealed class EfWhatsAppStore(
             .ToListAsync(cancellationToken);
     }
 
-    private async Task<(
+    private static async Task<(
         List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)> Candidates,
         WhatsAppRecoveryMediaPosition? Position)> ScanMissingRecoveryAsync(
         PegasusDbContext context,
@@ -826,6 +776,7 @@ internal sealed class EfWhatsAppStore(
         var candidates = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>();
         var position = startingPosition;
         var visitedClaims = new HashSet<Guid>();
+        var claimsWithMissingMember = new HashSet<Guid>();
         var probes = 0;
         var stopped = requestCapacity <= 0;
 
@@ -834,6 +785,10 @@ internal sealed class EfWhatsAppStore(
             int? afterOrdinal,
             int? throughOrdinal)
         {
+            if (claimsWithMissingMember.Contains(firstMessageId))
+            {
+                return false;
+            }
             if (!visitedClaims.Contains(firstMessageId))
             {
                 if (visitedClaims.Count == RecoveryClaimGroupBudget)
@@ -855,21 +810,15 @@ internal sealed class EfWhatsAppStore(
                                   && claim.LastAttemptedAtUtc != null
                                   && member.MimeType != null
                                   && StageWhatsAppMedia.AllowedTypes.Contains(member.MimeType)
-                              select new RecoveryProbeRow(
-                                  member.FirstMessageId,
-                                  member.MessageId,
-                                  member.Ordinal,
-                                  message.ProviderMessageId,
-                                  member.StagedBlobKey,
-                                  message.TimestampUtc);
+                              select new { member, message };
             if (afterOrdinal is { } afterMember)
             {
-                memberQuery = memberQuery.Where(item => item.Ordinal > afterMember);
+                memberQuery = memberQuery.Where(item => item.member.Ordinal > afterMember);
             }
 
             if (throughOrdinal is { } throughMember)
             {
-                memberQuery = memberQuery.Where(item => item.Ordinal <= throughMember);
+                memberQuery = memberQuery.Where(item => item.member.Ordinal <= throughMember);
             }
 
             var remainingProbes = RecoveryProbeBudget - probes;
@@ -883,8 +832,11 @@ internal sealed class EfWhatsAppStore(
             try
             {
                 page = await memberQuery
-                    .OrderBy(item => item.Ordinal)
+                    .OrderBy(item => item.member.Ordinal)
                     .Take(remainingProbes + 1)
+                    .Select(item => new RecoveryProbeRow(
+                        item.member.FirstMessageId, item.member.MessageId, item.member.Ordinal,
+                        item.message.ProviderMessageId, item.member.StagedBlobKey, item.message.TimestampUtc))
                     .ToListAsync(probeCancellationToken);
             }
             catch (OperationCanceledException) when (probeCancellationToken.IsCancellationRequested
@@ -951,6 +903,15 @@ internal sealed class EfWhatsAppStore(
                     stopped = true;
                     return true;
                 }
+                catch (AggregateException exception) when (exception.Flatten().InnerExceptions.All(
+                    failure => failure is IOException or UnauthorizedAccessException or Azure.RequestFailedException
+                        || failure is OperationCanceledException && probeCancellationToken.IsCancellationRequested))
+                {
+                    callerCancellationToken.ThrowIfCancellationRequested();
+                    position = new(item.FirstMessageId, item.Ordinal, AtEndOfGroup: false);
+                    stopped = true;
+                    return true;
+                }
 
                 probes++;
                 position = new(item.FirstMessageId, item.Ordinal, AtEndOfGroup: false);
@@ -958,6 +919,8 @@ internal sealed class EfWhatsAppStore(
                 {
                     continue;
                 }
+
+                claimsWithMissingMember.Add(firstMessageId);
 
                 if (FileHashOf(item.StagedBlobKey) is { } frozenHash
                     && alreadySelected.Add((item.ProviderMessageId, frozenHash)))
@@ -1228,6 +1191,8 @@ internal sealed class EfWhatsAppStore(
             }
             var updateCurrentPointer = validateTargetAtPublication
                 ? ordinaryPublicationAllowed
+                    && (!frozenClaimStillPending || message.StagedBlobKey is null
+                        || string.Equals(message.StagedBlobKey, storageKey, StringComparison.Ordinal))
                 : frozenStagedBlobKey is null;
             if (updateCurrentPointer && (message.StagedBlobKey != storageKey || message.StagedBlobSha256 != sha256))
             {
