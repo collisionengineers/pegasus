@@ -43,6 +43,9 @@ public sealed record RetainApprovedMailboxReportSentEvidenceRequest(
 /// </summary>
 public interface IApprovedMailboxReportSentEvidenceStore
 {
+    Task<RetainedApprovedMailboxReportSentEvidence?> FindPollReplayAsync(
+        RetainApprovedMailboxReportSentEvidenceRequest request, CancellationToken cancellationToken);
+
     Task<RetainedApprovedMailboxReportSentEvidence> RetainAsync(
         RetainApprovedMailboxReportSentEvidenceRequest request,
         CancellationToken cancellationToken);
@@ -50,6 +53,9 @@ public interface IApprovedMailboxReportSentEvidenceStore
 
 public interface IRetainApprovedMailboxReportSentEvidence
 {
+    Task<RetainedApprovedMailboxReportSentEvidence?> FindPollReplayAsync(
+        RetainApprovedMailboxReportSentEvidenceRequest request, CancellationToken cancellationToken);
+
     Task<RetainedApprovedMailboxReportSentEvidence> ExecuteAsync(
         RetainApprovedMailboxReportSentEvidenceRequest request,
         CancellationToken cancellationToken);
@@ -60,6 +66,14 @@ public sealed class RetainApprovedMailboxReportSentEvidence(
 {
     private readonly IApprovedMailboxReportSentEvidenceStore _store =
         store ?? throw new ArgumentNullException(nameof(store));
+
+    public Task<RetainedApprovedMailboxReportSentEvidence?> FindPollReplayAsync(
+        RetainApprovedMailboxReportSentEvidenceRequest request, CancellationToken cancellationToken)
+    {
+        Validate(request);
+        StaffAuthorization.Require(request.DiscoveredBy, StaffAccessRight.ExecuteSystemWork);
+        return _store.FindPollReplayAsync(request, cancellationToken);
+    }
 
     public Task<RetainedApprovedMailboxReportSentEvidence> ExecuteAsync(
         RetainApprovedMailboxReportSentEvidenceRequest request,

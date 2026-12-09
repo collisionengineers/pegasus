@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure;
@@ -74,6 +75,17 @@ public sealed class SentEvidencePollPersistenceTests
             "sent-poll:durable-replay");
 
         await store.RecordOutcomeAsync(lease.MailboxId, lease.LeaseToken, outcome, default);
+        var completed = await store.FindCompletedAsync(
+            lease.MailboxId, lease.LeaseToken, outcome.Id, outcome.OperationKey,
+            item with { NextCursor = "later-position" }, default);
+        Assert.Equal(new SentEvidencePollReplay(SentEvidencePollOutcomeKind.Ambiguous, null), completed);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.FindCompletedAsync(
+            lease.MailboxId, lease.LeaseToken, outcome.Id, outcome.OperationKey,
+            item with { Provenance = item.Provenance! with { ConversationIdentity = "different" } }, default));
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.FindCompletedAsync(
+            lease.MailboxId, lease.LeaseToken, Guid.NewGuid(), outcome.OperationKey, item, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.FindCompletedAsync(
+            lease.MailboxId, "superseded-lease", outcome.Id, outcome.OperationKey, item, default));
         // The provider presented the same item again at another position
         // (#1897): the replay is a no-op, and the cursor waits for the page.
         await store.RecordOutcomeAsync(
@@ -376,6 +388,32 @@ public sealed class SentEvidencePollPersistenceTests
         Assert.Equal(1, finding.Version);
 
         var sentAtUtc = scopedServices.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(-5);
+        var dbFactory = scopedServices.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        Guid mailboxId;
+        long mailboxGeneration;
+        await using (var context = await dbFactory.CreateDbContextAsync())
+        {
+            var mailbox = await context.ApprovedMailboxes.AsNoTracking()
+                .SingleAsync(value => value.MailboxIdentity == "instructions");
+            mailboxId = mailbox.Id;
+            mailboxGeneration = mailbox.MailboxGeneration;
+        }
+        var staffStore = new EfStaffMailSendStore(dbFactory);
+        var send = new StaffMailSendCommand(
+            staffActor, mailboxId, mailboxGeneration, StaffMailPurpose.TriageOutcomeReply, triageId, 1,
+            StaffMailComposeMode.New, null, [new StaffMailRecipient("recipient@example.test", null)], [],
+            "Reply", "Reply", [], "triage-poll-observation");
+        var sendTime = sentAtUtc.AddMinutes(-2);
+        var operation = await staffStore.PrepareAsync(send, new string('D', 64), sendTime, default);
+        operation = await staffStore.TransitionAsync(staffActor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.DraftCreating, StaffMailAttemptStage.CreateDraft, null, null, null, null, default);
+        operation = await staffStore.TransitionAsync(staffActor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.DraftReady, StaffMailAttemptStage.Attach, "draft", null, null, null, default);
+        operation = await staffStore.TransitionAsync(staffActor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.Sending, StaffMailAttemptStage.Send, "draft", null, null, null, default);
+        operation = await staffStore.TransitionAsync(staffActor.SubjectId, operation.Id, operation.Version,
+            StaffMailState.Submitted, StaffMailAttemptStage.ObserveSent, "draft", sendTime.AddMinutes(1), null, null, default);
+        var failingObservation = new FailFirstObservation(staffStore);
         var sentEvidence = await scopedServices.GetRequiredService<IRecordSentEmailEvidence>().ExecuteAsync(
             new(
                 triageId,
@@ -399,13 +437,14 @@ public sealed class SentEvidencePollPersistenceTests
                 "instructions@collisionengineers.co.uk",
                 "sent-items",
                 "auto-link-immutable-item",
-                "<response-auto-link@example.test>",
+                $"<{StaffMailCorrelationHeaders.MessageId(operation.Id)}>",
                 "auto-link-conversation",
                 "auto-link-reply-chain",
                 [sentEvidence.MessageIdentity],
                 [],
                 sentAtUtc.AddMinutes(1),
-                new string('C', 64)),
+                new string('C', 64),
+                StaffMailOperationId: operation.Id),
             MalformedReasonCode: null,
             "auto-link-cursor");
         var poll = new PollSentEvidence(
@@ -417,13 +456,13 @@ public sealed class SentEvidencePollPersistenceTests
             scopedServices.GetRequiredService<IRetainApprovedMailboxReportSentEvidence>(),
             scopedServices.GetRequiredService<IAutoLinkReportEvidence>(),
             scopedServices.GetRequiredService<TimeProvider>(),
-            scopedServices.GetRequiredService<IRetainedMailboxMessageStore>());
+            scopedServices.GetRequiredService<IRetainedMailboxMessageStore>(),
+            failingObservation);
 
-        var first = await poll.ExecuteAsync(
-            1,
-            10,
-            ActionActor.SystemWorker("sent-evidence-poll"),
-            default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => poll.ExecuteAsync(
+            1, 10, ActionActor.SystemWorker("sent-evidence-poll"), default));
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            "SELECT COUNT(*) FROM ApprovedSentPollOutcomes WHERE OutcomeKind = 'TriageResponseRecorded'"));
         // The completing poll schedules the next claim 30 seconds out and the
         // fixture clock is fixed, so make this mailbox due again for the
         // replay: a real due claim, never a weakened idempotency assertion.
@@ -434,8 +473,11 @@ public sealed class SentEvidencePollPersistenceTests
             10,
             ActionActor.SystemWorker("sent-evidence-poll"),
             default);
-        Assert.Equal(1, first.TriageResponsesRecorded);
         Assert.Equal(1, replay.TriageResponsesRecorded);
+        Assert.Equal(2, failingObservation.Attempts);
+        var observed = await staffStore.GetExecutionForObservationAsync(
+            ActionActor.SystemWorker("sent-evidence-poll"), operation.Id, default);
+        Assert.Equal(StaffMailState.Sent, observed!.Operation.State);
         Assert.Equal(
             1,
             await (await factory.DatabaseAsync).ScalarAsync<int>(
@@ -584,6 +626,33 @@ public sealed class SentEvidencePollPersistenceTests
             default);
         Assert.Equal(TriageState.Completed, completed.State);
         Assert.Equal(5, completed.Version);
+    }
+
+    private sealed class FailFirstObservation(IStaffMailSendStore inner) : IStaffMailSendStore
+    {
+        public int Attempts { get; private set; }
+
+        public Task<StaffMailExecution?> GetExecutionForObservationAsync(ActionActor systemActor, Guid operationId, CancellationToken cancellationToken) =>
+            inner.GetExecutionForObservationAsync(systemActor, operationId, cancellationToken);
+
+        public Task TransitionObservedSentAsync(ActionActor systemActor, Guid operationId, long expectedVersion,
+            string immutableMessageId, DateTimeOffset providerSentAtUtc, DateTimeOffset observedAtUtc, CancellationToken cancellationToken)
+        {
+            if (++Attempts == 1)
+            {
+                throw new InvalidOperationException("Observation interrupted.");
+            }
+            return inner.TransitionObservedSentAsync(systemActor, operationId, expectedVersion,
+                immutableMessageId, providerSentAtUtc, observedAtUtc, cancellationToken);
+        }
+
+        public Task<StaffMailOperation> PrepareAsync(StaffMailSendCommand command, string payloadHash, DateTimeOffset nowUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StaffMailOperation?> GetAsync(string actorSubjectId, Guid operationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StaffMailOperation?> GetLatestForOriginalAsync(string actorSubjectId, Guid retainedMessageId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StaffMailExecution?> GetExecutionAsync(string actorSubjectId, Guid operationId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task RequireCurrentStaffAsync(string actorSubjectId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StaffMailOperation> TransitionAsync(string actorSubjectId, Guid operationId, long expectedVersion, StaffMailState state, StaffMailAttemptStage? stage, string? draftImmutableId, DateTimeOffset? submittedAtUtc, DateTimeOffset? observedSentAtUtc, string? failureCode, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<StaffMailOperation> SetReconciliationContinuationAsync(string actorSubjectId, Guid operationId, long expectedVersion, string? continuation, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class RepeatingApprovedSentSource(ApprovedSentItem item) : IApprovedSentSource
