@@ -199,8 +199,9 @@ internal sealed class EfAutomaticRequestStore(
         return begun ? workId : null;
     }
 
-    public async Task AskAgainAutomaticAsync(
+    public async Task<bool> AskAgainAutomaticAsync(
         Guid workItemId,
+        Guid begunWorkId,
         DateTimeOffset dueAtUtc,
         CancellationToken cancellationToken)
     {
@@ -212,17 +213,18 @@ internal sealed class EfAutomaticRequestStore(
         // counted the ask in AttemptCount; it is given back here, so
         // AttemptCount counts only the waits for the Case's files and the ask
         // again spends none of ReadingWaitLimit. A settled request is not moved.
-        await context.ExternalWorkItems
+        return await context.ExternalWorkItems
             .Where(item => item.Id == workItemId
                 && WorkKinds.Contains(item.Kind)
-                && item.State == ExternalWorkStatePersistence.Processing)
+                && item.State == ExternalWorkStatePersistence.Processing
+                && item.WorkId == begunWorkId)
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Pending)
                     .SetProperty(item => item.DueAtUtc, dueAtUtc)
                     .SetProperty(item => item.FailureCode, AskedAgainCode)
                     .SetProperty(item => item.AttemptCount, item => item.AttemptCount - 1),
-                cancellationToken);
+                cancellationToken) == 1;
     }
 
     public async Task<AutomaticRequestSettlement?> ReadSettledAutomaticAsync(
@@ -269,39 +271,61 @@ internal sealed class EfAutomaticRequestStore(
         return new(outcome, reason);
     }
 
-    public async Task CompleteAutomaticAsync(
+    public async Task<bool> CompleteAutomaticAsync(
         Guid workItemId,
+        AutomaticRequestPhase expectedPhase,
+        Guid? begunWorkId,
         AutomaticRequestOutcome outcome,
         GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
+        var expectedState = expectedPhase switch
+        {
+            AutomaticRequestPhase.Pending => ExternalWorkStatePersistence.Pending,
+            AutomaticRequestPhase.Processing => ExternalWorkStatePersistence.Processing,
+            _ => throw new ArgumentOutOfRangeException(nameof(expectedPhase), expectedPhase, "The automatic request phase is unknown."),
+        };
+        if ((expectedPhase == AutomaticRequestPhase.Processing) != begunWorkId.HasValue)
+        {
+            throw new ArgumentException(
+                "Only a processing automatic request has a pinned work.", nameof(begunWorkId));
+        }
+
         string? code = outcome == AutomaticRequestOutcome.Recorded ? null : outcome.ToString();
         // The typed reason is kept only with the outcome it explains.
         string? reason = outcome == AutomaticRequestOutcome.NotValued ? notValuedReason?.ToString() : null;
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var caseId = await context.ExternalWorkItems.AsNoTracking()
-            .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
-            .Select(item => item.CaseId)
-            .SingleOrDefaultAsync(cancellationToken);
         // The work the request was made for is the one it began on; a request
         // settled unasked, which never began, records the Case's current work.
-        Guid? workId = caseId is { } id
-            ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
-            : null;
-        await context.ExternalWorkItems
+        var workId = begunWorkId;
+        if (expectedPhase == AutomaticRequestPhase.Pending)
+        {
+            var caseId = await context.ExternalWorkItems.AsNoTracking()
+                .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
+                .Select(item => item.CaseId)
+                .SingleOrDefaultAsync(cancellationToken);
+            workId = caseId is { } id
+                ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
+                : null;
+        }
+        var request = context.ExternalWorkItems
             .Where(item => item.Id == workItemId
                 && WorkKinds.Contains(item.Kind)
-                && (item.State == ExternalWorkStatePersistence.Pending
-                    || item.State == ExternalWorkStatePersistence.Processing))
-            .ExecuteUpdateAsync(
+                && item.State == expectedState);
+        if (begunWorkId is { } expectedWorkId)
+        {
+            request = request.Where(item => item.WorkId == expectedWorkId);
+        }
+
+        return await request.ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Completed)
                     .SetProperty(item => item.FailureCode, code)
                     .SetProperty(item => item.FailureReason, reason)
                     .SetProperty(item => item.WorkId, item => item.WorkId ?? workId)
                     .SetProperty(item => item.CompletedAtUtc, nowUtc),
-                cancellationToken);
+                cancellationToken) == 1;
     }
 
     /// <summary>

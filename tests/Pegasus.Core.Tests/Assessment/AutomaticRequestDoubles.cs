@@ -45,6 +45,9 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
 {
     /// <summary>The target the next read answers: once asked again, it names the work asked for, as the row does.</summary>
     private AutomaticRequestTarget current = target;
+    private bool pending = true;
+    private bool processing;
+    private Guid? begunWork;
 
     public List<string> Steps { get; } = [];
 
@@ -54,6 +57,9 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
 
     /// <summary>The typed reason each settlement was given, in order; null for one with none.</summary>
     public List<GuideValuationNotValuedReason?> NotValuedReasons { get; } = [];
+
+    /// <summary>Injected failure before the completion CAS acknowledges a terminal write.</summary>
+    public Exception? CompleteFailure { get; set; }
 
     public Task<IReadOnlyList<AutomaticRequest>> ListDueAutomaticAsync(
         DateTimeOffset nowUtc, int maximumItems, CancellationToken cancellationToken) =>
@@ -83,23 +89,42 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
     public Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         Steps.Add("begin");
-        return Task.FromResult<Guid?>(begins ? current.AskedBeforeOn ?? BegunWork : null);
+        if (!begins || !pending)
+        {
+            return Task.FromResult<Guid?>(null);
+        }
+
+        pending = false;
+        processing = true;
+        begunWork = current.AskedBeforeOn ?? BegunWork;
+        return Task.FromResult<Guid?>(begunWork);
     }
 
     /// <summary>The work the last begin answered, which the ask again keeps.</summary>
-    public Task AskAgainAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken)
+    public Task<bool> AskAgainAutomaticAsync(
+        Guid workItemId, Guid begunWorkId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken)
     {
         Steps.Add($"ask-again:{dueAtUtc:O}");
-        current = current with { AskedBeforeOn = current.AskedBeforeOn ?? BegunWork };
-        return Task.CompletedTask;
+        if (!processing || begunWork != begunWorkId)
+        {
+            return Task.FromResult(false);
+        }
+
+        current = current with { AskedBeforeOn = current.AskedBeforeOn ?? begunWorkId };
+        processing = false;
+        pending = true;
+        begunWork = null;
+        return Task.FromResult(true);
     }
 
     public Task<AutomaticRequestSettlement?> ReadSettledAutomaticAsync(
         Guid caseId, AutomaticRequestKind kind, CaseWorkSelector work, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
-    public Task CompleteAutomaticAsync(
+    public Task<bool> CompleteAutomaticAsync(
         Guid workItemId,
+        AutomaticRequestPhase expectedPhase,
+        Guid? begunWorkId,
         AutomaticRequestOutcome outcome,
         GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
@@ -107,7 +132,24 @@ internal sealed class RecordingAutomaticStore(AutomaticRequestTarget target, boo
     {
         Steps.Add($"complete:{outcome}");
         NotValuedReasons.Add(notValuedReason);
-        return Task.CompletedTask;
+        if (CompleteFailure is { } failure)
+        {
+            return Task.FromException<bool>(failure);
+        }
+
+        var phaseMatches = expectedPhase == AutomaticRequestPhase.Pending
+            ? pending && begunWorkId is null
+            : expectedPhase == AutomaticRequestPhase.Processing
+                && processing
+                && begunWorkId == begunWork;
+        if (!phaseMatches)
+        {
+            return Task.FromResult(false);
+        }
+
+        pending = false;
+        processing = false;
+        return Task.FromResult(true);
     }
 
     public Task<bool> RecordAutomaticAsync(

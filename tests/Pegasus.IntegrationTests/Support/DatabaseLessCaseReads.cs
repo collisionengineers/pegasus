@@ -376,12 +376,14 @@ internal sealed class DatabaseLessCaseReads :
         Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Refused<Guid?>(nameof(IAutomaticRequestStore));
 
-    Task IAutomaticRequestStore.AskAgainAutomaticAsync(
-        Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
+    Task<bool> IAutomaticRequestStore.AskAgainAutomaticAsync(
+        Guid workItemId, Guid begunWorkId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
         Refused<bool>(nameof(IAutomaticRequestStore));
 
-    Task IAutomaticRequestStore.CompleteAutomaticAsync(
+    Task<bool> IAutomaticRequestStore.CompleteAutomaticAsync(
         Guid workItemId,
+        AutomaticRequestPhase expectedPhase,
+        Guid? begunWorkId,
         AutomaticRequestOutcome outcome,
         GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,

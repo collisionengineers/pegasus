@@ -135,10 +135,16 @@ public interface IAutomaticRequestStore
     /// <paramref name="dueAtUtc"/> for its one ask again, marked so that the
     /// target read says so, with the work it was asked for
     /// (<see cref="AutomaticRequestTarget.AskedBeforeOn"/>), which the ask
-    /// again keeps; nothing is settled. The ask again is not a wait for the Case's files and
-    /// spends none of <see cref="AutomaticRequestPolicy.ReadingWaitLimit"/>.
+    /// again keeps; nothing is settled. It succeeds only while the item is
+    /// Processing for <paramref name="begunWorkId"/>. The ask again is not a
+    /// wait for the Case's files and spends none of
+    /// <see cref="AutomaticRequestPolicy.ReadingWaitLimit"/>.
     /// </summary>
-    Task AskAgainAutomaticAsync(Guid workItemId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken);
+    Task<bool> AskAgainAutomaticAsync(
+        Guid workItemId,
+        Guid begunWorkId,
+        DateTimeOffset dueAtUtc,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// How the Case's automatic request of the kind settled, when it was made
@@ -153,15 +159,20 @@ public interface IAutomaticRequestStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Settles the request with its outcome; it is never asked again. A
+    /// Settles the request with its outcome only from the expected phase. A
+    /// pending-only outcome cannot settle work another pass has begun; a
+    /// processing outcome must name the work this pass pinned when it began.
+    /// A successfully settled request is never asked again. A
     /// valuation the provider answered it cannot value
     /// (<see cref="AutomaticRequestOutcome.NotValued"/>) also stores the
     /// provider's typed <paramref name="notValuedReason"/>, with the work the
     /// request was made for, so the outcome of each guide on each work can be
     /// read and told apart; any other outcome stores none.
     /// </summary>
-    Task CompleteAutomaticAsync(
+    Task<bool> CompleteAutomaticAsync(
         Guid workItemId,
+        AutomaticRequestPhase expectedPhase,
+        Guid? begunWorkId,
         AutomaticRequestOutcome outcome,
         GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
@@ -181,6 +192,16 @@ public interface IAutomaticRequestStore
         ValuationDetails card,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// The phase an automatic request must still be in when completion is
+/// attempted; replaces the former implicit Pending-or-Processing update.
+/// </summary>
+public enum AutomaticRequestPhase
+{
+    Pending,
+    Processing,
 }
 
 /// <summary>What became of one automatic request on one pass.</summary>
@@ -503,9 +524,12 @@ public sealed class RunAutomaticRequest(
         {
             // Processing is never picked again, so the request ends as it does
             // for a Case with no accepted mileage and is never an unhandled throw.
-            await _store.CompleteAutomaticAsync(
-                request.WorkItemId, AutomaticRequestOutcome.Waiting, null, _timeProvider.GetUtcNow(), cancellationToken);
-            return AutomaticRequestOutcome.Waiting;
+            return await CompleteBegunAsync(
+                request.WorkItemId,
+                begunWork,
+                AutomaticRequestOutcome.Waiting,
+                null,
+                cancellationToken);
         }
 
         var (outcome, notValuedReason) = await AskAsync(
@@ -514,16 +538,20 @@ public sealed class RunAutomaticRequest(
         // a provider not connected was settled above, unasked.
         if (AutomaticRequestPolicy.AsksAgain(request.Kind, outcome, target))
         {
-            await _store.AskAgainAutomaticAsync(
+            if (!await _store.AskAgainAutomaticAsync(
                 request.WorkItemId,
+                begunWork,
                 _timeProvider.GetUtcNow() + AutomaticRequestPolicy.AskAgainAfter,
-                cancellationToken);
+                cancellationToken))
+            {
+                return AutomaticRequestOutcome.NotRecorded;
+            }
+
             return AutomaticRequestOutcome.Waiting;
         }
 
-        await _store.CompleteAutomaticAsync(
-            request.WorkItemId, outcome, notValuedReason, _timeProvider.GetUtcNow(), cancellationToken);
-        return outcome;
+        return await CompleteBegunAsync(
+            request.WorkItemId, begunWork, outcome, notValuedReason, cancellationToken);
     }
 
     /// <summary>The selector of a work of the Case: the primary work's id is the Case's.</summary>
@@ -634,15 +662,13 @@ public sealed class RunAutomaticRequest(
 
         try
         {
-            if (await _store.BeginAutomaticAsync(request.WorkItemId, nowUtc, cancellationToken) is null)
+            if (await _store.BeginAutomaticAsync(request.WorkItemId, nowUtc, cancellationToken) is not { } begunWork)
             {
                 return AutomaticRequestOutcome.NotRecorded;
             }
 
             var outcome = await RunHistoryCheckAsync(request.CaseId, data, claim, actor, operationKey, cancellationToken);
-            await _store.CompleteAutomaticAsync(
-                request.WorkItemId, outcome, null, _timeProvider.GetUtcNow(), cancellationToken);
-            return outcome;
+            return await CompleteBegunAsync(request.WorkItemId, begunWork, outcome, null, cancellationToken);
         }
         finally
         {
@@ -726,7 +752,32 @@ public sealed class RunAutomaticRequest(
         AutomaticRequestOutcome outcome,
         CancellationToken cancellationToken)
     {
-        await _store.CompleteAutomaticAsync(request.WorkItemId, outcome, null, _timeProvider.GetUtcNow(), cancellationToken);
-        return outcome;
+        return await _store.CompleteAutomaticAsync(
+            request.WorkItemId,
+            AutomaticRequestPhase.Pending,
+            null,
+            outcome,
+            null,
+            _timeProvider.GetUtcNow(),
+            cancellationToken)
+            ? outcome
+            : AutomaticRequestOutcome.NotRecorded;
     }
+
+    private async Task<AutomaticRequestOutcome> CompleteBegunAsync(
+        Guid workItemId,
+        Guid begunWorkId,
+        AutomaticRequestOutcome outcome,
+        GuideValuationNotValuedReason? notValuedReason,
+        CancellationToken cancellationToken) =>
+        await _store.CompleteAutomaticAsync(
+            workItemId,
+            AutomaticRequestPhase.Processing,
+            begunWorkId,
+            outcome,
+            notValuedReason,
+            _timeProvider.GetUtcNow(),
+            cancellationToken)
+            ? outcome
+            : AutomaticRequestOutcome.NotRecorded;
 }
