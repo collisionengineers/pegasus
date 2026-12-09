@@ -277,6 +277,28 @@ public sealed class ClassifierRunIngressTests
         }
     }
 
+    [Fact]
+    public async Task CancelledCloseLeavesTheOpenRunAndNoItems()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        await using var scope = host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IClassifierRunStore>();
+        var database = await factory.DatabaseAsync;
+        var at = DateTimeOffset.UtcNow;
+        var closing = Closing(Guid.NewGuid(), ClassifierRunSource.Mail, at.AddMinutes(1));
+        await store.OpenAsync(new(closing.RunId, closing.Facts, closing.RecordedBy, at), CancellationToken.None);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.CloseAsync(closing, cancellation.Token));
+
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{closing.RunId}' AND FinishedAtUtc IS NULL"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{closing.RunId}'"));
+    }
+
     private sealed class CloseUpdateGate : DbCommandInterceptor
     {
         private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
