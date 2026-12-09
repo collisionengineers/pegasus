@@ -2270,6 +2270,7 @@ public sealed partial class DetailsModel(
             and not CaseEditLeaseConflictException
             and not CaseEditLeaseExpiredException
             and not CaseOperationConflictException
+            and not CaseAssetPreparationVersionConflictException
             ? exception.Message
             : fallback;
 

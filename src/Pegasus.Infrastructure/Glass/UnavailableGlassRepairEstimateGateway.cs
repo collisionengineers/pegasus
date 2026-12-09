@@ -47,7 +47,7 @@ public sealed class UnavailableGlassRepairEstimateGateway : IGlassRepairEstimate
 
     public Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
         Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
-        bool force, CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken) =>
         Task.FromException<GlassRepairEstimateStep>(Unavailable());
 
     public Task<GlassRepairEstimateStep> AcceptCallbackAsync(

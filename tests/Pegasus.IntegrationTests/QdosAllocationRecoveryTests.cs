@@ -1154,6 +1154,15 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
         Assert.NotEqual(otherCaseId, retried.State.CaseId);
         Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        await using var verifyScope = factory.Services.CreateAsyncScope();
+        await using var verify = await verifyScope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var association = await verify.IntakeManualAssociations.AsNoTracking()
+            .SingleAsync(item => item.IntakeReceiptId == failed.Id);
+        Assert.True(association.IsActive);
+        Assert.Equal(retried.State.CaseId, association.CaseId);
+        Assert.Equal(2, association.Version);
+        Assert.Null(association.UnlinkedAtUtc);
     }
 
     /// <summary>
@@ -1236,9 +1245,9 @@ public sealed class QdosAllocationRecoveryTests
 
     /// <summary>
     /// Retry wins: the retry commits its Case first, and a staff link made
-    /// afterwards through the real path adds no second Case and no second
-    /// reference; the creation link stands and a further retry is refused as
-    /// the file having become a Case.
+    /// afterwards through the real path is refused, so no second Case or
+    /// reference is added; a further retry returns the successful attempt
+    /// without allocating another Case.
     /// </summary>
     [Fact]
     public async Task ARetryThatWonIsNotFollowedByASecondCaseWhenStaffThenLink()
@@ -1257,9 +1266,12 @@ public sealed class QdosAllocationRecoveryTests
                 "Retry first."));
         }
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
+        Assert.NotNull(retried.State.CaseId);
         var references = await AllocationTestData.CaseReferencesAsync(factory.Services);
 
-        await LinkAsync(factory.Services, failed.Id, otherCaseId);
+        var refusal = await Assert.ThrowsAsync<IntakeAssociationConflictException>(() =>
+            LinkAsync(factory.Services, failed.Id, otherCaseId));
+        Assert.Contains("not currently available", refusal.Message, StringComparison.Ordinal);
 
         Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
         Assert.Equal(references, await AllocationTestData.CaseReferencesAsync(factory.Services));
@@ -1268,15 +1280,22 @@ public sealed class QdosAllocationRecoveryTests
         var currentVersion = await ReceiptVersionAsync(factory.Services, failed.Id);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            await Assert.ThrowsAsync<IntakeReceiptBecameCaseException>(() =>
-                scope.ServiceProvider.GetRequiredService<IAllocateIntake>().RetryAsync(new(
-                    failed.Id,
-                    currentVersion,
-                    retried.State.AttemptId,
-                    GuardStaff(),
-                    $"guard-retry:{Guid.NewGuid():N}",
-                    "Retry again.")));
+            var replay = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>().RetryAsync(new(
+                failed.Id,
+                currentVersion,
+                retried.State.AttemptId,
+                GuardStaff(),
+                $"guard-retry:{Guid.NewGuid():N}",
+                "Retry again."));
+            Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, replay.State.Status);
+            Assert.Equal(retried.State.AttemptId, replay.State.AttemptId);
+            Assert.Equal(retried.State.CaseId, replay.State.CaseId);
+            Assert.True(replay.IsReplay);
+            Assert.True(replay.IsSuppressed);
         }
+        Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        Assert.Equal(references, await AllocationTestData.CaseReferencesAsync(factory.Services));
+        Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "CaseIntakeLinks"));
     }
 
     [Fact]

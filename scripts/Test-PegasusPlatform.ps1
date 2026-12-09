@@ -314,6 +314,41 @@ try {
     New-ZipFixture -Source $webArchiveSource -Archive $webZipPath
     New-ZipFixture -Source $workerArchiveSource -Archive $workerZipPath
     New-ZipFixture -Source $classifierArchiveSource -Archive $classifierZipPath
+    # The same archive-boundary check runs on the CI probe and the release ZIP.
+    # A dependency's credentials.js is valid; WhatsApp package paths, shared
+    # eligibility data, or WhatsApp tools in owned JS are not.
+    $boundarySource = Join-Path $fixtureRoot 'boundary-archive'
+    $boundaryZip = Join-Path $fixtureRoot 'boundary.zip'
+    $commonModule = Join-Path $boundarySource 'node_modules/@pegasus/classifier-common/index.js'
+    $dependencyFile = Join-Path $boundarySource 'node_modules/@anthropic-ai/sdk/lib/credentials.js'
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $commonModule)) | Out-Null
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $dependencyFile)) | Out-Null
+    [IO.File]::WriteAllText($commonModule, 'export const version = 1;')
+    [IO.File]::WriteAllText($dependencyFile, 'dependency credentials module')
+    New-ZipFixture -Source $boundarySource -Archive $boundaryZip
+    Assert-PegasusClassifierArchiveBoundary -ArchivePath $boundaryZip
+    foreach ($probe in @(
+        @{ Path = 'node_modules/pegasus-whatsapp-classifier-agent/index.js'; Value = 'agent' },
+        @{ Path = 'elsewhere/non-content-types.json'; Value = '[]' },
+        @{ Path = 'dist/runs.js'; Value = 'automation.whatsapp' }
+    )) {
+        $probePath = Join-Path $boundarySource $probe.Path
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $probePath)) | Out-Null
+        [IO.File]::WriteAllText($probePath, $probe.Value)
+        New-ZipFixture -Source $boundarySource -Archive $boundaryZip
+        $rejected = $false
+        try { Assert-PegasusClassifierArchiveBoundary -ArchivePath $boundaryZip }
+        catch { $rejected = $true }
+        if (-not $rejected) { throw "Classifier archive accepted forbidden $($probe.Path)." }
+        [IO.File]::Delete($probePath)
+    }
+    [IO.File]::Delete($commonModule)
+    New-ZipFixture -Source $boundarySource -Archive $boundaryZip
+    $rejected = $false
+    try { Assert-PegasusClassifierArchiveBoundary -ArchivePath $boundaryZip }
+    catch { $rejected = $true }
+    if (-not $rejected) { throw 'Classifier archive accepted a missing common module.' }
+
     Set-Content -LiteralPath (Join-Path $fixtureRoot $nativeBundle.Name) -Value 'artifact contract fixture' -Encoding utf8NoBOM
     $artifacts = @('web.zip', 'worker.zip', 'classifier.zip', $nativeBundle.Name) | ForEach-Object {
         $path = Join-Path $fixtureRoot $_
@@ -714,6 +749,38 @@ try {
 }
 finally {
     if ([System.IO.Directory]::Exists($classifierFixture)) { [System.IO.Directory]::Delete($classifierFixture, $true) }
+}
+
+# A common-package-only revision invalidates the installed classifier just as
+# a mail-source revision does; unrelated revisions leave the stamp alone.
+$classifierRepository = Join-Path ([System.IO.Path]::GetTempPath()) "pegasus-classifier-tree-$([guid]::NewGuid().ToString('N'))"
+try {
+    [System.IO.Directory]::CreateDirectory((Join-Path $classifierRepository 'src/pegasus-classifier-agent')) | Out-Null
+    [System.IO.Directory]::CreateDirectory((Join-Path $classifierRepository 'src/pegasus-classifier-common')) | Out-Null
+    & git -C $classifierRepository init --quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the classifier stamp fixture.' }
+    [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'src/pegasus-classifier-agent/index.js'), 'mail 1')
+    [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'src/pegasus-classifier-common/index.js'), 'common 1')
+    & git -C $classifierRepository add -A
+    & git -C $classifierRepository -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit --quiet -m 'initial'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not commit the classifier stamp fixture.' }
+    $initial = Get-PegasusClassifierSourceTree -Git 'git' -RepositoryRoot $classifierRepository
+    [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'src/pegasus-classifier-common/index.js'), 'common 2')
+    & git -C $classifierRepository add -A
+    & git -C $classifierRepository -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit --quiet -m 'common'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not commit the common-package fixture.' }
+    $commonChanged = Get-PegasusClassifierSourceTree -Git 'git' -RepositoryRoot $classifierRepository
+    if ($initial -ceq $commonChanged) { throw 'A common-package change must invalidate the classifier stamp.' }
+    [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'unrelated.txt'), 'unrelated')
+    & git -C $classifierRepository add -A
+    & git -C $classifierRepository -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit --quiet -m 'unrelated'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not commit the unrelated fixture.' }
+    if ((Get-PegasusClassifierSourceTree -Git 'git' -RepositoryRoot $classifierRepository) -cne $commonChanged) {
+        throw 'An unrelated change must not invalidate the classifier stamp.'
+    }
+}
+finally {
+    if ([System.IO.Directory]::Exists($classifierRepository)) { [System.IO.Directory]::Delete($classifierRepository, $true) }
 }
 
 $global:LASTEXITCODE = 0

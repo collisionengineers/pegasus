@@ -52,6 +52,11 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
             {
                 return await CloseOnceAsync(closing, cancellationToken);
             }
+            catch (DbUpdateConcurrencyException) when (attempt < MaximumCloseAttempts)
+            {
+                // The failed context and its pending items have been disposed by CloseOnceAsync.
+                // Read the winning close in a fresh context below.
+            }
             catch (DbUpdateException exception) when (IsDuplicate(exception) && attempt < MaximumCloseAttempts)
             {
                 // Read again below.
@@ -136,11 +141,6 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var query = context.Set<ClassifierRunEntity>().AsNoTracking()
             .Where(item => item.StartedAtUtc >= filter.FromUtc && item.StartedAtUtc < filter.ToUtc);
-        if (filter.Source is { } source)
-        {
-            var wire = ClassifierRunPolicy.WireName(source);
-            query = query.Where(item => item.Source == wire);
-        }
 
         var runningSince = filter.NowUtc - ClassifierRunPolicy.RunningWindow;
         query = filter.Outcome switch
