@@ -368,22 +368,22 @@ internal sealed class DatabaseLessCaseReads :
         Guid caseId, AutomaticRequestKind kind, CancellationToken cancellationToken) =>
         Refused<AutomaticRequestTarget?>(nameof(IAutomaticRequestStore));
 
-    Task IAutomaticRequestStore.DeferAutomaticAsync(
-        Guid workItemId, DateTimeOffset dueAtUtc, bool isReadingWait, CancellationToken cancellationToken) =>
+    Task<bool> IAutomaticRequestStore.DeferAutomaticAsync(
+        AutomaticRequest request, DateTimeOffset dueAtUtc, bool isReadingWait, CancellationToken cancellationToken) =>
         Refused<bool>(nameof(IAutomaticRequestStore));
 
-    Task<Guid?> IAutomaticRequestStore.BeginAutomaticAsync(
-        Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
-        Refused<Guid?>(nameof(IAutomaticRequestStore));
+    Task<AutomaticRequestClaim?> IAutomaticRequestStore.BeginAutomaticAsync(
+        AutomaticRequest request, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Refused<AutomaticRequestClaim?>(nameof(IAutomaticRequestStore));
 
     Task<bool> IAutomaticRequestStore.AskAgainAutomaticAsync(
-        Guid workItemId, Guid begunWorkId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
+        AutomaticRequestClaim claim, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
         Refused<bool>(nameof(IAutomaticRequestStore));
 
     Task<bool> IAutomaticRequestStore.CompleteAutomaticAsync(
-        Guid workItemId,
+        AutomaticRequest request,
         AutomaticRequestPhase expectedPhase,
-        Guid? begunWorkId,
+        AutomaticRequestClaim? claim,
         AutomaticRequestOutcome outcome,
         GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,

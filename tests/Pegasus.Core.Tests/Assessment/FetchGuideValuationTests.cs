@@ -759,13 +759,15 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(1, provider.Calls);
         Assert.Equal(["begin", "complete:Unavailable"], store.Steps);
         Assert.False(AutomaticRequestPolicy.AsksAgain(
-            AutomaticRequestKind.CapValuation, AutomaticRequestOutcome.Unavailable, Open()));
+            AutomaticRequestKind.CapValuation, AutomaticRequestOutcome.Unavailable,
+            new AutomaticRequestClaim(WorkItem, Guid.NewGuid(), false)));
         Assert.False(AutomaticRequestPolicy.AsksAgain(
-            AutomaticRequestKind.GlassesValuation, AutomaticRequestOutcome.NotValued, Open()));
+            AutomaticRequestKind.GlassesValuation, AutomaticRequestOutcome.NotValued,
+            new AutomaticRequestClaim(WorkItem, Guid.NewGuid(), false)));
         Assert.False(AutomaticRequestPolicy.AsksAgain(
             AutomaticRequestKind.GlassesValuation,
             AutomaticRequestOutcome.Unavailable,
-            Open() with { AskedBeforeOn = Guid.NewGuid() }));
+            new AutomaticRequestClaim(WorkItem, Guid.NewGuid(), true)));
     }
 
     /// <summary>

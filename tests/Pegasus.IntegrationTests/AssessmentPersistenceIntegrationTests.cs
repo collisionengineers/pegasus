@@ -2492,8 +2492,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var now = harness.Clock.GetUtcNow();
         var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
 
-        var begunOn = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
-        Assert.Equal(caseId, begunOn);
+        var begunOn = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
+        Assert.Equal(caseId, begunOn?.WorkId);
 
         var auditId = Guid.NewGuid();
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -2510,7 +2510,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
 
         Assert.True(await store.RecordAutomaticAsync(
             caseId,
-            begunOn!.Value,
+            begunOn!.WorkId,
             AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation),
             "automatic-valuation-work-pin-card",
             new ValuationDetails(
@@ -2518,7 +2518,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             now,
             CancellationToken.None));
         await store.CompleteAutomaticAsync(
-            request.WorkItemId, AutomaticRequestPhase.Processing, begunOn,
+            request, AutomaticRequestPhase.Processing, begunOn,
             AutomaticRequestOutcome.Recorded, null, now, CancellationToken.None);
 
         await using var read = await harness.Factory.CreateDbContextAsync();
@@ -2537,8 +2537,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var store = new EfAutomaticRequestStore(harness.Factory);
         var now = harness.Clock.GetUtcNow();
         var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
-        var begunWork = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
-        Assert.Equal(caseId, begunWork);
+        var begunWork = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
+        Assert.Equal(caseId, begunWork?.WorkId);
 
         var auditId = Guid.NewGuid();
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -2554,7 +2554,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         }
 
         Assert.False(await store.CompleteAutomaticAsync(
-            request.WorkItemId,
+            request,
             AutomaticRequestPhase.Pending,
             null,
             AutomaticRequestOutcome.SwitchedOff,
@@ -2562,9 +2562,9 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             now,
             CancellationToken.None));
         Assert.False(await store.CompleteAutomaticAsync(
-            request.WorkItemId,
+            request,
             AutomaticRequestPhase.Processing,
-            auditId,
+            begunWork! with { WorkId = auditId },
             AutomaticRequestOutcome.Recorded,
             null,
             now,
@@ -2579,7 +2579,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         }
 
         Assert.True(await store.CompleteAutomaticAsync(
-            request.WorkItemId,
+            request,
             AutomaticRequestPhase.Processing,
             begunWork,
             AutomaticRequestOutcome.Recorded,
@@ -2592,7 +2592,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.Equal(caseId, item.WorkId);
         Assert.Null(item.FailureCode);
         Assert.False(await store.CompleteAutomaticAsync(
-            request.WorkItemId,
+            request,
             AutomaticRequestPhase.Processing,
             begunWork,
             AutomaticRequestOutcome.Unavailable,
@@ -2612,7 +2612,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var store = new EfAutomaticRequestStore(harness.Factory);
         var now = harness.Clock.GetUtcNow();
         var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
-        var begunWork = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
+        var begunWork = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
         Assert.NotNull(begunWork);
         var triggerName = $"FailAutomaticCompletion{Guid.NewGuid():N}";
         await harness.Database.ExecuteAsync(
@@ -2624,7 +2624,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         try
         {
             await Assert.ThrowsAnyAsync<DbException>(() => store.CompleteAutomaticAsync(
-                request.WorkItemId,
+                request,
                 AutomaticRequestPhase.Processing,
                 begunWork,
                 AutomaticRequestOutcome.Recorded,
@@ -2647,7 +2647,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.Empty(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
 
         Assert.True(await store.CompleteAutomaticAsync(
-            request.WorkItemId,
+            request,
             AutomaticRequestPhase.Processing,
             begunWork,
             AutomaticRequestOutcome.Recorded,
@@ -2987,12 +2987,16 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.True(AutomaticRequestPolicy.WaitsForReading(AutomaticRequestKind.GlassesValuation, unread));
 
         // Only a wait for the files is counted.
-        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(1), true, CancellationToken.None);
-        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(2), true, CancellationToken.None);
-        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(3), false, CancellationToken.None);
+        Assert.True(await store.DeferAutomaticAsync(request, now.AddMinutes(1), true, CancellationToken.None));
+        request = request with { DueAtUtc = now.AddMinutes(1), AttemptCount = 1 };
+        Assert.True(await store.DeferAutomaticAsync(request, now.AddMinutes(2), true, CancellationToken.None));
+        request = request with { DueAtUtc = now.AddMinutes(2), AttemptCount = 2 };
+        Assert.True(await store.DeferAutomaticAsync(request, now.AddMinutes(3), false, CancellationToken.None));
+        request = request with { DueAtUtc = now.AddMinutes(3) };
         Assert.Equal(2, (await TargetAsync()).ReadingWaits);
 
-        await store.DeferAutomaticAsync(request.WorkItemId, now.AddMinutes(4), true, CancellationToken.None);
+        Assert.True(await store.DeferAutomaticAsync(request, now.AddMinutes(4), true, CancellationToken.None));
+        request = request with { DueAtUtc = now.AddMinutes(4), AttemptCount = 3 };
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             await context.ExternalWorkItems
@@ -3032,11 +3036,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var store = new EfAutomaticRequestStore(harness.Factory);
         var now = harness.Clock.GetUtcNow();
         var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
-        var begunWork = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
+        var begunWork = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
         Assert.NotNull(begunWork);
 
         Assert.True(await store.CompleteAutomaticAsync(
-            request.WorkItemId, AutomaticRequestPhase.Processing, begunWork,
+            request, AutomaticRequestPhase.Processing, begunWork,
             outcome, reason, now, CancellationToken.None));
 
         await using var context = await harness.Factory.CreateDbContextAsync();
@@ -3064,9 +3068,10 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
         Assert.False((await store.ReadAutomaticTargetAsync(
             caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!.AskedBefore);
-        var begunWork = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
+        var begunWork = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
         Assert.NotNull(begunWork);
-        Assert.False(await store.AskAgainAutomaticAsync(request.WorkItemId, Guid.NewGuid(), due, CancellationToken.None));
+        Assert.False(await store.AskAgainAutomaticAsync(
+            begunWork! with { WorkId = Guid.NewGuid() }, due, CancellationToken.None));
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var inFlight = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == request.WorkItemId);
@@ -3075,7 +3080,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             Assert.Equal(1, inFlight.AttemptCount);
         }
 
-        Assert.True(await store.AskAgainAutomaticAsync(request.WorkItemId, begunWork!.Value, due, CancellationToken.None));
+        Assert.True(await store.AskAgainAutomaticAsync(begunWork!, due, CancellationToken.None));
 
         Assert.Empty(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
         Assert.Null(await store.ReadSettledAutomaticAsync(
@@ -3096,10 +3101,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.Equal(
             request.WorkItemId,
             Assert.Single(await store.ListDueAutomaticAsync(due, 10, CancellationToken.None)).WorkItemId);
-        var retryWork = await store.BeginAutomaticAsync(request.WorkItemId, due, CancellationToken.None);
+        var retryRequest = Assert.Single(await store.ListDueAutomaticAsync(due, 10, CancellationToken.None));
+        var retryWork = await store.BeginAutomaticAsync(retryRequest, due, CancellationToken.None);
         Assert.NotNull(retryWork);
         Assert.True(await store.CompleteAutomaticAsync(
-            request.WorkItemId, AutomaticRequestPhase.Processing, retryWork,
+            retryRequest, AutomaticRequestPhase.Processing, retryWork,
             AutomaticRequestOutcome.Unavailable, null, due, CancellationToken.None));
 
         Assert.Empty(await store.ListDueAutomaticAsync(due, 10, CancellationToken.None));
@@ -3113,6 +3119,89 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             Assert.Equal("completed", work.State);
             Assert.Equal(1, work.AttemptCount);
         }
+    }
+
+    [Fact]
+    public async Task AStaleFirstPassCannotClaimOrRescheduleTheSingleGlassRetry()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var accepted = await harness.AcceptAsync("automatic-valuation-stale-retry-case");
+        var caseId = accepted.Identity.CaseId;
+        var store = new EfAutomaticRequestStore(harness.Factory);
+        var now = harness.Clock.GetUtcNow();
+        var firstPass = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
+        var firstClaim = await store.BeginAutomaticAsync(firstPass, now, CancellationToken.None);
+        Assert.NotNull(firstClaim);
+
+        var due = now + AutomaticRequestPolicy.AskAgainAfter;
+        Assert.True(await store.AskAgainAutomaticAsync(firstClaim!, due, CancellationToken.None));
+
+        // A second reader retained the same first-pass snapshot while the
+        // first worker was in the provider. Its claim and pending-only actions
+        // must not act on the newly scheduled retry.
+        Assert.Null(await store.BeginAutomaticAsync(firstPass, now, CancellationToken.None));
+        Assert.Null(await store.BeginAutomaticAsync(
+            firstPass with
+            {
+                DueAtUtc = due,
+                FailureCode = nameof(AutomaticRequestOutcome.Unavailable)
+            },
+            now,
+            CancellationToken.None));
+        Assert.False(await store.DeferAutomaticAsync(firstPass, now.AddMinutes(1), false, CancellationToken.None));
+        Assert.False(await store.CompleteAutomaticAsync(
+            firstPass,
+            AutomaticRequestPhase.Pending,
+            null,
+            AutomaticRequestOutcome.SwitchedOff,
+            null,
+            now,
+            CancellationToken.None));
+        Assert.False(await store.CompleteAutomaticAsync(
+            firstPass,
+            AutomaticRequestPhase.Processing,
+            firstClaim,
+            AutomaticRequestOutcome.Unavailable,
+            null,
+            now,
+            CancellationToken.None));
+
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var waiting = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == firstPass.WorkItemId);
+            Assert.Equal("pending", waiting.State);
+            Assert.Equal(due, waiting.DueAtUtc);
+            Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), waiting.FailureCode);
+            Assert.Equal(0, waiting.AttemptCount);
+        }
+
+        var retry = Assert.Single(await store.ListDueAutomaticAsync(due, 10, CancellationToken.None));
+        Assert.Equal(nameof(AutomaticRequestOutcome.Unavailable), retry.FailureCode);
+        var retryClaim = await store.BeginAutomaticAsync(retry, due, CancellationToken.None);
+        Assert.NotNull(retryClaim);
+        Assert.True(retryClaim!.AskedBefore);
+        Assert.False(await store.CompleteAutomaticAsync(
+            firstPass,
+            AutomaticRequestPhase.Processing,
+            firstClaim,
+            AutomaticRequestOutcome.Unavailable,
+            null,
+            due,
+            CancellationToken.None));
+        Assert.False(await store.AskAgainAutomaticAsync(retryClaim!, due + AutomaticRequestPolicy.AskAgainAfter, CancellationToken.None));
+        Assert.True(await store.CompleteAutomaticAsync(
+            retry,
+            AutomaticRequestPhase.Processing,
+            retryClaim!,
+            AutomaticRequestOutcome.Unavailable,
+            null,
+            due,
+            CancellationToken.None));
+        Assert.Empty(await store.ListDueAutomaticAsync(due + AutomaticRequestPolicy.AskAgainAfter, 10, CancellationToken.None));
+        Assert.Equal(
+            new AutomaticRequestSettlement(AutomaticRequestOutcome.Unavailable, null),
+            await store.ReadSettledAutomaticAsync(
+                caseId, AutomaticRequestKind.GlassesValuation, CaseWorkSelector.Current, CancellationToken.None));
     }
 
     /// <summary>
@@ -3135,9 +3224,9 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var card = new ValuationDetails(
             ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 30), null, 17_000m, 16_000m, new DateOnly(2031, 5, 1));
         var request = Assert.Single(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
-        var firstWork = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
-        Assert.Equal(caseId, firstWork);
-        Assert.True(await store.AskAgainAutomaticAsync(request.WorkItemId, firstWork!.Value, due, CancellationToken.None));
+        var firstWork = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
+        Assert.Equal(caseId, firstWork?.WorkId);
+        Assert.True(await store.AskAgainAutomaticAsync(firstWork!, due, CancellationToken.None));
 
         var auditId = Guid.NewGuid();
         await using (var context = await harness.Factory.CreateDbContextAsync())
@@ -3159,12 +3248,13 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             caseId, AutomaticRequestKind.GlassesValuation, CancellationToken.None))!;
         Assert.Equal(caseId, target.AskedBeforeOn);
         Assert.True(AutomaticRequestPolicy.IsNeeded(target));
-        var retryWork = await store.BeginAutomaticAsync(request.WorkItemId, due, CancellationToken.None);
-        Assert.Equal(caseId, retryWork);
+        var retryRequest = Assert.Single(await store.ListDueAutomaticAsync(due, 10, CancellationToken.None));
+        var retryWork = await store.BeginAutomaticAsync(retryRequest, due, CancellationToken.None);
+        Assert.Equal(caseId, retryWork?.WorkId);
         Assert.True(await store.RecordAutomaticAsync(
             caseId, caseId, actor, "automatic-valuation-ask-again-inspection-card", card, due, CancellationToken.None));
         await store.CompleteAutomaticAsync(
-            request.WorkItemId, AutomaticRequestPhase.Processing, retryWork,
+            retryRequest, AutomaticRequestPhase.Processing, retryWork,
             AutomaticRequestOutcome.Recorded, null, due, CancellationToken.None);
 
         await using (var read = await harness.Factory.CreateDbContextAsync())
@@ -3204,11 +3294,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             caseId, AutomaticRequestKind.GlassesValuation, work, CancellationToken.None);
 
         Assert.Null(await ReadAsync(CaseWorkSelector.Current));
-        var begunWork = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
+        var begunWork = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
         Assert.NotNull(begunWork);
         Assert.Null(await ReadAsync(CaseWorkSelector.Current));
         await store.CompleteAutomaticAsync(
-            request.WorkItemId,
+            request,
             AutomaticRequestPhase.Processing,
             begunWork,
             AutomaticRequestOutcome.NotValued,
@@ -3292,15 +3382,15 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
             15600m,
             new DateOnly(2031, 5, 1));
         var actor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
-        var begunWork = await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None);
+        var begunWork = await store.BeginAutomaticAsync(request, now, CancellationToken.None);
         Assert.NotNull(begunWork);
-        Assert.Null(await store.BeginAutomaticAsync(request.WorkItemId, now, CancellationToken.None));
+        Assert.Null(await store.BeginAutomaticAsync(request, now, CancellationToken.None));
         Assert.True(await store.RecordAutomaticAsync(
             caseId, caseId, actor, "automatic-valuation:first", card, now, CancellationToken.None));
         Assert.False(await store.RecordAutomaticAsync(
             caseId, caseId, actor, "automatic-valuation:again", card, now, CancellationToken.None));
         await store.CompleteAutomaticAsync(
-            request.WorkItemId, AutomaticRequestPhase.Processing, begunWork,
+            request, AutomaticRequestPhase.Processing, begunWork,
             AutomaticRequestOutcome.Recorded, null, now, CancellationToken.None);
         Assert.Empty(await store.ListDueAutomaticAsync(now, 10, CancellationToken.None));
 

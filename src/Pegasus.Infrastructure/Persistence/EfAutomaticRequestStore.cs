@@ -125,9 +125,18 @@ internal sealed class EfAutomaticRequestStore(
             .OrderBy(item => item.DueAtUtc)
             .ThenBy(item => item.Id)
             .Take(maximumItems)
-            .Select(item => new { item.Id, CaseId = item.CaseId!.Value, item.Kind })
+            .Select(item => new
+            {
+                item.Id,
+                CaseId = item.CaseId!.Value,
+                item.Kind,
+                item.DueAtUtc,
+                item.AttemptCount,
+                item.FailureCode
+            })
             .ToListAsync(cancellationToken);
-        return [.. due.Select(item => new AutomaticRequest(item.Id, item.CaseId, RequestKind(item.Kind)))];
+        return [.. due.Select(item => new AutomaticRequest(
+            item.Id, item.CaseId, RequestKind(item.Kind), item.DueAtUtc, item.AttemptCount, item.FailureCode))];
     }
 
     public async Task<AutomaticRequestTarget?> ReadAutomaticTargetAsync(
@@ -144,51 +153,59 @@ internal sealed class EfAutomaticRequestStore(
             : await TargetAsync(context, workflow, kind, cancellationToken);
     }
 
-    public async Task DeferAutomaticAsync(
-        Guid workItemId,
+    public async Task<bool> DeferAutomaticAsync(
+        AutomaticRequest request,
         DateTimeOffset dueAtUtc,
         bool isReadingWait,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var waiting = context.ExternalWorkItems
-            .Where(item => item.Id == workItemId
+            .Where(item => item.Id == request.WorkItemId
                 && WorkKinds.Contains(item.Kind)
-                && item.State == ExternalWorkStatePersistence.Pending);
+                && item.State == ExternalWorkStatePersistence.Pending
+                && item.DueAtUtc == request.DueAtUtc
+                && item.AttemptCount == request.AttemptCount
+                && item.FailureCode == request.FailureCode);
         // A wait for the Case's files to be read is counted in AttemptCount,
         // which nothing else raises before the request starts.
         var counted = isReadingWait ? 1 : 0;
-        await waiting.ExecuteUpdateAsync(
+        return await waiting.ExecuteUpdateAsync(
             setters => setters
                 .SetProperty(item => item.DueAtUtc, dueAtUtc)
                 .SetProperty(item => item.AttemptCount, item => item.AttemptCount + counted),
-            cancellationToken);
+            cancellationToken) == 1;
     }
 
-    public async Task<Guid?> BeginAutomaticAsync(Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    public async Task<AutomaticRequestClaim?> BeginAutomaticAsync(
+        AutomaticRequest request, DateTimeOffset nowUtc, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // The work the request is made for is the Case's current work as it
         // starts, which is the work its ask values; the work that is current
         // when it settles may be another. A request asked again keeps the work
         // its first ask began on.
-        var request = await context.ExternalWorkItems.AsNoTracking()
-            .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
+        var row = await context.ExternalWorkItems.AsNoTracking()
+            .Where(item => item.Id == request.WorkItemId && WorkKinds.Contains(item.Kind))
             .Select(item => new { item.CaseId, item.WorkId, item.FailureCode })
             .SingleOrDefaultAsync(cancellationToken);
-        Guid? workId = request is null
+        Guid? workId = row is null
             ? null
-            : IsAskedAgain(request.FailureCode) && request.WorkId is { } askedOn
+            : IsAskedAgain(row.FailureCode) && row.WorkId is { } askedOn
                 ? askedOn
-                : request.CaseId is { } id
+                : row.CaseId is { } id
                     ? await CaseWorkScope.CurrentIdAsync(context, id, cancellationToken)
                     : null;
         // Processing is never picked again: if the host stops while the
         // provider answers, the request is not asked a second time.
         var begun = await context.ExternalWorkItems
-            .Where(item => item.Id == workItemId
+            .Where(item => item.Id == request.WorkItemId
                 && WorkKinds.Contains(item.Kind)
-                && item.State == ExternalWorkStatePersistence.Pending)
+                && item.State == ExternalWorkStatePersistence.Pending
+                && item.DueAtUtc == request.DueAtUtc
+                && item.DueAtUtc <= nowUtc
+                && item.AttemptCount == request.AttemptCount
+                && item.FailureCode == request.FailureCode)
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Processing)
@@ -196,15 +213,23 @@ internal sealed class EfAutomaticRequestStore(
                     .SetProperty(item => item.WorkId, workId)
                     .SetProperty(item => item.DueAtUtc, nowUtc),
                 cancellationToken) == 1;
-        return begun ? workId : null;
+        return begun && workId is { } pinned
+            ? new AutomaticRequestClaim(
+                request.WorkItemId, pinned, IsAskedAgain(request.FailureCode), request.FailureCode,
+                nowUtc, request.AttemptCount + 1)
+            : null;
     }
 
     public async Task<bool> AskAgainAutomaticAsync(
-        Guid workItemId,
-        Guid begunWorkId,
+        AutomaticRequestClaim claim,
         DateTimeOffset dueAtUtc,
         CancellationToken cancellationToken)
     {
+        if (claim.AskedBefore)
+        {
+            return false;
+        }
+
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // The asked request waits again, carrying the outcome it is asked
         // again for, which no waiting request carries otherwise: the target
@@ -214,10 +239,13 @@ internal sealed class EfAutomaticRequestStore(
         // AttemptCount counts only the waits for the Case's files and the ask
         // again spends none of ReadingWaitLimit. A settled request is not moved.
         return await context.ExternalWorkItems
-            .Where(item => item.Id == workItemId
+            .Where(item => item.Id == claim.WorkItemId
                 && WorkKinds.Contains(item.Kind)
                 && item.State == ExternalWorkStatePersistence.Processing
-                && item.WorkId == begunWorkId)
+                && item.WorkId == claim.WorkId
+                && item.FailureCode == claim.FailureCode
+                && item.DueAtUtc == claim.DueAtUtc
+                && item.AttemptCount == claim.AttemptCount)
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(item => item.State, ExternalWorkStatePersistence.Pending)
@@ -272,9 +300,9 @@ internal sealed class EfAutomaticRequestStore(
     }
 
     public async Task<bool> CompleteAutomaticAsync(
-        Guid workItemId,
+        AutomaticRequest requestSnapshot,
         AutomaticRequestPhase expectedPhase,
-        Guid? begunWorkId,
+        AutomaticRequestClaim? claim,
         AutomaticRequestOutcome outcome,
         GuideValuationNotValuedReason? notValuedReason,
         DateTimeOffset nowUtc,
@@ -286,10 +314,10 @@ internal sealed class EfAutomaticRequestStore(
             AutomaticRequestPhase.Processing => ExternalWorkStatePersistence.Processing,
             _ => throw new ArgumentOutOfRangeException(nameof(expectedPhase), expectedPhase, "The automatic request phase is unknown."),
         };
-        if ((expectedPhase == AutomaticRequestPhase.Processing) != begunWorkId.HasValue)
+        if ((expectedPhase == AutomaticRequestPhase.Processing) != (claim is not null))
         {
             throw new ArgumentException(
-                "Only a processing automatic request has a pinned work.", nameof(begunWorkId));
+                "Only a processing automatic request has a claim.", nameof(claim));
         }
 
         string? code = outcome == AutomaticRequestOutcome.Recorded ? null : outcome.ToString();
@@ -298,11 +326,11 @@ internal sealed class EfAutomaticRequestStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // The work the request was made for is the one it began on; a request
         // settled unasked, which never began, records the Case's current work.
-        var workId = begunWorkId;
+        var workId = claim?.WorkId;
         if (expectedPhase == AutomaticRequestPhase.Pending)
         {
             var caseId = await context.ExternalWorkItems.AsNoTracking()
-                .Where(item => item.Id == workItemId && WorkKinds.Contains(item.Kind))
+                .Where(item => item.Id == requestSnapshot.WorkItemId && WorkKinds.Contains(item.Kind))
                 .Select(item => item.CaseId)
                 .SingleOrDefaultAsync(cancellationToken);
             workId = caseId is { } id
@@ -310,12 +338,22 @@ internal sealed class EfAutomaticRequestStore(
                 : null;
         }
         var request = context.ExternalWorkItems
-            .Where(item => item.Id == workItemId
+            .Where(item => item.Id == requestSnapshot.WorkItemId
                 && WorkKinds.Contains(item.Kind)
                 && item.State == expectedState);
-        if (begunWorkId is { } expectedWorkId)
+        if (claim is { } expectedClaim)
         {
-            request = request.Where(item => item.WorkId == expectedWorkId);
+            request = request.Where(item => item.WorkId == expectedClaim.WorkId
+                && item.DueAtUtc == expectedClaim.DueAtUtc
+                && item.AttemptCount == expectedClaim.AttemptCount
+                && item.FailureCode == expectedClaim.FailureCode);
+        }
+        else
+        {
+            request = request.Where(item => item.DueAtUtc == requestSnapshot.DueAtUtc
+                && item.AttemptCount == requestSnapshot.AttemptCount
+                && item.FailureCode == requestSnapshot.FailureCode
+                && item.DueAtUtc <= nowUtc);
         }
 
         return await request.ExecuteUpdateAsync(

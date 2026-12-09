@@ -2461,22 +2461,22 @@ public sealed partial class CaseValuationSectionWebTests
             Guid forCase, AutomaticRequestKind kind, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        Task IAutomaticRequestStore.DeferAutomaticAsync(
-            Guid workItemId, DateTimeOffset dueAtUtc, bool isReadingWait, CancellationToken cancellationToken) =>
+        Task<bool> IAutomaticRequestStore.DeferAutomaticAsync(
+            AutomaticRequest request, DateTimeOffset dueAtUtc, bool isReadingWait, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        Task<Guid?> IAutomaticRequestStore.BeginAutomaticAsync(
-            Guid workItemId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+        Task<AutomaticRequestClaim?> IAutomaticRequestStore.BeginAutomaticAsync(
+            AutomaticRequest request, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         Task<bool> IAutomaticRequestStore.AskAgainAutomaticAsync(
-            Guid workItemId, Guid begunWorkId, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
+            AutomaticRequestClaim claim, DateTimeOffset dueAtUtc, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         Task<bool> IAutomaticRequestStore.CompleteAutomaticAsync(
-            Guid workItemId,
+            AutomaticRequest request,
             AutomaticRequestPhase expectedPhase,
-            Guid? begunWorkId,
+            AutomaticRequestClaim? claim,
             AutomaticRequestOutcome outcome,
             GuideValuationNotValuedReason? notValuedReason,
             DateTimeOffset nowUtc,
