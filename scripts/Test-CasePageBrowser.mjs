@@ -192,7 +192,8 @@ function fixture() {
             + '<input type="hidden" name="isUrgent" value="' + !urgent + '">'
             + '<input type="hidden" name="expectedVersion" value="' + state.version + '">'
             + '<input type="hidden" name="operationKey" value="urgent-' + state.version + '">'
-            + '<button type="submit" data-case-urgency>' + (urgent ? 'Clear urgent mark' : 'Mark as urgent') + '</button></form>';
+            + '<button type="submit" data-case-urgency><svg class="icon" aria-hidden="true"><use href="#icon-zap"></use></svg>'
+            + '<span>' + (urgent ? 'Clear urgent mark' : 'Mark as urgent') + '</span></button></form>';
     }
     var noteTexts = { n1: new Array(30).join('The repairer found more damage to the boot floor. '), n2: 'Keys are with the garage.', n3: 'Ring after 4pm.' };
     window.pinned = ['n1', 'n2', 'n3']; window.pinNotice = '';
@@ -1883,6 +1884,23 @@ try {
 
         assert.deepEqual(seen.unchanged.posts.map(post => post.split(' ').slice(0, 2).join(' ')), ['n3 unpinned']);
         assert.deepEqual(seen.unpinnedElsewhere, { posts: [], busy: 0 }, 'The redrawn row asks to pin, so the Unpin pressed posts nothing');
+        return seen;
+    });
+
+    await scenario('Urgency keeps its icon through in-place Mark and Clear (2618)', async seen => {
+        await open('urgency=1&editing=1');
+        const action = "document.querySelector('[data-case-urgency]')";
+        const icon = "document.querySelector('[data-case-urgency] use').getAttribute('href')";
+        seen.before = await evaluate(icon);
+        await evaluate("press('[data-case-urgency]')");
+        await waitFor(action + " && " + action + ".textContent.trim() === 'Clear urgent mark' && !" + action + ".hasAttribute('data-busy-complete')");
+        seen.marked = await evaluate(icon);
+        await evaluate("press('[data-case-urgency]')");
+        await waitFor(action + " && " + action + ".textContent.trim() === 'Mark as urgent' && !" + action + ".hasAttribute('data-busy-complete')");
+        seen.cleared = await evaluate(icon);
+        assert.equal(seen.before, '#icon-zap');
+        assert.equal(seen.marked, '#icon-zap');
+        assert.equal(seen.cleared, '#icon-zap');
         return seen;
     });
 
