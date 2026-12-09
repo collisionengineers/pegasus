@@ -37,6 +37,7 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
         var logged = Assert.Single(failureLog.Entries);
         Assert.Equal(stagedReceiptId, logged.StagedReceiptId);
         Assert.Equal(workItemId, logged.WorkItemId);
+        Assert.Equal(receiptId, logged.ProcessedReceiptId);
         Assert.Equal(1, logged.AttemptCount);
         Assert.Equal(ProcessQueuedIntake.RetryDelays.Length, logged.MaxAttempts);
         Assert.Equal("intake_processing_failure", logged.FailureCode);
@@ -71,6 +72,7 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
         var logged = Assert.Single(failureLog.Entries);
         Assert.Equal(stagedReceiptId, logged.StagedReceiptId);
         Assert.Equal(workItemId, logged.WorkItemId);
+        Assert.Equal(receiptId, logged.ProcessedReceiptId);
         Assert.Equal(finalAttempt, logged.AttemptCount);
         Assert.Equal(ProcessQueuedIntake.RetryDelays.Length, logged.MaxAttempts);
         Assert.Equal("artifact_retention_failure", logged.FailureCode);
@@ -281,6 +283,7 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
         public void TransientFailure(
             Guid stagedReceiptId,
             Guid workItemId,
+            Guid? processedReceiptId,
             int attemptCount,
             int maxAttempts,
             string failureCode,
@@ -292,13 +295,14 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
                 throw ExceptionToThrow;
             }
 
-            Entries.Add(new(stagedReceiptId, workItemId, attemptCount, maxAttempts, failureCode, terminal, exception));
+            Entries.Add(new(stagedReceiptId, workItemId, processedReceiptId, attemptCount, maxAttempts, failureCode, terminal, exception));
         }
     }
 
     private sealed record LoggedFailure(
         Guid StagedReceiptId,
         Guid WorkItemId,
+        Guid? ProcessedReceiptId,
         int AttemptCount,
         int MaxAttempts,
         string FailureCode,

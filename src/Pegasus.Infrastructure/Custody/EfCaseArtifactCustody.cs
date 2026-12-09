@@ -26,7 +26,7 @@ internal sealed partial class EfCaseArtifactCustody(
 {
     internal const long MaximumArtifactContentLength = 128L * 1024 * 1024;
     // Only the configured folder id, the exception type and any HTTP status are
-    // written. The logger is guarded, so a logging fault never replaces the
+    // written, never the exception itself. The logger is guarded, so a logging fault never replaces the
     // proof failure it describes.
     private void LogHoldingFolderProofFailed(Exception exception, string folderId)
     {
@@ -37,22 +37,12 @@ internal sealed partial class EfCaseArtifactCustody(
                 return;
             }
 
-            var status = "none";
-            for (var current = exception; current is not null; current = current.InnerException)
-            {
-                if (current is HttpRequestException { StatusCode: { } code })
-                {
-                    status = $"{(int)code}";
-                    break;
-                }
-            }
-
             LogHoldingFolderProof(
                 logger,
-                exception,
                 folderId,
-                exception.GetType().FullName ?? exception.GetType().Name,
-                status);
+                Pegasus.Infrastructure.Intake.IntakeLogFields.TypeName(exception),
+                Pegasus.Infrastructure.Intake.IntakeLogFields.RootTypeName(exception),
+                Pegasus.Infrastructure.Intake.IntakeLogFields.HttpStatus(exception));
         }
         catch (Exception)
         {
@@ -61,12 +51,12 @@ internal sealed partial class EfCaseArtifactCustody(
 
     [LoggerMessage(
         Level = LogLevel.Error,
-        Message = "The configured holding folder {HoldingFolderId} could not be proved: {ExceptionType}, HTTP status {HttpStatus}.")]
+        Message = "The configured holding folder {HoldingFolderId} could not be proved: {ExceptionType}, root {RootExceptionType}, HTTP status {HttpStatus}.")]
     private static partial void LogHoldingFolderProof(
         ILogger logger,
-        Exception exception,
         string holdingFolderId,
         string exceptionType,
+        string rootExceptionType,
         string httpStatus);
 
     public async Task<CaseArtifactCustodyResult> RetainAsync(

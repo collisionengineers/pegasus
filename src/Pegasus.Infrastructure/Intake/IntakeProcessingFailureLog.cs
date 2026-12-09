@@ -6,7 +6,9 @@ namespace Pegasus.Infrastructure.Intake;
 /// <summary>
 /// Writes a Warning when queued intake processing schedules a retry after a
 /// transient failure and an Error once its retry budget is spent, because the
-/// Worker's Application Insights provider keeps nothing below Warning.
+/// Worker's Application Insights provider keeps nothing below Warning. Only
+/// ids, the failure code, exception types and any HTTP status are written; the
+/// exception object and its messages are provider-supplied and are not.
 /// </summary>
 internal sealed partial class IntakeProcessingFailureLog(
     ILogger<IntakeProcessingFailureLog> logger) : IIntakeProcessingFailureLog
@@ -14,6 +16,7 @@ internal sealed partial class IntakeProcessingFailureLog(
     public void TransientFailure(
         Guid stagedReceiptId,
         Guid workItemId,
+        Guid? processedReceiptId,
         int attemptCount,
         int maxAttempts,
         string failureCode,
@@ -29,68 +32,67 @@ internal sealed partial class IntakeProcessingFailureLog(
             return;
         }
 
-        var exceptionType = exception.GetType().FullName ?? exception.GetType().Name;
-        var baseException = exception.GetBaseException();
-        var innerCause = ReferenceEquals(baseException, exception)
-            ? "none"
-            : $"{baseException.GetType().FullName ?? baseException.GetType().Name}: {baseException.Message}";
+        var receipt = processedReceiptId?.ToString("D") ?? "none";
+        var exceptionType = IntakeLogFields.TypeName(exception);
+        var rootType = IntakeLogFields.RootTypeName(exception);
+        var status = IntakeLogFields.HttpStatus(exception);
         if (terminal)
         {
             LogRetriesExhausted(
                 logger,
-                exception,
                 stagedReceiptId,
                 workItemId,
+                receipt,
                 attemptCount,
                 maxAttempts,
                 failureCode,
                 exceptionType,
-                exception.Message,
-                innerCause);
+                rootType,
+                status);
         }
         else
         {
             LogRetryScheduled(
                 logger,
-                exception,
                 stagedReceiptId,
                 workItemId,
+                receipt,
                 attemptCount,
                 maxAttempts,
                 failureCode,
                 exceptionType,
-                exception.Message,
-                innerCause);
+                rootType,
+                status);
         }
     }
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "Intake processing for staged receipt {StagedReceiptId} (work item {WorkItemId}) failed transiently on attempt {AttemptCount} of {MaxAttempts} ({FailureCode}): {ExceptionType}: {ExceptionMessage}. Inner cause: {InnerCause}.")]
+        Message = "Intake processing for staged receipt {StagedReceiptId} (work item {WorkItemId}, processed receipt {ProcessedReceiptId}) failed transiently on attempt {AttemptCount} of {MaxAttempts} ({FailureCode}): {ExceptionType}, root {RootExceptionType}, HTTP status {HttpStatus}.")]
     private static partial void LogRetryScheduled(
         ILogger logger,
-        Exception exception,
         Guid stagedReceiptId,
         Guid workItemId,
+        string processedReceiptId,
         int attemptCount,
         int maxAttempts,
         string failureCode,
         string exceptionType,
-        string exceptionMessage,
-        string innerCause);
+        string rootExceptionType,
+        string httpStatus);
 
     [LoggerMessage(
         Level = LogLevel.Error,
-        Message = "Intake processing for staged receipt {StagedReceiptId} (work item {WorkItemId}) exhausted retries on attempt {AttemptCount} of {MaxAttempts} ({FailureCode}): {ExceptionType}: {ExceptionMessage}. Inner cause: {InnerCause}.")]
+        Message = "Intake processing for staged receipt {StagedReceiptId} (work item {WorkItemId}, processed receipt {ProcessedReceiptId}) exhausted retries on attempt {AttemptCount} of {MaxAttempts} ({FailureCode}): {ExceptionType}, root {RootExceptionType}, HTTP status {HttpStatus}.")]
     private static partial void LogRetriesExhausted(
         ILogger logger,
-        Exception exception,
         Guid stagedReceiptId,
         Guid workItemId,
+        string processedReceiptId,
         int attemptCount,
         int maxAttempts,
         string failureCode,
         string exceptionType,
-        string exceptionMessage,
-        string innerCause);
+        string rootExceptionType,
+        string httpStatus);
 }

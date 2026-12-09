@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -10,18 +11,20 @@ namespace Pegasus.IntegrationTests;
 public sealed class IntakeProcessingFailureLogTests
 {
     [Fact]
-    public void RetryFailureLogsAWarningNamingTheStagedReceiptWorkItemAttemptAndExceptionCause()
+    public void RetryFailureLogsIdsFailureCodeTypesAndStatusButNeitherMessageNorExceptionObject()
     {
-        var logger = new RecordingLogger<IntakeProcessingFailureLog>();
+        var logger = new DiagnosticLogCapture<IntakeProcessingFailureLog>();
         var failureLog = new IntakeProcessingFailureLog(logger);
         var stagedReceiptId = Guid.NewGuid();
         var workItemId = Guid.NewGuid();
-        var inner = new TimeoutException("Connection pool timeout expired.");
-        var exception = new IntakeDependencyUnavailableException("Database read failed.", inner);
+        var processedReceiptId = Guid.NewGuid();
+        var inner = new HttpRequestException("INNER-MARKER", null, HttpStatusCode.NotFound);
+        var exception = new IntakeDependencyUnavailableException("OUTER-MARKER", inner);
 
         failureLog.TransientFailure(
             stagedReceiptId,
             workItemId,
+            processedReceiptId,
             attemptCount: 1,
             maxAttempts: 5,
             failureCode: "intake_processing_failure",
@@ -30,20 +33,27 @@ public sealed class IntakeProcessingFailureLogTests
 
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(LogLevel.Warning, entry.Level);
-        Assert.Same(exception, entry.Exception);
+        Assert.Null(entry.Exception);
+        foreach (var text in new[] { entry.Message, entry.Fields })
+        {
+            Assert.DoesNotContain("OUTER-MARKER", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("INNER-MARKER", text, StringComparison.Ordinal);
+        }
+
         Assert.Contains(stagedReceiptId.ToString("D"), entry.Message, StringComparison.Ordinal);
         Assert.Contains(workItemId.ToString("D"), entry.Message, StringComparison.Ordinal);
+        Assert.Contains(processedReceiptId.ToString("D"), entry.Message, StringComparison.Ordinal);
         Assert.Contains("attempt 1 of 5", entry.Message, StringComparison.Ordinal);
         Assert.Contains("intake_processing_failure", entry.Message, StringComparison.Ordinal);
         Assert.Contains(nameof(IntakeDependencyUnavailableException), entry.Message, StringComparison.Ordinal);
-        Assert.Contains("Database read failed.", entry.Message, StringComparison.Ordinal);
-        Assert.Contains("TimeoutException: Connection pool timeout expired.", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("System.Net.Http.HttpRequestException", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("HTTP status 404", entry.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ExhaustedFailureLogsAnErrorWithNoInnerCauseWhenExceptionStandsAlone()
+    public void ExhaustedFailureLogsAnErrorWithNoExceptionObjectAndNoProcessedReceiptWhenUnknown()
     {
-        var logger = new RecordingLogger<IntakeProcessingFailureLog>();
+        var logger = new DiagnosticLogCapture<IntakeProcessingFailureLog>();
         var failureLog = new IntakeProcessingFailureLog(logger);
         var stagedReceiptId = Guid.NewGuid();
         var workItemId = Guid.NewGuid();
@@ -52,6 +62,7 @@ public sealed class IntakeProcessingFailureLogTests
         failureLog.TransientFailure(
             stagedReceiptId,
             workItemId,
+            processedReceiptId: null,
             attemptCount: 5,
             maxAttempts: 5,
             failureCode: "intake_processing_failure",
@@ -60,11 +71,12 @@ public sealed class IntakeProcessingFailureLogTests
 
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(LogLevel.Error, entry.Level);
-        Assert.Same(exception, entry.Exception);
+        Assert.Null(entry.Exception);
         Assert.Contains(stagedReceiptId.ToString("D"), entry.Message, StringComparison.Ordinal);
         Assert.Contains("attempt 5 of 5", entry.Message, StringComparison.Ordinal);
         Assert.Contains(nameof(IntakeVersionConflictException), entry.Message, StringComparison.Ordinal);
-        Assert.Contains("Inner cause: none", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("processed receipt none", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("HTTP status none", entry.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -81,23 +93,5 @@ public sealed class IntakeProcessingFailureLogTests
         var resolved = provider.GetRequiredService<IIntakeProcessingFailureLog>();
 
         Assert.IsType<IntakeProcessingFailureLog>(resolved);
-    }
-
-    private sealed class RecordingLogger<T> : ILogger<T>
-    {
-        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter) =>
-            Entries.Add((logLevel, formatter(state, exception), exception));
     }
 }

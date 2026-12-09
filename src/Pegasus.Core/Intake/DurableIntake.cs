@@ -835,6 +835,7 @@ public interface IIntakeProcessingFailureLog
     void TransientFailure(
         Guid stagedReceiptId,
         Guid workItemId,
+        Guid? processedReceiptId,
         int attemptCount,
         int maxAttempts,
         string failureCode,
@@ -1023,6 +1024,8 @@ public sealed class ProcessQueuedIntake(
         IntakeReceipt processed;
         IntakeEvaluationRevision evaluation;
         Pegasus.Core.ImageIntake.ImageIntakeAutomationOutcome? pendingGroup = null;
+        // The receipt the custody diagnostics name, for the queue diagnostic.
+        var processedReceiptId = workItem.ProcessedReceiptId;
         try
         {
             if (workItem.HasPendingEvaluation)
@@ -1082,6 +1085,7 @@ public sealed class ProcessQueuedIntake(
                 timeProvider.GetUtcNow(),
                 workItem.IsReevaluation,
                 cancellationToken);
+            processedReceiptId = processed.Id;
 
             TriageCreationOutcome triage;
             AutomaticCaseEvidencePromotionOutcome promotion;
@@ -1154,6 +1158,7 @@ public sealed class ProcessQueuedIntake(
                 failureLog?.TransientFailure(
                     workItem.StagedReceiptId,
                     workItem.Id,
+                    processedReceiptId,
                     workItem.AttemptCount,
                     RetryDelays.Length,
                     transientCode,

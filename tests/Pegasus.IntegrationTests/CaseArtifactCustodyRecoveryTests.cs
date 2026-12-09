@@ -402,7 +402,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
         await SeedHoldingReceiptAsync(database, receiptId, asset);
         await using var scope = database.CreateAsyncScope();
         var box = new HoldingBox { FolderMissing = true };
-        var logger = new HoldingProofLogger();
+        var logger = new DiagnosticLogCapture<EfCaseArtifactCustody>();
         var custody = HoldingCustody(scope.ServiceProvider, box, logger: logger);
 
         var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
@@ -411,7 +411,9 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.Equal(HttpStatusCode.NotFound, thrown.StatusCode);
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(LogLevel.Error, entry.Level);
-        Assert.Same(thrown, entry.Exception);
+        Assert.Null(entry.Exception);
+        Assert.DoesNotContain(thrown.Message, entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(thrown.Message, entry.Fields, StringComparison.Ordinal);
         Assert.Contains(HoldingBox.HoldingFolderId, entry.Message, StringComparison.Ordinal);
         Assert.Contains("HTTP status 404", entry.Message, StringComparison.Ordinal);
         Assert.Equal(0, box.UploadCount);
@@ -425,7 +427,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
         var asset = (Id: Guid.NewGuid(), Bytes: "holding bytes for a failing logger"u8.ToArray());
         await SeedHoldingReceiptAsync(database, receiptId, asset);
         await using var scope = database.CreateAsyncScope();
-        var logger = new HoldingProofLogger { Throws = true };
+        var logger = new DiagnosticLogCapture<EfCaseArtifactCustody> { Throws = true };
         var custody = HoldingCustody(scope.ServiceProvider, new HoldingBox { FolderMissing = true }, logger: logger);
 
         var thrown = await Assert.ThrowsAsync<HttpRequestException>(() => custody.RetainAsync(
@@ -3339,33 +3341,6 @@ public sealed class CaseArtifactCustodyRecoveryTests
         {
             Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json")
         };
-    }
-
-    private sealed class HoldingProofLogger : ILogger<EfCaseArtifactCustody>
-    {
-        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
-
-        public bool Throws { get; set; }
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (Throws)
-            {
-                throw new InvalidOperationException("Logger provider failed.");
-            }
-
-            Entries.Add((logLevel, formatter(state, exception), exception));
-        }
     }
 
     private sealed class HoldingBoxHandler(HoldingBox box) : HttpMessageHandler
