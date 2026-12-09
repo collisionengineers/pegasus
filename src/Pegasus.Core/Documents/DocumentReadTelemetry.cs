@@ -144,7 +144,7 @@ public static class DocumentReadTelemetry
         public Activity Activity { get; } = activity;
         public void Dispose()
         {
-            activity.Dispose();
+            Activity.Dispose();
             PreviewDepth.Value--;
             Activity.Current = previous;
         }
