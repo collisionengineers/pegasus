@@ -18,9 +18,7 @@
 //              since the test instance cannot read production's mail)
 
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { agentVersion as commonAgentVersion } from "@pegasus/classifier-common";
 import { TableClient, type Edm, type TableEntity } from "@azure/data-tables";
 import { ManagedIdentityCredential } from "@azure/identity";
 import type { ClassifierConfig } from "./config.js";
@@ -134,28 +132,7 @@ export function runFacts(config: Pick<ClassifierConfig, "dryRun" | "model" | "ba
  * build-test/src/ in the tests.
  */
 export function agentVersion(): string {
-  let directory = fileURLToPath(new URL(".", import.meta.url));
-  for (;;) {
-    const version = versionIn(directory);
-    if (version !== undefined) {
-      return version;
-    }
-    const parent = dirname(directory);
-    if (parent === directory) {
-      return "unknown";
-    }
-    directory = parent;
-  }
-}
-
-function versionIn(directory: string): string | undefined {
-  try {
-    const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as { name?: unknown; version?: unknown };
-    return manifest.name === PackageName && typeof manifest.version === "string" ? manifest.version : undefined;
-  } catch {
-    // No package.json here, or not one that reads: look further up.
-    return undefined;
-  }
+  return commonAgentVersion(import.meta.url, PackageName);
 }
 
 /** A run as it opened. */

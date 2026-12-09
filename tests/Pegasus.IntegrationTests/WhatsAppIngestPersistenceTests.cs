@@ -420,6 +420,8 @@ public sealed class WhatsAppIngestPersistenceTests
         };
         await store.ApplyBatchAsync("second-reader", Batch(messages: [sameTime]), OwnNumbers, At.AddMinutes(1), CancellationToken.None);
         await store.ApplyBatchAsync("second-reader", Batch(messages: [sameTime]), OwnNumbers, At.AddMinutes(2), CancellationToken.None);
+        Assert.Equal("[\"XY98ZYX\"]", await database.ScalarAsync<string>(
+            "SELECT FreshRegistrationsJson FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'sparse-edit'"));
         await store.ApplyBatchAsync("third-reader",
             Batch(messages:
             [
@@ -452,7 +454,7 @@ public sealed class WhatsAppIngestPersistenceTests
         var message = await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking().SingleAsync();
         Assert.Equal("body-b", message.Body);
         Assert.Equal("caption-b", message.Caption);
-        Assert.Equal("[]", message.FreshRegistrationsJson);
+        Assert.Null(message.FreshRegistrationsJson);
         Assert.Equal(editAt, message.LatestEditTimestampUtc);
         Assert.Null(message.RevokedAtUtc);
     }
@@ -734,74 +736,74 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
-    public async Task ReceiptTokenRestoredAfterPurgeSelectionKeepsSkippedMember()
+    public async Task ReceiptTokenPreservedAfterPurgeSelectionKeepsSkippedMember()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var writer = StoreOf(database);
+        var bursts = BurstStoreOf(database);
+        var timestamp = At.AddDays(-20);
+        var digest = new string('F', 64);
+        var key = WhatsAppMediaKeys.KeyOf(digest);
+        var fileHash = Convert.ToBase64String(Convert.FromHexString(digest));
         await writer.ApplyBatchAsync(
             "reader",
-            Batch(messages: [Message("skip-after-select", GroupJid, at: At.AddDays(-20))]),
+            Batch(messages: [Message("skip-after-select", GroupJid, at: timestamp, type: "image", fileHash: fileHash)
+                with { MimeType = "image/jpeg" }]),
             OwnNumbers,
             At,
             CancellationToken.None);
+        Assert.True(await writer.RecordStagedMediaAsync(
+            "reader", "skip-after-select", key, digest, 1, At, CancellationToken.None));
         var messageId = await database.ScalarAsync<Guid>(
             "SELECT Id FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'skip-after-select'");
         var chatId = await database.ScalarAsync<Guid>("SELECT Id FROM WhatsAppChats WHERE ChatJid = N'" + GroupJid + "'");
         var memberToken = WhatsAppBurstIntake.MemberToken(messageId, 0);
+        var claim = new WhatsAppBurstClaim(messageId, chatId, WhatsAppBurstIntake.GroupToken(messageId),
+            null, timestamp, [new(messageId, 0, memberToken, timestamp, key, "image/jpeg", "image.jpg")]);
 
         var interceptor = new BeforePurgeDeleteInterceptor();
         var purge = StoreOf(database, interceptor).PurgeExpiredAsync(At.AddDays(-10), 10, CancellationToken.None);
-        await interceptor.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        await using (var context = await database.CreateContextAsync())
+        try
         {
-            context.Add(new WhatsAppBurstClaimEntity
+            await interceptor.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.NotNull(await bursts.ClaimAsync(claim, At, CancellationToken.None));
+            await using (var context = await database.CreateContextAsync())
             {
-                FirstMessageId = messageId,
-                ChatId = chatId,
-                SubmissionToken = WhatsAppBurstIntake.GroupToken(messageId),
-                State = WhatsAppBurstClaimStates.Pending,
-                ClaimedAtUtc = At,
-                FirstTimestampUtc = At.AddDays(-20)
-            });
-            context.Add(new WhatsAppBurstClaimMemberEntity
-            {
-                MessageId = messageId,
-                FirstMessageId = messageId,
-                Ordinal = 0,
-                MemberToken = memberToken,
-                TimestampUtc = At.AddDays(-20),
-                StagedBlobKey = WhatsAppMediaKeys.KeyOf(new string('F', 64)),
-                MimeType = "image/jpeg",
-                FileName = "image.jpg"
-            });
-            var receiptId = Guid.NewGuid();
-            context.IntakeReceipts.Add(new IntakeReceiptEntity
-            {
-                Id = receiptId,
-                SourceFileName = "receipt.jpg",
-                MediaType = "image/jpeg",
-                SourceLength = 1,
-                SourceHash = receiptId.ToString("N") + receiptId.ToString("N"),
-                SourceChannel = "whatsapp",
-                ExternalReceiptToken = memberToken,
-                ReceivedAtUtc = At,
-                ProcessedAtUtc = At,
-                SourceReaderKey = "reader",
-                SourceReaderVersion = "1",
-                Version = 1,
-                Decision = "needs_sorting",
-                DecisionReason = "test fixture",
-                EvidenceJson = EfIntakeReceiptStore.SerializeEvidence([]),
-                FieldsJson = EfIntakeReceiptStore.SerializeFields([]),
-                OcrCandidatesJson = EfIntakeReceiptStore.SerializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>([])
-            });
-            await context.SaveChangesAsync();
+                var receiptId = Guid.NewGuid();
+                context.IntakeReceipts.Add(new IntakeReceiptEntity
+                {
+                    Id = receiptId,
+                    SourceFileName = "receipt.jpg",
+                    MediaType = "image/jpeg",
+                    SourceLength = 1,
+                    SourceHash = receiptId.ToString("N") + receiptId.ToString("N"),
+                    SourceChannel = "whatsapp",
+                    ExternalReceiptToken = memberToken,
+                    ReceivedAtUtc = At,
+                    ProcessedAtUtc = At,
+                    SourceReaderKey = "reader",
+                    SourceReaderVersion = "1",
+                    Version = 1,
+                    Decision = "needs_sorting",
+                    DecisionReason = "test fixture",
+                    EvidenceJson = EfIntakeReceiptStore.SerializeEvidence([]),
+                    FieldsJson = EfIntakeReceiptStore.SerializeFields([]),
+                    OcrCandidatesJson = EfIntakeReceiptStore.SerializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>([])
+                });
+                await context.SaveChangesAsync();
+            }
+            await bursts.AbandonClaimAsSkippedAsync(messageId, At, CancellationToken.None);
+            Assert.Equal(memberToken, await database.ScalarAsync<string>(
+                "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE Id = '" + messageId.ToString("D") + "'"));
         }
-        await BurstStoreOf(database).AbandonClaimAsSkippedAsync(messageId, At, CancellationToken.None);
-        interceptor.Resume.TrySetResult();
+        finally
+        {
+            interceptor.Resume.TrySetResult();
+        }
 
         var result = await purge;
         Assert.Equal(0, result.DeletedMessages);
+        Assert.Empty(result.UnreferencedMediaKeys);
         Assert.Equal(memberToken, await database.ScalarAsync<string>(
             "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE Id = '" + messageId.ToString("D") + "'"));
     }

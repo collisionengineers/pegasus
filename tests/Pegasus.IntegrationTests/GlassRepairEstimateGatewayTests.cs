@@ -1811,7 +1811,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         ScriptEstimator(harness.Mva, CalculationSheet());
         harness.Clock.Offset = TimeSpan.FromMinutes(5);
         var retry = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-            StartUtc, harness.Engineer, force: false, CancellationToken.None);
+            StartUtc, harness.Engineer, CancellationToken.None);
         var completed = await harness.ContinueAsync(harness.Engineer, retry, CancellationToken.None);
         Assert.Equal(GlassRepairEstimateSessionState.Completed, completed.State);
         Assert.Equal(1, harness.Mva.Count("GET /ere/ere-callback/"));
@@ -1828,7 +1828,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var calls = harness.Mva.Requests.Count;
 
         var step = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-            harness.Clock.GetUtcNow(), harness.Engineer, force: false, CancellationToken.None);
+            harness.Clock.GetUtcNow(), harness.Engineer, CancellationToken.None);
 
         Assert.Equal(GlassRepairEstimateContinuation.None, step.Continuation);
         Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, step.Session.State);
@@ -1871,8 +1871,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
         harness.Mva.Set(EstimatorPrint, new(HttpStatusCode.ServiceUnavailable, string.Empty));
         var waiting = await harness.CompleteAsync(session);
         Assert.Equal(GlassRepairEstimateSessionState.AwaitingGlass, waiting.State);
+        harness.Clock.Offset = TimeSpan.FromMinutes(5);
         var step = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-            StartUtc, harness.Engineer, force: true, CancellationToken.None);
+            StartUtc, harness.Engineer, CancellationToken.None);
         armed = true;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -1900,8 +1901,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
         harness.Mva.Set("GET /index/vehicle-details-value/", new(
             HttpStatusCode.OK, GlassProviderFixture.VehicleDetail(locked: true)));
         harness.Custody.Disposition = CaseArtifactCustodyDisposition.Pending;
+        harness.Clock.Offset = TimeSpan.FromMinutes(5);
         var retry = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-            StartUtc, harness.Engineer, force: true, CancellationToken.None);
+            StartUtc, harness.Engineer, CancellationToken.None);
         var held = await harness.Gateway.ContinueImportAsync(new(harness.Engineer, retry.Session.Id), default);
         Assert.Equal(GlassRepairEstimateSessionState.AwaitingImport, held.State);
         if (duringImport)
@@ -1937,8 +1939,9 @@ public sealed partial class GlassRepairEstimateGatewayTests
             material.ProtectedProviderState, material.CallbackDigest, material.ResultArtifactsJson),
             material.Session.Version, default);
         var withoutCode = harness.Store.Material(session.Id).Session;
+        harness.Clock.Offset = TimeSpan.FromMinutes(5);
         var retry = await harness.Gateway.PrepareGlassRetryAsync(withoutCode.Id, withoutCode.Version,
-            StartUtc, harness.Engineer, force: true, CancellationToken.None);
+            StartUtc, harness.Engineer, CancellationToken.None);
         armed = true;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -1956,13 +1959,14 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var session = await harness.LaunchAsync();
         harness.Mva.Set(ExportGrid, new(HttpStatusCode.OK, "<div>not ready</div>"));
         var waiting = await harness.CompleteAsync(session);
+        harness.Clock.Offset = TimeSpan.FromMinutes(5);
         var claimed = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-            StartUtc, harness.Engineer, force: true, CancellationToken.None);
+            StartUtc, harness.Engineer, CancellationToken.None);
         Assert.Equal(GlassRepairEstimateSessionState.Importing, claimed.Session.State);
         var calls = harness.Mva.Requests.Count;
 
         var stopped = await harness.Gateway.PrepareGlassRetryAsync(claimed.Session.Id, claimed.Session.Version,
-            harness.Clock.GetUtcNow(), harness.Engineer, force: false, CancellationToken.None);
+            harness.Clock.GetUtcNow(), harness.Engineer, CancellationToken.None);
 
         Assert.Equal(GlassRepairEstimateSessionState.Unknown, stopped.Session.State);
         Assert.Equal(GlassFailure.Interrupted, stopped.Session.FailureCode);
@@ -1980,7 +1984,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         harness.Clock.Offset = TimeSpan.FromHours(2);
         var calls = harness.Mva.Requests.Count;
         var stopped = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-            harness.Clock.GetUtcNow(), null, force: false, CancellationToken.None);
+            harness.Clock.GetUtcNow(), null, CancellationToken.None);
         Assert.Equal(GlassRepairEstimateSessionState.Failed, stopped.Session.State);
         Assert.True(stopped.Session.GaveUpWaitingForGlass);
         Assert.True(GlassRepairEstimateSessionPolicy.CanRefetchExport(
@@ -1999,7 +2003,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var firstStart = firstResults.RootElement.GetProperty("waitingSinceUtc").GetDateTimeOffset();
         harness.Clock.Offset = TimeSpan.FromHours(2);
         var stopped = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-            harness.Clock.GetUtcNow(), null, force: false, CancellationToken.None);
+            harness.Clock.GetUtcNow(), null, CancellationToken.None);
 
         var waitingAgain = await harness.ResumeAsync(
             new(harness.Engineer, session.Id, stopped.Session.Version, Harness.CaseVersion, Harness.LeaseToken));
@@ -2026,7 +2030,7 @@ public sealed partial class GlassRepairEstimateGatewayTests
         var calls = harness.Mva.Requests.Count;
 
         var stopped = await harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-            harness.Clock.GetUtcNow(), null, force: false, CancellationToken.None);
+            harness.Clock.GetUtcNow(), null, CancellationToken.None);
 
         Assert.Equal(GlassRepairEstimateSessionState.Failed, stopped.Session.State);
         Assert.Equal(GlassFailure.ExportNone, stopped.Session.FailureCode);
@@ -2738,9 +2742,10 @@ public sealed partial class GlassRepairEstimateGatewayTests
         await harness.LaunchAsync(operationKey: "glass-other-session");
         var calls = harness.Mva.Requests.Count;
 
+        harness.Clock.Offset = TimeSpan.FromMinutes(5);
         var refusal = await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(
             () => harness.Gateway.PrepareGlassRetryAsync(waiting.Id, waiting.Version,
-                StartUtc, harness.Engineer, force: true, CancellationToken.None));
+                StartUtc, harness.Engineer, CancellationToken.None));
 
         Assert.Equal(GlassRepairEstimateSessionConflict.ActiveAccount, refusal.Conflict);
         Assert.Equal(calls, harness.Mva.Requests.Count);

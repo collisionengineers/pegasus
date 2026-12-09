@@ -9,19 +9,16 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/copy-content-types.mjs dist",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node --env-file-if-exists=.env dist/cli.js",
     "replay": "node --env-file-if-exists=.env dist/replay.js",
-    "test": "tsc -p tsconfig.test.json && node --test \"build-test/test/**/*.test.js\""
+    "test": "tsc -p tsconfig.test.json && node scripts/copy-content-types.mjs build-test/src && node --test \"build-test/test/**/*.test.js\""
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.296",
-    "@anthropic-ai/sdk": "^0.133.0",
-    "@azure/data-tables": "^13.3.2",
-    "@azure/functions": "^4.16.5",
-    "@azure/identity": "^4.13.3",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "@pegasus/classifier-common": "file:../pegasus-classifier-common",
     "zod": "^4.6.7"
   },
   "devDependencies": {

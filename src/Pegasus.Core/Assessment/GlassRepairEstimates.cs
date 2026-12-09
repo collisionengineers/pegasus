@@ -533,7 +533,7 @@ public interface IGlassRepairEstimateGateway
         GlassRepairEstimateResumeRequest request, CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> PrepareGlassRetryAsync(
         Guid sessionId, long expectedVersion, DateTimeOffset updatedAtUtc, ActionActor? actor,
-        bool force, CancellationToken cancellationToken);
+        CancellationToken cancellationToken);
     Task<GlassRepairEstimateStep> AcceptCallbackAsync(
         GlassRepairEstimateCallback callback, CancellationToken cancellationToken);
     /// <summary>

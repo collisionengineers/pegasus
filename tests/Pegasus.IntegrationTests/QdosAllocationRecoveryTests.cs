@@ -1154,6 +1154,15 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
         Assert.NotEqual(otherCaseId, retried.State.CaseId);
         Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        await using var verifyScope = factory.Services.CreateAsyncScope();
+        await using var verify = await verifyScope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var association = await verify.IntakeManualAssociations.AsNoTracking()
+            .SingleAsync(item => item.IntakeReceiptId == failed.Id);
+        Assert.True(association.IsActive);
+        Assert.Equal(retried.State.CaseId, association.CaseId);
+        Assert.Equal(2, association.Version);
+        Assert.Null(association.UnlinkedAtUtc);
     }
 
     /// <summary>
@@ -1236,8 +1245,8 @@ public sealed class QdosAllocationRecoveryTests
 
     /// <summary>
     /// Retry wins: the retry commits its Case first, and a staff link made
-    /// afterwards through the real path adds no second Case and no second
-    /// reference; the creation link stands and a further retry is refused as
+    /// afterwards through the real path is refused, so no second Case or
+    /// reference is added; the creation link stands and a further retry is refused as
     /// the file having become a Case.
     /// </summary>
     [Fact]
@@ -1259,7 +1268,9 @@ public sealed class QdosAllocationRecoveryTests
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
         var references = await AllocationTestData.CaseReferencesAsync(factory.Services);
 
-        await LinkAsync(factory.Services, failed.Id, otherCaseId);
+        var refusal = await Assert.ThrowsAsync<IntakeAssociationConflictException>(() =>
+            LinkAsync(factory.Services, failed.Id, otherCaseId));
+        Assert.Contains("not currently available", refusal.Message, StringComparison.Ordinal);
 
         Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
         Assert.Equal(references, await AllocationTestData.CaseReferencesAsync(factory.Services));
