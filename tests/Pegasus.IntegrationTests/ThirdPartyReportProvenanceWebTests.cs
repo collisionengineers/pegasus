@@ -377,6 +377,82 @@ public sealed class ThirdPartyReportProvenanceWebTests
             after.Select(row => row.Id).OrderBy(id => id));
     }
 
+    [Fact]
+    public async Task TwoIdenticalReportsInOneMessageEachRecordTheirOwnReading()
+    {
+        // Synthetic report text; the same bytes are attached twice.
+        var report = IntakeTestEvidence.CreatePdf(
+            "Supplementary Report Your Reference JF/48913/1 Further to our report regarding your client's, "
+            + "registration AK24UYD. Email: enquiries@laird-assessors.com");
+        var email = IntakeTestEvidence.CreateEmail(
+            "twin-reports.eml",
+            "Please find the report attached.",
+            senderAddress: "post@an-unrecognised-broker.example",
+            subject: "Report twice",
+            attachments:
+            [
+                ("report-one.pdf", "application/pdf", report),
+                ("report-two.pdf", "application/pdf", report)
+            ]);
+        using var factory = new IntakeWebApplicationFactory();
+        using var host = WithSourceCandidates(factory);
+        using var client = host.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost:7139")
+        });
+
+        var upload = await IntakeWebDriver.UploadAndProcessAsync(
+            host,
+            client,
+            email.FileName,
+            email.MediaType,
+            email.Content,
+            Guid.NewGuid().ToString("N"));
+        var receiptId = IntakeWebDriver.ReceiptId(upload);
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+        var assets = receipt!.AssetRecords
+            .Where(asset => asset.FileName is "report-one.pdf" or "report-two.pdf")
+            .ToArray();
+        Assert.Equal(2, assets.Length);
+        Assert.Equal(assets[0].ContentHash, assets[1].ContentHash);
+
+        var store = services.GetRequiredService<IRetainedInstructionAnalysisStore>();
+        var idSets = new List<HashSet<Guid>>();
+        foreach (var asset in assets)
+        {
+            // Each asset has its own recorded reading and its own rows.
+            var stored = await store.FindByOperationKeyAsync(
+                RecordThirdPartyReportReading.OperationKey(asset),
+                CancellationToken.None);
+            Assert.NotNull(stored);
+            Assert.Equal(asset.Id, stored!.IntakeAssetId);
+            Assert.NotEmpty(stored.Candidates);
+
+            var rows = await ReadCandidatesAsync(services, receiptId, asset.Id);
+            Assert.Equal(stored.Candidates.Count, rows.Count);
+            Assert.All(rows, row => Assert.Equal(asset.Id, row.IntakeAssetId));
+            var ids = rows.Select(row => row.Id).ToHashSet();
+            idSets.Add(ids);
+
+            // The same request replays the stored reading with the same ids.
+            var (replayed, isReplay) = await store.RecordAsync(
+                stored with { Id = Guid.NewGuid() },
+                CancellationToken.None);
+            Assert.True(isReplay);
+            Assert.Equal(stored.Id, replayed.Id);
+            Assert.Equal(
+                ids,
+                replayed.Candidates.Select(candidate => candidate.Id).ToHashSet());
+        }
+
+        Assert.Empty(idSets[0].Intersect(idSets[1]));
+    }
+
     /// <summary>
     /// The normalized value of one printed field in one printed amount role,
     /// or null where the document does not state it.

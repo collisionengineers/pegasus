@@ -50,7 +50,7 @@ public sealed class EfRetainedInstructionAnalysisStore(
         {
             return await TryRecordAsync(analysis, cancellationToken);
         }
-        catch (Exception exception) when (IsClaimRace(exception))
+        catch (Exception exception) when (StoreConcurrencyRetry.IsDeadlockOrKeyCollision(exception))
         {
             // A simultaneous claim of the same (receipt, asset, key) triple lost
             // on the unique index or as a deadlock victim. The only recoverable
@@ -78,13 +78,6 @@ public sealed class EfRetainedInstructionAnalysisStore(
             return (await MapAsync(context, winner, cancellationToken), true);
         }
     }
-
-    private static bool IsClaimRace(Exception exception) => exception switch
-    {
-        SqlException { Number: 1205 or 2601 or 2627 } => true,
-        DbUpdateException { InnerException: { } inner } => IsClaimRace(inner),
-        _ => false
-    };
 
     /// <summary>
     /// The database id of a candidate, scoped to the analysis that persists it.
