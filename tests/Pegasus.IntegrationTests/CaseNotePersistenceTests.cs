@@ -314,18 +314,24 @@ public sealed class CaseNotePersistenceTests
         await using var secondScope = database.CreateAsyncScope();
         var first = firstScope.ServiceProvider.GetRequiredService<ICaseUrgencyStore>();
         var second = secondScope.ServiceProvider.GetRequiredService<ICaseUrgencyStore>();
-        var mark = new SetCaseUrgencyRequest(caseId, actor, "urgent-mark", true);
+        var mark = new SetCaseUrgencyRequest(caseId, actor, "urgent-mark", true, 1);
         await Task.WhenAll(first.SetAsync(mark, FixedUtcNow, CancellationToken.None),
             second.SetAsync(mark, FixedUtcNow, CancellationToken.None));
         await Assert.ThrowsAsync<CaseEditLeaseConflictException>(() => first.SetAsync(
-            new(caseId, colleague, "colleague-clear", false), FixedUtcNow, CancellationToken.None));
-        await first.SetAsync(new(caseId, actor, "urgent-clear", false), FixedUtcNow.AddMinutes(1), CancellationToken.None);
+            new(caseId, colleague, "colleague-clear", false, 2), FixedUtcNow, CancellationToken.None));
+        var noOp = new SetCaseUrgencyRequest(caseId, actor, "already-marked", true, 2);
+        await first.SetAsync(noOp, FixedUtcNow, CancellationToken.None);
+        await first.SetAsync(new(caseId, actor, "urgent-clear", false, 2), FixedUtcNow.AddMinutes(1), CancellationToken.None);
+        await Assert.ThrowsAsync<CaseVersionConflictException>(() => first.SetAsync(noOp, FixedUtcNow, CancellationToken.None));
+        await first.SetAsync(mark, FixedUtcNow, CancellationToken.None);
 
         await using var read = await database.CreateContextAsync();
         var workflow = await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId);
         Assert.False(workflow.IsUrgent);
         Assert.Equal(actor.SubjectId, workflow.EditLeaseHolder);
         Assert.Equal(FixedUtcNow.AddMinutes(10), workflow.EditLeaseExpiresAtUtc);
+        Assert.False(await read.CaseWorkflowEvents.AsNoTracking()
+            .AnyAsync(item => item.CaseId == caseId && item.OperationKey == noOp.OperationKey));
         var events = await read.CaseWorkflowEvents.AsNoTracking()
             .Where(item => item.CaseId == caseId && (item.OperationKey == "urgent-mark" || item.OperationKey == "urgent-clear"))
             .OrderBy(item => item.AfterVersion).ToArrayAsync();
@@ -348,20 +354,20 @@ public sealed class CaseNotePersistenceTests
         await using var scope = database.CreateAsyncScope();
         var set = scope.ServiceProvider.GetRequiredService<SetCaseUrgency>();
         await Assert.ThrowsAsync<StaffAuthorizationException>(() => set.ExecuteAsync(
-            new(caseId, ActionActor.SystemWorker("worker"), "worker-mark", true), CancellationToken.None));
+            new(caseId, ActionActor.SystemWorker("worker"), "worker-mark", true, 1), CancellationToken.None));
         await using (var context = await database.CreateContextAsync())
         {
             await context.CaseWorkflows.Where(item => item.CaseId == caseId).ExecuteUpdateAsync(update => update
                 .SetProperty(item => item.State, nameof(CaseLifecycleState.PrincipalCancelled)));
         }
         await Assert.ThrowsAsync<CaseTerminalMutationException>(() => set.ExecuteAsync(
-            new(caseId, actor, "closed-mark", true), CancellationToken.None));
+            new(caseId, actor, "closed-mark", true, 1), CancellationToken.None));
         await using (var context = await database.CreateContextAsync())
         {
             await context.CaseWorkflows.Where(item => item.CaseId == caseId).ExecuteUpdateAsync(update => update
                 .SetProperty(item => item.State, nameof(CaseLifecycleState.ReportSent)));
         }
-        await set.ExecuteAsync(new(caseId, actor, "late-mark", true), CancellationToken.None);
+        await set.ExecuteAsync(new(caseId, actor, "late-mark", true, 1), CancellationToken.None);
         await using (var read = await database.CreateContextAsync())
         {
             Assert.True((await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).IsUrgent);
@@ -373,7 +379,7 @@ public sealed class CaseNotePersistenceTests
                 .SetProperty(item => item.ArchiveReason, "Archived for the fixture"));
         }
         await Assert.ThrowsAsync<CaseArchivedException>(() => set.ExecuteAsync(
-            new(caseId, actor, "archive-clear", false), CancellationToken.None));
+            new(caseId, actor, "archive-clear", false, 2), CancellationToken.None));
     }
 
     private static async Task<(IReadOnlyList<CaseAlert> Alerts, IReadOnlyList<CasePinnedNote> PinnedNotes)>

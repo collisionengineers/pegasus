@@ -93,7 +93,7 @@ public interface ICaseAlertStore
     Task<CaseAlertList> ListAsync(Guid caseId, CancellationToken cancellationToken);
 }
 
-public sealed record SetCaseUrgencyRequest(Guid CaseId, ActionActor Actor, string OperationKey, bool IsUrgent);
+public sealed record SetCaseUrgencyRequest(Guid CaseId, ActionActor Actor, string OperationKey, bool IsUrgent, long ExpectedVersion);
 
 public interface ICaseUrgencyStore
 {

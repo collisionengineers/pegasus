@@ -242,11 +242,15 @@ internal sealed class EfCaseUrgencyStore(IDbContextFactory<PegasusDbContext> con
             contextFactory,
             new(request.CaseId, request.Actor, request.OperationKey,
                 request.IsUrgent ? SetCaseUrgency.MarkedEventType : SetCaseUrgency.ClearedEventType,
-                request.IsUrgent ? "true" : "false", AdvancesWorkflow: true),
+                string.Concat(request.IsUrgent ? "true:" : "false:", request.ExpectedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)), AdvancesWorkflow: true),
             occurredAtUtc,
             (_, workflow) =>
             {
                 EfCaseAlertStore.RequireNoColleagueEditing(workflow, request.Actor, occurredAtUtc);
+                if (workflow.Version != request.ExpectedVersion)
+                {
+                    throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, workflow.Version);
+                }
                 if (workflow.IsUrgent == request.IsUrgent) { return Task.FromResult<string?>(null); }
                 workflow.IsUrgent = request.IsUrgent;
                 return Task.FromResult<string?>(request.IsUrgent ? SetCaseUrgency.MarkedHistory : SetCaseUrgency.ClearedHistory);

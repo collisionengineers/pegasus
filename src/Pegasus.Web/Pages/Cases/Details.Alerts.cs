@@ -72,12 +72,13 @@ public sealed partial class DetailsModel
         Guid id,
         string operationKey,
         bool isUrgent,
+        long? expectedVersion,
         CancellationToken cancellationToken) =>
         ExecuteRecordActAsync(
             id,
             "set_case_urgency",
             actor => setCaseUrgency.ExecuteAsync(
-                new(id, actor, RequireOperationKey(operationKey), isUrgent), cancellationToken),
+                new(id, actor, RequireOperationKey(operationKey), isUrgent, expectedVersion ?? -1), cancellationToken),
             isUrgent ? SetCaseUrgency.MarkedHistory : SetCaseUrgency.ClearedHistory,
             RedirectToDetails);
 

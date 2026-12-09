@@ -422,6 +422,7 @@
                         <input type="hidden" name="view" value="@Model.ViewRoute" />
                         <input type="hidden" name="section" value="@Model.Section" />
                         <input type="hidden" name="isUrgent" value="@(workflow.IsUrgent ? "false" : "true")" />
+                        <input type="hidden" name="expectedVersion" value="@workflow.Version" />
                         <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Working" data-case-urgency>
                             @(workflow.IsUrgent ? "Clear urgent mark" : "Mark as urgent")
                         </button>

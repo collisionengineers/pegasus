@@ -71,7 +71,8 @@ public sealed partial class CaseAlertsWebTests
         using (var markRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
             Form(AntiforgeryValue(raiserInitial), ("operationKey", "web-mark-urgent"),
-                ("isUrgent", "true"), ("section", "overview"))))
+                ("isUrgent", "true"), ("expectedVersion", Regex.Match(raiserInitial, "data-case-version=\"([^\"]+)\"").Groups[1].Value),
+                ("section", "overview"))))
         {
             Assert.Equal(HttpStatusCode.Redirect, markRes.StatusCode);
         }
@@ -88,7 +89,8 @@ public sealed partial class CaseAlertsWebTests
         using (var clearRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
             Form(AntiforgeryValue(await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}")), ("operationKey", "web-clear-urgent"),
-                ("isUrgent", "false"), ("section", "overview"))))
+                ("isUrgent", "false"), ("expectedVersion", Regex.Match(urgentPage, "data-case-version=\"([^\"]+)\"").Groups[1].Value),
+                ("section", "overview"))))
         {
             Assert.Equal(HttpStatusCode.Redirect, clearRes.StatusCode);
         }

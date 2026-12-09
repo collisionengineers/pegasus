@@ -35,8 +35,8 @@ public sealed class AutomationCaseDetailsParityIngressTests
         {
             var actor = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
             var set = scope.ServiceProvider.GetRequiredService<SetCaseUrgency>();
-            await set.ExecuteAsync(new(caseId, actor, "mcp-history-mark", true), CancellationToken.None);
-            await set.ExecuteAsync(new(caseId, actor, "mcp-history-clear", false), CancellationToken.None);
+            await set.ExecuteAsync(new(caseId, actor, "mcp-history-mark", true, await GetWorkflowVersionAsync(mcpFactory, caseId)), CancellationToken.None);
+            await set.ExecuteAsync(new(caseId, actor, "mcp-history-clear", false, await GetWorkflowVersionAsync(mcpFactory, caseId)), CancellationToken.None);
         }
 
         using var client = mcpFactory.CreateClient();
