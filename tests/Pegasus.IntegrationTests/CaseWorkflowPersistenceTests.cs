@@ -840,7 +840,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             var secondLease = await harness.Store.ClaimAsync(
                 new(harness.SecondCaseId, 0, staff, "claim-poll-relink-target"), default);
             secondStarted = await new StartCaseWork(harness.Store).ExecuteAsync(
-                new(harness.SecondCaseId, 0, staff, "start-poll-relink-target",
+                new ChangeCaseStateRequest(harness.SecondCaseId, 0, staff, "start-poll-relink-target",
                     "Prepare the other Case", secondLease.Token), default);
         }
         harness.TimeProvider.Advance(TimeSpan.FromMinutes(3));

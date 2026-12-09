@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Pegasus.Core.Intake;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Infrastructure.WhatsApp;

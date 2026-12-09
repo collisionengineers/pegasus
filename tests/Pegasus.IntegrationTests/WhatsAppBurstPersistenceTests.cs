@@ -264,7 +264,7 @@ public sealed class WhatsAppBurstPersistenceTests
         Assert.Equal(WhatsAppBurstIntake.SkippedKey, await database.ScalarAsync<string>(
             "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'no-receipt-member'"));
 
-        var purger = new PurgeExpiredWhatsAppData(store, staging, new FixedTimeProvider(At));
+        var purger = new PurgeExpiredWhatsAppData(WhatsAppStoreOf(database), staging, new FixedTimeProvider(At));
         var purged = await purger.ExecuteAsync(CancellationToken.None);
         Assert.Equal(new WhatsAppPurgeSummary(1, 1), purged);
         Assert.Equal(1, await database.ScalarAsync<int>(

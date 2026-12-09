@@ -296,7 +296,7 @@ public sealed class RetainedInstructionAnalysisTests
         IntakeAssetRecord asset,
         string operationKey,
         string sha256,
-        IReadOnlyList<Guid> extractorIds) =>
+        Guid[] extractorIds) =>
         new(
             Guid.NewGuid(),
             receipt.Id,
