@@ -48,6 +48,7 @@ internal static class ReportSends
             ActorSubjectId = operation.ActorSubjectId
         });
 
+        // Keep this guard even though CK_StaffMailSendOperations_SecondReport forbids equal context IDs.
         var secondary = operations
             .Where(operation => operation.SecondContextId != null
                 && operation.SecondContextId != operation.ContextId)
