@@ -175,7 +175,6 @@ public sealed record ClassifierRunDetail(
     IReadOnlyList<ClassifierRunItemView> Items,
     bool ItemsCut);
 
-/// <param name="Source">Whose runs: null for every classifier's.</param>
 /// <param name="Take">Rows to return; the caller asks for one more than it shows to know whether more follow.</param>
 public sealed record ClassifierRunFilter(
     DateTimeOffset FromUtc,
@@ -185,8 +184,7 @@ public sealed record ClassifierRunFilter(
     bool OldestFirst,
     int Skip,
     int Take,
-    DateTimeOffset NowUtc,
-    ClassifierRunSource? Source = null);
+    DateTimeOffset NowUtc);
 
 /// <summary>
 /// The figures a deployment's health row is read from: the newest runs

@@ -136,11 +136,6 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var query = context.Set<ClassifierRunEntity>().AsNoTracking()
             .Where(item => item.StartedAtUtc >= filter.FromUtc && item.StartedAtUtc < filter.ToUtc);
-        if (filter.Source is { } source)
-        {
-            var wire = ClassifierRunPolicy.WireName(source);
-            query = query.Where(item => item.Source == wire);
-        }
 
         var runningSince = filter.NowUtc - ClassifierRunPolicy.RunningWindow;
         query = filter.Outcome switch
