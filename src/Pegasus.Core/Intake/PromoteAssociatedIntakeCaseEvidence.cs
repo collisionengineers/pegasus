@@ -166,6 +166,16 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 failures.Add(new(asset.Id, "artifact_integrity_failure"));
                 continue;
             }
+            catch (InvalidDataException) when (associationVersion is not null)
+            {
+                failures.Add(new(asset.Id, "artifact_integrity_failure"));
+                continue;
+            }
+            catch (FileNotFoundException) when (associationVersion is not null)
+            {
+                failures.Add(new(asset.Id, "artifact_read_failure"));
+                continue;
+            }
             pending |= retained.Disposition is CaseArtifactCustodyDisposition.Pending
                 or CaseArtifactCustodyDisposition.Unknown;
             failed |= retained.Disposition == CaseArtifactCustodyDisposition.Failed;

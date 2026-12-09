@@ -829,11 +829,13 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task TerminallyFailedMailFilesAfterADeliberateLink(bool connector, bool lostWake)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task TerminallyFailedMailFilesAfterADeliberateLink(bool connector, bool lostWake, bool noWorkBinding)
     {
         using var factory = new IntakeWebApplicationFactory();
         var enqueuer = new ControlledLinkEnqueuer();
@@ -860,6 +862,12 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         }
         var receiptId = await WorkReceiptAsync(factory, mailbox.Received.StagedReceiptId)
             ?? throw new InvalidOperationException("The fixture did not retain its receipt.");
+        if (noWorkBinding)
+        {
+            await using var db = await factory.Database.CreateContextAsync();
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.ProcessedReceiptId, (Guid?)null));
+        }
         var before = await WorkAsync(factory, mailbox.Received.StagedReceiptId);
         Assert.Equal("failed", before.State);
         Assert.Equal(5, before.AttemptCount);
@@ -888,9 +896,26 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         }
         else
         {
-            await LinkAsync(services, receiptId, caseId);
+            await using var scope = services.CreateAsyncScope();
+            var scoped = scope.ServiceProvider;
+            var actor = ActionActor.Staff(
+                Pegasus.Web.Authentication.DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var lease = await scoped.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, await CaseVersionAsync(scoped, caseId), actor, $"lease:{Guid.NewGuid():N}"), default);
+            var request = new LinkIntakeRequest(receiptId, caseId, await ReceiptVersionAsync(scoped, receiptId),
+                lease.Version, lease.Token, actor, $"terminal-link:{Guid.NewGuid():N}", "Linked in the integration fixture.");
+            var linker = scoped.GetRequiredService<ILinkIntake>();
+            await linker.ExecuteAsync(request, default);
+            await linker.ExecuteAsync(request, default);
+            var freshRequest = request with
+            {
+                ExpectedIntakeVersion = await ReceiptVersionAsync(scoped, receiptId),
+                ExpectedCaseVersion = await CaseVersionAsync(scoped, caseId),
+                OperationKey = $"terminal-link:{Guid.NewGuid():N}"
+            };
+            await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => linker.ExecuteAsync(freshRequest, default));
         }
-        Assert.Equal(callsBeforeLink + 1, enqueuer.Calls);
+        Assert.Equal(callsBeforeLink + (connector ? 1 : 2), enqueuer.Calls);
 
         await using (var scope = services.CreateAsyncScope())
         {
@@ -916,12 +941,15 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         await using var verify = await factory.Database.CreateContextAsync();
         Assert.Equal(caseCount, await verify.Cases.CountAsync());
         Assert.Equal(allocationCount, await verify.IntakeAllocationAttempts.CountAsync());
+        Assert.Equal(1, await verify.IntakeMutationHistory.CountAsync(item => item.IntakeReceiptId == receiptId
+            && item.EventType == "intake_case_linked"));
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnUnreadableOrCorruptMiddleFileDoesNotPreventItsSiblingsFiling(bool corrupt)
+    [InlineData("missing")]
+    [InlineData("corrupt")]
+    [InlineData("metadata")]
+    public async Task AnUnreadableOrCorruptMiddleFileDoesNotPreventItsSiblingsFiling(string fault)
     {
         using var factory = new IntakeWebApplicationFactory();
         var services = factory.Services;
@@ -946,9 +974,13 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             var asset = await db.IntakeAssets.SingleAsync(item =>
                 item.IntakeReceiptId == receiptId && item.FileName == "1_Images-V1.pdf");
             assetId = asset.Id;
-            if (corrupt)
+            if (fault == "corrupt")
             {
                 asset.ContentHash = new string('0', 64);
+            }
+            else if (fault == "metadata")
+            {
+                asset.StorageKey = " ";
             }
             else
             {
@@ -970,10 +1002,249 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.DoesNotContain(occurrences, item => item.SourceOccurrenceIdentity == assetId.ToString("N"));
         var failure = await verify.IntakeMutationHistory.SingleAsync(item => item.IntakeReceiptId == receiptId
             && item.EventType == "intake_case_evidence_file_failed");
-        Assert.Equal(corrupt ? "artifact_integrity_failure" : "artifact_read_failure", failure.Reason);
+        Assert.Equal(fault == "missing" ? "artifact_read_failure" : "artifact_integrity_failure", failure.Reason);
         Assert.False(await verify.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == receiptId
             && item.EventType == "intake_case_evidence_promotion_completed"));
         Assert.Equal("failed", (await WorkAsync(factory, mailbox.Received.StagedReceiptId)).State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PendingFirstLinkReturnsToTheSameCaseWithoutASecondOccurrence(bool boxAcceptedFirstUpload)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var mailbox = await ReceiveMailboxIntakeAsync(services, $"pending-link:{Guid.NewGuid():N}");
+        await DispatchAsync(services, mailbox.Received.StagedReceiptId);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.AttemptCount, 4));
+        }
+        await using (var failedScope = services.CreateAsyncScope())
+        {
+            var custody = new FailFirstHoldingHandover(failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
+            Assert.Equal(QueuedIntakeProcessingOutcome.Failed,
+                await CreateProcessorWithCustody(failedScope.ServiceProvider, custody)
+                    .ExecuteAsync(mailbox.Received.StagedReceiptId));
+        }
+        var receiptId = (await WorkReceiptAsync(factory, mailbox.Received.StagedReceiptId))!.Value;
+        var caseA = await SeedCaseAsync(factory, sequence: 9);
+        var caseB = await SeedCaseAsync(factory, sequence: 10);
+        var box = new CaseFolderBox(firstUploadAccepted: boxAcceptedFirstUpload);
+        await LinkAsync(services, receiptId, caseA);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var replay = ReplayWithBox(scope.ServiceProvider, box);
+            Assert.Equal(1, (await replay.ExecuteAsync(50)).Failures);
+        }
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            Assert.Equal(DocumentCustodyStatus.Pending,
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CustodyStatus);
+        }
+        await UnlinkAsync(services, receiptId, caseA);
+        await LinkAsync(services, receiptId, caseB);
+        var uploadsBefore = box.Requests.Count(item => item == CaseFolderBox.Upload);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var scoped = scope.ServiceProvider;
+            var clock = new FixedTestClock(scoped.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(3));
+            var reconcile = new ReconcilePendingArtifactCustody(
+                scoped.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), BoxStore(box),
+                scoped.GetRequiredService<IIntakeArtifactStore>(), clock);
+            Assert.Equal(0, (await reconcile.ExecuteAsync(50, default)).Confirmed);
+        }
+        Assert.Equal(uploadsBefore, box.Requests.Count(item => item == CaseFolderBox.Upload));
+
+        await UnlinkAsync(services, receiptId, caseB);
+        await LinkAsync(services, receiptId, caseA);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var scoped = scope.ServiceProvider;
+            Assert.Equal(1, (await ReplayWithBox(scoped, box).ExecuteAsync(50)).Filed);
+            var clock = new FixedTestClock(scoped.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(3));
+            var reconcile = new ReconcilePendingArtifactCustody(
+                scoped.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), BoxStore(box),
+                scoped.GetRequiredService<IIntakeArtifactStore>(), clock);
+            Assert.Equal(1, (await reconcile.ExecuteAsync(50, default)).Confirmed);
+        }
+        await AssertFiledAsync(factory, caseA, DocumentCustodyStatus.Confirmed);
+        await AssertSingleOccurrenceSetAsync(factory, caseA);
+        Assert.Equal(6, box.FileCount);
+        Assert.Equal(boxAcceptedFirstUpload ? 1 : 0, box.Conflicts);
+        await using var verify = await factory.Database.CreateContextAsync();
+        Assert.Empty(await verify.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseB).ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task ALinkDuringTheFinalHeldAttemptSurvivesItsTerminalSettlement()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var mailbox = await ReceiveMailboxIntakeAsync(services, $"held-terminal:{Guid.NewGuid():N}");
+        await DispatchAsync(services, mailbox.Received.StagedReceiptId);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.AttemptCount, 4));
+        }
+        await using var workerScope = services.CreateAsyncScope();
+        var holding = new BlockingFailedHoldingHandover(workerScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
+        var processing = CreateProcessorWithCustody(workerScope.ServiceProvider, holding)
+            .ExecuteAsync(mailbox.Received.StagedReceiptId);
+        await holding.HoldEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            var receiptId = (await WorkReceiptAsync(factory, mailbox.Received.StagedReceiptId))!.Value;
+            var caseId = await SeedCaseAsync(factory);
+            await LinkAsync(services, receiptId, caseId);
+            holding.Release.TrySetResult();
+            Assert.Equal(QueuedIntakeProcessingOutcome.Failed, await processing);
+            var failedWork = await WorkAsync(factory, mailbox.Received.StagedReceiptId);
+            await using (var scope = services.CreateAsyncScope())
+            {
+                var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider);
+                Assert.Equal(1, (await replay.ExecuteAsync(50)).Filed);
+            }
+            await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+            Assert.Equal(failedWork, await WorkAsync(factory, mailbox.Received.StagedReceiptId));
+        }
+        finally
+        {
+            holding.Release.TrySetResult();
+            if (!processing.IsCompleted)
+            {
+                await processing;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AnEarlierActiveLinkDoesNotAuthorizeAutomaticReplayOfFailedWork()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var mailbox = await ReceiveMailboxIntakeAsync(services, $"old-link:{Guid.NewGuid():N}");
+        await DispatchAsync(services, mailbox.Received.StagedReceiptId);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.AttemptCount, 4));
+        }
+        await using (var failedScope = services.CreateAsyncScope())
+        {
+            var custody = new FailFirstHoldingHandover(failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
+            Assert.Equal(QueuedIntakeProcessingOutcome.Failed,
+                await CreateProcessorWithCustody(failedScope.ServiceProvider, custody)
+                    .ExecuteAsync(mailbox.Received.StagedReceiptId));
+        }
+        var receiptId = (await WorkReceiptAsync(factory, mailbox.Received.StagedReceiptId))!.Value;
+        var caseId = await SeedCaseAsync(factory);
+        await LinkAsync(services, receiptId, caseId);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            var history = await db.IntakeMutationHistory.SingleAsync(item =>
+                item.IntakeReceiptId == receiptId && item.EventType == "intake_case_linked");
+            using var snapshot = JsonDocument.Parse(history.AfterJson!);
+            var oldSnapshot = System.Text.Json.Nodes.JsonNode.Parse(snapshot.RootElement.GetRawText())!.AsObject();
+            oldSnapshot.Remove("TerminalFilingAuthorized");
+            history.AfterJson = oldSnapshot.ToJsonString();
+            await db.SaveChangesAsync();
+        }
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider);
+            Assert.Equal(0, (await replay.ExecuteAsync(50)).Candidates);
+            Assert.Equal(0, (await replay.ExecuteForStagedReceiptAsync(mailbox.Received.StagedReceiptId)).Candidates);
+        }
+        await using var verify = await factory.Database.CreateContextAsync();
+        Assert.Empty(await verify.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseId).ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task AFailedWorkItemWithDifferentStagedBytesCannotAuthorizeTheReceipt()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var mailbox = await ReceiveMailboxIntakeAsync(services, $"different-hash:{Guid.NewGuid():N}");
+        await DispatchAsync(services, mailbox.Received.StagedReceiptId);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.AttemptCount, 4));
+        }
+        await using (var failedScope = services.CreateAsyncScope())
+        {
+            var custody = new FailFirstHoldingHandover(failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
+            Assert.Equal(QueuedIntakeProcessingOutcome.Failed,
+                await CreateProcessorWithCustody(failedScope.ServiceProvider, custody)
+                    .ExecuteAsync(mailbox.Received.StagedReceiptId));
+        }
+        var receiptId = (await WorkReceiptAsync(factory, mailbox.Received.StagedReceiptId))!.Value;
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.ProcessedReceiptId, (Guid?)null));
+            await db.IntakeStagedReceipts.Where(item => item.Id == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.SourceHash, new string('0', 64)));
+        }
+        var caseId = await SeedCaseAsync(factory);
+        await LinkAsync(services, receiptId, caseId);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider);
+            Assert.Equal(0, (await replay.ExecuteAsync(50)).Candidates);
+            Assert.Equal(0, (await replay.ExecuteForStagedReceiptAsync(mailbox.Received.StagedReceiptId)).Candidates);
+        }
+        await using var verify = await factory.Database.CreateContextAsync();
+        Assert.Empty(await verify.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseId).ToArrayAsync());
+    }
+
+    [Fact]
+    public async Task ReturningToAFileAlreadyConfirmedOnTheCaseReusesItsOccurrences()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var mailbox = await ReceiveMailboxIntakeAsync(services, $"confirmed-relink:{Guid.NewGuid():N}");
+        await DispatchAsync(services, mailbox.Received.StagedReceiptId);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.AttemptCount, 4));
+        }
+        await using (var failedScope = services.CreateAsyncScope())
+        {
+            var custody = new FailFirstHoldingHandover(failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
+            Assert.Equal(QueuedIntakeProcessingOutcome.Failed,
+                await CreateProcessorWithCustody(failedScope.ServiceProvider, custody)
+                    .ExecuteAsync(mailbox.Received.StagedReceiptId));
+        }
+        var receiptId = (await WorkReceiptAsync(factory, mailbox.Received.StagedReceiptId))!.Value;
+        var caseA = await SeedCaseAsync(factory, sequence: 9);
+        var caseB = await SeedCaseAsync(factory, sequence: 10);
+        await LinkAsync(services, receiptId, caseA);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            Assert.Equal(1, (await ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider)
+                .ExecuteAsync(50)).Filed);
+        }
+        await AssertSingleOccurrenceSetAsync(factory, caseA);
+        await UnlinkAsync(services, receiptId, caseA);
+        await LinkAsync(services, receiptId, caseB);
+        await UnlinkAsync(services, receiptId, caseB);
+        await LinkAsync(services, receiptId, caseA);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            Assert.Equal(1, (await ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider)
+                .ExecuteAsync(50)).Filed);
+        }
+        await AssertSingleOccurrenceSetAsync(factory, caseA);
+        await using var verify = await factory.Database.CreateContextAsync();
+        Assert.Equal(2, await verify.IntakeMutationHistory.CountAsync(item => item.IntakeReceiptId == receiptId
+            && item.EventType == "intake_case_evidence_promotion_completed"));
+        Assert.Empty(await verify.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseB).ToArrayAsync());
     }
 
     /// <summary>
@@ -2109,6 +2380,30 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     /// </summary>
     private static PromoteAssociatedIntakeCaseEvidence BoxPromotion(IServiceProvider services, CaseFolderBox box)
     {
+        return new PromoteAssociatedIntakeCaseEvidence(
+            services.GetRequiredService<IIntakeArtifactStore>(),
+            new EfCaseArtifactCustody(
+                services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                BoxStore(box),
+                services.GetRequiredService<IIntakeQuarantineArtifactStore>(),
+                services.GetRequiredService<TimeProvider>()),
+            services.GetRequiredService<IAutomaticCaseEvidencePromotionStore>());
+    }
+
+    private static ReplayCaseFilings ReplayWithBox(IServiceProvider services, CaseFolderBox box) => new(
+        services.GetRequiredService<ICaseFilingReplayStore>(),
+        services.GetRequiredService<IIntakeReceiptQueries>(),
+        BoxPromotion(services, box),
+        services.GetRequiredService<TimeProvider>(),
+        services.GetRequiredService<IIntakeStoreClock>());
+
+    private sealed class FixedTestClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    private static BoxDocumentContentStore BoxStore(CaseFolderBox box)
+    {
         var client = new BoxContentClient(
             new(
                 new Uri("https://api.box.com/2.0/"),
@@ -2119,14 +2414,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             new StaticBoxAuthorizationHeaderProvider(),
             TimeProvider.System,
             new MemoryCache(new MemoryCacheOptions()));
-        return new PromoteAssociatedIntakeCaseEvidence(
-            services.GetRequiredService<IIntakeArtifactStore>(),
-            new EfCaseArtifactCustody(
-                services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
-                new BoxDocumentContentStore(client),
-                services.GetRequiredService<IIntakeQuarantineArtifactStore>(),
-                services.GetRequiredService<TimeProvider>()),
-            services.GetRequiredService<IAutomaticCaseEvidencePromotionStore>());
+        return new BoxDocumentContentStore(client);
     }
 
     private static async Task<ReceivedIntake> ReceiveAndDispatchFollowUpAsync(
@@ -2281,15 +2569,18 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     /// each request as its method and path. Given an upload status, it answers
     /// every upload with that status instead.
     /// </summary>
-    private sealed class CaseFolderBox(HttpStatusCode? uploadStatus = null) : HttpMessageHandler
+    private sealed class CaseFolderBox(HttpStatusCode? uploadStatus = null, bool? firstUploadAccepted = null) : HttpMessageHandler
     {
         public const string RootId = "405543781910";
         public const string Upload = "POST /api/2.0/files/content";
         private const string CaseFolderId = "case-root";
         private readonly Lock gate = new();
         private readonly List<BoxFile> files = [];
+        private bool firstUploadFailed;
 
         public ConcurrentQueue<string> Requests { get; } = new();
+        public int Conflicts { get; private set; }
+        public int FileCount { get { lock (gate) { return files.Count; } } }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -2315,15 +2606,26 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                 {
                     if (files.Any(file => file.Name == name))
                     {
+                        Conflicts++;
                         return new HttpResponseMessage(HttpStatusCode.Conflict)
                         {
                             Content = new StringContent(
                                 """{"code":"item_name_in_use"}""", Encoding.UTF8, "application/json")
                         };
                     }
+                    var failThisUpload = firstUploadAccepted is not null && !firstUploadFailed;
+                    firstUploadFailed |= failThisUpload;
+                    if (failThisUpload && firstUploadAccepted == false)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    }
                     var id = $"file-{files.Count + 1}";
                     var created = new BoxFile(id, name, content);
                     files.Add(created);
+                    if (failThisUpload)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    }
                     return Json(new { entries = new[] { FileJson(created) } });
                 }
             }
@@ -2348,6 +2650,11 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                     && files.SingleOrDefault(file => path == $"/2.0/files/{file.Id}") is { } found)
                 {
                     return Json(FileJson(found));
+                }
+                if (request.Method == HttpMethod.Get
+                    && files.SingleOrDefault(file => path == $"/2.0/files/{file.Id}/content") is { } contentFile)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(contentFile.Content) };
                 }
             }
             throw new InvalidOperationException($"Unexpected Box request: {request.Method} {request.RequestUri}");

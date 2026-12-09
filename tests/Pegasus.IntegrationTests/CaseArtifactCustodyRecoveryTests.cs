@@ -1300,6 +1300,36 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.False(await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == oldCompletion));
     }
 
+    [Fact]
+    public async Task ReturningToTheSameCaseDuringUploadCannotConfirmTheEarlierGeneration()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var request = await AssociatedEvidenceRequestAsync(
+            database, caseId, ActorKind.Staff, expectedCaseVersion: 0, "stale evidence"u8.ToArray());
+        var receiptId = request.IntakeReceiptId!.Value;
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await new EfIntakeMutationStore(factory).PrepareAsync(
+            new(receiptId, caseId, [Guid.ParseExact(request.OccurrenceIdentity, "N")], false,
+                AssociationVersion: 1), default);
+        var content = new SuccessfulContentStore(async () =>
+        {
+            await using var changed = await database.CreateContextAsync();
+            await changed.IntakeManualAssociations.Where(item => item.IntakeReceiptId == receiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.Version, item => item.Version + 2));
+        });
+
+        var result = await new EfCaseArtifactCustody(factory, content, new MemoryArtifactStore(), TimeProvider.System)
+            .RetainAsync(request with { ExpectedAssociationVersion = 1 }, default);
+
+        Assert.Equal(CaseArtifactCustodyDisposition.Pending, result.Disposition);
+        await using var db = await database.CreateContextAsync();
+        Assert.Equal(DocumentCustodyStatus.Pending, (await db.Set<DocumentVersionEntity>().SingleAsync()).CustodyStatus);
+        Assert.False(await db.IntakeMutationHistory.AnyAsync(item =>
+            item.IntakeReceiptId == receiptId && item.EventType == "intake_case_evidence_promotion_completed"));
+    }
+
     /// <summary>
     /// A member of staff who takes the Case's edit lease while an automatic
     /// filing writes its bytes does not hold it back: the version is

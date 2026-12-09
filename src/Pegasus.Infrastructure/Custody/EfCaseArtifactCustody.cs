@@ -137,7 +137,7 @@ internal sealed partial class EfCaseArtifactCustody(
             recorded,
             staged,
             retained.StorageKey,
-            new Filing(request.ContentLength, null, 0),
+            new Filing(request.ContentLength, null, 0, null),
             cancellationToken);
     }
 
@@ -406,40 +406,6 @@ internal sealed partial class EfCaseArtifactCustody(
             // range lock.
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
             await RequireAutomaticPromotionTargetAsync(db, caseId, request, cancellationToken);
-            if (request.ExpectedAssociationVersion is { } generation)
-            {
-                if (!Guid.TryParseExact(request.OccurrenceIdentity, "N", out var assetId))
-                {
-                    throw new InvalidDataException("The filed intake evidence has no retained asset identity.");
-                }
-                var receiptId = request.IntakeReceiptId!.Value;
-                var asset = await db.IntakeAssets.AsNoTracking().SingleOrDefaultAsync(
-                    item => item.IntakeReceiptId == receiptId && item.Id == assetId, cancellationToken);
-                if (asset is null || asset.ContentLength != request.ContentLength
-                    || !string.Equals(asset.ContentHash, request.Sha256, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(asset.FileName, request.FileName, StringComparison.Ordinal)
-                    || !string.Equals(asset.MediaType, request.MediaType, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new IntakeArtifactIntegrityException();
-                }
-                var verifiedKey = AutomaticCaseEvidencePromotionOperationKey.Verified(receiptId, generation, assetId);
-                if (!await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == verifiedKey, cancellationToken))
-                {
-                    var receiptVersion = await db.IntakeReceipts.Where(item => item.Id == receiptId)
-                        .Select(item => item.Version).SingleAsync(cancellationToken);
-                    db.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
-                    {
-                        Id = Guid.NewGuid(), IntakeReceiptId = receiptId, CaseId = caseId,
-                        EventType = "intake_case_evidence_verified",
-                        ActorKind = nameof(ActorKind.SystemWorker), ActorSubjectId = "intake-processing",
-                        ActorRolesJson = "[]", OperationKey = verifiedKey,
-                        RequestFingerprint = NormalizeHash(request.Sha256), OccurredAtUtc = timeProvider.GetUtcNow(),
-                        ExpectedIntakeVersion = receiptVersion, BeforeIntakeVersion = receiptVersion,
-                        AfterIntakeVersion = receiptVersion
-                    });
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-            }
         }
         var existing = await (
             from persistedOccurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
@@ -456,6 +422,14 @@ internal sealed partial class EfCaseArtifactCustody(
                 throw new FileNotFoundException("The Case artifact version was removed.");
             }
             RequireReplay(existing.Occurrence, existing.Version, request);
+        }
+        if (request.ExpectedAssociationVersion is { } associationGeneration)
+        {
+            await RecordVerifiedIntakeFileAsync(
+                db, caseId, request, associationGeneration, existing?.Occurrence, existing?.Version, cancellationToken);
+        }
+        if (existing is not null)
+        {
             if (existing.Version.CustodyStatus == DocumentCustodyStatus.Confirmed)
             {
                 RequireConfirmed(existing.Version, documentContentStore is BoxDocumentContentStore);
@@ -943,6 +917,66 @@ internal sealed partial class EfCaseArtifactCustody(
     private static IntakeDependencyUnavailableException ContentWriteUnavailable(
         HttpRequestException exception) =>
         new("The Case artifact content store is unavailable.", exception);
+
+    private async Task RecordVerifiedIntakeFileAsync(
+        PegasusDbContext db,
+        Guid caseId,
+        CaseArtifactCustodyRequest request,
+        long generation,
+        DocumentOccurrenceEntity? occurrence,
+        DocumentVersionEntity? version,
+        CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParseExact(request.OccurrenceIdentity, "N", out var assetId))
+        {
+            throw new IntakeArtifactIntegrityException();
+        }
+        var receiptId = request.IntakeReceiptId!.Value;
+        var asset = await db.IntakeAssets.AsNoTracking().SingleOrDefaultAsync(
+            item => item.IntakeReceiptId == receiptId && item.Id == assetId, cancellationToken);
+        if (asset is null || asset.ContentLength != request.ContentLength
+            || !string.Equals(asset.ContentHash, request.Sha256, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(asset.FileName, request.FileName, StringComparison.Ordinal)
+            || !string.Equals(asset.MediaType, request.MediaType, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new IntakeArtifactIntegrityException();
+        }
+        if (occurrence is not null && version is { CustodyStatus: DocumentCustodyStatus.Confirmed }
+            && documentContentStore is BoxDocumentContentStore boxStore)
+        {
+            RequireConfirmed(version, requiresBoxIdentity: true);
+            var document = await db.Set<CaseDocumentEntity>().AsNoTracking()
+                .SingleAsync(item => item.Id == version.DocumentId, cancellationToken);
+            var caseEntity = await db.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId, cancellationToken);
+            var root = CaseCustodyFolders.RootOf(caseEntity, document);
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                throw new FileNotFoundException();
+            }
+            var address = new ManagedDocumentContentAddress(
+                caseId, caseEntity.Reference, root, occurrence.Id, occurrence.Ordinal, document.Id,
+                version.Id, version.Version, version.FileName, version.MediaType, version.BoxFileId, version.BoxVersionId);
+            await using var verified = await boxStore.OpenReadVersionAsync(
+                address, version.Sha256, version.ContentLength, cancellationToken);
+        }
+        var verifiedKey = AutomaticCaseEvidencePromotionOperationKey.Verified(receiptId, generation, assetId);
+        if (!await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == verifiedKey, cancellationToken))
+        {
+            var receiptVersion = await db.IntakeReceipts.Where(item => item.Id == receiptId)
+                .Select(item => item.Version).SingleAsync(cancellationToken);
+            db.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
+            {
+                Id = Guid.NewGuid(), IntakeReceiptId = receiptId, CaseId = caseId,
+                EventType = "intake_case_evidence_verified",
+                ActorKind = nameof(ActorKind.SystemWorker), ActorSubjectId = "intake-processing",
+                ActorRolesJson = "[]", OperationKey = verifiedKey,
+                RequestFingerprint = NormalizeHash(request.Sha256), OccurredAtUtc = timeProvider.GetUtcNow(),
+                ExpectedIntakeVersion = receiptVersion, BeforeIntakeVersion = receiptVersion,
+                AfterIntakeVersion = receiptVersion
+            });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+    }
 
     private static async Task RequireAutomaticPromotionTargetAsync(
         PegasusDbContext db,
@@ -1720,6 +1754,15 @@ public sealed partial class ReconcilePendingArtifactCustody
                     candidate.Version.BoxVersionId,
                     await EfCaseArtifactCustody.SeriesBoxFileIdAsync(
                         db, candidate.Document, candidate.Version, cancellationToken));
+                if (automaticPromotion is { } sendingPromotion
+                    && !await IntakePromotionTarget.IsCurrentAsync(
+                        db, candidate.Case.Id, sendingPromotion.ReceiptId, cancellationToken,
+                        sendingPromotion.AssociationVersion))
+                {
+                    await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "AutomaticPromotionTargetChanged");
+                    retained++;
+                    continue;
+                }
                 var write = await contentStore.StoreVersionAsync(
                     address, bytes, candidate.Version.Sha256, cancellationToken);
                 if (write.Disposition == DocumentContentWriteDisposition.Deferred)

@@ -117,8 +117,8 @@ public interface ICaseFilingReplayStore
 /// delay for that attempt (<see cref="ProcessQueuedIntake.RetryDelays"/>); the
 /// fifth attempt, or any other fault at once, records <c>replay_exhausted</c>
 /// and no further attempt is made for that association. The receipt's work
-/// item is never written, so it stays completed and a later replay of the
-/// receipt, a staff link's included, still runs. A set whose
+/// item is never written, so it stays completed or failed and a later replay
+/// of the receipt, a staff link's included, still runs. A set whose
 /// planned files are all recorded with one still waiting for custody is
 /// <c>ReconcilePendingArtifactCustody</c>'s.
 /// </para>
