@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure.Persistence;
@@ -106,6 +107,139 @@ public sealed class EngineerActivityReportPersistenceTests
             Assert.Equal(all.Where(item => item.EngineerId == engineer), chosen);
         }
         Assert.Empty(await queries.GetAsync(From, To, Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReportSendsIncludePeriodStartExcludePeriodEndAndKeepTieOrder()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var estate = await SeedEstateAsync(database);
+        var tiedReport = await estate.SeedReportAsync(12);
+        var resentReport = await estate.SeedReportAsync(13);
+        var endReport = await estate.SeedReportAsync(14);
+        var initialReport = await estate.SeedReportAsync(15, initial: true);
+        var generalReport = await estate.SeedReportAsync(16);
+        var nonSentReport = await estate.SeedReportAsync(17);
+        var nullObservationReport = await estate.SeedReportAsync(18);
+        var firstPairedReport = await estate.SeedReportAsync(19);
+        var secondPairedReport = await estate.SeedReportAsync(20);
+        var firstTieSender = Guid.NewGuid();
+        var secondTieSender = Guid.NewGuid();
+        var prePeriodSender = Guid.NewGuid();
+        var periodResender = Guid.NewGuid();
+        var endSender = Guid.NewGuid();
+        var initialSender = Guid.NewGuid();
+        var generalSender = Guid.NewGuid();
+        var nonSentSender = Guid.NewGuid();
+        var nullObservationSender = Guid.NewGuid();
+        var pairedSender = Guid.NewGuid();
+
+        var generalSend = SentOperation(generalSender, From, generalReport);
+        generalSend.Purpose = Pegasus.Core.Operations.StaffMailPurpose.GeneralCorrespondence;
+        var nonSentOperation = SentOperation(nonSentSender, From, nonSentReport);
+        nonSentOperation.State = Pegasus.Core.Operations.StaffMailState.Submitted;
+        var nullObservationOperation = SentOperation(nullObservationSender, From, nullObservationReport);
+        nullObservationOperation.ObservedSentAtUtc = null;
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Set<StaffMailSendOperationEntity>().AddRange(
+                SentOperation(
+                    firstTieSender,
+                    From,
+                    tiedReport,
+                    operationId: new Guid("00000000-0000-0000-0000-000000000001")),
+                SentOperation(
+                    secondTieSender,
+                    From,
+                    tiedReport,
+                    operationId: new Guid("00000000-0000-0000-0000-000000000002")),
+                SentOperation(prePeriodSender, From.AddTicks(-1), resentReport),
+                SentOperation(periodResender, From, resentReport),
+                SentOperation(endSender, To, endReport),
+                SentOperation(initialSender, From, initialReport),
+                generalSend,
+                nonSentOperation,
+                nullObservationOperation,
+                SentOperation(pairedSender, From, firstPairedReport, secondPairedReport));
+            await context.SaveChangesAsync();
+        }
+
+        await using var persistenceContext = await database.CreateContextAsync();
+        // Expected membership via All, counterpart to the windowed InPeriodAsync reader.
+        var allSends = await ReportSends.All(persistenceContext)
+            .Where(send => send.SentAtUtc < To)
+            .ToListAsync(CancellationToken.None);
+        var allSendIds = await ReportSends.All(persistenceContext)
+            .Select(send => send.SendId)
+            .ToListAsync(CancellationToken.None);
+        Assert.DoesNotContain(nullObservationOperation.Id, allSendIds);
+
+        var expectedRows = ReportSendPolicy.Classify(
+                allSends, send => send.WorkId, send => send.SentAtUtc, send => send.SendId)
+            .Where(item => item.Send.SentAtUtc >= From)
+            .Select(item => (
+                item.Send.SendId,
+                item.Send.WorkId,
+                item.Send.GenerationId,
+                item.Send.ActorKind,
+                item.Send.ActorSubjectId,
+                item.Send.SentAtUtc,
+                item.IsFirst))
+            .OrderBy(item => item.SendId)
+            .ThenBy(item => item.WorkId)
+            .ThenBy(item => item.GenerationId)
+            .ThenBy(item => item.ActorKind)
+            .ThenBy(item => item.ActorSubjectId, StringComparer.Ordinal)
+            .ThenBy(item => item.SentAtUtc)
+            .ThenBy(item => item.IsFirst)
+            .ToArray();
+
+        // Candidate membership via InPeriodAsync, compared with the All history above.
+        var periodSends = await ReportSends.InPeriodAsync(
+            persistenceContext, From, To, CancellationToken.None);
+        var actualRows = periodSends
+            .Select(send => (
+                send.SendId,
+                send.WorkId,
+                send.GenerationId,
+                send.ActorKind,
+                send.ActorSubjectId,
+                send.SentAtUtc,
+                send.IsFirst))
+            .OrderBy(item => item.SendId)
+            .ThenBy(item => item.WorkId)
+            .ThenBy(item => item.GenerationId)
+            .ThenBy(item => item.ActorKind)
+            .ThenBy(item => item.ActorSubjectId, StringComparer.Ordinal)
+            .ThenBy(item => item.SentAtUtc)
+            .ThenBy(item => item.IsFirst)
+            .ToArray();
+        Assert.Equal(expectedRows, actualRows);
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IEngineerActivityQueries>();
+        var rows = await queries.GetAsync(From, To, null, CancellationToken.None);
+
+        Assert.Equal(4, rows.Count);
+        Assert.Equal(
+            new EngineerActivityCounts(firstTieSender, 1, 0, AverageReceivedToSent: TimeSpan.Zero),
+            Assert.Single(rows, row => row.EngineerId == firstTieSender));
+        Assert.Equal(
+            new EngineerActivityCounts(secondTieSender, 0, 0, Resends: 1),
+            Assert.Single(rows, row => row.EngineerId == secondTieSender));
+        Assert.Equal(
+            new EngineerActivityCounts(periodResender, 0, 0, Resends: 1),
+            Assert.Single(rows, row => row.EngineerId == periodResender));
+        Assert.Equal(
+            new EngineerActivityCounts(pairedSender, 2, 0, AverageReceivedToSent: TimeSpan.Zero),
+            Assert.Single(rows, row => row.EngineerId == pairedSender));
+        Assert.DoesNotContain(rows, row => row.EngineerId == prePeriodSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == endSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == initialSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == generalSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == nonSentSender);
+        Assert.DoesNotContain(rows, row => row.EngineerId == nullObservationSender);
     }
 
     /// <summary>
@@ -392,9 +526,10 @@ public sealed class EngineerActivityReportPersistenceTests
         DateTimeOffset sentAtUtc,
         Guid report,
         Guid? secondReport = null,
-        Pegasus.Core.Identity.ActorKind kind = Pegasus.Core.Identity.ActorKind.Staff)
+        Pegasus.Core.Identity.ActorKind kind = Pegasus.Core.Identity.ActorKind.Staff,
+        Guid? operationId = null)
     {
-        var id = Guid.NewGuid();
+        var id = operationId ?? Guid.NewGuid();
         return new()
         {
             Id = id,

@@ -17,6 +17,7 @@ internal static class ReportSends
 {
     /// <summary>Every observed send of every report, as a query a reader composes.</summary>
     public static IQueryable<ReportSendRow> All(PegasusDbContext db) =>
+        // Keep send eligibility aligned with the window in InPeriodAsync.
         from operation in db.Set<StaffMailSendOperationEntity>().AsNoTracking()
         from generation in db.Set<CaseReportGenerationEntity>().AsNoTracking()
         where (generation.Id == operation.ContextId || generation.Id == operation.SecondContextId)
@@ -48,45 +49,89 @@ internal static class ReportSends
         DateTimeOffset toUtc,
         CancellationToken cancellationToken)
     {
-        var sends = All(db);
-        var reportsSentInPeriod = sends
-            .Where(send => send.SentAtUtc >= fromUtc && send.SentAtUtc < toUtc)
-            .Select(send => send.WorkId);
-        var rows = await (
-            from send in sends
-            join work in db.CaseWorks.AsNoTracking() on send.WorkId equals work.Id
-            join @case in db.Cases.AsNoTracking() on send.CaseId equals @case.Id
-            where send.SentAtUtc < toUtc && reportsSentInPeriod.Contains(send.WorkId)
-            select new ReportSendFact
-            {
-                SendId = send.SendId,
-                CaseId = send.CaseId,
-                WorkId = send.WorkId,
-                GenerationId = send.GenerationId,
-                SentAtUtc = send.SentAtUtc,
-                ActorKind = send.ActorKind,
-                ActorSubjectId = send.ActorSubjectId,
-                PrincipalId = @case.PrincipalId,
-                PrincipalCode = @case.Principal.Code,
-                CaseType = @case.Type,
-                WorkKind = work.Kind,
-                WorkCreatedAtUtc = work.CreatedAtUtc,
-                ReceivedAtUtc = db.IntakeReceipts
-                    .Where(receipt => receipt.Id == @case.OriginIntakeReceiptId)
-                    .Select(receipt => (DateTimeOffset?)receipt.ReceivedAtUtc)
-                    .FirstOrDefault()
-            })
-            .ToListAsync(cancellationToken);
+        // Keep the window's send eligibility aligned with All.
+        var rows = await db.Database.SqlQuery<ReportSendWindowRow>($"""
+            SELECT [h].[SendId],
+                [h].[CaseId],
+                [h].[WorkId],
+                [h].[GenerationId],
+                [h].[SentAtUtc],
+                [h].[ActorKind],
+                [h].[ActorSubjectId],
+                [c1].[PrincipalId],
+                [p].[Code] AS [PrincipalCode],
+                [c1].[Type] AS [CaseType],
+                [c0].[Kind] AS [WorkKind],
+                [c0].[CreatedAtUtc] AS [WorkCreatedAtUtc],
+                (SELECT TOP(1) [i].[ReceivedAtUtc]
+                 FROM [IntakeReceipts] AS [i]
+                 WHERE [i].[Id] = [c1].[OriginIntakeReceiptId]) AS [ReceivedAtUtc]
+            FROM (
+                SELECT [s].[Id] AS [SendId],
+                    [c].[CaseId],
+                    [c].[WorkId],
+                    [c].[Id] AS [GenerationId],
+                    [s].[ObservedSentAtUtc] AS [SentAtUtc],
+                    [s].[ActorKind],
+                    [s].[ActorSubjectId],
+                    MAX([s].[ObservedSentAtUtc]) OVER (PARTITION BY [c].[WorkId]) AS [LastSendBeforeEnd]
+                FROM [StaffMailSendOperations] AS [s]
+                CROSS JOIN [CaseReportGenerations] AS [c]
+                WHERE ([c].[Id] = [s].[ContextId] OR [c].[Id] = [s].[SecondContextId])
+                    AND [c].[IsInitial] = CAST(0 AS bit)
+                    AND [s].[Purpose] = N'CaseReport'
+                    AND [s].[State] = N'Sent'
+                    AND [s].[ObservedSentAtUtc] IS NOT NULL
+                    AND [s].[ObservedSentAtUtc] < {toUtc}
+            ) AS [h]
+            INNER JOIN [CaseWorks] AS [c0] ON [h].[WorkId] = [c0].[Id]
+            INNER JOIN [Cases] AS [c1] ON [h].[CaseId] = [c1].[Id]
+            INNER JOIN [Principals] AS [p] ON [c1].[PrincipalId] = [p].[Id]
+            WHERE [h].[LastSendBeforeEnd] >= {fromUtc}
+            """).ToListAsync(cancellationToken);
+
+        var facts = rows.Select(row => new ReportSendFact
+        {
+            SendId = row.SendId,
+            CaseId = row.CaseId,
+            WorkId = row.WorkId,
+            GenerationId = row.GenerationId,
+            SentAtUtc = row.SentAtUtc,
+            ActorKind = Enum.Parse<ActorKind>(row.ActorKind, ignoreCase: true),
+            ActorSubjectId = row.ActorSubjectId,
+            PrincipalId = row.PrincipalId,
+            PrincipalCode = row.PrincipalCode,
+            CaseType = row.CaseType,
+            WorkKind = row.WorkKind,
+            WorkCreatedAtUtc = row.WorkCreatedAtUtc,
+            ReceivedAtUtc = row.ReceivedAtUtc
+        }).ToList();
 
         foreach (var (send, isFirst) in ReportSendPolicy.Classify(
-            rows, row => row.WorkId, row => row.SentAtUtc, row => row.SendId))
+            facts, row => row.WorkId, row => row.SentAtUtc, row => row.SendId))
         {
             send.IsFirst = isFirst;
         }
 
-        return [.. rows.Where(row => row.SentAtUtc >= fromUtc)];
+        return [.. facts.Where(row => row.SentAtUtc >= fromUtc)];
     }
 }
+
+/// <summary>Raw SQL columns used by the windowed report-send period read.</summary>
+internal sealed record ReportSendWindowRow(
+    Guid SendId,
+    Guid CaseId,
+    Guid WorkId,
+    Guid GenerationId,
+    DateTimeOffset SentAtUtc,
+    string ActorKind,
+    string ActorSubjectId,
+    Guid PrincipalId,
+    string PrincipalCode,
+    string CaseType,
+    string WorkKind,
+    DateTimeOffset WorkCreatedAtUtc,
+    DateTimeOffset? ReceivedAtUtc);
 
 /// <summary>One report one observed e-mail carried.</summary>
 internal sealed class ReportSendRow
