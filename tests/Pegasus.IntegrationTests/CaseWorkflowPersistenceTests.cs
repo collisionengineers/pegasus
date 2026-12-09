@@ -1526,6 +1526,34 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
+    public async Task AConcurrentMarkAndWorkerReportLinkSerializeInWorkflowOrder()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(harness.CaseId, 0, staff, "start-urgent-race", "Started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, staff, "claim-urgent-race"), default)).Token), default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(3));
+        var evidence = await RetainReportEvidenceAsync(harness, "urgent-race",
+            harness.TimeProvider.GetUtcNow().AddMinutes(-2), harness.TimeProvider.GetUtcNow().AddMinutes(-1));
+        var mark = new EfCaseUrgencyStore(harness.Factory).SetAsync(
+            new(harness.CaseId, staff, "concurrent-urgent-mark", true), harness.TimeProvider.GetUtcNow(), default);
+        var send = new AutoLinkReportEvidence(harness.Store).ExecuteAsync(
+            new(harness.CaseId, evidence.EvidenceId, ActionActor.SystemWorker("sent-poll"),
+                "concurrent-urgent-send", "Exact approved-mailbox Sent item"), default);
+        await Task.WhenAll(mark, send);
+        Assert.Equal(AutoLinkReportEvidenceDisposition.Linked, (await send).Disposition);
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var events = await context.CaseWorkflowEvents.AsNoTracking().Where(item => item.CaseId == harness.CaseId
+            && (item.OperationKey == "concurrent-urgent-mark" || item.OperationKey == "concurrent-urgent-send")).ToArrayAsync();
+        var marked = Assert.Single(events, item => item.OperationKey == "concurrent-urgent-mark");
+        var sent = Assert.Single(events, item => item.OperationKey == "concurrent-urgent-send");
+        var workflow = await context.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == harness.CaseId);
+        Assert.Equal(started.Version + 2, workflow.Version);
+        Assert.Equal(marked.AfterVersion > sent.AfterVersion, workflow.IsUrgent);
+    }
+
+    [Fact]
     public async Task ConcurrentStaffAndWorkerLinkExactlyOneCaseAssociation()
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();

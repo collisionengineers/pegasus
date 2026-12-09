@@ -362,8 +362,14 @@ public sealed class CaseNotePersistenceTests
                 .SetProperty(item => item.State, nameof(CaseLifecycleState.ReportSent)));
         }
         await set.ExecuteAsync(new(caseId, actor, "late-mark", true), CancellationToken.None);
-        await using var read = await database.CreateContextAsync();
-        Assert.True((await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).IsUrgent);
+        await using (var read = await database.CreateContextAsync())
+        {
+            Assert.True((await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).IsUrgent);
+            await read.CaseWorkflows.Where(item => item.CaseId == caseId).ExecuteUpdateAsync(update => update
+                .SetProperty(item => item.ArchivedAtUtc, FixedUtcNow));
+        }
+        await Assert.ThrowsAsync<CaseArchivedException>(() => set.ExecuteAsync(
+            new(caseId, actor, "archive-clear", false), CancellationToken.None));
     }
 
     private static async Task<(IReadOnlyList<CaseAlert> Alerts, IReadOnlyList<CasePinnedNote> PinnedNotes)>
