@@ -1139,8 +1139,19 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         {
             Disposition = CaseArtifactCustodyDisposition.Pending
         };
+        var channel = new ProductionCompositionTests.RecordingTelemetryChannel();
+        using var telemetryConfiguration = Microsoft.ApplicationInsights.Extensibility.TelemetryConfiguration.CreateDefault();
+        telemetryConfiguration.TelemetryChannel = channel;
+        using var bridge = new Pegasus.Web.DocumentReadTelemetryBridge(new Microsoft.ApplicationInsights.TelemetryClient(telemetryConfiguration));
+        using var requestActivity = new System.Diagnostics.Activity("pending.request")
+            .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
         var pending = await harness.Generate(custody, new RecordingRenderer(harness))
             .ExecuteAsync(harness.Request(), CancellationToken.None);
+        var artifactTiming = Assert.Single(
+            channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>()
+                .Where(item => item.Context.Operation.Id == requestActivity.TraceId.ToHexString()),
+            item => item.Name == "report.artifact");
+        Assert.False(artifactTiming.Success);
 
         Assert.Equal(CaseReportGenerationOutcome.Pending, pending.Outcome);
         var pendingArtifact = Assert.Single(pending.Generation!.Artifacts);

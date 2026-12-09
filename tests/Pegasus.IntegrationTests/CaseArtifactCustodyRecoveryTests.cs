@@ -1186,8 +1186,22 @@ public sealed class CaseArtifactCustodyRecoveryTests
             }
             var first = await custody.RetainAsync(Request("first"), default);
             store.DeferNext = 1;
-
-            var deferred = await custody.RetainAsync(Request("second"), default);
+            var channel = new ProductionCompositionTests.RecordingTelemetryChannel();
+            using var telemetryConfiguration = Microsoft.ApplicationInsights.Extensibility.TelemetryConfiguration.CreateDefault();
+            telemetryConfiguration.TelemetryChannel = channel;
+            using var bridge = new Pegasus.Web.DocumentReadTelemetryBridge(new Microsoft.ApplicationInsights.TelemetryClient(telemetryConfiguration));
+            using var requestActivity = new System.Diagnostics.Activity("deferred.request")
+                .SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+            CaseArtifactCustodyResult deferred;
+            using (DocumentReadTelemetry.StartReportArtifact("AssessmentReport"))
+            {
+                deferred = await custody.RetainAsync(Request("second"), default);
+            }
+            var boxTiming = Assert.Single(
+                channel.Sent.OfType<Microsoft.ApplicationInsights.DataContracts.DependencyTelemetry>()
+                    .Where(item => item.Context.Operation.Id == requestActivity.TraceId.ToHexString()),
+                item => item.Name == "report.custody.box");
+            Assert.False(boxTiming.Success);
 
             Assert.Equal(CaseArtifactCustodyDisposition.Pending, deferred.Disposition);
             Assert.Equal("case_custody_pending", deferred.FailureCode);

@@ -47,7 +47,9 @@ public sealed class DocumentReadTelemetryBridge : IDisposable
             return;
         }
 
-        if (IsReportDependency(activity.DisplayName))
+        if (IsReportDependency(activity.DisplayName)
+            && (activity.DisplayName is not ("report.photos.prepare" or "report.pdf.generate")
+                || activity.GetTagItem("artifact.kind") is not null))
         {
             TrackReportDependency(activity);
             return;
@@ -82,7 +84,7 @@ public sealed class DocumentReadTelemetryBridge : IDisposable
             Name = activity.DisplayName,
             Type = "Pegasus.Report",
             Id = activity.SpanId.ToHexString(),
-            Success = activity.Status == ActivityStatusCode.Error ? false : null,
+            Success = activity.Status != ActivityStatusCode.Error,
             Timestamp = activity.StartTimeUtc,
             Duration = activity.Duration,
         };

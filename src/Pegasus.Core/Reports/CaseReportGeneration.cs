@@ -1079,9 +1079,11 @@ public sealed class GenerateCaseReport(
         try
         {
             var result = await ExecuteArtifactAsync(request, cancellationToken).ConfigureAwait(false);
-            if (result.Outcome == CaseReportGenerationOutcome.Failed)
+            if (artifactTiming is not null)
             {
-                if (artifactTiming is not null) System.Diagnostics.Activity.Current?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
+                System.Diagnostics.Activity.Current?.SetStatus(
+                    result.Outcome == CaseReportGenerationOutcome.Generated
+                        ? System.Diagnostics.ActivityStatusCode.Ok : System.Diagnostics.ActivityStatusCode.Error);
             }
             return result;
         }

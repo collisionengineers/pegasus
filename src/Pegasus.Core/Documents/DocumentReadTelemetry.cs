@@ -12,6 +12,7 @@ public static class DocumentReadTelemetry
     public const string ActivitySourceName = "Pegasus.Documents";
 
     private static readonly ActivitySource Source = new(ActivitySourceName);
+    private static readonly AsyncLocal<int> PreviewDepth = new();
 
     private static readonly HashSet<string> AllowedPhases = new(StringComparer.Ordinal)
     {
@@ -86,7 +87,8 @@ public static class DocumentReadTelemetry
         var activity = Source.StartActivity(phase, ActivityKind.Internal);
         // Event-only spans have no dependency id to join. Inside a report they
         // must not become the parent of an SDK dependency.
-        if (!phase.StartsWith("report.", StringComparison.Ordinal) && FindReport(previous) is not null)
+        if (!phase.StartsWith("report.", StringComparison.Ordinal)
+            && (PreviewDepth.Value > 0 || FindReport(previous) is not null))
         {
             Activity.Current = previous;
         }
@@ -113,6 +115,39 @@ public static class DocumentReadTelemetry
         }
         activity.SetTag("artifact.kind", kind);
         return new ReportActivityScope(activity, previous);
+    }
+
+    /// <summary>Times a preview as an event without making it an SDK dependency's parent.</summary>
+    public static PreviewActivityScope? StartPreviewPhase(string phase)
+    {
+        if (!Source.HasListeners()) return null;
+        var previous = Activity.Current;
+        var parent = previous;
+        while (parent is not null && parent.Source.Name == ActivitySourceName)
+        {
+            parent = parent.Parent;
+        }
+        Activity.Current = parent;
+        var activity = Start(phase);
+        Activity.Current = parent;
+        if (activity is null)
+        {
+            Activity.Current = previous;
+            return null;
+        }
+        PreviewDepth.Value++;
+        return new PreviewActivityScope(activity, previous);
+    }
+
+    public sealed class PreviewActivityScope(Activity activity, Activity? previous) : IDisposable
+    {
+        public Activity Activity { get; } = activity;
+        public void Dispose()
+        {
+            activity.Dispose();
+            PreviewDepth.Value--;
+            Activity.Current = previous;
+        }
     }
 
     private sealed class ReportActivityScope(Activity activity, Activity? previous) : IDisposable

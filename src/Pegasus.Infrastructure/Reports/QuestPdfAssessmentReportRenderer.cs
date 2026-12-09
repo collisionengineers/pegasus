@@ -89,10 +89,12 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
         CancellationToken cancellationToken)
     {
         PreparedReportImages images;
-        using (var timing = DocumentReadTelemetry.StartReportPhase("report.photos.prepare")
-            ?? DocumentReadTelemetry.Start("report.photos.prepare"))
+        var reportPhotos = DocumentReadTelemetry.StartReportPhase("report.photos.prepare");
+        using (var previewPhotos = reportPhotos is null
+            ? DocumentReadTelemetry.StartPreviewPhase("report.photos.prepare") : null)
+        using (var timing = reportPhotos ?? previewPhotos?.Activity)
         {
-            var counts = timing is null ? null : new DocumentReadTelemetry.PhotoCounts();
+            var counts = reportPhotos is null ? null : new DocumentReadTelemetry.PhotoCounts();
             timing?.SetCustomProperty("report.photo.counts", counts);
             try
             {
@@ -115,8 +117,9 @@ internal sealed class QuestPdfAssessmentReportRenderer(ReportRenderGate gate, IM
 
         cancellationToken.ThrowIfCancellationRequested();
         var document = AssessmentReportLayout.Compose(snapshot, kind, images, pageCount);
-        using var generating = DocumentReadTelemetry.StartReportPhase("report.pdf.generate")
-            ?? DocumentReadTelemetry.Start("report.pdf.generate");
+        var reportPdf = DocumentReadTelemetry.StartReportPhase("report.pdf.generate");
+        using var previewPdf = reportPdf is null ? DocumentReadTelemetry.StartPreviewPhase("report.pdf.generate") : null;
+        using var generating = reportPdf ?? previewPdf?.Activity;
         try { return document.GeneratePdf(); }
         catch { generating?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
     }

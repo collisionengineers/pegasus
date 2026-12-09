@@ -1113,6 +1113,20 @@ public sealed partial class AssessmentReportRendererTests
         {
             var failed = Assert.Single(stopped, activity => activity.DisplayName == "report.photos.prepare");
             Assert.Equal(System.Diagnostics.ActivityStatusCode.Error, failed.Status);
+            stopped.Clear();
+        }
+        using (var workspace = DocumentReadTelemetry.Start("web.case.resource"))
+        {
+            await renderer.RenderAsync(ReadySnapshot(), CaseReportArtifactKind.AssessmentReport);
+            Assert.Same(workspace, System.Diagnostics.Activity.Current);
+        }
+        lock (stopped)
+        {
+            var previewPhotos = Assert.Single(stopped, activity => activity.DisplayName == "report.photos.prepare");
+            var previewPdf = Assert.Single(stopped, activity => activity.DisplayName == "report.pdf.generate");
+            Assert.Null(previewPhotos.GetTagItem("artifact.kind"));
+            Assert.Null(previewPdf.GetTagItem("artifact.kind"));
+            Assert.DoesNotContain(stopped, activity => activity.DisplayName == "report.artifact");
         }
     }
 

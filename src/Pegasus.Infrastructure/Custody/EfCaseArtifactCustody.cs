@@ -448,6 +448,8 @@ internal sealed partial class EfCaseArtifactCustody(
                         address, content, filing.ContentLength, version.Sha256, cancellationToken)
                     : await documentContentStore.StoreVersionAsync(
                         address, content, filing.ContentLength, version.Sha256, cancellationToken);
+                boxTiming?.SetStatus(write.Disposition == DocumentContentWriteDisposition.Deferred
+                    ? System.Diagnostics.ActivityStatusCode.Error : System.Diagnostics.ActivityStatusCode.Ok);
             }
             catch { boxTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
         }
