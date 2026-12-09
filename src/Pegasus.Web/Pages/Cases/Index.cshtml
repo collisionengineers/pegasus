@@ -141,11 +141,7 @@ else
                             }
                         </select>
                     }
-                    <label class="sr-only" for="queue-urgent">Urgent</label>
-                    <select id="queue-urgent" name="urgent" class="@(Model.UrgentOnly ? "is-on" : null)">
-                        <option value="false" selected="@(!Model.UrgentOnly ? "selected" : null)">All</option>
-                        <option value="true" selected="@(Model.UrgentOnly ? "selected" : null)">Urgent</option>
-                    </select>
+                    <label class="choice"><input id="queue-urgent" type="checkbox" name="urgent" value="true" checked="@(Model.UrgentOnly ? "checked" : null)" /> Urgent</label>
                     <noscript><button type="submit" class="btn">Apply</button></noscript>
                     @if (Model.HasFilters)
                     {

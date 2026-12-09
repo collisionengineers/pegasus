@@ -34,6 +34,9 @@
 
         form.addEventListener('change', nameControl, true);
         form.addEventListener('input', nameControl, true);
+        form.addEventListener('change', function (event) {
+            if (event.target.id === 'queue-urgent') { form.submit(); }
+        });
     });
 
     var hash = window.location.hash;
