@@ -1237,7 +1237,7 @@ public sealed partial class EfCaseWorkflowStore(
         }
 
         var outcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
-            replay.AfterJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
+            replay.ResultJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
             ?? throw new InvalidDataException("The report-sent event has no outcome.");
         var workflow = await WorkflowQuery(context, tracking: false)
             .SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
