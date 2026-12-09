@@ -443,6 +443,31 @@ public sealed class PchInstructionExtractionPolicyTests
                 && item.Signal == "Accident circumstances");
     }
 
+    [Theory]
+    [InlineData("Insurer Claim No:\t\nExcess waived:\t\n")]
+    [InlineData("Insurer Claim No:\t\nExcess waived:\tYes\n")]
+    public void ABlankInsurerClaimNumberDoesNotTakeTheExcessWaivedLabel(string rows)
+    {
+        var result = Extract(
+            "Insurer Policy No:\tPOL-1001\n" + rows + "Hire Supplied:\tYes\n");
+
+        Assert.Null(Field(result, "Insurer claim number").SuggestedValue);
+        Assert.Equal("POL-1001", Field(result, "Insurer policy number").SuggestedValue);
+        Assert.Equal("Yes", Field(result, "Hire supplied").SuggestedValue);
+        Assert.DoesNotContain(result.Fields, field => field.Name.Contains("Excess", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            new PchInstructionExtractionPolicy().FieldRoles.Keys,
+            name => name.Contains("Excess", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnInsurerClaimNumberOnTheNextLineStillExtracts()
+    {
+        var result = Extract("Insurer Claim No:\t\nTST-5521\nExcess waived:\tYes\n");
+
+        Assert.Equal("TST-5521", Field(result, "Insurer claim number").SuggestedValue);
+    }
+
     private static InstructionExtractionResult Extract(string text) =>
         new PchInstructionExtractionPolicy().Extract(Readable(text), ProcessedAtUtc, PchContext);
 

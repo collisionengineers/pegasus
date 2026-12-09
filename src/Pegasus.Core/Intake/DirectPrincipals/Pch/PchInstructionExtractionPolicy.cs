@@ -163,6 +163,8 @@ public sealed partial class PchInstructionExtractionPolicy
 
     private const string MessageDateBoundary = "PCH message date boundary";
 
+    private const string ExcessWaivedBoundary = "PCH excess waived boundary";
+
     /// <summary>
     /// The synthesized labels: both the label written into a rewritten row and
     /// the definition's own label, so the two cannot be spelled differently.
@@ -233,6 +235,12 @@ public sealed partial class PchInstructionExtractionPolicy
         // before; refusing every value means it yields no field (SBL's
         // hire-date boundary precedent).
         new(MessageDateBoundary, ["Date"],
+            IsRequired: false,
+            AcceptsValue: _ => false),
+        // "Excess waived:" is a form row this policy does not read. It stays a
+        // label boundary so a blank row above it, such as "Insurer Claim No:",
+        // ends there instead of taking the label as its value.
+        new(ExcessWaivedBoundary, ["Excess waived"],
             IsRequired: false,
             AcceptsValue: _ => false),
         new("Accident circumstances", ["Incident Circumstances", "Accident Circumstances"],
@@ -329,8 +337,11 @@ public sealed partial class PchInstructionExtractionPolicy
     private static readonly InstructionFieldEngine.LabelRegexCache FieldRegexCache =
         new(FieldDefinitions);
 
+    private static bool IsBoundary(string name) =>
+        name == MessageDateBoundary || name == ExcessWaivedBoundary;
+
     public IReadOnlyDictionary<string, InstructionFieldRole> FieldRoles { get; } =
-        FieldDefinitions.Where(definition => definition.Name != MessageDateBoundary).ToDictionary(
+        FieldDefinitions.Where(definition => !IsBoundary(definition.Name)).ToDictionary(
             definition => definition.Name,
             definition => new InstructionFieldRole(definition.PartyRole, definition.ReferenceRole),
             StringComparer.Ordinal);
@@ -372,7 +383,7 @@ public sealed partial class PchInstructionExtractionPolicy
             FieldDefinitions,
             FieldRegexCache,
             timing);
-        fields = [.. fields.Where(field => field.Name != MessageDateBoundary)];
+        fields = [.. fields.Where(field => !IsBoundary(field.Name))];
         evidence.AddRange(fieldEvidence);
         if (readResult.RequiresOcr)
         {
