@@ -395,7 +395,9 @@ carries the accessible name. `wwwroot/favicon.ico` is not part of the icon
 system.
 
 Each checksum is the SHA-256 of the glyph's UTF-8
-`<symbol id="icon-…">…</symbol>` element in the sprite (Lucide v0.344.0).
+`<symbol id="icon-…">…</symbol>` element in the sprite. The original sprite
+used Lucide v0.344.0. The zap, arrow-left-right and circle-x shapes match
+Lucide v0.468.0.
 
 | Lucide id | Glyph SHA-256 | Main uses |
 | --- | --- | --- |
