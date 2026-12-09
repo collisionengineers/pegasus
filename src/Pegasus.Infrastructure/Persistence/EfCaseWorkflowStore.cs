@@ -2173,6 +2173,7 @@ public sealed partial class EfCaseWorkflowStore(
             return;
         }
 
+        workflow.IsUrgent = false;
         workflow.ReportSentEvidenceId = evidence.Id;
         workflow.ReportSentEvidence = evidence;
         workflow.State = nameof(CaseLifecycleState.ReportSent);
@@ -2713,7 +2714,8 @@ public sealed partial class EfCaseWorkflowStore(
         HoldReason = entity.HoldReason,
         HoldAwaitsRepairInvoice = entity.HoldAwaitsRepairInvoice,
         StateEnteredAtUtc = entity.StateEnteredAtUtc,
-        HasOpenQuery = entity.HasOpenQuery
+        HasOpenQuery = entity.HasOpenQuery,
+        IsUrgent = entity.IsUrgent
     };
     internal static ReportApprovalEvidence MapReportApproval(CaseReportApprovalEntity approval) => new(
         approval.Id,
@@ -2759,6 +2761,7 @@ public sealed partial class EfCaseWorkflowStore(
             entity.ReportSentEvidenceId,
             entity.ClosureOutcome,
             entity.HasOpenQuery,
+            entity.IsUrgent,
             entity.ArchivedAtUtc,
             entity.ArchivedBySubjectId,
             entity.ArchiveReason,
@@ -2873,6 +2876,7 @@ public sealed partial class EfCaseWorkflowStore(
         Guid? ReportSentEvidenceId,
         string? ClosureOutcome,
         bool HasOpenQuery,
+        bool IsUrgent,
         DateTimeOffset? ArchivedAtUtc,
         string? ArchivedBySubjectId,
         string? ArchiveReason,

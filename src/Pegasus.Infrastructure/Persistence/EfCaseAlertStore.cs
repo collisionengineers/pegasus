@@ -209,7 +209,7 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
             item => item.Id == request.AlertId && item.CaseId == request.CaseId, cancellationToken)
         ?? throw new KeyNotFoundException($"Case alert '{request.AlertId}' was not found.");
 
-    private static void RequireNoColleagueEditing(
+    internal static void RequireNoColleagueEditing(
         CaseWorkflowEntity workflow,
         ActionActor actor,
         DateTimeOffset nowUtc)
@@ -223,13 +223,33 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
     }
 }
 
+internal sealed class EfCaseUrgencyStore(IDbContextFactory<PegasusDbContext> contextFactory) : ICaseUrgencyStore
+{
+    public Task SetAsync(SetCaseUrgencyRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+        CaseRecordEvents.ActAsync(
+            contextFactory,
+            new(request.CaseId, request.Actor, request.OperationKey,
+                request.IsUrgent ? SetCaseUrgency.MarkedEventType : SetCaseUrgency.ClearedEventType,
+                request.IsUrgent ? "true" : "false", AdvancesWorkflow: true),
+            occurredAtUtc,
+            (_, workflow) =>
+            {
+                EfCaseAlertStore.RequireNoColleagueEditing(workflow, request.Actor, occurredAtUtc);
+                if (workflow.IsUrgent == request.IsUrgent) { return Task.FromResult<string?>(null); }
+                workflow.IsUrgent = request.IsUrgent;
+                return Task.FromResult<string?>(request.IsUrgent ? SetCaseUrgency.MarkedHistory : SetCaseUrgency.ClearedHistory);
+            },
+            cancellationToken);
+}
+
 /// <summary>One alert or pin act: who, under which key, recorded as what, and what it was asked for.</summary>
 internal sealed record CaseRecordAct(
     Guid CaseId,
     ActionActor Actor,
     string OperationKey,
     string EventType,
-    string Content);
+    string Content,
+    bool AdvancesWorkflow = false);
 
 /// <summary>
 /// The history events of the acts that join a Case's record without changing
@@ -279,14 +299,20 @@ internal static class CaseRecordEvents
         }
 
         var workflow = await CaseMutationGuard.RequireMutableAsync(context, request.CaseId, cancellationToken);
+        var beforeVersion = workflow.Version;
         var words = await act(context, workflow);
         if (words is null)
         {
             return;
         }
 
-        context.CaseWorkflowEvents.Add(Entry(
-            workflow, request.Actor, request.EventType, request.OperationKey, requestHash, words, occurredAtUtc));
+        if (request.AdvancesWorkflow)
+        {
+            CaseMutationGuard.Advance(workflow);
+        }
+        var entry = Entry(workflow, request.Actor, request.EventType, request.OperationKey, requestHash, words, occurredAtUtc);
+        entry.BeforeVersion = beforeVersion;
+        context.CaseWorkflowEvents.Add(entry);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }

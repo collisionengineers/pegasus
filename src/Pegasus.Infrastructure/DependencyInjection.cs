@@ -618,6 +618,8 @@ public static class DependencyInjection
         services.AddScoped<IAddCaseNote, AddCaseNote>();
         services.AddScoped<SetCaseNotePin>();
         services.AddScoped<ICaseAlertStore, EfCaseAlertStore>();
+        services.AddScoped<ICaseUrgencyStore, EfCaseUrgencyStore>();
+        services.AddScoped<SetCaseUrgency>();
         services.AddScoped<RaiseCaseAlert>();
         services.AddScoped<AcknowledgeCaseAlert>();
         services.AddScoped<CancelCaseAlert>();
