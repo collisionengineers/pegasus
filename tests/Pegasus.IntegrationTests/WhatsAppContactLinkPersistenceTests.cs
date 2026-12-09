@@ -185,11 +185,11 @@ public sealed class WhatsAppContactLinkPersistenceTests
         var decide = new DecideWhatsAppChatContactLink(LinksOf(database), new FixedTimeProvider(At));
         var store = new EfWhatsAppStore(Factory(database));
 
-        Assert.Empty((await store.GetInstructionsAsync(CancellationToken.None)).MediaEligibleChatJids);
+        Assert.Empty((await store.GetInstructionsAsync("reader", CancellationToken.None)).MediaEligibleChatJids);
         await decide.ExecuteAsync(Decision(chatId, oakwoodId, WhatsAppLinkAction.Confirm, null, "w-1"), CancellationToken.None);
-        Assert.Equal(DirectChatJid, Assert.Single((await store.GetInstructionsAsync(CancellationToken.None)).MediaEligibleChatJids));
+        Assert.Equal(DirectChatJid, Assert.Single((await store.GetInstructionsAsync("reader", CancellationToken.None)).MediaEligibleChatJids));
         await decide.ExecuteAsync(Decision(chatId, oakwoodId, WhatsAppLinkAction.Unlink, 1, "w-2"), CancellationToken.None);
-        Assert.Empty((await store.GetInstructionsAsync(CancellationToken.None)).MediaEligibleChatJids);
+        Assert.Empty((await store.GetInstructionsAsync("reader", CancellationToken.None)).MediaEligibleChatJids);
     }
 
     [Fact]

@@ -165,7 +165,24 @@ public sealed class FileSystemWhatsAppMediaStaging(string rootPath) : IWhatsAppM
     {
         cancellationToken.ThrowIfCancellationRequested();
         AzureBlobWhatsAppMediaStaging.EnsureKey(storageKey);
-        return Task.FromResult(File.Exists(PathOf(storageKey)));
+        try
+        {
+            var attributes = File.GetAttributes(PathOf(storageKey));
+            if ((attributes & FileAttributes.Directory) != 0)
+            {
+                throw new IOException("The WhatsApp media key names a directory, not a staged file.");
+            }
+
+            return Task.FromResult(true);
+        }
+        catch (FileNotFoundException)
+        {
+            return Task.FromResult(false);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return Task.FromResult(false);
+        }
     }
 
     public Task DeleteAsync(string storageKey, CancellationToken cancellationToken)

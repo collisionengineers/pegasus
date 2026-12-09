@@ -36,7 +36,7 @@ public interface IWhatsAppStore
         CancellationToken cancellationToken);
 
     /// <summary>The retention days, the chats whose files are wanted and the files asked for.</summary>
-    Task<WhatsAppBridgeInstructions> GetInstructionsAsync(CancellationToken cancellationToken);
+    Task<WhatsAppBridgeInstructions> GetInstructionsAsync(string readerId, CancellationToken cancellationToken);
 
     /// <summary>The message's media target, or null when Pegasus holds no such message.</summary>
     Task<WhatsAppMediaTarget?> FindMediaTargetAsync(
@@ -52,7 +52,8 @@ public interface IWhatsAppStore
         long byteCount,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken,
-        string? frozenStagedBlobKey = null);
+        string? frozenStagedBlobKey = null,
+        bool validateTargetAtPublication = false);
 
     /// <summary>Serializes publication and deletion of the same content key across hosts.</summary>
     Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken);

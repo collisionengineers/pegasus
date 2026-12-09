@@ -628,7 +628,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<Pegasus.Core.WhatsApp.WhatsAppBridgeInstructions> GetInstructionsAsync(
-            CancellationToken cancellationToken) => throw new NotSupportedException();
+            string readerId, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<Pegasus.Core.WhatsApp.WhatsAppMediaTarget?> FindMediaTargetAsync(
             string providerMessageId, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -636,7 +636,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         public Task<bool> RecordStagedMediaAsync(
             string readerId,
             string providerMessageId, string storageKey, string sha256, long byteCount, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken, string? frozenStagedBlobKey = null) => throw new NotSupportedException();
+            CancellationToken cancellationToken, string? frozenStagedBlobKey = null, bool validateTargetAtPublication = false) => throw new NotSupportedException();
 
         public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) =>
             throw new NotSupportedException();

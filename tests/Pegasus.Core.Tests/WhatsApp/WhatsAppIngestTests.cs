@@ -233,7 +233,7 @@ public sealed class WhatsAppIngestTests
             WhatsAppIngestBatch batch, WhatsAppOwnNumbers ownNumbers, DateTimeOffset nowUtc,
             CancellationToken cancellationToken) => Task.FromResult(new WhatsAppApplyResult(0, 0));
 
-        public Task<WhatsAppBridgeInstructions> GetInstructionsAsync(CancellationToken cancellationToken) =>
+        public Task<WhatsAppBridgeInstructions> GetInstructionsAsync(string readerId, CancellationToken cancellationToken) =>
             Task.FromResult(new WhatsAppBridgeInstructions(RetentionDays, [], []));
 
         public Task<WhatsAppMediaTarget?> FindMediaTargetAsync(string providerMessageId, CancellationToken cancellationToken) =>
@@ -242,7 +242,7 @@ public sealed class WhatsAppIngestTests
         public Task<bool> RecordStagedMediaAsync(
             string readerId,
             string providerMessageId, string storageKey, string sha256, long byteCount, DateTimeOffset nowUtc,
-            CancellationToken cancellationToken, string? frozenStagedBlobKey = null)
+            CancellationToken cancellationToken, string? frozenStagedBlobKey = null, bool validateTargetAtPublication = false)
         {
             Recorded = (providerMessageId, storageKey, sha256);
             return Task.FromResult(true);

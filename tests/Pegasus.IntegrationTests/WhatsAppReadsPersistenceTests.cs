@@ -780,7 +780,7 @@ public sealed class WhatsAppReadsPersistenceTests
         var reads = new EfWhatsAppReads(Factory(database));
 
         async Task<string[]> Requested() =>
-            [.. (await store.GetInstructionsAsync(CancellationToken.None)).RequestedMedia.Select(item => item.ProviderMessageId)];
+            [.. (await store.GetInstructionsAsync("reader", CancellationToken.None)).RequestedMedia.Select(item => item.ProviderMessageId)];
         async Task<bool> Accepts(string id) =>
             (await store.FindMediaTargetAsync(id, CancellationToken.None))!.LinkedToCase;
 

@@ -66,8 +66,11 @@ allows 120 calls a minute from one address.
   in deferred pending claims; unused slots go to the other source. Recovery
   files are asked for by their frozen hashes, independent of the message's
   current cache flag or Case link. A claim whose file already exists does not
-  consume a recovery request. The bounded recovery scan rotates independently
-  of the Worker’s deferral order. A heartbeat
+  consume a recovery request. Each reader has its own linked-file and recovery
+  scan positions; each answer continues after that reader's last position and
+  wraps once. Mixed answers start with a linked file. The bounded recovery
+  scan rotates independently of the Worker's deferral order, and a healthy
+  frozen member consumes a presence check but no request slot. A heartbeat
   also records the reader's report, once a minute when nothing else is due.
 - `POST /api/whatsapp/ingest` takes up to 250 messages and 500 directory
   items, up to 4 MiB: the directory (identities, chats, group members), the
@@ -97,9 +100,12 @@ allows 120 calls a minute from one address.
   staged file only when no retained message or pending burst member names it
   after the upload is recorded. If the message disappears after the PUT,
   Pegasus checks those same references under the hash lease before removing the
-  unreferenced upload. Retention keeps a skipped burst member while its own
-  durable staged or processed receipt still names the member token; a skipped
-  member without such a receipt can expire. Pegasus records each successful
+  unreferenced upload. A frozen-file restore does not replace a different
+  current file pointer; a current pointer is recorded only when the upload
+  matches the current hash, if one is advertised. Retention keeps a skipped
+  burst member while its own durable staged or processed receipt still names
+  the member token; a skipped member without such a receipt can expire.
+  Pegasus records each successful
   reader upload, including repeated PUTs, and the number of bytes received. If
   a local staging file is incomplete, a later upload whose bytes match its
   hash replaces that file.

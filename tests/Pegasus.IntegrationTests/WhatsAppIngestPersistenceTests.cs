@@ -545,7 +545,7 @@ public sealed class WhatsAppIngestPersistenceTests
         await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 1 WHERE ChatJid = N'111@g.us'");
         await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 0 WHERE ChatJid = N'222@g.us'");
 
-        var instructions = await store.GetInstructionsAsync(CancellationToken.None);
+        var instructions = await store.GetInstructionsAsync("reader", CancellationToken.None);
         Assert.Equal(14, instructions.RetentionDays);
         var wanted = instructions.MediaEligibleChatJids.Order(StringComparer.Ordinal).ToList();
         Assert.Equal(2, wanted.Count);
@@ -555,12 +555,12 @@ public sealed class WhatsAppIngestPersistenceTests
 
         var key = WhatsAppMediaKeys.KeyOf(new string('C', 64));
         Assert.True(await store.RecordStagedMediaAsync("default", "img-1", key, new string('C', 64), 1, At, CancellationToken.None));
-        Assert.Empty((await store.GetInstructionsAsync(CancellationToken.None)).RequestedMedia);
+        Assert.Empty((await store.GetInstructionsAsync("reader", CancellationToken.None)).RequestedMedia);
         Assert.False(await store.RecordStagedMediaAsync("default", "nope", key, new string('C', 64), 1, At, CancellationToken.None));
 
         // With the setting off, a confirmed link alone no longer makes a chat wanted; an override still does.
         await database.ExecuteAsync("UPDATE WorkflowConfigurations SET WhatsAppAutoIngestLinkedChatImages = 0");
-        var off = await store.GetInstructionsAsync(CancellationToken.None);
+        var off = await store.GetInstructionsAsync("reader", CancellationToken.None);
         Assert.Equal("111@g.us", Assert.Single(off.MediaEligibleChatJids));
         var target = await store.FindMediaTargetAsync("img-1", CancellationToken.None);
         Assert.NotNull(target);
@@ -1025,16 +1025,18 @@ public sealed class WhatsAppIngestPersistenceTests
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<WhatsAppApplyResult> ApplyBatchAsync(string readerId, WhatsAppIngestBatch batch, WhatsAppOwnNumbers ownNumbers,
             DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.ApplyBatchAsync(readerId, batch, ownNumbers, nowUtc, cancellationToken);
-        public Task<WhatsAppBridgeInstructions> GetInstructionsAsync(CancellationToken cancellationToken) => inner.GetInstructionsAsync(cancellationToken);
+        public Task<WhatsAppBridgeInstructions> GetInstructionsAsync(string readerId, CancellationToken cancellationToken) => inner.GetInstructionsAsync(readerId, cancellationToken);
         public Task<WhatsAppMediaTarget?> FindMediaTargetAsync(string providerMessageId, CancellationToken cancellationToken) => inner.FindMediaTargetAsync(providerMessageId, cancellationToken);
         public async Task<bool> RecordStagedMediaAsync(string readerId, string providerMessageId, string storageKey, string sha256,
-            long byteCount, DateTimeOffset nowUtc, CancellationToken cancellationToken, string? frozenStagedBlobKey = null)
+            long byteCount, DateTimeOffset nowUtc, CancellationToken cancellationToken, string? frozenStagedBlobKey = null,
+            bool validateTargetAtPublication = false)
         {
             if (beforeRecord is not null)
             {
                 await beforeRecord();
             }
-            return await inner.RecordStagedMediaAsync(readerId, providerMessageId, storageKey, sha256, byteCount, nowUtc, cancellationToken, frozenStagedBlobKey);
+            return await inner.RecordStagedMediaAsync(readerId, providerMessageId, storageKey, sha256, byteCount, nowUtc,
+                cancellationToken, frozenStagedBlobKey, validateTargetAtPublication);
         }
         public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) => inner.AcquireMediaLeaseAsync(storageKey, cancellationToken);
         public Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken) => inner.IsMediaReferencedAsync(storageKey, cancellationToken);
