@@ -60,6 +60,19 @@
 .cases-table col.c-tri { width: 24%; }
 .cases-table col.c-open { width: 48px; }
 
+/* Case queues include the last staff action; other queues keep their widths. */
+.cases-queue--cases col.c-ref { width: 14%; }
+.cases-queue--cases col.c-reg { width: 10%; }
+.cases-queue--cases col.c-cl { width: 15%; }
+.cases-queue--cases col.c-prin { width: 9%; }
+.cases-queue--cases col.c-date { width: 9%; }
+.cases-queue--cases col.c-update { width: 18%; }
+.cases-queue--cases col.c-last,
+.cases-queue--cases col.c-last-held { width: 16%; }
+.cases-update-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cases-update-time { display: block; color: var(--muted); white-space: nowrap; font-size: 11px; }
+
+
 /* The open row's facts stand beneath it, as the Work Centre ledger's do. */
 .cases-table .table .cases-detail-row > td,
 .cases-table .table tbody tr.cases-detail-row:hover > td { padding: 0; height: auto; background: var(--surface-2); }
@@ -83,6 +96,7 @@
 /* Below the fixed widths' room the table sizes its columns from what they hold. */
 @media (max-width: 1280px) {
     .cases-table .table { table-layout: auto; }
+    .cases-queue--cases .cases-update-text { max-width: 180px; }
 }
 
 @media (max-width: 760px) {
