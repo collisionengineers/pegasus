@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -81,7 +82,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         var selectedPhotographIds = InstructionEvidenceImages.Select(receipt.AssetRecords)
             .Select(asset => asset.Id)
             .ToHashSet();
-        var assets = SelectAssets(receipt, selectedPhotographIds);
+        var assets = SelectAssets(receipt, selectedPhotographIds, associationVersion is not null);
         if (assets.Length == 0)
         {
             return AutomaticCaseEvidencePromotionOutcome.NotApplicable;
@@ -103,14 +104,32 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
 
         var pending = false;
         var failed = false;
+        var failures = new List<CaseEvidenceFileFailure>();
         await using var batch = custody.BeginDocumentBatch();
         foreach (var asset in assets)
         {
-            var content = await artifactStore.ReadAsync(asset.StorageKey, cancellationToken)
-                ?? throw new FileNotFoundException($"The retained intake asset '{asset.Id}' is unavailable.");
-            Verify(asset, content.Span);
+            ReadOnlyMemory<byte> content;
+            try
+            {
+                if (!HasUsableMetadata(asset))
+                {
+                    throw new IntakeArtifactIntegrityException();
+                }
+                content = await artifactStore.ReadAsync(asset.StorageKey, cancellationToken)
+                    ?? throw new FileNotFoundException($"The retained intake asset '{asset.Id}' is unavailable.");
+                Verify(asset, content.Span);
+            }
+            catch (Exception exception) when (associationVersion is not null && IntakeExceptionPolicy.IsRecoverable(exception))
+            {
+                failures.Add(new(asset.Id, exception is IntakeArtifactIntegrityException
+                    ? "artifact_integrity_failure" : "artifact_read_failure"));
+                continue;
+            }
             await using var stream = DocumentContentCachePublisherExtensions.StreamOf(content);
-            var retained = await custody.RetainAsync(
+            CaseArtifactCustodyResult retained;
+            try
+            {
+                retained = await custody.RetainAsync(
                 new(
                     SystemWorkerActor,
                     preparation.CaseId,
@@ -140,10 +159,21 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                     // The bytes were just read, and verified, from this copy.
                     RetainedStorageKey: asset.StorageKey,
                     ExpectedAssociationVersion: associationVersion),
-                cancellationToken);
+                    cancellationToken);
+            }
+            catch (IntakeArtifactIntegrityException) when (associationVersion is not null)
+            {
+                failures.Add(new(asset.Id, "artifact_integrity_failure"));
+                continue;
+            }
             pending |= retained.Disposition is CaseArtifactCustodyDisposition.Pending
                 or CaseArtifactCustodyDisposition.Unknown;
             failed |= retained.Disposition == CaseArtifactCustodyDisposition.Failed;
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new CaseEvidenceFileFailuresException(failures);
         }
 
         return failed ? AutomaticCaseEvidencePromotionOutcome.Failed
@@ -153,7 +183,8 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
 
     private static IntakeAssetRecord[] SelectAssets(
         IntakeReceipt receipt,
-        HashSet<Guid> selectedPhotographs)
+        HashSet<Guid> selectedPhotographs,
+        bool includeInvalid)
     {
         if (IntakeFileIdentity.SourceAsset(receipt) is null)
         {
@@ -165,15 +196,18 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 || asset.Kind == IntakeAssetKind.Attachment
                 && asset.Disposition == IntakeAssetDisposition.Attachment
                 && !InstructionEvidenceImages.IsImage(asset.MediaType)
-                || selectedPhotographs.Contains(asset.Id))
-            .Where(asset => asset.ContentLength > 0
-                && asset.ContentHash.Length == 64
-                && !string.IsNullOrWhiteSpace(asset.StorageKey)
-                && !string.IsNullOrWhiteSpace(asset.FileName)
-                && !string.IsNullOrWhiteSpace(asset.MediaType))
+                || selectedPhotographs.Contains(asset.Id)
+                || includeInvalid && InstructionEvidenceImages.IsImage(asset.MediaType) && !HasUsableMetadata(asset))
+            .Where(asset => includeInvalid || HasUsableMetadata(asset))
             .DistinctBy(asset => asset.Id)
             .ToArray();
     }
+
+    private static bool HasUsableMetadata(IntakeAssetRecord asset) =>
+        asset.ContentLength > 0 && asset.ContentHash.Length == 64
+        && !string.IsNullOrWhiteSpace(asset.StorageKey)
+        && !string.IsNullOrWhiteSpace(asset.FileName)
+        && !string.IsNullOrWhiteSpace(asset.MediaType);
 
     private static void Verify(IntakeAssetRecord asset, ReadOnlySpan<byte> content)
     {
@@ -185,6 +219,13 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
             throw new IntakeArtifactIntegrityException();
         }
     }
+}
+
+internal sealed record CaseEvidenceFileFailure(Guid AssetId, string FailureCode);
+
+internal sealed class CaseEvidenceFileFailuresException(IReadOnlyList<CaseEvidenceFileFailure> failures) : Exception
+{
+    public IReadOnlyList<CaseEvidenceFileFailure> Failures { get; } = failures;
 }
 
 public enum AutomaticCaseEvidencePromotionOutcome
@@ -248,7 +289,8 @@ public static class AutomaticCaseEvidencePromotionOperationKey
         : $"case-intake-promotion-complete:{receiptId:N}";
 
     public static string Verified(Guid receiptId, long associationVersion, Guid assetId) =>
-        $"case-intake-verified:{receiptId:N}:{associationVersion}:{assetId:N}";
+        $"case-intake-verified:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            FormattableString.Invariant($"{receiptId:N}:{associationVersion}:{assetId:N}"))))}";
 }
 
 /// <summary>

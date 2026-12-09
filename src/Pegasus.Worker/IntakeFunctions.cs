@@ -343,7 +343,8 @@ public sealed partial class UnifiedWorkFunction(
     PollSentEvidence pollSentEvidence,
     IApprovedMailboxSubscriptionStore mailboxSubscriptions,
     TimeProvider timeProvider,
-    ILogger<UnifiedWorkFunction> logger)
+    ILogger<UnifiedWorkFunction> logger,
+    ReplayCaseFilings? replayCaseFilings = null)
 {
     private static readonly ActionActor MailboxWakeActor =
         ActionActor.SystemWorker("approved-inbox-notification");
@@ -411,7 +412,12 @@ public sealed partial class UnifiedWorkFunction(
         switch (kind)
         {
             case UnifiedWorkQueueKind.Intake:
-                await processQueuedIntake.ProcessAsync(identifier, cancellationToken);
+                var intake = await processQueuedIntake.ProcessAsync(identifier, cancellationToken);
+                if (replayCaseFilings is not null
+                    && intake.Outcome is QueuedIntakeProcessingOutcome.NoOp or QueuedIntakeProcessingOutcome.Failed)
+                {
+                    await replayCaseFilings.ExecuteForStagedReceiptAsync(identifier, cancellationToken);
+                }
                 return;
             case UnifiedWorkQueueKind.External:
                 try

@@ -1101,7 +1101,7 @@ internal sealed partial class EfCaseArtifactCustody(
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         if (!promotionPlan!.HasSelectedPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion
-            || workflow.Case.ImagesComplete)
+            || (associationVersion is not null && workflow.Case.ImagesComplete))
         {
             // Nothing on the Case changes here, so the row records the version
             // the caller filed against (the plan's, inline), not a fresh read
@@ -1117,7 +1117,7 @@ internal sealed partial class EfCaseArtifactCustody(
                 ActorRolesJson = "[]",
                 Reason = workflow is null
                     ? "All planned retained receipt evidence has confirmed Case custody; a Triage Case records no image completeness."
-                    : workflow.Case.ImagesComplete
+                    : associationVersion is not null && workflow.Case.ImagesComplete
                         ? "All planned retained receipt evidence has confirmed Case custody."
                     : promotionPlan.DefersCaseImageCompletion
                         ? "All planned retained receipt evidence has confirmed Case custody; a photo link's photos complete the images when the capture settles."
@@ -1444,6 +1444,10 @@ internal sealed partial class EfCaseArtifactCustody(
             || version.ContentLength != request.ContentLength
             || !string.Equals(version.Sha256, NormalizeHash(request.Sha256), StringComparison.Ordinal))
         {
+            if (request.ExpectedAssociationVersion is not null)
+            {
+                throw new IntakeArtifactIntegrityException();
+            }
             throw new InvalidOperationException(
                 "The artifact operation key was reused with different content or metadata.");
         }

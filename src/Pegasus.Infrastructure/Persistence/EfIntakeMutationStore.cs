@@ -1206,7 +1206,7 @@ internal sealed class EfIntakeMutationStore(
             BeforeCaseVersion = beforeCaseVersion,
             AfterCaseVersion = caseAuthority?.Version,
             BeforeJson = beforeJson,
-            AfterJson = Snapshot(receipt)
+            AfterJson = eventType == "intake_case_linked" ? LinkSnapshot(receipt) : Snapshot(receipt)
         });
 
         try
@@ -1485,6 +1485,13 @@ internal sealed class EfIntakeMutationStore(
 
     private static InstructionFieldCandidate StaffCandidate(string value) =>
         new(value, IntakeEvidenceSource.StaffCorrection, "keyed by staff");
+
+    private static string LinkSnapshot(IntakeReceiptEntity receipt)
+    {
+        var snapshot = JsonNode.Parse(Snapshot(receipt))!.AsObject();
+        snapshot["TerminalFilingAuthorized"] = true;
+        return snapshot.ToJsonString();
+    }
 
     private static string Snapshot(IntakeReceiptEntity receipt) => JsonSerializer.Serialize(new
     {

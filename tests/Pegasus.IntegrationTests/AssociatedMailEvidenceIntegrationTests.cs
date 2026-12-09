@@ -12,6 +12,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
@@ -22,6 +23,8 @@ using Pegasus.Core.Intake;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Custody;
 using Pegasus.Infrastructure.Persistence;
+using Pegasus.Infrastructure.Transport;
+using Pegasus.Worker;
 using SkiaSharp;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
@@ -823,6 +826,154 @@ public sealed class AssociatedMailEvidenceIntegrationTests
 
         await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
         await AssertSingleOccurrenceSetAsync(factory, caseId);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task TerminallyFailedMailFilesAfterADeliberateLink(bool connector, bool lostWake)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var enqueuer = new ControlledLinkEnqueuer();
+        using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IIntakeWorkEnqueuer>();
+                services.AddSingleton<IIntakeWorkEnqueuer>(enqueuer);
+            }));
+        var services = mcpFactory.Services;
+        var mailbox = await ReceiveMailboxIntakeAsync(services, $"terminal-mail:{Guid.NewGuid():N}");
+        await DispatchAsync(services, mailbox.Received.StagedReceiptId);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.AttemptCount, 4));
+        }
+        await using (var failedScope = services.CreateAsyncScope())
+        {
+            var custody = new FailFirstHoldingHandover(failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
+            Assert.Equal(QueuedIntakeProcessingOutcome.Failed,
+                await CreateProcessorWithCustody(failedScope.ServiceProvider, custody)
+                    .ExecuteAsync(mailbox.Received.StagedReceiptId));
+        }
+        var receiptId = await WorkReceiptAsync(factory, mailbox.Received.StagedReceiptId)
+            ?? throw new InvalidOperationException("The fixture did not retain its receipt.");
+        var before = await WorkAsync(factory, mailbox.Received.StagedReceiptId);
+        Assert.Equal("failed", before.State);
+        Assert.Equal(5, before.AttemptCount);
+        var caseId = await SeedCaseAsync(factory);
+        int caseCount;
+        int allocationCount;
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            caseCount = await db.Cases.CountAsync();
+            allocationCount = await db.IntakeAllocationAttempts.CountAsync();
+        }
+        enqueuer.Fail = lostWake;
+        var callsBeforeLink = enqueuer.Calls;
+        if (connector)
+        {
+            using var client = mcpFactory.CreateClient();
+            var token = await RequestTokenAsync(client, AllScopes);
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_mail_link_case", new
+            {
+                messageId = mailbox.RetainedMessageId, caseId,
+                expectedIntakeVersion = await ReceiptVersionAsync(services, receiptId),
+                expectedCaseVersion = await CaseVersionAsync(services, caseId),
+                reason = "Linked in the integration fixture.", operationKey = $"terminal-link:{Guid.NewGuid():N}"
+            }));
+            Assert.Equal(caseId, (await ReadStructuredContentAsync(response)).GetProperty("summary").GetProperty("caseId").GetGuid());
+        }
+        else
+        {
+            await LinkAsync(services, receiptId, caseId);
+        }
+        Assert.Equal(callsBeforeLink + 1, enqueuer.Calls);
+
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var scoped = scope.ServiceProvider;
+            var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scoped);
+            if (lostWake)
+            {
+                Assert.Equal(1, (await replay.ExecuteAsync(50)).Filed);
+            }
+            else
+            {
+                var worker = new UnifiedWorkFunction(
+                    IntakeWebDriver.CreateProcessor(scoped), null!, null!, null!, null!,
+                    scoped.GetRequiredService<TimeProvider>(), NullLogger<UnifiedWorkFunction>.Instance, replay);
+                var message = UnifiedWorkQueueMessage.Format(UnifiedWorkQueueKind.Intake, mailbox.Received.StagedReceiptId);
+                await worker.RunAsync(message, default);
+                await worker.RunAsync(message, default);
+            }
+        }
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+        await AssertSingleOccurrenceSetAsync(factory, caseId);
+        Assert.Equal(before, await WorkAsync(factory, mailbox.Received.StagedReceiptId));
+        await using var verify = await factory.Database.CreateContextAsync();
+        Assert.Equal(caseCount, await verify.Cases.CountAsync());
+        Assert.Equal(allocationCount, await verify.IntakeAllocationAttempts.CountAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUnreadableOrCorruptMiddleFileDoesNotPreventItsSiblingsFiling(bool corrupt)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var services = factory.Services;
+        var mailbox = await ReceiveMailboxIntakeAsync(services, $"bad-evidence:{Guid.NewGuid():N}");
+        await DispatchAsync(services, mailbox.Received.StagedReceiptId);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeWorkItems.Where(item => item.StagedReceiptId == mailbox.Received.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.AttemptCount, 4));
+        }
+        await using (var failedScope = services.CreateAsyncScope())
+        {
+            var custody = new FailFirstHoldingHandover(failedScope.ServiceProvider.GetRequiredService<ICaseArtifactCustody>());
+            Assert.Equal(QueuedIntakeProcessingOutcome.Failed,
+                await CreateProcessorWithCustody(failedScope.ServiceProvider, custody)
+                    .ExecuteAsync(mailbox.Received.StagedReceiptId));
+        }
+        var receiptId = (await WorkReceiptAsync(factory, mailbox.Received.StagedReceiptId))!.Value;
+        Guid assetId;
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            var asset = await db.IntakeAssets.SingleAsync(item =>
+                item.IntakeReceiptId == receiptId && item.FileName == "1_Images-V1.pdf");
+            assetId = asset.Id;
+            if (corrupt)
+            {
+                asset.ContentHash = new string('0', 64);
+            }
+            else
+            {
+                asset.StorageKey = $"fixture-missing/{Guid.NewGuid():N}";
+            }
+            await db.SaveChangesAsync();
+        }
+        var caseId = await SeedCaseAsync(factory);
+        await LinkAsync(services, receiptId, caseId);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider);
+            var result = await replay.ExecuteAsync(50);
+            Assert.Equal(1, result.Failures);
+        }
+        await using var verify = await factory.Database.CreateContextAsync();
+        var occurrences = await verify.Set<DocumentOccurrenceEntity>().Where(item => item.CaseId == caseId).ToArrayAsync();
+        Assert.Equal(5, occurrences.Length);
+        Assert.DoesNotContain(occurrences, item => item.SourceOccurrenceIdentity == assetId.ToString("N"));
+        var failure = await verify.IntakeMutationHistory.SingleAsync(item => item.IntakeReceiptId == receiptId
+            && item.EventType == "intake_case_evidence_file_failed");
+        Assert.Equal(corrupt ? "artifact_integrity_failure" : "artifact_read_failure", failure.Reason);
+        Assert.False(await verify.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == receiptId
+            && item.EventType == "intake_case_evidence_promotion_completed"));
+        Assert.Equal("failed", (await WorkAsync(factory, mailbox.Received.StagedReceiptId)).State);
     }
 
     /// <summary>
@@ -1643,6 +1794,18 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             Interlocked.Increment(ref calls) == 1
                 ? Task.FromException(new IOException("Synthetic queue interruption."))
                 : Task.CompletedTask;
+    }
+
+    private sealed class ControlledLinkEnqueuer : IIntakeWorkEnqueuer
+    {
+        public bool Fail { get; set; }
+        public int Calls { get; private set; }
+
+        public Task EnqueueAsync(Guid stagedReceiptId, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Fail ? Task.FromException(new IOException("Synthetic queue interruption.")) : Task.CompletedTask;
+        }
     }
 
     private sealed class FailFirstHoldingHandover(ICaseArtifactCustody inner) : ICaseArtifactCustody
