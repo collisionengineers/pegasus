@@ -572,10 +572,10 @@ public sealed class CaseArtifactCustodyRecoveryTests
         using var batch = store.BeginFolderProofBatch();
 
         await Assert.ThrowsAsync<HttpRequestException>(() =>
-            store.ProveFolderAsync(HoldingBox.CaseFolderId, CancellationToken.None));
+            store.ProveFolderAsync(HoldingBox.CaseFolderId, cancellationToken: CancellationToken.None));
         box.CaseFolderMissing = false;
 
-        await store.ProveFolderAsync(HoldingBox.CaseFolderId, CancellationToken.None);
+        await store.ProveFolderAsync(HoldingBox.CaseFolderId, cancellationToken: CancellationToken.None);
 
         Assert.Equal(2, box.Requests.Count(request =>
             request == $"GET /2.0/folders/{HoldingBox.CaseFolderId}"));

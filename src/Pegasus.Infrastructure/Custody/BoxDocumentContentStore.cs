@@ -84,20 +84,20 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
     /// </summary>
     internal async Task<BoxContentClient.ProvedFolder> ProveFolderAsync(
         string folderId,
-        CancellationToken cancellationToken,
-        bool configuredHoldingFolder = false)
+        bool configuredHoldingFolder = false,
+        CancellationToken cancellationToken = default)
     {
         var proofs = batchProofs.Value;
         if (proofs is null)
         {
             return await client.ProveFolderAsync(
-                folderId, cancellationToken, configuredHoldingFolder);
+                folderId, configuredHoldingFolder, cancellationToken);
         }
         var key = new FolderProofKey(folderId, configuredHoldingFolder);
         var proof = proofs.GetOrAdd(
             key,
             id => new Lazy<Task<BoxContentClient.ProvedFolder>>(
-                () => client.ProveFolderAsync(id.FolderId, cancellationToken, id.ConfiguredHoldingFolder)));
+                () => client.ProveFolderAsync(id.FolderId, id.ConfiguredHoldingFolder, cancellationToken)));
         try
         {
             return await proof.Value;
@@ -303,7 +303,7 @@ internal sealed class BoxDocumentContentStore(BoxContentClient client) : IDocume
         // document pending with nothing filed. A new version is never
         // rolled back: removing it would need Box to drop the file's current
         // version, so it is not remembered as a created file.
-        var folder = await ProveFolderAsync(caseFolder, cancellationToken);
+        var folder = await ProveFolderAsync(caseFolder, cancellationToken: cancellationToken);
         BoxContentClient.BoxUpload upload;
         try
         {

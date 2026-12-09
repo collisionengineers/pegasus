@@ -209,12 +209,12 @@ public sealed class BoxDocumentContentStoreTests
         {
             var before = box.RequestCount;
             var proofs = await Task.WhenAll(Enumerable.Range(0, 4)
-                .Select(_ => store.ProveFolderAsync(CaseRootId, CancellationToken.None)));
+                .Select(_ => store.ProveFolderAsync(CaseRootId, cancellationToken: CancellationToken.None)));
             Assert.All(proofs, proof => Assert.Equal(CaseRootId, proof.Id));
             Assert.Equal(1, box.RequestCount - before);
 
             store.DropProof(CaseRootId);
-            await store.ProveFolderAsync(CaseRootId, CancellationToken.None);
+            await store.ProveFolderAsync(CaseRootId, cancellationToken: CancellationToken.None);
             Assert.Equal(2, box.RequestCount - before);
         }
     }

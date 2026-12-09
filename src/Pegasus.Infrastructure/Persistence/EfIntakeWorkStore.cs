@@ -415,7 +415,7 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken) =>
         SettleRetryAsync(
             workItemId, leaseToken, dueAtUtc, failureCode, terminal,
-            compareLink: false, observedLinkStamp: 0, nowUtc: dueAtUtc, cancellationToken);
+            compareLink: false, observedLinkStamp: 0, nowUtc: dueAtUtc, cancellationToken: cancellationToken);
 
     public Task RetryProcessingAsync(
         Guid workItemId,
@@ -428,7 +428,7 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken) =>
         SettleRetryAsync(
             workItemId, leaseToken, dueAtUtc, failureCode, terminal,
-            compareLink: true, observedLinkStamp, nowUtc, cancellationToken);
+            compareLink: true, observedLinkStamp, nowUtc, cancellationToken: cancellationToken);
 
     public Task ParkProcessingAsync(
         Guid workItemId,
@@ -445,8 +445,8 @@ public sealed class EfIntakeWorkStore(
             compareLink: true,
             observedLinkStamp,
             nowUtc,
-            cancellationToken,
-            parkWhenUnlinked: true);
+            parkWhenUnlinked: true,
+            cancellationToken: cancellationToken);
 
     public async Task<bool> HasHoldingFolderWaitsAsync(CancellationToken cancellationToken)
     {
@@ -509,8 +509,8 @@ public sealed class EfIntakeWorkStore(
         bool compareLink,
         long observedLinkStamp,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken,
-        bool parkWhenUnlinked = false)
+        bool parkWhenUnlinked = false,
+        CancellationToken cancellationToken = default)
     {
         if (!compareLink || terminal)
         {
@@ -531,8 +531,8 @@ public sealed class EfIntakeWorkStore(
             failureCode,
             observedLinkStamp,
             nowUtc,
-            cancellationToken,
-            parkWhenUnlinked))
+            parkWhenUnlinked,
+            cancellationToken))
         {
             // The same lease's processed-receipt binding changed between its
             // initial read and work-row lock. Restart with the current binding.
@@ -567,8 +567,8 @@ public sealed class EfIntakeWorkStore(
         string failureCode,
         long observedLinkStamp,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken,
-        bool parkWhenUnlinked)
+        bool parkWhenUnlinked,
+        CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
@@ -659,8 +659,8 @@ public sealed class EfIntakeWorkStore(
             failureCode,
             observedLinkStamp,
             nowUtc,
-            cancellationToken,
-            parkWhenUnlinked);
+            parkWhenUnlinked,
+            cancellationToken);
     }
 
     private async Task<bool> SettleAgainstProbedReceiptAsync(
@@ -672,8 +672,8 @@ public sealed class EfIntakeWorkStore(
         string failureCode,
         long observedLinkStamp,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken,
-        bool parkWhenUnlinked)
+        bool parkWhenUnlinked,
+        CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
