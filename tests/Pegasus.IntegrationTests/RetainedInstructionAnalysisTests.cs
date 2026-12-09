@@ -161,6 +161,180 @@ public sealed class RetainedInstructionAnalysisTests
     }
 
     [Fact]
+    public async Task TheSameEvidenceReadInTwoPlacesRecordsDistinctCandidateRows()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var host = WithAnalysis(factory);
+        var firstReceiptId = await RetainAsync(factory, host, QdosShapedBody, "twice-a.eml");
+        var secondReceiptId = await RetainAsync(factory, host, QdosShapedBody, "twice-b.eml");
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var queries = services.GetRequiredService<IIntakeReceiptQueries>();
+        var firstReceipt = (await queries.GetAsync(firstReceiptId, CancellationToken.None))!;
+        var secondReceipt = (await queries.GetAsync(secondReceiptId, CancellationToken.None))!;
+        var firstAsset = firstReceipt.AssetRecords[0];
+        var secondAsset = secondReceipt.AssetRecords[0];
+        var store = new EfRetainedInstructionAnalysisStore(
+            services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
+
+        // One extractor candidate id, as identical bytes produce it everywhere.
+        var extractorIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var hash = new string('A', 64);
+
+        var (inFirst, firstReplay) = await store.RecordAsync(
+            SyntheticAnalysis(firstReceipt, firstAsset, "twice:a", hash, extractorIds),
+            CancellationToken.None);
+        var (inSecond, secondReplay) = await store.RecordAsync(
+            SyntheticAnalysis(secondReceipt, secondAsset, "twice:b", hash, extractorIds),
+            CancellationToken.None);
+        // The same asset read again under a distinct operation key (OCR).
+        var (ocr, ocrReplay) = await store.RecordAsync(
+            SyntheticAnalysis(firstReceipt, firstAsset, "twice:ocr", hash, extractorIds),
+            CancellationToken.None);
+
+        Assert.False(firstReplay);
+        Assert.False(secondReplay);
+        Assert.False(ocrReplay);
+
+        var sets = new[] { inFirst, inSecond, ocr }
+            .Select(item => item.Candidates.Select(candidate => candidate.Id).ToHashSet())
+            .ToArray();
+        Assert.All(sets, set => Assert.Equal(2, set.Count));
+        Assert.Empty(sets[0].Intersect(sets[1]));
+        Assert.Empty(sets[0].Intersect(sets[2]));
+        Assert.Empty(sets[1].Intersect(sets[2]));
+
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        foreach (var (recorded, asset) in new[]
+        {
+            (inFirst, firstAsset), (inSecond, secondAsset), (ocr, firstAsset)
+        })
+        {
+            var rows = await context.Set<IntakeSourceCandidateEntity>().AsNoTracking()
+                .Where(item => item.AnalysisId == recorded.Id)
+                .OrderBy(item => item.Field)
+                .ToArrayAsync();
+            Assert.Equal(
+                recorded.Candidates.Select(candidate => candidate.Id).Order(),
+                rows.Select(row => row.Id).Order());
+            Assert.All(rows, row =>
+            {
+                Assert.Equal(asset.Id, row.IntakeAssetId);
+                Assert.Equal(hash, row.SourceSha256);
+                Assert.Null(row.DocumentVersionId);
+            });
+            Assert.Equal("Field A", rows[0].Field);
+            Assert.Equal("Field B", rows[1].Field);
+            Assert.Equal("raw a", rows[0].RawValue);
+            Assert.Equal("raw b", rows[1].RawValue);
+            Assert.All(rows, row => Assert.Equal(3, row.Occurrence));
+            Assert.All(rows, row => Assert.Equal("fixture-reader", row.ReaderKey));
+        }
+
+        // Replay under each key returns the ids the first write returned.
+        var (replayed, isReplay) = await store.RecordAsync(
+            SyntheticAnalysis(secondReceipt, secondAsset, "twice:b", hash, extractorIds),
+            CancellationToken.None);
+        Assert.True(isReplay);
+        Assert.Equal(inSecond.Id, replayed.Id);
+        Assert.Equal(sets[1], replayed.Candidates.Select(candidate => candidate.Id).ToHashSet());
+
+        // A moved receipt version is still refused.
+        await Assert.ThrowsAsync<RetainedInstructionAnalysisConflictException>(
+            () => store.RecordAsync(
+                SyntheticAnalysis(secondReceipt, secondAsset, "twice:b", hash, extractorIds)
+                    with { ExpectedReceiptVersion = secondReceipt.Version + 1 },
+                CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task TwoCallersClaimingOneKeyAtOnceCommitOneCandidateSet()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var host = WithAnalysis(factory);
+        var receiptId = await RetainAsync(factory, host, QdosShapedBody, "race.eml");
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receipt = (await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None))!;
+        var asset = receipt.AssetRecords[0];
+        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var extractorIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
+
+        // Two independent stores, each with its own contexts, each proposing
+        // its own analysis id for the same receipt, asset and key.
+        var results = await Task.WhenAll(
+            Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+                new EfRetainedInstructionAnalysisStore(contextFactory).RecordAsync(
+                    SyntheticAnalysis(receipt, asset, "race:key", new string('B', 64), extractorIds),
+                    CancellationToken.None))));
+
+        Assert.Equal(results[0].Analysis.Id, results[1].Analysis.Id);
+        Assert.Equal(1, results.Count(result => !result.IsReplay));
+        Assert.Equal(
+            results[0].Analysis.Candidates.Select(candidate => candidate.Id).ToHashSet(),
+            results[1].Analysis.Candidates.Select(candidate => candidate.Id).ToHashSet());
+
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var row = await context.Set<RetainedInstructionAnalysisEntity>().AsNoTracking()
+            .SingleAsync(item => item.IntakeReceiptId == receiptId && item.OperationKey == "race:key");
+        Assert.Equal(results[0].Analysis.Id, row.Id);
+        Assert.Equal(
+            results[0].Analysis.Candidates.Select(candidate => candidate.Id).Order(),
+            (await context.Set<IntakeSourceCandidateEntity>().AsNoTracking()
+                .Where(item => item.AnalysisId == row.Id)
+                .Select(item => item.Id)
+                .ToArrayAsync()).Order());
+    }
+
+    private static RetainedInstructionAnalysis SyntheticAnalysis(
+        IntakeReceipt receipt,
+        IntakeAssetRecord asset,
+        string operationKey,
+        string sha256,
+        IReadOnlyList<Guid> extractorIds) =>
+        new(
+            Guid.NewGuid(),
+            receipt.Id,
+            asset.Id,
+            sha256,
+            operationKey,
+            RetainedInstructionAnalysisOutcome.Analyzed,
+            receipt.Version,
+            DateTimeOffset.UtcNow,
+            [
+                SyntheticCandidate(extractorIds[0], "Field A", "raw a"),
+                SyntheticCandidate(extractorIds[1], "Field B", "raw b")
+            ]);
+
+    private static RetainedInstructionCandidate SyntheticCandidate(
+        Guid id,
+        string field,
+        string rawValue) =>
+        new(
+            id,
+            "fixture-role",
+            field,
+            null,
+            null,
+            rawValue,
+            rawValue,
+            null,
+            null,
+            "fixture.pdf",
+            1,
+            3,
+            "fixture-reader",
+            "1",
+            "fixture-policy",
+            "1",
+            SourceCandidateDisposition.Usable);
+
+    [Fact]
     public async Task ADocumentNoProfileRecognisesRecordsNoProfileWithNoCandidates()
     {
         using var factory = new IntakeWebApplicationFactory();
