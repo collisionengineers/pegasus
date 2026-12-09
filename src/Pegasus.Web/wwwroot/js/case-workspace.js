@@ -6601,7 +6601,8 @@
                 return;
             }
             var value = preparable(item) ? get(item.occurrence) : null;
-            fitImage(image, value ? value.crop : null, state.rotation, box.width, box.height, state.zoom);
+            var viewCrop = value ? turnRect(value.crop, state.rotation - value.rotation) : null;
+            fitImage(image, viewCrop, state.rotation, box.width, box.height, state.zoom);
         }
         function render() {
             var item = current();
