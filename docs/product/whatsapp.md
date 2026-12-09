@@ -70,8 +70,10 @@ allows 120 calls a minute from one address.
   delivery state or a revocation changes the stored message, and a revocation
   or an edit time is never cleared by a later batch. A timestamped edit takes
   precedence over an unversioned one, and a later edit time takes precedence
-  over an earlier one. A reader's missing value leaves a known value in place;
-  a later non-null value replaces it, and a revocation removes message content.
+  over an earlier one. At the same edit time, each supplied non-null value
+  replaces that field while omitted fields stay as stored; an older or
+  unversioned snapshot cannot replace content after a timestamped edit. A
+  revocation removes message content.
   Reactions and
   registrations a batch leaves out stay as stored, and a list sent empty
   clears them; a small JPEG, a place, a poll's or an event's name or a

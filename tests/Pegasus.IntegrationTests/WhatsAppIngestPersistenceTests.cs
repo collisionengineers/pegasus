@@ -397,6 +397,66 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
+    public async Task EqualTimeSparseEditsReplaceSuppliedFieldsAndLeaveOmittedFieldsAlone()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var editAt = At.AddMinutes(3);
+        await store.ApplyBatchAsync("first-reader",
+            Batch(messages:
+            [
+                Message("sparse-edit", GroupJid, body: "body-a", editedAt: editAt) with
+                {
+                    Caption = "caption-a",
+                    FreshRegistrations = ["AB12CDE"]
+                }
+            ]), OwnNumbers, At, CancellationToken.None);
+
+        var sameTime = Message("sparse-edit", GroupJid, body: "body-b", editedAt: editAt) with
+        {
+            Caption = null,
+            FreshRegistrations = ["XY98ZYX"]
+        };
+        await store.ApplyBatchAsync("second-reader", Batch(messages: [sameTime]), OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        await store.ApplyBatchAsync("second-reader", Batch(messages: [sameTime]), OwnNumbers, At.AddMinutes(2), CancellationToken.None);
+        await store.ApplyBatchAsync("third-reader",
+            Batch(messages:
+            [
+                Message("sparse-edit", GroupJid, body: null, editedAt: editAt) with
+                {
+                    Caption = "caption-b",
+                    FreshRegistrations = []
+                }
+            ]), OwnNumbers, At.AddMinutes(3), CancellationToken.None);
+        await store.ApplyBatchAsync("old-reader",
+            Batch(messages:
+            [
+                Message("sparse-edit", GroupJid, body: "body-old", editedAt: editAt.AddMinutes(-1)) with
+                {
+                    Caption = "caption-old",
+                    FreshRegistrations = ["CD34EFG"]
+                }
+            ]), OwnNumbers, At.AddMinutes(4), CancellationToken.None);
+        await store.ApplyBatchAsync("unversioned-reader",
+            Batch(messages:
+            [
+                Message("sparse-edit", GroupJid, body: "body-unversioned") with
+                {
+                    Caption = "caption-unversioned",
+                    FreshRegistrations = ["EF56GHI"]
+                }
+            ]), OwnNumbers, At.AddMinutes(5), CancellationToken.None);
+
+        await using var context = await database.CreateContextAsync();
+        var message = await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking().SingleAsync();
+        Assert.Equal("body-b", message.Body);
+        Assert.Equal("caption-b", message.Caption);
+        Assert.Equal("[]", message.FreshRegistrationsJson);
+        Assert.Equal(editAt, message.LatestEditTimestampUtc);
+        Assert.Null(message.RevokedAtUtc);
+    }
+
+    [Fact]
     public async Task ASparseReaderSnapshotKeepsKnownMediaAndSenderDetails()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

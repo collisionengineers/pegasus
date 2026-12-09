@@ -452,7 +452,7 @@ internal sealed class EfWhatsAppStore(
             || (message.RevokedAtUtc is null
                 && (message.LatestEditTimestampUtc is null
                     || (input.LatestEditTimestampUtc is { } incomingEdit
-                        && incomingEdit > message.LatestEditTimestampUtc)));
+                        && incomingEdit >= message.LatestEditTimestampUtc)));
         if (applyContent)
         {
             message.Body = input.RevokedAtUtc is null ? input.Body ?? message.Body : null;
