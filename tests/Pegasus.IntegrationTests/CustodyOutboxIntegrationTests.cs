@@ -520,6 +520,7 @@ public sealed class CustodyOutboxIntegrationTests
         Assert.Equal(IntakeWorkState.RetryScheduled, parked.State);
         Assert.Equal(HoldingFolderNotFoundException.FailureCode, parked.FailureCode);
         Assert.Equal(processing.AttemptCount - 1, parked.AttemptCount);
+        Assert.Equal(processing.DueAtUtc, parked.DueAtUtc);
         Assert.Null(parked.LeaseToken);
         Assert.Null(parked.LeaseExpiresAtUtc);
         Assert.Equal(receipt.Id, parked.ProcessedReceiptId);
