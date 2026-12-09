@@ -30,8 +30,8 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
 
     public async Task<AutomaticCaseEvidencePromotionOutcome> ExecuteAsync(
         IntakeReceipt receipt,
-        CancellationToken cancellationToken = default,
-        long? associationVersion = null)
+        long? associationVersion = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         if (receipt.CurrentCaseId is not { } caseId)

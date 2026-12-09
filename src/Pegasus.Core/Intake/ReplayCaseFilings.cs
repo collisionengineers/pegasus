@@ -175,8 +175,9 @@ public sealed class ReplayCaseFilings(
                     continue;
                 }
 
-                var outcome = await filer.ExecuteAsync(receipt, cancellationToken,
-                    candidate.TerminalFailure ? candidate.AssociationVersion : null);
+                var outcome = await filer.ExecuteAsync(receipt,
+                    candidate.TerminalFailure ? candidate.AssociationVersion : null,
+                    cancellationToken);
                 if (outcome == AutomaticCaseEvidencePromotionOutcome.Failed)
                 {
                     // A stored terminal custody state: retrying cannot change it.
