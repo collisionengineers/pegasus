@@ -4340,6 +4340,35 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             (await SearchAsync(withEngineer with { EngineerId = engineerId, Unassigned = true })).Order().ToArray());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UrgencyFilterCombinesWithCaseFiltersBeforePagingWithoutReordering(bool includeTriage)
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            await context.CaseWorkflows.Where(item => item.CaseId == harness.CaseId
+                    || item.CaseId == harness.SecondCaseId || item.CaseId == harness.NotReadyCaseId)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(item => item.State, nameof(CaseLifecycleState.NotReady))
+                    .SetProperty(item => item.IsUrgent, item => item.CaseId != harness.SecondCaseId));
+        }
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var filters = new CaseSearchFilters(Principal: "QDOS", States: [CaseLifecycleState.NotReady],
+            IncludeTriage: includeTriage);
+        var all = await harness.QueryStore.SearchAsync(new(actor, filters, PageSize: 100, Order: CaseSearchOrder.ReferenceAsc), default);
+        var expected = all.Items.Where(item => item.IsUrgent).Select(item => item.CaseId).ToArray();
+        Assert.Equal(2, expected.Length);
+        var first = await harness.QueryStore.SearchAsync(
+            new(actor, filters with { UrgentOnly = true }, PageSize: 1, Order: CaseSearchOrder.ReferenceAsc), default);
+        var second = await harness.QueryStore.SearchAsync(
+            new(actor, filters with { UrgentOnly = true }, Page: 2, PageSize: 1, Order: CaseSearchOrder.ReferenceAsc), default);
+        Assert.True(first.HasNextPage);
+        Assert.False(second.HasNextPage);
+        Assert.Equal(expected, new[] { Assert.Single(first.Items).CaseId, Assert.Single(second.Items).CaseId });
+    }
+
     [Fact]
     public async Task AccidentCircumstancesAreReadForTheOneCaseFromItsConfirmedField()
     {
