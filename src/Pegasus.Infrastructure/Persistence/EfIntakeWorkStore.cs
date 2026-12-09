@@ -428,12 +428,11 @@ public sealed class EfIntakeWorkStore(
             compareLink: true, observedLinkStamp, nowUtc, cancellationToken);
 
     /// <summary>
-    /// Settles the lease-owned attempt as one transaction. A scheduled retry
-    /// is due now instead of at its backoff when the receipt holds a staff or
-    /// agent link the attempt had not observed when it claimed the work, so a
-    /// link that landed while the attempt was processing is never left on the
-    /// long delay, whatever happens to the process afterwards. The association
-    /// is locked before the work row, the order a link takes them in.
+    /// Settles a lease-owned retry. A scheduled retry is due now instead of at
+    /// its backoff when the receipt holds a staff or agent link the attempt had
+    /// not observed when it claimed the work. Present receipts use the
+    /// association-before-work lock order; a missing receipt is serialized by
+    /// its source-pair range lock before the work row is acquired.
     /// </summary>
     private async Task SettleRetryAsync(
         Guid workItemId,
@@ -446,48 +445,275 @@ public sealed class EfIntakeWorkStore(
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        var linkedSinceClaim = false;
-        if (compareLink && !terminal)
+        if (!compareLink || terminal)
         {
-            var identity = await context.IntakeWorkItems
-                .AsNoTracking()
-                .Where(candidate => candidate.Id == workItemId && candidate.LeaseToken == leaseToken)
-                .Select(candidate => new
-                {
-                    candidate.ProcessedReceiptId,
-                    candidate.StagedReceipt.SourceChannel,
-                    candidate.StagedReceipt.ExternalReceiptToken,
-                    candidate.StagedReceipt.SourceHash
-                })
-                .FirstOrDefaultAsync(cancellationToken);
-            if (identity is not null)
-            {
-                var current = await LinkStampAsync(
-                    context,
-                    identity.ProcessedReceiptId,
-                    identity.SourceChannel,
-                    identity.ExternalReceiptToken,
-                    identity.SourceHash,
-                    lockAssociation: true,
-                    cancellationToken);
-                linkedSinceClaim = current != 0 && current != observedLinkStamp;
-            }
+            await SettleWithoutLinkComparisonAsync(
+                workItemId, leaseToken, dueAtUtc, failureCode, terminal, cancellationToken);
+            return;
         }
 
+        // A receipt can be created after the worker has failed but before it
+        // releases its lease. Serialize that absent-identity case with the
+        // creator's existing source-pair range lock. If the receipt is already
+        // present, release this probe transaction before taking association or
+        // work locks, then settle against the verified receipt in a new one.
+        while (await SettleWithLinkComparisonAsync(
+            workItemId,
+            leaseToken,
+            dueAtUtc,
+            failureCode,
+            observedLinkStamp,
+            nowUtc,
+            cancellationToken))
+        {
+            // The same lease's processed-receipt binding changed between its
+            // initial read and work-row lock. Restart with the current binding.
+        }
+    }
+
+    private async Task SettleWithoutLinkComparisonAsync(
+        Guid workItemId,
+        string leaseToken,
+        DateTimeOffset dueAtUtc,
+        string failureCode,
+        bool terminal,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var item = await Locked(context, workItemId).SingleOrDefaultAsync(
             candidate => candidate.LeaseToken == leaseToken,
             cancellationToken)
             ?? throw new InvalidOperationException(
                 "The intake work item lease was lost before its state could be persisted.");
+        ApplyRetrySettlement(item, dueAtUtc, failureCode, terminal);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <returns>True when the same lease's receipt binding changed and must be re-read.</returns>
+    private async Task<bool> SettleWithLinkComparisonAsync(
+        Guid workItemId,
+        string leaseToken,
+        DateTimeOffset dueAtUtc,
+        string failureCode,
+        long observedLinkStamp,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var identity = await ReadSettlementIdentityAsync(context, workItemId, leaseToken, cancellationToken)
+            ?? throw new InvalidOperationException(
+                "The intake work item lease was lost before its state could be persisted.");
+
+        if (identity.ProcessedReceiptId is { } processedReceiptId)
+        {
+            var boundReceiptId = await BoundReceiptIdAsync(
+                context,
+                processedReceiptId,
+                identity.SourceChannel,
+                identity.ExternalReceiptToken,
+                identity.SourceHash,
+                cancellationToken);
+            var current = boundReceiptId is null
+                ? 0
+                : await LinkStampAsync(
+                    context,
+                    processedReceiptId,
+                    identity.SourceChannel,
+                    identity.ExternalReceiptToken,
+                    identity.SourceHash,
+                    lockAssociation: true,
+                    cancellationToken);
+            var item = await LockSettlementWorkAsync(context, workItemId, leaseToken, cancellationToken);
+            if (!SameBinding(item, identity))
+            {
+                return true;
+            }
+
+            ApplyRetrySettlement(
+                item,
+                dueAtUtc,
+                failureCode,
+                terminal: false,
+                linkedSinceClaim: current != 0 && current != observedLinkStamp,
+                nowUtc: nowUtc);
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return false;
+        }
+
+        var candidateReceiptId = await ProbeReceiptIdBySourceIdentityAsync(
+            context,
+            identity.SourceChannel,
+            identity.ExternalReceiptToken,
+            cancellationToken);
+        if (candidateReceiptId is null)
+        {
+            // Keep the source-pair gap lock through lease verification and
+            // ordinary settlement. A creator for this pair must wait, then
+            // its committed link will see RetryScheduled and bring it due.
+            var item = await LockSettlementWorkAsync(context, workItemId, leaseToken, cancellationToken);
+            if (!SameBinding(item, identity))
+            {
+                return true;
+            }
+
+            ApplyRetrySettlement(item, dueAtUtc, failureCode, terminal: false);
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return false;
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return await SettleAgainstProbedReceiptAsync(
+            workItemId,
+            leaseToken,
+            identity,
+            candidateReceiptId.Value,
+            dueAtUtc,
+            failureCode,
+            observedLinkStamp,
+            nowUtc,
+            cancellationToken);
+    }
+
+    private async Task<bool> SettleAgainstProbedReceiptAsync(
+        Guid workItemId,
+        string leaseToken,
+        SettlementIdentity expectedIdentity,
+        Guid candidateReceiptId,
+        DateTimeOffset dueAtUtc,
+        string failureCode,
+        long observedLinkStamp,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var identity = await ReadSettlementIdentityAsync(context, workItemId, leaseToken, cancellationToken)
+            ?? throw new InvalidOperationException(
+                "The intake work item lease was lost before its state could be persisted.");
+        if (!SameBinding(identity, expectedIdentity))
+        {
+            return true;
+        }
+
+        var boundReceiptId = await BoundReceiptIdAsync(
+            context,
+            candidateReceiptId,
+            identity.SourceChannel,
+            identity.ExternalReceiptToken,
+            identity.SourceHash,
+            cancellationToken);
+        var current = boundReceiptId is null
+            ? 0
+            : await LinkStampAsync(
+                context,
+                candidateReceiptId,
+                identity.SourceChannel,
+                identity.ExternalReceiptToken,
+                identity.SourceHash,
+                lockAssociation: true,
+                cancellationToken);
+        var item = await LockSettlementWorkAsync(context, workItemId, leaseToken, cancellationToken);
+        if (!SameBinding(item, identity))
+        {
+            return true;
+        }
+
+        ApplyRetrySettlement(
+            item,
+            dueAtUtc,
+            failureCode,
+            terminal: false,
+            linkedSinceClaim: current != 0 && current != observedLinkStamp,
+            nowUtc: nowUtc);
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return false;
+    }
+
+    private static async Task<SettlementIdentity?> ReadSettlementIdentityAsync(
+        PegasusDbContext context,
+        Guid workItemId,
+        string leaseToken,
+        CancellationToken cancellationToken)
+    {
+        var identity = await context.IntakeWorkItems
+            .AsNoTracking()
+            .Where(candidate => candidate.Id == workItemId
+                && candidate.LeaseToken == leaseToken
+                && candidate.State == "processing")
+            .Select(candidate => new
+            {
+                candidate.ProcessedReceiptId,
+                candidate.StagedReceipt.SourceChannel,
+                candidate.StagedReceipt.ExternalReceiptToken,
+                candidate.StagedReceipt.SourceHash
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+        return identity is null
+            ? null
+            : new(identity.ProcessedReceiptId, identity.SourceChannel,
+                identity.ExternalReceiptToken, identity.SourceHash);
+    }
+
+    private static async Task<IntakeWorkItemEntity> LockSettlementWorkAsync(
+        PegasusDbContext context,
+        Guid workItemId,
+        string leaseToken,
+        CancellationToken cancellationToken)
+    {
+        return await Locked(context, workItemId)
+            .Include(candidate => candidate.StagedReceipt)
+            .SingleOrDefaultAsync(candidate => candidate.LeaseToken == leaseToken
+                && candidate.State == "processing", cancellationToken)
+            ?? throw new InvalidOperationException(
+                "The intake work item lease was lost before its state could be persisted.");
+    }
+
+    private static bool SameBinding(IntakeWorkItemEntity item, SettlementIdentity identity) =>
+        item.ProcessedReceiptId == identity.ProcessedReceiptId
+        && item.StagedReceipt.SourceChannel == identity.SourceChannel
+        && item.StagedReceipt.ExternalReceiptToken == identity.ExternalReceiptToken
+        && item.StagedReceipt.SourceHash == identity.SourceHash;
+
+    private static bool SameBinding(SettlementIdentity current, SettlementIdentity expected) =>
+        current.ProcessedReceiptId == expected.ProcessedReceiptId
+        && current.SourceChannel == expected.SourceChannel
+        && current.ExternalReceiptToken == expected.ExternalReceiptToken
+        && current.SourceHash == expected.SourceHash;
+
+    private static async Task<Guid?> ProbeReceiptIdBySourceIdentityAsync(
+        PegasusDbContext context,
+        string sourceChannel,
+        string externalReceiptToken,
+        CancellationToken cancellationToken) =>
+        await context.Database.SqlQuery<Guid>(
+                $"""
+                SELECT [Id] AS [Value]
+                FROM [IntakeReceipts] WITH (UPDLOCK, HOLDLOCK, INDEX([IX_IntakeReceipts_SourceChannel_ExternalReceiptToken]), FORCESEEK)
+                WHERE [SourceChannel] = {sourceChannel}
+                  AND [ExternalReceiptToken] = {externalReceiptToken}
+                """)
+            .Select(id => (Guid?)id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private static void ApplyRetrySettlement(
+        IntakeWorkItemEntity item,
+        DateTimeOffset dueAtUtc,
+        string failureCode,
+        bool terminal,
+        bool linkedSinceClaim = false,
+        DateTimeOffset? nowUtc = null)
+    {
         item.State = ToCode(terminal ? IntakeWorkState.Failed : IntakeWorkState.RetryScheduled);
-        item.DueAtUtc = linkedSinceClaim && nowUtc < dueAtUtc ? nowUtc : dueAtUtc;
+        item.DueAtUtc = linkedSinceClaim && nowUtc is { } now && now < dueAtUtc ? now : dueAtUtc;
         item.FailureCode = failureCode;
         item.LeaseToken = null;
         item.LeaseExpiresAtUtc = null;
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task MarkPoisonedAsync(
@@ -889,6 +1115,12 @@ public sealed class EfIntakeWorkStore(
         update(item);
         await context.SaveChangesAsync(cancellationToken);
     }
+
+    private sealed record SettlementIdentity(
+        Guid? ProcessedReceiptId,
+        string SourceChannel,
+        string ExternalReceiptToken,
+        string SourceHash);
 
     internal static IntakeStagedReceipt Map(IntakeStagedReceiptEntity entity) => new(
         entity.Id,

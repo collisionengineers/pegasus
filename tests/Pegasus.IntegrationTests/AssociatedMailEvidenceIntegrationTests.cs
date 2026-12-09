@@ -1,10 +1,13 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -1026,62 +1029,156 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     /// <summary>
-    /// Exercises the identity fallback without editing rows: a direct retained
-    /// receipt has no evaluation, then an identical staged delivery arrives.
-    /// A different hash under that same identity is never cross-bound.
+    /// A held source-identity range keeps a receipt creator behind retry
+    /// settlement when no receipt exists yet. Once released, either staff or
+    /// MCP can link the direct receipt and the real Worker files it once.
     /// </summary>
-    [Fact]
-    public async Task LinkFallbackUsesExactSourceIdentityAndHashWithoutAnEvaluation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AbsentReceiptSettlementSerializesCreationAndFilesForBothLinkEntrypoints(
+        bool throughAutomation)
     {
-        using var factory = new IntakeWebApplicationFactory();
-        var services = factory.Services;
-        var first = ManualUploadSource(FollowUp(includePhotos: false), $"same:{Guid.NewGuid():N}");
-        var directReceipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(first);
-        var staged = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(first, $"same-stage:{Guid.NewGuid():N}");
-        var workStore = services.GetRequiredService<IIntakeWorkStore>();
-        Assert.Null(await workStore.FindStagedReceiptIdForReceiptAsync(directReceipt.Id, default));
-        Assert.Equal(staged.StagedReceiptId,
-            await workStore.FindStagedReceiptIdForLinkAsync(directReceipt.Id, default));
-        await DispatchAsync(services, staged.StagedReceiptId);
+        var gate = new SettlementWorkLockGate();
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, commandInterceptor: gate);
+        using var mcpFactory = throughAutomation ? WithAutomationMcp(factory) : null;
+        var services = (mcpFactory ?? factory).Services;
+        const string sourceChannel = "manual_upload";
+        var identity = $"settlement-source:{Guid.NewGuid():N}";
+        var source = ManualUploadSource(FollowUp(), identity);
+        var received = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
+            source, $"settlement-stage:{Guid.NewGuid():N}");
+        await DispatchAsync(services, received.StagedReceiptId);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
-        await using (var workerScope = services.CreateAsyncScope())
+        var futureDue = now.AddHours(2);
+        await using var workerScope = services.CreateAsyncScope();
+        var workStore = workerScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>();
+        var attempt = Assert.IsType<IntakeWorkItem>(
+            (await workStore.ClaimProcessingAsync(
+                received.StagedReceiptId, now, TimeSpan.FromMinutes(5), default))?.WorkItem);
+        Assert.Null(attempt.ProcessedReceiptId);
+        Assert.Equal(0, attempt.ObservedLinkStamp);
+        await using (var before = await factory.Database.CreateContextAsync())
         {
-            var workerStore = workerScope.ServiceProvider.GetRequiredService<IIntakeWorkStore>();
-            var attempt = Assert.IsType<IntakeWorkItem>(
-                (await workerStore.ClaimProcessingAsync(
-                    staged.StagedReceiptId, now, TimeSpan.FromMinutes(5), default))?.WorkItem);
-            Assert.Null(attempt.ProcessedReceiptId);
-            Assert.Equal(0, attempt.ObservedLinkStamp);
-
-            var caseId = await SeedCaseAsync(factory);
-            await using (var linkScope = services.CreateAsyncScope())
-            {
-                await LinkAsync(linkScope.ServiceProvider, directReceipt.Id, caseId);
-            }
-
-            var futureDue = now.AddHours(2);
-            await workerStore.RetryProcessingAsync(
-                attempt.Id,
-                Assert.IsType<string>(attempt.LeaseToken),
-                futureDue,
-                "intake_processing_failure",
-                false,
-                attempt.ObservedLinkStamp,
-                now,
-                default);
-            Assert.Equal(now, await DueAsync(factory, staged.StagedReceiptId));
+            Assert.False(await before.IntakeReceipts.AsNoTracking()
+                .AnyAsync(item => item.SourceChannel == sourceChannel
+                    && item.ExternalReceiptToken == identity));
+            Assert.False(await before.IntakeEvaluations.AsNoTracking()
+                .AnyAsync(item => item.StagedReceiptId == received.StagedReceiptId));
         }
 
-        var conflictIdentity = $"conflicting:{Guid.NewGuid():N}";
-        var stagedSource = ManualUploadSource(FollowUp(includePhotos: false), conflictIdentity);
-        var stagedConflict = await services.GetRequiredService<ReceiveIntake>().ExecuteAsync(
-            stagedSource, $"conflict-stage:{Guid.NewGuid():N}");
-        var different = IntakeTestEvidence.CreateEmail("follow-up.eml", "Different retained bytes.");
-        var conflictingReceipt = await services.GetRequiredService<ProcessIntake>().ExecuteAsync(
-            ManualUploadSource(different, conflictIdentity));
-        Assert.Null(await workStore.FindStagedReceiptIdForLinkAsync(conflictingReceipt.Id, default));
-        Assert.NotEqual(stagedConflict.StagedReceiptId,
+        gate.Arm();
+        var settlement = workStore.RetryProcessingAsync(
+            attempt.Id,
+            Assert.IsType<string>(attempt.LeaseToken),
+            futureDue,
+            "intake_processing_failure",
+            false,
+            attempt.ObservedLinkStamp,
+            now,
+            default);
+        try
+        {
+            await gate.BeforeWorkLock.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await using var contender = await factory.Database.CreateContextAsync();
+            await contender.Database.OpenConnectionAsync();
+            try
+            {
+                await contender.Database.ExecuteSqlRawAsync("SET LOCK_TIMEOUT 0");
+                await using var transaction = await contender.Database.BeginTransactionAsync();
+                try
+                {
+                    var blocked = await Assert.ThrowsAsync<SqlException>(async () =>
+                        await contender.Database.SqlQuery<Guid>(
+                                $"""
+                                SELECT [Id] AS [Value]
+                                FROM [IntakeReceipts] WITH (UPDLOCK, HOLDLOCK, INDEX([IX_IntakeReceipts_SourceChannel_ExternalReceiptToken]), FORCESEEK)
+                                WHERE [SourceChannel] = {sourceChannel}
+                                  AND [ExternalReceiptToken] = {identity}
+                                """)
+                            .ToListAsync());
+                    Assert.Equal(1222, blocked.Number);
+                }
+                finally
+                {
+                    await transaction.RollbackAsync();
+                }
+            }
+            finally
+            {
+                await contender.Database.ExecuteSqlRawAsync("SET LOCK_TIMEOUT -1");
+                await contender.Database.CloseConnectionAsync();
+            }
+        }
+        finally
+        {
+            gate.Release.TrySetResult(true);
+            if (!settlement.IsCompleted)
+            {
+                await settlement;
+            }
+        }
+
+        await settlement;
+        Assert.Equal(futureDue, await DueAsync(factory, received.StagedReceiptId));
+
+        IntakeReceipt directReceipt;
+        await using (var createScope = services.CreateAsyncScope())
+        {
+            directReceipt = await createScope.ServiceProvider.GetRequiredService<ProcessIntake>()
+                .ExecuteAsync(source);
+        }
+        Assert.Null(await workStore.FindStagedReceiptIdForReceiptAsync(directReceipt.Id, default));
+        Assert.Equal(received.StagedReceiptId,
             await workStore.FindStagedReceiptIdForLinkAsync(directReceipt.Id, default));
+        await using (var beforeLink = await factory.Database.CreateContextAsync())
+        {
+            Assert.False(await beforeLink.IntakeEvaluations.AsNoTracking()
+                .AnyAsync(item => item.StagedReceiptId == received.StagedReceiptId));
+        }
+
+        var caseId = await SeedCaseAsync(factory);
+        if (throughAutomation)
+        {
+            using var client = mcpFactory!.CreateClient();
+            var token = await RequestTokenAsync(client, AllScopes);
+            var messageId = await RetainedMessageIdAsync(factory, directReceipt.Id);
+            using var response = await PostMcpAsync(client, token,
+                ToolCallPayload(1, "pegasus_mail_link_case", new
+                {
+                    messageId,
+                    caseId,
+                    expectedIntakeVersion = await ReceiptVersionAsync(services, directReceipt.Id),
+                    expectedCaseVersion = await CaseVersionAsync(services, caseId),
+                    reason = "Linked in the integration fixture.",
+                    operationKey = $"mcp:link-created-after-settlement:{Guid.NewGuid():N}"
+                }));
+            var result = await ReadStructuredContentAsync(response);
+            Assert.Equal(caseId, result.GetProperty("summary").GetProperty("caseId").GetGuid());
+        }
+        else
+        {
+            await using var linkScope = services.CreateAsyncScope();
+            await LinkAsync(linkScope.ServiceProvider, directReceipt.Id, caseId);
+        }
+
+        Assert.Equal(await services.GetRequiredService<TimeProvider>().GetUtcNow(),
+            await DueAsync(factory, received.StagedReceiptId));
+        Assert.Equal(1, await DispatchDueAsync(services));
+        await using (var retryScope = services.CreateAsyncScope())
+        {
+            Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
+                await IntakeWebDriver.CreateProcessor(retryScope.ServiceProvider)
+                    .ExecuteAsync(received.StagedReceiptId));
+            Assert.Equal(QueuedIntakeProcessingOutcome.NoOp,
+                await IntakeWebDriver.CreateProcessor(retryScope.ServiceProvider)
+                    .ExecuteAsync(received.StagedReceiptId));
+        }
+        Assert.NotNull(await services.GetRequiredService<IIntakeWorkStore>()
+            .GetCompletedEvaluationAsync(received.StagedReceiptId, default));
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+        await AssertSingleOccurrenceSetAsync(factory, caseId);
     }
 
     /// <summary>
@@ -1160,6 +1257,12 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     {
         var receiptId = await WorkReceiptAsync(factory, stagedReceiptId)
             ?? throw new InvalidOperationException("The failed-hold fixture did not retain its receipt.");
+        return (receiptId, await RetainedMessageIdAsync(factory, receiptId));
+    }
+
+    private static async Task<Guid> RetainedMessageIdAsync(
+        IntakeWebApplicationFactory factory, Guid receiptId)
+    {
         await using var db = await factory.Database.CreateContextAsync();
         var externalReceiptToken = await db.IntakeReceipts.AsNoTracking()
             .Where(value => value.Id == receiptId)
@@ -1171,7 +1274,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                 && value.ExternalReceiptToken == externalReceiptToken)
             .Select(value => value.Id)
             .SingleAsync();
-        return (receiptId, messageId);
+        return messageId;
     }
 
     private static async Task<Guid?> WorkReceiptAsync(IntakeWebApplicationFactory factory, Guid stagedReceiptId)
@@ -1314,6 +1417,37 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             }
 
             return new(AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable);
+        }
+    }
+
+    private sealed class SettlementWorkLockGate : DbCommandInterceptor
+    {
+        private int armed;
+        private int paused;
+
+        public TaskCompletionSource<bool> BeforeWorkLock { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Release { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Arm() => Volatile.Write(ref armed, 1);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Volatile.Read(ref armed) == 1
+                && command.CommandText.Contains(
+                    "FROM [IntakeWorkItems] WITH (UPDLOCK, HOLDLOCK)", StringComparison.Ordinal)
+                && Interlocked.Exchange(ref paused, 1) == 0)
+            {
+                BeforeWorkLock.TrySetResult(true);
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
         }
     }
 
