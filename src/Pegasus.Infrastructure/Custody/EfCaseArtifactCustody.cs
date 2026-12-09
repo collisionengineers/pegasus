@@ -287,9 +287,20 @@ internal sealed partial class EfCaseArtifactCustody(
                     return await boxStore.StoreVersionAsync(address, content, request.ContentLength, request.Sha256, token);
                 }, cancellationToken);
             }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw;
+            }
             catch (HttpRequestException exception)
             {
                 throw ContentWriteUnavailable(exception);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+                && (exception is (IOException and not FileNotFoundException or TimeoutException)
+                    || (exception is OperationCanceledException && IntakeExceptionPolicy.IsTransientFailure(exception))))
+            {
+                throw new IntakeDependencyUnavailableException("The Case artifact content store is unavailable.", exception);
             }
             catch (UnauthorizedAccessException)
             {

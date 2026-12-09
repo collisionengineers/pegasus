@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -1263,8 +1264,11 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             && item.EventType == "intake_case_evidence_promotion_completed"));
     }
 
-    [Fact]
-    public async Task ATrashedCopyDoesNotPreventALaterOriginalFromFiling()
+    [Theory]
+    [InlineData("trashed")]
+    [InlineData("stream")]
+    [InlineData("timeout")]
+    public async Task AnUnreadableCopyDoesNotPreventALaterOriginalFromFiling(string fault)
     {
         using var factory = new IntakeWebApplicationFactory();
         var (receiptId, _) = await SeedTerminalMailAsync(factory, includePhotos: false);
@@ -1290,7 +1294,9 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var storeClock = services.GetRequiredService<IIntakeStoreClock>();
         Assert.Equal(1, (await new ReplayCaseFilings(store, receipts, filer, new FixedTestClock(clock), storeClock)
             .ExecuteAsync(50)).Failures);
-        box.FirstFileTrashed = true;
+        box.FirstFileTrashed = fault == "trashed";
+        box.FirstFileStreamFault = fault == "stream";
+        box.FirstFileTimeout = fault == "timeout";
         var second = await new ReplayCaseFilings(store, receipts, filer, new FixedTestClock(clock.AddMinutes(1)), storeClock)
             .ExecuteAsync(50);
         Assert.Equal(1, second.Failures);
@@ -1304,7 +1310,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var failures = await verify.IntakeMutationHistory.Where(item => item.IntakeReceiptId == receiptId
             && item.EventType == "intake_case_evidence_file_failed").ToArrayAsync();
         var firstFailure = Assert.Single(failures, item => item.AfterJson!.Contains(Guid.ParseExact(firstIdentity, "N").ToString(), StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("artifact_integrity_failure", firstFailure.Reason);
+        Assert.Equal(fault == "trashed" ? "artifact_integrity_failure" : "intake_processing_failure", firstFailure.Reason);
         Assert.False(await verify.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == receiptId
             && item.EventType == "intake_case_evidence_promotion_completed"));
     }
@@ -1373,11 +1379,34 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.Equal(5, assets.Length);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var fourEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fifthAtGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var parentActivity = new Activity("filing-proof-read-limit").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var gateArrivals = 0;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == DocumentReadTelemetry.ActivitySourceName,
+            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStarted = activity =>
+            {
+                if (activity.TraceId == parentActivity.TraceId && activity.OperationName == "document.provider.gate"
+                    && Interlocked.Increment(ref gateArrivals) == 5)
+                {
+                    fifthAtGate.TrySetResult();
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
         var active = 0;
         var peak = 0;
+        var transportArrivals = 0;
+        var fifthBeforeRelease = 0;
         var sync = new object();
         box.OnContentRead = async _ =>
         {
+            if (Interlocked.Increment(ref transportArrivals) == 5 && !release.Task.IsCompleted)
+            {
+                Interlocked.Exchange(ref fifthBeforeRelease, 1);
+            }
             var count = Interlocked.Increment(ref active);
             lock (sync) { peak = Math.Max(peak, count); }
             if (count == 4) { fourEntered.TrySetResult(); }
@@ -1404,6 +1433,8 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         try
         {
             await fourEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await fifthAtGate.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(4, Volatile.Read(ref transportArrivals));
         }
         finally
         {
@@ -1411,6 +1442,8 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         }
         var results = await Task.WhenAll(tasks);
         Assert.Equal(4, peak);
+        Assert.Equal(5, transportArrivals);
+        Assert.Equal(0, fifthBeforeRelease);
         Assert.All(results, result => Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition));
     }
 
@@ -3142,6 +3175,8 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         public bool OutsideRoot { get; set; }
         public bool RemoveFirstOnSecondUpload { get; set; }
         public bool FirstFileTrashed { get; set; }
+        public bool FirstFileStreamFault { get; set; }
+        public bool FirstFileTimeout { get; set; }
         public Func<string, Task>? OnContentRead { get; set; }
         public void FailNextContentReads(int count) => failedContentReads = count;
 
@@ -3246,6 +3281,17 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                 if (request.Method == HttpMethod.Get
                     && files.SingleOrDefault(file => path == $"/2.0/files/{file.Id}/content") is { } contentFile)
                 {
+                    if (contentFile.Id == "file-1" && FirstFileTimeout)
+                    {
+                        throw new TaskCanceledException(null, new TimeoutException());
+                    }
+                    if (contentFile.Id == "file-1" && FirstFileStreamFault)
+                    {
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StreamContent(new FaultingBoxReadStream(contentFile.Content))
+                        };
+                    }
                     if (contentFile.Id == "file-1" && failedContentReads > 0)
                     {
                         failedContentReads--;
@@ -3277,6 +3323,15 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         };
 
         private sealed record BoxFile(string Id, string Name, byte[] Content, string ParentId);
+
+        private sealed class FaultingBoxReadStream(byte[] content) : MemoryStream(content, writable: false)
+        {
+            public override int Read(byte[] buffer, int offset, int count) => throw new IOException();
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                Task.FromException<int>(new IOException());
+            public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+                ValueTask.FromException<int>(new IOException());
+        }
 
         private static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK)
         {
