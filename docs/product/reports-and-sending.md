@@ -207,7 +207,8 @@ Estimate document (`case_estimate_document_previewed`). It and the figure
 breakdown reproduce the EVA breakdown example, whose layout
 [the renderer](../../src/Pegasus.Infrastructure/Reports/EstimateDocumentLayout.cs)
 owns. Glass's included operations stay in the Repair Spec grid and are left
-out of both printouts; Other lines with hours or a price remain. Its Labour,
+out of both printouts; Other lines with hours or a price remain. An estimate
+whose only lines are included operations is refused as having no lines. Its Labour,
 Materials, Parts and Other (Specialist) boxes print amounts
 before discount, each discount box the category's own discount plus its share
 of the overall one, Total Disc their sum, and the Labour rate 0.00%.
