@@ -4374,8 +4374,11 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     public async Task UrgencyFilterCombinesWithCaseFiltersBeforePagingWithoutReordering(bool includeTriage)
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        string principal;
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
+            principal = await context.Cases.Where(item => item.Id == harness.CaseId)
+                .Select(item => item.Principal.Code).SingleAsync();
             await context.CaseWorkflows.Where(item => item.CaseId == harness.CaseId
                     || item.CaseId == harness.SecondCaseId || item.CaseId == harness.NotReadyCaseId)
                 .ExecuteUpdateAsync(update => update
@@ -4383,7 +4386,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                     .SetProperty(item => item.IsUrgent, item => item.CaseId != harness.SecondCaseId));
         }
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
-        var filters = new CaseSearchFilters(Principal: "QDOS", States: [CaseLifecycleState.NotReady],
+        var filters = new CaseSearchFilters(Principal: principal, States: [CaseLifecycleState.NotReady],
             IncludeTriage: includeTriage);
         var all = await harness.QueryStore.SearchAsync(new(actor, filters, PageSize: 100, Order: CaseSearchOrder.ReferenceAsc), default);
         var expected = all.Items.Where(item => item.IsUrgent).Select(item => item.CaseId).ToArray();
