@@ -28,7 +28,8 @@ public sealed record CaseFilingReplayCandidate(
     DateTimeOffset? LastFailedAtUtc,
     int PlannedOccurrences,
     int RecordedOccurrences,
-    int PendingOccurrences);
+    int PendingOccurrences,
+    bool TerminalFailure = false);
 
 /// <summary>The last candidate of the previous page; the next page starts strictly after it.</summary>
 public sealed record CaseFilingReplayCursor(DateTimeOffset LinkedAtUtc, Guid ReceiptId);
@@ -80,9 +81,21 @@ public interface ICaseFilingReplayStore
         int maximumItems,
         CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(
+        Guid stagedReceiptId,
+        DateTimeOffset systemAssociationCutoff,
+        CancellationToken cancellationToken);
+
     /// <summary>Records one replay history row; a row already recorded under its operation key counts as recorded.</summary>
     Task RecordAsync(
         CaseFilingReplayRecord entry,
+        CancellationToken cancellationToken);
+
+    Task RecordFileFailureAsync(
+        CaseFilingReplayCandidate candidate,
+        Guid assetId,
+        string failureCode,
+        DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 }
 
@@ -104,8 +117,8 @@ public interface ICaseFilingReplayStore
 /// delay for that attempt (<see cref="ProcessQueuedIntake.RetryDelays"/>); the
 /// fifth attempt, or any other fault at once, records <c>replay_exhausted</c>
 /// and no further attempt is made for that association. The receipt's work
-/// item is never written, so it stays completed and a later replay of the
-/// receipt, a staff link's included, still runs. A set whose
+/// item is never written, so it stays completed or failed and a later replay
+/// of the receipt, a staff link's included, still runs. A set whose
 /// planned files are all recorded with one still waiting for custody is
 /// <c>ReconcilePendingArtifactCustody</c>'s.
 /// </para>
@@ -127,7 +140,24 @@ public sealed class ReplayCaseFilings(
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var nowUtc = timeProvider.GetUtcNow();
         var due = await ListDueAsync(maximumItems, nowUtc, cancellationToken);
+        return await FileAsync(due, nowUtc, cancellationToken);
+    }
 
+    public async Task<ReplayCaseFilingsResult> ExecuteForStagedReceiptAsync(
+        Guid stagedReceiptId,
+        CancellationToken cancellationToken = default)
+    {
+        var nowUtc = timeProvider.GetUtcNow();
+        var cutoff = await IntakeEscapeWindow.LatestClosedStartAsync(storeClock, cancellationToken);
+        var candidates = await store.ListFailedForStagedReceiptAsync(stagedReceiptId, cutoff, cancellationToken);
+        return await FileAsync(candidates.Where(candidate => IsDue(candidate, nowUtc)).ToArray(), nowUtc, cancellationToken);
+    }
+
+    private async Task<ReplayCaseFilingsResult> FileAsync(
+        IReadOnlyList<CaseFilingReplayCandidate> due,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
         var filed = 0;
         var failures = 0;
         var exhausted = 0;
@@ -145,7 +175,8 @@ public sealed class ReplayCaseFilings(
                     continue;
                 }
 
-                var outcome = await filer.ExecuteAsync(receipt, cancellationToken);
+                var outcome = await filer.ExecuteAsync(receipt, cancellationToken,
+                    candidate.TerminalFailure ? candidate.AssociationVersion : null);
                 if (outcome == AutomaticCaseEvidencePromotionOutcome.Failed)
                 {
                     // A stored terminal custody state: retrying cannot change it.
@@ -158,6 +189,22 @@ public sealed class ReplayCaseFilings(
                 }
 
                 // NotApplicable filed nothing, so it is not counted as filed.
+            }
+            catch (CaseEvidenceFileFailuresException exception)
+            {
+                foreach (var fileFailure in exception.Failures)
+                {
+                    await store.RecordFileFailureAsync(
+                        candidate, fileFailure.AssetId, fileFailure.FailureCode, nowUtc, cancellationToken);
+                }
+                var retryable = exception.Failures.Any(item => item.FailureCode is "artifact_read_failure" or "intake_processing_failure");
+                var code = exception.Failures.Any(item => item.FailureCode == "intake_processing_failure")
+                    ? "intake_processing_failure"
+                    : retryable ? "artifact_read_failure" : "artifact_integrity_failure";
+                var terminal = !retryable || attempt >= MaximumAttempts;
+                failure = new(candidate,
+                    terminal ? CaseFilingReplayEvent.Exhausted : CaseFilingReplayEvent.Failed,
+                    attempt, code, nowUtc);
             }
             catch (Exception exception) when (IntakeExceptionPolicy.IsTransientFailure(exception))
             {

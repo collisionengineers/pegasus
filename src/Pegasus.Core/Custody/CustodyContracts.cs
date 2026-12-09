@@ -727,11 +727,18 @@ public sealed record CaseArtifactCustodyRequest(
     bool IsAutomaticIntakeEvidencePromotion = false,
     CaseCustodyFolder Folder = CaseCustodyFolder.Case,
     string? RetainedStorageKey = null,
-    string? SeriesIdentity = null);
+    string? SeriesIdentity = null,
+    long? ExpectedAssociationVersion = null,
+    IReadOnlyList<CaseArtifactFilingProof>? CompletionProofs = null);
+
+public sealed record CaseArtifactFilingProof(
+    Guid AssetId, Guid VersionId, string? BoxFileId, string? BoxVersionId, string? CaseRootRemoteId);
 public sealed record CaseArtifactCustodyResult(
     CaseArtifactCustodyDisposition Disposition, Guid? DocumentId, Guid? VersionId, Guid? OccurrenceId,
     string? BoxFileId, string? BoxVersionId, string? Sha256, long? ContentLength,
-    string? MediaType, string? FailureCode, string? PendingContentStorageKey);
+    string? MediaType, string? FailureCode, string? PendingContentStorageKey,
+    CaseArtifactFilingProof? FilingProof = null,
+    bool FilingIncomplete = false);
 
 /// <summary>
 /// Content filed as the next version of a Case image that is already filed:

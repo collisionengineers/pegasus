@@ -840,27 +840,24 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        var item = await LockedForReceipt(context, stagedReceiptId).SingleOrDefaultAsync(cancellationToken)
-            ?? throw new InvalidDataException("The poisoned intake work message does not identify a staged receipt.");
-        if (item.State is "completed" or "failed")
+        var changed = await context.IntakeWorkItems
+            .Where(item => item.StagedReceiptId == stagedReceiptId
+                && item.State != "completed"
+                && item.State != "failed"
+                && (item.State != "retry_scheduled"
+                    || item.FailureCode == null
+                    || item.FailureCode != "holding_folder_missing"))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(item => item.State, ToCode(IntakeWorkState.Failed))
+                .SetProperty(item => item.DueAtUtc, failedAtUtc)
+                .SetProperty(item => item.FailureCode, "queue_poisoned")
+                .SetProperty(item => item.LeaseToken, (string?)null)
+                .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
+        if (changed == 0 && !await context.IntakeWorkItems.AsNoTracking()
+                .AnyAsync(item => item.StagedReceiptId == stagedReceiptId, cancellationToken))
         {
-            return;
+            throw new InvalidDataException("The poisoned intake work message does not identify a staged receipt.");
         }
-
-        if (item.State == "retry_scheduled"
-            && item.FailureCode == HoldingFolderNotFoundException.FailureCode)
-        {
-            return;
-        }
-
-        item.State = ToCode(IntakeWorkState.Failed);
-        item.DueAtUtc = failedAtUtc;
-        item.FailureCode = "queue_poisoned";
-        item.LeaseToken = null;
-        item.LeaseExpiresAtUtc = null;
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<int> RecoverInterruptedWorkAsync(

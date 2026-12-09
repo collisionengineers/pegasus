@@ -692,6 +692,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
     {
         public int MaximumItems { get; private set; }
 
+        public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(
+            Guid stagedReceiptId, DateTimeOffset systemAssociationCutoff, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<CaseFilingReplayCandidate>>([]);
+
         public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
             CaseFilingReplayCursor? after,
             DateTimeOffset systemAssociationCutoff,
@@ -703,6 +707,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         }
 
         public Task RecordAsync(CaseFilingReplayRecord entry, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("An empty Case-filing page must not record a replay.");
+
+        public Task RecordFileFailureAsync(CaseFilingReplayCandidate candidate, Guid assetId,
+            string failureCode, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("An empty Case-filing page must not record a replay.");
     }
 
