@@ -65,13 +65,18 @@ public sealed partial class CaseAlertsWebTests
         var beforePinHtml = await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}");
         Assert.DoesNotContain("id=\"aside-pinned-notes\"", beforePinHtml, StringComparison.Ordinal);
 
+        // The page's operation keys are 32 hexadecimal digits; anything else is refused.
+        const string markUrgentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a01";
+        const string missingIntentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a02";
+        const string malformedIntentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a03";
+        const string clearUrgentKey = "5f0d2c7a9b3e4d1c8a6f0e2b4c6d8a04";
         // Raiser raises an alert via POST.
         var raiserInitial = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
         Assert.Contains("Mark as urgent", raiserInitial, StringComparison.Ordinal);
         Assert.DoesNotContain("data-case-urgent", raiserInitial, StringComparison.Ordinal);
         using (var markRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
-            Form(AntiforgeryValue(raiserInitial), ("operationKey", "web-mark-urgent"),
+            Form(AntiforgeryValue(raiserInitial), ("operationKey", markUrgentKey),
                 ("isUrgent", "true"), ("expectedVersion", Regex.Match(raiserInitial, "data-case-version=\"([^\"]+)\"").Groups[1].Value),
                 ("section", "overview"))))
         {
@@ -84,14 +89,14 @@ public sealed partial class CaseAlertsWebTests
         var markedVersion = Regex.Match(raiserMarked, "data-case-version=\"([^\"]+)\"").Groups[1].Value;
         using (var missing = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
-            Form(AntiforgeryValue(raiserMarked), ("operationKey", "web-missing-intent"),
+            Form(AntiforgeryValue(raiserMarked), ("operationKey", missingIntentKey),
                 ("expectedVersion", markedVersion), ("section", "overview"))))
         {
             Assert.Equal(HttpStatusCode.Redirect, missing.StatusCode);
         }
         using (var malformed = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
-            Form(AntiforgeryValue(raiserMarked), ("operationKey", "web-malformed-intent"),
+            Form(AntiforgeryValue(raiserMarked), ("operationKey", malformedIntentKey),
                 ("isUrgent", "invalid"), ("expectedVersion", markedVersion), ("section", "overview"))))
         {
             Assert.Equal(HttpStatusCode.Redirect, malformed.StatusCode);
@@ -101,7 +106,7 @@ public sealed partial class CaseAlertsWebTests
         {
             Assert.True((await db.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == openCaseId)).IsUrgent);
             Assert.False(await db.CaseWorkflowEvents.AsNoTracking().AnyAsync(item => item.CaseId == openCaseId
-                && (item.OperationKey == "web-missing-intent" || item.OperationKey == "web-malformed-intent")));
+                && (item.OperationKey == missingIntentKey || item.OperationKey == malformedIntentKey)));
         }
         var urgentList = await GetHtmlAsync(readerClient, "/Cases?tab=not_ready&urgent=true");
         Assert.Contains(openCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
@@ -119,7 +124,7 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains("status status--amber\">Urgent", refreshedCentre, StringComparison.Ordinal);
         using (var clearRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
-            Form(AntiforgeryValue(await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}")), ("operationKey", "web-clear-urgent"),
+            Form(AntiforgeryValue(await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}")), ("operationKey", clearUrgentKey),
                 ("isUrgent", "false"), ("expectedVersion", Regex.Match(urgentPage, "data-case-version=\"([^\"]+)\"").Groups[1].Value),
                 ("section", "overview"))))
         {
