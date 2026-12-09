@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Intake;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -144,7 +145,10 @@ public sealed class EfQueuedIntakeStatusQueries(
             QueuedIntakeStatusKinds.FromWorkState(workState),
             staged.ProcessedReceiptId,
             staged.FailureCode,
-            workState == IntakeWorkState.RetryScheduled ? staged.DueAtUtc : null,
+            workState == IntakeWorkState.RetryScheduled
+                && staged.FailureCode != HoldingFolderNotFoundException.FailureCode
+                ? staged.DueAtUtc
+                : null,
             staged.MediaType,
             staged.SourceHash);
     }

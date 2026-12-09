@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
@@ -333,6 +334,29 @@ public interface IIntakeWorkStore
         string failureCode,
         bool terminal,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Parks a processing item after Box confirms the configured holding
+    /// folder is missing. The claim is not charged as an attempt; a link
+    /// committed during the attempt instead makes the item due for its Case
+    /// filing route.
+    /// </summary>
+    Task ParkProcessingAsync(
+        Guid workItemId,
+        string leaseToken,
+        long observedLinkStamp,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This intake work store does not park holding-folder failures.");
+
+    Task<bool> HasHoldingFolderWaitsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
+    Task<int> ResumeHoldingFolderWaitsAsync(
+        int maximumItems,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) =>
+        Task.FromResult(0);
 
     Task MarkPoisonedAsync(
         Guid stagedReceiptId,
@@ -753,7 +777,8 @@ public sealed class ReceiveIntake(
 public sealed class DispatchPendingIntakeWork(
     IIntakeWorkStore workStore,
     IIntakeWorkEnqueuer workEnqueuer,
-    TimeProvider timeProvider) : ICommittedIntakeWorkPublisher
+    TimeProvider timeProvider,
+    Func<ICaseArtifactCustody>? custodyFactory = null) : ICommittedIntakeWorkPublisher
 {
     private static readonly TimeSpan DispatchLeaseDuration = TimeSpan.FromMinutes(1);
 
@@ -820,6 +845,38 @@ public sealed class DispatchPendingIntakeWork(
     public async Task<int> ExecuteAsync(int maximumItems, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
+        if (custodyFactory is not null
+            && await workStore.HasHoldingFolderWaitsAsync(cancellationToken))
+        {
+            var check = HoldingFolderCheck.Inconclusive;
+            try
+            {
+                check = await custodyFactory().CheckConfiguredHoldingFolderAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                // A provider timeout can surface as cancellation without the
+                // caller token being cancelled; it only makes this proof inconclusive.
+            }
+            catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
+            {
+                // This is an optional repair proof. A bad configuration or a
+                // provider timeout leaves the marked work parked and must not
+                // prevent ordinary work from reaching the dispatch scan.
+            }
+            if (check == HoldingFolderCheck.Present)
+            {
+                await workStore.ResumeHoldingFolderWaitsAsync(
+                    maximumItems,
+                    timeProvider.GetUtcNow(),
+                    cancellationToken);
+            }
+        }
+
         var dispatched = 0;
         for (; dispatched < maximumItems; dispatched++)
         {
@@ -1177,6 +1234,33 @@ public sealed class ProcessQueuedIntake(
         {
             await FailProcessingAsync(workItem, terminal: true, failureCode, cancellationToken);
             return new(QueuedIntakeProcessingOutcome.Failed);
+        }
+        catch (HoldingFolderNotFoundException exception)
+        {
+            var nowUtc = timeProvider.GetUtcNow();
+            await workStore.ParkProcessingAsync(
+                workItem.Id,
+                workItem.LeaseToken!,
+                workItem.ObservedLinkStamp,
+                nowUtc,
+                cancellationToken);
+            try
+            {
+                failureLog?.TransientFailure(
+                    workItem.StagedReceiptId,
+                    workItem.Id,
+                    processedReceiptId,
+                    workItem.AttemptCount,
+                    RetryDelays.Length,
+                    HoldingFolderNotFoundException.FailureCode,
+                    terminal: false,
+                    exception);
+            }
+            catch (Exception)
+            {
+            }
+
+            return new(QueuedIntakeProcessingOutcome.RetryScheduled);
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsTransientFailure(exception))
         {
@@ -1585,7 +1669,7 @@ public sealed class ProcessQueuedIntake(
         CancellationToken cancellationToken) =>
         promoteAssociatedCaseEvidence is null
             ? Task.FromResult(AutomaticCaseEvidencePromotionOutcome.NotApplicable)
-            : promoteAssociatedCaseEvidence.ExecuteAsync(receipt, cancellationToken);
+            : promoteAssociatedCaseEvidence.ExecuteAsync(receipt, cancellationToken: cancellationToken);
 
     /// <summary>
     /// Holds the receipt's files once its destination is known, and only when

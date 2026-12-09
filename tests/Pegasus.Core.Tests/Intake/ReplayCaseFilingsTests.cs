@@ -235,6 +235,10 @@ public sealed class ReplayCaseFilingsTests
         public List<ListedPage> Pages { get; } = [];
         public List<CaseFilingReplayRecord> Records { get; } = [];
 
+        public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(
+            Guid stagedReceiptId, DateTimeOffset systemAssociationCutoff, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<CaseFilingReplayCandidate>>([]);
+
         public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
             CaseFilingReplayCursor? after,
             DateTimeOffset systemAssociationCutoff,
@@ -259,6 +263,9 @@ public sealed class ReplayCaseFilingsTests
             Records.Add(entry);
             return Task.CompletedTask;
         }
+
+        public Task RecordFileFailureAsync(CaseFilingReplayCandidate candidate, Guid assetId,
+            string failureCode, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class FakeReceipts : IIntakeReceiptQueries

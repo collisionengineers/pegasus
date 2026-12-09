@@ -2229,6 +2229,7 @@
         var grid = story || (current ? current.closest('[data-image-grid]') : null);
         var nextGrid = parsed.querySelector(story ? '[data-image-story]' : '[data-image-grid]');
         if (!grid || !nextGrid || !nextGrid.querySelector('[data-image-tile="' + id + '"]')) { return; }
+        var hadGridFocus = grid.contains(document.activeElement);
         if (window.pegasusCasePreparation && window.pegasusCasePreparation.adopt) {
             Array.prototype.forEach.call(nextGrid.querySelectorAll('[data-preparation-card]'), function (tile) {
                 window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile);
@@ -2241,7 +2242,10 @@
         if (count && nextCount) { count.textContent = nextCount.textContent; }
         var next = nextGrid.querySelector('[data-image-tile="' + id + '"]');
         var target = next && next.querySelector(focusInReport ? '[data-image-in-report]' : 'details.tag-picker > summary');
-        if (target) { target.focus(); }
+        if (target && hadGridFocus) {
+            if (focusInReport) { target.focus({ preventScroll: true }); }
+            else { target.focus(); }
+        }
     }
     // A new tag joins the vocabulary every picker offers. The picker it was
     // made in stays open, so the tag is there to apply.
@@ -6198,8 +6202,8 @@
 
     // Lays an <img> out so the crop region (in the rotated source's
     // fractions) fills the box; the image is expected to sit centred at its
-    // natural aspect (max-width/max-height 100%). Returns nothing; writes the
-    // element's transform and clip-path.
+    // natural aspect (max-width/max-height 100%). Writes the transform and
+    // clip-path and returns the painted crop's dimensions for Zoom layout.
     function fitImage(img, crop, rotation, boxWidth, boxHeight, zoom) {
         var rot = normalRotation(rotation);
         var rotated = rot % 180 !== 0;
@@ -6214,12 +6218,17 @@
         var c = unrotate(crop || { left: 0, top: 0, width: 1, height: 1 }, rot);
         var k = Math.min(bw / (c.width * W), bh / (c.height * H));
         if (!Number.isFinite(k) || k <= 0) { k = 1; }
+        if (zoom) { k *= 2; }
         var tx = -k * (c.left + c.width / 2 - .5) * W;
         var ty = -k * (c.top + c.height / 2 - .5) * H;
         if (!isFull(c)) {
             img.style.clipPath = 'inset(' + (c.top * 100) + '% ' + ((1 - c.left - c.width) * 100) + '% ' + ((1 - c.top - c.height) * 100) + '% ' + (c.left * 100) + '%)';
         }
-        img.style.transform = 'rotate(' + rot + 'deg) ' + (zoom ? 'scale(2)' : 'translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px) scale(' + k.toFixed(4) + ')');
+        img.style.transform = 'rotate(' + rot + 'deg) translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px) scale(' + k.toFixed(4) + ')';
+        return {
+            width: (rotated ? c.height * H : c.width * W) * k,
+            height: (rotated ? c.width * W : c.height * H) * k
+        };
     }
 
     // ---- preparation staging ------------------------------------------------------
@@ -6584,16 +6593,50 @@
                 return !element.disabled && !element.hidden && element.getClientRects().length > 0 && !element.closest('[hidden]');
             });
         }
+        var zoomFrame = null;
+        function clearZoomFrame() {
+            if (!zoomFrame) { return; }
+            stage.insertBefore(image, zoomFrame);
+            zoomFrame.remove();
+            zoomFrame = null;
+            image.style.marginLeft = '';
+            image.style.marginTop = '';
+        }
+        function sizeZoomFrame(size, width, height) {
+            if (!zoomFrame) {
+                zoomFrame = document.createElement('div');
+                zoomFrame.className = 'case-viewer-zoom-frame';
+                stage.insertBefore(zoomFrame, image);
+                zoomFrame.appendChild(image);
+            }
+            image.style.marginLeft = (-image.clientWidth / 2) + 'px';
+            image.style.marginTop = (-image.clientHeight / 2) + 'px';
+            zoomFrame.style.width = size.width + 'px';
+            zoomFrame.style.height = size.height + 'px';
+            // A scrollbar can change the laid-out image. Recalculate after it
+            // appears, while keeping the pre-scrollbar Fit viewport below.
+            if (stage.clientWidth !== width || stage.clientHeight !== height) {
+                window.requestAnimationFrame(fit);
+            }
+        }
         function stageBox() {
-            return { width: stage.clientWidth - 28, height: stage.clientHeight - 28 };
+            // Zoom scrollbars must not shrink the viewport used to calculate
+            // Fit: Zoom is twice what Fit would show at this orientation.
+            var style = window.getComputedStyle(stage);
+            return {
+                width: stage.offsetWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth) - 28,
+                height: stage.offsetHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth) - 28
+            };
         }
         function fit() {
             var item = current();
             if (!item || state.kind !== 'image') { return; }
+            if (!state.zoom || state.crop) { clearZoomFrame(); }
+            var stageWidth = stage.clientWidth, stageHeight = stage.clientHeight;
             var box = stageBox();
             var rotated = state.rotation % 180 !== 0;
-            image.style.maxWidth = (rotated ? stage.clientHeight : stage.clientWidth) - 28 + 'px';
-            image.style.maxHeight = (rotated ? stage.clientWidth : stage.clientHeight) - 28 + 'px';
+            image.style.maxWidth = (rotated ? box.height : box.width) + 'px';
+            image.style.maxHeight = (rotated ? box.width : box.height) + 'px';
             if (state.crop) {
                 image.style.clipPath = '';
                 image.style.transform = 'rotate(' + state.rotation + 'deg)';
@@ -6601,13 +6644,16 @@
                 return;
             }
             var value = preparable(item) ? get(item.occurrence) : null;
-            fitImage(image, value ? value.crop : null, state.rotation, box.width, box.height, state.zoom);
+            var viewCrop = value ? turnRect(value.crop, state.rotation - value.rotation) : null;
+            var painted = fitImage(image, viewCrop, state.rotation, box.width, box.height, state.zoom);
+            if (state.zoom && painted) { sizeZoomFrame(painted, stageWidth, stageHeight); }
         }
         function render() {
             var item = current();
             if (!item) { return; }
             var kind = item.kind || previewKind(item.mediaType);
             state.kind = kind;
+            if (kind !== 'image') { clearZoomFrame(); }
             name.textContent = item.name;
             var value = preparable(item) ? get(item.occurrence) : null;
             tag.textContent = item.tag || '';
@@ -7067,7 +7113,7 @@
             video.addEventListener(eventName, syncSnapshotButton);
         });
         stage.addEventListener('click', function (event) {
-            if (event.target === stage || event.target === image) { if (!state.crop) { zoom(); } }
+            if (event.target === stage || event.target === image || event.target === zoomFrame) { if (!state.crop) { zoom(); } }
         });
         inReport.addEventListener('change', function () {
             var item = current();

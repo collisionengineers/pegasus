@@ -593,10 +593,19 @@ internal sealed partial class BoxContentClient(
     /// too. One read for a folder directly under the root; one more for each
     /// folder between it and the root.
     /// </summary>
-    public async Task<ProvedFolder> ProveFolderAsync(string folderId, CancellationToken cancellationToken)
+    public async Task<ProvedFolder> ProveFolderAsync(
+        string folderId,
+        bool classifyConfiguredHoldingFolderNotFound = false,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderId);
-        await EnsureDescendantAsync(folderId, cancellationToken);
+        await WalkToRootAsync(
+            folderId,
+            isFile: false,
+            captureItem: false,
+            provedAncestor: null,
+            classifyInitialFolderIdentity404: classifyConfiguredHoldingFolderNotFound,
+            cancellationToken: cancellationToken);
         return new ProvedFolder(folderId);
     }
 
@@ -773,7 +782,7 @@ internal sealed partial class BoxContentClient(
     {
         // The walk's first GET is the file itself, so it carries the metadata.
         var file = await WalkToRootAsync(
-            fileId, isFile: true, captureItem: true, provedAncestor: null, cancellationToken)
+            fileId, isFile: true, captureItem: true, provedAncestor: null, cancellationToken: cancellationToken)
             ?? throw new InvalidDataException("Box returned the wrong type for a custody file.");
         if (!string.Equals(file.Type, "file", StringComparison.Ordinal))
         {
@@ -2048,7 +2057,7 @@ internal sealed partial class BoxContentClient(
         CancellationToken cancellationToken,
         bool isFile = false,
         ProvedFolder? provedAncestor = null) =>
-        WalkToRootAsync(itemId, isFile, captureItem: false, provedAncestor, cancellationToken);
+        WalkToRootAsync(itemId, isFile, captureItem: false, provedAncestor, cancellationToken: cancellationToken);
 
     /// <summary>
     /// The ancestry walk, which ends at the approved root or at
@@ -2061,7 +2070,8 @@ internal sealed partial class BoxContentClient(
         bool isFile,
         bool captureItem,
         ProvedFolder? provedAncestor,
-        CancellationToken cancellationToken)
+        bool classifyInitialFolderIdentity404 = false,
+        CancellationToken cancellationToken = default)
     {
         if (itemId.Equals(options.RootFolderId, StringComparison.Ordinal))
         {
@@ -2083,30 +2093,44 @@ internal sealed partial class BoxContentClient(
                 var uri = new Uri(options.BaseUri,
                     $"{type}/{Uri.EscapeDataString(current)}?fields=id,name,type,etag,file_version,size,content_type,parent,trashed_at");
                 using var response = await SendAsync(HttpMethod.Get, uri, null, cancellationToken);
-                using var document = await ReadSuccessJsonAsync(response, cancellationToken);
-                if (IsTrashed(document.RootElement))
+                if (classifyInitialFolderIdentity404
+                    && depth == 0
+                    && !isFile
+                    && response.StatusCode == HttpStatusCode.NotFound)
                 {
-                    throw new UnauthorizedAccessException("A Box custody object is in trash.");
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var failure = new HttpRequestException(
+                        "Box returned 404 for the configured holding folder.", null, response.StatusCode);
+                    RecordBoxRequestId(failure, response);
+                    throw new BoxFolderIdentityNotFoundException(itemId, failure);
                 }
-                if (depth == 0 && captureItem)
+                var document = await ReadSuccessJsonAsync(response, cancellationToken);
+                using (document)
                 {
-                    first = ParseItem(document.RootElement);
+                    if (IsTrashed(document.RootElement))
+                    {
+                        throw new UnauthorizedAccessException("A Box custody object is in trash.");
+                    }
+                    if (depth == 0 && captureItem)
+                    {
+                        first = ParseItem(document.RootElement);
+                    }
+                    if (!document.RootElement.TryGetProperty("parent", out var parent)
+                        || parent.ValueKind == JsonValueKind.Null)
+                    {
+                        break;
+                    }
+                    current = ReadString(parent, "id")
+                        ?? throw new InvalidDataException("Box omitted a parent identity.");
+                    if (current.Equals(options.RootFolderId, StringComparison.Ordinal)
+                        || (provedAncestor is not null
+                            && current.Equals(provedAncestor.Id, StringComparison.Ordinal)))
+                    {
+                        return first;
+                    }
+                    walked.Add(current);
+                    type = "folders";
                 }
-                if (!document.RootElement.TryGetProperty("parent", out var parent)
-                    || parent.ValueKind == JsonValueKind.Null)
-                {
-                    break;
-                }
-                current = ReadString(parent, "id")
-                    ?? throw new InvalidDataException("Box omitted a parent identity.");
-                if (current.Equals(options.RootFolderId, StringComparison.Ordinal)
-                    || (provedAncestor is not null
-                        && current.Equals(provedAncestor.Id, StringComparison.Ordinal)))
-                {
-                    return first;
-                }
-                walked.Add(current);
-                type = "folders";
             }
             throw new UnauthorizedAccessException("The Box object is outside the approved custody root.");
         }
@@ -2193,6 +2217,14 @@ internal sealed partial class BoxContentClient(
         }
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+    }
+
+    internal sealed class BoxFolderIdentityNotFoundException(
+        string folderId,
+        HttpRequestException cause)
+        : HttpRequestException(cause.Message, cause, cause.StatusCode)
+    {
+        public string FolderId { get; } = folderId;
     }
 
     private static async Task<string?> ReadBoxErrorCodeAsync(
@@ -2632,7 +2664,7 @@ internal sealed partial class BoxCaseCustody(
         // with the call. The Case folder's proof is the one this adapter
         // already keeps for the root object. Every move relies on both.
         var caseProof = await ProveRootAsync(caseRoot, cancellationToken);
-        var imageProof = await client.ProveFolderAsync(imageRoot.RemoteId, cancellationToken);
+        var imageProof = await client.ProveFolderAsync(imageRoot.RemoteId, cancellationToken: cancellationToken);
 
         // Flat, like everything else in the case folder (operator direction,
         // 2026-08-21). The folded images join the instruction's files rather

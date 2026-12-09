@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
@@ -28,6 +30,27 @@ public sealed class ProcessIntake(
     IRetainedMailboxMessageStore? retainedMessages = null,
     PhotoCapture.IPhotoCaptureStore? photoCaptures = null)
 {
+    private readonly AsyncLocal<GroupedHoldingFolderSweep?> groupedHoldingFolderSweep = new();
+
+    internal IDisposable BeginGroupedHoldingFolderSweep()
+    {
+        var previous = groupedHoldingFolderSweep.Value;
+        groupedHoldingFolderSweep.Value = new();
+        return new GroupedHoldingFolderSweepScope(groupedHoldingFolderSweep, previous);
+    }
+
+    private sealed class GroupedHoldingFolderSweep
+    {
+        public HoldingFolderNotFoundException? MissingFolder { get; set; }
+    }
+
+    private sealed class GroupedHoldingFolderSweepScope(
+        AsyncLocal<GroupedHoldingFolderSweep?> sweep,
+        GroupedHoldingFolderSweep? previous) : IDisposable
+    {
+        public void Dispose() => sweep.Value = previous;
+    }
+
     public async Task<IntakeReceipt> ExecuteAsync(
         IntakeSource source,
         CancellationToken cancellationToken = default)
@@ -362,12 +385,18 @@ public sealed class ProcessIntake(
             .Where(asset => IsHoldingRetentionCandidate(asset, selectedPhotographIds))
             .ToArray();
 
+        if (candidates.Length != 0
+            && groupedHoldingFolderSweep.Value?.MissingFolder is { } knownMissingFolder)
+        {
+            throw knownMissingFolder;
+        }
+
         // One receipt's holding retention is one batch sharing one folder
         // proof, and up to four files are retained at once.
         RetainedIncomingArtifact[] retained;
         await using (retention.BeginBatch())
         {
-            retained = await RunRetentionsAsync(
+            retained = await RunHoldingRetentionsAsync(
                 candidates,
                 asset => RetainHoldingAssetAsync(
                     retention, actor, receipt.Id, asset, cancellationToken),
@@ -380,6 +409,13 @@ public sealed class ProcessIntake(
             .ToHashSet();
         if (unconfirmedStates.Count != 0)
         {
+            if (retained.Select(item => item.HoldingFolderNotFound).FirstOrDefault(item => item is not null)
+                is { } missingFolder)
+            {
+                RememberGroupedSweepFailure(missingFolder);
+                throw missingFolder;
+            }
+
             // RetainIncomingArtifact has recorded the honest custody state.
             // Do not allow the queue to acknowledge this receipt as complete
             // while its durable files remain unavailable; its existing bounded
@@ -425,6 +461,66 @@ public sealed class ProcessIntake(
                 gate.Release();
             }
         }));
+    }
+
+    private async Task<RetainedIncomingArtifact[]> RunHoldingRetentionsAsync(
+        IntakeAssetRecord[] items,
+        Func<IntakeAssetRecord, Task<RetainedIncomingArtifact>> retain,
+        CancellationToken cancellationToken)
+    {
+        using var gate = new SemaphoreSlim(MaximumConcurrentRetentions);
+        var tasks = items.Select(async item =>
+        {
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                return await retain(item);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToArray();
+
+        try
+        {
+            return await Task.WhenAll(tasks);
+        }
+        catch
+        {
+            // Let all started retention calls settle before choosing the
+            // outcome. A definite folder miss outranks a sibling blob fault:
+            // the retry must wait for repair, then handle that fault normally.
+            cancellationToken.ThrowIfCancellationRequested();
+            var missingFolder = tasks
+                .Where(task => task.Status == TaskStatus.RanToCompletion)
+                .Select(task => task.Result.HoldingFolderNotFound)
+                .FirstOrDefault(exception => exception is not null);
+            if (missingFolder is not null)
+            {
+                RememberGroupedSweepFailure(missingFolder);
+                throw missingFolder;
+            }
+
+            var failure = tasks
+                .Where(task => task.IsFaulted)
+                .SelectMany(task => task.Exception!.Flatten().InnerExceptions)
+                .FirstOrDefault();
+            if (failure is not null)
+            {
+                ExceptionDispatchInfo.Capture(failure).Throw();
+            }
+
+            throw;
+        }
+    }
+
+    private void RememberGroupedSweepFailure(HoldingFolderNotFoundException missingFolder)
+    {
+        if (groupedHoldingFolderSweep.Value is { } sweep)
+        {
+            sweep.MissingFolder = missingFolder;
+        }
     }
 
     private async Task<RetainedIncomingArtifact> RetainHoldingAssetAsync(

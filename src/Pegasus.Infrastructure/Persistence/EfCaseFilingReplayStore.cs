@@ -28,10 +28,28 @@ internal sealed class EfCaseFilingReplayStore(
     /// <summary>The system work whose association files as a member of staff's does.</summary>
     private const string ReachActorId = Pegasus.Core.PhotoCapture.PhotoCaptureIntakeRules.ReachActorId;
 
-    public async Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
+    public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
         CaseFilingReplayCursor? after,
         DateTimeOffset systemAssociationCutoff,
         int maximumItems,
+        CancellationToken cancellationToken) =>
+        ListAsync(after, systemAssociationCutoff, maximumItems, null, cancellationToken);
+
+    public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(
+        Guid stagedReceiptId,
+        DateTimeOffset systemAssociationCutoff,
+        CancellationToken cancellationToken) =>
+        ListAsync(null, systemAssociationCutoff, 1, stagedReceiptId, cancellationToken);
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Globalization",
+        "CA1305:Specify IFormatProvider",
+        Justification = "The association version is turned into text inside the query, which SQL Server runs as a conversion; no .NET culture applies and only the parameterless call is translated.")]
+    private async Task<IReadOnlyList<CaseFilingReplayCandidate>> ListAsync(
+        CaseFilingReplayCursor? after,
+        DateTimeOffset systemAssociationCutoff,
+        int maximumItems,
+        Guid? stagedReceiptId,
         CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
@@ -39,15 +57,32 @@ internal sealed class EfCaseFilingReplayStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var listed =
             from association in context.IntakeManualAssociations.AsNoTracking()
-            join work in context.IntakeWorkItems.AsNoTracking()
-                on (Guid?)association.IntakeReceiptId equals work.ProcessedReceiptId
             join receipt in context.IntakeReceipts.AsNoTracking()
                 on association.IntakeReceiptId equals receipt.Id
+            from work in context.IntakeWorkItems.AsNoTracking()
+            join staged in context.IntakeStagedReceipts.AsNoTracking()
+                on work.StagedReceiptId equals staged.Id
             join workflowRow in context.CaseWorkflows.AsNoTracking()
                 on association.CaseId equals workflowRow.CaseId into workflows
             from workflow in workflows.DefaultIfEmpty()
             where association.IsActive
-                && work.State == "completed"
+                && (stagedReceiptId == null || (work.StagedReceiptId == stagedReceiptId && work.State == "failed"))
+                && ((work.State == "completed" && work.ProcessedReceiptId == receipt.Id)
+                    || (work.State == "failed"
+                        && receipt.SourceChannel == "mailbox"
+                        && EF.Functions.Collate(staged.SourceChannel, PegasusDbContext.BinaryCollation)
+                            == EF.Functions.Collate(receipt.SourceChannel, PegasusDbContext.BinaryCollation)
+                        && EF.Functions.Collate(staged.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
+                            == EF.Functions.Collate(receipt.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
+                        && EF.Functions.Collate(staged.SourceHash, PegasusDbContext.BinaryCollation)
+                            == EF.Functions.Collate(receipt.SourceHash, PegasusDbContext.BinaryCollation)
+                        && context.IntakeMutationHistory.Any(history => history.IntakeReceiptId == receipt.Id
+                            && history.CaseId == association.CaseId
+                            && history.EventType == "intake_case_linked"
+                            && EF.Functions.Collate(history.OperationKey, PegasusDbContext.BinaryCollation)
+                                == EF.Functions.Collate(association.LastOperationKey, PegasusDbContext.BinaryCollation)
+                            && history.AfterJson != null
+                            && history.AfterJson.Contains("\"TerminalFilingAuthorized\":true"))))
                 && receipt.Decision != "image_intake_registered"
                 // A pipeline association files within two hours
                 // of being made; a member of staff's has no window, nor has
@@ -81,24 +116,29 @@ internal sealed class EfCaseFilingReplayStore(
                 && context.IntakeAssets.Any(asset => asset.IntakeReceiptId == receipt.Id
                     && asset.Kind == "source"
                     && asset.Disposition == "source"
-                    && asset.ContentLength > 0
-                    && asset.ContentHash.Length == 64
-                    && !string.IsNullOrWhiteSpace(asset.StorageKey)
-                    && !string.IsNullOrWhiteSpace(asset.FileName)
-                    && !string.IsNullOrWhiteSpace(asset.MediaType))
+                    && (work.State == "failed"
+                        || (asset.ContentLength > 0
+                            && asset.ContentHash.Length == 64
+                            && !string.IsNullOrWhiteSpace(asset.StorageKey)
+                            && !string.IsNullOrWhiteSpace(asset.FileName)
+                            && !string.IsNullOrWhiteSpace(asset.MediaType))))
                 && !context.IntakeSubmissionGroups.Any(submissionGroup => submissionGroup.DiscardedAtUtc != null
                     && context.IntakeSubmissionGroupMembers.Any(member => member.GroupId == submissionGroup.Id
                         && member.StagedReceiptId == work.StagedReceiptId))
                 && !context.IntakeMutationHistory.Any(history => history.IntakeReceiptId == receipt.Id
                     && history.CaseId == association.CaseId
-                    && history.EventType == PromotionCompletedEventType)
+                    && history.EventType == PromotionCompletedEventType
+                    && (work.State != "failed"
+                        || history.OperationKey.EndsWith(":" + association.Version.ToString())))
                 // An exhausted replay ends this association's attempts;
                 // a later link starts again.
                 && !context.IntakeMutationHistory.Any(history => history.IntakeReceiptId == receipt.Id
                     && history.CaseId == association.CaseId
                     && history.EventType == ReplayExhaustedEventType
-                    && history.OccurredAtUtc > association.LinkedAtUtc)
-            select new { association, receipt.Version };
+                    && (work.State == "failed"
+                        ? history.OperationKey.EndsWith(":" + association.Version.ToString())
+                        : history.OccurredAtUtc > association.LinkedAtUtc))
+            select new { association, receipt.Version, work.State };
         if (after is { } cursor)
         {
             listed = listed.Where(row => row.association.LinkedAtUtc > cursor.LinkedAtUtc
@@ -117,21 +157,28 @@ internal sealed class EfCaseFilingReplayStore(
                 row.association.LinkedAtUtc,
                 AssociationVersion = row.association.Version,
                 IntakeVersion = row.Version,
+                TerminalFailure = row.State == "failed",
                 FailedAttempts = context.IntakeMutationHistory.Count(history =>
                     history.IntakeReceiptId == row.association.IntakeReceiptId
                     && history.CaseId == row.association.CaseId
                     && history.EventType == ReplayFailedEventType
-                    && history.OccurredAtUtc > row.association.LinkedAtUtc),
+                    && (row.State == "failed"
+                        ? history.OperationKey.Contains(":" + row.association.Version.ToString() + ":")
+                        : history.OccurredAtUtc > row.association.LinkedAtUtc)),
                 LastFailedAtUtc = context.IntakeMutationHistory
                     .Where(history => history.IntakeReceiptId == row.association.IntakeReceiptId
                         && history.CaseId == row.association.CaseId
                         && history.EventType == ReplayFailedEventType
-                        && history.OccurredAtUtc > row.association.LinkedAtUtc)
+                        && (row.State == "failed"
+                            ? history.OperationKey.Contains(":" + row.association.Version.ToString() + ":")
+                            : history.OccurredAtUtc > row.association.LinkedAtUtc))
                     .Max(history => (DateTimeOffset?)history.OccurredAtUtc),
                 PlanJson = context.IntakeMutationHistory
                     .Where(history => history.IntakeReceiptId == row.association.IntakeReceiptId
                         && history.CaseId == row.association.CaseId
-                        && history.EventType == PromotionStartedEventType)
+                        && history.EventType == PromotionStartedEventType
+                        && (row.State != "failed"
+                            || history.OperationKey.EndsWith(":" + row.association.Version.ToString())))
                     .Select(history => history.AfterJson)
                     .FirstOrDefault()
             })
@@ -177,7 +224,8 @@ internal sealed class EfCaseFilingReplayStore(
                 row.LastFailedAtUtc,
                 rowKeys.Length,
                 rowKeys.Count(recorded.ContainsKey),
-                rowKeys.Count(key => recorded.TryGetValue(key, out var pending) && pending));
+                rowKeys.Count(key => recorded.TryGetValue(key, out var pending) && pending),
+                row.TerminalFailure);
         }).ToArray();
     }
 
@@ -216,6 +264,39 @@ internal sealed class EfCaseFilingReplayStore(
         catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 })
         {
             // Already recorded under this operation key.
+        }
+    }
+
+    public async Task RecordFileFailureAsync(
+        CaseFilingReplayCandidate candidate,
+        Guid assetId,
+        string failureCode,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken)
+    {
+        var identity = FormattableString.Invariant($"{candidate.ReceiptId:N}:{candidate.CaseId:N}:{candidate.AssociationVersion}:{assetId:N}:{failureCode}");
+        var operationKey = $"intake-file-failed:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))}";
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        context.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
+        {
+            Id = Guid.NewGuid(), IntakeReceiptId = candidate.ReceiptId, CaseId = candidate.CaseId,
+            EventType = "intake_case_evidence_file_failed", ActorKind = SystemWorkerKind,
+            ActorSubjectId = "intake-processing", ActorRolesJson = "[]", Reason = failureCode,
+            OperationKey = operationKey,
+            RequestFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(operationKey))),
+            OccurredAtUtc = occurredAtUtc,
+            ExpectedIntakeVersion = candidate.IntakeVersion,
+            BeforeIntakeVersion = candidate.IntakeVersion,
+            AfterIntakeVersion = candidate.IntakeVersion,
+            AfterJson = JsonSerializer.Serialize(new { AssetId = assetId, candidate.AssociationVersion })
+        });
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (exception.GetBaseException() is SqlException { Number: 2601 or 2627 })
+        {
+            // The same file failure has already been recorded for this link.
         }
     }
 

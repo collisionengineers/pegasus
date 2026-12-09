@@ -241,6 +241,47 @@ public sealed class CaseFilingReplayListingTests
         Assert.Equal(1, promotion.Calls);
     }
 
+    [Fact]
+    public async Task FailedWorkWithoutReceiptBindingNeedsNewLinkAuthorityAndMatchingSourceBytes()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var seeded = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.NotReady), ActorKind.Staff, DateTimeOffset.UtcNow.AddMinutes(-5));
+        string operationKey;
+        await using (var db = await harness.Database.CreateContextAsync())
+        {
+            var receipt = await db.IntakeReceipts.SingleAsync(item => item.Id == seeded.ReceiptId);
+            var staged = await db.IntakeStagedReceipts.SingleAsync(item => item.Id == seeded.StagedReceiptId);
+            var work = await db.IntakeWorkItems.SingleAsync(item => item.StagedReceiptId == seeded.StagedReceiptId);
+            var association = await db.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == seeded.ReceiptId);
+            receipt.SourceChannel = "mailbox";
+            staged.SourceChannel = "mailbox";
+            work.State = "failed";
+            work.ProcessedReceiptId = null;
+            operationKey = association.LastOperationKey;
+            await db.SaveChangesAsync();
+        }
+        Assert.Empty(await harness.ListAsync());
+        await using (var db = await harness.Database.CreateContextAsync())
+        {
+            db.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
+            {
+                Id = Guid.NewGuid(), IntakeReceiptId = seeded.ReceiptId, CaseId = seeded.CaseId,
+                EventType = "intake_case_linked", ActorKind = nameof(ActorKind.Staff), ActorSubjectId = "test",
+                ActorRolesJson = "[]", OperationKey = operationKey, RequestFingerprint = new string('e', 64),
+                OccurredAtUtc = DateTimeOffset.UtcNow, AfterJson = "{\"TerminalFilingAuthorized\":true}"
+            });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(seeded.ReceiptId, Assert.Single(await harness.ListAsync()).ReceiptId);
+        await using (var db = await harness.Database.CreateContextAsync())
+        {
+            await db.IntakeStagedReceipts.Where(item => item.Id == seeded.StagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.SourceHash, new string('0', 64)));
+        }
+        Assert.Empty(await harness.ListAsync());
+    }
+
     /// <summary>
     /// A transient fault records <c>replay_failed</c>; the page counts those
     /// rows for the current association only, and a recorded key counts as

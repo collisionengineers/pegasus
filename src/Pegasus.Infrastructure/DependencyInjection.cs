@@ -126,7 +126,11 @@ public static class DependencyInjection
         services.AddSingleton<IIncomingArtifactHandOverLog>(provider => new IncomingArtifactHandOverLog(
             provider.GetService<ILogger<IncomingArtifactHandOverLog>>() ?? NullLogger<IncomingArtifactHandOverLog>.Instance));
         services.AddScoped<IStagedArtifactAuthority>(provider => provider.GetRequiredService<EfIntakeWorkStore>());
-        services.AddScoped<DispatchPendingIntakeWork>();
+        services.AddScoped(provider => new DispatchPendingIntakeWork(
+            provider.GetRequiredService<IIntakeWorkStore>(),
+            provider.GetRequiredService<IIntakeWorkEnqueuer>(),
+            provider.GetRequiredService<TimeProvider>(),
+            () => provider.GetRequiredService<ICaseArtifactCustody>()));
         services.AddScoped<ICommittedIntakeWorkPublisher>(provider => provider.GetRequiredService<DispatchPendingIntakeWork>());
         services.AddScoped<DispatchPendingExternalWork>();
         services.AddScoped<ReceiveIntake>();

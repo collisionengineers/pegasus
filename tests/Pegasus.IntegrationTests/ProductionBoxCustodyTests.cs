@@ -2036,7 +2036,7 @@ public sealed class ProductionBoxCustodyTests
         var client = CreateClient(box, logger);
         var root = await new BoxCaseCustody(new EmptyArtifactStore(), client).CreateCaseRootAsync(
             Guid.NewGuid(), "QDOS31001", "0123456789ABCDEFGHJKMNPQRS", "case-root", default);
-        return (box, client, await client.ProveFolderAsync(root.RemoteId, default));
+        return (box, client, await client.ProveFolderAsync(root.RemoteId, cancellationToken: default));
     }
 
     /// <summary>Synthetic content over Box's 50 MB direct-upload limit.</summary>
