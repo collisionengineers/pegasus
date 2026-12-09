@@ -95,7 +95,7 @@ internal static class ReportSends
             WorkId = row.WorkId,
             GenerationId = row.GenerationId,
             SentAtUtc = row.SentAtUtc,
-            ActorKind = Enum.Parse<ActorKind>(row.ActorKind),
+            ActorKind = Enum.Parse<ActorKind>(row.ActorKind, ignoreCase: true),
             ActorSubjectId = row.ActorSubjectId,
             PrincipalId = row.PrincipalId,
             PrincipalCode = row.PrincipalCode,
