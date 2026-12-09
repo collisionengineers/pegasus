@@ -11,7 +11,8 @@ namespace Pegasus.Infrastructure.Persistence;
 internal sealed record PromotionTargetEvaluation(
     CaseFilingTargetDisposition Disposition,
     long Version = 0,
-    bool IsStaffDecision = false);
+    bool IsStaffDecision = false,
+    long AssociationVersion = 0);
 
 /// <summary>
 /// Loads the facts <see cref="CaseFilingTargetRule"/> decides on: the plan
@@ -40,7 +41,7 @@ internal static class IntakePromotionTarget
         ArgumentNullException.ThrowIfNull(db);
         var association = await db.IntakeManualAssociations.AsNoTracking()
             .Where(item => item.IntakeReceiptId == receiptId && item.CaseId == caseId && item.IsActive)
-            .Select(item => new { item.ActorKind, item.ActorSubjectId })
+            .Select(item => new { item.ActorKind, item.ActorSubjectId, item.Version })
             .SingleOrDefaultAsync(cancellationToken);
         if (association is null)
         {
@@ -98,7 +99,7 @@ internal static class IntakePromotionTarget
                         workflow.ReportSentEvidenceId is not null),
                 triageVersion is not null,
                 followsRecordMerge));
-        return new(disposition, workflow?.Version ?? triageVersion ?? 0, isStaffDecision);
+        return new(disposition, workflow?.Version ?? triageVersion ?? 0, isStaffDecision, association.Version);
     }
 
     /// <summary>
@@ -112,7 +113,11 @@ internal static class IntakePromotionTarget
         PegasusDbContext db,
         Guid caseId,
         Guid receiptId,
-        CancellationToken cancellationToken) =>
-        (await EvaluateAsync(db, caseId, receiptId, cancellationToken)).Disposition
-            == CaseFilingTargetDisposition.Current;
+        CancellationToken cancellationToken,
+        long? associationVersion = null)
+    {
+        var target = await EvaluateAsync(db, caseId, receiptId, cancellationToken);
+        return target.Disposition == CaseFilingTargetDisposition.Current
+            && (associationVersion is null || target.AssociationVersion == associationVersion);
+    }
 }

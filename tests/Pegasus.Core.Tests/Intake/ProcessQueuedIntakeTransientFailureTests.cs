@@ -1,4 +1,6 @@
+using System.Net;
 using System.Reflection;
+using Pegasus.Core.Custody;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Triage;
 
@@ -41,6 +43,36 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
         Assert.Equal(1, logged.AttemptCount);
         Assert.Equal(ProcessQueuedIntake.RetryDelays.Length, logged.MaxAttempts);
         Assert.Equal("intake_processing_failure", logged.FailureCode);
+        Assert.False(logged.Terminal);
+        Assert.Same(thrown, logged.Exception);
+    }
+
+    [Fact]
+    public async Task AConfirmedMissingHoldingFolderParksWithoutSpendingAnAttempt()
+    {
+        var stagedReceiptId = Guid.NewGuid();
+        var workItemId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var thrown = new HoldingFolderNotFoundException(
+            new HttpRequestException("synthetic Box 404", null, HttpStatusCode.NotFound));
+        var (processor, workStore, failureLog) = CreateSut(
+            stagedReceiptId,
+            workItemId,
+            receiptId,
+            attemptCount: 5,
+            thrown);
+
+        var result = await processor.ProcessAsync(stagedReceiptId, CancellationToken.None);
+
+        Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, result.Outcome);
+        var parked = Assert.Single(workStore.Parks);
+        Assert.Equal(workItemId, parked.WorkItemId);
+        Assert.Equal("lease-token", parked.LeaseToken);
+        Assert.Equal(0, parked.ObservedLinkStamp);
+        Assert.Equal(FixedUtcNow, parked.NowUtc);
+        Assert.Empty(workStore.Retries);
+        var logged = Assert.Single(failureLog.Entries);
+        Assert.Equal(HoldingFolderNotFoundException.FailureCode, logged.FailureCode);
         Assert.False(logged.Terminal);
         Assert.Same(thrown, logged.Exception);
     }
@@ -219,6 +251,8 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
                 Task.FromResult<(IntakeWorkItem WorkItem, IntakeStagedReceipt Receipt)?>((workItem, stagedReceipt)),
             nameof(IIntakeWorkStore.RetryProcessingAsync) =>
                 RecordRetry(workStoreState, args),
+            nameof(IIntakeWorkStore.ParkProcessingAsync) =>
+                RecordPark(workStoreState, args),
             _ => throw new NotSupportedException($"Unexpected call to IIntakeWorkStore.{method}")
         });
 
@@ -257,12 +291,24 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
         return Task.CompletedTask;
     }
 
+    private static Task RecordPark(WorkStoreState state, object?[] args)
+    {
+        state.Parks.Add(new(
+            (Guid)args[0]!,
+            (string)args[1]!,
+            (long)args[2]!,
+            (DateTimeOffset)args[3]!));
+        return Task.CompletedTask;
+    }
+
     private static object? NotSupported(string method, object?[] args) =>
         throw new NotSupportedException($"Unexpected call to {method}");
 
     private sealed class WorkStoreState
     {
         public List<RecordedRetry> Retries { get; } = [];
+
+        public List<RecordedPark> Parks { get; } = [];
 
         public Action? OnRetry { get; set; }
     }
@@ -273,6 +319,12 @@ public sealed class ProcessQueuedIntakeTransientFailureTests
         DateTimeOffset DueAtUtc,
         string FailureCode,
         bool Terminal);
+
+    private sealed record RecordedPark(
+        Guid WorkItemId,
+        string LeaseToken,
+        long ObservedLinkStamp,
+        DateTimeOffset NowUtc);
 
     private sealed class RecordingFailureLog : IIntakeProcessingFailureLog
     {

@@ -40,7 +40,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             new UnreachableGroupStore(),
             workStore,
             new UnreachableProcessQueuedIntake(),
-            new RegisterUnidentifiedSubmissionGroup(null!, new UnreachableRegisterUnidentified()));
+            new RegisterUnidentifiedSubmissionGroup(EmptyGroupProcessIntake(), new UnreachableRegisterUnidentified()));
         var unidentifiedReconciler = new ReconcileUnidentifiedDestinations(
             new EmptyUnidentifiedStore(),
             new UnreachableResolveUnidentified(),
@@ -406,7 +406,7 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             settlement ?? new EfSettleFiledCaseReportArtifacts(contextFactory, TimeProvider.System),
             new ReconcileGroupedImageIntake(receipts, new UnreachableGroupStore(), workStore,
                 new UnreachableProcessQueuedIntake(),
-                new RegisterUnidentifiedSubmissionGroup(null!, new UnreachableRegisterUnidentified())),
+                new RegisterUnidentifiedSubmissionGroup(EmptyGroupProcessIntake(), new UnreachableRegisterUnidentified())),
             NoThreadSiblings(),
             CaseFilingReplay(new EmptyCaseFilingReplayStore()),
             pairing,
@@ -442,6 +442,11 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
             logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<StagedArtifactReconciliationFunction>.Instance);
         return function.RunAsync(null!, cancellationToken);
     }
+
+    // The timer fixture's group store returns no candidates, so processing is
+    // never reached; the concrete owner still supplies the sweep scope.
+    private static ProcessIntake EmptyGroupProcessIntake() =>
+        new(null!, null!, new EmptyStagedArtifactStore(), null!, null!, null!, [], null!, TimeProvider.System);
 
     /// <summary>A Case-filing replay over an empty page: the filer is never reached.</summary>
     private static AssociateThreadSiblings NoThreadSiblings() =>
@@ -692,6 +697,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
     {
         public int MaximumItems { get; private set; }
 
+        public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(
+            Guid stagedReceiptId, DateTimeOffset systemAssociationCutoff, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<CaseFilingReplayCandidate>>([]);
+
         public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
             CaseFilingReplayCursor? after,
             DateTimeOffset systemAssociationCutoff,
@@ -703,6 +712,10 @@ public sealed class StagedArtifactReconciliationFunctionIntegrationTests
         }
 
         public Task RecordAsync(CaseFilingReplayRecord entry, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("An empty Case-filing page must not record a replay.");
+
+        public Task RecordFileFailureAsync(CaseFilingReplayCandidate candidate, Guid assetId,
+            string failureCode, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("An empty Case-filing page must not record a replay.");
     }
 

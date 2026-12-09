@@ -127,6 +127,12 @@ public sealed record RetainedIncomingArtifact(
     long? ContentLength = null)
 {
     /// <summary>
+    /// A definite missing-holding-folder answer observed by this hand-over.
+    /// This is call metadata only; it is never written to the custody record.
+    /// </summary>
+    public HoldingFolderNotFoundException? HoldingFolderNotFound { get; init; }
+
+    /// <summary>
     /// The one place "did this succeed" is decided. Nothing renders success,
     /// counts a submission as complete or confirms it on anything but a
     /// confirmed retention.
@@ -445,6 +451,20 @@ public sealed class RetainIncomingArtifact(
             }
             catch (Exception)
             {
+            }
+
+            if (exception is HoldingFolderNotFoundException missingFolder)
+            {
+                // Recording Unknown is forward-only: a sibling hand-over may
+                // have confirmed this operation while this call was in flight.
+                // Trust that persisted winner before telling the queue to wait.
+                var persisted = await store.FindAsync(occurrence.OperationKey, CancellationToken.None);
+                if (persisted?.State == IncomingArtifactCustodyState.Confirmed)
+                {
+                    return persisted;
+                }
+
+                return (persisted ?? uncertain) with { HoldingFolderNotFound = missingFolder };
             }
 
             return uncertain;

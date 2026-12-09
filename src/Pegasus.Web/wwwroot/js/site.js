@@ -1693,6 +1693,7 @@
             previous.disabled = index === 0;
             following.disabled = index === items.length - 1;
             showPreCase(item, kind);
+            if (kind === 'image') { window.requestAnimationFrame(fitEvidenceImage); }
         }
 
         // Pre-Case crop and tag (v26): an image on an image record, a Triage or
@@ -1721,6 +1722,7 @@
                 preCaseTools.querySelector('[data-precase-cropping]').hidden = true;
             }
             drawPreCaseView(preCaseItem());
+            window.requestAnimationFrame(fitEvidenceImage);
         }
 
         // The recorded crop, drawn over the image as it is shown (after the
@@ -1734,6 +1736,32 @@
                 preCaseView.remove();
                 preCaseView = null;
             }
+        }
+
+        // The image element is the painted photo, including after a turn;
+        // crop layers therefore use its bounds without any letterboxing.
+        function placePreCaseLayer(layer) {
+            if (!layer || image.hidden) { return; }
+            var host = stage.parentElement;
+            var bounds = image.getBoundingClientRect();
+            var hostBounds = host.getBoundingClientRect();
+            layer.style.left = (bounds.left - hostBounds.left + host.scrollLeft) + 'px';
+            layer.style.top = (bounds.top - hostBounds.top + host.scrollTop) + 'px';
+            layer.style.width = bounds.width + 'px';
+            layer.style.height = bounds.height + 'px';
+        }
+
+        function fitEvidenceImage() {
+            if (viewer.hidden || image.hidden || !image.naturalWidth || !image.naturalHeight) { return; }
+            var quarterTurn = preCaseRotation() % 180 !== 0;
+            var width = stage.clientWidth, height = stage.clientHeight;
+            var scale = Math.min((quarterTurn ? height : width) / image.naturalWidth,
+                (quarterTurn ? width : height) / image.naturalHeight);
+            if (!Number.isFinite(scale) || scale <= 0) { return; }
+            image.style.width = (image.naturalWidth * scale) + 'px';
+            image.style.height = (image.naturalHeight * scale) + 'px';
+            placePreCaseLayer(preCaseView);
+            placePreCaseLayer(preCaseCropping && preCaseCropping.layer);
         }
 
         function drawPreCaseView(item) {
@@ -1759,23 +1787,10 @@
             layer.appendChild(selection);
             host.appendChild(layer);
             preCaseView = layer;
-            function place() {
-                if (preCaseView !== layer) {
-                    return;
-                }
-                var bounds = image.getBoundingClientRect();
-                var hostBounds = host.getBoundingClientRect();
-                layer.style.left = (bounds.left - hostBounds.left + host.scrollLeft) + 'px';
-                layer.style.top = (bounds.top - hostBounds.top + host.scrollTop) + 'px';
-                layer.style.width = bounds.width + 'px';
-                layer.style.height = bounds.height + 'px';
-            }
             if (image.complete && image.naturalWidth) {
-                place();
-            } else {
-                image.addEventListener('load', place, { once: true });
+                fitEvidenceImage();
             }
-            window.requestAnimationFrame(place);
+            window.requestAnimationFrame(fitEvidenceImage);
         }
 
         function showPreCase(item, kind) {
@@ -1844,21 +1859,16 @@
             // rotation), outside the rotated stage, so its fractions are of the
             // rotated image exactly as a Case crop's are.
             var host = stage.parentElement;
-            var bounds = image.getBoundingClientRect();
-            var hostBounds = host.getBoundingClientRect();
             var layer = document.createElement('div');
             layer.className = 'precase-crop-layer';
             layer.setAttribute('data-precase-crop-layer', '');
-            layer.style.left = (bounds.left - hostBounds.left + host.scrollLeft) + 'px';
-            layer.style.top = (bounds.top - hostBounds.top + host.scrollTop) + 'px';
-            layer.style.width = bounds.width + 'px';
-            layer.style.height = bounds.height + 'px';
             var selection = document.createElement('div');
             selection.className = 'precase-crop-selection';
             selection.hidden = true;
             layer.appendChild(selection);
             host.appendChild(layer);
             preCaseCropping = { layer: layer, selection: selection, frame: null };
+            placePreCaseLayer(layer);
             var stored = (item.getAttribute('data-precase-crop') || '').split(',').map(Number);
             if (stored.length === 4 && stored.every(function (value) { return !isNaN(value); })) {
                 drawPreCaseFrame({ left: stored[0], top: stored[1], width: stored[2], height: stored[3] });
@@ -1887,6 +1897,7 @@
             layer.addEventListener('pointerup', function () { start = null; });
             preCaseTools.querySelector('[data-precase-view]').hidden = true;
             preCaseTools.querySelector('[data-precase-cropping]').hidden = false;
+            window.requestAnimationFrame(fitEvidenceImage);
         }
 
         function drawPreCaseFrame(frame) {
@@ -1942,10 +1953,6 @@
         if (preCaseTools) {
             // Turning the view moves the image under the recorded frame, so the
             // frame leaves rather than point at the wrong region.
-            var rotateView = viewer.querySelector('[data-rotate]');
-            if (rotateView) {
-                rotateView.addEventListener('click', removePreCaseView);
-            }
             preCaseTools.querySelector('[data-precase-crop-start]').addEventListener('click', beginPreCaseCrop);
             preCaseTools.querySelector('[data-precase-crop-apply]').addEventListener('click', function (event) { postPreCaseCrop(false, event.currentTarget); });
             preCaseTools.querySelector('[data-precase-crop-clear]').addEventListener('click', function (event) { postPreCaseCrop(true, event.currentTarget); });
@@ -1959,6 +1966,20 @@
                     postPreCaseTag(remove.getAttribute('data-precase-tag-remove'), false, remove);
                 }
             });
+        }
+
+        var rotateView = viewer.querySelector('[data-rotate]');
+        if (rotateView) {
+            rotateView.addEventListener('click', function () {
+                removePreCaseView();
+                // The shared rotate handler runs later in this click.
+                window.requestAnimationFrame(fitEvidenceImage);
+            });
+        }
+        window.addEventListener('resize', fitEvidenceImage);
+        // Toolbar wrapping changes the stage without changing the viewport.
+        if (typeof ResizeObserver !== 'undefined') {
+            new ResizeObserver(fitEvidenceImage).observe(stage);
         }
 
         var release = null;
@@ -2052,7 +2073,7 @@
             }
         }
 
-        image.addEventListener('load', settle);
+        image.addEventListener('load', function () { settle(); fitEvidenceImage(); });
         image.addEventListener('error', settle);
         frame.addEventListener('load', settle);
         frame.addEventListener('error', settle);

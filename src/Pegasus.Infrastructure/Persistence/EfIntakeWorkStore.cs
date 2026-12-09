@@ -1,6 +1,7 @@
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Custody;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -183,7 +184,8 @@ public sealed class EfIntakeWorkStore(
         // A claim that lost the item to a concurrent one waits on its lock,
         // then finds it no longer pending, and the tick ends at that null.
         var item = await Locked(context, candidateId).SingleOrDefaultAsync(
-            item => item.State == "pending" || item.State == "retry_scheduled",
+            item => (item.State == "pending" || item.State == "retry_scheduled")
+                && item.FailureCode != HoldingFolderNotFoundException.FailureCode,
             cancellationToken);
         if (item is null || item.DueAtUtc > nowUtc)
         {
@@ -214,6 +216,7 @@ public sealed class EfIntakeWorkStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var item = await LockedForReceipt(context, stagedReceiptId).SingleOrDefaultAsync(
             candidate => (candidate.State == "pending" || candidate.State == "retry_scheduled")
+                && candidate.FailureCode != HoldingFolderNotFoundException.FailureCode
                 && candidate.DueAtUtc <= nowUtc,
             cancellationToken);
         if (item is null)
@@ -412,7 +415,7 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken) =>
         SettleRetryAsync(
             workItemId, leaseToken, dueAtUtc, failureCode, terminal,
-            compareLink: false, observedLinkStamp: 0, nowUtc: dueAtUtc, cancellationToken);
+            compareLink: false, observedLinkStamp: 0, nowUtc: dueAtUtc, cancellationToken: cancellationToken);
 
     public Task RetryProcessingAsync(
         Guid workItemId,
@@ -425,7 +428,70 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken) =>
         SettleRetryAsync(
             workItemId, leaseToken, dueAtUtc, failureCode, terminal,
-            compareLink: true, observedLinkStamp, nowUtc, cancellationToken);
+            compareLink: true, observedLinkStamp, nowUtc, cancellationToken: cancellationToken);
+
+    public Task ParkProcessingAsync(
+        Guid workItemId,
+        string leaseToken,
+        long observedLinkStamp,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) =>
+        SettleRetryAsync(
+            workItemId,
+            leaseToken,
+            nowUtc,
+            HoldingFolderNotFoundException.FailureCode,
+            terminal: false,
+            compareLink: true,
+            observedLinkStamp,
+            nowUtc,
+            parkWhenUnlinked: true,
+            cancellationToken: cancellationToken);
+
+    public async Task<bool> HasHoldingFolderWaitsAsync(CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.IntakeWorkItems
+            .AsNoTracking()
+            .AnyAsync(item => item.State == "retry_scheduled"
+                && item.FailureCode == HoldingFolderNotFoundException.FailureCode,
+                cancellationToken);
+    }
+
+    public async Task<int> ResumeHoldingFolderWaitsAsync(
+        int maximumItems,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        if (maximumItems <= 0)
+        {
+            return 0;
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workItemIds = await context.IntakeWorkItems
+            .AsNoTracking()
+            .Where(item => item.State == "retry_scheduled"
+                && item.FailureCode == HoldingFolderNotFoundException.FailureCode)
+            .OrderBy(item => item.DueAtUtc)
+            .ThenBy(item => item.Id)
+            .Take(maximumItems)
+            .Select(item => item.Id)
+            .ToArrayAsync(cancellationToken);
+        if (workItemIds.Length == 0)
+        {
+            return 0;
+        }
+
+        return await context.IntakeWorkItems
+            .Where(item => workItemIds.Contains(item.Id)
+                && item.State == "retry_scheduled"
+                && item.FailureCode == HoldingFolderNotFoundException.FailureCode)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.DueAtUtc, nowUtc)
+                .SetProperty(item => item.FailureCode, (string?)null),
+                cancellationToken);
+    }
 
     /// <summary>
     /// Settles a lease-owned retry. A scheduled retry is due now instead of at
@@ -443,7 +509,8 @@ public sealed class EfIntakeWorkStore(
         bool compareLink,
         long observedLinkStamp,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken)
+        bool parkWhenUnlinked = false,
+        CancellationToken cancellationToken = default)
     {
         if (!compareLink || terminal)
         {
@@ -464,6 +531,7 @@ public sealed class EfIntakeWorkStore(
             failureCode,
             observedLinkStamp,
             nowUtc,
+            parkWhenUnlinked,
             cancellationToken))
         {
             // The same lease's processed-receipt binding changed between its
@@ -499,6 +567,7 @@ public sealed class EfIntakeWorkStore(
         string failureCode,
         long observedLinkStamp,
         DateTimeOffset nowUtc,
+        bool parkWhenUnlinked,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -532,13 +601,20 @@ public sealed class EfIntakeWorkStore(
                 return true;
             }
 
-            ApplyRetrySettlement(
-                item,
-                dueAtUtc,
-                failureCode,
-                terminal: false,
-                linkedSinceClaim: current != 0 && current != observedLinkStamp,
-                nowUtc: nowUtc);
+            if (parkWhenUnlinked)
+            {
+                ApplyParkSettlement(item, failureCode, current != 0 && current != observedLinkStamp, nowUtc);
+            }
+            else
+            {
+                ApplyRetrySettlement(
+                    item,
+                    dueAtUtc,
+                    failureCode,
+                    terminal: false,
+                    linkedSinceClaim: current != 0 && current != observedLinkStamp,
+                    nowUtc: nowUtc);
+            }
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return false;
@@ -560,7 +636,14 @@ public sealed class EfIntakeWorkStore(
                 return true;
             }
 
-            ApplyRetrySettlement(item, dueAtUtc, failureCode, terminal: false);
+            if (parkWhenUnlinked)
+            {
+                ApplyParkSettlement(item, failureCode, linkedSinceClaim: false, nowUtc);
+            }
+            else
+            {
+                ApplyRetrySettlement(item, dueAtUtc, failureCode, terminal: false);
+            }
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return false;
@@ -576,6 +659,7 @@ public sealed class EfIntakeWorkStore(
             failureCode,
             observedLinkStamp,
             nowUtc,
+            parkWhenUnlinked,
             cancellationToken);
     }
 
@@ -588,6 +672,7 @@ public sealed class EfIntakeWorkStore(
         string failureCode,
         long observedLinkStamp,
         DateTimeOffset nowUtc,
+        bool parkWhenUnlinked,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -623,13 +708,20 @@ public sealed class EfIntakeWorkStore(
             return true;
         }
 
-        ApplyRetrySettlement(
-            item,
-            dueAtUtc,
-            failureCode,
-            terminal: false,
-            linkedSinceClaim: current != 0 && current != observedLinkStamp,
-            nowUtc: nowUtc);
+        if (parkWhenUnlinked)
+        {
+            ApplyParkSettlement(item, failureCode, current != 0 && current != observedLinkStamp, nowUtc);
+        }
+        else
+        {
+            ApplyRetrySettlement(
+                item,
+                dueAtUtc,
+                failureCode,
+                terminal: false,
+                linkedSinceClaim: current != 0 && current != observedLinkStamp,
+                nowUtc: nowUtc);
+        }
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return false;
@@ -716,27 +808,56 @@ public sealed class EfIntakeWorkStore(
         item.LeaseExpiresAtUtc = null;
     }
 
+    private static void ApplyParkSettlement(
+        IntakeWorkItemEntity item,
+        string failureCode,
+        bool linkedSinceClaim,
+        DateTimeOffset nowUtc)
+    {
+        if (item.AttemptCount <= 0)
+        {
+            throw new InvalidDataException("A claimed intake work item has no attempt to return.");
+        }
+
+        item.AttemptCount--;
+        item.State = ToCode(IntakeWorkState.RetryScheduled);
+        if (linkedSinceClaim)
+        {
+            item.DueAtUtc = nowUtc;
+            item.FailureCode = null;
+        }
+        else
+        {
+            item.FailureCode = failureCode;
+        }
+        item.LeaseToken = null;
+        item.LeaseExpiresAtUtc = null;
+    }
+
     public async Task MarkPoisonedAsync(
         Guid stagedReceiptId,
         DateTimeOffset failedAtUtc,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var item = await context.IntakeWorkItems.SingleOrDefaultAsync(
-            item => item.StagedReceiptId == stagedReceiptId,
-            cancellationToken)
-            ?? throw new InvalidDataException("The poisoned intake work message does not identify a staged receipt.");
-        if (item.State == "completed")
+        var changed = await context.IntakeWorkItems
+            .Where(item => item.StagedReceiptId == stagedReceiptId
+                && item.State != "completed"
+                && item.State != "failed"
+                && (item.State != "retry_scheduled"
+                    || item.FailureCode == null
+                    || item.FailureCode != "holding_folder_missing"))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(item => item.State, ToCode(IntakeWorkState.Failed))
+                .SetProperty(item => item.DueAtUtc, failedAtUtc)
+                .SetProperty(item => item.FailureCode, "queue_poisoned")
+                .SetProperty(item => item.LeaseToken, (string?)null)
+                .SetProperty(item => item.LeaseExpiresAtUtc, (DateTimeOffset?)null), cancellationToken);
+        if (changed == 0 && !await context.IntakeWorkItems.AsNoTracking()
+                .AnyAsync(item => item.StagedReceiptId == stagedReceiptId, cancellationToken))
         {
-            return;
+            throw new InvalidDataException("The poisoned intake work message does not identify a staged receipt.");
         }
-
-        item.State = ToCode(IntakeWorkState.Failed);
-        item.DueAtUtc = failedAtUtc;
-        item.FailureCode = "queue_poisoned";
-        item.LeaseToken = null;
-        item.LeaseExpiresAtUtc = null;
-        await context.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<int> RecoverInterruptedWorkAsync(
@@ -959,8 +1080,9 @@ public sealed class EfIntakeWorkStore(
     /// A committed association makes the receipt's waiting work due now, in
     /// the association's own transaction after its rows are written (the
     /// order every writer here uses: association, then work row). Only pending
-    /// or scheduled-retry work with a later due time moves; attempts, failure
-    /// code, evaluation and any active lease are untouched, and failed or
+    /// or scheduled-retry work with a later due time moves; a holding-folder
+    /// park is also brought forward and unparked when a Case link is committed.
+    /// Attempts, evaluation and any active lease are untouched, and failed or
     /// completed work is never revived.
     /// </summary>
     internal static async Task<int> BringForwardForLinkAsync(
@@ -977,9 +1099,15 @@ public sealed class EfIntakeWorkStore(
         return await context.IntakeWorkItems
             .Where(item => item.StagedReceiptId == stagedReceiptId
                 && (item.State == "pending" || item.State == "retry_scheduled")
-                && item.DueAtUtc > nowUtc)
+                && (item.DueAtUtc > nowUtc
+                    || item.FailureCode == HoldingFolderNotFoundException.FailureCode))
             .ExecuteUpdateAsync(
-                setters => setters.SetProperty(item => item.DueAtUtc, nowUtc),
+                setters => setters
+                    .SetProperty(item => item.DueAtUtc, nowUtc)
+                    .SetProperty(item => item.FailureCode,
+                        item => item.FailureCode == HoldingFolderNotFoundException.FailureCode
+                            ? null
+                            : item.FailureCode),
                 cancellationToken);
     }
 
@@ -993,6 +1121,7 @@ public sealed class EfIntakeWorkStore(
         context.IntakeWorkItems
             .AsNoTracking()
             .Where(item => (item.State == "pending" || item.State == "retry_scheduled")
+                && item.FailureCode != HoldingFolderNotFoundException.FailureCode
                 && item.DueAtUtc <= nowUtc)
             .OrderBy(item => item.DueAtUtc)
             .ThenBy(item => item.Id)

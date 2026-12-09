@@ -481,7 +481,8 @@ else uses it: no report prints it and no workflow depends on it.
   stays open, and the page says "Snapshot added to Images." or "The video
   snapshot could not be saved."
 - Pop out opens the images in one window per Case, `/Cases/{id}/Images`; it
-  holds no lease and posts nothing.
+  holds no lease and posts nothing. Zoom is exactly twice the fitted displayed
+  image or selected crop.
 - Correspondence lists every e-mail linked to the Case; the subject opens
   the message dialog over the Case, where Reply, Reply all and Forward
   compose. Once the report is sent a received row with no query offers Open
