@@ -108,28 +108,87 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         await using var batch = custody.BeginDocumentBatch();
         foreach (var asset in assets)
         {
-            ReadOnlyMemory<byte> content;
-            try
+            var retained = await RetainAssetAsync(receipt, asset, preparation, associationVersion,
+                completionProofs: null, failures, cancellationToken);
+            if (retained is null)
             {
-                if (!HasUsableMetadata(asset))
-                {
-                    throw new IntakeArtifactIntegrityException();
-                }
-                content = await artifactStore.ReadAsync(asset.StorageKey, cancellationToken)
-                    ?? throw new FileNotFoundException($"The retained intake asset '{asset.Id}' is unavailable.");
-                Verify(asset, content.Span);
-            }
-            catch (Exception exception) when (associationVersion is not null && IntakeExceptionPolicy.IsRecoverable(exception))
-            {
-                failures.Add(new(asset.Id, exception is IntakeArtifactIntegrityException
-                    ? "artifact_integrity_failure" : "artifact_read_failure"));
                 continue;
             }
-            await using var stream = DocumentContentCachePublisherExtensions.StreamOf(content);
-            CaseArtifactCustodyResult retained;
-            try
+            pending |= retained.Disposition is CaseArtifactCustodyDisposition.Pending
+                or CaseArtifactCustodyDisposition.Unknown;
+            failed |= retained.Disposition == CaseArtifactCustodyDisposition.Failed;
+        }
+
+        // Confirmed files are proved again as a set after all writes finish.
+        // A sibling's remote failure then belongs to that sibling and cannot
+        // roll back another file's already committed confirmation.
+        if (associationVersion is not null && !pending && !failed && failures.Count == 0)
+        {
+            var proofs = new List<CaseArtifactFilingProof>();
+            for (var index = 0; index < assets.Length; index++)
             {
-                retained = await custody.RetainAsync(
+                var asset = assets[index];
+                var finish = index == assets.Length - 1 && failures.Count == 0 && !pending && !failed;
+                var retained = await RetainAssetAsync(receipt, asset, preparation, associationVersion,
+                    finish ? proofs.ToArray() : null, failures, cancellationToken);
+                if (retained is null)
+                {
+                    continue;
+                }
+                pending |= retained.Disposition is CaseArtifactCustodyDisposition.Pending
+                    or CaseArtifactCustodyDisposition.Unknown;
+                failed |= retained.Disposition == CaseArtifactCustodyDisposition.Failed;
+                if (retained.Disposition == CaseArtifactCustodyDisposition.Confirmed && retained.FilingProof is { } proof)
+                {
+                    proofs.Add(proof);
+                }
+                else if (retained.Disposition == CaseArtifactCustodyDisposition.Confirmed)
+                {
+                    failures.Add(new(asset.Id, "artifact_integrity_failure"));
+                }
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new CaseEvidenceFileFailuresException(failures);
+        }
+
+        return failed ? AutomaticCaseEvidencePromotionOutcome.Failed
+            : pending ? AutomaticCaseEvidencePromotionOutcome.Pending
+            : AutomaticCaseEvidencePromotionOutcome.Confirmed;
+    }
+
+    private async Task<CaseArtifactCustodyResult?> RetainAssetAsync(
+        IntakeReceipt receipt,
+        IntakeAssetRecord asset,
+        AutomaticCaseEvidencePromotionPreparation preparation,
+        long? associationVersion,
+        CaseArtifactFilingProof[]? completionProofs,
+        List<CaseEvidenceFileFailure> failures,
+        CancellationToken cancellationToken)
+    {
+        ReadOnlyMemory<byte> content;
+        try
+        {
+            if (!HasUsableMetadata(asset))
+            {
+                throw new IntakeArtifactIntegrityException();
+            }
+            content = await artifactStore.ReadAsync(asset.StorageKey, cancellationToken)
+                ?? throw new FileNotFoundException($"The retained intake asset '{asset.Id}' is unavailable.");
+            Verify(asset, content.Span);
+        }
+        catch (Exception exception) when (associationVersion is not null && IntakeExceptionPolicy.IsRecoverable(exception))
+        {
+            failures.Add(new(asset.Id, exception is IntakeArtifactIntegrityException
+                ? "artifact_integrity_failure" : "artifact_read_failure"));
+            return null;
+        }
+        await using var stream = DocumentContentCachePublisherExtensions.StreamOf(content);
+        try
+        {
+            return await custody.RetainAsync(
                 new(
                     SystemWorkerActor,
                     preparation.CaseId,
@@ -158,37 +217,21 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                     IsAutomaticIntakeEvidencePromotion: true,
                     // The bytes were just read, and verified, from this copy.
                     RetainedStorageKey: asset.StorageKey,
-                    ExpectedAssociationVersion: associationVersion),
-                    cancellationToken);
-            }
-            catch (IntakeArtifactIntegrityException) when (associationVersion is not null)
-            {
-                failures.Add(new(asset.Id, "artifact_integrity_failure"));
-                continue;
-            }
-            catch (InvalidDataException) when (associationVersion is not null)
-            {
-                failures.Add(new(asset.Id, "artifact_integrity_failure"));
-                continue;
-            }
-            catch (FileNotFoundException) when (associationVersion is not null)
-            {
-                failures.Add(new(asset.Id, "artifact_read_failure"));
-                continue;
-            }
-            pending |= retained.Disposition is CaseArtifactCustodyDisposition.Pending
-                or CaseArtifactCustodyDisposition.Unknown;
-            failed |= retained.Disposition == CaseArtifactCustodyDisposition.Failed;
+                    ExpectedAssociationVersion: associationVersion,
+                    CompletionProofs: completionProofs), cancellationToken);
         }
-
-        if (failures.Count > 0)
+        catch (Exception exception) when (associationVersion is not null
+            && exception is (IntakeArtifactIntegrityException or InvalidDataException or FileNotFoundException
+                or IntakeDependencyUnavailableException))
         {
-            throw new CaseEvidenceFileFailuresException(failures);
+            failures.Add(new(asset.Id, exception switch
+            {
+                FileNotFoundException => "artifact_read_failure",
+                IntakeDependencyUnavailableException => "intake_processing_failure",
+                _ => "artifact_integrity_failure"
+            }));
+            return null;
         }
-
-        return failed ? AutomaticCaseEvidencePromotionOutcome.Failed
-            : pending ? AutomaticCaseEvidencePromotionOutcome.Pending
-            : AutomaticCaseEvidencePromotionOutcome.Confirmed;
     }
 
     private static IntakeAssetRecord[] SelectAssets(
@@ -206,8 +249,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 || asset.Kind == IntakeAssetKind.Attachment
                 && asset.Disposition == IntakeAssetDisposition.Attachment
                 && !InstructionEvidenceImages.IsImage(asset.MediaType)
-                || selectedPhotographs.Contains(asset.Id)
-                || includeInvalid && InstructionEvidenceImages.IsImage(asset.MediaType) && !HasUsableMetadata(asset))
+                || selectedPhotographs.Contains(asset.Id))
             .Where(asset => includeInvalid || HasUsableMetadata(asset))
             .DistinctBy(asset => asset.Id)
             .ToArray();
@@ -233,7 +275,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
 
 internal sealed record CaseEvidenceFileFailure(Guid AssetId, string FailureCode);
 
-internal sealed class CaseEvidenceFileFailuresException(IReadOnlyList<CaseEvidenceFileFailure> failures) : Exception
+internal sealed class CaseEvidenceFileFailuresException(List<CaseEvidenceFileFailure> failures) : Exception
 {
     public IReadOnlyList<CaseEvidenceFileFailure> Failures { get; } = failures;
 }

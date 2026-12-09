@@ -197,9 +197,11 @@ public sealed class ReplayCaseFilings(
                     await store.RecordFileFailureAsync(
                         candidate, fileFailure.AssetId, fileFailure.FailureCode, nowUtc, cancellationToken);
                 }
-                var code = exception.Failures.Any(item => item.FailureCode == "artifact_integrity_failure")
-                    ? "artifact_integrity_failure" : "artifact_read_failure";
-                var terminal = code == "artifact_integrity_failure" || attempt >= MaximumAttempts;
+                var retryable = exception.Failures.Any(item => item.FailureCode is "artifact_read_failure" or "intake_processing_failure");
+                var code = exception.Failures.Any(item => item.FailureCode == "intake_processing_failure")
+                    ? "intake_processing_failure"
+                    : retryable ? "artifact_read_failure" : "artifact_integrity_failure";
+                var terminal = !retryable || attempt >= MaximumAttempts;
                 failure = new(candidate,
                     terminal ? CaseFilingReplayEvent.Exhausted : CaseFilingReplayEvent.Failed,
                     attempt, code, nowUtc);

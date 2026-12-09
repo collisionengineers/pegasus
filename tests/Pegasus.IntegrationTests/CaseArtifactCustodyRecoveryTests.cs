@@ -1283,9 +1283,15 @@ public sealed class CaseArtifactCustodyRecoveryTests
             new(receiptId, caseId, [Guid.ParseExact(request.OccurrenceIdentity, "N")], false,
                 AssociationVersion: 1), default);
 
-        var result = await new EfCaseArtifactCustody(
-                factory, new SuccessfulContentStore(), new MemoryArtifactStore(), TimeProvider.System)
-            .RetainAsync(request with { ExpectedAssociationVersion = 1 }, default);
+        var custody = new EfCaseArtifactCustody(
+            factory, new SuccessfulContentStore(), new MemoryArtifactStore(), TimeProvider.System);
+        var result = await custody.RetainAsync(request with { ExpectedAssociationVersion = 1 }, default);
+        await custody.RetainAsync(request with
+        {
+            ExpectedAssociationVersion = 1,
+            CompletionProofs = [],
+            Content = new MemoryStream("associated evidence"u8.ToArray(), writable: false)
+        }, default);
 
         Assert.Equal(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, preparation.Disposition);
         Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition);
