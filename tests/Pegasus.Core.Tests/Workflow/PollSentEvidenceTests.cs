@@ -1001,7 +1001,8 @@ public sealed class PollSentEvidenceTests
         Assert.Equal(discovered.Provenance.SentAtUtc, row.ReceivedAtUtc);
         Assert.Equal(2048, row.SourceLength);
         Assert.Equal("Following up", row.Metadata.Subject);
-        Assert.Equal(2, retained.RetainCalls);
+        // Retention commits before a normal outcome, so completed replay need not write it again.
+        Assert.Equal(1, retained.RetainCalls);
     }
 
     [Fact]
