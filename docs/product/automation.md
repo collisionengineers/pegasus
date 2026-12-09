@@ -913,8 +913,14 @@ plate read of its photographs.
    every folder of one or every approved mailbox that holds mail, Deleted
    Items and Sent Items included, never the mailboxes' In-Place Archives,
    which Graph's mail API cannot read; and the old-system folder search
-   ([documents](documents.md)). The folders are named by the firm's own
-   Case reference (for a PRIVATE one-off, its registration); a
+   ([documents](documents.md)). Each hit has **mailboxId** and Graph's
+   immutable, mailbox-scoped string **messageId**. **retainedMessageId** is
+   the Pegasus GUID only when that mailbox and immutable id exactly match an
+   already retained message. Use it with **pegasus_mail_get** for the retained
+   body and attachment metadata; that tool does not return attachment bytes.
+   A hit with no **retainedMessageId** is not retained and has no body or
+   attachment reader; searching does not retain it. The folders are named by
+   the firm's own Case reference (for a PRIVATE one-off, its registration); a
    reference-shaped term matches a folder's own name only as a whole
    token. A lookup that fails answers `unavailable`, never nothing
    found. An old-system folder for the job is evidence on its own: when

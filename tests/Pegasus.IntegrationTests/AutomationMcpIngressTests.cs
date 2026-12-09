@@ -220,6 +220,27 @@ public sealed class AutomationMcpIngressTests
         Assert.Equal(HttpStatusCode.OK, toolsResponse.StatusCode);
         Assert.Equal(ExpectedTools, await ToolNamesAsync(toolsResponse));
         using var toolsDocument = await ReadJsonRpcAsync(toolsResponse);
+        var mailboxSearch = toolsDocument.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "pegasus_mail_mailbox_search");
+        var mailboxSearchDescription = mailboxSearch.GetProperty("description").GetString()!;
+        Assert.Contains("immutable string id scoped to mailboxId", mailboxSearchDescription, StringComparison.Ordinal);
+        Assert.Contains("retainedMessageId", mailboxSearchDescription, StringComparison.Ordinal);
+        Assert.Contains("An unretained hit has no body or attachment reader", mailboxSearchDescription, StringComparison.Ordinal);
+        Assert.True(mailboxSearch.GetProperty("outputSchema").GetProperty("properties")
+            .GetProperty("items").GetProperty("items").GetProperty("properties")
+            .TryGetProperty("retainedMessageId", out _));
+
+        var mailGet = toolsDocument.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(tool => tool.GetProperty("name").GetString() == "pegasus_mail_get");
+        Assert.Contains("retainedMessageId", mailGet.GetProperty("inputSchema").GetProperty("properties")
+            .GetProperty("messageId").GetProperty("description").GetString(), StringComparison.Ordinal);
+
         var updateDetails = toolsDocument.RootElement
             .GetProperty("result")
             .GetProperty("tools")

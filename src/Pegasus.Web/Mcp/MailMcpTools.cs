@@ -151,6 +151,7 @@ internal sealed record MailToolMailboxSearchItem(
     string MailboxId,
     string MailboxAddress,
     string MessageId,
+    Guid? RetainedMessageId,
     string? Subject,
     string? SenderAddress,
     DateTimeOffset? ReceivedAtUtc,
@@ -229,11 +230,12 @@ internal sealed class MailMcpTools(
     OneCommandEdit leases,
     AutomationMcpAuditor auditor,
     SearchApprovedMailboxes searchMailboxes,
+    IRetainedMailQueries retainedMailQueries,
     SearchOldSystemCaseFolders searchOldSystemFolders,
     GetRetainedMailAttachmentText attachmentText,
     GetRetainedMailPhotoRegistrations photoRegistrations)
 {
-    private const string MessageIdDescription = "The retained message identifier from pegasus_mail_list.";
+    private const string MessageIdDescription = "The retained Pegasus message GUID from pegasus_mail_list, or retainedMessageId in a mailbox-search result. It is distinct from that result's string messageId.";
 
     [McpServerTool(
         Name = "pegasus_mail_mailbox_search",
@@ -243,7 +245,7 @@ internal sealed class MailMcpTools(
         Idempotent = true,
         OpenWorld = true,
         UseStructuredContent = true)]
-    [Description("Read-only. Searches one approved mailbox, or every approved mailbox, in Outlook for a term (a case reference, registration, claimant or claim number), in every folder that holds mail (Inbox, Deleted Items, Sent Items and the rest; not the In-Place Archive), and returns message headers only: subject, sender, received time and a short preview. Nothing in any mailbox is marked read, moved or changed. A mailbox the tenant has not admitted reports unavailable; state is unavailable when no mailbox answered. Use it to see whether a case an e-mail refers to has earlier correspondence, for example one still run in the old system.")]
+    [Description("Read-only. Searches one approved mailbox, or every approved mailbox, in Outlook for a term (a case reference, registration, claimant or claim number), in every folder that holds mail (Inbox, Deleted Items, Sent Items and the rest; not the In-Place Archive), and returns message headers only: subject, sender, received time and a short preview. messageId is Graph's immutable string id scoped to mailboxId; it is not a Pegasus message GUID. retainedMessageId is the Pegasus GUID only when that exact mailbox and immutable id match an already retained message; otherwise it is null. Use retainedMessageId with pegasus_mail_get for the retained body and attachment metadata. An unretained hit has no body or attachment reader here; this search does not retain it. Nothing in any mailbox is marked read, moved or changed. A mailbox the tenant has not admitted reports unavailable; state is unavailable when no mailbox answered.")]
     public async Task<MailToolMailboxSearch> MailboxSearchAsync(
         [Description("The search text, 1 to 200 characters.")] string query,
         [Description("Optional approved mailbox identifier from pegasus_mail_list; omit it to search every approved mailbox.")] Guid? mailbox = null,
@@ -257,12 +259,25 @@ internal sealed class MailMcpTools(
             {
                 var result = await searchMailboxes.ExecuteAsync(
                     context.Actor, mailbox, query, pageSize, cancellationToken);
+                var retainedIds = new Dictionary<(Guid MailboxId, string MessageId), Guid>();
+                foreach (var mailboxPage in result.Items.GroupBy(item => item.MailboxId))
+                {
+                    var pageMatches = await retainedMailQueries.FindMailboxSearchMatchesAsync(
+                        mailboxPage.Key,
+                        mailboxPage.Select(item => item.MessageId).Distinct(StringComparer.Ordinal).ToArray(),
+                        cancellationToken);
+                    foreach (var match in pageMatches)
+                    {
+                        retainedIds[(mailboxPage.Key, match.Key)] = match.Value;
+                    }
+                }
                 return new MailToolMailboxSearch(
                     query.Trim(),
                     result.Items.Select(item => new MailToolMailboxSearchItem(
                         item.MailboxId.ToString("D"),
                         item.MailboxAddress,
                         item.MessageId,
+                        retainedIds.TryGetValue((item.MailboxId, item.MessageId), out var retainedId) ? retainedId : null,
                         item.Subject,
                         item.SenderAddress,
                         item.ReceivedAtUtc,
