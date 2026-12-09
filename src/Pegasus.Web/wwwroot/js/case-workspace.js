@@ -6212,8 +6212,9 @@
         var bw = rotated ? boxHeight : boxWidth;
         var bh = rotated ? boxWidth : boxHeight;
         var c = unrotate(crop || { left: 0, top: 0, width: 1, height: 1 }, rot);
-        var k = zoom ? 2 : Math.min(bw / (c.width * W), bh / (c.height * H));
+        var k = Math.min(bw / (c.width * W), bh / (c.height * H));
         if (!Number.isFinite(k) || k <= 0) { k = 1; }
+        if (zoom) { k *= 2; }
         var tx = -k * (c.left + c.width / 2 - .5) * W;
         var ty = -k * (c.top + c.height / 2 - .5) * H;
         if (!isFull(c)) {
@@ -6608,14 +6609,20 @@
             image.style.marginTop = (-image.clientHeight / 2) + 'px';
             zoomFrame.style.width = size.width + 'px';
             zoomFrame.style.height = size.height + 'px';
-            // A scrollbar can reduce the available dimension. Fit once more
-            // with the stage's actual client size when that happens.
+            // A scrollbar can change the laid-out image. Recalculate after it
+            // appears, while keeping the pre-scrollbar Fit viewport below.
             if (stage.clientWidth !== width || stage.clientHeight !== height) {
                 window.requestAnimationFrame(fit);
             }
         }
         function stageBox() {
-            return { width: stage.clientWidth - 28, height: stage.clientHeight - 28 };
+            // Zoom scrollbars must not shrink the viewport used to calculate
+            // Fit: Zoom is twice what Fit would show at this orientation.
+            var style = window.getComputedStyle(stage);
+            return {
+                width: stage.offsetWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth) - 28,
+                height: stage.offsetHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth) - 28
+            };
         }
         function fit() {
             var item = current();
@@ -6624,8 +6631,8 @@
             var stageWidth = stage.clientWidth, stageHeight = stage.clientHeight;
             var box = stageBox();
             var rotated = state.rotation % 180 !== 0;
-            image.style.maxWidth = (rotated ? stage.clientHeight : stage.clientWidth) - 28 + 'px';
-            image.style.maxHeight = (rotated ? stage.clientWidth : stage.clientHeight) - 28 + 'px';
+            image.style.maxWidth = (rotated ? box.height : box.width) + 'px';
+            image.style.maxHeight = (rotated ? box.width : box.height) + 'px';
             if (state.crop) {
                 image.style.clipPath = '';
                 image.style.transform = 'rotate(' + state.rotation + 'deg)';

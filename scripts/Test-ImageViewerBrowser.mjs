@@ -143,6 +143,14 @@ try {
         assert.ok(inner.left >= outer.left - 1 && inner.top >= outer.top - 1 && inner.right <= outer.right + 1 && inner.bottom <= outer.bottom + 1,
             `${label}: ${JSON.stringify({ outer, inner })}`);
     };
+    const twiceFit = (zoom, fit, label) => {
+        for (const [start, end] of [['left', 'right'], ['top', 'bottom']]) {
+            const fittedSize = fit.painted[end] - fit.painted[start];
+            const zoomedSize = zoom.painted[end] - zoom.painted[start];
+            assert.ok(Math.abs(zoomedSize - 2 * fittedSize) <= 2,
+                `${label}: zoom ${zoomedSize}, Fit ${fittedSize}`);
+        }
+    };
     const zoomCorners = async label => {
         for (const [x, y, corner] of [['min', 'min', 'top left'], ['max', 'min', 'top right'],
             ['min', 'max', 'bottom left'], ['max', 'max', 'bottom right']]) {
@@ -166,10 +174,15 @@ try {
         for (const id of ['portrait', 'landscape']) {
             await navigate('/case'); await click('#' + id);
             await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && !document.querySelector('[data-case-viewer]').hidden");
+            const fits = [], resizedFits = [];
             for (let turn = 0; turn < 4; turn++) {
                 await paint();
-                const fitted = await boxes('[data-viewer-stage]', '[data-viewer-image]');
-                inside(fitted.stage, fitted.image, `Case ${id}, ${width}x${height}, Fit turn ${turn}`);
+                const fitted = await clippedCase();
+                inside(fitted.stage, fitted.painted, `Case ${id}, ${width}x${height}, Fit turn ${turn}`);
+                fits.push(fitted);
+                await dimensions(900, 600);
+                resizedFits.push(await clippedCase());
+                await dimensions(width, height);
                 await click('[data-viewer-rotate]');
             }
             await paint();
@@ -181,12 +194,12 @@ try {
                 'Zoom magnifies the displayed photograph');
             for (let turn = 0; turn < 4; turn++) {
                 await paint();
+                twiceFit(await clippedCase(), fits[turn], `Case ${id}, turn ${turn}`);
                 await zoomCorners(`Case ${id}, ${width}x${height}, turn ${turn}`);
-                if (turn === 1) {
-                    await dimensions(900, 600);
-                    await zoomCorners(`Case ${id}, resized while zoomed`);
-                    await dimensions(width, height);
-                }
+                await dimensions(900, 600);
+                twiceFit(await clippedCase(), resizedFits[turn], `Case ${id}, resized while zoomed`);
+                await zoomCorners(`Case ${id}, resized while zoomed`);
+                await dimensions(width, height);
                 await click('[data-viewer-rotate]');
             }
             await paint();
@@ -225,11 +238,16 @@ try {
         await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && document.querySelector('[data-viewer-image]').style.clipPath !== ''");
         await paint();
         const originalClip = (await clippedCase()).inset;
+        const cropFits = [], resizedCropFits = [];
         for (let turn = 0; turn < 4; turn++) {
             await paint();
             const fittedCrop = await clippedCase();
             fittedCrop.inset.forEach((value, i) => assert.ok(Math.abs(value - originalClip[i]) < .0001, 'Fit keeps the same crop pixels'));
             inside(fittedCrop.stage, fittedCrop.painted, `Case crop, ${width}x${height}, Fit turn ${turn}`);
+            cropFits.push(fittedCrop);
+            await dimensions(900, 600);
+            resizedCropFits.push(await clippedCase());
+            await dimensions(width, height);
             await click('[data-viewer-rotate]');
         }
         await paint();
@@ -237,12 +255,12 @@ try {
         for (let turn = 0; turn < 4; turn++) {
             const measured = await clippedCase();
             measured.inset.forEach((value, i) => assert.ok(Math.abs(value - originalClip[i]) < .0001, 'Zoom keeps the same crop pixels'));
+            twiceFit(measured, cropFits[turn], `Case crop, turn ${turn}`);
             await zoomCorners(`Case crop, ${width}x${height}, turn ${turn}`);
-            if (turn === 1) {
-                await dimensions(900, 600);
-                await zoomCorners('Case crop resized while zoomed');
-                await dimensions(width, height);
-            }
+            await dimensions(900, 600);
+            twiceFit(await clippedCase(), resizedCropFits[turn], 'Case crop resized while zoomed');
+            await zoomCorners('Case crop resized while zoomed');
+            await dimensions(width, height);
             await click('[data-viewer-rotate]'); await paint();
         }
         await click('[data-viewer-zoom]'); await paint();
