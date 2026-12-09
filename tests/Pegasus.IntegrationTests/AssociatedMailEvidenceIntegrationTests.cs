@@ -1428,10 +1428,11 @@ public sealed class AssociatedMailEvidenceIntegrationTests
 
     private static string MailboxExternalReceiptToken(string immutableMessageId)
     {
+        var mailboxIdentity = TestMailboxId.From(HandoffMailboxGraphId).ToString("D");
         var internetMessageIdentity = MailboxInternetMessageIdentity(immutableMessageId);
         var sourceMessageIdentity = $"rfc:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             MailboxMessageIdentity.CanonicalizeInternetMessageIdentity(internetMessageIdentity))))}";
-        return $"{HandoffMailboxGraphId.Length}:{HandoffMailboxGraphId}{sourceMessageIdentity}";
+        return $"{mailboxIdentity.Length}:{mailboxIdentity}{sourceMessageIdentity}";
     }
 
     private static string MailboxInternetMessageIdentity(string immutableMessageId) =>
