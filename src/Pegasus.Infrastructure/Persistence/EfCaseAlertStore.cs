@@ -231,7 +231,7 @@ internal sealed class EfCaseUrgencyStore(IDbContextFactory<PegasusDbContext> con
         var ids = caseIds.ToArray();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var urgent = await context.CaseWorkflows.AsNoTracking()
-            .Where(item => item.IsUrgent && ids.Contains(item.CaseId))
+            .Where(item => item.IsUrgent && EF.Parameter(ids).Contains(item.CaseId))
             .Select(item => item.CaseId)
             .ToArrayAsync(cancellationToken);
         return urgent.ToHashSet();
