@@ -1155,6 +1155,12 @@ internal sealed class EfWhatsAppStore(
                 {
                     return false;
                 }
+                if (frozenStagedBlobKey is not null && !frozenClaimStillPending
+                    && message.StagedBlobKey is not null
+                    && !string.Equals(message.StagedBlobKey, storageKey, StringComparison.Ordinal))
+                {
+                    return false;
+                }
             }
             else if (frozenStagedBlobKey is not null)
             {
@@ -1191,7 +1197,7 @@ internal sealed class EfWhatsAppStore(
             }
             var updateCurrentPointer = validateTargetAtPublication
                 ? ordinaryPublicationAllowed
-                    && (!frozenClaimStillPending || message.StagedBlobKey is null
+                    && (frozenStagedBlobKey is null || message.StagedBlobKey is null
                         || string.Equals(message.StagedBlobKey, storageKey, StringComparison.Ordinal))
                 : frozenStagedBlobKey is null;
             if (updateCurrentPointer && (message.StagedBlobKey != storageKey || message.StagedBlobSha256 != sha256))
