@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -79,6 +80,29 @@ public sealed partial class CaseAlertsWebTests
         var urgentPage = await GetHtmlAsync(readerClient, $"/Cases/{openCaseId:D}");
         Assert.Contains("data-case-urgent", urgentPage, StringComparison.Ordinal);
         Assert.Contains("Clear urgent mark", urgentPage, StringComparison.Ordinal);
+        var raiserMarked = await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}");
+        var markedVersion = Regex.Match(raiserMarked, "data-case-version=\"([^\"]+)\"").Groups[1].Value;
+        using (var missing = await raiserClient.PostAsync(
+            $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
+            Form(AntiforgeryValue(raiserMarked), ("operationKey", "web-missing-intent"),
+                ("expectedVersion", markedVersion), ("section", "overview"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, missing.StatusCode);
+        }
+        using (var malformed = await raiserClient.PostAsync(
+            $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
+            Form(AntiforgeryValue(raiserMarked), ("operationKey", "web-malformed-intent"),
+                ("isUrgent", "invalid"), ("expectedVersion", markedVersion), ("section", "overview"))))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, malformed.StatusCode);
+        }
+        await using (var scope = factory.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            Assert.True((await db.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == openCaseId)).IsUrgent);
+            Assert.False(await db.CaseWorkflowEvents.AsNoTracking().AnyAsync(item => item.CaseId == openCaseId
+                && (item.OperationKey == "web-missing-intent" || item.OperationKey == "web-malformed-intent")));
+        }
         var urgentList = await GetHtmlAsync(readerClient, "/Cases?tab=not_ready&urgent=true");
         Assert.Contains(openCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(closedCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);

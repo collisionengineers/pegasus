@@ -186,6 +186,7 @@ function fixture() {
     var pinning = params.get('pins') === '1', chasing = params.get('chase') === '1';
     var urgency = params.get('urgency') === '1';
     window.urgent = params.get('urgent') === '1';
+    window.urgencyAvailable = true;
     function urgencyForm() {
         return '<form method="post" action="/case?handler=SetCaseUrgency" id="case-urgency-form">'
             + '<input type="hidden" name="isUrgent" value="' + !urgent + '">'
@@ -367,7 +368,8 @@ function fixture() {
                 + '<button type="submit" form="case-finish-editing-form" data-case-done>Done</button>' : '')
             + '<details class="menu" data-menu data-case-actions><summary>Actions</summary><div class="menu-body">'
             + '<form method="post" action="/case?handler=Hold"><button type="submit" data-hold>Place on Hold</button></form>'
-            + (urgency ? urgencyForm() : '')
+            + (urgency && urgencyAvailable ? urgencyForm() : '')
+            + (urgency ? '<button type="button" data-case-alerts-menu-item>Alerts</button>' : '')
             + (chasing ? '<button type="button" data-dialog-open="case-chase-dialog" data-record-chase>Record chase</button>' : '')
             + '</div></details></div>';
     }
@@ -551,6 +553,7 @@ function fixture() {
             // advances that image's preparation version and clears its place (SetInReport). The Case version
             // is not modelled here. The answer draws the whole grid.
             key = 'tag'; entry.tag = true;
+            if (urgency) { state.version++; state.lease = 'lease-' + state.version; }
             Object.keys(window.tagPlaces || {}).forEach(function (id) { state.images[id].order = tagPlaces[id]; });
             if (window.tagRemoves) {
                 var removed = state.images[tagRemoves];
@@ -1903,6 +1906,31 @@ try {
         assert.deepEqual(seen.clearReversed, { posts: [], busy: 0 });
         assert.deepEqual(seen.markUnchanged.posts, [{ value: 'true', version: '2', operationKey: 'urgent-2' }]);
         assert.deepEqual(seen.clearUnchanged.posts, [{ value: 'false', version: '2', operationKey: 'urgent-2' }]);
+        return seen;
+    });
+
+    await scenario('An image tag refreshes the lease-free urgency action (2597)', async seen => {
+        const tagged = async (setup) => {
+            await open('urgency=1&editing=1&section=files&images=report');
+            await evaluate(setup + "; press('#tag-image-occ1')");
+            await waitFor("at().version === '2'");
+            return evaluate("(function () { var form = document.querySelector('#case-urgency-form'); return form && {"
+                + " value: form.elements.namedItem('isUrgent').value, version: form.elements.namedItem('expectedVersion').value,"
+                + " key: form.elements.namedItem('operationKey').value }; })()");
+        };
+        seen.fresh = await tagged('');
+        await evaluate("press('[data-case-urgency]')");
+        await waitFor("trace.some(function (entry) { return entry.urgency; })");
+        seen.post = await evaluate("trace.filter(function (entry) { return entry.urgency; })[0].urgency");
+        seen.reverse = await tagged('urgent = true');
+        seen.removed = await tagged('urgencyAvailable = false');
+        seen.restored = await tagged("document.querySelector('#case-urgency-form').remove()");
+
+        assert.deepEqual(seen.fresh, { value: 'true', version: '2', key: 'urgent-2' });
+        assert.deepEqual(seen.post, { value: 'true', version: '2', operationKey: 'urgent-2' });
+        assert.deepEqual(seen.reverse, { value: 'false', version: '2', key: 'urgent-2' });
+        assert.equal(seen.removed, null);
+        assert.deepEqual(seen.restored, { value: 'true', version: '2', key: 'urgent-2' });
         return seen;
     });
 

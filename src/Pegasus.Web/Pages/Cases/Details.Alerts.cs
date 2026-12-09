@@ -71,15 +71,16 @@ public sealed partial class DetailsModel
     public Task<IActionResult> OnPostSetCaseUrgencyAsync(
         Guid id,
         string operationKey,
-        bool isUrgent,
+        bool? isUrgent,
         long? expectedVersion,
         CancellationToken cancellationToken) =>
         ExecuteRecordActAsync(
             id,
             "set_case_urgency",
             actor => setCaseUrgency.ExecuteAsync(
-                new(id, actor, RequireOperationKey(operationKey), isUrgent, expectedVersion ?? -1), cancellationToken),
-            isUrgent ? SetCaseUrgency.MarkedHistory : SetCaseUrgency.ClearedHistory,
+                new(id, actor, RequireOperationKey(operationKey),
+                    isUrgent ?? throw new ArgumentException("An urgency action is required."), expectedVersion ?? -1), cancellationToken),
+            isUrgent == true ? SetCaseUrgency.MarkedHistory : SetCaseUrgency.ClearedHistory,
             RedirectToDetails);
 
     public Task<IActionResult> OnPostRaiseCaseAlertAsync(

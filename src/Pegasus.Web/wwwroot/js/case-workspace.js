@@ -2171,6 +2171,25 @@
             var incoming = parsed.querySelector('[data-case-record]');
             if (!incoming) { throw new Error('The server did not return the Case.'); }
             carryAuthority(incoming, previousLease, previousVersion);
+            // Urgency takes no lease: redraw its own form from the response,
+            // including its intent, version and availability.
+            var currentUrgency = record.querySelector('#case-urgency-form');
+            var nextUrgency = incoming.querySelector('#case-urgency-form');
+            if (currentUrgency && nextUrgency) {
+                currentUrgency.replaceWith(nextUrgency);
+                bindMounted(nextUrgency);
+            } else if (currentUrgency) {
+                currentUrgency.remove();
+            } else if (nextUrgency) {
+                var alertAction = record.querySelector('[data-case-alerts-menu-item]');
+                var actionsMenu = record.querySelector('[data-case-actions] .menu-body');
+                if (alertAction) {
+                    alertAction.before(nextUrgency);
+                } else if (actionsMenu) {
+                    actionsMenu.appendChild(nextUrgency);
+                }
+                if (nextUrgency.isConnected) { bindMounted(nextUrgency); }
+            }
             ['[data-case-notices]', '[data-case-aside]'].forEach(function (selector) {
                 var current = document.querySelector(selector);
                 var next = parsed.querySelector(selector);

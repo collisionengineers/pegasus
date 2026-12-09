@@ -151,6 +151,11 @@ public sealed class CaseWorkspaceScriptContractTests
             refind,
             StringComparison.Ordinal);
         Assert.Contains("return next;", refind, StringComparison.Ordinal);
+        var documentAction = FunctionBody(script, "function submitDocumentAction(form, submitter) {", "    ");
+        Assert.Contains("var nextUrgency = incoming.querySelector('#case-urgency-form');", documentAction, StringComparison.Ordinal);
+        Assert.Contains("currentUrgency.replaceWith(nextUrgency);", documentAction, StringComparison.Ordinal);
+        Assert.Contains("currentUrgency.remove();", documentAction, StringComparison.Ordinal);
+        Assert.Contains("alertAction.before(nextUrgency);", documentAction, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -749,8 +749,10 @@ public sealed class WorkCentreWebTests
         var caseJobRow = Regex.Match(html, $"<tr id=\"wc-job-{caseJob.JobId:D}\".*?</tr>", RegexOptions.Singleline).Value;
         var otherJobRow = Regex.Match(html, $"<tr id=\"wc-job-{otherJob.JobId:D}\".*?</tr>", RegexOptions.Singleline).Value;
         Assert.Contains(">Urgent</span>", queryRow, StringComparison.Ordinal);
+        Assert.NotEmpty(otherRow);
         Assert.DoesNotContain(">Urgent</span>", otherRow, StringComparison.Ordinal);
         Assert.Contains(">Urgent</span>", caseJobRow, StringComparison.Ordinal);
+        Assert.NotEmpty(otherJobRow);
         Assert.DoesNotContain(">Urgent</span>", otherJobRow, StringComparison.Ordinal);
         Assert.Equal(1, marks.Calls);
         Assert.Equal([caseId], marks.LastCaseIds);
