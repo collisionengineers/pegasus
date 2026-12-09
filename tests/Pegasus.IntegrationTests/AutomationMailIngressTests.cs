@@ -125,6 +125,7 @@ public sealed class AutomationMailIngressTests
             await using (context)
             {
                 await TestMailboxId.EnsureApprovedAsync(context, "other-approved-mailbox", "other@example.invalid", NowUtc.AddDays(-1));
+                await context.SaveChangesAsync();
             }
             await scope.ServiceProvider.GetRequiredService<EfRetainedMailboxMessageStore>().RetainAsync(
                 new(
