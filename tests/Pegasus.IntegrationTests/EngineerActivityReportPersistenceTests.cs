@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Cases;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Infrastructure.Persistence;
 
@@ -249,13 +251,18 @@ public sealed class EngineerActivityReportPersistenceTests
         var estate = await SeedEstateAsync(database);
         var activeGenerationId = await estate.SeedReportAsync(31);
         var undoneGenerationId = await estate.SeedReportAsync(32);
-        var creditedEngineerId = Guid.NewGuid();
+        var creditedEngineerId = new Guid("ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF");
         var activeMarkId = Guid.NewGuid();
         var undoneMarkId = Guid.NewGuid();
+        Guid activeCaseId;
         await using (var context = await database.CreateContextAsync())
         {
             var generation = await context.Set<CaseReportGenerationEntity>()
                 .SingleAsync(item => item.Id == activeGenerationId);
+            activeCaseId = generation.CaseId;
+            generation.SnapshotJson = ReportGenerationSnapshotFixture.Json(
+                generation.CaseId,
+                "declared-report-send-readers");
             var undoneGeneration = await context.Set<CaseReportGenerationEntity>()
                 .SingleAsync(item => item.Id == undoneGenerationId);
             context.CaseDeclaredReportSends.AddRange(
@@ -289,14 +296,59 @@ public sealed class EngineerActivityReportPersistenceTests
         var all = await ReportSends.All(read).Where(item => item.SentAtUtc < To).ToArrayAsync();
         var allDeclaration = Assert.Single(all, item => item.SendId == activeMarkId);
         Assert.Equal(activeGenerationId, allDeclaration.GenerationId);
-        Assert.Equal(creditedEngineerId.ToString(), allDeclaration.ActorSubjectId);
+        Assert.Equal("abcdefab-cdef-4abc-8def-abcdefabcdef", allDeclaration.ActorSubjectId);
         Assert.DoesNotContain(all, item => item.SendId == undoneMarkId);
 
         var period = await ReportSends.InPeriodAsync(read, From, To, CancellationToken.None);
         var periodDeclaration = Assert.Single(period, item => item.SendId == activeMarkId);
         Assert.True(periodDeclaration.IsFirst);
         Assert.Equal(From.AddDays(5), periodDeclaration.SentAtUtc);
+        Assert.Equal(allDeclaration.ActorSubjectId, periodDeclaration.ActorSubjectId);
         Assert.DoesNotContain(period, item => item.SendId == undoneMarkId);
+
+        await using var readers = database.CreateAsyncScope();
+        var weekStart = From;
+        var dayStart = From.AddDays(4);
+        var workCentre = readers.ServiceProvider.GetRequiredService<IWorkCentreActivityQueries>();
+        var engineers = readers.ServiceProvider.GetRequiredService<IEngineerActivityQueries>();
+        var monthly = readers.ServiceProvider.GetRequiredService<IMonthlyReportActivityQueries>();
+        var principals = readers.ServiceProvider.GetRequiredService<IV1ActivityReportQueries>();
+        var outcomes = readers.ServiceProvider.GetRequiredService<IReportOutcomeQueries>();
+        var caseList = readers.ServiceProvider.GetRequiredService<ICaseListQueries>();
+        var caseListQuery = new CaseListQuery(
+            null,
+            null,
+            IncludeTriage: false,
+            CaseListFacts.Sends | CaseListFacts.SentFees,
+            new HashSet<string>(),
+            new HashSet<string>());
+
+        Assert.Equal(new WorkCentreActivityFigure(1, 1),
+            (await workCentre.GetAsync(dayStart, weekStart, CancellationToken.None)).ReportsSent);
+        Assert.Equal(1, Assert.Single(await engineers.GetAsync(From, To, creditedEngineerId, CancellationToken.None)).ReportsSent);
+        Assert.Equal(1, Assert.Single(await monthly.GetAsync(From, To, CancellationToken.None)).Sent);
+        Assert.Equal(1, Assert.Single(await principals.GetAsync(From, To, CancellationToken.None)).Sent);
+        Assert.Single(await outcomes.GetAsync(From, To, CancellationToken.None));
+        var activeCase = Assert.Single(await caseList.GetAsync(caseListQuery, CancellationToken.None),
+            item => item.CaseId == activeCaseId);
+        Assert.Equal(From.AddDays(5), activeCase.Primary.FirstSentAtUtc);
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            var declaration = await context.CaseDeclaredReportSends.SingleAsync(item => item.Id == activeMarkId);
+            declaration.UndoneAtUtc = From.AddDays(7);
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(new WorkCentreActivityFigure(0, 0),
+            (await workCentre.GetAsync(dayStart, weekStart, CancellationToken.None)).ReportsSent);
+        Assert.Empty(await engineers.GetAsync(From, To, creditedEngineerId, CancellationToken.None));
+        Assert.Empty(await monthly.GetAsync(From, To, CancellationToken.None));
+        Assert.Empty(await principals.GetAsync(From, To, CancellationToken.None));
+        Assert.Empty(await outcomes.GetAsync(From, To, CancellationToken.None));
+        var caseAfterUndo = Assert.Single(await caseList.GetAsync(caseListQuery, CancellationToken.None),
+            item => item.CaseId == activeCaseId);
+        Assert.Null(caseAfterUndo.Primary.FirstSentAtUtc);
     }
 
     /// <summary>

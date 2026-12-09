@@ -21,7 +21,6 @@ public sealed class TasksModel(
     ILinkReportEvidence linkReportEvidence,
     MarkReportSent markReportSent,
     IUnlinkReportEvidence unlinkReportEvidence,
-    ResolveCaseMailSender caseMailSenders,
     TimeProvider timeProvider,
     ICaseWorkflowQueries workflows,
     CaseEditLeases leases,
@@ -203,15 +202,13 @@ public sealed class TasksModel(
                 {
                     return "The exact retained report-Sent evidence was linked.";
                 }
-                if (parsedChannel == ReportSendChannel.WhatsApp)
+                if (result.Channel == ReportSendChannel.WhatsApp)
                 {
                     return "Report marked sent by WhatsApp.";
                 }
-                var sender = (await caseMailSenders.OptionsAsync(id, cancellationToken))
-                    .Mailboxes.SingleOrDefault(item => item.Id == mailboxId);
-                return sender is null ? "A From mailbox is required." : $"Report marked sent from {sender.Address}.";
+                return $"Report marked sent from {result.MailboxAddress}.";
             },
-            _ => CaseCommandRefused,
+            MarkReportSentFailure,
             DetailsModel.ViewRouteOf(view) is { } primaryView
                 ? caseId => RedirectToPrimaryReport(caseId, primaryView)
                 : null);
@@ -219,6 +216,23 @@ public sealed class TasksModel(
     /// <summary>The primary view's Report section, where Mark report sent posted from it is read back.</summary>
     private RedirectToPageResult RedirectToPrimaryReport(Guid id, string view) =>
         RedirectToPage("/Cases/Details", new { id, section = "report", view });
+
+    private static string MarkReportSentFailure(Exception exception)
+    {
+        var message = exception.Message.Split(Environment.NewLine, StringSplitOptions.None)[0];
+        return message switch
+        {
+            "Mark report sent is available only With Engineer."
+                or "Report preparation requires an assigned Engineer."
+                or "Generate and confirm the report before marking it sent."
+                or "Choose E-mail or WhatsApp."
+                or "A From mailbox is required."
+                or "Choose the detected e-mail."
+                or "That e-mail is no longer available for this report."
+                or "This report is already marked sent." => message,
+            _ => CaseCommandRefused
+        };
+    }
 
     public Task<IActionResult> OnPostUnlinkReportEvidenceAsync(
         Guid id,
@@ -228,6 +242,7 @@ public sealed class TasksModel(
         string operationKey,
         string reason,
         string? editLeaseToken,
+        string? view,
         CancellationToken cancellationToken) =>
         ExecuteCaseCommandUnderLeaseAsync(
             id,

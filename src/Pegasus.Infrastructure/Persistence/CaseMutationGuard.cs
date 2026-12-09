@@ -59,15 +59,27 @@ internal sealed class CaseMutationGuard
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var workflow = await context.CaseWorkflows
+        var workflowRow = await context.CaseWorkflows
             .Include(item => item.Case).ThenInclude(item => item.Principal)
-            .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
-        if (workflow is not null)
+            .Where(item => item.CaseId == caseId)
+            .Select(item => new
+            {
+                Workflow = item,
+                HasActiveDeclaration = context.CaseDeclaredReportSends.Any(declaration =>
+                    declaration.UndoneAtUtc == null
+                    && declaration.WorkId == (context.CaseWorks
+                        .Where(work => work.CaseId == caseId && work.Kind == CaseWorkKinds.Audit)
+                        .Select(work => (Guid?)work.Id)
+                        .SingleOrDefault() ?? caseId))
+            })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (workflowRow is not null)
         {
-            var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
-            var hasActiveDeclaration = await context.CaseDeclaredReportSends.AsNoTracking()
-                .AnyAsync(item => item.WorkId == currentWorkId && item.UndoneAtUtc == null, cancellationToken);
-            return new(workflow.Case, workflow, null, hasActiveDeclaration);
+            return new(
+                workflowRow.Workflow.Case,
+                workflowRow.Workflow,
+                null,
+                workflowRow.HasActiveDeclaration);
         }
 
         var triage = await context.Triage

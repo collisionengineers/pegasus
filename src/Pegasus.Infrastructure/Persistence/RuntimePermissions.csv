@@ -756,7 +756,6 @@ pegasus_worker_runtime_role,G,SELECT,ApprovedSentPollStates
 pegasus_worker_runtime_role,G,SELECT,CaseAssessmentFields
 pegasus_worker_runtime_role,G,SELECT,CaseDataFields
 pegasus_worker_runtime_role,G,SELECT,CaseDeclaredReportSends
-pegasus_worker_runtime_role,G,UPDATE,CaseDeclaredReportSends
 pegasus_worker_runtime_role,G,SELECT,CaseDataSnapshots
 pegasus_worker_runtime_role,G,SELECT,CaseDocuments
 pegasus_worker_runtime_role,G,SELECT,CaseDueChasers

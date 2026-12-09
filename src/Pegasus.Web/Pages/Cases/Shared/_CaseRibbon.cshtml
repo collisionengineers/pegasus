@@ -30,9 +30,8 @@
     var mayAct = !Model.ColleagueIsEditing;
     var mayActOnCaseData = mayAct;
     var canAssignEngineer = Model.CanAssignEngineer;
-    var reportWork = Model.Works?.Select(Model.IsPrimaryView ? CaseWorkSelector.Primary : CaseWorkSelector.Current);
-    var reportWorkAlreadySent = reportWork?.ReportSentEvidence is not null
-        || reportWork?.DeclaredReportSent is not null;
+    var reportWorkAlreadySent = Model.ShownReportSentEvidence is not null
+        || Model.ShownDeclaredReportSent is not null;
     var canConfirmReportSent = mayAct
         && state == CaseLifecycleState.ReportPreparation
         && workflow.AssignedEngineerId is not null
@@ -61,8 +60,8 @@
     // open task (operator, 6 October 2026).
     var openTasksCondition = Model.OpenTasksCondition;
     var canUnlinkEvidence = mayActOnCaseData
-        && (reportWork?.DeclaredReportSent is not null
-            || (Model.Works?.Current.Id == reportWork?.Id && workflow.ReportSentEvidence is not null))
+        && (Model.ShownDeclaredReportSent is not null
+            || (!Model.IsPrimaryView && Model.ShownReportSentEvidence is not null))
         && state == CaseLifecycleState.ReportPreparation;
     // Send chaser is offered on any open Case (operator, 5 October 2026). It
     // opens its composer in the e-mail dialogue, so it needs no lease.
@@ -389,7 +388,7 @@
                 {
                     <button type="button" class="btn" data-dialog-open="case-unlink-evidence-dialog">
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-unlink")" /></svg>
-                        <span>@(reportWork?.DeclaredReportSent is null
+                        <span>@(Model.ShownDeclaredReportSent is null
                             ? Frame.UnlinkReportEvidence
                             : CaseWorkspaceLabels.ReportDelivery.RemoveReportSentMark)</span>
                     </button>

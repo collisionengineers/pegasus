@@ -732,7 +732,7 @@ public sealed class EfCaseQueryStore(
                     on generationId equals generation.Id
                 where generation.CaseId == caseId
                     && generation.WorkId == workId
-                    && evidence.CaseId == null
+                    && (evidence.CaseId == null || evidence.CaseId == caseId)
                     && evidence.DiscoveredByKind == nameof(ActorKind.SystemWorker)
                     && evidence.MailboxIdentity == mailbox.Address
                     && operation.Purpose == StaffMailPurpose.CaseReport

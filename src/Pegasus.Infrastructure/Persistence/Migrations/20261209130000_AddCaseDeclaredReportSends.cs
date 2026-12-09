@@ -88,7 +88,6 @@ public partial class AddCaseDeclaredReportSends : Migration
             GRANT SELECT, INSERT, UPDATE ON OBJECT::[dbo].[CaseDeclaredReportSends] TO [pegasus_web_runtime_role];
             DENY DELETE ON OBJECT::[dbo].[CaseDeclaredReportSends] TO [pegasus_web_runtime_role];
             GRANT SELECT ON OBJECT::[dbo].[CaseDeclaredReportSends] TO [pegasus_worker_runtime_role];
-            GRANT UPDATE ON OBJECT::[dbo].[CaseDeclaredReportSends] TO [pegasus_worker_runtime_role];
             DENY DELETE ON OBJECT::[dbo].[CaseDeclaredReportSends] TO [pegasus_worker_runtime_role];
             """);
     }

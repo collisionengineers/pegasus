@@ -565,7 +565,9 @@ public sealed record MarkReportSentRequest(
 public sealed record MarkReportSentResult(
     CaseWorkflowRecord Workflow,
     Guid DeclarationId,
-    IReadOnlyList<CaseTaskRecord> TasksCreated);
+    IReadOnlyList<CaseTaskRecord> TasksCreated,
+    ReportSendChannel Channel,
+    string? MailboxAddress);
 
 /// <summary>
 /// System-worker request to associate retained exact approved-mailbox Sent evidence when
@@ -652,7 +654,8 @@ public sealed record UnlinkReportEvidenceRequest(
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     Guid? DeclarationId = null,
-    [property: System.Text.Json.Serialization.JsonIgnore]
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     CaseWorkSelector Work = CaseWorkSelector.Current)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
@@ -876,6 +879,10 @@ public interface ICaseWorkflowStore : ICaseWorkflowQueries, ILeaseCaseForEdit
         MarkReportSentRequest request,
         CancellationToken cancellationToken);
 
+    Task<MarkReportSentResult?> FindMarkReportSentReplayAsync(
+        MarkReportSentRequest request,
+        CancellationToken cancellationToken);
+
     Task<CaseWorkflowRecord> UnlinkReportEvidenceAsync(
         UnlinkReportEvidenceRequest request,
         CancellationToken cancellationToken);
@@ -951,13 +958,11 @@ public interface ILinkReportEvidence
 public sealed class MarkReportSent(
     ICaseWorkflowStore store,
     IReportRecipientSuggestionQueries dispatchFacts,
-    ResolveCaseMailSender senders,
     TimeProvider timeProvider)
 {
     private readonly ICaseWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IReportRecipientSuggestionQueries _dispatchFacts =
         dispatchFacts ?? throw new ArgumentNullException(nameof(dispatchFacts));
-    private readonly ResolveCaseMailSender _senders = senders ?? throw new ArgumentNullException(nameof(senders));
     private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
     public async Task<MarkReportSentResult> ExecuteAsync(
@@ -988,11 +993,11 @@ public sealed class MarkReportSent(
             throw new ArgumentException("A detected e-mail identity must be stable.", nameof(request));
         }
 
-        if (request.Channel == ReportSendChannel.Email
-            && (await _senders.OptionsAsync(request.CaseId, cancellationToken)
-                    .ConfigureAwait(false)).Sender(request.MailboxId) is null)
+        var replay = await _store.FindMarkReportSentReplayAsync(request, cancellationToken)
+            .ConfigureAwait(false);
+        if (replay is not null)
         {
-            throw new InvalidOperationException("A From mailbox is required.");
+            return replay;
         }
 
         var facts = await _dispatchFacts.GetAsync(request.CaseId, request.Work, cancellationToken)

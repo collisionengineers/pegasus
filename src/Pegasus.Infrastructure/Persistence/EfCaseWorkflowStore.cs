@@ -1067,11 +1067,12 @@ public sealed partial class EfCaseWorkflowStore(
                     throw new InvalidOperationException("Report preparation requires an assigned Engineer.");
                 }
 
-                workId = await CaseWorkScope.ResolveIdAsync(context, request.CaseId, request.Work, cancellationToken);
-                await RequireMarkGenerationAsync(context, request.CaseId, workId, request.GenerationId, cancellationToken);
+                var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, request.CaseId, cancellationToken);
                 var work = request.Work == CaseWorkSelector.Primary
-                    ? await PastWorkAsync(context, request.CaseId, workId, cancellationToken)
+                    ? await PastWorkAsync(context, request.CaseId, currentWorkId, cancellationToken)
                     : null;
+                workId = work?.Id ?? currentWorkId;
+                await RequireMarkGenerationAsync(context, request.CaseId, workId, request.GenerationId, cancellationToken);
                 if (await context.Set<CaseDeclaredReportSendEntity>().AnyAsync(
                         item => item.WorkId == workId && item.UndoneAtUtc == null,
                         cancellationToken)
@@ -1082,7 +1083,12 @@ public sealed partial class EfCaseWorkflowStore(
 
                 var mailbox = request.Channel == ReportSendChannel.Email
                     ? await context.Set<ApprovedMailboxEntity>().SingleOrDefaultAsync(
-                        item => item.Id == request.MailboxId && item.AllowOutgoing,
+                        item => item.Id == request.MailboxId
+                            && item.AllowOutgoing
+                            && item.ActivatedAtUtc != null
+                            && item.MailboxGeneration > 0
+                            && item.MailboxIdentity != null
+                            && item.SentFolderIdentity != null,
                         cancellationToken)
                     : null;
                 if (request.Channel == ReportSendChannel.Email
@@ -1175,22 +1181,81 @@ public sealed partial class EfCaseWorkflowStore(
                     afterJson ?? throw new InvalidDataException("The report-sent event has no state snapshot.")),
                 WorkId = workId,
                 DeclarationId = evidenceLinked ? (Guid?)null : declarationId,
-                EvidenceId = linkedEvidenceId
+                EvidenceId = linkedEvidenceId,
+                Channel = request.Channel,
+                MailboxAddress = markedMailboxAddress
             }));
 
         if (workId == Guid.Empty)
         {
             await using var read = await contextFactory.CreateDbContextAsync(cancellationToken);
-            var hasDeclaration = await read.Set<CaseDeclaredReportSendEntity>().AnyAsync(
+            var declaration = await read.Set<CaseDeclaredReportSendEntity>().AsNoTracking().SingleOrDefaultAsync(
                 item => item.Id == declarationId,
                 cancellationToken);
-            if (!hasDeclaration)
+            if (declaration is null)
             {
                 declarationId = Guid.Empty;
             }
+            else
+            {
+                markedMailboxAddress = declaration.MailboxAddress;
+            }
         }
-        return new(result, evidenceLinked || request.EvidenceId is not null ? Guid.Empty : declarationId, tasksCreated);
+        return new(
+            result,
+            evidenceLinked || request.EvidenceId is not null ? Guid.Empty : declarationId,
+            tasksCreated,
+            request.Channel,
+            markedMailboxAddress);
     }
+
+    public async Task<MarkReportSentResult?> FindMarkReportSentReplayAsync(
+        MarkReportSentRequest request,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var operationKey = request.OperationKey.Trim();
+        var expectedHash = Hash(
+            $"{request.GetType().FullName}|{JsonSerializer.Serialize(request, request.GetType())}|");
+        if (await context.CaseEditLeaseOperations.AsNoTracking().AnyAsync(
+                item => item.CaseId == request.CaseId && item.OperationKey == operationKey,
+                cancellationToken))
+        {
+            throw new CaseOperationConflictException(request.CaseId, operationKey);
+        }
+
+        var replay = await context.CaseWorkflowEvents.AsNoTracking().SingleOrDefaultAsync(
+            item => item.CaseId == request.CaseId && item.OperationKey == operationKey,
+            cancellationToken);
+        if (replay is null)
+        {
+            return null;
+        }
+        if (!HashesMatch(replay.RequestHash, expectedHash))
+        {
+            throw new CaseOperationConflictException(request.CaseId, operationKey);
+        }
+
+        var outcome = JsonSerializer.Deserialize<ReportMarkHistoryOutcome>(
+            replay.AfterJson ?? throw new InvalidDataException("The report-sent event has no state snapshot."))
+            ?? throw new InvalidDataException("The report-sent event has no outcome.");
+        var workflow = await WorkflowQuery(context, tracking: false)
+            .SingleAsync(item => item.CaseId == request.CaseId, cancellationToken);
+        return new(
+            Map(workflow),
+            outcome.DeclarationId ?? Guid.Empty,
+            [],
+            outcome.Channel ?? request.Channel,
+            outcome.MailboxAddress);
+    }
+
+    private sealed record ReportMarkHistoryOutcome(
+        JsonElement Workflow,
+        Guid WorkId,
+        Guid? DeclarationId,
+        Guid? EvidenceId,
+        ReportSendChannel? Channel,
+        string? MailboxAddress);
 
     private static async Task RequireMarkGenerationAsync(
         PegasusDbContext context,
@@ -1238,7 +1303,7 @@ public sealed partial class EfCaseWorkflowStore(
              on generationId equals generation.Id
          where generation.CaseId == caseId
              && generation.WorkId == workId
-             && evidence.CaseId == null
+             && (evidence.CaseId == null || evidence.CaseId == caseId)
              && evidence.MailboxIdentity == mailbox.Address
              && operation.Purpose == StaffMailPurpose.CaseReport
              && operation.State == StaffMailState.Sent
@@ -1476,11 +1541,14 @@ public sealed partial class EfCaseWorkflowStore(
 
     public Task<CaseWorkflowRecord> UnlinkReportEvidenceAsync(
         UnlinkReportEvidenceRequest request,
-        CancellationToken cancellationToken) =>
-        MutateAsync(request,
+        CancellationToken cancellationToken)
+    {
+        var unlinkedWorkId = Guid.Empty;
+        return MutateAsync(request,
             request.DeclarationId is null ? "report_evidence_unlinked" : "report_sent_mark_removed",
             async (context, workflow, now) =>
         {
+            unlinkedWorkId = Guid.Empty;
             Guid workId;
             if (request.DeclarationId is { } declarationId)
             {
@@ -1496,6 +1564,7 @@ public sealed partial class EfCaseWorkflowStore(
                     throw new InvalidOperationException("This report has no active mark to remove.");
                 }
                 workId = declaration.WorkId;
+                unlinkedWorkId = workId;
                 declaration.UndoneAtUtc = now;
             }
             else
@@ -1524,6 +1593,7 @@ public sealed partial class EfCaseWorkflowStore(
                 workflow.ReportSentEvidenceId = null;
                 workflow.ReportSentEvidence = null;
                 workId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
+                unlinkedWorkId = workId;
             }
             var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
                 .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken);
@@ -1547,7 +1617,18 @@ public sealed partial class EfCaseWorkflowStore(
         {
             CaseMutationGuard.RequireNotArchived(workflow);
             CaseLifecycleRules.RequireCanUnlinkReportEvidence(StateOf(workflow));
-        });
+        },
+        eventAfterJsonSelector: (_, afterJson) => request.DeclarationId is { } declarationId
+            ? JsonSerializer.Serialize(new
+            {
+                Workflow = JsonSerializer.Deserialize<JsonElement>(
+                    afterJson ?? throw new InvalidDataException("The report-sent removal has no state snapshot.")),
+                WorkId = unlinkedWorkId,
+                DeclarationId = declarationId,
+                EvidenceId = (Guid?)null
+            })
+            : afterJson);
+    }
 
     public Task<CaseWorkflowRecord> CloseAsync(
         CloseCaseRequest request,
@@ -2218,6 +2299,17 @@ public sealed partial class EfCaseWorkflowStore(
                 targets.Add(secondWork);
             }
         }
+        if (await WasDiscoveredDuringRetiredMarkAsync(
+                context,
+                workflow.CaseId,
+                request.EvidenceId,
+                request.GenerationId,
+                request.SecondGenerationId,
+                cancellationToken))
+        {
+            return AutoLinkNotLinked("report_mark_replacement_requires_staff");
+        }
+
         var linkable = new List<(CaseWorkEntity? Work, CaseReportSentEvidenceEntity Evidence)>();
         string? notLinkedReason = null;
         foreach (var target in targets)
@@ -2247,20 +2339,9 @@ public sealed partial class EfCaseWorkflowStore(
 
         var beforeJson = JsonSerializer.Serialize(HistoryValue(workflow));
         var beforeVersion = workflow.Version;
-        var replacementBound = false;
-        var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, workflow.CaseId, cancellationToken);
         foreach (var (target, evidence) in linkable)
         {
             ApplyReportEvidenceLink(workflow, target, evidence, request.Actor, now);
-            var workId = target?.Id ?? currentWorkId;
-            var generationId = await GenerationForWorkRequestAsync(
-                context, workflow.CaseId, workId,
-                request.GenerationId, request.SecondGenerationId, cancellationToken);
-            if (generationId is { } matchingGeneration)
-            {
-                replacementBound |= await BindReplacementDeclarationAsync(
-                    context, workId, matchingGeneration, evidence, cancellationToken);
-            }
         }
         CaseMutationGuard.Advance(workflow);
         var afterJson = JsonSerializer.Serialize(HistoryValue(workflow));
@@ -2279,19 +2360,17 @@ public sealed partial class EfCaseWorkflowStore(
             afterJson);
         // Report sent creates the after-send tasks the send recorded. The Worker holds no
         // lease, and the tasks are a consequence of the Sent item this transaction records.
-        IReadOnlyList<CaseTaskRecord> tasksCreated = replacementBound
-            ? []
-            : await ReportSentAfterSendTasks.AddAsync(
-                context,
-                workflow,
-                request.SendOperationId is { } sendOperationId
-                    ? await ReportSentAfterSendTasks.SendAsync(context, workflow.CaseId, sendOperationId, cancellationToken)
-                    : null,
-                request.EvidenceId,
-                operationKey,
-                request.Actor,
-                now,
-                cancellationToken);
+        IReadOnlyList<CaseTaskRecord> tasksCreated = await ReportSentAfterSendTasks.AddAsync(
+            context,
+            workflow,
+            request.SendOperationId is { } sendOperationId
+                ? await ReportSentAfterSendTasks.SendAsync(context, workflow.CaseId, sendOperationId, cancellationToken)
+                : null,
+            request.EvidenceId,
+            operationKey,
+            request.Actor,
+            now,
+            cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         var committed = linkable.Any(link => link.Work is null)
@@ -2338,27 +2417,6 @@ public sealed partial class EfCaseWorkflowStore(
             cancellationToken);
     }
 
-    private static async Task<Guid?> GenerationForWorkRequestAsync(
-        PegasusDbContext context,
-        Guid caseId,
-        Guid workId,
-        Guid? firstGenerationId,
-        Guid? secondGenerationId,
-        CancellationToken cancellationToken)
-    {
-        foreach (var generationId in new[] { firstGenerationId, secondGenerationId }.OfType<Guid>())
-        {
-            if (await context.Set<CaseReportGenerationEntity>().AsNoTracking().AnyAsync(
-                    item => item.Id == generationId && item.CaseId == caseId && item.WorkId == workId,
-                    cancellationToken))
-            {
-                return generationId;
-            }
-        }
-
-        return null;
-    }
-
     private static async Task<bool> BindReplacementDeclarationAsync(
         PegasusDbContext context,
         Guid workId,
@@ -2370,7 +2428,7 @@ public sealed partial class EfCaseWorkflowStore(
             item => item.WorkId == workId
                 && item.GenerationId == generationId
                 && item.UndoneAtUtc != null
-                && item.ReplacementEvidenceId == null
+                && (item.ReplacementEvidenceId == null || item.ReplacementEvidenceId == evidence.Id)
                 && item.MarkedAtUtc <= evidence.DiscoveredAtUtc
                 && evidence.DiscoveredAtUtc < item.UndoneAtUtc,
             cancellationToken);
@@ -2379,8 +2437,41 @@ public sealed partial class EfCaseWorkflowStore(
             return false;
         }
 
-        declaration.ReplacementEvidenceId = evidence.Id;
+        if (declaration.ReplacementEvidenceId is null)
+        {
+            declaration.ReplacementEvidenceId = evidence.Id;
+        }
         return true;
+    }
+
+    private static Task<bool> WasDiscoveredDuringRetiredMarkAsync(
+        PegasusDbContext context,
+        Guid caseId,
+        Guid evidenceId,
+        Guid? firstGenerationId,
+        Guid? secondGenerationId,
+        CancellationToken cancellationToken)
+    {
+        var generationIds = new[] { firstGenerationId, secondGenerationId }.OfType<Guid>().Distinct().ToArray();
+        if (generationIds.Length == 0)
+        {
+            return Task.FromResult(false);
+        }
+
+        return (
+            from evidence in context.CaseReportSentEvidence.AsNoTracking()
+            from declaration in context.CaseDeclaredReportSends.AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on new { declaration.GenerationId, declaration.WorkId }
+                equals new { GenerationId = generation.Id, generation.WorkId }
+            where evidence.Id == evidenceId
+                && generation.CaseId == caseId
+                && generationIds.Contains(generation.Id)
+                && declaration.UndoneAtUtc != null
+                && declaration.MarkedAtUtc <= evidence.DiscoveredAtUtc
+                && evidence.DiscoveredAtUtc < declaration.UndoneAtUtc
+            select declaration.Id)
+            .AnyAsync(cancellationToken);
     }
 
     /// <summary>
@@ -2453,7 +2544,7 @@ public sealed partial class EfCaseWorkflowStore(
                 "case_already_has_report_evidence",
                 "The case already has current report-Sent evidence.");
         }
-        if (evidence.CaseId is not null)
+        if (evidence.CaseId is { } existingCaseId && existingCaseId != workflow.CaseId)
         {
             return new(
                 null,

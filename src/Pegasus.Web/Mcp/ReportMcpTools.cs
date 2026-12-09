@@ -6,6 +6,7 @@ using ModelContextProtocol.Server;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using DetailsModel = Pegasus.Web.Pages.Cases.DetailsModel;
@@ -59,6 +60,15 @@ internal sealed record DeclaredReportSendToolItem(
     DateTimeOffset MarkedAtUtc,
     string? MailboxAddress);
 
+internal sealed record ReportSendingMailboxToolItem(Guid MailboxId, string Address);
+
+internal sealed record MatchingReportSentEvidenceToolItem(
+    Guid EvidenceId,
+    Guid MailboxId,
+    string MailboxAddress,
+    string InternetMessageIdentity,
+    DateTimeOffset SentAtUtc);
+
 internal sealed record ReportListToolResult(
     Guid CaseId,
     string Work,
@@ -68,6 +78,8 @@ internal sealed record ReportListToolResult(
     ReportApprovalToolItem? Approval,
     ReportSentEvidenceToolItem? SentEvidence,
     IReadOnlyList<ReportSentEvidenceToolItem> AvailableSentEvidence,
+    IReadOnlyList<ReportSendingMailboxToolItem> SendingMailboxes,
+    IReadOnlyList<MatchingReportSentEvidenceToolItem> MatchingReportSentEvidence,
     DeclaredReportSendToolItem? DeclaredSend,
     string CorrelationId);
 
@@ -117,6 +129,7 @@ internal sealed class ReportMcpTools(
     IUnlinkReportEvidence unlinkEvidence,
     IGetCaseHeader getCaseHeader,
     IAvailableReportSentEvidenceQueries availableEvidence,
+    ResolveCaseMailSender caseMailSenders,
     CaseReportActs reportActs,
     ICaseWorkflowQueries workflowQueries,
     AutomationMcpAuditor auditor,
@@ -126,7 +139,7 @@ internal sealed class ReportMcpTools(
     internal const string WorkDescription =
         "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection + Audit Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
 
-    private const string UnlinkScopeDescription = "unlink_sent_evidence links evidence on the current work; declarationId may name an active mark from the selected work.";
+    private const string UnlinkScopeDescription = "unlink_sent_evidence removes linked evidence from the current work; declarationId may name an active mark from the selected work.";
 
     private static readonly string[] Actions =
     [
@@ -142,7 +155,7 @@ internal sealed class ReportMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, its active report-sent mark (channel and time), and the retained Sent evidence available to link.")]
+    [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, its active report-sent mark (channel and time), retained Sent evidence available to link, sending mailboxes and all matching detected e-mails for the current confirmed report generation.")]
     public async Task<ReportListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(WorkDescription)] string? work = null,
@@ -161,6 +174,32 @@ internal sealed class ReportMcpTools(
                 var generations = await reportGenerations.ListAsync(context.Actor, caseId, selector, cancellationToken);
                 var current = generations.FirstOrDefault(generation => generation.SupersededById is null);
                 var available = await availableEvidence.ListAsync(cancellationToken);
+                var markableGeneration = current is { State: CaseReportGenerationState.Confirmed, IsInitial: false }
+                    ? current
+                    : null;
+                var senders = markableGeneration is null
+                    ? CaseMailSenderOptions.None
+                    : await caseMailSenders.OptionsAsync(caseId, cancellationToken);
+                IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> matching = markableGeneration is null
+                    ? []
+                    : await availableEvidence.ListMatchingReportAsync(
+                        caseId, selector, markableGeneration.Id, cancellationToken);
+                var matchingToolItems = matching
+                    .Select(evidence =>
+                    {
+                        var mailbox = senders.Mailboxes.SingleOrDefault(item =>
+                            string.Equals(item.Address, evidence.MailboxIdentity, StringComparison.OrdinalIgnoreCase));
+                        return mailbox is null
+                            ? null
+                            : new MatchingReportSentEvidenceToolItem(
+                                evidence.EvidenceId,
+                                mailbox.Id,
+                                mailbox.Address,
+                                evidence.InternetMessageIdentity,
+                                evidence.SentAtUtc);
+                    })
+                    .OfType<MatchingReportSentEvidenceToolItem>()
+                    .ToArray();
                 return new ReportListToolResult(
                     caseId,
                     workName,
@@ -190,6 +229,8 @@ internal sealed class ReportMcpTools(
                             evidence.SentAtUtc,
                             null))
                         .ToArray(),
+                    [.. senders.Mailboxes.Select(mailbox => new ReportSendingMailboxToolItem(mailbox.Id, mailbox.Address))],
+                    matchingToolItems,
                     WorkDeclaredSend(header, selector) is { } declared
                         ? new DeclaredReportSendToolItem(
                             declared.Id,

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -209,6 +210,12 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             .GetAsync(harness.CaseId, CaseWorkSelector.Current, default);
         Assert.Equal(1, sentHistory.SentCount);
         Assert.Equal(harness.TimeProvider.GetUtcNow(), sentHistory.LastSentAtUtc);
+        var activityQueries = new EfWorkCentreActivityQueries(harness.Factory);
+        var markedActivity = await activityQueries.GetAsync(
+            harness.TimeProvider.GetUtcNow().AddDays(-1),
+            harness.TimeProvider.GetUtcNow().AddDays(-7),
+            default);
+        Assert.Equal(new WorkCentreActivityFigure(1, 1), markedActivity.ReportsSent);
         var task = Assert.Single(marked.TasksCreated);
         Assert.Equal("Confirm the repair appointment", task.Description);
         await using (var taskContext = await harness.Factory.CreateDbContextAsync())
@@ -248,9 +255,17 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var removalEvent = await context.CaseWorkflowEvents.SingleAsync(item => item.OperationKey == "remove-declared-send");
         Assert.Equal("report_sent_mark_removed", removalEvent.EventType);
         Assert.Equal("The mark was recorded in error.", removalEvent.Reason);
+        using var removalOutcome = JsonDocument.Parse(removalEvent.AfterJson!);
+        Assert.Equal(marked.DeclarationId, removalOutcome.RootElement.GetProperty("DeclarationId").GetGuid());
+        Assert.Equal(harness.CaseId, removalOutcome.RootElement.GetProperty("WorkId").GetGuid());
         Assert.Equal(CaseReportSendHistory.None,
             await new EfCaseReportSendHistoryQueries(harness.Factory)
                 .GetAsync(harness.CaseId, CaseWorkSelector.Current, default));
+        var removedActivity = await activityQueries.GetAsync(
+            harness.TimeProvider.GetUtcNow().AddDays(-1),
+            harness.TimeProvider.GetUtcNow().AddDays(-7),
+            default);
+        Assert.Equal(new WorkCentreActivityFigure(0, 0), removedActivity.ReportsSent);
     }
 
     [Fact]
@@ -298,6 +313,57 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             .GetAsync(harness.CaseId, CaseWorkSelector.Current, default);
         Assert.Equal(1, sendHistory.SentCount);
         Assert.Equal(markedAtUtc, sendHistory.LastSentAtUtc);
+    }
+
+    [Fact]
+    public async Task MarkReplayUsesItsCommittedMailboxAfterTheMailboxIsDeactivated()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, actor, "start-mark-mailbox-replay", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-start-mark-mailbox-replay"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        Guid mailboxId;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            mailboxId = await context.Set<ApprovedMailboxEntity>()
+                .Where(item => item.MailboxIdentity == WorkflowHarness.ApprovedMailboxIdentity && item.AllowOutgoing)
+                .Select(item => item.Id)
+                .SingleAsync();
+        }
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, started.Version, actor, "claim-mark-mailbox-replay"), default);
+        var request = new MarkReportSentRequest(
+            harness.CaseId,
+            started.Version,
+            actor,
+            "mark-mailbox-replay",
+            string.Empty,
+            lease.Token,
+            CaseWorkSelector.Current,
+            generationId,
+            ReportSendChannel.Email,
+            mailboxId);
+        var facts = new CountingReportDispatchFacts();
+        var useCase = new MarkReportSent(harness.Store, facts, harness.TimeProvider);
+        var marked = await useCase.ExecuteAsync(request, default);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var mailbox = await context.Set<ApprovedMailboxEntity>().SingleAsync(item => item.Id == mailboxId);
+            mailbox.AllowOutgoing = false;
+            await context.SaveChangesAsync();
+        }
+
+        var replay = await useCase.ExecuteAsync(request, default);
+
+        Assert.Equal(marked.DeclarationId, replay.DeclarationId);
+        Assert.Equal(marked.Channel, replay.Channel);
+        Assert.Equal(marked.MailboxAddress, replay.MailboxAddress);
+        Assert.Equal(1, facts.Reads);
     }
 
     [Fact]
@@ -439,7 +505,224 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
-    public async Task WorkerLinkBindsOnlyTheRetiredMarkActiveAtOriginalDiscovery()
+    public async Task PrimaryEvidenceMarkLeavesAnUnsentUrgentAuditUntouched()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var started = await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, actor, "start-primary-urgent-audit", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, actor, "claim-primary-urgent-audit"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var now = harness.TimeProvider.GetUtcNow();
+        var generationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        var primaryEvidence = await RetainReportEvidenceAsync(
+            harness,
+            "primary-mark-with-urgent-audit",
+            now.AddMinutes(-1),
+            now.AddSeconds(-30));
+        Guid mailboxId;
+        var auditWorkId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            mailboxId = await context.Set<ApprovedMailboxEntity>()
+                .Where(item => item.MailboxIdentity == WorkflowHarness.ApprovedMailboxIdentity && item.AllowOutgoing)
+                .Select(item => item.Id)
+                .SingleAsync();
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.IsUrgent = true;
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = auditWorkId,
+                CaseId = harness.CaseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = now.AddMinutes(-1)
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, started.Version, actor, "claim-primary-urgent-audit"), default);
+        var marked = await harness.Store.MarkReportSentAsync(
+            new MarkReportSentRequest(
+                harness.CaseId,
+                started.Version,
+                actor,
+                "mark-primary-urgent-audit",
+                string.Empty,
+                lease.Token,
+                CaseWorkSelector.Primary,
+                generationId,
+                ReportSendChannel.Email,
+                mailboxId,
+                primaryEvidence.EvidenceId),
+            default);
+
+        Assert.Equal(CaseLifecycleState.ReportPreparation, marked.Workflow.State);
+        Assert.True(marked.Workflow.IsUrgent);
+        Assert.Null(marked.Workflow.ReportSentEvidence);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        var primaryWork = await after.CaseWorks.SingleAsync(item => item.Id == harness.CaseId);
+        Assert.Equal(primaryEvidence.EvidenceId, primaryWork.ReportSentEvidenceId);
+        var auditWork = await after.CaseWorks.SingleAsync(item => item.Id == auditWorkId);
+        Assert.Null(auditWork.ReportSentEvidenceId);
+        Assert.Empty(await after.CaseDeclaredReportSends.ToListAsync());
+    }
+
+    [Fact]
+    public async Task PairedEvidenceWaitsForStaffWhenItsAuditMarkBlocksWorkerAndRemainsSelectableForTheInspection()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, staff, "start-paired-mark-evidence", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, staff, "claim-start-paired-mark-evidence"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var now = harness.TimeProvider.GetUtcNow();
+        var primaryGenerationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId);
+        var auditWorkId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            context.CaseWorks.Add(new CaseWorkEntity
+            {
+                Id = auditWorkId,
+                CaseId = harness.CaseId,
+                Kind = CaseWorkKinds.Audit,
+                CreatedAtUtc = now.AddMinutes(-1)
+            });
+            await context.SaveChangesAsync();
+        }
+        var auditGenerationId = await SeedConfirmedReportGenerationAsync(harness, harness.CaseId, auditWorkId);
+        var sender = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        const string suffix = "paired-mark-evidence";
+        const string immutableItemIdentity = "immutable-item-paired-mark-evidence";
+        var evidence = await RetainReportEvidenceAsync(
+            harness, suffix, now.AddMinutes(-1), now.AddSeconds(-30));
+        Guid mailboxId;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            mailboxId = await context.Set<ApprovedMailboxEntity>()
+                .Where(item => item.MailboxIdentity == WorkflowHarness.ApprovedMailboxIdentity && item.AllowOutgoing)
+                .Select(item => item.Id)
+                .SingleAsync();
+        }
+        var (sentGenerationId, sendOperationId) = await SeedReportSendAsync(
+            harness, sender, immutableItemIdentity, [], primaryGenerationId, mailboxId);
+        Assert.Equal(primaryGenerationId, sentGenerationId);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var operation = await context.Set<StaffMailSendOperationEntity>().SingleAsync(item => item.Id == sendOperationId);
+            operation.SecondContextId = auditGenerationId;
+            operation.SecondContextVersion = 1;
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            var engineerId = workflow.AssignedEngineerId;
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = Guid.NewGuid(),
+                WorkId = auditWorkId,
+                GenerationId = auditGenerationId,
+                Channel = nameof(ReportSendChannel.WhatsApp),
+                MarkedAtUtc = now.AddMinutes(-2),
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = staff.SubjectId,
+                CreditedEngineerId = engineerId!.Value
+            });
+            await context.SaveChangesAsync();
+        }
+        Guid auditMarkId;
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            auditMarkId = await context.CaseDeclaredReportSends.AsNoTracking()
+                .Where(item => item.WorkId == auditWorkId && item.UndoneAtUtc == null)
+                .Select(item => item.Id)
+                .SingleAsync();
+        }
+
+        var automatic = await new AutoLinkReportEvidence(harness.Store).ExecuteAsync(
+            new AutoLinkReportEvidenceRequest(
+                harness.CaseId,
+                evidence.EvidenceId,
+                ActionActor.SystemWorker("approved-sent-notification"),
+                "report-auto-link:paired-mark-evidence",
+                "Exact-one approved-mailbox Case match",
+                primaryGenerationId,
+                auditGenerationId,
+                sendOperationId),
+            default);
+
+        Assert.Equal(AutoLinkReportEvidenceDisposition.NotLinked, automatic.Disposition);
+        Assert.Equal("report_mark_active", automatic.NotLinkedReasonCode);
+        Assert.Empty(automatic.TasksCreated);
+        Assert.Null(await harness.ReadReportEvidenceCaseIdAsync(evidence.EvidenceId));
+        var current = Assert.IsType<CaseWorkflowRecord>(await harness.Store.GetAsync(harness.CaseId, default));
+        var primaryMarkLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, current.Version, staff, "claim-mark-paired-inspection"), default);
+        var markedPrimary = await harness.Store.MarkReportSentAsync(
+            new MarkReportSentRequest(
+                harness.CaseId,
+                current.Version,
+                staff,
+                "mark-paired-inspection",
+                string.Empty,
+                primaryMarkLease.Token,
+                CaseWorkSelector.Primary,
+                primaryGenerationId,
+                ReportSendChannel.Email,
+                mailboxId,
+                evidence.EvidenceId),
+            default);
+        Assert.Equal(CaseLifecycleState.ReportPreparation, markedPrimary.Workflow.State);
+        Assert.Null(markedPrimary.Workflow.ReportSentEvidence);
+
+        var auditRemovalLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, markedPrimary.Workflow.Version, staff, "claim-remove-paired-audit-mark"), default);
+        var removeAuditMarkRequest = new UnlinkReportEvidenceRequest(
+                harness.CaseId,
+                markedPrimary.Workflow.Version,
+                staff,
+                "remove-paired-audit-mark",
+                "The report mark was recorded in error.",
+                auditRemovalLease.Token,
+                Guid.Empty,
+                auditMarkId);
+        var unlink = new UnlinkReportEvidence(harness.Store);
+        var returnedCurrent = await unlink.ExecuteAsync(removeAuditMarkRequest, default);
+        var removalReplay = await unlink.ExecuteAsync(removeAuditMarkRequest, default);
+        Assert.Equal(returnedCurrent.Version, removalReplay.Version);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() =>
+            unlink.ExecuteAsync(removeAuditMarkRequest with { Work = CaseWorkSelector.Primary }, default));
+        var auditLinkLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, returnedCurrent.Version, staff, "claim-link-paired-audit"), default);
+        var linkedAudit = await new LinkReportEvidence(harness.Store).ExecuteAsync(
+            new(
+                harness.CaseId,
+                returnedCurrent.Version,
+                staff,
+                "link-paired-audit",
+                "Select the exact retained report e-mail.",
+                auditLinkLease.Token,
+                evidence.EvidenceId),
+            default);
+
+        Assert.Empty(linkedAudit.TasksCreated);
+        Assert.Equal(CaseLifecycleState.ReportSent, linkedAudit.Workflow.State);
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.Equal(evidence.EvidenceId,
+            await after.CaseWorks.Where(item => item.Id == harness.CaseId)
+                .Select(item => item.ReportSentEvidenceId).SingleAsync());
+        Assert.Equal(evidence.EvidenceId,
+            await after.CaseWorkflows.Where(item => item.CaseId == harness.CaseId)
+                .Select(item => item.ReportSentEvidenceId).SingleAsync());
+        Assert.Equal(evidence.EvidenceId,
+            await after.CaseDeclaredReportSends.Where(item => item.Id == auditMarkId)
+                .Select(item => item.ReplacementEvidenceId).SingleAsync());
+    }
+
+    [Fact]
+    public async Task WorkerRetryLeavesEvidenceDiscoveredDuringARetiredMarkUnlinked()
     {
         await using var harness = await WorkflowHarness.CreateIsolatedAsync();
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
@@ -454,7 +737,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var firstMarkId = Guid.NewGuid();
         var secondMarkId = Guid.NewGuid();
         var evidence = await RetainReportEvidenceAsync(
-            harness, "replacement-window", now.AddMinutes(-2), now.AddMinutes(-1.5));
+            harness, "replacement-window", now.AddMinutes(-2), now.AddMinutes(-2));
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var engineerId = await context.CaseWorkflows.Where(item => item.CaseId == harness.CaseId)
@@ -497,13 +780,77 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 generationId),
             default);
 
-        Assert.Equal(AutoLinkReportEvidenceDisposition.Linked, linked.Disposition);
+        Assert.Equal(AutoLinkReportEvidenceDisposition.NotLinked, linked.Disposition);
+        Assert.Equal("report_mark_replacement_requires_staff", linked.NotLinkedReasonCode);
+        Assert.Empty(linked.TasksCreated);
+        var unchanged = Assert.IsType<CaseWorkflowRecord>(await harness.Store.GetAsync(harness.CaseId, default));
+        Assert.Equal(CaseLifecycleState.ReportPreparation, unchanged.State);
         await using var after = await harness.Factory.CreateDbContextAsync();
         Assert.Null(await after.CaseDeclaredReportSends.Where(item => item.Id == firstMarkId)
             .Select(item => item.ReplacementEvidenceId).SingleAsync());
-        Assert.Equal(evidence.EvidenceId,
-            await after.CaseDeclaredReportSends.Where(item => item.Id == secondMarkId)
-                .Select(item => item.ReplacementEvidenceId).SingleAsync());
+        Assert.Null(await after.CaseDeclaredReportSends.Where(item => item.Id == secondMarkId)
+            .Select(item => item.ReplacementEvidenceId).SingleAsync());
+        Assert.Null(await after.CaseReportSentEvidence.Where(item => item.Id == evidence.EvidenceId)
+            .Select(item => item.CaseId).SingleAsync());
+        Assert.Empty(await after.CaseTasks.Where(item => item.CaseId == harness.CaseId).ToListAsync());
+    }
+
+    [Fact]
+    public async Task WorkerLinksEvidenceFirstDiscoveredAtUndoAsAnOrdinarySend()
+    {
+        await using var harness = await WorkflowHarness.CreateIsolatedAsync();
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        await new StartCaseWork(harness.Store).ExecuteAsync(
+            new ChangeCaseStateRequest(
+                harness.CaseId, 0, staff, "start-after-mark-undo", "Inspection work started",
+                (await harness.Store.ClaimAsync(new(harness.CaseId, 0, staff, "claim-after-mark-undo"), default)).Token),
+            default);
+        harness.TimeProvider.Advance(TimeSpan.FromMinutes(5));
+        var now = harness.TimeProvider.GetUtcNow();
+        var sender = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        const string suffix = "after-mark-undo";
+        var (generationId, sendOperationId) = await SeedReportSendAsync(
+            harness, sender, $"immutable-item-{suffix}", AfterSendTasks);
+        var evidence = await RetainReportEvidenceAsync(
+            harness, suffix, now.AddMinutes(-2), now.AddMinutes(-1));
+        var markId = Guid.NewGuid();
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var engineerId = await context.CaseWorkflows.Where(item => item.CaseId == harness.CaseId)
+                .Select(item => item.AssignedEngineerId).SingleAsync();
+            context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+            {
+                Id = markId,
+                WorkId = harness.CaseId,
+                GenerationId = generationId,
+                Channel = nameof(ReportSendChannel.WhatsApp),
+                MarkedAtUtc = now.AddMinutes(-2),
+                UndoneAtUtc = now.AddMinutes(-1),
+                MarkedByKind = nameof(ActorKind.Staff),
+                MarkedBySubjectId = staff.SubjectId,
+                CreditedEngineerId = engineerId!.Value
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var linked = await new AutoLinkReportEvidence(harness.Store).ExecuteAsync(
+            new AutoLinkReportEvidenceRequest(
+                harness.CaseId,
+                evidence.EvidenceId,
+                ActionActor.SystemWorker("approved-sent-notification"),
+                "report-auto-link:after-mark-undo",
+                "Exact-one approved-mailbox Case match",
+                generationId,
+                SendOperationId: sendOperationId),
+            default);
+
+        Assert.Equal(AutoLinkReportEvidenceDisposition.Linked, linked.Disposition);
+        Assert.Equal(AfterSendTasks, linked.TasksCreated.Select(task => task.Description).ToArray());
+        await using var after = await harness.Factory.CreateDbContextAsync();
+        Assert.Null(await after.CaseDeclaredReportSends.Where(item => item.Id == markId)
+            .Select(item => item.ReplacementEvidenceId).SingleAsync());
+        Assert.Equal(harness.CaseId, await after.CaseReportSentEvidence.Where(item => item.Id == evidence.EvidenceId)
+            .Select(item => item.CaseId).SingleAsync());
     }
 
     [Fact]
@@ -521,7 +868,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         var sender = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
         const string suffix = "staff-replacement-window";
         var (generationId, _) = await SeedReportSendAsync(
-            harness, sender, $"immutable-item-{suffix}", []);
+            harness, sender, $"immutable-item-{suffix}", AfterSendTasks);
         var evidence = await RetainReportEvidenceAsync(
             harness, suffix, now.AddMinutes(-2), now.AddMinutes(-1.5));
         var firstMarkId = Guid.NewGuid();
@@ -557,6 +904,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 });
             await context.SaveChangesAsync();
         }
+        var openTaskId = Guid.NewGuid();
+        var completedTaskId = Guid.NewGuid();
+        await harness.SeedCaseTaskAsync(harness.CaseId, openTaskId, CaseTaskState.Open);
+        await harness.SeedCaseTaskAsync(harness.CaseId, completedTaskId, CaseTaskState.Completed);
 
         var linked = await new LinkReportEvidence(harness.Store).ExecuteAsync(
             new LinkReportEvidenceRequest(
@@ -574,6 +925,38 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(evidence.EvidenceId,
             await after.CaseDeclaredReportSends.Where(item => item.Id == secondMarkId)
                 .Select(item => item.ReplacementEvidenceId).SingleAsync());
+        var tasksAfterLink = await harness.TaskStore.ListAsync(harness.CaseId, default);
+        Assert.Equal(
+            new[] { openTaskId, completedTaskId }.Order().ToArray(),
+            tasksAfterLink.Select(task => task.Id).Order().ToArray());
+        Assert.Equal(CaseTaskState.Open, Assert.Single(tasksAfterLink, task => task.Id == openTaskId).State);
+        Assert.Equal(CaseTaskState.Completed, Assert.Single(tasksAfterLink, task => task.Id == completedTaskId).State);
+
+        var returnLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, linked.Workflow.Version, actor, "claim-return-same-replacement"), default);
+        var returned = await new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
+            new(harness.CaseId, linked.Workflow.Version, actor, "return-same-replacement",
+                "Correct the linked report evidence.", returnLease.Token), default);
+        var unlinkLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, returned.Version, actor, "claim-unlink-same-replacement"), default);
+        var unlinked = await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
+            new(harness.CaseId, returned.Version, actor, "unlink-same-replacement",
+                "Correct the linked report evidence.", unlinkLease.Token, evidence.EvidenceId), default);
+        var relinkLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, unlinked.Version, actor, "claim-relink-same-replacement"), default);
+        var relinked = await new LinkReportEvidence(harness.Store).ExecuteAsync(
+            new(harness.CaseId, unlinked.Version, actor, "relink-same-replacement",
+                "Restore the exact report evidence.", relinkLease.Token, evidence.EvidenceId), default);
+
+        Assert.Empty(relinked.TasksCreated);
+        await using var afterRelink = await harness.Factory.CreateDbContextAsync();
+        var tasksAfterRelink = await afterRelink.CaseTasks.Where(item => item.CaseId == harness.CaseId)
+            .OrderBy(item => item.Id).ToArrayAsync();
+        Assert.Equal(
+            new[] { openTaskId, completedTaskId }.Order().ToArray(),
+            tasksAfterRelink.Select(task => task.Id).ToArray());
+        Assert.Equal(nameof(CaseTaskState.Open), Assert.Single(tasksAfterRelink, task => task.Id == openTaskId).State);
+        Assert.Equal(nameof(CaseTaskState.Completed), Assert.Single(tasksAfterRelink, task => task.Id == completedTaskId).State);
     }
 
     [Fact]
@@ -1279,6 +1662,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     [InlineData("timer-link")]
     [InlineData("wake-retained")]
     [InlineData("timer-retained")]
+    [InlineData("wake-marked")]
+    [InlineData("timer-marked")]
     [InlineData("wake-relink")]
     [InlineData("timer-relink")]
     public async Task ApprovedSentPollRetainsAndAutoLinksOneAuthoritativeCaseIdempotently(
@@ -1345,6 +1730,22 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             operation.MailboxId = mailbox.Id;
             operation.MailboxGeneration = mailbox.MailboxGeneration;
             operation.ProviderSentAtUtc = item.Provenance!.SentAtUtc;
+            if (checkpoint == "marked")
+            {
+                var engineerId = await context.CaseWorkflows.Where(value => value.CaseId == harness.CaseId)
+                    .Select(value => value.AssignedEngineerId).SingleAsync();
+                context.CaseDeclaredReportSends.Add(new CaseDeclaredReportSendEntity
+                {
+                    Id = Guid.NewGuid(),
+                    WorkId = harness.CaseId,
+                    GenerationId = send.GenerationId,
+                    Channel = nameof(ReportSendChannel.WhatsApp),
+                    MarkedAtUtc = harness.TimeProvider.GetUtcNow().AddSeconds(-2),
+                    MarkedByKind = nameof(ActorKind.Staff),
+                    MarkedBySubjectId = staff.SubjectId,
+                    CreditedEngineerId = engineerId!.Value
+                });
+            }
             await context.SaveChangesAsync();
         }
         item = item with { Provenance = item.Provenance! with { StaffMailOperationId = send.OperationId, AttachmentSha256 = [] } };
@@ -1385,7 +1786,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         using var provider = services.BuildServiceProvider(validateScopes: true);
         using var scope = provider.CreateScope();
         var poll = scope.ServiceProvider.GetRequiredService<PollSentEvidence>();
-        if (checkpoint == "retained")
+        if (checkpoint is "retained" or "marked")
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 poll.ExecuteAsync(1, 10, ActionActor.SystemWorker(firstActor), default));
@@ -1403,6 +1804,26 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             var evidence = await context.CaseReportSentEvidence.AsNoTracking().SingleAsync();
             discoveredAt = evidence.DiscoveredAtUtc;
             retainedId = evidence.Id;
+        }
+        if (checkpoint == "marked")
+        {
+            harness.TimeProvider.Advance(TimeSpan.FromSeconds(1));
+            Guid declarationId;
+            await using (var context = await harness.Factory.CreateDbContextAsync())
+            {
+                declarationId = await context.CaseDeclaredReportSends.AsNoTracking()
+                    .Where(declaration => declaration.WorkId == harness.CaseId && declaration.UndoneAtUtc == null)
+                    .Select(declaration => declaration.Id)
+                    .SingleAsync();
+            }
+            var version = (await harness.Store.GetAsync(harness.CaseId, default))!.Version;
+            var removeLease = await harness.Store.ClaimAsync(
+                new(harness.CaseId, version, staff, "claim-remove-mark-after-poll-failure"), default);
+            await new UnlinkReportEvidence(harness.Store).ExecuteAsync(
+                new(harness.CaseId, version, staff, "remove-mark-after-poll-failure",
+                    "The report mark was recorded in error.", removeLease.Token,
+                    Guid.Empty, declarationId),
+                default);
         }
         if (checkpoint == "relink")
         {
@@ -1451,8 +1872,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 .SingleAsync(state => state.MailboxId == mailboxId)).Cursor);
             Assert.Equal(2, await context.ApprovedSentPollOutcomes.CountAsync());
         }
-        Assert.Equal(checkpoint == "relink" ? CaseLifecycleState.ReportPreparation : CaseLifecycleState.ReportSent, workflow.State);
-        if (checkpoint == "relink")
+        Assert.Equal(checkpoint is "relink" or "marked"
+            ? CaseLifecycleState.ReportPreparation
+            : CaseLifecycleState.ReportSent, workflow.State);
+        if (checkpoint is "relink" or "marked")
         {
             Assert.Null(workflow.ReportSentEvidence);
         }
@@ -1460,18 +1883,27 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         {
             Assert.Equal(retainedId, Assert.IsType<ApprovedMailboxReportSentEvidence>(workflow.ReportSentEvidence).EvidenceId);
         }
-        Assert.Equal(AfterSendTasks.Order(StringComparer.Ordinal),
+        var expectedTasks = checkpoint == "marked"
+            ? Array.Empty<string>()
+            : AfterSendTasks.Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(expectedTasks,
             (await harness.TaskStore.ListAsync(harness.CaseId, default)).Select(task => task.Description).Order(StringComparer.Ordinal));
-        Assert.Equal(checkpoint == "relink" ? harness.SecondCaseId : harness.CaseId,
+        Guid? expectedEvidenceCaseId = checkpoint switch
+        {
+            "marked" => null,
+            "relink" => harness.SecondCaseId,
+            _ => harness.CaseId
+        };
+        Assert.Equal(expectedEvidenceCaseId,
             await harness.ReadReportEvidenceCaseIdAsync(retainedId));
         Assert.Equal(
-            1L,
+            checkpoint == "marked" ? 0L : 1L,
             await harness.PollOutcomeCountAsync(
                 immutableItemId,
                 nameof(SentEvidencePollOutcomeKind.ReportEvidenceAutoLinked),
                 retainedId));
         Assert.Equal(
-            1L,
+            checkpoint == "marked" ? 0L : 1L,
             await harness.WorkflowEventTypeCountAsync(
                 harness.CaseId,
                 "report_evidence_auto_linked"));
@@ -5629,7 +6061,10 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         return (selectedGenerationId, operationId);
     }
 
-    private static async Task<Guid> SeedConfirmedReportGenerationAsync(WorkflowHarness harness, Guid caseId)
+    private static async Task<Guid> SeedConfirmedReportGenerationAsync(
+        WorkflowHarness harness,
+        Guid caseId,
+        Guid? workId = null)
     {
         await using var context = await harness.Factory.CreateDbContextAsync();
         var now = harness.TimeProvider.GetUtcNow();
@@ -5664,7 +6099,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         {
             Id = generationId,
             CaseId = caseId,
-            WorkId = caseId,
+            WorkId = workId ?? caseId,
             CaseVersion = 1,
             SnapshotHash = new string('e', 64),
             SnapshotJson = ReportGenerationSnapshotFixture.Json(caseId, $"mark-report-sent-{generationId:N}"),
@@ -5711,6 +6146,25 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 ActionActor.SystemWorker("approved-mailbox-evidence-ingestion"),
                 $"retain-{suffix}"),
             default);
+
+    private sealed class CountingReportDispatchFacts : IReportRecipientSuggestionQueries
+    {
+        public int Reads { get; private set; }
+
+        public Task<ReportDispatchFacts?> GetAsync(
+            Guid caseId,
+            CaseWorkSelector work,
+            CancellationToken cancellationToken)
+        {
+            Reads++;
+            return Task.FromResult<ReportDispatchFacts?>(new(
+                "QDOS26001",
+                null,
+                null,
+                PrincipalReportSendingRules.Default,
+                null));
+        }
+    }
 
     private sealed class WorkflowHarness : IAsyncDisposable
     {

@@ -7251,7 +7251,17 @@
             var isEmail = channel.value === 'E-mail';
             mailboxPanel.hidden = !isEmail;
             mailbox.required = isEmail;
+            mailbox.disabled = !isEmail;
+            if (!isEmail) { mailbox.value = ''; }
             if (!evidence || !evidencePanel) { return; }
+            if (!isEmail) {
+                evidence.value = '';
+            } else if (evidence.value) {
+                var selectedEvidence = evidence.options[evidence.selectedIndex];
+                if (!selectedEvidence || selectedEvidence.getAttribute('data-report-mailbox') !== mailbox.value) {
+                    evidence.value = '';
+                }
+            }
             var matches = Array.prototype.filter.call(evidence.options, function (option) {
                 return option.value && option.getAttribute('data-report-mailbox') === mailbox.value;
             });
@@ -7261,6 +7271,7 @@
             var ambiguous = isEmail && matches.length > 1;
             evidencePanel.hidden = !ambiguous;
             evidence.required = ambiguous;
+            evidence.disabled = !ambiguous;
             if (!ambiguous) { evidence.value = ''; }
         }
         channel.addEventListener('change', update);

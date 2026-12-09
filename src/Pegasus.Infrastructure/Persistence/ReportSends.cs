@@ -50,7 +50,7 @@ internal static class ReportSends
                 GenerationId = generation.Id,
                 SentAtUtc = declaration.MarkedAtUtc,
                 ActorKind = ActorKind.Staff,
-                ActorSubjectId = declaration.CreditedEngineerId.ToString()
+                ActorSubjectId = declaration.CreditedEngineerId.ToString().ToLower()
             };
         return observed.Concat(declared);
     }

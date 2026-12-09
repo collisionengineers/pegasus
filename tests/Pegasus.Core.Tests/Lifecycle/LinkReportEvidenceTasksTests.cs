@@ -100,6 +100,7 @@ public sealed class LinkReportEvidenceTasksTests
         }
 
         public Task<MarkReportSentResult> MarkReportSentAsync(MarkReportSentRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<MarkReportSentResult?> FindMarkReportSentReplayAsync(MarkReportSentRequest request, CancellationToken cancellationToken) => Task.FromResult<MarkReportSentResult?>(null);
 
         public Task<IReadOnlyDictionary<Guid, Pegasus.Core.Workflow.CaseWorkflowRecord>> GetManyAsync(IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
