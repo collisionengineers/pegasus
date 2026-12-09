@@ -531,6 +531,15 @@ else uses it: no report prints it and no workflow depends on it.
 | Take over | "Edit lease taken over from {name}." ("from AI." for the Automation Actor) |
 | Hand-over | "Edit lease handed over to {name} at their request." |
 
+### Urgent mark
+
+Case Actions offers **Mark as urgent** or **Clear urgent mark** to staff under
+the same conditions as Case alerts, without taking an edit lease. A marked
+Case has a persistent **Urgent** banner. History says **Case marked as urgent**
+or **Urgent mark cleared**. When the report is sent the mark clears with the
+existing sent entry, with no extra line. The Cases list shows the marker and
+has an **Urgent** filter.
+
 ### Case alerts
 
 - Any member of staff raises, acknowledges or cancels an alert (up to 500

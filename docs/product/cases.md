@@ -365,6 +365,15 @@ issuing Engineer is not automatically the signatory
   [repair invoice hold](#garage-authorisation--invoice-audits) of a garage
   Audit whose initial report was sent. Only it is released by a file.
 
+## Urgent Cases
+
+Any signed-in member of staff can mark a Case urgent or clear the mark, as
+with Case alerts. Each change is recorded in Case history with who and when.
+The mark stays until staff clear it or the current work's report is sent,
+whichever comes first. Past-work evidence and a garage initial-send acceptance
+do not clear it. A later re-opening does not bring it back; staff can mark a
+Report sent Case urgent again.
+
 ## Report sent
 
 - **Mark report sent**, or the Worker's automatic link of the report's Sent
