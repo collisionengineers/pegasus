@@ -1246,8 +1246,8 @@ public sealed class QdosAllocationRecoveryTests
     /// <summary>
     /// Retry wins: the retry commits its Case first, and a staff link made
     /// afterwards through the real path is refused, so no second Case or
-    /// reference is added; the creation link stands and a further retry is refused as
-    /// the file having become a Case.
+    /// reference is added; a further retry returns the successful attempt
+    /// without allocating another Case.
     /// </summary>
     [Fact]
     public async Task ARetryThatWonIsNotFollowedByASecondCaseWhenStaffThenLink()
@@ -1266,6 +1266,7 @@ public sealed class QdosAllocationRecoveryTests
                 "Retry first."));
         }
         Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, retried.State.Status);
+        Assert.NotNull(retried.State.CaseId);
         var references = await AllocationTestData.CaseReferencesAsync(factory.Services);
 
         var refusal = await Assert.ThrowsAsync<IntakeAssociationConflictException>(() =>
@@ -1279,15 +1280,22 @@ public sealed class QdosAllocationRecoveryTests
         var currentVersion = await ReceiptVersionAsync(factory.Services, failed.Id);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            await Assert.ThrowsAsync<IntakeReceiptBecameCaseException>(() =>
-                scope.ServiceProvider.GetRequiredService<IAllocateIntake>().RetryAsync(new(
-                    failed.Id,
-                    currentVersion,
-                    retried.State.AttemptId,
-                    GuardStaff(),
-                    $"guard-retry:{Guid.NewGuid():N}",
-                    "Retry again.")));
+            var replay = await scope.ServiceProvider.GetRequiredService<IAllocateIntake>().RetryAsync(new(
+                failed.Id,
+                currentVersion,
+                retried.State.AttemptId,
+                GuardStaff(),
+                $"guard-retry:{Guid.NewGuid():N}",
+                "Retry again."));
+            Assert.Equal(IntakeAllocationProjectionStatus.Succeeded, replay.State.Status);
+            Assert.Equal(retried.State.AttemptId, replay.State.AttemptId);
+            Assert.Equal(retried.State.CaseId, replay.State.CaseId);
+            Assert.True(replay.IsReplay);
+            Assert.True(replay.IsSuppressed);
         }
+        Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "Cases"));
+        Assert.Equal(references, await AllocationTestData.CaseReferencesAsync(factory.Services));
+        Assert.Equal(2, await AllocationTestData.CountAsync(factory.Services, "CaseIntakeLinks"));
     }
 
     [Fact]
