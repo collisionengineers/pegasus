@@ -1,6 +1,8 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Persistence;
@@ -642,6 +644,220 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
+    public async Task PublicationAfterPurgeSelectionKeepsTheMessageRow()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var digest = new string('B', 64);
+        var key = WhatsAppMediaKeys.KeyOf(digest);
+        await StoreOf(database).ApplyBatchAsync(
+            "reader",
+            Batch(messages: [Message("publish-after-select", GroupJid, at: At.AddDays(-20))]),
+            OwnNumbers,
+            At,
+            CancellationToken.None);
+        var interceptor = new BeforePurgeDeleteInterceptor();
+        var purgeStore = StoreOf(database, interceptor);
+        var purge = purgeStore.PurgeExpiredAsync(At.AddDays(-10), 10, CancellationToken.None);
+
+        await interceptor.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        var writer = StoreOf(database);
+        Assert.True(await writer.RecordStagedMediaAsync(
+            "reader", "publish-after-select", key, digest, 4, At, CancellationToken.None));
+        interceptor.Resume.TrySetResult();
+
+        var result = await purge;
+        Assert.Equal(0, result.DeletedMessages);
+        Assert.Empty(result.UnreferencedMediaKeys);
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            "SELECT COUNT(*) FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'publish-after-select' AND StagedBlobKey IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task ReceiptTokenRestoredAfterPurgeSelectionKeepsSkippedMember()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var writer = StoreOf(database);
+        await writer.ApplyBatchAsync(
+            "reader",
+            Batch(messages: [Message("skip-after-select", GroupJid, at: At.AddDays(-20))]),
+            OwnNumbers,
+            At,
+            CancellationToken.None);
+        var messageId = await database.ScalarAsync<Guid>(
+            "SELECT Id FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'skip-after-select'");
+        var chatId = await database.ScalarAsync<Guid>("SELECT Id FROM WhatsAppChats WHERE ChatJid = N'" + GroupJid + "'");
+        var memberToken = WhatsAppBurstIntake.MemberToken(messageId, 0);
+
+        var interceptor = new BeforePurgeDeleteInterceptor();
+        var purge = StoreOf(database, interceptor).PurgeExpiredAsync(At.AddDays(-10), 10, CancellationToken.None);
+        await interceptor.Reached.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await using (var context = await database.CreateContextAsync())
+        {
+            context.Add(new WhatsAppBurstClaimEntity
+            {
+                FirstMessageId = messageId,
+                ChatId = chatId,
+                SubmissionToken = WhatsAppBurstIntake.GroupToken(messageId),
+                State = WhatsAppBurstClaimStates.Pending,
+                ClaimedAtUtc = At,
+                FirstTimestampUtc = At.AddDays(-20)
+            });
+            context.Add(new WhatsAppBurstClaimMemberEntity
+            {
+                MessageId = messageId,
+                FirstMessageId = messageId,
+                Ordinal = 0,
+                MemberToken = memberToken,
+                TimestampUtc = At.AddDays(-20),
+                StagedBlobKey = WhatsAppMediaKeys.KeyOf(new string('F', 64)),
+                MimeType = "image/jpeg",
+                FileName = "image.jpg"
+            });
+            var receiptId = Guid.NewGuid();
+            context.IntakeReceipts.Add(new IntakeReceiptEntity
+            {
+                Id = receiptId,
+                SourceFileName = "receipt.jpg",
+                MediaType = "image/jpeg",
+                SourceLength = 1,
+                SourceHash = receiptId.ToString("N") + receiptId.ToString("N"),
+                SourceChannel = "whatsapp",
+                ExternalReceiptToken = memberToken,
+                ReceivedAtUtc = At,
+                ProcessedAtUtc = At,
+                SourceReaderKey = "reader",
+                SourceReaderVersion = "1",
+                Version = 1,
+                Decision = "needs_sorting",
+                DecisionReason = "test fixture",
+                EvidenceJson = EfIntakeReceiptStore.SerializeEvidence([]),
+                FieldsJson = EfIntakeReceiptStore.SerializeFields([]),
+                OcrCandidatesJson = EfIntakeReceiptStore.SerializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>([])
+            });
+            await context.SaveChangesAsync();
+        }
+        await BurstStoreOf(database).AbandonClaimAsSkippedAsync(messageId, At, CancellationToken.None);
+        interceptor.Resume.TrySetResult();
+
+        var result = await purge;
+        Assert.Equal(0, result.DeletedMessages);
+        Assert.Equal(memberToken, await database.ScalarAsync<string>(
+            "SELECT MediaBurstKey FROM RetainedWhatsAppMessages WHERE Id = '" + messageId.ToString("D") + "'"));
+    }
+
+    [Fact]
+    public async Task LosingMediaPutDeletesItsUnreferencedObject()
+    {
+        var content = new byte[] { 1, 2, 3, 4 };
+        var digest = SHA256.HashData(content);
+        var hex = Convert.ToHexString(digest);
+        var hash = Convert.ToBase64String(digest);
+        await AssertLosingMediaPutAsync(content, hex, hash, keepMessageReference: false, keepClaimReference: false);
+    }
+
+    [Fact]
+    public async Task LosingMediaPutKeepsObjectReferencedByAnotherMessage()
+    {
+        var content = new byte[] { 5, 6, 7, 8 };
+        var digest = SHA256.HashData(content);
+        var hex = Convert.ToHexString(digest);
+        var hash = Convert.ToBase64String(digest);
+        await AssertLosingMediaPutAsync(content, hex, hash, keepMessageReference: true, keepClaimReference: false);
+    }
+
+    [Fact]
+    public async Task LosingMediaPutKeepsObjectReferencedOnlyByPendingClaim()
+    {
+        var content = new byte[] { 9, 10, 11, 12 };
+        var digest = SHA256.HashData(content);
+        var hex = Convert.ToHexString(digest);
+        var hash = Convert.ToBase64String(digest);
+        await AssertLosingMediaPutAsync(content, hex, hash, keepMessageReference: false, keepClaimReference: true);
+    }
+
+    private static async Task AssertLosingMediaPutAsync(
+        byte[] content,
+        string hex,
+        string hash,
+        bool keepMessageReference,
+        bool keepClaimReference)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var retained = new List<WhatsAppMessageInput>
+        {
+            Message("losing-target", GroupJid, at: At, type: "image", fileHash: hash)
+        };
+        if (keepMessageReference || keepClaimReference)
+        {
+            retained.Add(Message("retained-reference", GroupJid, at: At, type: "image", fileHash: hash));
+        }
+        await store.ApplyBatchAsync("reader", Batch(messages: retained), OwnNumbers, At, CancellationToken.None);
+        await database.ExecuteAsync("UPDATE WhatsAppChats SET AutoIngestImagesOverride = 1");
+
+        var key = WhatsAppMediaKeys.KeyOf(hex);
+        if (keepMessageReference)
+        {
+            Assert.True(await store.RecordStagedMediaAsync("reader", "retained-reference", key, hex, content.Length, At, CancellationToken.None));
+        }
+        if (keepClaimReference)
+        {
+            var retainedId = await database.ScalarAsync<Guid>(
+                "SELECT Id FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'retained-reference'");
+            var chatId = await database.ScalarAsync<Guid>("SELECT Id FROM WhatsAppChats WHERE ChatJid = N'" + GroupJid + "'");
+            var submissionToken = WhatsAppBurstIntake.GroupToken(retainedId);
+            var memberToken = WhatsAppBurstIntake.MemberToken(retainedId, 0);
+            await using var context = await database.CreateContextAsync();
+            context.Add(new WhatsAppBurstClaimEntity
+            {
+                FirstMessageId = retainedId,
+                ChatId = chatId,
+                SubmissionToken = submissionToken,
+                State = WhatsAppBurstClaimStates.Pending,
+                ClaimedAtUtc = At,
+                FirstTimestampUtc = At
+            });
+            context.Add(new WhatsAppBurstClaimMemberEntity
+            {
+                MessageId = retainedId,
+                FirstMessageId = retainedId,
+                Ordinal = 0,
+                MemberToken = memberToken,
+                TimestampUtc = At,
+                StagedBlobKey = key,
+                MimeType = "image/jpeg",
+                FileName = "image.jpg"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var staging = new FileSystemWhatsAppMediaStaging(root);
+            var losingStore = new PausingPurgeStore(store, async () =>
+                await database.ExecuteAsync("DELETE FROM RetainedWhatsAppMessages WHERE ProviderMessageId = N'losing-target'"));
+            var stage = new StageWhatsAppMedia(losingStore, staging, new FixedTimeProvider(At));
+            var result = await stage.ExecuteAsync("reader", "losing-target", "image/jpeg", hash, hex, content, CancellationToken.None);
+
+            Assert.Equal(WhatsAppMediaOutcome.UnknownMessage, result.Outcome);
+            var stored = await staging.ReadAsync(key, CancellationToken.None);
+            Assert.Equal(keepMessageReference || keepClaimReference, stored is not null);
+            if (stored is not null)
+            {
+                Assert.Equal(content, stored.Value.ToArray());
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task TheRetentionDaysAreTheStoredSetting()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -742,7 +958,7 @@ public sealed class WhatsAppIngestPersistenceTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    private sealed class PausingPurgeStore(IWhatsAppStore inner) : IWhatsAppStore
+    private sealed class PausingPurgeStore(IWhatsAppStore inner, Func<Task>? beforeRecord = null) : IWhatsAppStore
     {
         public TaskCompletionSource Selected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -750,8 +966,15 @@ public sealed class WhatsAppIngestPersistenceTests
             DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.ApplyBatchAsync(readerId, batch, ownNumbers, nowUtc, cancellationToken);
         public Task<WhatsAppBridgeInstructions> GetInstructionsAsync(CancellationToken cancellationToken) => inner.GetInstructionsAsync(cancellationToken);
         public Task<WhatsAppMediaTarget?> FindMediaTargetAsync(string providerMessageId, CancellationToken cancellationToken) => inner.FindMediaTargetAsync(providerMessageId, cancellationToken);
-        public Task<bool> RecordStagedMediaAsync(string readerId, string providerMessageId, string storageKey, string sha256,
-            long byteCount, DateTimeOffset nowUtc, CancellationToken cancellationToken) => inner.RecordStagedMediaAsync(readerId, providerMessageId, storageKey, sha256, byteCount, nowUtc, cancellationToken);
+        public async Task<bool> RecordStagedMediaAsync(string readerId, string providerMessageId, string storageKey, string sha256,
+            long byteCount, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            if (beforeRecord is not null)
+            {
+                await beforeRecord();
+            }
+            return await inner.RecordStagedMediaAsync(readerId, providerMessageId, storageKey, sha256, byteCount, nowUtc, cancellationToken);
+        }
         public Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken) => inner.AcquireMediaLeaseAsync(storageKey, cancellationToken);
         public Task<bool> IsMediaReferencedAsync(string storageKey, CancellationToken cancellationToken) => inner.IsMediaReferencedAsync(storageKey, cancellationToken);
         public Task<int> GetRetentionDaysAsync(CancellationToken cancellationToken) => inner.GetRetentionDaysAsync(cancellationToken);
@@ -764,9 +987,43 @@ public sealed class WhatsAppIngestPersistenceTests
         }
     }
 
-    private static EfWhatsAppStore StoreOf(LocalDbTestDatabase database) =>
+    private static EfWhatsAppStore StoreOf(LocalDbTestDatabase database, BeforePurgeDeleteInterceptor? interceptor = null)
+    {
+        var options = new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString);
+        if (interceptor is not null)
+        {
+            options.AddInterceptors(interceptor);
+        }
+
+        return new(new PooledDbContextFactory<PegasusDbContext>(options.Options));
+    }
+
+    private static EfWhatsAppBurstStore BurstStoreOf(LocalDbTestDatabase database) =>
         new(new PooledDbContextFactory<PegasusDbContext>(
             new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options));
+
+    private sealed class BeforePurgeDeleteInterceptor : DbCommandInterceptor
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("DELETE", StringComparison.Ordinal)
+                && command.CommandText.Contains("RetainedWhatsAppMessages", StringComparison.Ordinal)
+                && !Reached.Task.IsCompleted)
+            {
+                Reached.TrySetResult();
+                await Resume.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
+        }
+    }
 
     private static WhatsAppIngestBatch Batch(
         IReadOnlyList<WhatsAppIdentityInput>? identities = null,
