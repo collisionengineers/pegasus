@@ -47,7 +47,8 @@
 @* The two kinds of link (v51 N): Direct links, sent for a Case, counted
    by those Awaiting; Standing links, counted by the links themselves. Each tab
    is its own server-rendered address, so the tabs are a nav of links. *@
-<nav class="tabs photo-capture-tabs" aria-label="@Labels.Title">
+<nav class="tabs photo-capture-tabs" aria-label="@Labels.Title"
+     data-auto-submit-results="photo-tabs">
     <a class="tab" href="@Model.Href(direct: true, keepLink: false)" aria-current="@(Model.Direct ? "page" : null)">
         <span>@Labels.DirectLinks</span>
         @if (Model.AwaitingCount is { } awaiting)
@@ -70,7 +71,8 @@
         @* Workflow scopes and the search on one toolbar (v51 N): the scopes
            are one GET form whose buttons carry scope=, keeping the search. *@
         <div class="pc-toolbar">
-            <form method="get" action="/PhotoCapture" class="pc-pills" role="group" aria-label="@Labels.FilterDirectLinks">
+            <form method="get" action="/PhotoCapture" class="pc-pills" role="group"
+                  aria-label="@Labels.FilterDirectLinks" data-auto-submit-results="photo-direct-scopes">
                 @if (Model.Query is { } scopeQuery)
                 {
                     <input type="hidden" name="q" value="@scopeQuery" />
@@ -83,7 +85,7 @@
                     </button>
                 }
             </form>
-            <form method="get" action="/PhotoCapture" class="pc-search-form" data-auto-submit role="search">
+            <form method="get" action="/PhotoCapture" class="pc-search-form" data-auto-submit data-search-fetch role="search">
                 @if (Model.ScopeKey is { Length: > 0 } scopeKey)
                 {
                     <input type="hidden" name="scope" value="@scopeKey" />
@@ -91,15 +93,14 @@
                 <label class="sr-only" for="photo-capture-search">@Labels.Search</label>
                 <input id="photo-capture-search" name="q" type="search" value="@Model.Query" maxlength="100" placeholder="@Labels.DirectSearchPlaceholder" />
                 <noscript><button type="submit" class="btn btn--small">@Labels.Apply</button></noscript>
-                @if (Model.Query is not null)
-                {
-                    <a class="btn btn--small" href="@Model.Href(keepQuery: false)" data-photo-capture-clear>@Labels.Clear</a>
-                }
+                <a class="btn btn--small" href="@Model.Href(keepQuery: false)"
+                   data-photo-capture-clear data-auto-submit-results="photo-direct-clear"
+                   hidden="@(Model.Query is null ? "hidden" : null)">@Labels.Clear</a>
             </form>
         </div>
         @* One-line rows: the act the row's state calls for is its one button, and
            Cancel link and Extend stay on the link's page and the Case (v51 N). *@
-        <div class="photo-capture-table" data-row-list>
+        <div class="photo-capture-table" data-row-list data-auto-submit-results="photo-direct-list">
             @if (Model.Rows.Count == 0)
             {
                 <div class="photo-capture-empty">@(Model.TotalCount == 0 && Model.Counts.GetValueOrDefault(PhotoCaptureScope.All) == 0 ? Labels.NoDirectLinksYet : Labels.NoDirectLinksMatch)</div>
@@ -210,7 +211,9 @@
                 </table>
             }
         </div>
-        <partial name="/Pages/PhotoCapture/_ListPages.cshtml" model="Model" />
+        <div data-auto-submit-results="photo-direct-pages">
+            <partial name="/Pages/PhotoCapture/_ListPages.cshtml" model="Model" />
+        </div>
     </section>
 }
 else if (!Model.IsUnavailable)
@@ -220,7 +223,7 @@ else if (!Model.IsUnavailable)
         @* The directory of standing and website links (v51 P): every member
            of staff may copy one or show its QR code; Defaults and Manage lead
            Administrators to where links are changed. *@
-        <aside class="panel pc-directory">
+        <aside class="panel pc-directory" data-auto-submit-results="photo-standing-directory">
             <div class="panel-head">
                 <h2>@Labels.StandingLinks</h2>
                 @if (Model.ManagesLinks)
@@ -286,8 +289,8 @@ else if (!Model.IsUnavailable)
 
         <div class="panel pc-submissions">
             <div class="pc-toolbar">
-                <div><strong>@(selected is null ? Labels.RecentSubmissions : Labels.StandingLinkName(selected.Link))</strong> <span class="muted">· @Labels.ReceivedCount(Model.TotalCount)</span></div>
-                <form method="get" action="/PhotoCapture" class="pc-search-form" data-auto-submit role="search">
+                <div data-auto-submit-results="photo-standing-total"><strong>@(selected is null ? Labels.RecentSubmissions : Labels.StandingLinkName(selected.Link))</strong> <span class="muted">· @Labels.ReceivedCount(Model.TotalCount)</span></div>
+                <form method="get" action="/PhotoCapture" class="pc-search-form" data-auto-submit data-search-fetch role="search">
                     <input type="hidden" name="tab" value="@Labels.StandingLinksKey" />
                     @if (selected is not null)
                     {
@@ -296,10 +299,9 @@ else if (!Model.IsUnavailable)
                     <label class="sr-only" for="photo-capture-search">@Labels.Search</label>
                     <input id="photo-capture-search" name="q" type="search" value="@Model.Query" maxlength="100" placeholder="@Labels.StandingSearchPlaceholder" />
                     <noscript><button type="submit" class="btn btn--small">@Labels.Apply</button></noscript>
-                    @if (Model.Query is not null)
-                    {
-                        <a class="btn btn--small" href="@Model.Href(keepQuery: false)" data-photo-capture-clear>@Labels.Clear</a>
-                    }
+                    <a class="btn btn--small" href="@Model.Href(keepQuery: false)"
+                       data-photo-capture-clear data-auto-submit-results="photo-standing-clear"
+                       hidden="@(Model.Query is null ? "hidden" : null)">@Labels.Clear</a>
                 </form>
             </div>
             @if (selected is not null)
@@ -349,7 +351,7 @@ else if (!Model.IsUnavailable)
             @* No Ask for it and no Match to a case (v51 Q, R): a submission
                shows Uploading until it settles, and its Destination is the Case
                or the Vehicle images record Pegasus already made for it. *@
-            <div class="photo-capture-table" data-row-list>
+            <div class="photo-capture-table" data-row-list data-auto-submit-results="photo-standing-list">
                 @if (Model.Rows.Count == 0)
                 {
                     <div class="photo-capture-empty">@(selected is null ? Labels.NoStandingSubmissionsYet : Labels.NoSubmissionsVia(Labels.StandingLinkName(selected.Link)))</div>
@@ -437,7 +439,9 @@ else if (!Model.IsUnavailable)
                     </table>
                 }
             </div>
-            <partial name="/Pages/PhotoCapture/_ListPages.cshtml" model="Model" />
+            <div data-auto-submit-results="photo-standing-pages">
+                <partial name="/Pages/PhotoCapture/_ListPages.cshtml" model="Model" />
+            </div>
         </div>
     </section>
 

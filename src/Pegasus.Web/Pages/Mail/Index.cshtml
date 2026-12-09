@@ -31,7 +31,8 @@
 
 <section class="pane-layout inbox-layout" data-mail-workspace data-mail-list="inbox" aria-label="Emails">
     <div class="pane">
-        <nav class="tabs scope-list" data-mail-scopes aria-label="Inbox">
+        <nav class="tabs scope-list" data-mail-scopes aria-label="Inbox"
+             data-auto-submit-results="mail-scopes">
             @foreach (var scope in Model.Scopes)
             {
                 <form method="get">
@@ -47,7 +48,7 @@
             }
         </nav>
 
-        <form method="get" class="inbox-toolbar inbox-filter" data-auto-submit aria-label="Mail view">
+        <form method="get" class="inbox-toolbar inbox-filter" data-auto-submit data-search-fetch aria-label="Mail view">
             @if (Model.FolderRouteValue is { } folderCode)
             {
                 <input type="hidden" name="folder" value="@folderCode" />
@@ -76,7 +77,7 @@
                     <option value="@mailbox.MailboxId" selected="@(Model.MailboxFilter == mailbox.MailboxId.ToString("D"))">@mailbox.MailboxAddress</option>
                 }
             </select>
-            <div class="inbox-toolbar-meta">
+            <div class="inbox-toolbar-meta" data-auto-submit-results="mail-toolbar-meta">
                 <span class="meta tabular">@Model.Results.TotalCount message@(Model.Results.TotalCount == 1 ? string.Empty : "s")</span>
                 <a class="btn btn--small sort-toggle"
                    asp-page="/Mail/Index"
@@ -92,7 +93,8 @@
             </div>
         </form>
 
-        <form id="mail-bulk" method="post" class="inbox-bulk" hidden="@(Model.TickedIds.Count == 0)">
+        <form id="mail-bulk" method="post" class="inbox-bulk" data-auto-submit-results="mail-bulk"
+              hidden="@(Model.TickedIds.Count == 0)">
             <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
             <span class="inbox-bulk-count tabular" data-bulk-count>@Model.TickedIds.Count</span>
             <button type="submit" class="btn btn--small" formnovalidate
@@ -119,7 +121,7 @@
             <span></span>
         </div>
 
-        <div class="pane-body pane-scroll" tabindex="0">
+        <div class="pane-body pane-scroll" tabindex="0" data-auto-submit-results="mail-list">
             @if (Model.NotChangedCount > 0)
             {
                 <div class="notice notice--warning" role="status" data-bulk-not-changed>
@@ -278,30 +280,32 @@
                 </div>
             }
         </div>
-        @if (totalPages > 1)
-        {
-            <div class="pagination">
-                <span>Page @currentPage of @totalPages</span>
-                <div class="button-row">
-                    @if (currentPage > 1)
-                    {
-                        <a class="btn btn--small" asp-page="/Mail/Index"
-                           asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
-                           asp-route-principal="@Model.PrincipalFilter" asp-route-search="@Model.SearchTerm"
-                           asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
-                           asp-route-pageNumber="@(currentPage - 1)">Previous</a>
-                    }
-                    @if (currentPage < totalPages)
-                    {
-                        <a class="btn btn--small" asp-page="/Mail/Index"
-                           asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
-                           asp-route-principal="@Model.PrincipalFilter" asp-route-search="@Model.SearchTerm"
-                           asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
-                           asp-route-pageNumber="@(currentPage + 1)">Next</a>
-                    }
+        <div data-auto-submit-results="mail-pages">
+            @if (totalPages > 1)
+            {
+                <div class="pagination">
+                    <span>Page @currentPage of @totalPages</span>
+                    <div class="button-row">
+                        @if (currentPage > 1)
+                        {
+                            <a class="btn btn--small" asp-page="/Mail/Index"
+                               asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
+                               asp-route-principal="@Model.PrincipalFilter" asp-route-search="@Model.SearchTerm"
+                               asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                               asp-route-pageNumber="@(currentPage - 1)">Previous</a>
+                        }
+                        @if (currentPage < totalPages)
+                        {
+                            <a class="btn btn--small" asp-page="/Mail/Index"
+                               asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderRouteValue"
+                               asp-route-principal="@Model.PrincipalFilter" asp-route-search="@Model.SearchTerm"
+                               asp-route-queue="@Model.QueueFilter" asp-route-sort="@(Model.OldestFirst ? "oldest" : null)"
+                               asp-route-pageNumber="@(currentPage + 1)">Next</a>
+                        }
+                    </div>
                 </div>
-            </div>
-        }
+            }
+        </div>
     </div>
 </section>
 <div data-mail-dialog-root></div>

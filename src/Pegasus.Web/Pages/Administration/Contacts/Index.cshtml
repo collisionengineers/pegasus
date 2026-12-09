@@ -19,28 +19,32 @@
         }
         <section class="panel" aria-label="Contacts">
             <div class="panel-head">
-                <form method="get" class="contact-toolbar" data-auto-submit>
+                <form method="get" class="contact-toolbar" data-auto-submit data-search-fetch>
                     <div class="field"><label asp-for="Search">@OperatorLabels.Contacts.SearchLabel</label><input asp-for="Search" type="search" autocomplete="off" autofocus="@(string.IsNullOrEmpty(Model.Search) ? null : "autofocus")" /></div>
                     <div class="field"><label asp-for="Type">Type</label><select asp-for="Type"><option value="">All types</option>@foreach (var role in Enum.GetValues<ContactRole>()) { <option value="@role">@OperatorLabels.Contacts.Type(role)</option> }</select></div>
                     <noscript><button class="btn" type="submit">Apply</button></noscript>
                 </form>
                 <button class="btn btn--primary" type="button" data-dialog-open="contact-type-dialog"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-plus")" /></svg><span>Add contact</span></button>
             </div>
-            @if (Model.Contacts.Count == 0)
-            {
-                <div class="empty"><p>@OperatorLabels.Contacts.NoneFound</p></div>
-            }
+            <div class="empty" data-auto-submit-results="contacts-empty"
+                 hidden="@(Model.Contacts.Count == 0 ? null : "hidden")">
+                @if (Model.Contacts.Count == 0)
+                {
+                    <p>@OperatorLabels.Contacts.NoneFound</p>
+                }
+            </div>
         </section>
         @* One panel per type, in this order, each sorted by name; a type with no matching contact is absent (operator, 13 October 2026). *@
-        @foreach (var role in Enum.GetValues<ContactRole>())
-        {
-            var rows = Model.Contacts.Where(contact => contact.Role == role).ToArray();
-            if (rows.Length == 0) continue;
-            var heading = OperatorLabels.Contacts.Plural(role);
-            var isPrincipal = role == ContactRole.Principal;
-            var hasPostcode = role == ContactRole.Repairer;
-            var hasNextPage = Model.TypesWithNextPage.Contains(role);
-            <section class="panel" aria-labelledby="contacts-@role-title">
+        <div class="stack" data-auto-submit-results="contacts-panels">
+            @foreach (var role in Enum.GetValues<ContactRole>())
+            {
+                var rows = Model.Contacts.Where(contact => contact.Role == role).ToArray();
+                if (rows.Length == 0) continue;
+                var heading = OperatorLabels.Contacts.Plural(role);
+                var isPrincipal = role == ContactRole.Principal;
+                var hasPostcode = role == ContactRole.Repairer;
+                var hasNextPage = Model.TypesWithNextPage.Contains(role);
+                <section class="panel" aria-labelledby="contacts-@role-title">
                 <div class="panel-head"><h2 id="contacts-@role-title">@heading</h2></div>
                 <div class="table-wrap no-border"><table class="table table--compact"><caption class="sr-only">@heading</caption><thead><tr>@if (isPrincipal) { <th>@OperatorLabels.PrincipalAdministration.Code</th> }<th>Name</th><th>Email</th><th>Phone</th>@if (hasPostcode) { <th>Postcode</th> }@if (!isPrincipal) { <th>Linked principals</th> }<th>Last case</th>@if (Model.ConfirmedChats is not null) { <th>@OperatorLabels.WhatsApp.Title</th> }<th>Status</th><th><span class="sr-only">Open</span></th></tr></thead><tbody>
                 @foreach (var contact in rows)
@@ -64,15 +68,16 @@
                         </nav>
                     </div>
                 }
-            </section>
-        }
+                </section>
+            }
+        </div>
     </div>
 </div>
 
 <div class="dialog-backdrop" data-dialog="contact-type-dialog" hidden>
     <section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="contact-type-title">
         <div class="dialog-head"><h2 id="contact-type-title" tabindex="-1" data-dialog-initial-focus>Add contact</h2><button class="dialog-close" type="button" data-dialog-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg></button></div>
-        <div class="dialog-body"><div class="contact-kind-grid">@foreach (var role in Enum.GetValues<ContactRole>()) { <a class="contact-kind" asp-route-createType="@role" asp-route-search="@Model.Search" asp-route-type="@Model.Type" asp-route-pageNumber="@Model.PageNumber"><strong>@OperatorLabels.Contacts.Type(role)</strong></a> }</div></div>
+        <div class="dialog-body"><div class="contact-kind-grid" data-auto-submit-results="contacts-create-links">@foreach (var role in Enum.GetValues<ContactRole>()) { <a class="contact-kind" asp-route-createType="@role" asp-route-search="@Model.Search" asp-route-type="@Model.Type" asp-route-pageNumber="@Model.PageNumber"><strong>@OperatorLabels.Contacts.Type(role)</strong></a> }</div></div>
         <div class="dialog-foot"><button class="btn" type="button" data-dialog-close>Cancel</button></div>
     </section>
 </div>

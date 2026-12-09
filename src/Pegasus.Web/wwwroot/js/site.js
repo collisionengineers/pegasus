@@ -1050,19 +1050,199 @@
     (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bind);
 })();
 
-// A filter form marked data-auto-submit submits itself when any of
-// its selects change; the noscript Apply button covers the rest. A search
-// input in the same form submits itself too, 300ms after the last keystroke,
-// skipping a submit when the reload's own value has not actually changed.
+// A filter form marked data-auto-submit submits when its selects change, or
+// after 300ms of search typing. Search forms marked data-search-fetch update
+// only their server-rendered result regions so the live field stays mounted.
 (function () {
+    'use strict';
+
+    var searchForms = [];
+
+    function invalidate(state) {
+        state.revision++;
+        if (state.timer) {
+            window.clearTimeout(state.timer);
+            state.timer = null;
+        }
+        if (state.controller) {
+            state.controller.abort();
+            state.controller = null;
+        }
+    }
+
+    function targetUrl(form) {
+        var values = new FormData(form);
+        var query = new URLSearchParams();
+        values.forEach(function (value, key) {
+            if (typeof value === 'string') {
+                query.append(key, value);
+            }
+        });
+        var url = new URL(form.action || window.location.href, window.location.href);
+        if (url.origin !== window.location.origin || (form.method || 'get').toLowerCase() !== 'get') {
+            return null;
+        }
+        // GET form submission replaces the action's query with its successful
+        // controls. The action path and its Cases focus fragment remain intact.
+        url.search = query.toString();
+        return url;
+    }
+
+    function resultRegions(root) {
+        var regions = Array.prototype.slice.call(root.querySelectorAll('[data-auto-submit-results]'));
+        if (root !== document && root.matches && root.matches('[data-auto-submit-results]')) {
+            regions.unshift(root);
+        }
+        var map = Object.create(null);
+        for (var i = 0; i < regions.length; i++) {
+            var key = regions[i].getAttribute('data-auto-submit-results');
+            if (!key || map[key]) {
+                return null;
+            }
+            map[key] = regions[i];
+        }
+        return map;
+    }
+
+    function fallback(state, revision) {
+        if (revision !== state.revision) {
+            return;
+        }
+        state.controller = null;
+        // submit() deliberately bypasses this handler and gives the latest
+        // live controls the browser's ordinary server-rendered GET route.
+        window.HTMLFormElement.prototype.submit.call(state.form);
+    }
+
+    function installResults(state, revision, requestUrl, response, html) {
+        if (revision !== state.revision) {
+            return;
+        }
+        var current = resultRegions(document);
+        var parsed = new DOMParser().parseFromString(html, 'text/html');
+        var incoming = resultRegions(parsed);
+        if (!current || !incoming) {
+            fallback(state, revision);
+            return;
+        }
+        var currentKeys = Object.keys(current).sort();
+        var incomingKeys = Object.keys(incoming).sort();
+        if (currentKeys.length === 0
+            || currentKeys.length !== incomingKeys.length
+            || currentKeys.some(function (key, index) { return key !== incomingKeys[index]; })) {
+            fallback(state, revision);
+            return;
+        }
+
+        var landed = new URL(response.url || requestUrl.href, window.location.href);
+        if (landed.origin !== window.location.origin) {
+            fallback(state, revision);
+            return;
+        }
+
+        currentKeys.forEach(function (key) {
+            var oldRegion = current[key];
+            var newRegion = document.importNode(incoming[key], true);
+            oldRegion.replaceWith(newRegion);
+            (window.pegasusMountBinders || []).forEach(function (bind) { bind(newRegion); });
+        });
+
+        landed.hash = requestUrl.hash;
+        window.history.replaceState(window.history.state, '', landed.toString());
+        state.controller = null;
+    }
+
+    function requestResults(state) {
+        if (state.composing) {
+            return;
+        }
+        var requestUrl = targetUrl(state.form);
+        if (!requestUrl) {
+            window.HTMLFormElement.prototype.submit.call(state.form);
+            return;
+        }
+        var revision = state.revision;
+        var controller = typeof AbortController === 'function' ? new AbortController() : null;
+        state.controller = controller;
+        var options = { method: 'GET', credentials: 'same-origin', cache: 'no-store' };
+        if (controller) {
+            options.signal = controller.signal;
+        }
+        window.fetch(requestUrl.toString(), options).then(function (response) {
+            if (revision !== state.revision) {
+                return null;
+            }
+            if (!response.ok
+                || !(response.headers.get('Content-Type') || '').toLowerCase().includes('text/html')) {
+                fallback(state, revision);
+                return null;
+            }
+            return response.text().then(function (html) {
+                installResults(state, revision, requestUrl, response, html);
+                return null;
+            });
+        }).catch(function () {
+            fallback(state, revision);
+        });
+    }
+
+    function scheduleSearch(state) {
+        invalidate(state);
+        if (state.composing) {
+            return;
+        }
+        state.timer = window.setTimeout(function () {
+            state.timer = null;
+            requestResults(state);
+        }, 300);
+    }
+
     document.querySelectorAll('form[data-auto-submit]').forEach(function (form) {
+        if (form.dataset.autoSubmitBound === 'true') {
+            return;
+        }
+        form.dataset.autoSubmitBound = 'true';
+        var search = form.querySelector('input[type="search"]');
+        var state = {
+            form: form,
+            revision: 0,
+            timer: null,
+            controller: null,
+            composing: false
+        };
+        if (form.hasAttribute('data-search-fetch')) {
+            searchForms.push(state);
+            form.addEventListener('submit', function () {
+                invalidate(state);
+            });
+            form.addEventListener('change', function (event) {
+                if (event.target instanceof HTMLSelectElement) {
+                    invalidate(state);
+                    requestResults(state);
+                }
+            });
+            if (search) {
+                search.addEventListener('compositionstart', function () {
+                    state.composing = true;
+                    invalidate(state);
+                });
+                search.addEventListener('compositionend', function () {
+                    state.composing = false;
+                    scheduleSearch(state);
+                });
+                search.addEventListener('input', function () {
+                    scheduleSearch(state);
+                });
+            }
+            return;
+        }
+
         form.addEventListener('change', function (event) {
             if (event.target instanceof HTMLSelectElement) {
                 form.submit();
             }
         });
 
-        var search = form.querySelector('input[type="search"]');
         if (!search) {
             return;
         }
@@ -1080,6 +1260,13 @@
                 }
             }, 300);
         });
+    });
+
+    window.addEventListener('popstate', function () {
+        searchForms.forEach(function (state) { invalidate(state); });
+    });
+    window.addEventListener('pagehide', function () {
+        searchForms.forEach(function (state) { invalidate(state); });
     });
 })();
 
@@ -2428,16 +2615,17 @@
     if (workspace) {
         // The ticked count is the bare number; Correct classification opens its
         // dialog only while something is ticked (a post with nothing ticked writes nothing).
-        var count = workspace.querySelector('[data-bulk-count]');
         var ticks = function () { return workspace.querySelectorAll('input[data-mail-tick]:checked').length; };
-        if (count) {
-            count.textContent = String(ticks());
-            workspace.addEventListener('change', function (event) {
-                if (event.target instanceof Element && event.target.matches('input[data-mail-tick]')) {
-                    count.textContent = String(ticks());
-                }
-            });
-        }
+        var syncBulkCount = function () {
+            var count = workspace.querySelector('[data-bulk-count]');
+            if (count) { count.textContent = String(ticks()); }
+        };
+        syncBulkCount();
+        workspace.addEventListener('change', function (event) {
+            if (event.target instanceof Element && event.target.matches('input[data-mail-tick]')) {
+                syncBulkCount();
+            }
+        });
         document.addEventListener('click', function (event) {
             var button = event.target instanceof Element ? event.target.closest('[data-bulk-classify]') : null;
             if (button && ticks() === 0) {
@@ -3314,7 +3502,11 @@ window.pegasusPreferences = (function () {
     var ROW = '.row-button, .scope-button, .inbox-ledger-row, tr[data-select-href], tr[data-cases-row]';
     // By root, so the bell's list, fetched when the dialog opens, roves too.
     function bindRowLists(root) {
-        root.querySelectorAll('[data-row-list]').forEach(function (list) {
+        var lists = Array.prototype.slice.call(root.querySelectorAll('[data-row-list]'));
+        if (root instanceof Element && root.matches('[data-row-list]')) {
+            lists.unshift(root);
+        }
+        lists.forEach(function (list) {
             if (list.dataset.rowListBound === 'true') {
                 return;
             }

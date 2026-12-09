@@ -1,0 +1,67 @@
+namespace Pegasus.ArchitectureTests;
+
+public sealed class SearchCaretContractTests
+{
+    [Fact]
+    public void SharedSearchHandlerKeepsTheLiveFormAndUsesOnlyCurrentSameOriginResults()
+    {
+        var script = Source("src", "Pegasus.Web", "wwwroot", "js", "site.js");
+
+        Assert.Contains("form.hasAttribute('data-search-fetch')", script, StringComparison.Ordinal);
+        Assert.Contains("search.addEventListener('input', function () {", script, StringComparison.Ordinal);
+        Assert.Contains("window.fetch(requestUrl.toString(), options)", script, StringComparison.Ordinal);
+        Assert.Contains("revision !== state.revision", script, StringComparison.Ordinal);
+        Assert.Contains("landed.origin !== window.location.origin", script, StringComparison.Ordinal);
+        Assert.Contains("history.replaceState", script, StringComparison.Ordinal);
+        Assert.Contains("window.HTMLFormElement.prototype.submit.call(state.form)", script, StringComparison.Ordinal);
+        var installStart = script.IndexOf("function installResults(", StringComparison.Ordinal);
+        var requestStart = script.IndexOf("function requestResults(", installStart, StringComparison.Ordinal);
+        Assert.True(installStart >= 0 && requestStart > installStart);
+        Assert.DoesNotContain(".value =", script[installStart..requestStart], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FiveSearchFormsHaveStableServerRenderedResultsIncludingEmptyStates()
+    {
+        var contacts = Source("src", "Pegasus.Web", "Pages", "Administration", "Contacts", "Index.cshtml");
+        var cases = Source("src", "Pegasus.Web", "Pages", "Cases", "Index.cshtml");
+        var mail = Source("src", "Pegasus.Web", "Pages", "Mail", "Index.cshtml");
+        var photos = Source("src", "Pegasus.Web", "Pages", "PhotoCapture", "Index.cshtml");
+
+        Assert.Equal(1, Count(contacts, "data-search-fetch"));
+        Assert.Contains("data-auto-submit-results=\"contacts-empty\"", contacts, StringComparison.Ordinal);
+        Assert.Contains("@if (Model.Contacts.Count == 0)", contacts, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"contacts-panels\"", contacts, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"contacts-create-links\"", contacts, StringComparison.Ordinal);
+
+        Assert.Equal(1, Count(cases, "data-search-fetch"));
+        Assert.Contains("data-auto-submit-results=\"cases-clear\"", cases, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"cases-table\"", cases, StringComparison.Ordinal);
+        Assert.Contains("data-auto-submit-results=\"cases-pages\"", cases, StringComparison.Ordinal);
+        Assert.Contains("@if (Model.Rows.Count == 0)", cases, StringComparison.Ordinal);
+
+        Assert.Equal(1, Count(mail, "data-search-fetch"));
+        foreach (var key in new[] { "mail-scopes", "mail-toolbar-meta", "mail-bulk", "mail-list", "mail-pages" })
+        {
+            Assert.Contains($"data-auto-submit-results=\"{key}\"", mail, StringComparison.Ordinal);
+        }
+        Assert.Contains("Model.Results.Items.Count == 0", mail, StringComparison.Ordinal);
+
+        Assert.Equal(2, Count(photos, "data-search-fetch"));
+        foreach (var key in new[]
+        {
+            "photo-tabs", "photo-direct-scopes", "photo-direct-clear", "photo-direct-list", "photo-direct-pages",
+            "photo-standing-directory", "photo-standing-total", "photo-standing-clear", "photo-standing-list", "photo-standing-pages"
+        })
+        {
+            Assert.Contains($"data-auto-submit-results=\"{key}\"", photos, StringComparison.Ordinal);
+        }
+        Assert.Equal(2, Count(photos, "@if (Model.Rows.Count == 0)"));
+    }
+
+    private static int Count(string source, string value) =>
+        (source.Length - source.Replace(value, string.Empty, StringComparison.Ordinal).Length) / value.Length;
+
+    private static string Source(params string[] path) =>
+        File.ReadAllText(Path.Combine([RepositoryRoot.Find(), .. path]));
+}
