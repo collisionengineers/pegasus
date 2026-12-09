@@ -6198,8 +6198,8 @@
 
     // Lays an <img> out so the crop region (in the rotated source's
     // fractions) fills the box; the image is expected to sit centred at its
-    // natural aspect (max-width/max-height 100%). Returns nothing; writes the
-    // element's transform and clip-path.
+    // natural aspect (max-width/max-height 100%). Writes the transform and
+    // clip-path and returns the painted crop's dimensions for Zoom layout.
     function fitImage(img, crop, rotation, boxWidth, boxHeight, zoom) {
         var rot = normalRotation(rotation);
         var rotated = rot % 180 !== 0;
@@ -6212,14 +6212,18 @@
         var bw = rotated ? boxHeight : boxWidth;
         var bh = rotated ? boxWidth : boxHeight;
         var c = unrotate(crop || { left: 0, top: 0, width: 1, height: 1 }, rot);
-        var k = Math.min(bw / (c.width * W), bh / (c.height * H));
+        var k = zoom ? 2 : Math.min(bw / (c.width * W), bh / (c.height * H));
         if (!Number.isFinite(k) || k <= 0) { k = 1; }
         var tx = -k * (c.left + c.width / 2 - .5) * W;
         var ty = -k * (c.top + c.height / 2 - .5) * H;
         if (!isFull(c)) {
             img.style.clipPath = 'inset(' + (c.top * 100) + '% ' + ((1 - c.left - c.width) * 100) + '% ' + ((1 - c.top - c.height) * 100) + '% ' + (c.left * 100) + '%)';
         }
-        img.style.transform = 'rotate(' + rot + 'deg) ' + (zoom ? 'scale(2)' : 'translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px) scale(' + k.toFixed(4) + ')');
+        img.style.transform = 'rotate(' + rot + 'deg) translate(' + tx.toFixed(1) + 'px,' + ty.toFixed(1) + 'px) scale(' + k.toFixed(4) + ')';
+        return {
+            width: (rotated ? c.height * H : c.width * W) * k,
+            height: (rotated ? c.width * W : c.height * H) * k
+        };
     }
 
     // ---- preparation staging ------------------------------------------------------
@@ -6584,12 +6588,40 @@
                 return !element.disabled && !element.hidden && element.getClientRects().length > 0 && !element.closest('[hidden]');
             });
         }
+        var zoomFrame = null;
+        function clearZoomFrame() {
+            if (!zoomFrame) { return; }
+            stage.insertBefore(image, zoomFrame);
+            zoomFrame.remove();
+            zoomFrame = null;
+            image.style.marginLeft = '';
+            image.style.marginTop = '';
+        }
+        function sizeZoomFrame(size, width, height) {
+            if (!zoomFrame) {
+                zoomFrame = document.createElement('div');
+                zoomFrame.className = 'case-viewer-zoom-frame';
+                stage.insertBefore(zoomFrame, image);
+                zoomFrame.appendChild(image);
+            }
+            image.style.marginLeft = (-image.clientWidth / 2) + 'px';
+            image.style.marginTop = (-image.clientHeight / 2) + 'px';
+            zoomFrame.style.width = size.width + 'px';
+            zoomFrame.style.height = size.height + 'px';
+            // A scrollbar can reduce the available dimension. Fit once more
+            // with the stage's actual client size when that happens.
+            if (stage.clientWidth !== width || stage.clientHeight !== height) {
+                window.requestAnimationFrame(fit);
+            }
+        }
         function stageBox() {
             return { width: stage.clientWidth - 28, height: stage.clientHeight - 28 };
         }
         function fit() {
             var item = current();
             if (!item || state.kind !== 'image') { return; }
+            if (!state.zoom || state.crop) { clearZoomFrame(); }
+            var stageWidth = stage.clientWidth, stageHeight = stage.clientHeight;
             var box = stageBox();
             var rotated = state.rotation % 180 !== 0;
             image.style.maxWidth = (rotated ? stage.clientHeight : stage.clientWidth) - 28 + 'px';
@@ -6602,13 +6634,15 @@
             }
             var value = preparable(item) ? get(item.occurrence) : null;
             var viewCrop = value ? turnRect(value.crop, state.rotation - value.rotation) : null;
-            fitImage(image, viewCrop, state.rotation, box.width, box.height, state.zoom);
+            var painted = fitImage(image, viewCrop, state.rotation, box.width, box.height, state.zoom);
+            if (state.zoom && painted) { sizeZoomFrame(painted, stageWidth, stageHeight); }
         }
         function render() {
             var item = current();
             if (!item) { return; }
             var kind = item.kind || previewKind(item.mediaType);
             state.kind = kind;
+            if (kind !== 'image') { clearZoomFrame(); }
             name.textContent = item.name;
             var value = preparable(item) ? get(item.occurrence) : null;
             tag.textContent = item.tag || '';

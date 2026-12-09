@@ -43,13 +43,14 @@ const evidenceViewer = `<div class="dialog-backdrop evidence-viewer" data-eviden
  <select data-precase-tag-select><option value="">Tag</option></select><span data-precase-tag-list></span></div>
  <form data-precase-crop-form hidden><input name="intakeAssetId"><input name="expectedVersion"><input name="rotation"><input name="clear"><input name="cropLeft"><input name="cropTop"><input name="cropWidth"><input name="cropHeight"></form>
  <div class="dialog-foot"><button data-evidence-previous>Previous</button><button data-evidence-next>Next</button></div></section></div>`;
-function page(kind) {
+function page(kind, standalone) {
     const card = (id, src, crop) => `<div data-preparation-card data-preparation-occurrence="${id}" data-preparation-version="1" data-preparation-in-report="true"
       data-preparation-rotation="0" ${crop ? 'data-preparation-crop-left="0.1" data-preparation-crop-top="0.2" data-preparation-crop-width="0.5" data-preparation-crop-height="0.4"' : 'data-preparation-crop-left="0" data-preparation-crop-top="0" data-preparation-crop-width="1" data-preparation-crop-height="1"'}>
       <a id="${id}" href="${src}" data-evidence-item data-evidence-preparation-occurrence="${id}" data-media-type="image/png" data-file-name="${id}">View</a></div>`;
-    const contents = kind === 'case'
+    const standaloneItems = `<div data-evidence-set><a id="portrait" href="/portrait.svg" data-evidence-item data-evidence-start="true" data-media-type="image/png" data-file-name="portrait">View</a><a id="landscape" href="/landscape.svg" data-evidence-item data-media-type="image/png" data-file-name="landscape">View</a></div><div data-case-viewer-host>${caseViewer.replace('data-case-viewer tabindex', 'data-case-viewer data-viewer-standalone="true" tabindex')}</div>`;
+    const contents = standalone ? standaloneItems : kind === 'case'
         ? `<article data-case-record data-case-editing="true"><div data-sticky-block><nav data-section-nav></nav></div><main id="case-main"><section class="record-section" id="section-files" data-section="files"><form id="case-edit-form"></form><div data-evidence-set>${card('portrait', '/portrait.svg', false)}${card('landscape', '/landscape.svg', false)}${card('cropped', '/portrait.svg', true)}</div></section></main></article><div data-case-viewer-host>${caseViewer}</div>`
-        : `<div data-evidence-set><a id="portrait" href="/portrait.svg" data-evidence-item data-media-type="image/png" data-file-name="portrait" data-precase-asset="asset" data-precase-rotation="0" data-precase-crop="0.1,0.2,0.5,0.4">View</a><a id="landscape" href="/landscape.svg" data-evidence-item data-media-type="image/png" data-file-name="landscape">View</a></div>${evidenceViewer}`;
+        : `<div data-evidence-set><a id="portrait" href="/portrait.svg" data-evidence-item data-media-type="image/png" data-file-name="portrait" data-precase-asset="asset" data-precase-rotation="0" data-precase-crop="0.1,0.2,0.5,0.4">View</a><a id="landscape" href="/landscape.svg" data-evidence-item data-media-type="image/png" data-file-name="landscape">View</a><a id="pdf" href="data:application/pdf;base64,JVBERi0xLjQ=" data-evidence-item data-media-type="application/pdf">PDF</a><a id="video" href="data:video/mp4;base64,AAAA" data-evidence-item data-media-type="video/mp4">Video</a></div>${evidenceViewer}`;
     const labelledImages = `<script>
     function labelled(width, height) {
         var canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
@@ -61,14 +62,14 @@ function page(kind) {
         return canvas.toDataURL('image/png');
     }
     var images = { '/portrait.svg': labelled(500, 1200), '/landscape.svg': labelled(1400, 500) };
-    document.querySelectorAll('[data-evidence-item]').forEach(function (item) { item.href = images[item.getAttribute('href')]; });
+    document.querySelectorAll('[data-evidence-item]').forEach(function (item) { var image = images[item.getAttribute('href')]; if (image) { item.href = image; } });
     </script>`;
     return `<!doctype html><html><head><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/case.css"><link rel="stylesheet" href="/precase.css"><style>*{transition:none!important;scroll-behavior:auto!important}</style></head><body>${contents}${labelledImages}<script src="/site.js"></script><script src="/case.js"></script><script>window.fixtureReady=true</script></body></html>`;
 }
 const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (assets[path]) { res.setHeader('Content-Type', path.endsWith('.css') ? 'text/css' : 'text/javascript'); res.end(assets[path]); return; }
-    res.setHeader('Content-Type', 'text/html'); res.end(page(path === '/case' ? 'case' : 'evidence'));
+    res.setHeader('Content-Type', 'text/html'); res.end(page(path === '/case' ? 'case' : 'evidence', new URL(req.url, 'http://localhost').searchParams.has('standalone')));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -107,21 +108,23 @@ try {
     let navigation = 0;
     const navigate = async path => {
         const marker = 'fixture=' + ++navigation;
-        await send('Page.navigate', { url: origin + path + '?' + marker });
+        await send('Page.navigate', { url: origin + path + (path.includes('?') ? '&' : '?') + marker });
         await wait(`location.search.indexOf('${marker}') >= 0 && window.fixtureReady === true`);
     };
     const dimensions = async (width, height) => { await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await paint(); };
     const boxes = async (stage, image) => evaluate(`(function () {
-        var stage = document.querySelector(${JSON.stringify(stage)}).getBoundingClientRect();
+        var box = document.querySelector(${JSON.stringify(stage)}); var stage = box.getBoundingClientRect();
         var img = document.querySelector(${JSON.stringify(image)}); var rect = img.getBoundingClientRect();
-        return { stage: { left: stage.left, top: stage.top, right: stage.right, bottom: stage.bottom },
+        return { stage: { left: stage.left + box.clientLeft, top: stage.top + box.clientTop,
+                right: stage.left + box.clientLeft + box.clientWidth, bottom: stage.top + box.clientTop + box.clientHeight },
             image: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, clip: img.style.clipPath };
     })()`);
     const clippedCase = () => evaluate(`(function () {
         var img = document.querySelector('[data-viewer-image]');
-        var stage = document.querySelector('[data-viewer-stage]').getBoundingClientRect();
+        var box = document.querySelector('[data-viewer-stage]'), stage = box.getBoundingClientRect();
         var rect = img.getBoundingClientRect(), matrix = new DOMMatrixReadOnly(getComputedStyle(img).transform);
         var inset = (img.style.clipPath.match(/[-0-9.]+(?=%)/g) || []).map(Number);
+        if (!inset.length) { inset = [0, 0, 0, 0]; }
         if (inset.length !== 4) { return null; }
         var xs = [inset[3] / 100, 1 - inset[1] / 100], ys = [inset[0] / 100, 1 - inset[2] / 100];
         var points = [];
@@ -130,7 +133,9 @@ try {
             points.push({ x: rect.left + rect.width / 2 + matrix.a * dx + matrix.c * dy,
                 y: rect.top + rect.height / 2 + matrix.b * dx + matrix.d * dy });
         }); });
-        return { stage: { left: stage.left, top: stage.top, right: stage.right, bottom: stage.bottom },
+        return { stage: { left: stage.left + box.clientLeft, top: stage.top + box.clientTop,
+                right: stage.left + box.clientLeft + box.clientWidth, bottom: stage.top + box.clientTop + box.clientHeight },
+            scroll: { left: box.scrollLeft, top: box.scrollTop, maxLeft: box.scrollWidth - box.clientWidth, maxTop: box.scrollHeight - box.clientHeight },
             painted: { left: Math.min(...points.map(p => p.x)), top: Math.min(...points.map(p => p.y)),
                 right: Math.max(...points.map(p => p.x)), bottom: Math.max(...points.map(p => p.y)) }, inset: inset };
     })()`);
@@ -138,7 +143,25 @@ try {
         assert.ok(inner.left >= outer.left - 1 && inner.top >= outer.top - 1 && inner.right <= outer.right + 1 && inner.bottom <= outer.bottom + 1,
             `${label}: ${JSON.stringify({ outer, inner })}`);
     };
-    for (const [width, height] of [[1280, 800], [760, 520]]) {
+    const zoomCorners = async label => {
+        for (const [x, y, corner] of [['min', 'min', 'top left'], ['max', 'min', 'top right'],
+            ['min', 'max', 'bottom left'], ['max', 'max', 'bottom right']]) {
+            await evaluate(`(function () { var s = document.querySelector('[data-viewer-stage]');
+                s.scrollLeft = '${x}' === 'max' ? s.scrollWidth : 0;
+                s.scrollTop = '${y}' === 'max' ? s.scrollHeight : 0; })()`);
+            await paint();
+            const measured = await clippedCase();
+            const point = { x: x === 'max' ? measured.painted.right : measured.painted.left,
+                y: y === 'max' ? measured.painted.bottom : measured.painted.top };
+            assert.ok(point.x >= measured.stage.left - 2 && point.x <= measured.stage.right + 2
+                && point.y >= measured.stage.top - 2 && point.y <= measured.stage.bottom + 2,
+                `${label} ${corner}: ${JSON.stringify({ point, measured })}`);
+            assert.ok(Math.abs(measured.scroll.left - (x === 'max' ? measured.scroll.maxLeft : 0)) <= 1
+                && Math.abs(measured.scroll.top - (y === 'max' ? measured.scroll.maxTop : 0)) <= 1,
+                'The browser reached the requested scroll extreme');
+        }
+    };
+    for (const [width, height] of [[1440, 900], [1280, 720], [760, 520]]) {
         await dimensions(width, height);
         for (const id of ['portrait', 'landscape']) {
             await navigate('/case'); await click('#' + id);
@@ -146,9 +169,29 @@ try {
             for (let turn = 0; turn < 4; turn++) {
                 await paint(); const measured = await boxes('[data-viewer-stage]', '[data-viewer-image]');
                 inside(measured.stage, measured.image, `Case ${id}, ${width}x${height}, turn ${turn}`);
+                await click('[data-viewer-zoom]'); await paint();
+                const magnified = await clippedCase();
+                assert.ok(magnified.painted.right - magnified.painted.left > measured.image.right - measured.image.left,
+                    'Zoom magnifies the displayed photograph');
+                await zoomCorners(`Case ${id}, ${width}x${height}, turn ${turn}`);
+                await click('[data-viewer-zoom]'); await paint();
+                const fitAgain = await boxes('[data-viewer-stage]', '[data-viewer-image]');
+                inside(fitAgain.stage, fitAgain.image, 'Fit again after Zoom');
                 await click('[data-viewer-rotate]');
             }
         }
+        await navigate('/case?standalone=1');
+        await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && !document.querySelector('[data-case-viewer]').hidden");
+        for (let turn = 0; turn < 4; turn++) {
+            await click('[data-viewer-zoom]'); await paint();
+            await zoomCorners(`Standalone, ${width}x${height}, turn ${turn}`);
+            await click('[data-viewer-zoom]'); await paint();
+            await click('[data-viewer-rotate]');
+        }
+        await click('[data-viewer-next]'); await paint();
+        assert.equal(await evaluate("document.querySelector('[data-viewer-name]').textContent"), 'landscape');
+        const nextFit = await boxes('[data-viewer-stage]', '[data-viewer-image]');
+        inside(nextFit.stage, nextFit.image, 'Standalone next image in Fit');
         await navigate('/case'); await click('#cropped');
         await wait("document.querySelector('[data-viewer-image]').naturalWidth > 0 && document.querySelector('[data-viewer-image]').style.clipPath !== ''");
         await paint();
@@ -158,6 +201,11 @@ try {
             const measured = await clippedCase();
             measured.inset.forEach((value, i) => assert.ok(Math.abs(value - originalClip[i]) < .0001, 'A view turn keeps the same source pixels'));
             inside(measured.stage, measured.painted, `Case cropped source, turn ${turn}`);
+            await click('[data-viewer-zoom]'); await paint();
+            const zoomCrop = await clippedCase();
+            zoomCrop.inset.forEach((value, i) => assert.ok(Math.abs(value - originalClip[i]) < .0001, 'Zoom keeps the same crop pixels'));
+            await zoomCorners(`Case crop, ${width}x${height}, turn ${turn}`);
+            await click('[data-viewer-zoom]'); await paint();
             await click('[data-viewer-rotate]');
         }
         await dimensions(900, 600);
@@ -193,6 +241,10 @@ try {
                 await dimensions(width, height);
             }
         }
+        await navigate('/evidence'); await click('#pdf');
+        assert.equal(await evaluate("document.querySelector('[data-evidence-document]').hidden"), false, 'PDF uses the document frame');
+        await click('[data-evidence-close]'); await click('#video');
+        assert.equal(await evaluate("document.querySelector('[data-evidence-video]').hidden"), false, 'Video uses the video control');
     }
     assert.deepEqual(errors, [], 'Viewer scripts raised no errors');
     console.log('PASS Case and Evidence viewer geometry');
