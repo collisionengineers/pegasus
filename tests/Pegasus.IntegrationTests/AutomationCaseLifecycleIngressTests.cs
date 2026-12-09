@@ -1022,6 +1022,14 @@ public sealed class AutomationCaseLifecycleIngressTests
                 row.CaseId == caseId && row.EventType == GarageAuthorisationPolicy.InitialReportSentEventType));
         }
 
+        // The initial report and its automatic hold leave an existing urgency mark.
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            await using var db = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            await db.CaseWorkflows.Where(row => row.CaseId == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.IsUrgent, true));
+        }
         // The accepted send holds the Case, in the sender's name, once.
         var beforeHold = await GetWorkflowVersionAsync(mcpFactory, caseId);
         var sent = await SeedInitialReportSendAsync(mcpFactory, generationId, Pegasus.Core.Operations.StaffMailState.Sent);
@@ -1035,6 +1043,7 @@ public sealed class AutomationCaseLifecycleIngressTests
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
             var workflow = await db.CaseWorkflows.AsNoTracking().SingleAsync(row => row.CaseId == caseId);
             Assert.Equal(nameof(CaseLifecycleState.Held), workflow.State);
+            Assert.True(workflow.IsUrgent);
             Assert.True(workflow.HoldAwaitsRepairInvoice);
             Assert.Equal(GarageAuthorisationPolicy.AwaitingRepairInvoice, workflow.HoldReason);
             var sender = await db.Set<StaffMailSendOperationEntity>().AsNoTracking().SingleAsync(row => row.Id == sent);

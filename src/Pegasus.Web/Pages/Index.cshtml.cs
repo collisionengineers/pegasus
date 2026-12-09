@@ -753,8 +753,8 @@ public partial class IndexModel(
                 // Preserve the independent Activity and sections without Case subjects.
                 LogSectionFailed(logger, "urgency", exception);
                 IsUnavailable |= Attention?.Items.Any(item => item.CaseId is not null) == true;
-                NewCasesUnavailable |= NewCases?.Page.Items.Count > 0;
-                SystemActionsUnavailable |= SystemActions?.Items.Count > 0;
+                NewCasesUnavailable |= NewCases?.Page.Items.Count > 0 == true;
+                SystemActionsUnavailable |= SystemActions?.Items.Count > 0 == true;
                 AiJobsUnavailable |= ShownAiJobs.Any(row => row.Job.SubjectKind == AiJobSubjectKind.Case
                     && row.Job.SubjectId is not null);
             }
