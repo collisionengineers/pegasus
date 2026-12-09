@@ -533,6 +533,11 @@ else uses it: no report prints it and no workflow depends on it.
 
 ### Urgent mark
 
+> “Buttons: "Mark as urgent" and "Clear urgent mark". Case history: "Case
+> marked as urgent" and "Urgent mark cleared". When the report is sent the
+> mark clears with the existing sent entry, with no extra line.” “Urgent”
+> labels the marker, the banner and the Case list filter.
+
 Case Actions offers **Mark as urgent** or **Clear urgent mark** to staff under
 the same conditions as Case alerts, without taking an edit lease. A marked
 Case has a persistent **Urgent** banner. History says **Case marked as urgent**

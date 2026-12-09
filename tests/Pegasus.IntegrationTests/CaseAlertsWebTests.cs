@@ -82,9 +82,9 @@ public sealed partial class CaseAlertsWebTests
         Assert.Contains(openCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(closedCaseId.ToString("D"), urgentList, StringComparison.OrdinalIgnoreCase);
         var centre = await GetHtmlAsync(readerClient, "/?tab=new-cases");
-        Assert.Contains("status status--amber">Urgent", centre, StringComparison.Ordinal);
+        Assert.Contains("status status--amber\">Urgent", centre, StringComparison.Ordinal);
         var refreshedCentre = await GetHtmlAsync(readerClient, "/?handler=Refresh&tab=new-cases");
-        Assert.Contains("status status--amber">Urgent", refreshedCentre, StringComparison.Ordinal);
+        Assert.Contains("status status--amber\">Urgent", refreshedCentre, StringComparison.Ordinal);
         using (var clearRes = await raiserClient.PostAsync(
             $"/Cases/{openCaseId:D}?handler=SetCaseUrgency",
             Form(AntiforgeryValue(await GetHtmlAsync(raiserClient, $"/Cases/{openCaseId:D}")), ("operationKey", "web-clear-urgent"),
