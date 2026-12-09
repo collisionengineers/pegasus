@@ -289,6 +289,34 @@ function Test-PegasusArtifactManifest {
     }
 }
 
+function Assert-PegasusClassifierArchiveBoundary {
+    <# Validate the neutral shared module and keep WhatsApp agent assets out of the mail ZIP. #>
+    param([Parameter(Mandatory)][string] $ArchivePath)
+
+    $archive = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
+    try {
+        $commonPresent = $false
+        foreach ($entry in $archive.Entries) {
+            $name = $entry.FullName.Replace('\', '/')
+            if ($name -ceq 'node_modules/@pegasus/classifier-common/index.js') { $commonPresent = $true }
+            if ($name -match '(?i)(^|/)pegasus-whatsapp-classifier-agent(/|$)|(^|/)non-content-types\.json$' -or
+                $name -match '(?i)^(dist/|node_modules/@pegasus/).*whatsapp') {
+                throw "Classifier archive contains WhatsApp agent material: $name"
+            }
+            if ($name -match '^(dist/|node_modules/@pegasus/).*\.js$') {
+                $reader = [IO.StreamReader]::new($entry.Open())
+                try { $content = $reader.ReadToEnd() }
+                finally { $reader.Dispose() }
+                if ($content -match 'automation\.whatsapp|pegasus_whatsapp_') {
+                    throw "Classifier archive contains a WhatsApp scope or tool: $name"
+                }
+            }
+        }
+        if (-not $commonPresent) { throw 'Classifier archive is missing the common classifier module.' }
+    }
+    finally { $archive.Dispose() }
+}
+
 function Get-PegasusClassifierNativeEntry {
     # The Claude Agent SDK runs this Linux x64 executable; the release ZIP marks
     # it executable and the manifest validator requires it.

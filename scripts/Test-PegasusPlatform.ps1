@@ -314,6 +314,41 @@ try {
     New-ZipFixture -Source $webArchiveSource -Archive $webZipPath
     New-ZipFixture -Source $workerArchiveSource -Archive $workerZipPath
     New-ZipFixture -Source $classifierArchiveSource -Archive $classifierZipPath
+    # The same archive-boundary check runs on the CI probe and the release ZIP.
+    # A dependency's credentials.js is valid; WhatsApp package paths, shared
+    # eligibility data, or WhatsApp tools in owned JS are not.
+    $boundarySource = Join-Path $fixtureRoot 'boundary-archive'
+    $boundaryZip = Join-Path $fixtureRoot 'boundary.zip'
+    $commonModule = Join-Path $boundarySource 'node_modules/@pegasus/classifier-common/index.js'
+    $dependencyFile = Join-Path $boundarySource 'node_modules/@anthropic-ai/sdk/lib/credentials.js'
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $commonModule)) | Out-Null
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $dependencyFile)) | Out-Null
+    [IO.File]::WriteAllText($commonModule, 'export const version = 1;')
+    [IO.File]::WriteAllText($dependencyFile, 'dependency credentials module')
+    New-ZipFixture -Source $boundarySource -Archive $boundaryZip
+    Assert-PegasusClassifierArchiveBoundary -ArchivePath $boundaryZip
+    foreach ($probe in @(
+        @{ Path = 'node_modules/pegasus-whatsapp-classifier-agent/index.js'; Value = 'agent' },
+        @{ Path = 'elsewhere/non-content-types.json'; Value = '[]' },
+        @{ Path = 'dist/runs.js'; Value = 'automation.whatsapp' }
+    )) {
+        $probePath = Join-Path $boundarySource $probe.Path
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $probePath)) | Out-Null
+        [IO.File]::WriteAllText($probePath, $probe.Value)
+        New-ZipFixture -Source $boundarySource -Archive $boundaryZip
+        $rejected = $false
+        try { Assert-PegasusClassifierArchiveBoundary -ArchivePath $boundaryZip }
+        catch { $rejected = $true }
+        if (-not $rejected) { throw "Classifier archive accepted forbidden $($probe.Path)." }
+        [IO.File]::Delete($probePath)
+    }
+    [IO.File]::Delete($commonModule)
+    New-ZipFixture -Source $boundarySource -Archive $boundaryZip
+    $rejected = $false
+    try { Assert-PegasusClassifierArchiveBoundary -ArchivePath $boundaryZip }
+    catch { $rejected = $true }
+    if (-not $rejected) { throw 'Classifier archive accepted a missing common module.' }
+
     Set-Content -LiteralPath (Join-Path $fixtureRoot $nativeBundle.Name) -Value 'artifact contract fixture' -Encoding utf8NoBOM
     $artifacts = @('web.zip', 'worker.zip', 'classifier.zip', $nativeBundle.Name) | ForEach-Object {
         $path = Join-Path $fixtureRoot $_

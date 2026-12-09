@@ -87,8 +87,8 @@ WantedBy=timers.target
 `journalctl --user -u pegasus-classifier` is its log. `dist/` is ignored, so a
 move of the checkout does not change it by itself: on this host
 `Initialize-LocalDevelopment.ps1` (skill section 6) rebuilds it whenever the
-classifier folder's Git tree differs from the one recorded in
-`dist/.source-tree` by the last build, and Status's `ClassifierBuild` reads
+mail classifier or common package Git tree differs from the pair whose
+identity was recorded in `dist/.source-tree` by the last build, and Status's `ClassifierBuild` reads
 `current`, `stale` or `not built`. A build by hand writes no record,
 so the next Initialize builds again.
 

@@ -199,6 +199,7 @@ try {
         [IO.Compression.CompressionLevel]::Optimal,
         $false)
     New-PegasusClassifierArchive -Source $classifierPublish -Archive (Join-Path $releaseRoot 'classifier.zip')
+    Assert-PegasusClassifierArchiveBoundary -ArchivePath (Join-Path $releaseRoot 'classifier.zip')
 
     $migrationIdentity = Get-PegasusMigrationIdentity -MigrationsDirectory ./src/Pegasus.Infrastructure/Persistence/Migrations
     $artifacts = @('web.zip', 'worker.zip', 'classifier.zip', $migrationBundleName) | ForEach-Object {
