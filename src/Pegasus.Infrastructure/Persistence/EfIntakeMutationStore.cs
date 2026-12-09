@@ -270,6 +270,7 @@ internal sealed class EfIntakeMutationStore(
         });
 
         await context.SaveChangesAsync(cancellationToken);
+        await EfIntakeWorkStore.BringForwardForLinkAsync(context, receipt.Id, occurredAtUtc, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return DeclaredDestinationLinkOutcome.Linked;
     }
@@ -452,6 +453,7 @@ internal sealed class EfIntakeMutationStore(
         });
 
         await context.SaveChangesAsync(cancellationToken);
+        await EfIntakeWorkStore.BringForwardForLinkAsync(context, receipt.Id, occurredAtUtc, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return AutomaticCaseAssociationOutcome.Associated;
     }
@@ -673,9 +675,6 @@ internal sealed class EfIntakeMutationStore(
                 }
                 await EfDashboardPhotoWorkStore.EnqueueForReceiptAsync(context, dashboardReaderGate, @case.Id,
                     receipt.Id, request.OperationKey.Trim(), occurredAtUtc, token);
-                // The link is committed with the receipt's waiting work due
-                // now; a replay of the same key returns before this point.
-                await EfIntakeWorkStore.BringForwardForLinkAsync(context, receipt.Id, occurredAtUtc, token);
             },
             occurredAtUtc,
             cancellationToken);
@@ -1212,6 +1211,13 @@ internal sealed class EfIntakeMutationStore(
         try
         {
             await context.SaveChangesAsync(cancellationToken);
+            if (eventType == "intake_case_linked")
+            {
+                // The link commits with the receipt's waiting work due now;
+                // a replay of the same key returned before this point.
+                await EfIntakeWorkStore.BringForwardForLinkAsync(
+                    context, receipt.Id, occurredAtUtc, cancellationToken);
+            }
             await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)

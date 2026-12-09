@@ -797,6 +797,8 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         }
 
         Assert.Equal(stagedReceiptId, await services.GetRequiredService<IIntakeWorkStore>()
+            .FindStagedReceiptIdForLinkAsync(receipt.Id, default));
+        Assert.Null(await services.GetRequiredService<IIntakeWorkStore>()
             .FindStagedReceiptIdForReceiptAsync(receipt.Id, default));
         await LinkAsync(services, receipt.Id, caseId);
 
@@ -844,12 +846,13 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     }
 
     /// <summary>
-    /// A link that lands while an attempt is processing makes that attempt's
-    /// scheduled retry due once; a link the attempt already observed does not
-    /// shorten the next backoff.
+    /// A link that lands while an attempt is processing is compared with the
+    /// link the attempt observed in the same transaction that settles its
+    /// retry: the retry is due now, once. A link the attempt already observed
+    /// keeps the backoff.
     /// </summary>
     [Fact]
-    public async Task ALinkDuringAnAttemptMakesItsRetryDueOnceAtSettlement()
+    public async Task ALinkDuringAnAttemptMakesItsRetryDueAtSettlementOnce()
     {
         using var factory = new IntakeWebApplicationFactory();
         var caseId = await SeedCaseAsync(factory);
@@ -860,15 +863,14 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         await UnlinkAsync(services, receipt.Id, caseId);
         await SetWorkAsync(factory, stagedReceiptId, "dispatched", now.AddMinutes(-1), attempts: 0);
-        var claimed = await store.ClaimProcessingAsync(stagedReceiptId, now, TimeSpan.FromMinutes(5), default);
-        var attempt = Assert.IsType<IntakeWorkItem>(claimed?.WorkItem);
+        var attempt = Assert.IsType<IntakeWorkItem>(
+            (await store.ClaimProcessingAsync(stagedReceiptId, now, TimeSpan.FromMinutes(5), default))?.WorkItem);
         Assert.Equal(0, attempt.ObservedLinkStamp);
 
         await LinkAsync(services, receipt.Id, caseId);
         await store.RetryProcessingAsync(
             attempt.Id, Assert.IsType<string>(attempt.LeaseToken), now.AddHours(2),
-            "intake_processing_failure", terminal: false, default);
-        await store.ExpediteLinkedRetryAsync(attempt.Id, attempt.ObservedLinkStamp, now, default);
+            "intake_processing_failure", false, attempt.ObservedLinkStamp, now, default);
 
         Assert.Equal(now, await DueAsync(factory, stagedReceiptId));
 
@@ -879,8 +881,100 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.NotEqual(0, next.ObservedLinkStamp);
         await store.RetryProcessingAsync(
             next.Id, Assert.IsType<string>(next.LeaseToken), now.AddHours(2),
-            "intake_processing_failure", terminal: false, default);
-        await store.ExpediteLinkedRetryAsync(next.Id, next.ObservedLinkStamp, now, default);
+            "intake_processing_failure", false, next.ObservedLinkStamp, now, default);
+
+        Assert.Equal(now.AddHours(2), await DueAsync(factory, stagedReceiptId));
+    }
+
+    /// <summary>
+    /// A link reversed before the attempt settles leaves the normal backoff,
+    /// and a terminal settlement is never made due.
+    /// </summary>
+    [Theory]
+    [InlineData("unlinked")]
+    [InlineData("terminal")]
+    public async Task ASettlementKeepsItsDueTimeWhenNoLinkStandsOrTheFailureIsTerminal(string scenario)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, stagedReceiptId) = await LinkWithoutFilingAsync(services, caseId);
+        var store = services.GetRequiredService<IIntakeWorkStore>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await UnlinkAsync(services, receipt.Id, caseId);
+        await SetWorkAsync(factory, stagedReceiptId, "dispatched", now.AddMinutes(-1), attempts: 0);
+        var attempt = Assert.IsType<IntakeWorkItem>(
+            (await store.ClaimProcessingAsync(stagedReceiptId, now, TimeSpan.FromMinutes(5), default))?.WorkItem);
+        await LinkAsync(services, receipt.Id, caseId);
+        if (scenario == "unlinked")
+        {
+            await UnlinkAsync(services, receipt.Id, caseId);
+        }
+
+        await store.RetryProcessingAsync(
+            attempt.Id, Assert.IsType<string>(attempt.LeaseToken), now.AddHours(2),
+            "intake_processing_failure", scenario == "terminal", attempt.ObservedLinkStamp, now, default);
+
+        Assert.Equal(now.AddHours(2), await DueAsync(factory, stagedReceiptId));
+    }
+
+    /// <summary>
+    /// A link by the declared-destination path (the photo-capture settler) also
+    /// makes a scheduled retry due now.
+    /// </summary>
+    [Fact]
+    public async Task ADeclaredDestinationLinkBringsAScheduledRetryForward()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, stagedReceiptId) = await LinkWithoutFilingAsync(services, caseId);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeManualAssociations.Where(value => value.IntakeReceiptId == receipt.Id).ExecuteDeleteAsync();
+        }
+        await SetWorkAsync(factory, stagedReceiptId, "retry_scheduled", now.AddHours(2), attempts: 2);
+
+        var outcome = await services.GetRequiredService<IIntakeMutationStore>().LinkDeclaredDestinationAsync(
+            new DeclaredDestinationLinkRequest(
+                receipt.Id, caseId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+                $"declared:{Guid.NewGuid():N}", "Declared by staff."),
+            now, default);
+
+        Assert.Equal(DeclaredDestinationLinkOutcome.Linked, outcome);
+        Assert.Equal(now, await DueAsync(factory, stagedReceiptId));
+    }
+
+    /// <summary>
+    /// With no evaluation, a staged receipt of the same identity but different
+    /// bytes is not this receipt's work: the link lookup finds nothing and no
+    /// wake is made; the ordinary lookup never uses the identity fallback.
+    /// </summary>
+    [Fact]
+    public async Task AConflictingSourceHashIsNotTreatedAsTheReceiptsWork()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, stagedReceiptId) = await LinkWithoutFilingAsync(services, caseId);
+        var store = services.GetRequiredService<IIntakeWorkStore>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await UnlinkAsync(services, receipt.Id, caseId);
+        await SetWorkAsync(factory, stagedReceiptId, "retry_scheduled", now.AddHours(2), attempts: 1);
+        await using (var db = await factory.Database.CreateContextAsync())
+        {
+            await db.IntakeEvaluations.Where(value => value.StagedReceiptId == stagedReceiptId).ExecuteDeleteAsync();
+            await db.IntakeStagedReceipts.Where(value => value.Id == stagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(value => value.SourceHash, new string('0', 64)));
+        }
+
+        Assert.Null(await store.FindStagedReceiptIdForLinkAsync(receipt.Id, default));
+        Assert.Null(await store.FindStagedReceiptIdForReceiptAsync(receipt.Id, default));
+        await LinkAsync(services, receipt.Id, caseId);
 
         Assert.Equal(now.AddHours(2), await DueAsync(factory, stagedReceiptId));
     }

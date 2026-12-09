@@ -262,6 +262,11 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Read before the work row is locked, as a link locks its association
+        // before the work row. A link committing after this read is treated as
+        // new by the settlement, which only costs a prompt extra pass.
+        var observedLinkStamp = await ObservedLinkStampAsync(
+            context, stagedReceiptId, cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         var item = await LockedForReceipt(context, stagedReceiptId)
             .Include(item => item.StagedReceipt)
@@ -294,15 +299,7 @@ public sealed class EfIntakeWorkStore(
         {
             mapped = mapped with { IsReevaluation = true, HasPendingEvaluation = false };
         }
-        mapped = mapped with
-        {
-            ObservedLinkStamp = await LinkStampAsync(
-                context,
-                item.ProcessedReceiptId,
-                item.StagedReceipt.SourceChannel,
-                item.StagedReceipt.ExternalReceiptToken,
-                cancellationToken)
-        };
+        mapped = mapped with { ObservedLinkStamp = observedLinkStamp };
         return (mapped, Map(item.StagedReceipt));
     }
 
@@ -406,22 +403,89 @@ public sealed class EfIntakeWorkStore(
         return Map(evaluation);
     }
 
-    public async Task RetryProcessingAsync(
+    public Task RetryProcessingAsync(
         Guid workItemId,
         string leaseToken,
         DateTimeOffset dueAtUtc,
         string failureCode,
         bool terminal,
+        CancellationToken cancellationToken) =>
+        SettleRetryAsync(
+            workItemId, leaseToken, dueAtUtc, failureCode, terminal,
+            compareLink: false, observedLinkStamp: 0, nowUtc: dueAtUtc, cancellationToken);
+
+    public Task RetryProcessingAsync(
+        Guid workItemId,
+        string leaseToken,
+        DateTimeOffset dueAtUtc,
+        string failureCode,
+        bool terminal,
+        long observedLinkStamp,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken) =>
+        SettleRetryAsync(
+            workItemId, leaseToken, dueAtUtc, failureCode, terminal,
+            compareLink: true, observedLinkStamp, nowUtc, cancellationToken);
+
+    /// <summary>
+    /// Settles the lease-owned attempt as one transaction. A scheduled retry
+    /// is due now instead of at its backoff when the receipt holds a staff or
+    /// agent link the attempt had not observed when it claimed the work, so a
+    /// link that landed while the attempt was processing is never left on the
+    /// long delay, whatever happens to the process afterwards. The association
+    /// is locked before the work row, the order a link takes them in.
+    /// </summary>
+    private async Task SettleRetryAsync(
+        Guid workItemId,
+        string leaseToken,
+        DateTimeOffset dueAtUtc,
+        string failureCode,
+        bool terminal,
+        bool compareLink,
+        long observedLinkStamp,
+        DateTimeOffset nowUtc,
         CancellationToken cancellationToken)
     {
-        await UpdateClaimedAsync(workItemId, leaseToken, item =>
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var linkedSinceClaim = false;
+        if (compareLink && !terminal)
         {
-            item.State = ToCode(terminal ? IntakeWorkState.Failed : IntakeWorkState.RetryScheduled);
-            item.DueAtUtc = dueAtUtc;
-            item.FailureCode = failureCode;
-            item.LeaseToken = null;
-            item.LeaseExpiresAtUtc = null;
-        }, cancellationToken);
+            var identity = await context.IntakeWorkItems
+                .AsNoTracking()
+                .Where(candidate => candidate.Id == workItemId && candidate.LeaseToken == leaseToken)
+                .Select(candidate => new
+                {
+                    candidate.ProcessedReceiptId,
+                    candidate.StagedReceipt.SourceChannel,
+                    candidate.StagedReceipt.ExternalReceiptToken
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (identity is not null)
+            {
+                var current = await LinkStampAsync(
+                    context,
+                    identity.ProcessedReceiptId,
+                    identity.SourceChannel,
+                    identity.ExternalReceiptToken,
+                    lockAssociation: true,
+                    cancellationToken);
+                linkedSinceClaim = current != 0 && current != observedLinkStamp;
+            }
+        }
+
+        var item = await Locked(context, workItemId).SingleOrDefaultAsync(
+            candidate => candidate.LeaseToken == leaseToken,
+            cancellationToken)
+            ?? throw new InvalidOperationException(
+                "The intake work item lease was lost before its state could be persisted.");
+        item.State = ToCode(terminal ? IntakeWorkState.Failed : IntakeWorkState.RetryScheduled);
+        item.DueAtUtc = linkedSinceClaim && nowUtc < dueAtUtc ? nowUtc : dueAtUtc;
+        item.FailureCode = failureCode;
+        item.LeaseToken = null;
+        item.LeaseExpiresAtUtc = null;
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task MarkPoisonedAsync(
@@ -504,15 +568,28 @@ public sealed class EfIntakeWorkStore(
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.IntakeEvaluations
+            .AsNoTracking()
+            .Where(item => item.ProcessedReceiptId == intakeReceiptId)
+            .OrderByDescending(item => item.Revision)
+            .Select(item => (Guid?)item.StagedReceiptId)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<Guid?> FindStagedReceiptIdForLinkAsync(
+        Guid intakeReceiptId,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         return await ResolveStagedReceiptIdAsync(context, intakeReceiptId, cancellationToken);
     }
 
     /// <summary>
-    /// The staged receipt behind a receipt: the latest evaluation naming it,
-    /// or, when no evaluation was committed (the first attempt created the
-    /// receipt and then failed), the staged receipt holding the same exact
-    /// source identity. Both identities are unique, so the pair is the stored
-    /// binding; no filename, subject or Case is matched.
+    /// The staged receipt behind a receipt for the link hand-off only: the
+    /// latest evaluation naming it, or, when no evaluation was committed (the
+    /// first attempt created the receipt and then failed), the staged receipt
+    /// with the same exact source identity AND the same source hash. A
+    /// contradictory hash is not this receipt's work and resolves to nothing.
     /// </summary>
     internal static async Task<Guid?> ResolveStagedReceiptIdAsync(
         PegasusDbContext context,
@@ -533,7 +610,7 @@ public sealed class EfIntakeWorkStore(
         var identity = await context.IntakeReceipts
             .AsNoTracking()
             .Where(item => item.Id == intakeReceiptId)
-            .Select(item => new { item.SourceChannel, item.ExternalReceiptToken })
+            .Select(item => new { item.SourceChannel, item.ExternalReceiptToken, item.SourceHash })
             .FirstOrDefaultAsync(cancellationToken);
         if (identity is null)
         {
@@ -543,17 +620,19 @@ public sealed class EfIntakeWorkStore(
         return await context.IntakeStagedReceipts
             .AsNoTracking()
             .Where(item => item.SourceChannel == identity.SourceChannel
-                && item.ExternalReceiptToken == identity.ExternalReceiptToken)
+                && item.ExternalReceiptToken == identity.ExternalReceiptToken
+                && item.SourceHash == identity.SourceHash)
             .Select(item => (Guid?)item.Id)
             .FirstOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>
-    /// A committed staff or agent link makes the receipt's waiting work due
-    /// now, inside the link's own transaction, so the first dispatch pass that
-    /// follows claims it. Only pending or scheduled-retry work with a later
-    /// due time moves; attempts, failure code, evaluation and any active lease
-    /// are untouched, and failed or completed work is never revived.
+    /// A committed association makes the receipt's waiting work due now, in
+    /// the association's own transaction after its rows are written (the
+    /// order every writer here uses: association, then work row). Only pending
+    /// or scheduled-retry work with a later due time moves; attempts, failure
+    /// code, evaluation and any active lease are untouched, and failed or
+    /// completed work is never revived.
     /// </summary>
     internal static async Task<int> BringForwardForLinkAsync(
         PegasusDbContext context,
@@ -575,20 +654,14 @@ public sealed class EfIntakeWorkStore(
                 cancellationToken);
     }
 
-    public async Task ExpediteLinkedRetryAsync(
-        Guid workItemId,
-        long observedLinkStamp,
-        DateTimeOffset nowUtc,
+    private static async Task<long> ObservedLinkStampAsync(
+        PegasusDbContext context,
+        Guid stagedReceiptId,
         CancellationToken cancellationToken)
     {
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // The association is read before the work row is locked and no lock is
-        // held meanwhile, as a link locks its association before the work row.
-        // A link that commits after this read finds the item already
-        // scheduled and brings it forward itself.
         var identity = await context.IntakeWorkItems
             .AsNoTracking()
-            .Where(item => item.Id == workItemId)
+            .Where(item => item.StagedReceiptId == stagedReceiptId)
             .Select(item => new
             {
                 item.ProcessedReceiptId,
@@ -596,47 +669,31 @@ public sealed class EfIntakeWorkStore(
                 item.StagedReceipt.ExternalReceiptToken
             })
             .FirstOrDefaultAsync(cancellationToken);
-        if (identity is null)
-        {
-            return;
-        }
-
-        var current = await LinkStampAsync(
-            context,
-            identity.ProcessedReceiptId,
-            identity.SourceChannel,
-            identity.ExternalReceiptToken,
-            cancellationToken);
-        if (current == 0 || current == observedLinkStamp)
-        {
-            return;
-        }
-
-        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        var item = await Locked(context, workItemId).SingleOrDefaultAsync(
-            candidate => candidate.State == "retry_scheduled" && candidate.DueAtUtc > nowUtc,
-            cancellationToken);
-        if (item is null)
-        {
-            return;
-        }
-
-        item.DueAtUtc = nowUtc;
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        return identity is null
+            ? 0
+            : await LinkStampAsync(
+                context,
+                identity.ProcessedReceiptId,
+                identity.SourceChannel,
+                identity.ExternalReceiptToken,
+                lockAssociation: false,
+                cancellationToken);
     }
 
     /// <summary>
     /// Identifies the receipt's active staff or agent link: zero when there is
     /// none, otherwise the association version plus one, so a relink differs
     /// from the link before it. An automatic association is the Worker's own
-    /// step and never counts.
+    /// step and never counts. With <paramref name="lockAssociation"/> the
+    /// association row (or its absence) is held for the transaction, so a link
+    /// either committed before the read or waits for the settlement.
     /// </summary>
     private static async Task<long> LinkStampAsync(
         PegasusDbContext context,
         Guid? processedReceiptId,
         string sourceChannel,
         string externalReceiptToken,
+        bool lockAssociation,
         CancellationToken cancellationToken)
     {
         var receiptId = processedReceiptId
@@ -646,14 +703,18 @@ public sealed class EfIntakeWorkStore(
                     && item.ExternalReceiptToken == externalReceiptToken)
                 .Select(item => (Guid?)item.Id)
                 .FirstOrDefaultAsync(cancellationToken);
-        if (receiptId is null)
+        if (receiptId is not { } id)
         {
             return 0;
         }
 
-        var version = await context.IntakeManualAssociations
+        var source = lockAssociation
+            ? context.IntakeManualAssociations.FromSqlInterpolated(
+                $"SELECT * FROM [IntakeManualAssociations] WITH (UPDLOCK, HOLDLOCK) WHERE [IntakeReceiptId] = {id}")
+            : context.IntakeManualAssociations;
+        var version = await source
             .AsNoTracking()
-            .Where(item => item.IntakeReceiptId == receiptId
+            .Where(item => item.IntakeReceiptId == id
                 && item.IsActive
                 && item.ActorKind != nameof(ActorKind.SystemWorker))
             .Select(item => (long?)item.Version)

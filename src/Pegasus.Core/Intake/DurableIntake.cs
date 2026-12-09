@@ -361,18 +361,33 @@ public interface IIntakeWorkStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Called after an attempt has settled as a scheduled retry. When the
-    /// receipt gained a staff or agent link after the attempt claimed the work
-    /// (the claim recorded <see cref="IntakeWorkItem.ObservedLinkStamp"/>), the
-    /// item is made due once so the next dispatch pass files the linked
-    /// material. An unchanged link, an unlinked receipt and any other state
-    /// leave the retry schedule alone.
+    /// The link hand-off's lookup: the staged receipt behind a receipt, also
+    /// when no evaluation was committed, through the exact source identity and
+    /// a matching source hash. Only the link hand-off uses it; the default is
+    /// the evaluation-only lookup.
     /// </summary>
-    Task ExpediteLinkedRetryAsync(
+    Task<Guid?> FindStagedReceiptIdForLinkAsync(
+        Guid intakeReceiptId,
+        CancellationToken cancellationToken) =>
+        FindStagedReceiptIdForReceiptAsync(intakeReceiptId, cancellationToken);
+
+    /// <summary>
+    /// Settles a lease-owned attempt as a retry or terminal failure. Unlike
+    /// the overload without a stamp, a scheduled retry is made due at
+    /// <paramref name="nowUtc"/> in the same transaction when the receipt
+    /// gained a staff or agent link after the claim recorded
+    /// <paramref name="observedLinkStamp"/>. The default ignores the stamp.
+    /// </summary>
+    Task RetryProcessingAsync(
         Guid workItemId,
+        string leaseToken,
+        DateTimeOffset dueAtUtc,
+        string failureCode,
+        bool terminal,
         long observedLinkStamp,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken) => Task.CompletedTask;
+        CancellationToken cancellationToken) =>
+        RetryProcessingAsync(workItemId, leaseToken, dueAtUtc, failureCode, terminal, cancellationToken);
 }
 
 public interface IIntakeWorkEnqueuer
@@ -1577,25 +1592,9 @@ public sealed class ProcessQueuedIntake(
             dueAtUtc,
             failureCode,
             terminal,
+            workItem.ObservedLinkStamp,
+            nowUtc,
             cancellationToken);
-        if (terminal)
-        {
-            return;
-        }
-
-        try
-        {
-            await workStore.ExpediteLinkedRetryAsync(
-                workItem.Id,
-                workItem.ObservedLinkStamp,
-                nowUtc,
-                cancellationToken);
-        }
-        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
-        {
-            // A hint only: the scheduled retry stands whatever happens here.
-            Activity.Current?.SetTag("intake.link_retry_expedite", "failed");
-        }
     }
 
     /// <summary>
@@ -2061,7 +2060,7 @@ public sealed class LinkIntake(
 
         try
         {
-            var stagedReceiptId = await workStore.FindStagedReceiptIdForReceiptAsync(receiptId, cancellationToken);
+            var stagedReceiptId = await workStore.FindStagedReceiptIdForLinkAsync(receiptId, cancellationToken);
             if (stagedReceiptId is { } id)
             {
                 await workEnqueuer.EnqueueAsync(id, cancellationToken);
