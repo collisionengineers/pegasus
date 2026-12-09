@@ -6247,6 +6247,8 @@
                 crop: crop,
                 stored: { rotation: normalRotation(number(card.getAttribute('data-preparation-rotation'), 0)), crop: { left: crop.left, top: crop.top, width: crop.width, height: crop.height } },
                 preview: card.getAttribute('data-preparation-preview') || '',
+                // An order the Engineer moved here that no answer has acknowledged yet.
+                orderMoved: false,
                 changed: false
             };
         }
@@ -6355,7 +6357,11 @@
     function set(id, patch) {
         var value = get(id);
         if (!value) { return null; }
-        if (patch.order !== undefined) { value.order = patch.order === null ? null : Math.max(1, Math.floor(number(patch.order, 1))); }
+        if (patch.order !== undefined) {
+            var movedTo = patch.order === null ? null : Math.max(1, Math.floor(number(patch.order, 1)));
+            if (movedTo !== value.order) { value.orderMoved = true; }
+            value.order = movedTo;
+        }
         // An image the report does not use never claims a page of its own.
         if (patch.fullPage !== undefined) { value.fullPage = !!patch.fullPage; }
         if (!value.inReport) { value.fullPage = false; }
@@ -6400,26 +6406,34 @@
             && value.fullPage === sent.fullPage && sameCrop(value.crop, sent.crop);
     }
     // A document action (a tag, In report) or a landed commit changed the
-    // images on the server while the Case form holds staged changes: take the
-    // preparation version, the report flag and the place the server now holds,
-    // and keep the staged rotation and crop. An image the server holds in the
-    // report keeps an order staged here that the answer did not carry (a
-    // newer move); the edit the commit carried is cleared once the answer
-    // acknowledges it. Adopting asks for no save of its own.
+    // images on the server while the Case form holds staged changes. One
+    // answer is adopted whole: its preparation version, report flag and place
+    // together. An answer older than the version already adopted is ignored
+    // as a whole, so an old membership never stands beside a newer version.
+    // The staged rotation and crop stay. A place the Engineer moved here and
+    // no answer has acknowledged also stays; a place not moved here (a tile
+    // staged only for its crop, say) always takes the server's. The edit a
+    // commit carried is cleared once its answer acknowledges it. Adopting
+    // asks for no save of its own.
     function adopt(id, tile, sent) {
         var store = staged();
         var value = store && store[id];
         if (!value) { return; }
-        value.version = Math.max(value.version, number(tile.getAttribute('data-preparation-version'), value.version));
+        var version = number(tile.getAttribute('data-preparation-version'), value.version);
+        if (version < value.version) { return; }
+        value.version = version;
         var inReport = tile.getAttribute('data-preparation-in-report') === 'true';
         if (inReport !== value.inReport) {
             value.inReport = inReport;
             if (!inReport) { value.fullPage = false; }
         }
-        var acknowledged = value.changed && sameAsSent(value, sent ? sent[id] : null);
+        var edit = sent ? sent[id] : null;
+        var acknowledged = value.changed && sameAsSent(value, edit);
+        if (edit && edit.order === value.order) { value.orderMoved = false; }
         if (!inReport) {
             value.order = null;
-        } else if (!value.changed || acknowledged) {
+            value.orderMoved = false;
+        } else if (!value.orderMoved) {
             value.order = tile.getAttribute('data-preparation-order') ? number(tile.getAttribute('data-preparation-order'), null) : null;
         }
         if (acknowledged) { value.changed = false; }
