@@ -633,11 +633,16 @@ public sealed class AutomationCaseLifecycleIngressTests
         var mark = await ReadStructuredContentAsync(marked);
         Assert.Equal("mark_report_sent", mark.GetProperty("action").GetString());
         Assert.Equal(generationId, mark.GetProperty("generationId").GetGuid());
+        Guid declarationIdAfterMark;
         Guid[] tasksAfterMark;
         await using (var taskScope = mcpFactory.Services.CreateAsyncScope())
         {
             await using var db = await taskScope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            declarationIdAfterMark = await db.CaseDeclaredReportSends.AsNoTracking()
+                .Where(item => item.WorkId == caseId)
+                .Select(item => item.Id)
+                .SingleAsync();
             tasksAfterMark = await db.CaseTasks.AsNoTracking()
                 .Where(item => item.CaseId == caseId)
                 .Select(item => item.Id)
@@ -704,6 +709,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         await using var verify = await verifyScope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         var declaration = await verify.CaseDeclaredReportSends.SingleAsync(item => item.WorkId == caseId);
+        Assert.Equal(declarationIdAfterMark, declaration.Id);
         Assert.Equal(generationId, declaration.GenerationId);
         Assert.Equal(nameof(ActorKind.Automation), declaration.MarkedByKind);
         Assert.Equal(ClientId, declaration.MarkedBySubjectId);
