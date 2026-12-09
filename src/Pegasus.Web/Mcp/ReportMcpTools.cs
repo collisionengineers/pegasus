@@ -500,6 +500,10 @@ internal sealed class ReportMcpTools(
                     : throw new McpException("The link_sent_evidence action needs evidenceId.");
                 break;
             case "mark_report_sent":
+                if (generationId == Guid.Empty)
+                {
+                    throw new McpException("Generate and confirm the report before marking it sent.");
+                }
                 markChannel = channel?.Trim() switch
                 {
                     "E-mail" or "Email" => Pegasus.Core.Cases.ReportSendChannel.Email,

@@ -627,7 +627,6 @@ public sealed class AutomationCaseLifecycleIngressTests
             operationKey = "mcp:mark-report-empty-evidence",
             action = "mark_report_sent",
             work = "current",
-            generationId,
             channel = "E-mail",
             fromMailboxId = Guid.NewGuid(),
             evidenceId = Guid.Empty
@@ -712,6 +711,19 @@ public sealed class AutomationCaseLifecycleIngressTests
         })))
         {
             Assert.Contains("already applied to case", await ReadErrorTextAsync(unknownGeneration), StringComparison.Ordinal);
+        }
+        using (var emptyGeneration = await PostMcpAsync(client, token, ToolCallPayload(77, "pegasus_report_action", new
+        {
+            caseId,
+            expectedVersion = version,
+            operationKey = "mcp:mark-report-no-generation",
+            action = "mark_report_sent",
+            work = "current",
+            generationId = Guid.Empty,
+            channel = "WhatsApp"
+        })))
+        {
+            Assert.Contains("Generate and confirm the report before marking it sent.", await ReadErrorTextAsync(emptyGeneration), StringComparison.Ordinal);
         }
 
         const string crossVerbKey = "mcp:mark-report-cross-verb";
