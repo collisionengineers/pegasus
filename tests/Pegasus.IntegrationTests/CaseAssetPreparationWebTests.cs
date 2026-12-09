@@ -710,6 +710,42 @@ public sealed class CaseAssetPreparationWebTests
             StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A genuine preparation version conflict is a changed Case like any
+    /// other: staff read the shared refusal, never the occurrence or the
+    /// versions the store compared.
+    /// </summary>
+    [Fact]
+    public async Task AStalePreparationVersionIsRefusedWithTheSharedSentence()
+    {
+        var fixture = new PreparedImages();
+        var store = fixture.Store(CaseLifecycleState.ReportPreparation);
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<ICaseAssetPreparationQueries>(services, store);
+            Substitute<ISaveCaseWorkspace>(services, store);
+        });
+        store.NextFailure = new CaseAssetPreparationVersionConflictException(
+            store.CaseId, fixture.OverviewOccurrenceId, 4, 7);
+
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=Save",
+            workspace.MutationForm(
+                "0a0b0c0d0e0f01020304050607080903",
+                "Reordered a report image.",
+                CropFields(fixture.OverviewOccurrenceId)));
+
+        AssertPrg(response, store.CaseId);
+        var html = await workspace.GetWorkspaceAsync();
+        Assert.Contains("role=\"alert\"", html, StringComparison.Ordinal);
+        Assert.Contains(
+            "The case action was not applied because the case changed, edit mode was lost, or the action is not permitted.",
+            html,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("preparation version", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Case asset '", html, StringComparison.Ordinal);
+    }
+
     /// <summary>One staged crop, as the workspace script posts it.</summary>
     private static (string Name, string Value)[] CropFields(Guid occurrenceId) =>
     [

@@ -1058,6 +1058,35 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// Adopting an answer's image tile (a landed commit, a tag, In report)
+    /// takes version, report membership and place together from one answer,
+    /// ignores an answer older than the version already adopted, keeps only a
+    /// place the Engineer moved and no answer acknowledged, and asks for no
+    /// save of its own (2543).
+    /// </summary>
+    [Fact]
+    public void AdoptingAnImageAnswerKeepsOnlyAMovedPlaceAndIgnoresAnOlderAnswer()
+    {
+        var script = File.ReadAllText(Path.Combine(
+            RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+
+        var adopt = FunctionBody(script, "    function adopt(id, tile, sent) {", "    ");
+        Assert.Contains("if (version < value.version) { return; }", adopt, StringComparison.Ordinal);
+        Assert.DoesNotContain("Math.max", adopt, StringComparison.Ordinal);
+        Assert.Contains("} else if (!value.orderMoved) {", adopt, StringComparison.Ordinal);
+        Assert.Contains("if (edit && edit.order === value.order) { value.orderMoved = false; }", adopt, StringComparison.Ordinal);
+        Assert.Contains("if (acknowledged) { value.changed = false; }", adopt, StringComparison.Ordinal);
+        Assert.Contains("writeHidden(true);", adopt, StringComparison.Ordinal);
+
+        var set = FunctionBody(script, "    function set(id, patch) {", "    ");
+        Assert.Contains("if (movedTo !== value.order) { value.orderMoved = true; }", set, StringComparison.Ordinal);
+
+        var write = FunctionBody(script, "    function writeHidden(quiet) {", "    ");
+        Assert.Contains("if (quiet) { return; }", write, StringComparison.Ordinal);
+        Assert.Contains("window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile, command.preparation);", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Answered estimate line ids must be applied to the rows that were
     /// actually posted (not by current DOM index), and any row in the grid that
     /// was not in that posted commit — including rows restored by Undo during a
