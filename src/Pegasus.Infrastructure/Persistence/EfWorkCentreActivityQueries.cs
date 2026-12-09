@@ -56,9 +56,9 @@ internal sealed class EfWorkCentreActivityQueries(IDbContextFactory<PegasusDbCon
 
     // Reports sent counts reports, each once, on its first send: an
     // Inspection + Audit Case's two reports count two, even when one e-mail
-    // carried both, and a re-send is not another report. Only this week's
-    // sends are read; a report with an earlier send was first sent before the
-    // week began.
+    // carried both, and a re-send is not another report. The first send across
+    // all history is read; a report with an earlier send was first sent before
+    // the week began.
     private static IQueryable<DateTimeOffset> ReportsSent(PegasusDbContext context, DateTimeOffset weekStartUtc)
     {
         var sends = ReportSends.All(context);
