@@ -153,6 +153,42 @@ internal sealed class EfRetainedMailboxMessageStore(
         return string.Equals(retainedImmutableMessageId, immutableMessageId, StringComparison.Ordinal);
     }
 
+    public async Task<IReadOnlyDictionary<string, Guid>> FindMailboxSearchMatchesAsync(
+        Guid mailboxId,
+        IReadOnlyList<string> immutableMessageIds,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(immutableMessageIds);
+        var requested = immutableMessageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (requested.Length > OldSystemLookupBounds.MaximumItems)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(immutableMessageIds),
+                requested.Length,
+                $"At most {OldSystemLookupBounds.MaximumItems} mailbox-search ids may be resolved at once.");
+        }
+        if (requested.Length == 0)
+        {
+            return new Dictionary<string, Guid>(StringComparer.Ordinal);
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var candidates = await context.RetainedMailboxMessages
+            .AsNoTracking()
+            .Where(item => item.MailboxId == mailboxId && requested.Contains(item.ImmutableMessageId))
+            .Select(item => new { item.ImmutableMessageId, item.Id })
+            .ToListAsync(cancellationToken);
+
+        // Preserve ordinal identity matching even if a provider or column
+        // collation compares strings more loosely than Graph identifiers do.
+        return candidates
+            .Where(item => requested.Contains(item.ImmutableMessageId, StringComparer.Ordinal))
+            .ToDictionary(item => item.ImmutableMessageId, item => item.Id, StringComparer.Ordinal);
+    }
+
     public async Task<IReadOnlyList<int>> CountManyAsync(
         IReadOnlyList<MailWorkspaceScope> scopes,
         CancellationToken cancellationToken)

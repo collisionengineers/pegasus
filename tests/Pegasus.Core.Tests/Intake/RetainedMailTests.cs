@@ -976,6 +976,12 @@ public sealed class RetainedMailTests
         public Task<RetainedMailSearchMatches> FindSearchMatchesAsync(string searchTerm, string? principalCode, CancellationToken cancellationToken) =>
             Task.FromResult(new RetainedMailSearchMatches(searchTerm, [], principalCode));
 
+        public Task<IReadOnlyDictionary<string, Guid>> FindMailboxSearchMatchesAsync(
+            Guid mailboxId,
+            IReadOnlyList<string> immutableMessageIds,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<string, Guid>>(new Dictionary<string, Guid>(StringComparer.Ordinal));
+
         public Task<RetainedMailPage> ListAsync(
             MailWorkspaceScope scope,
             int page,

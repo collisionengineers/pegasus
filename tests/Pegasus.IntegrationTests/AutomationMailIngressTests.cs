@@ -1,6 +1,10 @@
 using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -85,6 +89,91 @@ public sealed class AutomationMailIngressTests
             Assert.True(document.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
             Assert.Contains("1 to 200 characters", document.RootElement.ToString(), StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task MailboxSearchPointsOnlyToAnExactRetainedMailboxMessage()
+    {
+        var instructionsId = TestMailboxId.From(MailboxId);
+        var otherMailboxId = TestMailboxId.From("other-approved-mailbox");
+        var source = new FixedMailboxSearchSource(new MailboxSearchResult(
+        [
+            new(instructionsId, MailboxAddress, "instructions-1", "Same subject", "sender@example.invalid", NowUtc, "preview"),
+            new(instructionsId, MailboxAddress, "unretained-same-subject", "Same subject", "sender@example.invalid", NowUtc, "preview"),
+            new(instructionsId, MailboxAddress, "never-retained", "Different subject", "sender@example.invalid", NowUtc, "preview"),
+            new(otherMailboxId, "other@example.invalid", "instructions-1", "Same subject", "sender@example.invalid", NowUtc, "preview")
+        ],
+        [
+            new(instructionsId, MailboxAddress, OldSystemLookupState.Available),
+            new(otherMailboxId, "other@example.invalid", OldSystemLookupState.Available)
+        ],
+        false));
+        using var baseFactory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var factory = WithAutomationMcp(baseFactory).WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IApprovedMailboxSearchSource>();
+                services.AddSingleton<IApprovedMailboxSearchSource>(source);
+            }));
+
+        var retainedIds = await SeedRetainedAsync(factory, count: 2);
+        var otherRetainedId = Guid.NewGuid();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            await using (context)
+            {
+                await TestMailboxId.EnsureApprovedAsync(context, "other-approved-mailbox", "other@example.invalid", NowUtc.AddDays(-1));
+                await context.SaveChangesAsync();
+            }
+            await scope.ServiceProvider.GetRequiredService<EfRetainedMailboxMessageStore>().RetainAsync(
+                new(
+                    otherMailboxId,
+                    "other@example.invalid",
+                    "instructions-1",
+                    "other:instructions-1",
+                    NowUtc,
+                    1024,
+                    new string('B', 64),
+                    new(
+                        "inbox",
+                        "conversation-other",
+                        "<other-message@example.invalid>",
+                        [],
+                        "sender@example.invalid",
+                        "Sender",
+                        ["intake@example.invalid"],
+                        [],
+                        [],
+                        "Same subject",
+                        "Retained body",
+                        [],
+                        IsRead: false),
+                    NowUtc),
+                CancellationToken.None);
+            await using var read = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            otherRetainedId = await read.RetainedMailboxMessages
+                .Where(item => item.MailboxId == otherMailboxId && item.ImmutableMessageId == "instructions-1")
+                .Select(item => item.Id)
+                .SingleAsync();
+        }
+
+        using var client = factory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        using var response = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(1, "pegasus_mail_mailbox_search", new { query = "Same subject" }));
+        var items = (await ReadStructuredContentAsync(response)).GetProperty("items").EnumerateArray().ToArray();
+
+        Assert.Equal(retainedIds[0], items[0].GetProperty("retainedMessageId").GetGuid());
+        Assert.Equal(JsonValueKind.Null, items[1].GetProperty("retainedMessageId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, items[2].GetProperty("retainedMessageId").ValueKind);
+        Assert.Equal(otherRetainedId, items[3].GetProperty("retainedMessageId").GetGuid());
+        Assert.Equal("instructions-1", items[0].GetProperty("messageId").GetString());
+        Assert.Equal(otherMailboxId.ToString("D"), items[3].GetProperty("mailboxId").GetString());
     }
 
     [Fact]
@@ -263,6 +352,16 @@ public sealed class AutomationMailIngressTests
               AND EventKind = N'pegasus_mail_get'
               AND Outcome = N'Failed'
             """));
+    }
+
+    private sealed class FixedMailboxSearchSource(MailboxSearchResult result) : IApprovedMailboxSearchSource
+    {
+        public Task<MailboxSearchResult> SearchAsync(
+            Guid? mailboxId,
+            string term,
+            int maximumItemsPerMailbox,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(result);
     }
 
     [Fact]

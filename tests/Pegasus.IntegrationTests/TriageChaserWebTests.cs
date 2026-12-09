@@ -1619,6 +1619,12 @@ public sealed partial class QdosTriageIntegrationTests
     private sealed class CountingRetainedMailQueries(IRetainedMailQueries inner, TriageReadCounts counts)
         : IRetainedMailQueries
     {
+        public Task<IReadOnlyDictionary<string, Guid>> FindMailboxSearchMatchesAsync(
+            Guid mailboxId,
+            IReadOnlyList<string> immutableMessageIds,
+            CancellationToken cancellationToken) =>
+            inner.FindMailboxSearchMatchesAsync(mailboxId, immutableMessageIds, cancellationToken);
+
         public Task<RetainedMailSearchMatches> FindSearchMatchesAsync(string searchTerm, string? principalCode, CancellationToken cancellationToken) =>
             inner.FindSearchMatchesAsync(searchTerm, principalCode, cancellationToken);
 
