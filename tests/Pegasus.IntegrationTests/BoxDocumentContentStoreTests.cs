@@ -213,7 +213,7 @@ public sealed class BoxDocumentContentStoreTests
             Assert.All(proofs, proof => Assert.Equal(CaseRootId, proof.Id));
             Assert.Equal(1, box.RequestCount - before);
 
-            store.DropProof(CaseRootId);
+            store.DropProof(proofs[0]);
             await store.ProveFolderAsync(CaseRootId, cancellationToken: CancellationToken.None);
             Assert.Equal(2, box.RequestCount - before);
         }
