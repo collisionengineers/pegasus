@@ -52,6 +52,11 @@ internal sealed class EfClassifierRunStore(IDbContextFactory<PegasusDbContext> c
             {
                 return await CloseOnceAsync(closing, cancellationToken);
             }
+            catch (DbUpdateConcurrencyException) when (attempt < MaximumCloseAttempts)
+            {
+                // The failed context and its pending items have been disposed by CloseOnceAsync.
+                // Read the winning close in a fresh context below.
+            }
             catch (DbUpdateException exception) when (IsDuplicate(exception) && attempt < MaximumCloseAttempts)
             {
                 // Read again below.

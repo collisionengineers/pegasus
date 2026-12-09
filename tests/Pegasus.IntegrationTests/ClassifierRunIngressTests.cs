@@ -1,6 +1,11 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
+using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Mcp;
 using Pegasus.Web.Presentation;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -230,6 +235,142 @@ public sealed class ClassifierRunIngressTests
         var refused = Assert.Single(across, result => result.Error is not null);
         Assert.Contains("cannot use its identifier", refused.Error!.Message, StringComparison.Ordinal);
         Assert.Equal(1, await database.ScalarAsync<int>($"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{acrossId}' AND FinishedAtUtc IS NOT NULL"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenRunClosesRaceWithoutOverwritingTheWinner(bool withItems)
+    {
+        var gate = new CloseUpdateGate();
+        using var factory = new IntakeWebApplicationFactory("Development", true, saveChangesInterceptor: gate);
+        using var host = WithAutomationMcp(factory);
+        await using var scope = host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IClassifierRunStore>();
+        var database = await factory.DatabaseAsync;
+        var at = DateTimeOffset.UtcNow;
+        var runId = Guid.NewGuid();
+        var first = Closing(runId, ClassifierRunSource.Mail, at.AddMinutes(1));
+        var second = Closing(runId, ClassifierRunSource.Mail, at.AddMinutes(2));
+        if (!withItems)
+        {
+            first = first with { Result = first.Result with { Items = [] } };
+            second = second with { Result = second.Result with { Items = [] } };
+        }
+
+        await store.OpenAsync(new(runId, first.Facts, first.RecordedBy, at), CancellationToken.None);
+        var closes = await Task.WhenAll(
+            store.CloseAsync(first, CancellationToken.None),
+            store.CloseAsync(second, CancellationToken.None));
+
+        Assert.Equal(2, gate.Contexts.Count);
+        Assert.Equal(1, closes.Count(close => !close.IsReplay));
+        Assert.Equal(1, closes.Count(close => close.IsReplay));
+        var winner = Assert.Single(closes, close => !close.IsReplay);
+        var loser = Assert.Single(closes, close => close.IsReplay);
+        Assert.Equal(winner.FinishedAtUtc, loser.FinishedAtUtc);
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{runId}' AND FinishedAtUtc = '{winner.FinishedAtUtc:O}'"));
+        Assert.Equal(withItems ? 1 : 0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{runId}'"));
+        if (withItems)
+        {
+            var expected = winner.FinishedAtUtc == first.AtUtc ? first.Result.Items[0].MessageId : second.Result.Items[0].MessageId;
+            Assert.Equal(1, await database.ScalarAsync<int>(
+                $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{runId}' AND MessageId = '{expected}'"));
+        }
+    }
+
+    [Fact]
+    public async Task CancelledCloseLeavesTheOpenRunAndNoItems()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        await using var scope = host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IClassifierRunStore>();
+        var database = await factory.DatabaseAsync;
+        var at = DateTimeOffset.UtcNow;
+        var closing = Closing(Guid.NewGuid(), ClassifierRunSource.Mail, at.AddMinutes(1));
+        await store.OpenAsync(new(closing.RunId, closing.Facts, closing.RecordedBy, at), CancellationToken.None);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.CloseAsync(closing, cancellation.Token));
+
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{closing.RunId}' AND FinishedAtUtc IS NULL"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{closing.RunId}'"));
+    }
+
+    [Fact]
+    public async Task FailedPopulatedCloseRollsBackRunAndItemsThenCanBeRetried()
+    {
+        var failure = new FailCloseCommand();
+        using var factory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: failure);
+        using var host = WithAutomationMcp(factory);
+        await using var scope = host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IClassifierRunStore>();
+        var database = await factory.DatabaseAsync;
+        var at = DateTimeOffset.UtcNow;
+        var closing = Closing(Guid.NewGuid(), ClassifierRunSource.Mail, at.AddMinutes(1));
+        await store.OpenAsync(new(closing.RunId, closing.Facts, closing.RecordedBy, at), CancellationToken.None);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => store.CloseAsync(closing, CancellationToken.None));
+        Assert.True(failure.Triggered);
+
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRuns WHERE Id = '{closing.RunId}' AND FinishedAtUtc IS NULL"));
+        Assert.Equal(0, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{closing.RunId}'"));
+        var saved = await store.CloseAsync(closing, CancellationToken.None);
+        Assert.False(saved.IsReplay);
+        Assert.Equal(closing.AtUtc, saved.FinishedAtUtc);
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ClassifierRunItems WHERE RunId = '{closing.RunId}' AND MessageId = '{closing.Result.Items[0].MessageId}'"));
+    }
+
+    private sealed class FailCloseCommand : DbCommandInterceptor
+    {
+        private int remaining = 1;
+        public bool Triggered { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("INSERT INTO [ClassifierRunItems]", StringComparison.Ordinal)
+                && Interlocked.Exchange(ref remaining, 0) == 1)
+            {
+                Triggered = true;
+                command.CommandText += "\n;THROW 51000, 'Injected classifier close failure', 1;";
+            }
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private sealed class CloseUpdateGate : SaveChangesInterceptor
+    {
+        private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentDictionary<Guid, byte> Contexts { get; } = new();
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            var context = eventData.Context;
+            if (context is not null && context.ChangeTracker.Entries<ClassifierRunEntity>()
+                .Any(entry => entry.State == EntityState.Modified && entry.Entity.FinishedAtUtc is not null))
+            {
+                Contexts.TryAdd(context.ContextId.InstanceId, 0);
+                if (Contexts.Count == 2)
+                {
+                    ready.TrySetResult();
+                }
+                await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            }
+            return result;
+        }
     }
 
     private static ClassifierRunClosing Closing(Guid runId, ClassifierRunSource source, DateTimeOffset at) =>

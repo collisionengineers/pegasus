@@ -61,6 +61,7 @@ public sealed class IntakeWebApplicationFactory : WebApplicationFactory<Program>
     private readonly IVrmRecognitionEngine? recognitionEngine;
     private readonly IResolveApprovedMailboxIdentity? approvedMailboxIdentityResolver;
     private readonly DbCommandInterceptor? commandInterceptor;
+    private readonly SaveChangesInterceptor? saveChangesInterceptor;
     private readonly bool useIntegrationTestAuthentication;
     private readonly bool initializeDevelopmentOffline;
     private readonly Task<LocalDbTestDatabase>? databaseRestore;
@@ -102,7 +103,8 @@ public sealed class IntakeWebApplicationFactory : WebApplicationFactory<Program>
         IVrmRecognitionEngine? recognitionEngine = null,
         IMailClassificationPolicy? mailClassificationPolicy = null,
         IResolveApprovedMailboxIdentity? approvedMailboxIdentityResolver = null,
-        DbCommandInterceptor? commandInterceptor = null)
+        DbCommandInterceptor? commandInterceptor = null,
+        SaveChangesInterceptor? saveChangesInterceptor = null)
     {
         this.environment = environment;
         this.localIntakeEnabled = localIntakeEnabled;
@@ -113,6 +115,7 @@ public sealed class IntakeWebApplicationFactory : WebApplicationFactory<Program>
         this.mailClassificationPolicy = mailClassificationPolicy;
         this.approvedMailboxIdentityResolver = approvedMailboxIdentityResolver;
         this.commandInterceptor = commandInterceptor;
+        this.saveChangesInterceptor = saveChangesInterceptor;
         this.useIntegrationTestAuthentication = useIntegrationTestAuthentication;
         this.initializeDevelopmentOffline = initializeDevelopmentOffline;
         // Restored from the per-run template rather than migrated here: this
@@ -225,6 +228,12 @@ public sealed class IntakeWebApplicationFactory : WebApplicationFactory<Program>
             {
                 services.ConfigureDbContext<PegasusDbContext>(
                     options => options.AddInterceptors(commandInterceptor),
+                    ServiceLifetime.Singleton);
+            }
+            if (saveChangesInterceptor is not null)
+            {
+                services.ConfigureDbContext<PegasusDbContext>(
+                    options => options.AddInterceptors(saveChangesInterceptor),
                     ServiceLifetime.Singleton);
             }
             if (databaseOpenGuard is not null)

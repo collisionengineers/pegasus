@@ -64,6 +64,7 @@ internal static class ClassifierRunModelConfiguration
             entity.ToTable("ClassifierRuns");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.Property(item => item.FinishedAtUtc).IsConcurrencyToken();
             entity.Property(item => item.Model).HasMaxLength(100).IsRequired();
             entity.Property(item => item.AgentVersion).HasMaxLength(40).IsRequired();
             entity.Property(item => item.Source).HasMaxLength(20).IsRequired();
