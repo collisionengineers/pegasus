@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -186,7 +187,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 "POST /api/2.0/files/content",
                 "POST /api/2.0/files/content"
             ],
-            box.Requests);
+            box.Requests.ToArray());
     }
 
     /// <summary>
@@ -307,7 +308,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         Assert.Equal(
             [$"GET /2.0/folders/{HoldingBox.HoldingFolderId}", "POST /api/2.0/files/content"],
-            box.Requests);
+            box.Requests.ToArray());
         Assert.Empty(publisher.Published);
         await using var verify = await database.CreateContextAsync();
         var stored = await verify.Set<IntakeAssetEntity>().SingleAsync(item => item.Id == asset.Id);
@@ -613,18 +614,19 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.Equal(HttpStatusCode.NotFound, Assert.IsType<HttpRequestException>(thrown.InnerException).StatusCode);
     }
 
-    private static EfCaseArtifactCustody HoldingCustody(
+    internal static EfCaseArtifactCustody HoldingCustody(
         IServiceProvider services,
         HoldingBox box,
         IDocumentContentCachePublisher? publisher = null,
         ILogger<EfCaseArtifactCustody>? logger = null,
-        IBoxAuthorizationHeaderProvider? authorizationHeaderProvider = null)
+        IBoxAuthorizationHeaderProvider? authorizationHeaderProvider = null,
+        IIntakeQuarantineArtifactStore? quarantineArtifactStore = null)
     {
         var client = HoldingBoxClient(box, authorizationHeaderProvider);
         return new EfCaseArtifactCustody(
             services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
             new BoxDocumentContentStore(client),
-            new MemoryArtifactStore(),
+            quarantineArtifactStore ?? new MemoryArtifactStore(),
             TimeProvider.System,
             client,
             HoldingBox.HoldingFolderId,
@@ -3462,15 +3464,16 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// replacement custody implementation. Every request is recorded, so a
     /// test can state exactly what custody asked Box for.
     /// </summary>
-    private sealed class HoldingBox
+    internal sealed class HoldingBox
     {
         public const string RootId = "405543781910";
         public const string HoldingFolderId = "holding-folder";
         public const string ParentFolderId = "holding-parent";
         public const string CaseFolderId = "case-folder";
-        private readonly Dictionary<string, (string Name, byte[] Bytes)> files = [];
-        public int UploadCount { get; private set; }
-        public List<string> Requests { get; } = [];
+        private readonly ConcurrentDictionary<string, (string Name, byte[] Bytes)> files = [];
+        private int uploadCount;
+        public int UploadCount => Volatile.Read(ref uploadCount);
+        public ConcurrentQueue<string> Requests { get; } = new();
 
         /// <summary>How many uploads Box answers 429 before it takes one.</summary>
         public int ThrottledUploads { get; set; }
@@ -3503,7 +3506,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
         public async Task<HttpResponseMessage> HandleAsync(HttpRequestMessage request)
         {
             var path = request.RequestUri!.AbsolutePath;
-            Requests.Add($"{request.Method} {path}");
+            Requests.Enqueue($"{request.Method} {path}");
             if (request.Method == HttpMethod.Get && path == $"/2.0/folders/{HoldingFolderId}")
             {
                 if (FolderMissing || FolderIdentityFailureStatus is not null)
@@ -3588,8 +3591,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 using var attributesJson = JsonDocument.Parse(await attributes.ReadAsStringAsync());
                 var file = multipart.First(part =>
                     string.Equals(part.Headers.ContentDisposition?.Name?.Trim('\"'), "file", StringComparison.Ordinal));
-                UploadCount++;
-                var id = UploadCount == 1 ? "holding-file" : $"holding-file-{UploadCount}";
+                var uploadNumber = Interlocked.Increment(ref uploadCount);
+                var id = uploadNumber == 1 ? "holding-file" : $"holding-file-{uploadNumber}";
                 var uploaded = await file.ReadAsByteArrayAsync();
                 if (UploadFailureStatus is { } failureStatus)
                 {
