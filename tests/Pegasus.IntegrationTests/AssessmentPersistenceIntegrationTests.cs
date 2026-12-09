@@ -3228,8 +3228,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         }
 
         var requests = await store.ListDueAutomaticAsync(now, 10, CancellationToken.None);
-        var glassesRequest = Assert.Single(requests.Where(item => item.Kind == AutomaticRequestKind.GlassesValuation));
-        var bregoRequest = Assert.Single(requests.Where(item => item.Kind == AutomaticRequestKind.BregoValuation));
+        var glassesRequest = Assert.Single(requests, item => item.Kind == AutomaticRequestKind.GlassesValuation);
+        var bregoRequest = Assert.Single(requests, item => item.Kind == AutomaticRequestKind.BregoValuation);
         var glassesClaim = await store.BeginAutomaticAsync(glassesRequest, now, CancellationToken.None);
         var bregoClaim = await store.BeginAutomaticAsync(bregoRequest, now, CancellationToken.None);
         Assert.NotNull(glassesClaim);
