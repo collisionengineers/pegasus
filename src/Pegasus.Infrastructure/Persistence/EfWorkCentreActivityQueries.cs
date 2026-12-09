@@ -63,10 +63,9 @@ internal sealed class EfWorkCentreActivityQueries(IDbContextFactory<PegasusDbCon
     {
         var sends = ReportSends.All(context);
         return sends
-            .Where(item => item.SentAtUtc >= weekStartUtc
-                && !sends.Any(earlier => earlier.WorkId == item.WorkId && earlier.SentAtUtc < weekStartUtc))
             .GroupBy(item => item.WorkId)
-            .Select(group => group.Min(item => item.SentAtUtc));
+            .Select(group => group.Min(item => item.SentAtUtc))
+            .Where(firstSentAtUtc => firstSentAtUtc >= weekStartUtc);
     }
 
     // E-mails received counts mail arrivals only; a manual upload is also a
