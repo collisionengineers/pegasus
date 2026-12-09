@@ -41,6 +41,10 @@ internal sealed class EfCaseFilingReplayStore(
         CancellationToken cancellationToken) =>
         ListAsync(null, systemAssociationCutoff, 1, stagedReceiptId, cancellationToken);
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Globalization",
+        "CA1305:Specify IFormatProvider",
+        Justification = "The association version is turned into text inside the query, which SQL Server runs as a conversion; no .NET culture applies and only the parameterless call is translated.")]
     private async Task<IReadOnlyList<CaseFilingReplayCandidate>> ListAsync(
         CaseFilingReplayCursor? after,
         DateTimeOffset systemAssociationCutoff,
