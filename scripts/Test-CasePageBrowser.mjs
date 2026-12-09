@@ -77,7 +77,7 @@ function fixture() {
         // The wording blocks in the order the Case holds them; the Repair Spec's lines, which every save
         // writes afresh with new ids; the image's preparation; the Other rows the calculation records.
         order: ['nature', 'settlement'], lines: [{ id: 'L1', text: 'Bumper' }, { id: 'L2', text: 'Wing' }, { id: 'L3', text: 'Door' }],
-        lineSeq: 3, identities: '', prep: { version: 1, rotation: 0 }, others: [],
+        lineSeq: 3, identities: '', prep: { version: 1, rotation: 0, inReport: params.get('images') === 'report', order: 1 }, others: [],
         // The Cazana card's figures and the calculation the Case records (selection.Opening).
         cazana: { retail: '', trade: '' }, opening: 'calc-1' };
     // What Get valuation and the calculation's preview answer: Cazana cannot value the vehicle or gives
@@ -284,14 +284,19 @@ function fixture() {
     // One image tile in Files as _CaseImages draws it: the preparation the Case holds, the rotate button
     // and the tag picker (_CaseImageTagPicker) with its New tag box.
     function imageTile() {
-        return '<div data-image-tile="occ1" data-preparation-card data-preparation-occurrence="occ1" data-preparation-version="' + state.prep.version + '"'
-            + ' data-preparation-rotation="' + state.prep.rotation + '" data-preparation-in-report="false">'
+        return '<div data-image-grid><div data-image-tile="occ1" data-preparation-card data-preparation-occurrence="occ1" data-preparation-version="' + state.prep.version + '"'
+            + ' data-preparation-rotation="' + state.prep.rotation + '" data-preparation-in-report="' + (state.prep.inReport ? 'true' : 'false') + '"'
+            + (state.prep.inReport ? ' data-preparation-order="' + state.prep.order + '"' : '') + '>'
             + '<button type="button" data-preparation-rotate="90">Rotate</button>'
+            + '<input type="number" id="image-order" data-preparation-order value="' + (state.prep.inReport ? state.prep.order : '') + '">'
+            + '<form method="post" action="/case?handler=TagImage" data-document-action>'
+            + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '"><input type="hidden" name="occurrenceId" value="occ1">'
+            + '<button type="submit" id="tag-image">Tag</button></form>'
             + '<details class="tag-picker" data-tag-picker data-menu><summary>Tag</summary><div class="tag-picker-body">'
             + '<form method="post" class="tag-picker-new" action="/case?handler=CreateTag" data-document-action>'
             + '<input type="hidden" name="editLeaseToken" value="' + state.lease + '">'
             + '<label for="tag-name-occ1">Name</label><input id="tag-name-occ1" name="name" placeholder="New tag"><button type="submit">Create</button></form>'
-            + '</div></details></div>';
+            + '</div></details></div></div>';
     }
     function placeholder(key) {
         return '<section class="record-section panel section-placeholder"' + attributes(key) + ' data-lazy="' + key + '"></section>';
@@ -388,7 +393,12 @@ function fixture() {
                 .filter(function (row) { return row.text.trim(); });
             var known = state.lines.map(function (line) { return line.id; });
             var rotation = posted.get('preparationEdits[0].Rotation');
-            if (rotation !== null) { entry.rotation = Number(rotation); }
+            if (rotation !== null) {
+                entry.rotation = Number(rotation);
+                // What the hidden fields posted for the image: its place and the version it expected.
+                entry.order = posted.get('preparationEdits[0].Order');
+                entry.expected = posted.get('preparationEdits[0].ExpectedPreparationVersion');
+            }
             var forcedRefusal = window.refuseNextSave ? (window.refuseNextSave = false, 'A field could not be saved.') : null;
             var refusal = forcedRefusal
                 || (entry.wording && !reportReady
@@ -430,7 +440,10 @@ function fixture() {
                     state.identities = identities.join(' ');
                     entry.writtenLines = state.lines.slice();
                 }
-                if (rotation !== null) { state.prep.rotation = Number(rotation); state.prep.version++; }
+                if (rotation !== null) {
+                    state.prep.rotation = Number(rotation); state.prep.version++;
+                    if (state.prep.inReport && entry.order) { state.prep.order = Number(entry.order); }
+                }
                 // An Other row is recorded once it is ticked, named and above zero; a calculation
                 // that changed is recorded when Core can work it out.
                 if (posted.has('selection.AdditionLabel')) {
@@ -448,6 +461,14 @@ function fixture() {
                 text = answer(commit, null, rotation !== null, writtenEstimate);
             }
             answered = location.origin + '/case?handler=Save';
+        } else if (url.indexOf('handler=TagImage') >= 0) {
+            // A tag: the Case holds the image at a newer preparation version, in the place and report
+            // membership the scenario sets (tagOrder, tagInReport), and the answer draws the whole grid.
+            key = 'tag'; entry.tag = true;
+            state.prep.version++;
+            if (window.tagOrder !== undefined) { state.prep.order = window.tagOrder; }
+            if (window.tagInReport !== undefined) { state.prep.inReport = window.tagInReport; }
+            text = page();
         } else if (url.indexOf('handler=GetValuation') >= 0) {
             key = 'get';
             text = JSON.stringify(getAnswer === 'ok' ? { status: 'ok', retail: 9000, trade: 8000 }
@@ -1035,6 +1056,70 @@ try {
         assert.deepEqual(seen.afterDeleteAll.page, every, 'Every line is back after Delete all saved');
         assert.deepEqual(seen.afterDeleteAll.saves, twice);
         assert.deepEqual(seen.afterDeleteAll.stored, every);
+        return seen;
+    });
+
+    await scenario('A newer image order survives the answer to an earlier one, and each post carries the version returned (2543)', async seen => {
+        const posts = "saved().map(function (entry) { return entry.order + '@' + entry.expected + (entry.refused ? ' refused' : ''); })";
+        const reorder = value => `(function () { var box = document.getElementById('image-order'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`;
+        const standing = `({ posts: ${posts}, order: state.prep.order, version: state.prep.version, box: document.getElementById('image-order').value,`
+            + " hidden: document.querySelectorAll('[data-preparation-hidden]').length, editing: document.querySelector('[data-case-record]').getAttribute('data-case-editing') })";
+        // A second move while the first save is in flight.
+        await open('editing=1&section=files&images=report');
+        await evaluate("holding.save = true");
+        await evaluate(reorder(2));
+        await waitFor('(held.save || []).length === 1');
+        await evaluate(reorder(3));
+        await evaluate("release('save')");
+        await delay(2500);
+        seen.whileInFlight = await evaluate(standing);
+        // A move after the save landed.
+        await evaluate(reorder(4));
+        await delay(2500);
+        seen.afterLanded = await evaluate(standing);
+
+        assert.deepEqual(seen.whileInFlight.posts, ['2@1', '3@2'], 'The second move posts its own place on the version the first save returned, and nothing is posted again');
+        assert.equal(seen.whileInFlight.order, 3, 'The Case holds the latest chosen place');
+        assert.equal(seen.whileInFlight.box, '3', 'Adopting the first answer does not put the earlier place back on the page');
+        assert.equal(seen.whileInFlight.hidden, 0, 'Nothing is left staged once the last move has landed');
+        assert.deepEqual(seen.afterLanded.posts, ['2@1', '3@2', '4@3']);
+        assert.equal(seen.afterLanded.order, 4);
+        assert.equal(seen.afterLanded.box, '4');
+        return seen;
+    });
+
+    await scenario('A newer image order survives the answer to a tag, and a tag that takes the image out of the report clears its place (2543)', async seen => {
+        const posts = "saved().map(function (entry) { return entry.order + '@' + entry.expected + (entry.refused ? ' refused' : ''); })";
+        const reorder = value => `(function () { var box = document.getElementById('image-order'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`;
+        const standing = `({ posts: ${posts}, order: state.prep.order, version: state.prep.version, box: document.getElementById('image-order').value,`
+            + " disabled: document.getElementById('image-order').disabled, hidden: document.querySelectorAll('[data-preparation-hidden]').length })";
+        // A move made while the tag's answer is in flight; the answer holds the place the tag left.
+        await open('editing=1&section=files&images=report');
+        await evaluate(reorder(2));
+        await waitFor('saved().length === 1');
+        await delay(1500);
+        await evaluate("tagOrder = 1; holding.tag = true; press('#tag-image')");
+        await waitFor('(held.tag || []).length === 1');
+        await evaluate(reorder(3));
+        await evaluate("release('tag')");
+        await delay(2500);
+        seen.moved = await evaluate(standing);
+        // A tag that takes the image out of the report.
+        await open('editing=1&section=files&images=report');
+        await evaluate(reorder(2));
+        await waitFor('saved().length === 1');
+        await delay(1500);
+        await evaluate("tagInReport = false; press('#tag-image')");
+        await delay(2500);
+        seen.removed = await evaluate(standing);
+
+        assert.deepEqual(seen.moved.posts, ['2@1', '3@3'], 'The move after the tag posts on the version the tag answered, with the place chosen, and the tag answer asks for no extra save');
+        assert.equal(seen.moved.order, 3);
+        assert.equal(seen.moved.box, '3', 'The tag answer does not put its own place over a newer move');
+        assert.deepEqual(seen.removed.posts, ['2@1'], 'Taking the image out of the report posts nothing more');
+        assert.equal(seen.removed.box, '', 'An image out of the report holds no place');
+        assert.equal(seen.removed.disabled, true);
+        assert.equal(seen.removed.hidden, 0);
         return seen;
     });
 
