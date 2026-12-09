@@ -7238,9 +7238,40 @@
         });
     }
 
+    function bindReportMarkForm(form) {
+        if (form.dataset.reportMarkBound === 'true') { return; }
+        var channel = form.querySelector('[data-report-mark-channel]');
+        var mailbox = form.querySelector('[data-report-mark-mailbox]');
+        var mailboxPanel = form.querySelector('[data-report-mark-mailbox-panel]');
+        var evidence = form.querySelector('[data-report-mark-evidence]');
+        var evidencePanel = form.querySelector('[data-report-mark-evidence-panel]');
+        if (!channel || !mailbox || !mailboxPanel) { return; }
+        form.dataset.reportMarkBound = 'true';
+        function update() {
+            var isEmail = channel.value === 'E-mail';
+            mailboxPanel.hidden = !isEmail;
+            mailbox.required = isEmail;
+            if (!evidence || !evidencePanel) { return; }
+            var matches = Array.prototype.filter.call(evidence.options, function (option) {
+                return option.value && option.getAttribute('data-report-mailbox') === mailbox.value;
+            });
+            Array.prototype.forEach.call(evidence.options, function (option) {
+                if (option.value) { option.hidden = option.getAttribute('data-report-mailbox') !== mailbox.value; }
+            });
+            var ambiguous = isEmail && matches.length > 1;
+            evidencePanel.hidden = !ambiguous;
+            evidence.required = ambiguous;
+            if (!ambiguous) { evidence.value = ''; }
+        }
+        channel.addEventListener('change', update);
+        mailbox.addEventListener('change', update);
+        update();
+    }
+
     function bind(root) {
         bindViewer(root);
         bindPreparationCards(root);
+        all(root, '[data-report-mark-form]').forEach(bindReportMarkForm);
     }
     bind(document);
     (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bind);

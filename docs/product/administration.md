@@ -17,7 +17,9 @@ says what the pages let an Administrator do and see.
   Automation & AI are simply written when they change.
 - Settings changes are attributed permanent history, read in Action logs;
   unroadworthy wordings are the one exception.
-- Management Reports count reports by sending, never by Generate.
+- Management Reports count reports by sending, never by Generate. A current
+  report-sent mark is counted as a send; removing the mark removes it from
+  current send counts.
 
 ## Areas
 

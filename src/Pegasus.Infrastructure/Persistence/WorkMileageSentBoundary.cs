@@ -11,7 +11,9 @@ internal static class WorkMileageSentBoundary
     {
         var pastWorkSent = await context.CaseWorks.AnyAsync(
             item => item.Id == workId && item.ReportSentEvidenceId != null, cancellationToken);
-        if (pastWorkSent)
+        if (pastWorkSent || await context.CaseDeclaredReportSends.AnyAsync(
+                item => item.WorkId == workId && item.UndoneAtUtc == null,
+                cancellationToken))
         {
             return true;
         }

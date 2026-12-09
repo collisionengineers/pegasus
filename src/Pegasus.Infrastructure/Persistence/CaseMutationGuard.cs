@@ -26,11 +26,16 @@ namespace Pegasus.Infrastructure.Persistence;
 /// </summary>
 internal sealed class CaseMutationGuard
 {
-    private CaseMutationGuard(CaseEntity caseEntity, CaseWorkflowEntity? workflow, TriageEntity? triage)
+    private CaseMutationGuard(
+        CaseEntity caseEntity,
+        CaseWorkflowEntity? workflow,
+        TriageEntity? triage,
+        bool hasActiveDeclaredReportSend)
     {
         Case = caseEntity;
         Workflow = workflow;
         Triage = triage;
+        HasActiveDeclaredReportSend = hasActiveDeclaredReportSend;
     }
 
     public CaseEntity Case { get; }
@@ -38,6 +43,8 @@ internal sealed class CaseMutationGuard
     public CaseWorkflowEntity? Workflow { get; }
 
     public TriageEntity? Triage { get; }
+
+    public bool HasActiveDeclaredReportSend { get; }
 
     /// <summary>The version a staff write is checked against: the workflow's, or the Triage's.</summary>
     public long Version => Workflow?.Version ?? Triage!.Version;
@@ -57,13 +64,16 @@ internal sealed class CaseMutationGuard
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         if (workflow is not null)
         {
-            return new(workflow.Case, workflow, null);
+            var currentWorkId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+            var hasActiveDeclaration = await context.CaseDeclaredReportSends.AsNoTracking()
+                .AnyAsync(item => item.WorkId == currentWorkId && item.UndoneAtUtc == null, cancellationToken);
+            return new(workflow.Case, workflow, null, hasActiveDeclaration);
         }
 
         var triage = await context.Triage
             .Include(item => item.Case).ThenInclude(item => item.Principal)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
-        return triage is null ? null : new(triage.Case, null, triage);
+        return triage is null ? null : new(triage.Case, null, triage, false);
     }
 
     /// <summary>
@@ -129,7 +139,8 @@ internal sealed class CaseMutationGuard
     public bool IsEligibleForAutomaticAssociation() =>
         Workflow is { } workflow
             ? CaseAssociationEligibility.IsFormalCaseEligible(
-                Enum.Parse<CaseLifecycleState>(workflow.State), workflow.ReportSentEvidenceId is not null)
+                Enum.Parse<CaseLifecycleState>(workflow.State),
+                workflow.ReportSentEvidenceId is not null || HasActiveDeclaredReportSend)
             : CaseAssociationEligibility.IsTriageCaseEligible(
                 EfTriageStore.ParseState(Triage!.State), Triage.LinkedInstructionCaseId is not null);
 

@@ -106,7 +106,11 @@ internal sealed class EfCaseFilingReplayStore(
                         && (association.ActorKind != SystemWorkerKind
                             || association.ActorSubjectId == ReachActorId
                             || (automaticStates.Contains(workflow.State)
-                                && workflow.ReportSentEvidenceId == null)))
+                                && workflow.ReportSentEvidenceId == null
+                                && !context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
+                                    && declaration.WorkId == (context.CaseWorks
+                                        .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
+                                        .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId)))))
                     || (workflow == null
                         && (association.ActorKind != SystemWorkerKind
                             || association.ActorSubjectId == ReachActorId)

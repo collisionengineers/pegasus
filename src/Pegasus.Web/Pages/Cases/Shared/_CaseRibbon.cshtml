@@ -30,13 +30,14 @@
     var mayAct = !Model.ColleagueIsEditing;
     var mayActOnCaseData = mayAct;
     var canAssignEngineer = Model.CanAssignEngineer;
-    // The confirmation is a lease-carrying Core action; without detected
-    // evidence there is nothing to confirm (D10: a send is never asserted here).
-    // The Inspection view marks the Inspection report sent on its own work,
-    // whatever the Case's state (operator, 1 and 2 October 2026).
+    var reportWork = Model.Works?.Select(Model.IsPrimaryView ? CaseWorkSelector.Primary : CaseWorkSelector.Current);
+    var reportWorkAlreadySent = reportWork?.ReportSentEvidence is not null
+        || reportWork?.DeclaredReportSent is not null;
     var canConfirmReportSent = mayAct
-        && details.AvailableReportSentEvidence.Count > 0
-        && (Model.IsPrimaryView || state == CaseLifecycleState.ReportPreparation);
+        && state == CaseLifecycleState.ReportPreparation
+        && workflow.AssignedEngineerId is not null
+        && Model.CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed, IsInitial: false }
+        && !reportWorkAlreadySent;
     // Log query once the report is sent. A colleague editing does not block it.
     var canLogQuery = Model.CanOpenQuery;
     var canReturnToReview = mayActOnCaseData
@@ -59,7 +60,9 @@
     // Archive stays listed but greyed with this reason while the Case has an
     // open task (operator, 6 October 2026).
     var openTasksCondition = Model.OpenTasksCondition;
-    var canUnlinkEvidence = mayActOnCaseData && workflow.ReportSentEvidence is not null
+    var canUnlinkEvidence = mayActOnCaseData
+        && (reportWork?.DeclaredReportSent is not null
+            || (Model.Works?.Current.Id == reportWork?.Id && workflow.ReportSentEvidence is not null))
         && state == CaseLifecycleState.ReportPreparation;
     // Send chaser is offered on any open Case (operator, 5 October 2026). It
     // opens its composer in the e-mail dialogue, so it needs no lease.
@@ -386,7 +389,9 @@
                 {
                     <button type="button" class="btn" data-dialog-open="case-unlink-evidence-dialog">
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-unlink")" /></svg>
-                        <span>@Frame.UnlinkReportEvidence</span>
+                        <span>@(reportWork?.DeclaredReportSent is null
+                            ? Frame.UnlinkReportEvidence
+                            : CaseWorkspaceLabels.ReportDelivery.RemoveReportSentMark)</span>
                     </button>
                 }
                 @if (canSendChaser)

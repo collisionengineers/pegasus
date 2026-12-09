@@ -103,7 +103,8 @@ public sealed partial class DetailsModel(
     Pegasus.Core.WhatsApp.LinkWhatsAppMessagesToCase? linkWhatsAppMessagesToCase = null,
     Pegasus.Core.WhatsApp.LinkWhatsAppMessagesAndFileReadyMedia? linkAndFileReadyMedia = null,
     Pegasus.Core.WhatsApp.UnlinkWhatsAppMessageFromCase? unlinkWhatsAppMessageFromCase = null,
-    Pegasus.Core.Intake.IQueuedIntakeStatusQueries? queuedIntakeStatuses = null) : CaseMutationPageModel(logger)
+    Pegasus.Core.Intake.IQueuedIntakeStatusQueries? queuedIntakeStatuses = null,
+    IAvailableReportSentEvidenceQueries? availableSentEvidence = null) : CaseMutationPageModel(logger)
 {
     /// <summary>Inputs the Repair Spec grid binds to the Case form for each line (<c>_CaseEstimate.cshtml</c>).</summary>
     internal const int EstimateLineInputs = 9;
@@ -950,6 +951,10 @@ public sealed partial class DetailsModel(
             ? CaseReportDeliveryPolicy.AddressBook(addressBook)
             : [];
         ReportSenders = senders is null ? ReportSenders : await senders;
+        ReportSentEvidenceMatches = CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed, IsInitial: false } generation
+            && availableSentEvidence is not null
+                ? await availableSentEvidence.ListMatchingReportAsync(id, work, generation.Id, cancellationToken)
+                : [];
         OtherReportSendHistory = otherHistory is null
             ? CaseReportSendHistory.None
             : await otherHistory;

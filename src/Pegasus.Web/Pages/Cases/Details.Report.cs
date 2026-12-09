@@ -4,6 +4,7 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 using System.IO;
 using System.Security.Cryptography;
@@ -476,6 +477,8 @@ public sealed partial class DetailsModel
     /// artifact it was asked for. Null until the first generation.
     /// </summary>
     public CaseReportGenerationRecord? CurrentReportGeneration { get; private set; }
+
+    public IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> ReportSentEvidenceMatches { get; private set; } = [];
 
     private const string OpenReportKey = "CaseOpenReport";
 

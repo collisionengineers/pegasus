@@ -100,6 +100,7 @@
             // filed estimate's reading, "Estimate read: <file>", and the line
             // that names a file the reader passed over.
             var words = entry.EventType is "original_report_recorded" or "estimate_read"
+                or "report_sent_declared"
                 or Pegasus.Core.Intake.PassedOverAttachments.HistoryEventType
                 ? entry.Reason
                 : NotesLabels.Words(OperatorLabels.HistoryEvent(entry.EventType), entry.Reason);

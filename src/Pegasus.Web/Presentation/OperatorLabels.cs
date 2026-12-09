@@ -927,6 +927,8 @@ public static partial class OperatorLabels
         "staff_closed" => "Staff-closed",
         "image_initiated_case_merged" => "Image-initiated Case merged in",
         "report_evidence_auto_linked" => "Sent report linked automatically",
+        "report_sent_declared" => "Report marked sent",
+        "report_sent_mark_removed" => "Report sent mark removed",
         "initial_report_sent" => "Initial report sent.",
         "standalone_audit_evidence_confirmed" => "Audit evidence confirmed",
         "audit_custody_confirmed" => "Audit evidence stored",

@@ -30,9 +30,16 @@
     var mayAct = !Model.ColleagueIsEditing;
     var mayActOnCaseData = mayAct;
     var canAssignEngineer = Model.CanAssignEngineer;
+    var reportWork = Model.Works?.Select(Model.IsPrimaryView ? CaseWorkSelector.Primary : CaseWorkSelector.Current);
+    var reportWorkAlreadySent = reportWork?.ReportSentEvidence is not null
+        || reportWork?.DeclaredReportSent is not null;
+    var canUnlinkReportSent = reportWork?.DeclaredReportSent is not null
+        || (Model.Works?.Current.Id == reportWork?.Id && workflow.ReportSentEvidence is not null);
     var canConfirmReportSent = mayAct
-        && details.AvailableReportSentEvidence.Count > 0
-        && (Model.IsPrimaryView || state == CaseLifecycleState.ReportPreparation);
+        && state == CaseLifecycleState.ReportPreparation
+        && workflow.AssignedEngineerId is not null
+        && Model.CurrentReportGeneration is { State: CaseReportGenerationState.Confirmed, IsInitial: false }
+        && !reportWorkAlreadySent;
     var closureOutcomes = Model.AvailableClosureOutcomes;
     var offersAdverseClosure = mayAct && closureOutcomes.Count > 0;
     var today = Pegasus.Core.LondonCalendar.DateAt(DateTimeOffset.UtcNow);
@@ -196,14 +203,19 @@
             ["DialogHiddenFields"] = LeaseFields()
         })" />
     }
-    @if (workflow.ReportSentEvidence is { } unlinked && state == CaseLifecycleState.ReportPreparation)
+    @if (canUnlinkReportSent && state == CaseLifecycleState.ReportPreparation && reportWork is { } markedWork)
     {
         var unlinkFields = LeaseFields();
-        unlinkFields["evidenceId"] = unlinked.EvidenceId.ToString();
+        unlinkFields["evidenceId"] = (markedWork.DeclaredReportSent is null
+            ? workflow.ReportSentEvidence?.EvidenceId
+            : Guid.Empty)?.ToString();
+        unlinkFields["declarationId"] = markedWork.DeclaredReportSent?.Id.ToString();
         <partial name="Shared/_ReasonDialog" view-data="@(new ViewDataDictionary(ViewData)
         {
             ["DialogId"] = "case-unlink-evidence-dialog",
-            ["DialogTitle"] = Frame.UnlinkReportEvidence,
+            ["DialogTitle"] = markedWork.DeclaredReportSent is null
+                ? Frame.UnlinkReportEvidence
+                : CaseWorkspaceLabels.ReportDelivery.RemoveReportSentMark,
             ["DialogActionUrl"] = Url.Page("/Cases/Tasks", "UnlinkReportEvidence", new { id = workflow.CaseId }),
             ["DialogHiddenFields"] = unlinkFields
         })" />
@@ -411,8 +423,9 @@
 
 @if (canConfirmReportSent)
 {
-    @* D10: the action only confirms detected Sent evidence; nothing here
-       asserts a send. Each detected item offers its own confirmation. *@
+    var ambiguousReportEmails = Model.ReportSentEvidenceMatches
+        .GroupBy(evidence => evidence.MailboxIdentity, StringComparer.OrdinalIgnoreCase)
+        .Any(group => group.Count() > 1);
     <div id="case-report-sent-dialog" class="dialog-backdrop" data-dialog="case-report-sent-dialog" hidden>
         <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="case-report-sent-dialog-title">
             <div class="dialog-head">
@@ -421,33 +434,55 @@
                     <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg>
                 </button>
             </div>
-            <div class="dialog-body stack">
-                @foreach (var evidence in details.AvailableReportSentEvidence)
-                {
-                    <form method="post" asp-page="/Cases/Tasks" asp-route-id="@workflow.CaseId"
-                          asp-page-handler="LinkReportEvidence" class="stack">
-                        <input type="hidden" name="id" value="@workflow.CaseId" />
-                        <input type="hidden" name="evidenceId" value="@evidence.EvidenceId" />
-                        <input type="hidden" name="expectedVersion" value="@workflow.Version" />
-                        <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
-                        @if (leased) { <input type="hidden" name="editLeaseToken" value="@Model.LeaseToken" /> }
-                        @* In the Inspection view, the Inspection report's own evidence, on its work. *@
-                        <input type="hidden" name="view" value="@Model.ViewRoute" />
+            <form method="post" asp-page="/Cases/Tasks" asp-route-id="@workflow.CaseId"
+                  asp-page-handler="MarkReportSent" class="dialog-body stack" data-report-mark-form>
+                <input type="hidden" name="id" value="@workflow.CaseId" />
+                <input type="hidden" name="generationId" value="@Model.CurrentReportGeneration!.Id" />
+                <input type="hidden" name="expectedVersion" value="@workflow.Version" />
+                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
+                @if (leased) { <input type="hidden" name="editLeaseToken" value="@Model.LeaseToken" /> }
+                <input type="hidden" name="view" value="@Model.ViewRoute" />
                 <input type="hidden" name="section" value="@Model.Section" />
-                        <div class="definition-list">
-                            <dl class="definition"><dt>Mailbox</dt><dd>@evidence.MailboxIdentity</dd></dl>
-                            <dl class="definition"><dt>Sent</dt><dd>@OperatorLabels.OfficeTime(evidence.SentAtUtc)</dd></dl>
-                        </div>
-                        <div class="field">
-                            <label class="req" for="report-sent-reason-@evidence.EvidenceId">@OperatorLabels.CaseWorkspace.ReasonForAction</label>
-                            <input id="report-sent-reason-@evidence.EvidenceId" name="reason" required maxlength="500" />
-                        </div>
-                        <div class="button-row">
-                            <button type="submit" data-busy-label="@OperatorLabels.Busy.Linking" class="btn btn--primary">Confirm detected evidence</button>
-                        </div>
-                    </form>
+                <div class="field">
+                    <label class="req" for="report-sent-channel">@CaseWorkspaceLabels.ReportDelivery.SentBy</label>
+                    <select id="report-sent-channel" name="channel" required data-report-mark-channel>
+                        <option value=""></option>
+                        <option value="E-mail">@CaseWorkspaceLabels.ReportDelivery.EmailChannel</option>
+                        <option value="WhatsApp">@CaseWorkspaceLabels.ReportDelivery.WhatsAppChannel</option>
+                    </select>
+                </div>
+                <div class="field" data-report-mark-mailbox-panel hidden>
+                    <label class="req" for="report-sent-mailbox">@CaseWorkspaceLabels.ReportDelivery.FromMailbox</label>
+                    <select id="report-sent-mailbox" name="mailboxId" data-report-mark-mailbox>
+                        <option value=""></option>
+                        @foreach (var mailbox in Model.ReportSenders.Mailboxes)
+                        {
+                            <option value="@mailbox.Id">@mailbox.Address</option>
+                        }
+                    </select>
+                </div>
+                @if (ambiguousReportEmails)
+                {
+                    <div class="field" data-report-mark-evidence-panel hidden>
+                        <label class="req" for="report-sent-evidence">@CaseWorkspaceLabels.ReportDelivery.DetectedEmail</label>
+                        <select id="report-sent-evidence" name="evidenceId" data-report-mark-evidence>
+                            <option value=""></option>
+                            @foreach (var evidence in Model.ReportSentEvidenceMatches)
+                            {
+                                var mailbox = Model.ReportSenders.Mailboxes.SingleOrDefault(item =>
+                                    string.Equals(item.MailboxIdentity, evidence.MailboxIdentity, StringComparison.OrdinalIgnoreCase));
+                                if (mailbox is not null)
+                                {
+                                    <option value="@evidence.EvidenceId" data-report-mailbox="@mailbox.Id">@OperatorLabels.OfficeTime(evidence.SentAtUtc)</option>
+                                }
+                            }
+                        </select>
+                    </div>
                 }
-            </div>
+                <div class="button-row">
+                    <button type="submit" data-busy-label="@OperatorLabels.Busy.Working" class="btn btn--primary">@Frame.MarkReportSent</button>
+                </div>
+            </form>
         </section>
     </div>
 }

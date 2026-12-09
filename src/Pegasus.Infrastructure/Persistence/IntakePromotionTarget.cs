@@ -87,6 +87,14 @@ internal static class IntakePromotionTarget
                 .Select(item => (long?)item.Version)
                 .SingleOrDefaultAsync(cancellationToken)
             : null;
+        var hasActiveDeclaredSend = false;
+        if (workflow is not null)
+        {
+            var currentWorkId = await CaseWorkScope.CurrentIdAsync(db, caseId, cancellationToken);
+            hasActiveDeclaredSend = await db.CaseDeclaredReportSends.AsNoTracking().AnyAsync(
+                declaration => declaration.UndoneAtUtc == null && declaration.WorkId == currentWorkId,
+                cancellationToken);
+        }
         var disposition = CaseFilingTargetRule.Decide(
             new(
                 isStaffDecision,
@@ -96,7 +104,7 @@ internal static class IntakePromotionTarget
                     : new(
                         workflow.ArchivedAtUtc is not null,
                         Enum.TryParse<CaseLifecycleState>(workflow.State, out var state) ? state : null,
-                        workflow.ReportSentEvidenceId is not null),
+                        workflow.ReportSentEvidenceId is not null || hasActiveDeclaredSend),
                 triageVersion is not null,
                 followsRecordMerge));
         return new(disposition, workflow?.Version ?? triageVersion ?? 0, isStaffDecision, association.Version);

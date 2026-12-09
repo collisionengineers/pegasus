@@ -1416,6 +1416,12 @@ public static class CaseWorkspaceLabels
     /// </summary>
     public static class ReportDelivery
     {
+        public const string SentBy = "Sent by";
+        public const string EmailChannel = "E-mail";
+        public const string WhatsAppChannel = "WhatsApp";
+        public const string FromMailbox = "From mailbox";
+        public const string DetectedEmail = "Detected e-mail";
+        public const string RemoveReportSentMark = "Remove report sent mark";
         public const string GenerateReport = "Generate report";
 
         /// <summary>

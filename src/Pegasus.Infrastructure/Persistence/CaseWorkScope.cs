@@ -76,17 +76,37 @@ internal static class CaseWorkScope
             .Include(work => work.ReportSentEvidence)
             .Where(work => work.CaseId == caseId)
             .ToListAsync(cancellationToken);
+        var workIds = rows.Select(work => work.Id).ToArray();
+        var declaredSends = await context.CaseDeclaredReportSends.AsNoTracking()
+            .Where(send => workIds.Contains(send.WorkId) && send.UndoneAtUtc == null)
+            .ToDictionaryAsync(send => send.WorkId, MapDeclaredReportSend, cancellationToken);
         var primary = rows.SingleOrDefault(work => work.Kind == CaseWorkKinds.Primary)
             ?? throw new InvalidDataException($"Case '{caseId}' has no primary work.");
         var audit = rows.SingleOrDefault(work => work.Kind == CaseWorkKinds.Audit);
-        return new(Map(primary), audit is null ? null : Map(audit));
+        return new(
+            Map(primary, declaredSends.GetValueOrDefault(primary.Id)),
+            audit is null ? null : Map(audit, declaredSends.GetValueOrDefault(audit.Id)));
     }
 
-    public static CaseWork Map(CaseWorkEntity entity) => new(
+    public static CaseWork Map(CaseWorkEntity entity, CaseDeclaredReportSendEntity? declaredSend = null) => new(
         entity.Id,
         entity.CaseId,
         CaseWorkKinds.Parse(entity.Kind),
         entity.CreatedAtUtc,
         entity.ReportApproval is null ? null : EfCaseWorkflowStore.MapReportApproval(entity.ReportApproval),
-        entity.ReportSentEvidence is null ? null : EfCaseWorkflowStore.MapReportSentEvidence(entity.ReportSentEvidence));
+        entity.ReportSentEvidence is null ? null : EfCaseWorkflowStore.MapReportSentEvidence(entity.ReportSentEvidence),
+        declaredSend is null ? null : MapDeclaredReportSend(declaredSend));
+
+    private static DeclaredReportSend MapDeclaredReportSend(CaseDeclaredReportSendEntity entity) => new(
+        entity.Id,
+        entity.WorkId,
+        Enum.Parse<ReportSendChannel>(entity.Channel),
+        entity.MailboxId,
+        entity.MailboxAddress,
+        entity.MarkedAtUtc,
+        entity.MarkedByKind,
+        entity.MarkedBySubjectId,
+        entity.MarkedViaConnector,
+        entity.CreditedEngineerId,
+        entity.GenerationId);
 }

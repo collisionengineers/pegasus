@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
 
@@ -18,7 +19,9 @@ public sealed class TasksModel(
     IRecordManualCaseChase recordManualCaseChase,
     IAddCaseNote addCaseNote,
     ILinkReportEvidence linkReportEvidence,
+    MarkReportSent markReportSent,
     IUnlinkReportEvidence unlinkReportEvidence,
+    ResolveCaseMailSender caseMailSenders,
     TimeProvider timeProvider,
     ICaseWorkflowQueries workflows,
     CaseEditLeases leases,
@@ -158,6 +161,61 @@ public sealed class TasksModel(
                 ? caseId => RedirectToPrimaryReport(caseId, primaryView)
                 : null);
 
+    public Task<IActionResult> OnPostMarkReportSentAsync(
+        Guid id,
+        Guid generationId,
+        string channel,
+        Guid? mailboxId,
+        Guid? evidenceId,
+        long expectedVersion,
+        string operationKey,
+        string? editLeaseToken,
+        string? view,
+        CancellationToken cancellationToken) =>
+        ExecuteCaseCommandUnderLeaseAsync(
+            id,
+            expectedVersion,
+            editLeaseToken,
+            "mark_report_sent",
+            async (actor, lease) =>
+            {
+                var parsedChannel = channel?.Trim() switch
+                {
+                    "E-mail" or "Email" => ReportSendChannel.Email,
+                    "WhatsApp" => ReportSendChannel.WhatsApp,
+                    _ => throw new InvalidOperationException("Choose E-mail or WhatsApp.")
+                };
+                var result = await markReportSent.ExecuteAsync(
+                    new(
+                        id,
+                        expectedVersion,
+                        actor,
+                        operationKey,
+                        string.Empty,
+                        lease,
+                        DetailsModel.WorkOf(view),
+                        generationId,
+                        parsedChannel,
+                        mailboxId,
+                        evidenceId),
+                    cancellationToken);
+                if (result.DeclarationId == Guid.Empty)
+                {
+                    return "The exact retained report-Sent evidence was linked.";
+                }
+                if (parsedChannel == ReportSendChannel.WhatsApp)
+                {
+                    return "Report marked sent by WhatsApp.";
+                }
+                var sender = (await caseMailSenders.OptionsAsync(id, cancellationToken))
+                    .Mailboxes.SingleOrDefault(item => item.Id == mailboxId);
+                return sender is null ? "A From mailbox is required." : $"Report marked sent from {sender.Address}.";
+            },
+            _ => CaseCommandRefused,
+            DetailsModel.ViewRouteOf(view) is { } primaryView
+                ? caseId => RedirectToPrimaryReport(caseId, primaryView)
+                : null);
+
     /// <summary>The primary view's Report section, where Mark report sent posted from it is read back.</summary>
     private RedirectToPageResult RedirectToPrimaryReport(Guid id, string view) =>
         RedirectToPage("/Cases/Details", new { id, section = "report", view });
@@ -165,6 +223,7 @@ public sealed class TasksModel(
     public Task<IActionResult> OnPostUnlinkReportEvidenceAsync(
         Guid id,
         Guid evidenceId,
+        Guid? declarationId,
         long expectedVersion,
         string operationKey,
         string reason,
@@ -183,7 +242,11 @@ public sealed class TasksModel(
                     operationKey,
                     reason,
                     lease,
-                    evidenceId),
+                    evidenceId,
+                    declarationId,
+                    declarationId is null ? CaseWorkSelector.Current : DetailsModel.WorkOf(view)),
                 cancellationToken),
-            "The report-Sent evidence was unlinked; retained evidence and history were preserved.");
+            declarationId is null
+                ? "The report-Sent evidence was unlinked; retained evidence and history were preserved."
+                : "Report sent mark removed.");
 }

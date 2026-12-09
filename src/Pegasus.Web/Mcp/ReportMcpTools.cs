@@ -53,6 +53,12 @@ internal sealed record ReportSentEvidenceToolItem(
     DateTimeOffset SentAtUtc,
     DateTimeOffset? LinkedAtUtc);
 
+internal sealed record DeclaredReportSendToolItem(
+    Guid DeclarationId,
+    string Channel,
+    DateTimeOffset MarkedAtUtc,
+    string? MailboxAddress);
+
 internal sealed record ReportListToolResult(
     Guid CaseId,
     string Work,
@@ -62,6 +68,7 @@ internal sealed record ReportListToolResult(
     ReportApprovalToolItem? Approval,
     ReportSentEvidenceToolItem? SentEvidence,
     IReadOnlyList<ReportSentEvidenceToolItem> AvailableSentEvidence,
+    DeclaredReportSendToolItem? DeclaredSend,
     string CorrelationId);
 
 internal sealed record ReportReadinessToolItem(
@@ -106,6 +113,7 @@ internal sealed class ReportMcpTools(
     IGenerateCaseReport generateReport,
     IRecordCaseReportApproval recordApproval,
     ILinkReportEvidence linkEvidence,
+    MarkReportSent markReportSent,
     IUnlinkReportEvidence unlinkEvidence,
     IGetCaseHeader getCaseHeader,
     IAvailableReportSentEvidenceQueries availableEvidence,
@@ -118,12 +126,12 @@ internal sealed class ReportMcpTools(
     internal const string WorkDescription =
         "current (the default; the Audit once a Case has one), inspection (the Inspection report of an Inspection + Audit Case that has its Audit) or primary (the first report of a standalone Audit Case that has its second Audit).";
 
-    private const string UnlinkCurrentWorkOnly = "unlink_sent_evidence acts on the current work only.";
+    private const string UnlinkScopeDescription = "unlink_sent_evidence links evidence on the current work; declarationId may name an active mark from the selected work.";
 
     private static readonly string[] Actions =
     [
         "generate_report", "generate_repair_spec", "generate_image_pack",
-        "record_approval", "link_sent_evidence", "unlink_sent_evidence",
+        "record_approval", "mark_report_sent", "link_sent_evidence", "unlink_sent_evidence",
     ];
 
     [McpServerTool(
@@ -134,7 +142,7 @@ internal sealed class ReportMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, and the retained Sent evidence available to link.")]
+    [Description("Lists a Case's report generations for one work, as the Case page reads them: each generation's identifier, state (Pending, Confirmed or Stale), whether it is the work's current one, when it was generated and at which case version, whether it is a Garage authorisation and invoice Audit's initial report (initial), and its artifacts (AssessmentReport, FeeNote, PrincipalInvoice, RepairSpecification, ImagePack) with filing state, file name, SHA-256 and whether the recorded report approval names it. Also returns the work's recorded report approval, its linked report-Sent evidence, its active report-sent mark (channel and time), and the retained Sent evidence available to link.")]
     public async Task<ReportListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(WorkDescription)] string? work = null,
@@ -182,6 +190,13 @@ internal sealed class ReportMcpTools(
                             evidence.SentAtUtc,
                             null))
                         .ToArray(),
+                    WorkDeclaredSend(header, selector) is { } declared
+                        ? new DeclaredReportSendToolItem(
+                            declared.Id,
+                            declared.Channel.ToString(),
+                            declared.MarkedAtUtc,
+                            declared.MailboxAddress)
+                        : null,
                     context.TraceIdentifier);
             },
             cancellationToken);
@@ -195,16 +210,19 @@ internal sealed class ReportMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Takes one report act a member of staff takes on the Case page: generate_report (freezes the Case's accepted facts and renders the immutable report, filed to the Case; once it is confirmed the separate fee note is made from the same generation, then the Principal's own invoice (the ULA Invoice), made after the report for a Principal whose setting asks for it, on a Repairable or Contract repair outcome, then the images document and the Repair Spec when the Principal's rules require them at send; a Garage authorisation and invoice Audit's initial report, made once the garage is authorised and before the repairer's invoice, makes no fee note and no ULA Invoice), generate_repair_spec or generate_image_pack (a companion document of a confirmed generation, generationId defaulting to the work's current one), record_approval (records approval of one stored generated artifact, artifactId from pegasus_report_list; while the Case is With Engineer, or on the primary report of a Case that has its Audit; this is not a send), link_sent_evidence (links retained report-Sent evidence, evidenceId from pegasus_report_list; the current work's report moves the Case to Post report) or unlink_sent_evidence (reason; the currently linked evidence unless evidenceId names it). Nothing here sends a report; pegasus_report_send does. A generation that is not ready answers outcome NotReady with the reasons and records nothing. Needs the expected case version. A generation keeps the lease; approval and the evidence acts end it.")]
+    [Description("Takes one report act a member of staff takes on the Case page: generate_report (freezes the Case's accepted facts and renders the immutable report, filed to the Case; once it is confirmed the separate fee note is made from the same generation, then the Principal's own invoice (the ULA Invoice), made after the report for a Principal whose setting asks for it, on a Repairable or Contract repair outcome, then the images document and the Repair Spec when the Principal's rules require them at send; a Garage authorisation and invoice Audit's initial report, made once the garage is authorised and before the repairer's invoice, makes no fee note and no ULA Invoice), generate_repair_spec or generate_image_pack (a companion document of a confirmed generation, generationId defaulting to the work's current one), record_approval (records approval of one stored generated artifact, artifactId from pegasus_report_list; while the Case is With Engineer, or on the primary report of a Case that has its Audit; this is not a send), mark_report_sent (Mark the selected report sent by e-mail or WhatsApp. For e-mail, choose the sending mailbox. A matching detected e-mail links to the report. If several match, choose one by time sent. If none match, record the mark. Use the unlink action to remove a mark with a reason.), link_sent_evidence (links retained report-Sent evidence, evidenceId from pegasus_report_list; the current work's report moves the Case to Post report) or unlink_sent_evidence (reason; the currently linked evidence unless evidenceId names it, or declarationId names the active mark). Nothing here sends a report; pegasus_report_send does. A generation that is not ready answers outcome NotReady with the reasons and records nothing. Needs the expected case version. A generation keeps the lease; approval and the evidence acts end it.")]
     public async Task<ReportActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same outcome without rendering again.")] string operationKey,
-        [Description("The act: generate_report, generate_repair_spec, generate_image_pack, record_approval, link_sent_evidence or unlink_sent_evidence.")] string action,
-        [Description(WorkDescription + " " + UnlinkCurrentWorkOnly)] string? work = null,
+        [Description("The act: generate_report, generate_repair_spec, generate_image_pack, record_approval, mark_report_sent, link_sent_evidence or unlink_sent_evidence.")] string action,
+        [Description(WorkDescription + " " + UnlinkScopeDescription)] string? work = null,
         [Description("generate_repair_spec and generate_image_pack: the confirmed generation the companion document extends; omit for the work's current generation.")] Guid? generationId = null,
         [Description("record_approval: the stored generated artifact approved (pegasus_report_list).")] Guid? artifactId = null,
         [Description("link_sent_evidence: the retained report-Sent evidence to link; unlink_sent_evidence: the linked evidence, defaulting to the one linked now.")] Guid? evidenceId = null,
+        [Description("mark_report_sent: E-mail or WhatsApp.")] string? channel = null,
+        [Description("mark_report_sent: the approved sending mailbox; required for E-mail.")] Guid? fromMailboxId = null,
+        [Description("unlink_sent_evidence: the active declaration id from pegasus_report_list.")] Guid? declarationId = null,
         [Description("Why (case history reason, at most 500 characters). Required for record_approval, link_sent_evidence and unlink_sent_evidence.")] string? reason = null,
         [Description(AutomationToolText.EditLeaseToken)] string? editLeaseToken = null,
         CancellationToken cancellationToken = default)
@@ -222,11 +240,12 @@ internal sealed class ReportMcpTools(
                     throw new McpException("The action must be one of: " + string.Join(", ", Actions) + ".");
                 }
                 var (selector, _) = await ReadWorkAsync(getCaseHeader, caseId, context.Actor, work, cancellationToken);
-                // Unlinking has no work of its own: refused before the current
-                // work's evidence is read or a lease is taken.
-                if (verb == "unlink_sent_evidence" && selector != CaseWorkSelector.Current)
+                // Evidence unlink has no work of its own: refuse it before
+                // the current evidence is read or a lease is taken. A declared
+                // mark is addressed by its exact id from the selected work.
+                if (verb == "unlink_sent_evidence" && declarationId is null && selector != CaseWorkSelector.Current)
                 {
-                    throw new McpException(UnlinkCurrentWorkOnly);
+                    throw new McpException("unlink_sent_evidence acts on the current work only.");
                 }
                 var result = verb switch
                 {
@@ -241,7 +260,9 @@ internal sealed class ReportMcpTools(
                         generationId, selector, editLeaseToken, cancellationToken),
                     _ => await RecordAsync(
                         context, verb, caseId, expectedVersion, key, selector, artifactId, evidenceId,
-                        RequireReason(verb, reason), editLeaseToken, cancellationToken),
+                        verb == "mark_report_sent" ? string.Empty : RequireReason(verb, reason),
+                        generationId, channel, fromMailboxId, declarationId,
+                        editLeaseToken, cancellationToken),
                 };
                 var workflow = await workflowQueries.GetAsync(caseId, cancellationToken)
                     ?? throw new McpException("The case was not found.");
@@ -400,13 +421,19 @@ internal sealed class ReportMcpTools(
         Guid? artifactId,
         Guid? evidenceId,
         string reason,
+        Guid? generationId,
+        string? channel,
+        Guid? fromMailboxId,
+        Guid? declarationId,
         string? editLeaseToken,
         CancellationToken cancellationToken)
     {
         var actor = context.Actor;
         ReportApprovalSubmission? submission = null;
         CaseReportGenerationRecord? approved = null;
+        CaseReportGenerationRecord? markedGeneration = null;
         Guid evidence = Guid.Empty;
+        Pegasus.Core.Cases.ReportSendChannel? markChannel = null;
         switch (verb)
         {
             case "record_approval":
@@ -430,11 +457,35 @@ internal sealed class ReportMcpTools(
                     ? link
                     : throw new McpException("The link_sent_evidence action needs evidenceId.");
                 break;
+            case "mark_report_sent":
+                markChannel = channel?.Trim() switch
+                {
+                    "E-mail" or "Email" => Pegasus.Core.Cases.ReportSendChannel.Email,
+                    "WhatsApp" => Pegasus.Core.Cases.ReportSendChannel.WhatsApp,
+                    _ => throw new McpException("Choose E-mail or WhatsApp.")
+                };
+                var selectedGenerationId = generationId
+                    ?? (await reportGenerations.GetCurrentAsync(actor, caseId, selector, cancellationToken))?.Id
+                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
+                markedGeneration = await reportGenerations.GetAsync(
+                    actor, caseId, selectedGenerationId, cancellationToken)
+                    ?? throw new McpException("Generate and confirm the report before marking it sent.");
+                break;
             default:
-                evidence = evidenceId is { } named && named != Guid.Empty
-                    ? named
-                    : (await workflowQueries.GetAsync(caseId, cancellationToken))?.ReportSentEvidence?.EvidenceId
-                        ?? throw new McpException("The case has no linked report-Sent evidence to unlink.");
+                if (declarationId is { } declaration)
+                {
+                    if (declaration == Guid.Empty)
+                    {
+                        throw new McpException("This report has no active mark to remove.");
+                    }
+                }
+                else
+                {
+                    evidence = evidenceId is { } named && named != Guid.Empty
+                        ? named
+                        : (await workflowQueries.GetAsync(caseId, cancellationToken))?.ReportSentEvidence?.EvidenceId
+                            ?? throw new McpException("The case has no linked report-Sent evidence to unlink.");
+                }
                 break;
         }
 
@@ -453,14 +504,21 @@ internal sealed class ReportMcpTools(
                 "record_approval" => recordApproval.ExecuteAsync(
                     new(caseId, expectedVersion, actor, key, reason, token, submission!, selector),
                     cancellationToken),
+                "mark_report_sent" => MarkAsync(
+                    new(caseId, expectedVersion, actor, key, string.Empty, token, selector,
+                        markedGeneration!.Id, markChannel!.Value, fromMailboxId, evidenceId),
+                    cancellationToken),
                 "link_sent_evidence" => LinkAsync(
                     new(caseId, expectedVersion, actor, key, reason, token, evidence, selector)),
                 _ => unlinkEvidence.ExecuteAsync(
-                    new(caseId, expectedVersion, actor, key, reason, token, evidence),
+                    new(caseId, expectedVersion, actor, key, reason, token, evidence, declarationId, selector),
                     cancellationToken),
             },
             cancellationToken);
-        return new ActOutcome("Recorded", approved, [], null, null);
+        return new ActOutcome("Recorded", approved ?? markedGeneration, [], null, null);
+
+        async Task<CaseWorkflowRecord> MarkAsync(MarkReportSentRequest request, CancellationToken token) =>
+            (await markReportSent.ExecuteAsync(request, token)).Workflow;
     }
 
     private static string RequireReason(string verb, string? reason) =>
@@ -505,6 +563,11 @@ internal sealed class ReportMcpTools(
         selector == CaseWorkSelector.Primary && header.Works is { HasAudit: true } works
             ? (works.Primary.ReportApproval, works.Primary.ReportSentEvidence)
             : (header.Workflow.ReportApproval, header.Workflow.ReportSentEvidence);
+
+    private static DeclaredReportSend? WorkDeclaredSend(CaseHeader header, CaseWorkSelector selector) =>
+        selector == CaseWorkSelector.Primary && header.Works is { HasAudit: true } works
+            ? works.Primary.DeclaredReportSent
+            : header.Works?.Current.DeclaredReportSent;
 
     private static ReportGenerationToolItem MapGeneration(
         CaseReportGenerationRecord generation,

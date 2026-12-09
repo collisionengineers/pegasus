@@ -1,5 +1,7 @@
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Operations;
+using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
 
 namespace Pegasus.Core.Workflow;
@@ -540,6 +542,30 @@ public sealed record LinkReportEvidenceRequest(
     CaseWorkSelector Work = CaseWorkSelector.Current)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
+/// <summary>A staff or connector declaration that one confirmed report was sent.</summary>
+public sealed record MarkReportSentRequest(
+    Guid CaseId,
+    long ExpectedVersion,
+    ActionActor Actor,
+    string OperationKey,
+    string Reason,
+    string EditLeaseToken,
+    CaseWorkSelector Work,
+    Guid GenerationId,
+    Pegasus.Core.Cases.ReportSendChannel Channel,
+    Guid? MailboxId = null,
+    Guid? EvidenceId = null)
+    : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken)
+{
+    [property: System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> AfterSendTasks { get; init; } = [];
+}
+
+public sealed record MarkReportSentResult(
+    CaseWorkflowRecord Workflow,
+    Guid DeclarationId,
+    IReadOnlyList<CaseTaskRecord> TasksCreated);
+
 /// <summary>
 /// System-worker request to associate retained exact approved-mailbox Sent evidence when
 /// the polling policy supplied one unambiguous authoritative Case identity.
@@ -621,7 +647,12 @@ public sealed record UnlinkReportEvidenceRequest(
     string OperationKey,
     string Reason,
     string EditLeaseToken,
-    Guid EvidenceId)
+    Guid EvidenceId,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Guid? DeclarationId = null,
+    [property: System.Text.Json.Serialization.JsonIgnore]
+    CaseWorkSelector Work = CaseWorkSelector.Current)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
 public sealed record CloseCaseRequest(
@@ -840,6 +871,10 @@ public interface ICaseWorkflowStore : ICaseWorkflowQueries, ILeaseCaseForEdit
         LinkReportEvidenceRequest request,
         CancellationToken cancellationToken);
 
+    Task<MarkReportSentResult> MarkReportSentAsync(
+        MarkReportSentRequest request,
+        CancellationToken cancellationToken);
+
     Task<CaseWorkflowRecord> UnlinkReportEvidenceAsync(
         UnlinkReportEvidenceRequest request,
         CancellationToken cancellationToken);
@@ -910,6 +945,63 @@ public interface ILinkReportEvidence
     Task<LinkReportEvidenceResult> ExecuteAsync(
         LinkReportEvidenceRequest request,
         CancellationToken cancellationToken);
+}
+
+public sealed class MarkReportSent(
+    ICaseWorkflowStore store,
+    IReportRecipientSuggestionQueries dispatchFacts,
+    ResolveCaseMailSender senders,
+    TimeProvider timeProvider)
+{
+    private readonly ICaseWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
+    private readonly IReportRecipientSuggestionQueries _dispatchFacts =
+        dispatchFacts ?? throw new ArgumentNullException(nameof(dispatchFacts));
+    private readonly ResolveCaseMailSender _senders = senders ?? throw new ArgumentNullException(nameof(senders));
+    private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+
+    public async Task<MarkReportSentResult> ExecuteAsync(
+        MarkReportSentRequest request,
+        CancellationToken cancellationToken)
+    {
+        CaseLifecycleRules.ValidateMutation(request, requireReason: false);
+        if (!Enum.IsDefined(request.Work))
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), "The report work is invalid.");
+        }
+        if (!Enum.IsDefined(request.Channel))
+        {
+            throw new ArgumentException("Choose E-mail or WhatsApp.", nameof(request));
+        }
+        if (request.GenerationId == Guid.Empty)
+        {
+            throw new ArgumentException("Generate and confirm the report before marking it sent.", nameof(request));
+        }
+        if (request.Channel == Pegasus.Core.Cases.ReportSendChannel.Email
+            ? request.MailboxId is not { } mailboxId || mailboxId == Guid.Empty
+            : request.MailboxId is not null || request.EvidenceId is not null)
+        {
+            throw new ArgumentException("Choose E-mail or WhatsApp.", nameof(request));
+        }
+        if (request.EvidenceId == Guid.Empty)
+        {
+            throw new ArgumentException("A detected e-mail identity must be stable.", nameof(request));
+        }
+
+        if (request.Channel == ReportSendChannel.Email
+            && (await _senders.OptionsAsync(request.CaseId, cancellationToken)
+                    .ConfigureAwait(false)).Sender(request.MailboxId) is null)
+        {
+            throw new InvalidOperationException("A From mailbox is required.");
+        }
+
+        var facts = await _dispatchFacts.GetAsync(request.CaseId, request.Work, cancellationToken)
+            ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
+        var tasks = ReportDispatchPolicy.Plan(facts, _timeProvider.GetUtcNow()).AfterSendTasks;
+        var result = await _store.MarkReportSentAsync(request with { AfterSendTasks = tasks }, cancellationToken)
+            ?? throw new InvalidDataException("The report-sent store returned no result.");
+        ReportSentTasks.RequireCreatedFor(request.CaseId, result.TasksCreated);
+        return result;
+    }
 }
 
 public interface IAutoLinkReportEvidence

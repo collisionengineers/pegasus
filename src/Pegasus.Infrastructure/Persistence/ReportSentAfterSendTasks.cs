@@ -145,6 +145,61 @@ internal static class ReportSentAfterSendTasks
         return created;
     }
 
+    public static async Task<IReadOnlyList<CaseTaskRecord>> AddDeclaredAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        Guid declarationId,
+        IReadOnlyList<string> descriptions,
+        string operationKey,
+        ActionActor marker,
+        DateTimeOffset markedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(descriptions);
+        ArgumentNullException.ThrowIfNull(marker);
+        var created = new List<CaseTaskRecord>();
+        for (var index = 0; index < descriptions.Count; index++)
+        {
+            var description = descriptions[index]?.Trim();
+            if (string.IsNullOrEmpty(description))
+            {
+                continue;
+            }
+
+            var taskId = DeclaredTaskId(declarationId, index);
+            var taskOperationKey = TaskOperationKey(operationKey, index);
+            if (await context.CaseTasks.AnyAsync(item => item.Id == taskId, cancellationToken)
+                || await context.CaseWorkflowEvents.AnyAsync(
+                    item => item.CaseId == workflow.CaseId && item.OperationKey == taskOperationKey,
+                    cancellationToken))
+            {
+                continue;
+            }
+
+            created.Add(EfCaseTaskStore.AddConsequenceTask(
+                context,
+                workflow,
+                marker,
+                marker.ViaConnector,
+                taskId,
+                description,
+                taskOperationKey,
+                CaseTaskReasons.ReportSent,
+                markedAtUtc));
+        }
+
+        return created;
+    }
+
+    internal static Guid DeclaredTaskId(Guid declarationId, int index)
+    {
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(
+            Encoding.UTF8.GetBytes($"declared-report-sent-task:{declarationId:N}:{index}"),
+            hash);
+        return new Guid(hash[..16]);
+    }
+
     /// <summary>
     /// The staff member who sent the report, with the role their prepared send recorded (the
     /// Worker does not read the staff role tables). When the send does not record exactly one

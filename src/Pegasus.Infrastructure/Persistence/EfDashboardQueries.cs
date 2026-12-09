@@ -141,6 +141,10 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                 .Max(item => (DateTimeOffset?)item.OccurredAtUtc)
             where eligibleStates.Contains(workflow.State)
                 && workflow.ReportSentEvidenceId == null
+                && !context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
+                    && declaration.WorkId == (context.CaseWorks
+                        .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
+                        .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId))
                 && workflow.ArchivedAtUtc == null
                 && pairedAt != null
                 && !context.CaseWorkflowEvents.Any(item => item.CaseId == workflow.CaseId

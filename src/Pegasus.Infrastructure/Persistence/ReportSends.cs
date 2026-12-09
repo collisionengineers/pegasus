@@ -16,25 +16,44 @@ namespace Pegasus.Infrastructure.Persistence;
 internal static class ReportSends
 {
     /// <summary>Every observed send of every report, as a query a reader composes.</summary>
-    public static IQueryable<ReportSendRow> All(PegasusDbContext db) =>
-        // Keep send eligibility aligned with the window in InPeriodAsync.
-        from operation in db.Set<StaffMailSendOperationEntity>().AsNoTracking()
-        from generation in db.Set<CaseReportGenerationEntity>().AsNoTracking()
-        where (generation.Id == operation.ContextId || generation.Id == operation.SecondContextId)
-            && !generation.IsInitial
-            && operation.Purpose == StaffMailPurpose.CaseReport
-            && operation.State == StaffMailState.Sent
-            && operation.ObservedSentAtUtc != null
-        select new ReportSendRow
-        {
-            SendId = operation.Id,
-            CaseId = generation.CaseId,
-            WorkId = generation.WorkId,
-            GenerationId = generation.Id,
-            SentAtUtc = operation.ObservedSentAtUtc!.Value,
-            ActorKind = operation.ActorKind,
-            ActorSubjectId = operation.ActorSubjectId
-        };
+    public static IQueryable<ReportSendRow> All(PegasusDbContext db)
+    {
+        var observed =
+            from operation in db.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            from generation in db.Set<CaseReportGenerationEntity>().AsNoTracking()
+            where (generation.Id == operation.ContextId || generation.Id == operation.SecondContextId)
+                && !generation.IsInitial
+                && operation.Purpose == StaffMailPurpose.CaseReport
+                && operation.State == StaffMailState.Sent
+                && operation.ObservedSentAtUtc != null
+            select new ReportSendRow
+            {
+                SendId = operation.Id,
+                CaseId = generation.CaseId,
+                WorkId = generation.WorkId,
+                GenerationId = generation.Id,
+                SentAtUtc = operation.ObservedSentAtUtc!.Value,
+                ActorKind = operation.ActorKind,
+                ActorSubjectId = operation.ActorSubjectId
+            };
+        var declared =
+            from declaration in db.CaseDeclaredReportSends.AsNoTracking()
+            join generation in db.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on new { declaration.GenerationId, declaration.WorkId }
+                equals new { GenerationId = generation.Id, generation.WorkId }
+            where declaration.UndoneAtUtc == null && !generation.IsInitial
+            select new ReportSendRow
+            {
+                SendId = declaration.Id,
+                CaseId = generation.CaseId,
+                WorkId = generation.WorkId,
+                GenerationId = generation.Id,
+                SentAtUtc = declaration.MarkedAtUtc,
+                ActorKind = ActorKind.Staff,
+                ActorSubjectId = declaration.CreditedEngineerId.ToString()
+            };
+        return observed.Concat(declared);
+    }
 
     /// <summary>
     /// Every send in the half-open period <c>[from, to)</c>, each marked first
@@ -67,22 +86,34 @@ internal static class ReportSends
                  FROM [IntakeReceipts] AS [i]
                  WHERE [i].[Id] = [c1].[OriginIntakeReceiptId]) AS [ReceivedAtUtc]
             FROM (
-                SELECT [s].[Id] AS [SendId],
-                    [c].[CaseId],
-                    [c].[WorkId],
-                    [c].[Id] AS [GenerationId],
-                    [s].[ObservedSentAtUtc] AS [SentAtUtc],
-                    [s].[ActorKind],
-                    [s].[ActorSubjectId],
-                    MAX([s].[ObservedSentAtUtc]) OVER (PARTITION BY [c].[WorkId]) AS [LastSendBeforeEnd]
-                FROM [StaffMailSendOperations] AS [s]
-                CROSS JOIN [CaseReportGenerations] AS [c]
-                WHERE ([c].[Id] = [s].[ContextId] OR [c].[Id] = [s].[SecondContextId])
-                    AND [c].[IsInitial] = CAST(0 AS bit)
-                    AND [s].[Purpose] = N'CaseReport'
-                    AND [s].[State] = N'Sent'
-                    AND [s].[ObservedSentAtUtc] IS NOT NULL
-                    AND [s].[ObservedSentAtUtc] < {toUtc}
+                SELECT [sends].*,
+                    MAX([sends].[SentAtUtc]) OVER (PARTITION BY [sends].[WorkId]) AS [LastSendBeforeEnd]
+                FROM (
+                    SELECT [s].[Id] AS [SendId],
+                        [c].[CaseId],
+                        [c].[WorkId],
+                        [c].[Id] AS [GenerationId],
+                        [s].[ObservedSentAtUtc] AS [SentAtUtc],
+                        [s].[ActorKind],
+                        [s].[ActorSubjectId]
+                    FROM [StaffMailSendOperations] AS [s]
+                    CROSS JOIN [CaseReportGenerations] AS [c]
+                    WHERE ([c].[Id] = [s].[ContextId] OR [c].[Id] = [s].[SecondContextId])
+                        AND [c].[IsInitial] = CAST(0 AS bit)
+                        AND [s].[Purpose] = N'CaseReport'
+                        AND [s].[State] = N'Sent'
+                        AND [s].[ObservedSentAtUtc] IS NOT NULL
+                        AND [s].[ObservedSentAtUtc] < {toUtc}
+                    UNION ALL
+                    SELECT [d].[Id] AS [SendId], [dg].[CaseId], [dg].[WorkId], [dg].[Id] AS [GenerationId],
+                        [d].[MarkedAtUtc] AS [SentAtUtc], N'Staff' AS [ActorKind],
+                        LOWER(CONVERT(nvarchar(36), [d].[CreditedEngineerId])) AS [ActorSubjectId]
+                    FROM [CaseDeclaredReportSends] AS [d]
+                    INNER JOIN [CaseReportGenerations] AS [dg]
+                        ON [dg].[Id] = [d].[GenerationId] AND [dg].[WorkId] = [d].[WorkId]
+                    WHERE [d].[UndoneAtUtc] IS NULL AND [dg].[IsInitial] = CAST(0 AS bit)
+                        AND [d].[MarkedAtUtc] < {toUtc}
+                ) AS [sends]
             ) AS [h]
             INNER JOIN [CaseWorks] AS [c0] ON [h].[WorkId] = [c0].[Id]
             INNER JOIN [Cases] AS [c1] ON [h].[CaseId] = [c1].[Id]

@@ -449,7 +449,10 @@ the open row.
   Cancelled Triage Case leaves the queue and is found through Search.
   Triage Cases never appear in the Case queues.
 - **Report sent** has no queue. Cancellation, rejection and Created in
-  error are recorded dispositions, not a Closed queue.
+  error are recorded dispositions, not a Closed queue. A staff report-sent
+  mark counts as a report send for Work Centre activity and Management
+  Reports; removing it removes that mark from current send counts while
+  preserving its History and tasks.
 
 **Rows.** Each queue keeps its own row shape:
 

@@ -2784,6 +2784,73 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.ToTable("CaseReportSentEvidence", (string)null);
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseDeclaredReportSendEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CreditedEngineerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("GenerationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("MailboxId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("MailboxAddress")
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
+
+                    b.Property<DateTimeOffset>("MarkedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("MarkedByKind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("MarkedBySubjectId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("MarkedViaConnector")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid?>("ReplacementEvidenceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("UndoneAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("WorkId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GenerationId");
+
+                    b.HasIndex("MailboxId");
+
+                    b.HasIndex("ReplacementEvidenceId");
+
+                    b.HasIndex("WorkId")
+                        .IsUnique()
+                        .HasFilter("[UndoneAtUtc] IS NULL");
+
+                    b.ToTable("CaseDeclaredReportSends", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CaseDeclaredReportSends_ChannelMailbox", "([Channel] = N'Email' AND [MailboxId] IS NOT NULL AND [MailboxAddress] IS NOT NULL) OR ([Channel] = N'WhatsApp' AND [MailboxId] IS NULL AND [MailboxAddress] IS NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseReportWordingEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -10071,7 +10138,26 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseReportGenerationEntity", "Generation")
+                        .WithMany()
+                        .HasForeignKey("GenerationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Pegasus.Infrastructure.Persistence.ApprovedMailboxEntity", "Mailbox")
+                        .WithMany()
+                        .HasForeignKey("MailboxId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseReportSentEvidenceEntity", "ReplacementEvidence")
+                        .WithMany()
+                        .HasForeignKey("ReplacementEvidenceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Work");
+                    b.Navigation("Generation");
+                    b.Navigation("Mailbox");
+                    b.Navigation("ReplacementEvidence");
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseDataFieldEntity", b =>
@@ -10319,6 +10405,17 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("CaseId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseDeclaredReportSendEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseWorkEntity", "Work")
+                        .WithMany()
+                        .HasForeignKey("WorkId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Work");
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.CaseReportWordingEntity", b =>

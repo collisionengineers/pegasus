@@ -38,6 +38,16 @@ internal sealed class EfCaseReportSendHistoryQueries(
         // way round (decision X).
         var workId = await CaseWorkScope.ResolveIdAsync(context, caseId, work, cancellationToken)
             .ConfigureAwait(false);
+        var declaration = await (
+                from item in context.CaseDeclaredReportSends.AsNoTracking()
+                join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                    on new { item.GenerationId, item.WorkId }
+                    equals new { GenerationId = generation.Id, generation.WorkId }
+                where item.WorkId == workId && item.UndoneAtUtc == null && !generation.IsInitial
+                orderby item.MarkedAtUtc descending, item.Id
+                select new { item.MarkedAtUtc, generation.SnapshotJson })
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
         var accepted =
             from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
             from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
@@ -50,16 +60,19 @@ internal sealed class EfCaseReportSendHistoryQueries(
         // One statement gives both counts: a work has a handful of sends, so
         // their states are read and counted here.
         var states = await accepted.Select(row => row.State).ToListAsync(cancellationToken).ConfigureAwait(false);
-        if (states.Count == 0)
+        if (states.Count == 0 && declaration is null)
         {
             return CaseReportSendHistory.None;
         }
 
-        var acceptedCount = states.Count;
-        var sentCount = states.Count(state => state == StaffMailState.Sent);
-        if (sentCount == 0)
+        var acceptedCount = states.Count + (declaration is null ? 0 : 1);
+        var sentCount = states.Count(state => state == StaffMailState.Sent) + (declaration is null ? 0 : 1);
+        if (states.All(state => state != StaffMailState.Sent))
         {
-            return new(0, null, acceptedCount);
+            var snapshot = declaration is null
+                ? null
+                : JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(declaration.SnapshotJson, SnapshotJsonOptions);
+            return new(sentCount, snapshot?.ReportDate, acceptedCount, declaration?.MarkedAtUtc);
         }
 
         var sent = accepted.Where(row => row.State == StaffMailState.Sent);
@@ -74,13 +87,17 @@ internal sealed class EfCaseReportSendHistoryQueries(
         var latest = JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(
             newest.SnapshotJson, SnapshotJsonOptions);
         var recipients = JsonSerializer.Deserialize<SentRecipients>(newest.RecipientsJson, RecipientsJsonOptions);
+        var markedLater = declaration is not null && declaration.MarkedAtUtc > newest.ObservedSentAtUtc;
+        var declarationSnapshot = markedLater
+            ? JsonSerializer.Deserialize<CaseReportGenerationSnapshot>(declaration!.SnapshotJson, SnapshotJsonOptions)
+            : null;
         return new(
             sentCount,
-            latest?.ReportDate,
+            markedLater ? declarationSnapshot?.ReportDate : latest?.ReportDate,
             acceptedCount,
-            newest.ObservedSentAtUtc,
-            [.. (recipients?.To ?? []).Select(recipient => recipient.Address)],
-            [.. (recipients?.Cc ?? []).Select(recipient => recipient.Address)]);
+            markedLater ? declaration!.MarkedAtUtc : newest.ObservedSentAtUtc,
+            markedLater ? null : [.. (recipients?.To ?? []).Select(recipient => recipient.Address)],
+            markedLater ? null : [.. (recipients?.Cc ?? []).Select(recipient => recipient.Address)]);
     }
 
     /// <summary>
@@ -89,16 +106,28 @@ internal sealed class EfCaseReportSendHistoryQueries(
     /// Re-send name. An initial report's sends are not counted, so the
     /// report after it takes its first-send name.
     /// </summary>
-    internal static Task<int> SentCountAsync(PegasusDbContext context, Guid workId, CancellationToken cancellationToken) =>
-        (from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+    internal static Task<int> SentCountAsync(PegasusDbContext context, Guid workId, CancellationToken cancellationToken)
+    {
+        var observed =
+            from send in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
          from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
          where (generation.Id == send.ContextId || generation.Id == send.SecondContextId)
              && generation.WorkId == workId
              && !generation.IsInitial
              && send.Purpose == StaffMailPurpose.CaseReport
              && send.State == StaffMailState.Sent
-         select send.Id)
-            .CountAsync(cancellationToken);
+            select (Guid?)send.Id;
+        var declared =
+            from declaration in context.CaseDeclaredReportSends.AsNoTracking()
+            join generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                on new { declaration.GenerationId, declaration.WorkId }
+                equals new { GenerationId = generation.Id, generation.WorkId }
+            where declaration.WorkId == workId
+                && declaration.UndoneAtUtc == null
+                && !generation.IsInitial
+            select (Guid?)declaration.Id;
+        return observed.Concat(declared).CountAsync(cancellationToken);
+    }
 
     /// <summary>
     /// Whether a send of one of the Case's initial reports was accepted, as

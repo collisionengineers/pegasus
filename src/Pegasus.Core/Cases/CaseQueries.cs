@@ -1343,6 +1343,12 @@ public interface INotReadyCaseQueries
 public interface IAvailableReportSentEvidenceQueries
 {
     Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListAsync(CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListMatchingReportAsync(
+        Guid caseId,
+        CaseWorkSelector work,
+        Guid generationId,
+        CancellationToken cancellationToken);
 }
 
 public sealed record ListCaseReferencesQuery(ActionActor Actor, IReadOnlyCollection<Guid> CaseIds);
