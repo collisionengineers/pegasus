@@ -2684,12 +2684,14 @@
     // A note's pin form drawn again may now ask the opposite: another person
     // pinned or unpinned the note meanwhile, or the card's form is gone and the
     // Notes row stands in. A press never becomes its reverse: it counts only on
-    // a form still asking what was pressed.
+    // a form still asking what was pressed. An urgency action follows the same rule.
     function refind(form) {
         if (form.isConnected) { return form; }
         var next = drawnAgain(form);
         if (next && form.hasAttribute('data-pin-form')
             && next.elements.namedItem('pinned').value !== form.elements.namedItem('pinned').value) { return null; }
+        if (next && form.id === 'case-urgency-form'
+            && next.elements.namedItem('isUrgent').value !== form.elements.namedItem('isUrgent').value) { return null; }
         return next;
     }
     function drawnAgain(form) {

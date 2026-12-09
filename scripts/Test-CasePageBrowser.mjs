@@ -184,6 +184,15 @@ function fixture() {
     }
     // ?pins=1 pins three notes, newest pin first, the first of them long; ?chase=1 offers Record chase.
     var pinning = params.get('pins') === '1', chasing = params.get('chase') === '1';
+    var urgency = params.get('urgency') === '1';
+    window.urgent = params.get('urgent') === '1';
+    function urgencyForm() {
+        return '<form method="post" action="/case?handler=SetCaseUrgency" id="case-urgency-form">'
+            + '<input type="hidden" name="isUrgent" value="' + !urgent + '">'
+            + '<input type="hidden" name="expectedVersion" value="' + state.version + '">'
+            + '<input type="hidden" name="operationKey" value="urgent-' + state.version + '">'
+            + '<button type="submit" data-case-urgency>' + (urgent ? 'Clear urgent mark' : 'Mark as urgent') + '</button></form>';
+    }
     var noteTexts = { n1: new Array(30).join('The repairer found more damage to the boot floor. '), n2: 'Keys are with the garage.', n3: 'Ring after 4pm.' };
     window.pinned = ['n1', 'n2', 'n3']; window.pinNotice = '';
     function pinForm(kind, id, isPinned, button) {
@@ -358,6 +367,7 @@ function fixture() {
                 + '<button type="submit" form="case-finish-editing-form" data-case-done>Done</button>' : '')
             + '<details class="menu" data-menu data-case-actions><summary>Actions</summary><div class="menu-body">'
             + '<form method="post" action="/case?handler=Hold"><button type="submit" data-hold>Place on Hold</button></form>'
+            + (urgency ? urgencyForm() : '')
             + (chasing ? '<button type="button" data-dialog-open="case-chase-dialog" data-record-chase>Record chase</button>' : '')
             + '</div></details></div>';
     }
@@ -404,6 +414,12 @@ function fixture() {
         if (section) {
             key = section[1]; entry.section = key; entry.lease = (options.headers || {})['X-Pegasus-Edit-Lease'] || '';
             if (failing[key]) { status = 500; text = ''; } else { text = key === 'alert-check' ? checkFragment() : body(key); }
+        } else if (url.indexOf('handler=SetCaseUrgency') >= 0) {
+            key = 'urgency';
+            entry.urgency = { value: options.body.get('isUrgent'), version: options.body.get('expectedVersion'),
+                operationKey: options.body.get('operationKey') };
+            urgent = options.body.get('isUrgent') === 'true';
+            text = page();
         } else if (url.indexOf('handler=PinCaseNote') >= 0) {
             key = 'pin';
             var noteId = options.body.get('noteId'), pin = options.body.get('pinned') === 'true';
@@ -552,7 +568,14 @@ function fixture() {
             else { text = '<span hidden data-valuation-proposal="9100.00" data-valuation-vat-amount="" data-valuation-ptl-amount=""></span>'; }
         } else { text = page(); }
         var response = { ok: status === 200, status: status, redirected: false, url: answered,
-            headers: { get: function () { return 'text/html'; } }, text: function () { return Promise.resolve(text); },
+            headers: { get: function () { return 'text/html'; } }, text: function () {
+                if (key === 'save' && urgency) {
+                    var parsed = new DOMParser().parseFromString(text, 'text/html');
+                    parsed.querySelector('#case-urgency-form').outerHTML = urgencyForm();
+                    return Promise.resolve('<!doctype html>' + parsed.documentElement.outerHTML);
+                }
+                return Promise.resolve(text);
+            },
             json: function () { return Promise.resolve(JSON.parse(text)); } };
         if (holding[key]) {
             return new Promise(function (resolve, reject) {
@@ -1857,6 +1880,29 @@ try {
 
         assert.deepEqual(seen.unchanged.posts.map(post => post.split(' ').slice(0, 2).join(' ')), ['n3 unpinned']);
         assert.deepEqual(seen.unpinnedElsewhere, { posts: [], busy: 0 }, 'The redrawn row asks to pin, so the Unpin pressed posts nothing');
+        return seen;
+    });
+
+    await scenario('A queued urgency press keeps its intent across a ribbon redraw (2597)', async seen => {
+        const press = async (wasUrgent, becomesUrgent) => {
+            await open('urgency=1&editing=1&urgent=' + (wasUrgent ? '1' : '0'));
+            await evaluate("holding.save = true; edit('CL-2')");
+            await waitFor('(held.save || []).length === 1');
+            await evaluate("mouse('[data-case-urgency]'); urgent = " + String(becomesUrgent) + "; release('save')");
+            await waitFor("at().version === '2'");
+            await delay(600);
+            return evaluate("({ posts: trace.filter(function (entry) { return entry.urgency; }).map(function (entry) { return entry.urgency; }),"
+                + " busy: document.querySelectorAll('#case-urgency-form [data-busy]').length })");
+        };
+        seen.markReversed = await press(false, true);
+        seen.clearReversed = await press(true, false);
+        seen.markUnchanged = await press(false, false);
+        seen.clearUnchanged = await press(true, true);
+
+        assert.deepEqual(seen.markReversed, { posts: [], busy: 0 });
+        assert.deepEqual(seen.clearReversed, { posts: [], busy: 0 });
+        assert.deepEqual(seen.markUnchanged.posts, [{ value: 'true', version: '2', operationKey: 'urgent-2' }]);
+        assert.deepEqual(seen.clearUnchanged.posts, [{ value: 'false', version: '2', operationKey: 'urgent-2' }]);
         return seen;
     });
 
