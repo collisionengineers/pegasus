@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="WhatsApp\non-content-types.json" LogicalName="Pegasus.Core.WhatsApp.non-content-types.json" />
     <EmbeddedResource Include="Assessment\VehiclePlans\*.svg" LogicalName="Pegasus.Core.Assessment.VehiclePlans.%(Filename)%(Extension)" />
   </ItemGroup>
 

@@ -1001,3 +1001,25 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     assert.equal(closeRec.correlationId, "mcp:run-close:fixture");
   });
 });
+
+it("requests the WhatsApp scope, caches a fresh token and refreshes a short one", async () => {
+  let calls = 0;
+  const fetchImpl: HttpFetch = async (_url, init) => {
+    calls++;
+    const form = init?.body as URLSearchParams;
+    assert.equal(form.get("scope"), "automation.whatsapp automation.cases");
+    return new Response(JSON.stringify({ access_token: `token-${calls}`, expires_in: calls === 1 ? 30 : 600 }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+  };
+  const invoker = new StreamableHttpMcpInvoker({
+    mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
+    tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
+    clientId: "pegasus-automation",
+    clientSecret: "secret",
+  }, fetchImpl);
+  assert.equal(await invoker.accessToken(), "token-1");
+  assert.equal(await invoker.accessToken(), "token-2");
+  assert.equal(await invoker.accessToken(), "token-2");
+  assert.equal(calls, 2);
+});

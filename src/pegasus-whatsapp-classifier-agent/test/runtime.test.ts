@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
@@ -30,7 +30,7 @@ import {
   reviewedAt,
 } from "../src/reviewed.js";
 import { collectWindowBatch, runWhatsAppClassifier } from "../src/run.js";
-import { buildRunItems, exitCodeForOutcome, newOutcomes, NoVerdict } from "../src/runs.js";
+import { agentVersion, buildRunItems, exitCodeForOutcome, newOutcomes, NoVerdict } from "../src/runs.js";
 import { createWhatsAppClassifierTools } from "../src/tools.js";
 
 function loadSyntheticFixture(): ReplayFixture {
@@ -1104,4 +1104,23 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("keeps WhatsApp reviewed-file format and its caller package version", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wa-reviewed-"));
+  try {
+    const path = join(dir, "nested", "reviewed.json");
+    const store = new FileReviewedStore(path);
+    assert.equal(await store.get("A"), undefined);
+    await store.set("A", reviewedAt("v1"));
+    const saved = readFileSync(path, "utf8");
+    assert.ok(saved.endsWith("\n"));
+    assert.ok(saved.includes("\n  "));
+    assert.equal((await store.get("a"))?.fingerprint, "v1");
+    writeFileSync(path, "{", "utf8");
+    await assert.rejects(() => store.get("a"), SyntaxError);
+    assert.equal(agentVersion(), "1.0.0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

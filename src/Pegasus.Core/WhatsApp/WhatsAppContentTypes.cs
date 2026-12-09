@@ -14,30 +14,20 @@ public static class WhatsAppContentTypes
     /// <summary>The reader's type for a photograph.</summary>
     public const string Image = "image";
 
-    private static readonly string[] NonContentTypes =
-    [
-        "album",
-        "call_log",
-        "ciphertext",
-        "e2e_notification",
-        "gp2",
-        "groups_v4_invite",
-        "interactive",
-        "message_history_notice",
-        "notification",
-        "notification_template",
-        "pinned_message",
-        "protocol",
-        "revoked",
-        "system",
-        "unknown"
-    ];
+    private static string[] LoadNonContentTypes()
+    {
+        using var stream = typeof(WhatsAppContentTypes).Assembly.GetManifestResourceStream(
+            "Pegasus.Core.WhatsApp.non-content-types.json")
+            ?? throw new InvalidOperationException("The WhatsApp content types resource is missing.");
+        return System.Text.Json.JsonSerializer.Deserialize<string[]>(stream)
+            ?? throw new InvalidOperationException("The WhatsApp content types resource is empty.");
+    }
 
     /// <summary>
     /// The types the lead ruled out of the classifier's windows on
     /// 8 December 2026, as the reader names them.
     /// </summary>
-    public static readonly FrozenSet<string> NonContent = NonContentTypes.ToFrozenSet(StringComparer.Ordinal);
+    public static readonly FrozenSet<string> NonContent = LoadNonContentTypes().ToFrozenSet(StringComparer.Ordinal);
 
     public static bool IsNonContent(string? messageType) =>
         messageType is not null && NonContent.Contains(messageType);

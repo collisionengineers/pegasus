@@ -1,3 +1,4 @@
+import { cachedToken } from "@pegasus/classifier-common";
 // The Pegasus Automation MCP server, reached as the pegasus-automation client
 // with the automation.mail scope, automation.cases for reading the Case an e-mail is linked to, and automation.intake for creating a Case from
 // a received instruction and opening a Triage from a Triage request. Tokens last ten minutes, so each request
@@ -471,8 +472,9 @@ export class PegasusMail {
   }
 
   private async accessToken(): Promise<string> {
-    if (this.token && this.token.expiresAt > Date.now() + 60_000) {
-      return this.token.value;
+    const cached = cachedToken(this.token, Date.now());
+    if (cached !== undefined) {
+      return cached;
     }
     const response = await fetch(this.config.tokenUrl, {
       method: "POST",
