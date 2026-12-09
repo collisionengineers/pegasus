@@ -1123,6 +1123,7 @@ internal sealed class EfWhatsAppStore(
 
             var ordinaryPublicationAllowed = false;
             var frozenClaimStillPending = false;
+            var explicitlyCurrent = false;
             if (validateTargetAtPublication)
             {
                 if (!string.Equals(WhatsAppMediaKeys.KeyOf(sha256), storageKey, StringComparison.Ordinal))
@@ -1137,9 +1138,10 @@ internal sealed class EfWhatsAppStore(
                     && await context.Set<WhatsAppMessageCaseLinkEntity>()
                         .AnyAsync(item => item.MessageId == message.Id && item.UnlinkedAtUtc == null, cancellationToken);
                 var incomingFileHash = FileHashOf(storageKey);
+                explicitlyCurrent = message.FileHash is not null
+                    && string.Equals(message.FileHash, incomingFileHash, StringComparison.Ordinal);
                 ordinaryPublicationAllowed = (chatWanted || linkedToCase)
-                    && (message.FileHash is null
-                        || string.Equals(message.FileHash, incomingFileHash, StringComparison.Ordinal));
+                    && (message.FileHash is null || explicitlyCurrent);
                 frozenClaimStillPending = frozenStagedBlobKey is not null
                     && string.Equals(storageKey, frozenStagedBlobKey, StringComparison.Ordinal)
                     && await (from member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
@@ -1155,7 +1157,7 @@ internal sealed class EfWhatsAppStore(
                 {
                     return false;
                 }
-                if (frozenStagedBlobKey is not null && !frozenClaimStillPending
+                if (!explicitlyCurrent && frozenStagedBlobKey is not null && !frozenClaimStillPending
                     && message.StagedBlobKey is not null
                     && !string.Equals(message.StagedBlobKey, storageKey, StringComparison.Ordinal))
                 {
@@ -1165,7 +1167,7 @@ internal sealed class EfWhatsAppStore(
                 // after the Worker has completed the claim, so the initial
                 // target no longer advertises it as a pending recovery. The
                 // immutable member still identifies that older file.
-                if (frozenStagedBlobKey is null && message.StagedBlobKey is not null
+                if (!explicitlyCurrent && frozenStagedBlobKey is null && message.StagedBlobKey is not null
                     && !string.Equals(message.StagedBlobKey, storageKey, StringComparison.Ordinal)
                     && await context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
                         .AnyAsync(item => item.MessageId == message.Id && item.StagedBlobKey == storageKey, cancellationToken))
@@ -1208,7 +1210,7 @@ internal sealed class EfWhatsAppStore(
             }
             var updateCurrentPointer = validateTargetAtPublication
                 ? ordinaryPublicationAllowed
-                    && (frozenStagedBlobKey is null || message.StagedBlobKey is null
+                    && (explicitlyCurrent || frozenStagedBlobKey is null || message.StagedBlobKey is null
                         || string.Equals(message.StagedBlobKey, storageKey, StringComparison.Ordinal))
                 : frozenStagedBlobKey is null;
             if (updateCurrentPointer && (message.StagedBlobKey != storageKey || message.StagedBlobSha256 != sha256))
