@@ -1036,6 +1036,49 @@ public sealed class WhatsAppBurstPersistenceTests
             Assert.Single(requested, item => item.ProviderMessageId == "recovery-05-00").FileHash);
         Assert.Contains(requested, item => item.ProviderMessageId == "staff-linked-file");
         Assert.DoesNotContain(requested, item => item.ProviderMessageId == "recovery-00-01");
+        Assert.Equal(
+            At.AddMinutes(1),
+            await database.ScalarAsync<DateTimeOffset>("SELECT MIN(LastAttemptedAtUtc) FROM WhatsAppBurstClaims"));
+
+        // Worker deferrals move earlier claims to the back of its queue. That
+        // shared timestamp must not make the reader repeat only another slice.
+        var burstStore = StoreOf(database);
+        foreach (var group in Enumerable.Range(0, 5))
+        {
+            await burstStore.DeferPendingClaimAsync(
+                messageIds[$"recovery-{group:D2}-00"], At.AddMinutes(2), CancellationToken.None);
+        }
+
+        var afterWorkerDeferrals = (await store.GetInstructionsAsync(CancellationToken.None)).RequestedMedia;
+        Assert.Contains(afterWorkerDeferrals, item => item.ProviderMessageId == "recovery-05-00");
+        Assert.Contains(afterWorkerDeferrals, item => item.ProviderMessageId == "staff-linked-file");
+    }
+
+    [Fact]
+    public void MediaRequestCapacityIsLentWhenEitherSourceHasFewerThanFiftyFiles()
+    {
+        var linked = Enumerable.Range(0, 70)
+            .Select(index => (Guid.NewGuid(), $"linked-{index:D2}", new string('A', 64), At.AddSeconds(index)))
+            .ToArray();
+        var recovery = Enumerable.Range(0, 70)
+            .Select(index => (Guid.NewGuid(), $"recovery-{index:D2}", new string('B', 64), At.AddSeconds(index)))
+            .ToArray();
+
+        var noCandidates = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>();
+        var recoveryOnly = EfWhatsAppStore.SelectRequestedMedia(noCandidates, recovery.ToList());
+        Assert.Equal(70, recoveryOnly.Count);
+        var linkedOnly = EfWhatsAppStore.SelectRequestedMedia(linked.ToList(), noCandidates);
+        Assert.Equal(70, linkedOnly.Count);
+
+        var mixed = EfWhatsAppStore.SelectRequestedMedia(linked[..8].ToList(), recovery.ToList());
+        Assert.Equal(78, mixed.Count);
+        Assert.Equal(8, mixed.Count(item => item.ProviderMessageId.StartsWith("linked-", StringComparison.Ordinal)));
+        Assert.Equal(70, mixed.Count(item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal)));
+
+        var full = EfWhatsAppStore.SelectRequestedMedia(linked.ToList(), recovery.ToList());
+        Assert.Equal(100, full.Count);
+        Assert.Equal(50, full.Count(item => item.ProviderMessageId.StartsWith("linked-", StringComparison.Ordinal)));
+        Assert.Equal(50, full.Count(item => item.ProviderMessageId.StartsWith("recovery-", StringComparison.Ordinal)));
     }
 
     [Fact]

@@ -61,11 +61,13 @@ allows 120 calls a minute from one address.
 
 - `GET /api/whatsapp/state` and `POST /api/whatsapp/heartbeat` answer with the
   retention days, the chats whose files Pegasus wants and up to 100 single
-  files asked for. Up to 50 are files of messages that stand linked to a Case;
-  up to 50 more are the first missing files in deferred pending claims, asked
-  for by their frozen hashes and independent of a message's current cache flag
-  or Case link. A claim whose file already exists does not consume a recovery
-  request. A heartbeat
+  files asked for. When both sources have files waiting, up to 50 slots are
+  reserved for messages linked to a Case and up to 50 for first missing files
+  in deferred pending claims; unused slots go to the other source. Recovery
+  files are asked for by their frozen hashes, independent of the message's
+  current cache flag or Case link. A claim whose file already exists does not
+  consume a recovery request. The bounded recovery scan rotates independently
+  of the Worker’s deferral order. A heartbeat
   also records the reader's report, once a minute when nothing else is due.
 - `POST /api/whatsapp/ingest` takes up to 250 messages and 500 directory
   items, up to 4 MiB: the directory (identities, chats, group members), the

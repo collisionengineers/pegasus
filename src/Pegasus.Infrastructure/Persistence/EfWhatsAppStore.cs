@@ -19,6 +19,7 @@ internal sealed class EfWhatsAppStore(
     private const int RequestedMediaPerAnswer = 100;
     private const int RequestedLinkedMediaPerAnswer = RequestedMediaPerAnswer / 2;
     private const int RequestedRecoveryMediaPerAnswer = RequestedMediaPerAnswer - RequestedLinkedMediaPerAnswer;
+    private const int RecoveryClaimScanLimit = 100;
     private static readonly JsonSerializerOptions ReactionJson = new(JsonSerializerDefaults.Web);
 
     public async Task<WhatsAppApplyResult> ApplyBatchAsync(
@@ -613,24 +614,44 @@ internal sealed class EfWhatsAppStore(
                 && links.Any(link => link.MessageId == item.Id && link.UnlinkedAtUtc == null))
             .OrderBy(item => item.TimestampUtc)
             .ThenBy(item => item.Id)
-            .Take(RequestedLinkedMediaPerAnswer)
+            .Take(RequestedMediaPerAnswer)
             .Select(item => new { item.Id, item.ProviderMessageId, item.FileHash, item.TimestampUtc })
             .ToListAsync(cancellationToken);
         var recovery = new List<(Guid MessageId, string ProviderMessageId, string StagedBlobKey, DateTimeOffset TimestampUtc)>();
         if (staging is not null)
         {
-            // Bound the claim scan and rotate advertised claims to the back.
+            // Bound and rotate the scan across deferred claims.
             // Each pass examines at most the first missing member in a claim;
             // healthy siblings never consume reader request slots.
-            var claims = await context.Set<WhatsAppBurstClaimEntity>()
+            var pendingClaims = context.Set<WhatsAppBurstClaimEntity>()
                 .AsNoTracking()
-                .Where(item => item.State == WhatsAppBurstClaimStates.Pending && item.LastAttemptedAtUtc != null)
-                .OrderBy(item => item.LastAttemptedAtUtc)
-                .ThenBy(item => item.ClaimedAtUtc)
-                .ThenBy(item => item.FirstMessageId)
-                .Take(100)
-                .Select(item => item.FirstMessageId)
-                .ToListAsync(cancellationToken);
+                .Where(item => item.State == WhatsAppBurstClaimStates.Pending && item.LastAttemptedAtUtc != null);
+            var pendingClaimCount = await pendingClaims.CountAsync(cancellationToken);
+            var claims = new List<Guid>();
+            if (pendingClaimCount > 0)
+            {
+                // The minute-rotated 100-claim window is independent of LastAttemptedAtUtc:
+                // the Worker owns that field and advances it while deferring claims.
+                var scanCount = Math.Min(pendingClaimCount, RecoveryClaimScanLimit);
+                var minute = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60;
+                var offset = (int)((minute * RecoveryClaimScanLimit) % pendingClaimCount);
+                var firstCount = Math.Min(scanCount, pendingClaimCount - offset);
+                claims.AddRange(await pendingClaims
+                    .OrderBy(item => item.FirstMessageId)
+                    .Skip(offset)
+                    .Take(firstCount)
+                    .Select(item => item.FirstMessageId)
+                    .ToListAsync(cancellationToken));
+                var wrappedCount = scanCount - firstCount;
+                if (wrappedCount > 0)
+                {
+                    claims.AddRange(await pendingClaims
+                        .OrderBy(item => item.FirstMessageId)
+                        .Take(wrappedCount)
+                        .Select(item => item.FirstMessageId)
+                        .ToListAsync(cancellationToken));
+                }
+            }
             var candidates = await (from member in context.Set<WhatsAppBurstClaimMemberEntity>().AsNoTracking()
                                     join message in context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
                                         on member.MessageId equals message.Id
@@ -649,13 +670,11 @@ internal sealed class EfWhatsAppStore(
                                     })
                 .ToListAsync(cancellationToken);
             var claimOrder = claims.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index);
-            var scannedClaims = new List<Guid>();
             foreach (var group in candidates
                 .OrderBy(item => claimOrder[item.FirstMessageId])
                 .ThenBy(item => item.Ordinal)
                 .GroupBy(item => item.FirstMessageId))
             {
-                scannedClaims.Add(group.Key);
                 foreach (var item in group)
                 {
                     if (await staging.ExistsAsync(item.StagedBlobKey, cancellationToken))
@@ -667,38 +686,60 @@ internal sealed class EfWhatsAppStore(
                     break;
                 }
 
-                if (recovery.Count == RequestedRecoveryMediaPerAnswer)
+                if (recovery.Count == RequestedMediaPerAnswer)
                 {
                     break;
                 }
             }
-
-            if (scannedClaims.Count != 0)
-            {
-                var advertisedAtUtc = DateTimeOffset.UtcNow;
-                await context.Set<WhatsAppBurstClaimEntity>()
-                    .Where(item => scannedClaims.Contains(item.FirstMessageId)
-                        && item.State == WhatsAppBurstClaimStates.Pending)
-                    .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.LastAttemptedAtUtc, advertisedAtUtc), cancellationToken);
-            }
         }
-        var requested = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>();
+        var recoveryRequested = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>();
         foreach (var item in recovery)
         {
             if (FileHashOf(item.StagedBlobKey) is { } frozenHash)
             {
-                requested.Add((item.MessageId, item.ProviderMessageId, frozenHash, item.TimestampUtc));
+                recoveryRequested.Add((item.MessageId, item.ProviderMessageId, frozenHash, item.TimestampUtc));
             }
         }
-        requested.AddRange(linked.Select(item => (item.Id, item.ProviderMessageId, item.FileHash!, item.TimestampUtc)));
+        var linkedRequested = linked.Select(item => (item.Id, item.ProviderMessageId, item.FileHash!, item.TimestampUtc)).ToList();
         return new(
             configuration.WhatsAppRetentionDays,
             eligible,
-            [.. requested.OrderBy(item => item.TimestampUtc)
-                .ThenBy(item => item.Id)
-                .DistinctBy(item => item.ProviderMessageId, StringComparer.Ordinal)
-                .Take(RequestedMediaPerAnswer)
-                .Select(item => new WhatsAppRequestedMedia(item.ProviderMessageId, item.FileHash))]);
+            SelectRequestedMedia(linkedRequested, recoveryRequested));
+    }
+
+    internal static List<WhatsAppRequestedMedia> SelectRequestedMedia(
+        List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)> linked,
+        List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)> recovery)
+    {
+        var selected = new List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)>(RequestedMediaPerAnswer);
+        var selectedIds = new HashSet<string>(StringComparer.Ordinal);
+
+        void Add(List<(Guid Id, string ProviderMessageId, string FileHash, DateTimeOffset TimestampUtc)> source, int count)
+        {
+            for (var index = 0; index < Math.Min(count, source.Count); index++)
+            {
+                if (selected.Count == RequestedMediaPerAnswer)
+                {
+                    return;
+                }
+
+                var item = source[index];
+                if (selectedIds.Add(item.ProviderMessageId))
+                {
+                    selected.Add(item);
+                }
+            }
+        }
+
+        Add(recovery, RequestedRecoveryMediaPerAnswer);
+        Add(linked, RequestedLinkedMediaPerAnswer);
+        Add(recovery, recovery.Count);
+        Add(linked, linked.Count);
+
+        return selected.OrderBy(item => item.TimestampUtc)
+            .ThenBy(item => item.Id)
+            .Select(item => new WhatsAppRequestedMedia(item.ProviderMessageId, item.FileHash))
+            .ToList();
     }
 
     /// <summary>
