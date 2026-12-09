@@ -1,8 +1,11 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.AiWork;
+using Pegasus.Core.Assessment;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
@@ -484,6 +487,168 @@ public sealed class AutomationAiJobIngressTests
                 "mcp:market-research-scope-denied"));
         await AssertScopeDeniedAsync(response, JobsScope);
         Assert.Equal(1, await CountScopeDenialsAsync(factory));
+    }
+
+    [Theory]
+    [InlineData(CaseLifecycleState.ReportPreparation)]
+    [InlineData(CaseLifecycleState.ReportSent)]
+    public async Task AnEstimateCreatedOverMcpMatchesTheStaffCommandAndReplays(CaseLifecycleState state)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await SetEstimateCaseAsync(host, caseId, state, "4200.00");
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, JobsScope);
+        const string direction = "Draft the estimate.";
+        const int target = 60;
+        var request = new { kind = "Estimate", caseId, instruction = direction,
+            targetPercentOfEngineerValue = target, operationKey = "mcp:estimate-proof" };
+        Guid jobId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_ai_job_create", request)))
+        {
+            var created = await ReadStructuredContentAsync(response);
+            jobId = created.GetProperty("jobId").GetGuid();
+            Assert.Equal("Estimate", created.GetProperty("kind").GetString());
+            Assert.Equal("Case", created.GetProperty("subjectKind").GetString());
+            Assert.Equal(caseId, created.GetProperty("subjectId").GetGuid());
+            Assert.Equal("Queued", created.GetProperty("state").GetString());
+            Assert.Equal(direction, created.GetProperty("instruction").GetString());
+            Assert.Equal(target, created.GetProperty("targetPercentOfEngineerValue").GetInt32());
+            Assert.Equal(4200m, created.GetProperty("engineerValueAtSend").GetDecimal());
+            Assert.Equal(ClientId, created.GetProperty("createdBy").GetString());
+        }
+        using (var replay = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_ai_job_create", request)))
+        {
+            Assert.Equal(jobId, (await ReadStructuredContentAsync(replay)).GetProperty("jobId").GetGuid());
+        }
+
+        await using var scope = host.Services.CreateAsyncScope();
+        var staffJob = await scope.ServiceProvider.GetRequiredService<ICreateAiJob>().ExecuteAsync(
+            new(AiJobKind.Estimate, caseId, null, direction, target, Staff, "staff:estimate-proof"), CancellationToken.None);
+        Assert.Equal(AiJobKind.Estimate, staffJob.Kind);
+        Assert.Equal(caseId, staffJob.SubjectId);
+        Assert.Equal(AiJobState.Queued, staffJob.State);
+        Assert.Equal(direction, staffJob.Instruction);
+        Assert.Equal(target, staffJob.TargetPercentOfEngineerValue);
+        Assert.Equal(4200m, staffJob.EngineerValueAtSend);
+        var clientJob = Assert.IsType<AiJobRecord>(await scope.ServiceProvider.GetRequiredService<IAiJobStore>()
+            .GetAsync(jobId, CancellationToken.None));
+        Assert.Equal(staffJob.SubjectReference, clientJob.SubjectReference);
+        Assert.Equal(staffJob.Instruction, clientJob.Instruction);
+        Assert.Equal(staffJob.TargetPercentOfEngineerValue, clientJob.TargetPercentOfEngineerValue);
+        Assert.Equal(staffJob.EngineerValueAtSend, clientJob.EngineerValueAtSend);
+        Assert.Equal(staffJob.State, clientJob.State);
+        var database = await factory.DatabaseAsync;
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM AiJobs WHERE JobId = '{jobId}' AND OperationKey = 'mcp:estimate-proof'"));
+    }
+
+    [Theory]
+    [InlineData("state")]
+    [InlineData("value")]
+    [InlineData("target-low")]
+    [InlineData("target-high")]
+    [InlineData("empty-id")]
+    [InlineData("missing-id")]
+    [InlineData("disabled")]
+    public async Task EstimateCreateNamesTheConditionForARefusal(string scenario)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await SetEstimateCaseAsync(host, caseId,
+            scenario == "state" ? CaseLifecycleState.Review : CaseLifecycleState.ReportPreparation,
+            scenario == "value" ? null : "4200.00");
+        if (scenario == "disabled")
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ISendToAiControl>()
+                .SetEnabledAsync(false, Staff, "Integration-test stop", "seed-stop", CancellationToken.None);
+        }
+        var requestedCase = scenario switch { "empty-id" => Guid.Empty, "missing-id" => Guid.NewGuid(), _ => caseId };
+        var target = scenario switch { "target-low" => -1, "target-high" => 81, _ => 60 };
+        var expected = scenario switch
+        {
+            "state" => "With Engineer",
+            "value" => "Engineer",
+            "target-low" or "target-high" => "between 0 and 80",
+            "empty-id" => "non-empty case identifier",
+            "missing-id" => "The case was not found.",
+            "disabled" => "AI work is disabled by an Administrator.",
+            _ => throw new InvalidOperationException("Unknown test scenario.")
+        };
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, JobsScope);
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_ai_job_create", new
+        {
+            kind = "Estimate", caseId = requestedCase, targetPercentOfEngineerValue = target,
+            operationKey = $"mcp:estimate-{scenario}"
+        }));
+        Assert.Contains(expected, await ReadErrorTextAsync(response), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EstimateCreateRequiresTheJobsScope()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, "automation.cases");
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_ai_job_create", new
+        {
+            kind = "Estimate", caseId = Guid.NewGuid(), operationKey = "mcp:estimate-no-scope"
+        }));
+        await AssertScopeDeniedAsync(response, JobsScope);
+    }
+
+    [Fact]
+    public async Task MarketResearchCreateNamesAnUnknownCase()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, JobsScope);
+        using var response = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_ai_job_create", new
+        {
+            kind = "MarketResearch", caseId = Guid.NewGuid(), guideMonth = "2031-05",
+            operationKey = "mcp:market-unknown-case"
+        }));
+        Assert.Contains("The case was not found.", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+    }
+
+    private static async Task SetEstimateCaseAsync(
+        Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> host,
+        Guid caseId, CaseLifecycleState state, string? engineerValue)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+        workflow.State = state.ToString();
+        var workId = await CaseWorkScope.CurrentIdAsync(db, caseId, CancellationToken.None);
+        var field = await db.CaseAssessmentFields.SingleOrDefaultAsync(item =>
+            item.WorkId == workId && item.FieldPath == AssessmentVocabulary.ValueEngineer);
+        if (engineerValue is not null)
+        {
+            if (field is null)
+            {
+                db.CaseAssessmentFields.Add(new CaseAssessmentFieldEntity
+                {
+                    WorkId = workId, FieldPath = AssessmentVocabulary.ValueEngineer, Value = engineerValue,
+                    RecordedByKind = nameof(ActorKind.Staff), RecordedBy = "fixture", RecordedAtUtc = DateTimeOffset.UtcNow
+                });
+            }
+            else
+            {
+                field.Value = engineerValue;
+            }
+        }
+        else if (field is not null)
+        {
+            db.CaseAssessmentFields.Remove(field);
+        }
+        await db.SaveChangesAsync();
     }
 
     [Fact]

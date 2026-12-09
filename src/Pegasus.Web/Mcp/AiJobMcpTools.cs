@@ -147,53 +147,60 @@ internal sealed class AiJobMcpTools(
                         $"The {parsedKind} job carries the fixed instruction staff send; omit instruction.");
                 }
 
-                var created = parsedKind switch
+                try
                 {
-                    AiJobKind.Estimate => await create.ExecuteAsync(
-                        new(
-                            AiJobKind.Estimate,
-                            RequireCase(caseId, parsedKind),
-                            null,
-                            instruction ?? string.Empty,
-                            targetPercentOfEngineerValue,
-                            context.Actor,
-                            key),
-                        cancellationToken),
-                    AiJobKind.MarketResearch => await startMarketResearch.ExecuteAsync(
-                        new(
-                            RequireCase(caseId, parsedKind),
-                            guideMonth is null
-                                ? throw new McpException("A MarketResearch job needs guideMonth, yyyy-MM.")
-                                : ParseGuideMonth(guideMonth),
-                            context.Actor,
-                            key),
-                        cancellationToken),
-                    AiJobKind.QueryResponse => await CreateQueryResponseAsync(
-                        context, key, messageId, cancellationToken),
-                    AiJobKind.UnidentifiedResolution => await create.ExecuteAsync(
-                        new(
-                            AiJobKind.UnidentifiedResolution,
-                            null,
-                            string.IsNullOrWhiteSpace(unidentifiedReference)
-                                ? throw new McpException("An UnidentifiedResolution job needs unidentifiedReference.")
-                                : unidentifiedReference.Trim(),
-                            AiJobPolicy.UnidentifiedResolutionInstruction,
-                            null,
-                            context.Actor,
-                            key),
-                        cancellationToken),
-                    _ => await create.ExecuteAsync(
-                        new(
-                            AiJobKind.UnidentifiedQueuePass,
-                            null,
-                            null,
-                            instruction ?? throw new McpException("An UnidentifiedQueuePass job needs instruction."),
-                            null,
-                            context.Actor,
-                            key),
-                        cancellationToken)
-                };
-                return Map(created);
+                    var created = parsedKind switch
+                    {
+                        AiJobKind.Estimate => await create.ExecuteAsync(
+                            new(
+                                AiJobKind.Estimate,
+                                RequireCase(caseId, parsedKind),
+                                null,
+                                instruction ?? string.Empty,
+                                targetPercentOfEngineerValue,
+                                context.Actor,
+                                key),
+                            cancellationToken),
+                        AiJobKind.MarketResearch => await startMarketResearch.ExecuteAsync(
+                            new(
+                                RequireCase(caseId, parsedKind),
+                                guideMonth is null
+                                    ? throw new McpException("A MarketResearch job needs guideMonth, yyyy-MM.")
+                                    : ParseGuideMonth(guideMonth),
+                                context.Actor,
+                                key),
+                            cancellationToken),
+                        AiJobKind.QueryResponse => await CreateQueryResponseAsync(
+                            context, key, messageId, cancellationToken),
+                        AiJobKind.UnidentifiedResolution => await create.ExecuteAsync(
+                            new(
+                                AiJobKind.UnidentifiedResolution,
+                                null,
+                                string.IsNullOrWhiteSpace(unidentifiedReference)
+                                    ? throw new McpException("An UnidentifiedResolution job needs unidentifiedReference.")
+                                    : unidentifiedReference.Trim(),
+                                AiJobPolicy.UnidentifiedResolutionInstruction,
+                                null,
+                                context.Actor,
+                                key),
+                            cancellationToken),
+                        _ => await create.ExecuteAsync(
+                            new(
+                                AiJobKind.UnidentifiedQueuePass,
+                                null,
+                                null,
+                                instruction ?? throw new McpException("An UnidentifiedQueuePass job needs instruction."),
+                                null,
+                                context.Actor,
+                                key),
+                            cancellationToken)
+                    };
+                    return Map(created);
+                }
+                catch (KeyNotFoundException) when (parsedKind is AiJobKind.Estimate or AiJobKind.MarketResearch)
+                {
+                    throw new McpException("The case was not found.");
+                }
             },
             cancellationToken);
     }
