@@ -29,7 +29,8 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
 
     public async Task<AutomaticCaseEvidencePromotionOutcome> ExecuteAsync(
         IntakeReceipt receipt,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? associationVersion = null)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         if (receipt.CurrentCaseId is not { } caseId)
@@ -45,7 +46,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
             return AutomaticCaseEvidencePromotionOutcome.NotApplicable;
         }
 
-        var outcome = await FileAsync(receipt, caseId, cancellationToken);
+        var outcome = await FileAsync(receipt, caseId, associationVersion, cancellationToken);
         if (outcome != AutomaticCaseEvidencePromotionOutcome.Failed)
         {
             if (recogniseOriginalReport is not null)
@@ -67,6 +68,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
     private async Task<AutomaticCaseEvidencePromotionOutcome> FileAsync(
         IntakeReceipt receipt,
         Guid caseId,
+        long? associationVersion,
         CancellationToken cancellationToken)
     {
         // A matched follow-up is filed whether or not it carries photographs:
@@ -91,7 +93,8 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 caseId,
                 assets.Select(asset => asset.Id).ToArray(),
                 selectedPhotographIds.Count != 0,
-                PhotoCapture.PhotoCaptureIntakeRules.DefersCaseImageCompletion(receipt.SourceIdentity.Channel)),
+                PhotoCapture.PhotoCaptureIntakeRules.DefersCaseImageCompletion(receipt.SourceIdentity.Channel),
+                associationVersion),
             cancellationToken);
         if (preparation.Disposition != AutomaticCaseEvidencePromotionPreparationDisposition.Ready)
         {
@@ -135,7 +138,8 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                     preparation.ExpectedCaseVersion,
                     IsAutomaticIntakeEvidencePromotion: true,
                     // The bytes were just read, and verified, from this copy.
-                    RetainedStorageKey: asset.StorageKey),
+                    RetainedStorageKey: asset.StorageKey,
+                    ExpectedAssociationVersion: associationVersion),
                 cancellationToken);
             pending |= retained.Disposition is CaseArtifactCustodyDisposition.Pending
                 or CaseArtifactCustodyDisposition.Unknown;
@@ -212,7 +216,8 @@ public sealed record AutomaticCaseEvidencePromotionRequest(
     Guid CaseId,
     IReadOnlyList<Guid> AssetIds,
     bool HasSelectedPhotographs,
-    bool DefersCaseImageCompletion = false);
+    bool DefersCaseImageCompletion = false,
+    long? AssociationVersion = null);
 
 public sealed record AutomaticCaseEvidencePromotionPlan(
     IReadOnlyList<Guid> AssetIds,
@@ -233,6 +238,17 @@ public static class AutomaticCaseEvidencePromotionOperationKey
         $"case-intake:{caseId:N}:{receiptId:N}:{assetId:N}";
 
     public static string Plan(Guid receiptId) => $"case-intake-promotion:{receiptId:N}";
+
+    public static string Plan(Guid receiptId, long? associationVersion) => associationVersion is { } version
+        ? $"case-intake-promotion:{receiptId:N}:{version}"
+        : Plan(receiptId);
+
+    public static string Completion(Guid receiptId, long? associationVersion) => associationVersion is { } version
+        ? $"case-intake-promotion-complete:{receiptId:N}:{version}"
+        : $"case-intake-promotion-complete:{receiptId:N}";
+
+    public static string Verified(Guid receiptId, long associationVersion, Guid assetId) =>
+        $"case-intake-verified:{receiptId:N}:{associationVersion}:{assetId:N}";
 }
 
 /// <summary>

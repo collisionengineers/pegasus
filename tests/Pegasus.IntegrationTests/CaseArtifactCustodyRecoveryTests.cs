@@ -1268,6 +1268,38 @@ public sealed class CaseArtifactCustodyRecoveryTests
             (completed.ExpectedCaseVersion, completed.BeforeCaseVersion, completed.AfterCaseVersion));
     }
 
+    [Fact]
+    public async Task ANewAssociationGenerationKeepsTheEarlierPlanAndCompletesItsOwnPlan()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        var request = await AssociatedEvidenceRequestAsync(
+            database, caseId, ActorKind.Staff, expectedCaseVersion: 0,
+            "associated evidence"u8.ToArray(), planned: true);
+        var receiptId = request.IntakeReceiptId!.Value;
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var preparation = await new EfIntakeMutationStore(factory).PrepareAsync(
+            new(receiptId, caseId, [Guid.ParseExact(request.OccurrenceIdentity, "N")], false,
+                AssociationVersion: 1), default);
+
+        var result = await new EfCaseArtifactCustody(
+                factory, new SuccessfulContentStore(), new MemoryArtifactStore(), TimeProvider.System)
+            .RetainAsync(request with { ExpectedAssociationVersion = 1 }, default);
+
+        Assert.Equal(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, preparation.Disposition);
+        Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition);
+        await using var db = await database.CreateContextAsync();
+        var oldPlan = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId);
+        var oldCompletion = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, null);
+        Assert.True(await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == oldPlan));
+        var currentPlan = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, 1);
+        var currentCompletion = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, 1);
+        Assert.True(await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == currentPlan));
+        Assert.True(await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == currentCompletion));
+        Assert.False(await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == oldCompletion));
+    }
+
     /// <summary>
     /// A member of staff who takes the Case's edit lease while an automatic
     /// filing writes its bytes does not hold it back: the version is

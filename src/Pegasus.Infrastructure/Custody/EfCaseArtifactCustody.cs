@@ -251,14 +251,19 @@ internal sealed partial class EfCaseArtifactCustody(
     /// bytes' length and, for an automatic intake promotion, the receipt and
     /// Case version the confirmation checks again.
     /// </summary>
-    private sealed record Filing(long ContentLength, Guid? AutomaticPromotionReceiptId, long ExpectedCaseVersion)
+    private sealed record Filing(
+        long ContentLength,
+        Guid? AutomaticPromotionReceiptId,
+        long ExpectedCaseVersion,
+        long? AssociationVersion)
     {
         public bool IsAutomaticPromotion => AutomaticPromotionReceiptId is not null;
 
         public static Filing Of(CaseArtifactCustodyRequest request) => new(
             request.ContentLength,
             request.IsAutomaticIntakeEvidencePromotion ? request.IntakeReceiptId : null,
-            request.ExpectedCaseVersion ?? 0);
+            request.ExpectedCaseVersion ?? 0,
+            request.ExpectedAssociationVersion);
     }
 
     /// <summary>
@@ -287,6 +292,16 @@ internal sealed partial class EfCaseArtifactCustody(
         if (string.IsNullOrWhiteSpace(folderRoot))
         {
             return Pending(version, occurrence.Id, auditFolder ? "audit_custody_pending" : "case_custody_pending");
+        }
+
+        if (filing.AutomaticPromotionReceiptId is { } receiptId)
+        {
+            await using var check = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+            if (!await IntakePromotionTarget.IsCurrentAsync(
+                    check, caseId, receiptId, cancellationToken, filing.AssociationVersion))
+            {
+                return Pending(version, occurrence.Id, "case_custody_pending");
+            }
         }
 
         // An automatic promotion's target (its association, the archive and
@@ -390,6 +405,41 @@ internal sealed partial class EfCaseArtifactCustody(
             // automatic filings serialize on it before taking any document
             // range lock.
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
+            await RequireAutomaticPromotionTargetAsync(db, caseId, request, cancellationToken);
+            if (request.ExpectedAssociationVersion is { } generation)
+            {
+                if (!Guid.TryParseExact(request.OccurrenceIdentity, "N", out var assetId))
+                {
+                    throw new InvalidDataException("The filed intake evidence has no retained asset identity.");
+                }
+                var receiptId = request.IntakeReceiptId!.Value;
+                var asset = await db.IntakeAssets.AsNoTracking().SingleOrDefaultAsync(
+                    item => item.IntakeReceiptId == receiptId && item.Id == assetId, cancellationToken);
+                if (asset is null || asset.ContentLength != request.ContentLength
+                    || !string.Equals(asset.ContentHash, request.Sha256, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(asset.FileName, request.FileName, StringComparison.Ordinal)
+                    || !string.Equals(asset.MediaType, request.MediaType, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new IntakeArtifactIntegrityException();
+                }
+                var verifiedKey = AutomaticCaseEvidencePromotionOperationKey.Verified(receiptId, generation, assetId);
+                if (!await db.IntakeMutationHistory.AnyAsync(item => item.OperationKey == verifiedKey, cancellationToken))
+                {
+                    var receiptVersion = await db.IntakeReceipts.Where(item => item.Id == receiptId)
+                        .Select(item => item.Version).SingleAsync(cancellationToken);
+                    db.IntakeMutationHistory.Add(new IntakeMutationHistoryEntity
+                    {
+                        Id = Guid.NewGuid(), IntakeReceiptId = receiptId, CaseId = caseId,
+                        EventType = "intake_case_evidence_verified",
+                        ActorKind = nameof(ActorKind.SystemWorker), ActorSubjectId = "intake-processing",
+                        ActorRolesJson = "[]", OperationKey = verifiedKey,
+                        RequestFingerprint = NormalizeHash(request.Sha256), OccurredAtUtc = timeProvider.GetUtcNow(),
+                        ExpectedIntakeVersion = receiptVersion, BeforeIntakeVersion = receiptVersion,
+                        AfterIntakeVersion = receiptVersion
+                    });
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+            }
         }
         var existing = await (
             from persistedOccurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
@@ -409,6 +459,12 @@ internal sealed partial class EfCaseArtifactCustody(
             if (existing.Version.CustodyStatus == DocumentCustodyStatus.Confirmed)
             {
                 RequireConfirmed(existing.Version, documentContentStore is BoxDocumentContentStore);
+                if (request.IsAutomaticIntakeEvidencePromotion && request.ExpectedAssociationVersion is { } generation)
+                {
+                    await CompleteAutomaticPromotionIfReadyAsync(
+                        db, caseId, request.IntakeReceiptId!.Value, request.ExpectedCaseVersion!.Value,
+                        timeProvider.GetUtcNow(), cancellationToken, generation, documentContentStore);
+                }
                 await CommitAsync(initialWriteTransaction, cancellationToken);
                 return new(null, null, null, null, Confirmed(existing.Version, existing.Occurrence.Id));
             }
@@ -425,10 +481,6 @@ internal sealed partial class EfCaseArtifactCustody(
         // receipt evidence on it (IntakePromotionTarget owns that rule).
         var authority = await CaseMutationGuard.LoadAsync(db, caseId, cancellationToken)
             ?? throw new InvalidOperationException("The artifact Case is unavailable.");
-        if (request.IsAutomaticIntakeEvidencePromotion)
-        {
-            await RequireAutomaticPromotionTargetAsync(db, caseId, request, cancellationToken);
-        }
         var caseEntity = authority.Case;
         var document = existing is null ? new CaseDocumentEntity
         {
@@ -679,7 +731,8 @@ internal sealed partial class EfCaseArtifactCustody(
         // confirmed against it.
         var promotionTargetCurrent = !filing.IsAutomaticPromotion
             || await IntakePromotionTarget.IsCurrentAsync(
-                db, caseId, filing.AutomaticPromotionReceiptId!.Value, cancellationToken);
+                db, caseId, filing.AutomaticPromotionReceiptId!.Value, cancellationToken,
+                filing.AssociationVersion);
         // The Case still keeps the document's folder where the bytes were written.
         var caseAtRoot = db.Cases
             .Where(caseValue => caseValue.Id == caseId)
@@ -698,6 +751,11 @@ internal sealed partial class EfCaseArtifactCustody(
                 cancellationToken);
         if (changed == 0)
         {
+            if (!promotionTargetCurrent)
+            {
+                await confirmation.CommitAsync(cancellationToken);
+                return (Pending(version, occurrence.Id, "case_custody_pending"), false);
+            }
             // Reconciliation may have filed this version while the bytes were
             // being written here, so the stored row says what happened to it.
             var current = await db.Set<DocumentVersionEntity>().AsNoTracking()
@@ -722,7 +780,8 @@ internal sealed partial class EfCaseArtifactCustody(
                 write.RemoteId, write.BoxVersionId, capturedRoot, cancellationToken);
             await CompleteAutomaticPromotionIfReadyAsync(
                 db, caseId, promotionReceiptId,
-                filing.ExpectedCaseVersion, timeProvider.GetUtcNow(), cancellationToken);
+                filing.ExpectedCaseVersion, timeProvider.GetUtcNow(), cancellationToken,
+                filing.AssociationVersion, documentContentStore);
         }
         // A garage Audit's External estimate or Repair invoice, an upload's
         // declared type say, moves the Case as it is filed.
@@ -893,7 +952,8 @@ internal sealed partial class EfCaseArtifactCustody(
     {
         if (request.Actor.Kind != ActorKind.SystemWorker
             || request.IntakeReceiptId is not { } receiptId
-            || !await IntakePromotionTarget.IsCurrentAsync(db, caseId, receiptId, cancellationToken))
+            || !await IntakePromotionTarget.IsCurrentAsync(
+                db, caseId, receiptId, cancellationToken, request.ExpectedAssociationVersion))
         {
             throw new IntakeDependencyUnavailableException(
                 "The associated Case is no longer safe for evidence filing.");
@@ -936,13 +996,15 @@ internal sealed partial class EfCaseArtifactCustody(
         Guid receiptId,
         long expectedCaseVersion,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? associationVersion = null,
+        IDocumentContentStore? contentStore = null)
     {
         // Every caller has already found the promotion target current inside
         // the same serializable confirmation, so it is not asked again here.
         // The completion marker and the plan are read together.
-        var completionKey = $"case-intake-promotion-complete:{receiptId:N}";
-        var planKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId);
+        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, associationVersion);
+        var planKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, associationVersion);
         var history = await db.IntakeMutationHistory.AsNoTracking()
             .Where(item => item.OperationKey == completionKey || item.OperationKey == planKey)
             .ToArrayAsync(cancellationToken);
@@ -979,12 +1041,67 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             return;
         }
+        if (associationVersion is not null)
+        {
+            var verifiedKeys = assetIds.Select(assetId => AutomaticCaseEvidencePromotionOperationKey.Verified(
+                receiptId, associationVersion.Value, assetId)).ToArray();
+            var verifiedCount = await db.IntakeMutationHistory.AsNoTracking()
+                .CountAsync(item => item.CaseId == caseId && verifiedKeys.Contains(item.OperationKey), cancellationToken);
+            if (verifiedCount != verifiedKeys.Length)
+            {
+                return;
+            }
+            var assets = await db.IntakeAssets.AsNoTracking()
+                .Where(asset => asset.IntakeReceiptId == receiptId && assetIds.Contains(asset.Id))
+                .ToArrayAsync(cancellationToken);
+            var versions = await (
+                from occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+                join version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                    on occurrence.VersionId equals version.Id
+                join document in db.Set<CaseDocumentEntity>().AsNoTracking()
+                    on version.DocumentId equals document.Id
+                where occurrence.CaseId == caseId && keys.Contains(occurrence.OperationKey)
+                    && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+                    && !version.IsLogicallyRemoved
+                select new { Occurrence = occurrence, Version = version, Document = document })
+                .ToArrayAsync(cancellationToken);
+            if (assets.Length != assetIds.Length || versions.Length != assetIds.Length
+                || assets.Any(asset => !versions.Any(item =>
+                    item.Occurrence.OperationKey == AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, asset.Id)
+                    && item.Occurrence.SourceOccurrenceIdentity == asset.Id.ToString("N")
+                    && item.Version.ContentLength == asset.ContentLength
+                    && string.Equals(item.Version.Sha256, asset.ContentHash, StringComparison.OrdinalIgnoreCase)
+                    && (contentStore is not BoxDocumentContentStore || (!string.IsNullOrWhiteSpace(item.Version.BoxFileId)
+                        && !string.IsNullOrWhiteSpace(item.Version.BoxVersionId))))))
+            {
+                return;
+            }
+            if (contentStore is BoxDocumentContentStore boxStore)
+            {
+                var caseEntity = await db.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId, cancellationToken);
+                foreach (var item in versions)
+                {
+                    var root = CaseCustodyFolders.RootOf(caseEntity, item.Document);
+                    if (string.IsNullOrWhiteSpace(root))
+                    {
+                        return;
+                    }
+                    var address = new ManagedDocumentContentAddress(
+                        caseId, caseEntity.Reference, root, item.Occurrence.Id, item.Occurrence.Ordinal,
+                        item.Document.Id, item.Version.Id, item.Version.Version, item.Version.FileName,
+                        item.Version.MediaType, item.Version.BoxFileId, item.Version.BoxVersionId);
+                    await using var verified = await boxStore.OpenReadVersionAsync(
+                        address, item.Version.Sha256, item.Version.ContentLength, cancellationToken);
+                }
+            }
+        }
         // A Triage Case has no workflow and records no image completeness;
         // its filing completes like a receipt with no photographs.
         var workflow = await db.CaseWorkflows
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
-        if (!promotionPlan!.HasSelectedPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion)
+        if (!promotionPlan!.HasSelectedPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion
+            || workflow.Case.ImagesComplete)
         {
             // Nothing on the Case changes here, so the row records the version
             // the caller filed against (the plan's, inline), not a fresh read
@@ -1000,6 +1117,8 @@ internal sealed partial class EfCaseArtifactCustody(
                 ActorRolesJson = "[]",
                 Reason = workflow is null
                     ? "All planned retained receipt evidence has confirmed Case custody; a Triage Case records no image completeness."
+                    : workflow.Case.ImagesComplete
+                        ? "All planned retained receipt evidence has confirmed Case custody."
                     : promotionPlan.DefersCaseImageCompletion
                         ? "All planned retained receipt evidence has confirmed Case custody; a photo link's photos complete the images when the capture settles."
                         : "All planned retained receipt evidence has confirmed Case custody; no selected photographs were present.",
@@ -1619,9 +1738,13 @@ public sealed partial class ReconcilePendingArtifactCustody
                 await using var confirmation = await update.Database.BeginSerializableAsync(cancellationToken);
                 await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(
                     update, candidate.Case.Id, cancellationToken);
-                if (automaticPromotion is { } promotion
-                    && !await IntakePromotionTarget.IsCurrentAsync(
-                        update, candidate.Case.Id, promotion.ReceiptId, cancellationToken))
+                var currentTarget = automaticPromotion is { } promotion
+                    ? await IntakePromotionTarget.EvaluateAsync(
+                        update, candidate.Case.Id, promotion.ReceiptId, cancellationToken)
+                    : null;
+                if (automaticPromotion is { } checkedPromotion
+                    && (currentTarget!.Disposition != CaseFilingTargetDisposition.Current
+                        || currentTarget.AssociationVersion != checkedPromotion.AssociationVersion))
                 {
                     await RecordAttemptAsync(candidate.Version.Id, RetainedOutcome, "AutomaticPromotionTargetChanged");
                     retained++;
@@ -1656,7 +1779,8 @@ public sealed partial class ReconcilePendingArtifactCustody
                             candidate.Case.CustodyRootRemoteId!, cancellationToken);
                         await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
                             update, candidate.Case.Id, completedPromotion.ReceiptId,
-                            completedPromotion.ExpectedCaseVersion, timeProvider.GetUtcNow(), cancellationToken);
+                            completedPromotion.ExpectedCaseVersion, timeProvider.GetUtcNow(), cancellationToken,
+                            completedPromotion.PlanAssociationVersion, contentStore);
                     }
                     await confirmation.CommitAsync(cancellationToken);
                     confirmed++;
@@ -1764,23 +1888,58 @@ public sealed partial class ReconcilePendingArtifactCustody
         {
             return null;
         }
-        var plan = await db.IntakeMutationHistory.AsNoTracking()
-            .SingleOrDefaultAsync(item => item.OperationKey
-                == AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId), cancellationToken);
+        var target = await IntakePromotionTarget.EvaluateAsync(db, caseId, receiptId, cancellationToken);
+        if (target.Disposition != CaseFilingTargetDisposition.Current)
+        {
+            return new(receiptId, 0, false, 0, null);
+        }
+        var currentPlanKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId, target.AssociationVersion);
+        var oldPlanKey = AutomaticCaseEvidencePromotionOperationKey.Plan(receiptId);
+        var plans = await db.IntakeMutationHistory.AsNoTracking()
+            .Where(item => item.OperationKey == currentPlanKey || item.OperationKey == oldPlanKey)
+            .ToArrayAsync(cancellationToken);
+        var plan = plans.SingleOrDefault(item => item.OperationKey == currentPlanKey && item.CaseId == caseId);
+        if (plan is null)
+        {
+            var failedLinkedMail = await (
+                from association in db.IntakeManualAssociations.AsNoTracking()
+                join receipt in db.IntakeReceipts.AsNoTracking() on association.IntakeReceiptId equals receipt.Id
+                from work in db.IntakeWorkItems.AsNoTracking()
+                join staged in db.IntakeStagedReceipts.AsNoTracking() on work.StagedReceiptId equals staged.Id
+                where association.IntakeReceiptId == receiptId && association.CaseId == caseId && association.IsActive
+                    && receipt.SourceChannel == "mailbox" && work.State == "failed"
+                    && EF.Functions.Collate(staged.SourceChannel, PegasusDbContext.BinaryCollation)
+                        == EF.Functions.Collate(receipt.SourceChannel, PegasusDbContext.BinaryCollation)
+                    && EF.Functions.Collate(staged.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
+                        == EF.Functions.Collate(receipt.ExternalReceiptToken, PegasusDbContext.BinaryCollation)
+                    && EF.Functions.Collate(staged.SourceHash, PegasusDbContext.BinaryCollation)
+                        == EF.Functions.Collate(receipt.SourceHash, PegasusDbContext.BinaryCollation)
+                    && db.IntakeMutationHistory.Any(history => history.IntakeReceiptId == receiptId
+                        && history.CaseId == caseId && history.EventType == "intake_case_linked"
+                        && EF.Functions.Collate(history.OperationKey, PegasusDbContext.BinaryCollation)
+                            == EF.Functions.Collate(association.LastOperationKey, PegasusDbContext.BinaryCollation)
+                        && history.AfterJson != null
+                        && history.AfterJson.Contains("\"TerminalFilingAuthorized\":true"))
+                select association.IntakeReceiptId).AnyAsync(cancellationToken);
+            if (!failedLinkedMail)
+            {
+                plan = plans.SingleOrDefault(item => item.OperationKey == oldPlanKey && item.CaseId == caseId);
+            }
+        }
         if (plan?.CaseId != caseId)
         {
-            return new(receiptId, 0, false);
+            return new(receiptId, 0, false, 0, null);
         }
-        var target = await IntakePromotionTarget.EvaluateAsync(db, caseId, receiptId, cancellationToken);
-        return target.Disposition == CaseFilingTargetDisposition.Current
-            ? new(receiptId, target.Version, true)
-            : new(receiptId, 0, false);
+        return new(receiptId, target.Version, true, target.AssociationVersion,
+            plan.OperationKey == currentPlanKey ? target.AssociationVersion : null);
     }
 
     private sealed record AutomaticPromotionTarget(
         Guid ReceiptId,
         long ExpectedCaseVersion,
-        bool IsCurrent);
+        bool IsCurrent,
+        long AssociationVersion,
+        long? PlanAssociationVersion);
 
     /// <summary>
     /// Records one attempt. A record that cannot be written costs that item its

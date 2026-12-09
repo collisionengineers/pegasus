@@ -727,7 +727,8 @@ public sealed record CaseArtifactCustodyRequest(
     bool IsAutomaticIntakeEvidencePromotion = false,
     CaseCustodyFolder Folder = CaseCustodyFolder.Case,
     string? RetainedStorageKey = null,
-    string? SeriesIdentity = null);
+    string? SeriesIdentity = null,
+    long? ExpectedAssociationVersion = null);
 public sealed record CaseArtifactCustodyResult(
     CaseArtifactCustodyDisposition Disposition, Guid? DocumentId, Guid? VersionId, Guid? OccurrenceId,
     string? BoxFileId, string? BoxVersionId, string? Sha256, long? ContentLength,

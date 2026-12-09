@@ -38,7 +38,8 @@ internal sealed class EfIntakeMutationStore(
             throw new ArgumentException("A receipt, Case and distinct retained assets are required.", nameof(request));
         }
 
-        var operationKey = AutomaticCaseEvidencePromotionOperationKey.Plan(request.IntakeReceiptId);
+        var operationKey = AutomaticCaseEvidencePromotionOperationKey.Plan(request.IntakeReceiptId, request.AssociationVersion);
+        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(request.IntakeReceiptId, request.AssociationVersion);
         var assetIds = request.AssetIds.Order().ToArray();
         // The photo link hold-back is kept in the plan but not hashed: a
         // receipt's channel never changes, and hashing it would make every
@@ -64,7 +65,8 @@ internal sealed class EfIntakeMutationStore(
         // where automatic association is accepted.
         var target = await IntakePromotionTarget.EvaluateAsync(
             context, request.CaseId, request.IntakeReceiptId, cancellationToken);
-        if (target.Disposition == CaseFilingTargetDisposition.NotApplicable)
+        if (target.Disposition == CaseFilingTargetDisposition.NotApplicable
+            || (request.AssociationVersion is { } associationVersion && target.AssociationVersion != associationVersion))
         {
             return new(AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable);
         }
@@ -81,8 +83,7 @@ internal sealed class EfIntakeMutationStore(
                 throw new IntakeOperationConflictException();
             }
             if (await context.IntakeMutationHistory.AsNoTracking().AnyAsync(
-                    item => item.OperationKey
-                        == $"case-intake-promotion-complete:{request.IntakeReceiptId:N}",
+                    item => item.OperationKey == completionKey,
                     cancellationToken))
             {
                 return new(AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable);
