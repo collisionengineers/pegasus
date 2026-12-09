@@ -974,10 +974,14 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             var linker = scoped.GetRequiredService<ILinkIntake>();
             await linker.ExecuteAsync(request, default);
             await linker.ExecuteAsync(request, default);
+            // The successful staff link ends its lease; a second act claims a fresh one.
+            var freshLease = await scoped.GetRequiredService<CaseEditLeases>().ClaimAsync(
+                new(caseId, await CaseVersionAsync(scoped, caseId), actor, $"lease:{Guid.NewGuid():N}"), default);
             var freshRequest = request with
             {
                 ExpectedIntakeVersion = await ReceiptVersionAsync(scoped, receiptId),
-                ExpectedCaseVersion = await CaseVersionAsync(scoped, caseId),
+                ExpectedCaseVersion = freshLease.Version,
+                EditLeaseToken = freshLease.Token,
                 OperationKey = $"terminal-link:{Guid.NewGuid():N}"
             };
             await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => linker.ExecuteAsync(freshRequest, default));
