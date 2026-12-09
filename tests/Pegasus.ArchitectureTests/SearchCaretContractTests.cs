@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Pegasus.ArchitectureTests;
 
 public sealed class SearchCaretContractTests
@@ -39,27 +41,27 @@ public sealed class SearchCaretContractTests
 
         Assert.Contains("data-auto-submit-results=\"freshness-actions\"", freshness, StringComparison.Ordinal);
 
-        Assert.Equal(1, Count(contacts, "data-search-fetch"));
+        Assert.Equal(1, CountAttribute(contacts, "data-search-fetch"));
         Assert.Contains("data-auto-submit-results=\"contacts-empty\"", contacts, StringComparison.Ordinal);
         Assert.Contains("@if (Model.Contacts.Count == 0)", contacts, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"contacts-panels\"", contacts, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"contacts-create-links\"", contacts, StringComparison.Ordinal);
 
-        Assert.Equal(1, Count(cases, "data-search-fetch"));
+        Assert.Equal(1, CountAttribute(cases, "data-search-fetch"));
         Assert.Contains("data-search-fetch-native-selects", cases, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-clear\"", cases, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-table\"", cases, StringComparison.Ordinal);
         Assert.Contains("data-auto-submit-results=\"cases-pages\"", cases, StringComparison.Ordinal);
         Assert.Contains("@if (Model.Rows.Count == 0)", cases, StringComparison.Ordinal);
 
-        Assert.Equal(1, Count(mail, "data-search-fetch"));
+        Assert.Equal(1, CountAttribute(mail, "data-search-fetch"));
         foreach (var key in new[] { "mail-scopes", "mail-toolbar-meta", "mail-bulk", "mail-ledger-head", "mail-list", "mail-pages" })
         {
             Assert.Contains($"data-auto-submit-results=\"{key}\"", mail, StringComparison.Ordinal);
         }
         Assert.Contains("Model.Results.Items.Count == 0", mail, StringComparison.Ordinal);
 
-        Assert.Equal(2, Count(photos, "data-search-fetch"));
+        Assert.Equal(2, CountAttribute(photos, "data-search-fetch"));
         foreach (var key in new[]
         {
             "photo-tabs", "photo-direct-scopes", "photo-direct-clear", "photo-direct-list", "photo-direct-pages",
@@ -73,6 +75,9 @@ public sealed class SearchCaretContractTests
 
     private static int Count(string source, string value) =>
         (source.Length - source.Replace(value, string.Empty, StringComparison.Ordinal).Length) / value.Length;
+
+    private static int CountAttribute(string source, string attribute) =>
+        Regex.Matches(source, $@"(?<![\w:-]){Regex.Escape(attribute)}(?=\s|>)", RegexOptions.CultureInvariant).Count;
 
     private static string Source(params string[] path) =>
         File.ReadAllText(Path.Combine([RepositoryRoot.Find(), .. path]));
