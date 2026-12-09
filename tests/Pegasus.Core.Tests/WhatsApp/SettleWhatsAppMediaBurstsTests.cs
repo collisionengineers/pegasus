@@ -533,6 +533,9 @@ public sealed class SettleWhatsAppMediaBurstsTests
                         ? new ReadOnlyMemory<byte>(exact)
                         : new ReadOnlyMemory<byte>(content));
 
+        public Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken) =>
+            Task.FromResult(!Missing.Contains(storageKey));
+
         public Task DeleteAsync(string storageKey, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 

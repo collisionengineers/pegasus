@@ -69,8 +69,12 @@ public static class WhatsAppEndpoints
 
     private static async Task<IResult> StateAsync(
         IWhatsAppStore store,
-        CancellationToken cancellationToken) =>
-        Results.Json(await store.GetInstructionsAsync(cancellationToken));
+        HttpContext context,
+        CancellationToken cancellationToken)
+    {
+        var readerId = WhatsAppReaderIds.Normalize(RequireReaderId(context));
+        return Results.Json(await store.GetInstructionsAsync(readerId, cancellationToken));
+    }
 
     private static async Task<IResult> IngestAsync(
         WhatsAppIngestBatch? batch,

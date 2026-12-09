@@ -98,6 +98,7 @@ public static class DependencyInjection
         services.AddSingleton<IDocumentContentCacheMetrics>(provider =>
             provider.GetRequiredService<DocumentContentCacheMetrics>());
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<WhatsAppMediaRequestCursor>();
         services.TryAddSingleton<IDocumentContentCacheCleanup, NoDocumentContentCacheCleanup>();
         services.TryAddSingleton<IDocumentContentCachePublisher, NoDocumentContentCachePublisher>();
         services.TryAddSingleton<IListDocumentThumbnailCandidates, NoDocumentThumbnailCandidates>();

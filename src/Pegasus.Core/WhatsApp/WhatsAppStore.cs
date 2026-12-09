@@ -1,14 +1,16 @@
 namespace Pegasus.Core.WhatsApp;
 
 /// <summary>
-/// What Pegasus knows about the message a file is sent for: whether it holds
-/// the message, whether its chat's files are wanted, and whether the message
-/// stands linked to a Case and is not revoked.
+/// What Pegasus knows about the message a file is sent for: whether its
+/// chat's files are wanted, whether it stands linked to a Case and is not
+/// revoked, and whether a pending frozen claim needs its exact file restored.
 /// </summary>
 public sealed record WhatsAppMediaTarget(
     bool ChatWantsMedia,
     bool LinkedToCase,
-    string? FileHash);
+    string? FileHash,
+    string? FrozenFileHash = null,
+    string? FrozenStagedBlobKey = null);
 
 /// <summary>
 /// What an hourly purge removed: the messages deleted and the staged files
@@ -34,7 +36,7 @@ public interface IWhatsAppStore
         CancellationToken cancellationToken);
 
     /// <summary>The retention days, the chats whose files are wanted and the files asked for.</summary>
-    Task<WhatsAppBridgeInstructions> GetInstructionsAsync(CancellationToken cancellationToken);
+    Task<WhatsAppBridgeInstructions> GetInstructionsAsync(string readerId, CancellationToken cancellationToken);
 
     /// <summary>The message's media target, or null when Pegasus holds no such message.</summary>
     Task<WhatsAppMediaTarget?> FindMediaTargetAsync(
@@ -49,7 +51,9 @@ public interface IWhatsAppStore
         string sha256,
         long byteCount,
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? frozenStagedBlobKey = null,
+        bool validateTargetAtPublication = false);
 
     /// <summary>Serializes publication and deletion of the same content key across hosts.</summary>
     Task<IAsyncDisposable> AcquireMediaLeaseAsync(string storageKey, CancellationToken cancellationToken);
@@ -85,6 +89,9 @@ public interface IWhatsAppMediaStaging
         CancellationToken cancellationToken);
 
     Task<ReadOnlyMemory<byte>?> ReadAsync(string storageKey, CancellationToken cancellationToken);
+
+    /// <summary>Checks whether a staged object exists without downloading its bytes.</summary>
+    Task<bool> ExistsAsync(string storageKey, CancellationToken cancellationToken);
 
     /// <summary>Deletes the staged file; one already gone is not an error.</summary>
     Task DeleteAsync(string storageKey, CancellationToken cancellationToken);
