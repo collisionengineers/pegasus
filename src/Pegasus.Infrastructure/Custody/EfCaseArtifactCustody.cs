@@ -14,16 +14,51 @@ using Pegasus.Infrastructure.Persistence;
 
 namespace Pegasus.Infrastructure.Custody;
 
-internal sealed class EfCaseArtifactCustody(
+internal sealed partial class EfCaseArtifactCustody(
     IDbContextFactory<PegasusDbContext> dbContextFactory,
     IDocumentContentStore documentContentStore,
     IIntakeQuarantineArtifactStore quarantineArtifactStore,
     TimeProvider timeProvider,
     BoxContentClient? box = null,
     string? holdingFolderId = null,
-    IDocumentContentCachePublisher? cachePublisher = null) : ICaseArtifactCustody, ICaseArtifactCustodyStatus
+    IDocumentContentCachePublisher? cachePublisher = null,
+    ILogger<EfCaseArtifactCustody>? logger = null) : ICaseArtifactCustody, ICaseArtifactCustodyStatus
 {
     internal const long MaximumArtifactContentLength = 128L * 1024 * 1024;
+    // Only the configured folder id, the exception type and any HTTP status are
+    // written, never the exception itself. The logger is guarded, so a logging fault never replaces the
+    // proof failure it describes.
+    private void LogHoldingFolderProofFailed(Exception exception, string folderId)
+    {
+        try
+        {
+            if (logger is null)
+            {
+                return;
+            }
+
+            LogHoldingFolderProof(
+                logger,
+                folderId,
+                Pegasus.Infrastructure.Intake.IntakeLogFields.TypeName(exception),
+                Pegasus.Infrastructure.Intake.IntakeLogFields.RootTypeName(exception),
+                Pegasus.Infrastructure.Intake.IntakeLogFields.HttpStatus(exception));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    [LoggerMessage(
+        Level = LogLevel.Error,
+        Message = "The configured holding folder {HoldingFolderId} could not be proved: {ExceptionType}, root {RootExceptionType}, HTTP status {HttpStatus}.")]
+    private static partial void LogHoldingFolderProof(
+        ILogger logger,
+        string holdingFolderId,
+        string exceptionType,
+        string rootExceptionType,
+        string httpStatus);
+
     public async Task<CaseArtifactCustodyResult> RetainAsync(
         CaseArtifactCustodyRequest request,
         CancellationToken cancellationToken)
@@ -1169,7 +1204,19 @@ internal sealed class EfCaseArtifactCustody(
         // only once it has read those bytes back and found them the same.
         var store = (BoxDocumentContentStore)documentContentStore;
         BoxContentClient client = box;
-        var holdingFolder = await store.ProveFolderAsync(holdingFolderId, cancellationToken);
+        BoxContentClient.ProvedFolder holdingFolder;
+        try
+        {
+            holdingFolder = await store.ProveFolderAsync(holdingFolderId, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // The configured holding folder itself could not be proved, which
+            // is not a failure to read or upload a file. The caller turns it
+            // into an unconfirmed hand-over, so say what it was here.
+            LogHoldingFolderProofFailed(exception, holdingFolderId);
+            throw;
+        }
         var fileName = $"{receiptId:N}-{asset.Id:N}-{SafeName(request.FileName)}";
         var normalizedHash = NormalizeHash(request.Sha256);
         BoxContentClient.BoxUpload upload;
