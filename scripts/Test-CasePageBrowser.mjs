@@ -1123,6 +1123,32 @@ try {
         return seen;
     });
 
+    await scenario('A move made while a tag answer is held keeps its places when the answer returns the older ones (2543)', async seen => {
+        const moveOf = (id, value) => `(function () { var box = document.getElementById('image-order-${id}'); box.value = '${value}'; box.dispatchEvent(new Event('change', { bubbles: true })); })()`;
+        // Move 1 lands: occ1 to place 2 posts occ1 2@1 and occ2 1@1, leaving occ2 1@2, occ1 2@2, occ3 3@1.
+        await open('editing=1&section=files&images=report');
+        await evaluate(moveImage(2));
+        await waitFor('saved().length === 1');
+        await delay(1500);
+        // A tag on occ1 is held; its answer returns those same places and versions (no preparation version moves).
+        await evaluate("tagPlaces = { occ2: 1, occ1: 2, occ3: 3 }; holding.tag = true; press('#tag-image-occ1')");
+        await waitFor('(held.tag || []).length === 1');
+        // While it is held occ3 moves to place 1, which displaces occ2 to 2 and occ1 to 3.
+        await evaluate(moveOf('occ3', 1));
+        await evaluate("release('tag')");
+        // The answer redraws the grid with no snapshot; every moved place stays, on the versions the answer holds.
+        // The one save posts occ1 3@2, occ2 2@2 and occ3 1@1, and the Case then holds occ1 3@3, occ2 2@3, occ3 1@2.
+        await waitFor('saved().length === 2');
+        await delay(1500);
+        seen.held = await evaluate(imageStanding);
+
+        assert.deepEqual(seen.held.posts, ['occ1:2@1,occ2:1@1', 'occ1:3@2,occ2:2@2,occ3:1@1'], 'The move posts its places once, on the versions the tag answered');
+        assert.equal(seen.held.boxes, '3,2,1', 'The tag answer does not put its older places over the newer move');
+        assert.equal(seen.held.server, 'occ1:3@3,occ2:2@3,occ3:1@2');
+        assert.equal(seen.held.hidden, 0, 'Nothing is left staged');
+        return seen;
+    });
+
     await scenario('A tag answer leaves a neighbour its server place and a newer move its own, and a removal clears the place (2543)', async seen => {
         // After move 1 lands (occ1 2@1, occ2 1@1 posted; both now version 2, occ3 version 1) an Overview tag on
         // occ1 prints occ1 at 1 and occ2 at 2 with no preparation version moving. While that answer is held,
