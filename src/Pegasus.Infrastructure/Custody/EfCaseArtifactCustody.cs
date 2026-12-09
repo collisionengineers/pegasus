@@ -281,7 +281,7 @@ internal sealed partial class EfCaseArtifactCustody(
                 existing.version.MediaType, existing.version.BoxFileId, existing.version.BoxVersionId);
             try
             {
-                await BoxDocumentContentStore.RetryTransientAsync(async token =>
+                await BoxDocumentContentStore.ReadGatedWithRetryAsync(async token =>
                 {
                     content.Position = 0;
                     return await boxStore.StoreVersionAsync(address, content, request.ContentLength, request.Sha256, token);
@@ -290,6 +290,10 @@ internal sealed partial class EfCaseArtifactCustody(
             catch (HttpRequestException exception)
             {
                 throw ContentWriteUnavailable(exception);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                throw new IntakeArtifactIntegrityException();
             }
         }
         return new(Guid.ParseExact(request.OccurrenceIdentity, "N"), existing.version.Id,
@@ -503,15 +507,23 @@ internal sealed partial class EfCaseArtifactCustody(
             if (existing.Version.CustodyStatus == DocumentCustodyStatus.Confirmed)
             {
                 RequireConfirmed(existing.Version, documentContentStore is BoxDocumentContentStore);
+                if (verifiedProof?.CaseRootRemoteId is { Length: > 0 } confirmedRoot)
+                {
+                    await RecordFiledIntakeAssetAsync(db, request.IntakeReceiptId!.Value,
+                        existing.Occurrence.SourceOccurrenceIdentity, verifiedProof.BoxFileId,
+                        verifiedProof.BoxVersionId, confirmedRoot, cancellationToken);
+                }
+                var incomplete = false;
                 if (request.ExpectedAssociationVersion is { } generation && request.CompletionProofs is { } earlierProofs)
                 {
                     var allProofs = earlierProofs.Append(verifiedProof!).ToArray();
-                    await CompleteAutomaticPromotionIfReadyAsync(
+                    incomplete = !await CompleteAutomaticPromotionIfReadyAsync(
                         db, caseId, request.IntakeReceiptId!.Value, request.ExpectedCaseVersion!.Value,
                         timeProvider.GetUtcNow(), cancellationToken, generation, documentContentStore, allProofs);
                 }
                 await CommitAsync(initialWriteTransaction, cancellationToken);
-                return new(null, null, null, null, Confirmed(existing.Version, existing.Occurrence.Id, verifiedProof));
+                return new(null, null, null, null,
+                    Confirmed(existing.Version, existing.Occurrence.Id, verifiedProof) with { FilingIncomplete = incomplete });
             }
             if (existing.Version.CustodyStatus is DocumentCustodyStatus.Pending
                 or DocumentCustodyStatus.Failed)
@@ -1077,7 +1089,7 @@ internal sealed partial class EfCaseArtifactCustody(
             && Guid.TryParseExact(parts[3], "N", out _);
     }
 
-    internal static async Task CompleteAutomaticPromotionIfReadyAsync(
+    internal static async Task<bool> CompleteAutomaticPromotionIfReadyAsync(
         PegasusDbContext db,
         Guid caseId,
         Guid receiptId,
@@ -1098,13 +1110,13 @@ internal sealed partial class EfCaseArtifactCustody(
             .ToArrayAsync(cancellationToken);
         if (history.Any(item => item.OperationKey == completionKey))
         {
-            return;
+            return true;
         }
 
         var plan = history.SingleOrDefault(item => item.OperationKey == planKey);
         if (plan?.CaseId != caseId || string.IsNullOrWhiteSpace(plan.AfterJson))
         {
-            return;
+            return false;
         }
         var promotionPlan = JsonSerializer.Deserialize<AutomaticCaseEvidencePromotionPlan>(plan.AfterJson);
         var assetIds = promotionPlan?.AssetIds?.ToArray() ?? [];
@@ -1127,7 +1139,7 @@ internal sealed partial class EfCaseArtifactCustody(
             .CountAsync(cancellationToken);
         if (confirmed != keys.Length)
         {
-            return;
+            return false;
         }
         if (associationVersion is not null)
         {
@@ -1137,7 +1149,7 @@ internal sealed partial class EfCaseArtifactCustody(
                 .CountAsync(item => item.CaseId == caseId && verifiedKeys.Contains(item.OperationKey), cancellationToken);
             if (verifiedCount != verifiedKeys.Length)
             {
-                return;
+                return false;
             }
             var assets = await db.IntakeAssets.AsNoTracking()
                 .Where(asset => asset.IntakeReceiptId == receiptId && assetIds.Contains(asset.Id))
@@ -1169,7 +1181,7 @@ internal sealed partial class EfCaseArtifactCustody(
                         && proof.BoxVersionId == item.Version.BoxVersionId
                         && proof.CaseRootRemoteId == CaseCustodyFolders.RootOf(caseEntity, item.Document)))))
             {
-                return;
+                return false;
             }
         }
         // A Triage Case has no workflow and records no image completeness;
@@ -1217,7 +1229,7 @@ internal sealed partial class EfCaseArtifactCustody(
             }
 
             await db.SaveChangesAsync(cancellationToken);
-            return;
+            return true;
         }
 
         var (before, after, evaluation) = await CompleteCaseImagesAsync(
@@ -1264,6 +1276,7 @@ internal sealed partial class EfCaseArtifactCustody(
         // are named on it, after the line that completed its images.
         await PassedOverAttachmentHistory.RecordAsync(db, workflow, receiptId, nowUtc, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     /// <summary>

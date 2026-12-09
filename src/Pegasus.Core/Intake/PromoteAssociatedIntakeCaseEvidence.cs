@@ -104,6 +104,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
 
         var pending = false;
         var failed = false;
+        var incomplete = false;
         var failures = new List<CaseEvidenceFileFailure>();
         await using var batch = custody.BeginDocumentBatch();
         foreach (var asset in assets)
@@ -138,6 +139,7 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                 pending |= retained.Disposition is CaseArtifactCustodyDisposition.Pending
                     or CaseArtifactCustodyDisposition.Unknown;
                 failed |= retained.Disposition == CaseArtifactCustodyDisposition.Failed;
+                incomplete |= retained.FilingIncomplete;
                 if (retained.Disposition == CaseArtifactCustodyDisposition.Confirmed && retained.FilingProof is { } proof)
                 {
                     proofs.Add(proof);
@@ -152,6 +154,10 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
         if (failures.Count > 0)
         {
             throw new CaseEvidenceFileFailuresException(failures);
+        }
+        if (incomplete)
+        {
+            throw new IntakeDependencyUnavailableException("The associated Case is no longer safe for evidence filing.");
         }
 
         return failed ? AutomaticCaseEvidencePromotionOutcome.Failed

@@ -737,7 +737,8 @@ public sealed record CaseArtifactCustodyResult(
     CaseArtifactCustodyDisposition Disposition, Guid? DocumentId, Guid? VersionId, Guid? OccurrenceId,
     string? BoxFileId, string? BoxVersionId, string? Sha256, long? ContentLength,
     string? MediaType, string? FailureCode, string? PendingContentStorageKey,
-    CaseArtifactFilingProof? FilingProof = null);
+    CaseArtifactFilingProof? FilingProof = null,
+    bool FilingIncomplete = false);
 
 /// <summary>
 /// Content filed as the next version of a Case image that is already filed:
