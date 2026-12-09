@@ -1674,7 +1674,8 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// A deadlock in either custody step is retried by
     /// <c>StoreConcurrencyRetry</c> on a context of its own: the filing is
     /// confirmed, the bytes are written once, and the step that failed asked
-    /// for one more context than the two steps need (#1502).
+    /// for one more context than the two steps need (#1502). A separate
+    /// context checks the active Case association immediately before upload.
     /// </summary>
     [Theory]
     [InlineData("record", "INSERT INTO [CaseDocuments]")]
@@ -1695,7 +1696,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         Assert.Equal(CaseArtifactCustodyDisposition.Confirmed, result.Disposition);
         Assert.Equal(1, deadlock.Thrown);
-        Assert.Equal(3, factory.Created);
+        Assert.Equal(4, factory.Created); // Record, pre-upload target check, confirm and one deadlock retry.
         Assert.Equal(1, content.WriteCount);
         await using var db = await database.CreateContextAsync();
         var version = Assert.Single(await db.Set<DocumentVersionEntity>().ToArrayAsync());
