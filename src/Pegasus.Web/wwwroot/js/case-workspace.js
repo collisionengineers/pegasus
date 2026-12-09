@@ -1721,7 +1721,7 @@
                 if (sentStaged < staged.length) {
                     if (nextFiles && window.pegasusCasePreparation && window.pegasusCasePreparation.adopt) {
                         Array.prototype.forEach.call(nextFiles.querySelectorAll('[data-preparation-card]'), function (tile) {
-                            window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile);
+                            window.pegasusCasePreparation.adopt(tile.getAttribute('data-preparation-occurrence'), tile, command.preparation);
                         });
                     }
                 } else {
@@ -2004,6 +2004,8 @@
                 return wordingSent || (state.control.name || '').indexOf('wordingEdits[') !== 0;
             });
             var estimateGrid = document.querySelector('[data-estimate-grid-body]');
+            command.preparation = window.pegasusCasePreparation && window.pegasusCasePreparation.submitted
+                ? window.pegasusCasePreparation.submitted() : null;
             command.estimateRows = estimateGrid
                 ? Array.prototype.slice.call(estimateGrid.querySelectorAll('tr[data-estimate-line]'))
                 : [];
@@ -6257,7 +6259,7 @@
         var card = cardsFor(id)[0];
         return card ? seed(card) : null;
     }
-    function writeHidden() {
+    function writeHidden(quiet) {
         var form = saveForm();
         var store = staged();
         if (!form || !store) { return; }
@@ -6283,7 +6285,10 @@
             index += 1;
         });
         // The frame listens for input on the form's controls and commits the
-        // staged edits after the idle.
+        // staged edits after the idle. A quiet write only brings the fields up
+        // to date (a version a response acknowledged): the edit it carries was
+        // announced when it was made, and no save is asked for again.
+        if (quiet) { return; }
         var marker = form.querySelector('input[name="editLeaseToken"]') || form;
         marker.dispatchEvent(new Event('input', { bubbles: true }));
     }
@@ -6374,27 +6379,55 @@
         if (!value || !form || value.inReport === on) { return; }
         form.requestSubmit();
     }
-    // A document action (a tag, In report) changed the images on the server
-    // while the Case form holds unsaved changes: take the preparation version,
-    // the report flag and the place the server now holds, and keep the staged
-    // rotation and crop.
-    function adopt(id, tile) {
+    // The edits a commit is about to carry, as its hidden fields hold them
+    // now, kept per occurrence so the answer clears only what it acknowledges.
+    function submitted() {
+        var store = staged();
+        var sent = {};
+        if (!store) { return sent; }
+        Object.keys(store).forEach(function (id) {
+            var value = store[id];
+            if (!value.changed) { return; }
+            sent[id] = {
+                order: value.order, rotation: value.rotation, fullPage: value.fullPage,
+                crop: { left: value.crop.left, top: value.crop.top, width: value.crop.width, height: value.crop.height }
+            };
+        });
+        return sent;
+    }
+    function sameAsSent(value, sent) {
+        return !!sent && value.order === sent.order && value.rotation === sent.rotation
+            && value.fullPage === sent.fullPage && sameCrop(value.crop, sent.crop);
+    }
+    // A document action (a tag, In report) or a landed commit changed the
+    // images on the server while the Case form holds staged changes: take the
+    // preparation version, the report flag and the place the server now holds,
+    // and keep the staged rotation and crop. An image the server holds in the
+    // report keeps an order staged here that the answer did not carry (a
+    // newer move); the edit the commit carried is cleared once the answer
+    // acknowledges it. Adopting asks for no save of its own.
+    function adopt(id, tile, sent) {
         var store = staged();
         var value = store && store[id];
         if (!value) { return; }
-        value.version = number(tile.getAttribute('data-preparation-version'), value.version);
+        value.version = Math.max(value.version, number(tile.getAttribute('data-preparation-version'), value.version));
         var inReport = tile.getAttribute('data-preparation-in-report') === 'true';
         if (inReport !== value.inReport) {
             value.inReport = inReport;
             if (!inReport) { value.fullPage = false; }
         }
-        // A document action waits for staged edits to commit, so the place
-        // the server now holds already counts any order staged here.
-        value.order = tile.getAttribute('data-preparation-order') ? number(tile.getAttribute('data-preparation-order'), null) : null;
-        if (value.changed) { writeHidden(); }
+        var acknowledged = value.changed && sameAsSent(value, sent ? sent[id] : null);
+        if (!inReport) {
+            value.order = null;
+        } else if (!value.changed || acknowledged) {
+            value.order = tile.getAttribute('data-preparation-order') ? number(tile.getAttribute('data-preparation-order'), null) : null;
+        }
+        if (acknowledged) { value.changed = false; }
+        writeHidden(true);
     }
     window.pegasusCasePreparation = {
         adopt: adopt,
+        submitted: submitted,
         openCrop: function (id) { if (viewer) { viewer.openCrop(id); } }
     };
 
