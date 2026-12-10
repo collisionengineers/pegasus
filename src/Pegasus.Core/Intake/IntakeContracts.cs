@@ -53,11 +53,18 @@ public static class IntakeEnvelopeLimits
     /// carries (see <see cref="MaximumMailboxContentLength"/>), so a staff
     /// member reproducing that job manually is not capped below it.
     ///
-    /// C07 item 5 retained 20 unchanged while the per-file
-    /// cap rose, so the file count and the byte budget are now independent
-    /// facts rather than two halves of one multiplication.
+    /// The manual Upload and Case creation surfaces accept up to 75 files.
+    /// The independent Principal API and WhatsApp burst counts remain 20.
+    /// The file count and byte budget are independent facts rather than two
+    /// halves of one multiplication.
     /// </summary>
-    public const int MaximumBatchFileCount = 20;
+    public const int MaximumManualUploadFileCount = 75;
+
+    /// <summary>The Principal API's maximum files in one submission.</summary>
+    public const int MaximumPrincipalApiFileCount = 20;
+
+    /// <summary>The WhatsApp burst's maximum images in one submission.</summary>
+    public const int MaximumWhatsAppBurstFileCount = 20;
 
     /// <summary>
     /// One Principal API submission, decoded: every attached file together.
@@ -104,7 +111,7 @@ public static class IntakeEnvelopeLimits
     /// <remarks>
     /// The body budget adds fixed multipart overhead to the independently
     /// pinned file-content budget; it is deliberately not derived from
-    /// <see cref="MaximumBatchFileCount"/> times
+    /// <see cref="MaximumManualUploadFileCount"/> times
     /// <see cref="MaximumContentLength"/>: raising the per-file cap while
     /// deriving this figure would hand one request a body budget far past what
     /// the Web instance can hold. Every file may be at its individual cap; the
